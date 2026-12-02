@@ -67,6 +67,36 @@ unsafe extern "C" {
         window: *const OhNativeWindow,
         touch_event: *mut OhNativeXComponentTouchEvent,
     ) -> i32;
+    /// Extracts the latest mouse event payload from `OH_NativeXComponent` (HarmonyOS PC / Tablet).
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut OhNativeXComponent` - Active XComponent handle.
+    /// - `*const OhNativeWindow` - Associated native window handle.
+    /// - `*mut OhNativeXComponentMouseEvent` - Output mouse event struct.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success.
+    pub fn OH_NativeXComponent_GetMouseEvent(
+        component: *mut OhNativeXComponent,
+        window: *const OhNativeWindow,
+        mouse_event: *mut OhNativeXComponentMouseEvent,
+    ) -> i32;
+    /// Registers mouse and hover event callbacks on `OH_NativeXComponent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut OhNativeXComponent` - Active XComponent handle.
+    /// - `*mut OhNativeXComponentMouseCallback` - Static mouse/hover callback table.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success.
+    pub fn OH_NativeXComponent_RegisterMouseEventCallback(
+        component: *mut OhNativeXComponent,
+        callback: *mut OhNativeXComponentMouseCallback,
+    ) -> i32;
 }
 
 #[cfg(target_env = "ohos")]
@@ -333,7 +363,9 @@ pub fn resolve_harmony_avoid_area(
     }
 }
 
-/// Maps an OpenHarmony `OH_NativeXComponent` key code (`KEYCODE_*`) into a unified EUV `KeyCode`.
+/// Maps an OpenHarmony `OH_NativeXComponent` key code (`KEY_*`) into a unified EUV `KeyCode`.
+///
+/// Covers mobile Back/D-Pad keys as well as full HarmonyOS PC alphanumeric, navigation, and editing keys.
 ///
 /// # Arguments
 ///
@@ -344,6 +376,14 @@ pub fn resolve_harmony_avoid_area(
 /// - `KeyCode` - Normalized EUV key code.
 #[must_use]
 pub const fn harmony_keycode_to_euv(ohos_code: i32) -> KeyCode {
+    if ohos_code >= HARMONY_KEYCODE_0 && ohos_code <= HARMONY_KEYCODE_9 {
+        let digit: u8 = b'0' + ((ohos_code - HARMONY_KEYCODE_0) as u8);
+        return KeyCode::Character(digit as char);
+    }
+    if ohos_code >= HARMONY_KEYCODE_A && ohos_code <= HARMONY_KEYCODE_Z {
+        let letter: u8 = b'a' + ((ohos_code - HARMONY_KEYCODE_A) as u8);
+        return KeyCode::Character(letter as char);
+    }
     match ohos_code {
         HARMONY_KEYCODE_BACK => KeyCode::Back,
         HARMONY_KEYCODE_DPAD_UP => KeyCode::ArrowUp,
@@ -356,7 +396,54 @@ pub const fn harmony_keycode_to_euv(ohos_code: i32) -> KeyCode {
         HARMONY_KEYCODE_DEL => KeyCode::Backspace,
         HARMONY_KEYCODE_FORWARD_DEL => KeyCode::Delete,
         HARMONY_KEYCODE_ESCAPE => KeyCode::Escape,
+        HARMONY_KEYCODE_MOVE_HOME => KeyCode::Home,
+        HARMONY_KEYCODE_MOVE_END => KeyCode::End,
+        HARMONY_KEYCODE_PAGE_UP => KeyCode::PageUp,
+        HARMONY_KEYCODE_PAGE_DOWN => KeyCode::PageDown,
         _ => KeyCode::Unknown,
+    }
+}
+
+/// Maps an OpenHarmony `OH_NativeXComponent_MouseEventButton` value into a unified `PointerButton`.
+///
+/// # Arguments
+///
+/// - `i32` - OpenHarmony mouse button mask (`HARMONY_MOUSE_BUTTON_*`).
+///
+/// # Returns
+///
+/// - `PointerButton` - Normalized EUV pointer button.
+#[must_use]
+pub const fn harmony_mouse_button_to_euv(ohos_button: i32) -> PointerButton {
+    match ohos_button {
+        HARMONY_MOUSE_BUTTON_RIGHT => PointerButton::Secondary,
+        HARMONY_MOUSE_BUTTON_MIDDLE => PointerButton::Auxiliary,
+        _ => PointerButton::Primary,
+    }
+}
+
+/// Maps a unified EUV `CursorIcon` into the OpenHarmony `@ohos.multimodalInput.pointer.PointerStyle` ID.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Requested EUV cursor icon.
+///
+/// # Returns
+///
+/// - `i32` - OpenHarmony `PointerStyle` numeric enum value.
+#[must_use]
+pub const fn harmony_cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
+    match cursor {
+        CursorIcon::Default => HARMONY_POINTER_STYLE_DEFAULT,
+        CursorIcon::Pointer => HARMONY_POINTER_STYLE_HAND_POINTING,
+        CursorIcon::Text => HARMONY_POINTER_STYLE_TEXT_CURSOR,
+        CursorIcon::Crosshair => HARMONY_POINTER_STYLE_CROSSHAIR,
+        CursorIcon::Move => HARMONY_POINTER_STYLE_MOVE,
+        CursorIcon::NotAllowed => HARMONY_POINTER_STYLE_FORBIDDEN,
+        CursorIcon::EwResize => HARMONY_POINTER_STYLE_WEST_EAST,
+        CursorIcon::NsResize => HARMONY_POINTER_STYLE_NORTH_SOUTH,
+        CursorIcon::Grab => HARMONY_POINTER_STYLE_HAND_OPEN,
+        CursorIcon::Grabbing => HARMONY_POINTER_STYLE_HAND_GRABBING,
     }
 }
 
@@ -406,11 +493,13 @@ pub fn harmony_copy_rgba_to_strided_buffer(
         return 0;
     }
     let (x0, y0, x1, y1): (u32, u32, u32, u32) = match dirty_rect {
-        Some(r) => {
-            let rx0: u32 = (r.get_x().floor().max(0.0) as u32).min(copy_w);
-            let ry0: u32 = (r.get_y().floor().max(0.0) as u32).min(copy_h);
-            let rx1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(copy_w);
-            let ry1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(copy_h);
+        Some(red_val) => {
+            let rx0: u32 = (red_val.get_x().floor().max(0.0) as u32).min(copy_w);
+            let ry0: u32 = (red_val.get_y().floor().max(0.0) as u32).min(copy_h);
+            let rx1: u32 =
+                ((red_val.get_x() + red_val.get_width()).ceil().max(0.0) as u32).min(copy_w);
+            let ry1: u32 =
+                ((red_val.get_y() + red_val.get_height()).ceil().max(0.0) as u32).min(copy_h);
             if rx1 <= rx0 || ry1 <= ry0 {
                 return 0;
             }
@@ -674,11 +763,11 @@ pub(crate) fn harmony_present_native_window(
                 ));
             }
             let damage_rect: OhRegionRect = match dirty_rect {
-                Some(r) => OhRegionRect {
-                    x: r.get_x().floor().max(0.0) as i32,
-                    y: r.get_y().floor().max(0.0) as i32,
-                    w: r.get_width().ceil().max(1.0) as u32,
-                    h: r.get_height().ceil().max(1.0) as u32,
+                Some(dirty_bounds) => OhRegionRect {
+                    origin_x: dirty_bounds.get_x().floor().max(0.0) as i32,
+                    origin_y: dirty_bounds.get_y().floor().max(0.0) as i32,
+                    width: dirty_bounds.get_width().ceil().max(1.0) as u32,
+                    height: dirty_bounds.get_height().ceil().max(1.0) as u32,
                 },
                 None => OhRegionRect::default(),
             };

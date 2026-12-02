@@ -274,9 +274,9 @@ impl BenchGame2dScene {
         for idx in 0..39usize {
             let col: f32 = (idx % 8) as f32;
             let row: f32 = (idx / 8) as f32;
-            let x: f32 = 80.0 + col * 76.0;
-            let y: f32 = 70.0 + row * 72.0;
-            let eid: EntityId = world.spawn(EntityTag::Enemy, Point::new(x, y));
+            let pos_x: f32 = 80.0 + col * 76.0;
+            let pos_y: f32 = 70.0 + row * 72.0;
+            let eid: EntityId = world.spawn(EntityTag::Enemy, Point::new(pos_x, pos_y));
             if let Some(ent) = world.get_entity_mut(eid) {
                 ent.set_velocity(Velocity2D::new(
                     if idx % 2 == 0 { 95.0 } else { -85.0 },

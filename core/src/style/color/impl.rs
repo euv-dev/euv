@@ -15,8 +15,13 @@ impl Color {
     /// - `Self` - Opaque RGBA color.
     #[must_use]
     #[inline(always)]
-    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b, a: 255 }
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self {
+            red,
+            green,
+            blue,
+            alpha: 255,
+        }
     }
 
     /// Constructs a color from RGBA channels.
@@ -33,8 +38,13 @@ impl Color {
     /// - `Self` - Constructed RGBA color.
     #[must_use]
     #[inline(always)]
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self { r, g, b, a }
+    pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
+        Self {
+            red,
+            green,
+            blue,
+            alpha,
+        }
     }
 
     /// Constructs an opaque color from a packed `0xRRGGBB` integer literal.
@@ -50,10 +60,10 @@ impl Color {
     #[inline(always)]
     pub const fn hex(rgb: u32) -> Self {
         Self {
-            r: ((rgb >> 16) & 0xFF) as u8,
-            g: ((rgb >> 8) & 0xFF) as u8,
-            b: (rgb & 0xFF) as u8,
-            a: 255,
+            red: ((rgb >> 16) & 0xFF) as u8,
+            green: ((rgb >> 8) & 0xFF) as u8,
+            blue: (rgb & 0xFF) as u8,
+            alpha: 255,
         }
     }
 
@@ -70,10 +80,10 @@ impl Color {
     #[inline(always)]
     pub const fn hexa(rgba: u32) -> Self {
         Self {
-            r: ((rgba >> 24) & 0xFF) as u8,
-            g: ((rgba >> 16) & 0xFF) as u8,
-            b: ((rgba >> 8) & 0xFF) as u8,
-            a: (rgba & 0xFF) as u8,
+            red: ((rgba >> 24) & 0xFF) as u8,
+            green: ((rgba >> 16) & 0xFF) as u8,
+            blue: ((rgba >> 8) & 0xFF) as u8,
+            alpha: (rgba & 0xFF) as u8,
         }
     }
 
@@ -89,8 +99,8 @@ impl Color {
     /// - `u8` - Exact rounded 8-bit product.
     #[must_use]
     #[inline(always)]
-    pub const fn mul_channel_u8(a: u8, b: u8) -> u8 {
-        ((((a as u32) * (b as u32) + 128) * 257) >> 16) as u8
+    pub const fn mul_channel_u8(alpha_val: u8, blue_val: u8) -> u8 {
+        ((((alpha_val as u32) * (blue_val as u32) + 128) * 257) >> 16) as u8
     }
 
     /// Returns a copy of this color with its alpha replaced by `alpha`.
@@ -106,7 +116,7 @@ impl Color {
     #[must_use]
     #[inline(always)]
     pub fn with_alpha(&self, alpha: u8) -> Self {
-        Self::new(self.get_r(), self.get_g(), self.get_b(), alpha)
+        Self::new(self.get_red(), self.get_green(), self.get_blue(), alpha)
     }
 
     /// Returns a copy of this color with alpha scaled by an 8-bit factor `alpha_scale` in `0..=255`.
@@ -122,18 +132,33 @@ impl Color {
     #[must_use]
     #[inline(always)]
     pub const fn multiply_alpha_u8(&self, alpha_scale: u8) -> Self {
-        let Self { r, g, b, a } = *self;
-        if alpha_scale == 255 || a == 0 {
-            return Self { r, g, b, a };
+        let Self {
+            red,
+            green,
+            blue,
+            alpha,
+        } = *self;
+        if alpha_scale == 255 || alpha == 0 {
+            return Self {
+                red,
+                green,
+                blue,
+                alpha,
+            };
         }
         if alpha_scale == 0 {
-            return Self { r, g, b, a: 0 };
+            return Self {
+                red,
+                green,
+                blue,
+                alpha: 0,
+            };
         }
         Self {
-            r,
-            g,
-            b,
-            a: Self::mul_channel_u8(a, alpha_scale),
+            red,
+            green,
+            blue,
+            alpha: Self::mul_channel_u8(alpha, alpha_scale),
         }
     }
 
@@ -156,12 +181,12 @@ impl Color {
         if opacity <= 0.0 || opacity.is_nan() {
             return self.with_alpha(0);
         }
-        let a: u32 = self.get_a() as u32;
-        if a == 0 {
+        let alpha_val: u32 = self.get_alpha() as u32;
+        if alpha_val == 0 {
             return *self;
         }
         let scale_u32: u32 = (opacity * CHANNEL_MAX_F32 + 0.5) as u32;
-        let scaled: u8 = (((a * scale_u32 + 128) * 257) >> 16) as u8;
+        let scaled: u8 = (((alpha_val * scale_u32 + 128) * 257) >> 16) as u8;
         self.with_alpha(scaled)
     }
 
@@ -179,10 +204,10 @@ impl Color {
     pub fn to_f32_array(&self) -> [f32; 4] {
         const INV_CHANNEL_MAX_F32: f32 = 1.0 / CHANNEL_MAX_F32;
         [
-            (self.get_r() as f32) * INV_CHANNEL_MAX_F32,
-            (self.get_g() as f32) * INV_CHANNEL_MAX_F32,
-            (self.get_b() as f32) * INV_CHANNEL_MAX_F32,
-            (self.get_a() as f32) * INV_CHANNEL_MAX_F32,
+            (self.get_red() as f32) * INV_CHANNEL_MAX_F32,
+            (self.get_green() as f32) * INV_CHANNEL_MAX_F32,
+            (self.get_blue() as f32) * INV_CHANNEL_MAX_F32,
+            (self.get_alpha() as f32) * INV_CHANNEL_MAX_F32,
         ]
     }
 
@@ -197,8 +222,14 @@ impl Color {
     /// - `[u8; 4]` - RGBA byte array.
     #[must_use]
     #[inline(always)]
-    pub fn to_rgba_bytes(&self) -> [u8; 4] {
-        [self.get_r(), self.get_g(), self.get_b(), self.get_a()]
+    pub const fn to_rgba_bytes(&self) -> [u8; 4] {
+        let Self {
+            red,
+            green,
+            blue,
+            alpha,
+        } = *self;
+        [red, green, blue, alpha]
     }
 
     /// Packs the color into BGRA8 bytes `[b, g, r, a]` used by Win32 GDI and Cocoa/Metal.
@@ -213,7 +244,12 @@ impl Color {
     #[must_use]
     #[inline(always)]
     pub fn to_bgra_bytes(&self) -> [u8; 4] {
-        [self.get_b(), self.get_g(), self.get_r(), self.get_a()]
+        [
+            self.get_blue(),
+            self.get_green(),
+            self.get_red(),
+            self.get_alpha(),
+        ]
     }
 
     /// Linearly interpolates between `self` and `other` using an exact 8-bit integer weight `0..=255`.
@@ -237,24 +273,33 @@ impl Color {
             return other;
         }
         let Self {
-            r: r0,
-            g: g0,
-            b: b0,
-            a: a0,
+            red: r0,
+            green: g0,
+            blue: b0,
+            alpha: a0,
         } = *self;
         let Self {
-            r: r1,
-            g: g1,
-            b: b1,
-            a: a1,
+            red: r1,
+            green: g1,
+            blue: b1,
+            alpha: a1,
         } = other;
-        let w: u32 = weight as u32;
-        let inv_w: u32 = 255 - w;
-        let r: u8 = ((((r0 as u32) * inv_w + (r1 as u32) * w + 128) * 257) >> 16) as u8;
-        let g: u8 = ((((g0 as u32) * inv_w + (g1 as u32) * w + 128) * 257) >> 16) as u8;
-        let b: u8 = ((((b0 as u32) * inv_w + (b1 as u32) * w + 128) * 257) >> 16) as u8;
-        let a: u8 = ((((a0 as u32) * inv_w + (a1 as u32) * w + 128) * 257) >> 16) as u8;
-        Self { r, g, b, a }
+        let weight_u32: u32 = weight as u32;
+        let inv_weight: u32 = 255 - weight_u32;
+        let red: u8 =
+            ((((r0 as u32) * inv_weight + (r1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
+        let green: u8 =
+            ((((g0 as u32) * inv_weight + (g1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
+        let blue: u8 =
+            ((((b0 as u32) * inv_weight + (b1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
+        let alpha: u8 =
+            ((((a0 as u32) * inv_weight + (a1 as u32) * weight_u32 + 128) * 257) >> 16) as u8;
+        Self {
+            red,
+            green,
+            blue,
+            alpha,
+        }
     }
 
     /// Linearly interpolates between `self` and `other` by factor `t` in `[0.0, 1.0]`.
@@ -270,21 +315,21 @@ impl Color {
     /// - `Self` - Interpolated RGBA color.
     #[must_use]
     #[inline(always)]
-    pub fn lerp(&self, other: Self, t: f32) -> Self {
-        if t <= 0.0 || t.is_nan() {
+    pub fn lerp(&self, other: Self, blend_factor: f32) -> Self {
+        if blend_factor <= 0.0 || blend_factor.is_nan() {
             return *self;
         }
-        if t >= 1.0 {
+        if blend_factor >= 1.0 {
             return other;
         }
-        let w: u32 = (t * 256.0 + 0.5) as u32;
-        let inv_w: u32 = 256 - w;
-        let rb0: u32 = (self.get_r() as u32) | ((self.get_b() as u32) << 16);
-        let rb1: u32 = (other.get_r() as u32) | ((other.get_b() as u32) << 16);
-        let rb: u32 = rb0 * inv_w + rb1 * w + 0x0080_0080;
-        let ga0: u32 = (self.get_g() as u32) | ((self.get_a() as u32) << 16);
-        let ga1: u32 = (other.get_g() as u32) | ((other.get_a() as u32) << 16);
-        let ga: u32 = ga0 * inv_w + ga1 * w + 0x0080_0080;
+        let width_val: u32 = (blend_factor * 256.0 + 0.5) as u32;
+        let inv_w: u32 = 256 - width_val;
+        let rb0: u32 = (self.get_red() as u32) | ((self.get_blue() as u32) << 16);
+        let rb1: u32 = (other.get_red() as u32) | ((other.get_blue() as u32) << 16);
+        let rb: u32 = rb0 * inv_w + rb1 * width_val + 0x0080_0080;
+        let ga0: u32 = (self.get_green() as u32) | ((self.get_alpha() as u32) << 16);
+        let ga1: u32 = (other.get_green() as u32) | ((other.get_alpha() as u32) << 16);
+        let ga: u32 = ga0 * inv_w + ga1 * width_val + 0x0080_0080;
         Self::new(
             ((rb >> 8) & 0xFF) as u8,
             ((ga >> 8) & 0xFF) as u8,
@@ -306,7 +351,7 @@ impl Color {
     #[must_use]
     #[inline(always)]
     pub fn blend_over(&self, dst: Self) -> Self {
-        let sa: u32 = self.get_a() as u32;
+        let sa: u32 = self.get_alpha() as u32;
         if sa == 0 {
             return dst;
         }
@@ -314,34 +359,37 @@ impl Color {
             return *self;
         }
         let inv_sa: u32 = 255 - sa;
-        let da: u32 = dst.get_a() as u32;
+        let da: u32 = dst.get_alpha() as u32;
         if da == 255 {
-            let r: u8 = ((((self.get_r() as u32) * sa + (dst.get_r() as u32) * inv_sa + 128) * 257)
-                >> 16) as u8;
-            let g: u8 = ((((self.get_g() as u32) * sa + (dst.get_g() as u32) * inv_sa + 128) * 257)
-                >> 16) as u8;
-            let b: u8 = ((((self.get_b() as u32) * sa + (dst.get_b() as u32) * inv_sa + 128) * 257)
-                >> 16) as u8;
-            return Self::new(r, g, b, 255);
+            let red_val: u8 =
+                ((((self.get_red() as u32) * sa + (dst.get_red() as u32) * inv_sa + 128) * 257)
+                    >> 16) as u8;
+            let green_val: u8 =
+                ((((self.get_green() as u32) * sa + (dst.get_green() as u32) * inv_sa + 128) * 257)
+                    >> 16) as u8;
+            let blue_val: u8 =
+                ((((self.get_blue() as u32) * sa + (dst.get_blue() as u32) * inv_sa + 128) * 257)
+                    >> 16) as u8;
+            return Self::new(red_val, green_val, blue_val, 255);
         }
         let da_inv: u32 = ((da * inv_sa + 128) * 257) >> 16;
         let out_a: u32 = sa + da_inv;
         if out_a == 0 {
             return COLOR_TRANSPARENT;
         }
-        let r: u32 = (((self.get_r() as u32) * sa)
-            + (((dst.get_r() as u32) * da * inv_sa + 127) / 255))
+        let radius_val: u32 = (((self.get_red() as u32) * sa)
+            + (((dst.get_red() as u32) * da * inv_sa + 127) / 255))
             / out_a;
-        let g: u32 = (((self.get_g() as u32) * sa)
-            + (((dst.get_g() as u32) * da * inv_sa + 127) / 255))
+        let geometry_val: u32 = (((self.get_green() as u32) * sa)
+            + (((dst.get_green() as u32) * da * inv_sa + 127) / 255))
             / out_a;
-        let b: u32 = (((self.get_b() as u32) * sa)
-            + (((dst.get_b() as u32) * da * inv_sa + 127) / 255))
+        let byte_val: u32 = (((self.get_blue() as u32) * sa)
+            + (((dst.get_blue() as u32) * da * inv_sa + 127) / 255))
             / out_a;
         Self::new(
-            r.min(255) as u8,
-            g.min(255) as u8,
-            b.min(255) as u8,
+            radius_val.min(255) as u8,
+            geometry_val.min(255) as u8,
+            byte_val.min(255) as u8,
             out_a.min(255) as u8,
         )
     }

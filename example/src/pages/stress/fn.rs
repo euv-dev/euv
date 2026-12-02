@@ -4,15 +4,15 @@ use super::*;
 ///
 /// # Arguments
 ///
-/// - `F` - Closure executing the benchmarked workload.
+/// - `CallbackFn` - Closure executing the benchmarked workload.
 ///
 /// # Returns
 ///
 /// - `f64` - Elapsed duration in milliseconds.
 #[cfg(not(target_arch = "wasm32"))]
-fn measure_ms<F>(work: F) -> f64
+fn measure_ms<CallbackFn>(work: CallbackFn) -> f64
 where
-    F: FnOnce(),
+    CallbackFn: FnOnce(),
 {
     let start: Instant = Instant::now();
     work();
@@ -23,17 +23,17 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Closure executing the benchmarked workload.
+/// - `CallbackFn` - Closure executing the benchmarked workload.
 ///
 /// # Returns
 ///
 /// - `f64` - Elapsed duration in milliseconds.
 #[cfg(target_arch = "wasm32")]
-fn measure_ms<F>(work: F) -> f64
+fn measure_ms<CallbackFn>(work: CallbackFn) -> f64
 where
-    F: FnOnce(),
+    CallbackFn: FnOnce(),
 {
-    let perf: Option<Performance> = window().and_then(|w: Window| w.performance());
+    let perf: Option<Performance> = window().and_then(|width_val: Window| width_val.performance());
     let t0: f64 = perf.as_ref().map(Performance::now).unwrap_or(0.0);
     work();
     let t1: f64 = perf.as_ref().map(Performance::now).unwrap_or(t0);
@@ -254,13 +254,13 @@ fn finalize_case(entry: &mut StressCaseResult, samples: &[f64], is_fps: bool, de
 fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
     let (scope, (samples, details)): (Scope, (Vec<f64>, String)) = Scope::run(|_: Scope| {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(360, 640).set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let scroll_y: Signal<f32> = Signal::new(0.0);
@@ -268,20 +268,22 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
             let vlist: EuvVirtualList =
                 EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(600.0);
             vlist.mount_with(move |idx: usize| {
+                let row_sixth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(36.0))
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    AlignItems::Center
+                    Border::new(geometry.get_border_width(), palette.get_border())
+                };
+                let text_thirteenth_style: Style = style! {
+                    FontSize(13.0)
+                    TextColor(palette.get_foreground())
+                };
                 view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(36.0)
-                            padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                            align: AlignItems::Center
-                            border: (g.get_border_width(), p.get_border())
-                        }
+                        style: row_sixth_style
                         text {
-                            style: {
-                                font_size: 13.0
-                                color: p.get_foreground()
-                            }
+                            style: text_thirteenth_style
                             { format!("{STRESS_ROW_PREFIX} #{idx}") }
                         }
                     }
@@ -328,45 +330,48 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
         let mut sections: Vec<NodeId> = Vec::with_capacity(50);
         for section_idx in 0..50usize {
             let mut first_title: NodeId = NodeId::default();
+            let grid_style: Style = style! {
+                GridColumns(4)
+                Width(Length::Percent(100.0))
+                Gap(SPACE_SM)
+            };
+            let column_seventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_SM))
+                Gap(SPACE_XS)
+            };
+            let row_fifth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+            };
+            let text_eleventh_style: Style = style! {
+                FontSize(13.0)
+            };
+            let text_twelfth_style: Style = style! {
+                FontSize(11.0)
+            };
             let grid_node: NodeId = view! {
                 grid {
-                    style: {
-                        columns: 4
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_style
                     for card_idx in 0..8usize {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                            }
+                            style: column_seventh_style
                             row {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    justify: JustifyContent::SpaceBetween
-                                }
+                                style: row_fifth_style
                                 if card_idx == 0 {
                                     text {
                                         node_ref: first_title
-                                        style: {
-                                            font_size: 13.0
-                                        }
+                                        style: text_eleventh_style
                                         { format!("{STRESS_CELL_PREFIX} {section_idx}-{card_idx}") }
                                     }
                                 } else {
                                     text {
-                                        style: {
-                                            font_size: 13.0
-                                        }
+                                        style: text_eleventh_style
                                         { format!("{STRESS_CELL_PREFIX} {section_idx}-{card_idx}") }
                                     }
                                 }
                                 text {
-                                    style: {
-                                        font_size: 11.0
-                                    }
+                                    style: text_twelfth_style
                                     { format!("{section_idx}") }
                                 }
                             }
@@ -377,13 +382,14 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
             leaves.push(first_title);
             sections.push(grid_node);
         }
+        let column_sixth_style: Style = style! {
+            Width(Length::Px(1280.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
         let p_node: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(1280.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 ..sections
             }
         };
@@ -400,11 +406,11 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
     let viewport: Size = Size::new(1280.0, 800.0);
     let mut init_nodes: usize = 0;
     let init_ms: f64 = measure_ms(|| {
-        let st: LayoutStats = scene.with_write(
+        let node_style: LayoutStats = scene.with_write(
             |tree: &mut SceneTree| engine.compute(tree, viewport),
             LayoutStats::default(),
         );
-        init_nodes = st.get_nodes_computed();
+        init_nodes = node_style.get_nodes_computed();
     });
     let mut samples: Vec<f64> = Vec::with_capacity(40);
     let mut total_computed: usize = 0;
@@ -440,12 +446,12 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
 fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
     let (scope, (samples, details)): (Scope, (Vec<f64>, String)) = Scope::run(|_: Scope| {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(800, 600).set_render(RenderConfig::hardware());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
@@ -460,19 +466,21 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
                     Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1))
                 })
                 .collect();
+            let scroll_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Gap(2.0)
+            };
+            let text_tenth_style: Style = style! {
+                FontSize(12.0)
+                TextColor(palette.get_foreground())
+            };
             view! {
                 scroll {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        gap: 2.0
-                    }
+                    style: scroll_tertiary_style
                     for derived in derived_memos.into_iter() {
                         text {
-                            style: {
-                                font_size: 12.0
-                                color: p.get_foreground()
-                            }
+                            style: text_tenth_style
                             { move || format!("{STRESS_CELL_PREFIX} {}", derived.get()) }
                         }
                     }
@@ -512,9 +520,9 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
     let (scope, (samples, details)): (Scope, (Vec<f64>, String)) = Scope::run(|_: Scope| {
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(640, 480).set_render(RenderConfig::hardware());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
@@ -539,14 +547,15 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
             WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
         let hub_slot: DynamicUpdateHub = hub;
         let _: NodeId = app.mount(move || {
+            let text_ninth_style: Style = style! {
+                FontSize(14.0)
+            };
             view! {
                 slot {
                     id: STRESS_WASM_SLOT
                     hub: hub_slot
                     text {
-                        style: {
-                            font_size: 14.0
-                        }
+                        style: text_ninth_style
                         { STRESS_WASM_FALLBACK }
                     }
                 }
@@ -599,42 +608,45 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
 fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
     let (scope, (samples, details)): (Scope, (Vec<f64>, String)) = Scope::run(|_: Scope| {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(360, 780).set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let drawer_open: Signal<bool> = Signal::new(false);
         let _: NodeId = app.mount(|| {
+            let column_fifth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(SPACE_SM)
+            };
+            let text_eighth_style: Style = style! {
+                FontSize(14.0)
+                TextColor(palette.get_foreground())
+            };
             let drawer_body: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: column_fifth_style
                     for idx in 0..8usize {
                         text {
-                            style: {
-                                font_size: 14.0
-                                color: p.get_foreground()
-                            }
+                            style: text_eighth_style
                             { format!("{STRESS_DRAWER_ITEM} {idx}") }
                         }
                     }
                 }
             };
+            let column_quaternary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_MD)
+                Background(palette.get_background())
+            };
             view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_MD
-                        background: p.get_background()
-                    }
+                    style: column_quaternary_style
                     for idx in 0..6usize {
                         EuvCard {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
@@ -687,44 +699,52 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
 fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
     let (scope, (samples, details)): (Scope, (Vec<f64>, String)) = Scope::run(|_: Scope| {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(400, 800).set_render(RenderConfig::hardware());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut scroll_id: NodeId = NodeId::default();
         let _: NodeId = app.mount(|| {
+            let scroll_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Gap(SPACE_XS)
+                Padding(Edges::all(SPACE_SM))
+            };
+            let row_quaternary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(32.0))
+                Gap(SPACE_XS)
+            };
+            let text_fifth_style: Style = style! {
+                FontSize(12.0)
+                TextColor(palette.get_foreground())
+            };
+            let text_sixth_style: Style = style! {
+                FontSize(11.0)
+                TextColor(palette.get_muted_foreground())
+            };
+            let text_seventh_style: Style = style! {
+                FontSize(11.0)
+                TextColor(palette.get_primary())
+            };
             view! {
                 scroll {
                     node_ref: scroll_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        gap: SPACE_XS
-                        padding: Edges::all(SPACE_SM)
-                    }
+                    style: scroll_secondary_style
                     for idx in 0..250usize {
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                height: Length::Px(32.0)
-                                gap: SPACE_XS
-                            }
-                            text { style: {
-                                font_size: 12.0
-                                color: p.get_foreground()
-                                } { format!("{STRESS_ROW_PREFIX} {idx}") } }
-                            text { style: {
-                                font_size: 11.0
-                                color: p.get_muted_foreground()
-                                } { STRESS_BADGE_TXT } }
-                            text { style: {
-                                font_size: 11.0
-                                color: p.get_primary()
-                                } { format!("#{idx}") } }
+                            style: row_quaternary_style
+                            text { style: text_fifth_style
+                                { format!("{STRESS_ROW_PREFIX} {idx}") } }
+                            text { style: text_sixth_style
+                                { STRESS_BADGE_TXT } }
+                            text { style: text_seventh_style
+                                { format!("#{idx}") } }
                         }
                     }
                 }
@@ -748,18 +768,20 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         let tap_drift: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(scroll_id)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .map(|scene_node: &SceneNode| {
+                        scene_node.get_layout_box().get_scroll_offset().get_y()
+                    })
                     .unwrap_or(0.0)
             },
             0.0,
         );
         let mut samples: Vec<f64> = Vec::with_capacity(120);
         for step in 0..120usize {
-            let y: f32 = 120.0 + ((step * 19) % 580) as f32;
+            let pos_y: f32 = 120.0 + ((step * 19) % 580) as f32;
             let dt: f64 = measure_ms(|| {
                 app.dispatch_window_event(WindowEvent::PointerMove(
                     wid,
-                    PointerEvent::mouse(200.0, y),
+                    PointerEvent::mouse(200.0, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 14.0)));
                 let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
@@ -769,7 +791,9 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         let final_scroll: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(scroll_id)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .map(|target_node: &SceneNode| {
+                        target_node.get_layout_box().get_scroll_offset().get_y()
+                    })
                     .unwrap_or(0.0)
             },
             0.0,
@@ -792,23 +816,24 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(360, 640).set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let Ok(mut app) = App::headless(cfg) else {
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let Ok(mut app) = App::headless(config_spec) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut scroll_id: NodeId = NodeId::default();
         let _: NodeId = app.mount(|| {
+            let scroll_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_MD)
+                Background(tokens.get_palette().get_background())
+            };
             view! {
                 scroll {
                     node_ref: scroll_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_MD
-                        background: tokens.get_palette().get_background()
-                    }
+                    style: scroll_style
                     for idx in 0..12usize {
                         EuvCard {
                             title: format!("{STRESS_CARD_PREFIX} #{idx}")
@@ -940,9 +965,9 @@ fn run_stress_game_2d_3d(entry: &mut StressCaseResult) {
     for _ in 0..4usize {
         let dt: f64 = measure_ms(|| {
             let _: ImageBuffer = renderer3d.render_world(&mut world3d, 320, 180, &cfg3d);
-            let st: RenderStats3D = renderer3d.get_last_stats();
-            last_tris = st.get_triangles_drawn();
-            last_rays = st.get_rays_traced();
+            let node_style: RenderStats3D = renderer3d.get_last_stats();
+            last_tris = node_style.get_triangles_drawn();
+            last_rays = node_style.get_rays_traced();
         });
         samples.push(dt);
     }
@@ -958,7 +983,7 @@ fn run_stress_game_2d_3d(entry: &mut StressCaseResult) {
 /// - `&mut StressCaseResult` - Result slot populated with live timing metrics.
 fn run_stress_macro_mount(entry: &mut StressCaseResult) {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let mut samples: Vec<f64> = Vec::with_capacity(8);
     let mut last_nodes: usize = 0;
     for _ in 0..8usize {
@@ -966,26 +991,29 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
             let scene: SceneHandle = SceneHandle::new_tree();
             let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
             let tree_root: NodeId = with_context(ctx, || {
+                let column_tertiary_style: Style = style! {
+                    Width(Length::Px(1000.0))
+                    Gap(SPACE_XS)
+                };
+                let row_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    JustifyContent::SpaceBetween
+                    AlignItems::Center
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Background(palette.get_card())
+                };
+                let text_quaternary_style: Style = style! {
+                    FontSize(13.0)
+                    TextColor(palette.get_foreground())
+                };
                 view! {
                     column {
-                        style: {
-                            width: Length::Px(1000.0)
-                            gap: SPACE_XS
-                        }
+                        style: column_tertiary_style
                         for idx in 0..160usize {
                             row {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    justify: JustifyContent::SpaceBetween
-                                    align: AlignItems::Center
-                                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                                    background: p.get_card()
-                                }
+                                style: row_tertiary_style
                                 text {
-                                    style: {
-                                        font_size: 13.0
-                                        color: p.get_foreground()
-                                    }
+                                    style: text_quaternary_style
                                     { format!("{STRESS_CARD_PREFIX} {idx}") }
                                 }
                                 EuvBadge {
@@ -1003,8 +1031,8 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
                 |tree: &mut SceneTree| {
                     let root: NodeId = tree.get_root();
                     tree.replace_children(root, vec![tree_root]);
-                    let st: LayoutStats = engine.compute(tree, Size::new(1000.0, 800.0));
-                    last_nodes = st.get_nodes_computed();
+                    let node_style: LayoutStats = engine.compute(tree, Size::new(1000.0, 800.0));
+                    last_nodes = node_style.get_nodes_computed();
                 },
                 (),
             );
@@ -1075,11 +1103,13 @@ pub fn execute_stress_batch(state: &ShowcaseState, ids: &[&str]) {
     let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
     let completed: usize = rows
         .iter()
-        .filter(|r: &&StressCaseResult| r.get_runs() > 0)
+        .filter(|red_val: &&StressCaseResult| red_val.get_runs() > 0)
         .count();
     let passed: usize = rows
         .iter()
-        .filter(|r: &&StressCaseResult| r.get_status().as_str() == STRESS_STATUS_PASS)
+        .filter(|radius_val: &&StressCaseResult| {
+            radius_val.get_status().as_str() == STRESS_STATUS_PASS
+        })
         .count();
     let summary: String = format!(
         "Completed {completed}/{} scenarios ({passed}/{completed} within budget) in {total_ms:.1}ms total.",
@@ -1112,16 +1142,18 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let total: usize = rows.len();
         let done: usize = rows
             .iter()
-            .filter(|r: &&StressCaseResult| r.get_runs() > 0)
+            .filter(|red_val: &&StressCaseResult| red_val.get_runs() > 0)
             .count();
         let passed: usize = rows
             .iter()
-            .filter(|r: &&StressCaseResult| r.get_status().as_str() == STRESS_STATUS_PASS)
+            .filter(|radius_val: &&StressCaseResult| {
+                radius_val.get_status().as_str() == STRESS_STATUS_PASS
+            })
             .count();
         let latest_opt: Option<&StressCaseResult> = rows
             .iter()
-            .filter(|r: &&StressCaseResult| r.get_runs() > 0)
-            .max_by_key(|r: &&StressCaseResult| r.get_runs());
+            .filter(|rect_val: &&StressCaseResult| rect_val.get_runs() > 0)
+            .max_by_key(|row_val: &&StressCaseResult| row_val.get_runs());
         let (latest_val, latest_cap): (String, String) = match latest_opt {
             Some(item) => (
                 format!("{:.2} ms", item.get_avg_ms()),
@@ -1197,10 +1229,11 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let summary_text = move || -> String { summary_sig.get() };
     let summary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(13.0)
-            .color(live.get_palette().get_primary())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(live.get_palette().get_primary())
+        }
     };
     let build_scenario_grid = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -1245,40 +1278,55 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let on_run_case = move |_: &UiEvent| {
                 execute_stress_case(&st_run, &sid);
             };
+            let column_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_SM)
+                Overflow::Hidden
+                Background(live_p.get_card())
+                Border::new(live_g.get_border_width(), live_p.get_border())
+                Radius(live_g.get_radius_md())
+            };
+            let row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexWrap::Wrap
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+            };
+            let text_style: Style = style! {
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(14.0)
+                FontWeight::Bold
+                TextColor(live_p.get_card_foreground())
+            };
+            let row_secondary_style: Style = style! {
+                Gap(SPACE_XS)
+                AlignItems::Center
+            };
+            let text_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.5)
+                TextColor(live_p.get_muted_foreground())
+            };
+            let text_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.5)
+                FontWeight::SemiBold
+                TextColor(live_p.get_card_foreground())
+            };
             let item_card: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                        background: live_p.get_card()
-                        border: (live_g.get_border_width(), live_p.get_border())
-                        radius: live_g.get_radius_md()
-                    }
+                    style: column_secondary_style
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            flex_wrap: FlexWrap::Wrap
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                        }
+                        style: row_style
                         text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 14.0
-                                font_weight: FontWeight::Bold
-                                color: live_p.get_card_foreground()
-                            }
+                            style: text_style
                             { title_str }
                         }
                         row {
-                            style: {
-                                gap: SPACE_XS
-                                align: AlignItems::Center
-                            }
+                            style: row_secondary_style
                             EuvBadge {
                                 label: cat_str
                                 tone: EuvTone::Primary
@@ -1292,20 +1340,11 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.5
-                            color: live_p.get_muted_foreground()
-                        }
+                        style: text_secondary_style
                         { detail_line }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.5
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_card_foreground()
-                        }
+                        style: text_tertiary_style
                         { metric_line }
                     }
                     EuvActionRow {
@@ -1313,7 +1352,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                             label: btn_label
                             tokens: live_tok
                             outline()
-                            sm()
+                            small()
                             on_click: on_run_case
                         }
                     }
@@ -1323,15 +1362,16 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
         vec![mount_responsive_grid(cards, 3)]
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     view! {
         EuvPage {
             title: STRESS_PAGE_TITLE.to_string()
             subtitle: STRESS_PAGE_SUBTITLE.to_string()
             tokens: tokens
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_style
                 bind_children: build_kpi_grid
             }
             EuvCard {
@@ -1342,21 +1382,21 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: STRESS_BTN_RUN_ALL.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_run_all
                     }
                     EuvButton {
                         label: STRESS_BTN_RUN_CORE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_run_core
                     }
                     EuvButton {
                         label: STRESS_BTN_RESET.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_reset
                     }
                 }
@@ -1370,9 +1410,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: STRESS_SCENARIOS_SUB
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_style
                     bind_children: build_scenario_grid
                 }
             }

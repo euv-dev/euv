@@ -51,9 +51,9 @@ impl EuvCard {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let card_surface: SurfaceColors = p.surface(SurfaceRole::Card);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let Self {
             title,
             subtitle,
@@ -75,7 +75,7 @@ impl EuvCard {
                         title_st.get_mut_layout().set_width(Length::Percent(100.0));
                     let _: &mut TextStyle = title_st
                         .get_mut_text()
-                        .set_font_size(g.get_font_heading())
+                        .set_font_size(geometry.get_font_heading())
                         .set_weight(FontWeight::SemiBold)
                         .set_color(card_surface.get_fg());
                     head_nodes[head_len] = tree.create_text(title.clone(), title_st);
@@ -88,7 +88,7 @@ impl EuvCard {
                     let _: &mut TextStyle = sub_st
                         .get_mut_text()
                         .set_font_size(13.0)
-                        .set_color(p.get_muted_foreground());
+                        .set_color(theme_palette.get_muted_foreground());
                     head_nodes[head_len] = tree.create_text(subtitle.clone(), sub_st);
                     head_len += 1;
                 }
@@ -121,9 +121,9 @@ impl EuvHeader {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let bg_surface: SurfaceColors = p.surface(SurfaceRole::Background);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let bg_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Background);
         let Self {
             title, subtitle, ..
         } = self;
@@ -156,7 +156,7 @@ impl EuvHeader {
         let _: &mut PaintStyle = accent_st
             .get_mut_paint()
             .set_radius(CornerRadius::all(RADIUS_PILL))
-            .set_background(Some(p.get_primary()));
+            .set_background(Some(theme_palette.get_primary()));
         let mut title_st: Style = Style::default();
         let _: &mut LayoutStyle = title_st
             .get_mut_layout()
@@ -165,7 +165,7 @@ impl EuvHeader {
             .set_min_width(Length::Px(0.0));
         let _: &mut TextStyle = title_st
             .get_mut_text()
-            .set_font_size(g.get_font_title())
+            .set_font_size(geometry.get_font_title())
             .set_weight(FontWeight::Bold)
             .set_overflow(TextOverflow::Wrap)
             .set_color(bg_surface.get_fg());
@@ -185,8 +185,8 @@ impl EuvHeader {
                         sub_st.get_mut_layout().set_width(Length::Percent(100.0));
                     let _: &mut TextStyle = sub_st
                         .get_mut_text()
-                        .set_font_size(g.get_font_body())
-                        .set_color(p.get_muted_foreground());
+                        .set_font_size(geometry.get_font_body())
+                        .set_color(theme_palette.get_muted_foreground());
                     let sub_id: NodeId = tree.create_text(subtitle.clone(), sub_st);
                     tree.append_children(root, &[header_row, sub_id]);
                 } else {
@@ -236,9 +236,9 @@ impl EuvStatCard {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
-        let card_surface: SurfaceColors = p.surface(SurfaceRole::Card);
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
+        let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let Self {
             label,
             value,
@@ -268,7 +268,7 @@ impl EuvStatCard {
             .get_mut_text()
             .set_font_size(12.0)
             .set_weight(FontWeight::SemiBold)
-            .set_color(p.get_muted_foreground());
+            .set_color(theme_palette.get_muted_foreground());
         let mut bar_st: Style = Style::default();
         let _: &mut LayoutStyle = bar_st
             .get_mut_layout()
@@ -278,7 +278,7 @@ impl EuvStatCard {
         let _: &mut PaintStyle = bar_st
             .get_mut_paint()
             .set_radius(CornerRadius::all(RADIUS_PILL))
-            .set_background(Some(p.get_primary()));
+            .set_background(Some(theme_palette.get_primary()));
         let mut val_st: Style = Style::default();
         let _: &mut LayoutStyle = val_st.get_mut_layout().set_width(Length::Percent(100.0));
         let _: &mut TextStyle = val_st
@@ -295,7 +295,7 @@ impl EuvStatCard {
                 tree.append_children(head_row, &[lbl_id, bar_id]);
                 let val_id: NodeId = tree.create_text(value.clone(), val_st);
                 if !caption.is_empty() {
-                    let (cap_bg, cap_fg): (Color, Color) = Self::caption_colors(p);
+                    let (cap_bg, cap_fg): (Color, Color) = Self::caption_colors(theme_palette);
                     let mut cap_row_st: Style = Style::default();
                     let _: &mut LayoutStyle = cap_row_st
                         .get_mut_layout()
@@ -306,7 +306,7 @@ impl EuvStatCard {
                         .set_overflow(Overflow::Hidden);
                     let _: &mut PaintStyle = cap_row_st
                         .get_mut_paint()
-                        .set_radius(CornerRadius::all(g.get_radius_sm().max(0.0)))
+                        .set_radius(CornerRadius::all(geometry.get_radius_sm().max(0.0)))
                         .set_background(Some(cap_bg));
                     let mut cap_txt_st: Style = Style::default();
                     let _: &mut LayoutStyle = cap_txt_st
@@ -344,16 +344,16 @@ impl EuvStatCard {
                     let (cap_bg, cap_fg): (Color, Color) = Self::caption_colors(tok.get_palette());
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            if let Some(n) = tree.get_node_mut(cap_row) {
-                                let _: &mut PaintStyle = n
+                            if let Some(item_count) = tree.get_node_mut(cap_row) {
+                                let _: &mut PaintStyle = item_count
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(cap_bg));
                                 tree.mark_dirty(cap_row, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(cap_txt) {
+                            if let Some(node_entry) = tree.get_node_mut(cap_txt) {
                                 let _: &mut TextStyle =
-                                    n.get_mut_style().get_mut_text().set_color(cap_fg);
+                                    node_entry.get_mut_style().get_mut_text().set_color(cap_fg);
                                 tree.mark_dirty(cap_txt, DIRTY_PAINT);
                             }
                         },

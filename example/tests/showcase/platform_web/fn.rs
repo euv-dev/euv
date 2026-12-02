@@ -172,11 +172,11 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     reset_reactive_runtime();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
-    let mut cfg: AppConfig = AppConfig::default();
+    let mut config_spec: AppConfig = AppConfig::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 800).set_render(RenderConfig::software());
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let fs_open: Signal<bool> = Signal::new(false);
     let mut inline_node: NodeId = NodeId::default();
@@ -184,32 +184,35 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     let _: NodeId = app.mount(|| {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+        };
+        let view_style: Style = style! {
+            Width(Length::Px(420.0))
+            Height(Length::Px(240.0))
+            Background(tokens.get_palette().get_card())
+        };
+        let portal_style: Style = style! {
+            Position::Fixed
+            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            ZIndex(Z_INDEX_FULLSCREEN)
+            Display::None
+            PointerEvents::None
+            Background(tokens.get_palette().get_background())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                }
+                style: column_style
                 view {
                     node_ref: inline_node
-                    style: {
-                        width: Length::Px(420.0)
-                        height: Length::Px(240.0)
-                        background: tokens.get_palette().get_card()
-                    }
+                    style: view_style
                 }
                 portal {
                     node_ref: portal_node
-                    style: {
-                        position: Position::Fixed
-                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        z_index: Z_INDEX_FULLSCREEN
-                        display: Display::None
-                        pointer_events: PointerEvents::None
-                        background: tokens.get_palette().get_background()
-                    }
+                    style: portal_style
                 }
             }
         };
@@ -232,26 +235,31 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(inline_node) {
-                            n.get_mut_style().get_mut_layout().set_display(if open_now {
-                                Display::None
-                            } else {
-                                Display::Flex
-                            });
+                        if let Some(item_count) = tree.get_node_mut(inline_node) {
+                            item_count
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(if open_now {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                });
                             tree.mark_dirty(inline_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(portal_node) {
-                            let st: &mut Style = n.get_mut_style();
-                            st.get_mut_layout().set_display(if open_now {
+                        if let Some(node_entry) = tree.get_node_mut(portal_node) {
+                            let computed_style: &mut Style = node_entry.get_mut_style();
+                            computed_style.get_mut_layout().set_display(if open_now {
                                 Display::Flex
                             } else {
                                 Display::None
                             });
-                            st.get_mut_paint().set_pointer_events(if open_now {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
+                            computed_style
+                                .get_mut_paint()
+                                .set_pointer_events(if open_now {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                });
                             tree.mark_dirty(portal_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     },
@@ -288,15 +296,19 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
             |tree: &SceneTree| {
                 let i_d: Display = tree
                     .get_node(inline_node)
-                    .map(|n: &SceneNode| n.style_ref().get_layout().get_display())
+                    .map(|scene_node: &SceneNode| scene_node.style_ref().get_layout().get_display())
                     .unwrap_or(Display::None);
                 let p_d: Display = tree
                     .get_node(portal_node)
-                    .map(|n: &SceneNode| n.style_ref().get_layout().get_display())
+                    .map(|target_node: &SceneNode| {
+                        target_node.style_ref().get_layout().get_display()
+                    })
                     .unwrap_or(Display::Flex);
                 let p_pe: PointerEvents = tree
                     .get_node(portal_node)
-                    .map(|n: &SceneNode| n.style_ref().get_paint().get_pointer_events())
+                    .map(|normal_vec: &SceneNode| {
+                        normal_vec.style_ref().get_paint().get_pointer_events()
+                    })
                     .unwrap_or(PointerEvents::Auto);
                 (i_d, p_d, p_pe)
             },
@@ -352,10 +364,10 @@ fn command_palette_modal_stays_within_viewport_bounds_without_overflow() {
                 }
                 let is_dialog: bool = node
                     .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog);
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_role() == A11yRole::Dialog);
                 if is_dialog {
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    max_bottom = max_bottom.max(b.get_y() + b.get_height());
+                    let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                    max_bottom = max_bottom.max(rect_bounds.get_y() + rect_bounds.get_height());
                 }
             }
             max_bottom

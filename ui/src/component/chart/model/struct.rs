@@ -312,10 +312,10 @@ pub struct EuvChartDataset {
 pub struct EuvChartEncode {
     /// Dimension name mapped to the X channel.
     #[get(skip)]
-    pub(crate) x: Option<String>,
+    pub(crate) x_dimension: Option<String>,
     /// Dimension name mapped to the Y channel.
     #[get(skip)]
-    pub(crate) y: Option<String>,
+    pub(crate) y_dimension: Option<String>,
     /// Dimension name mapped to numeric value.
     #[get(skip)]
     pub(crate) value: Option<String>,

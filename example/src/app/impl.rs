@@ -190,11 +190,11 @@ impl ShowcaseWebDualCanvasCoordinator {
     ) -> bool {
         let matches_frame: bool = self
             .standby_slot()
-            .map(|s: ShowcaseWebCanvasSlot| {
-                s.get_ready()
-                    && s.get_width() == expected_width.max(1)
-                    && s.get_height() == expected_height.max(1)
-                    && s.get_scene_version() == expected_scene_version
+            .map(|source_val: ShowcaseWebCanvasSlot| {
+                source_val.get_ready()
+                    && source_val.get_width() == expected_width.max(1)
+                    && source_val.get_height() == expected_height.max(1)
+                    && source_val.get_scene_version() == expected_scene_version
             })
             .unwrap_or(false);
         if !matches_frame {

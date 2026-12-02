@@ -187,9 +187,10 @@ impl GpuResourceRing {
         let prev_slot: GpuStagingSlot = self.get_slots()[slot_idx];
         let old_cap: usize = prev_slot.get_capacity_bytes();
         let mut total_other_bytes: usize = 0;
-        for (idx, s) in self.get_slots().iter().enumerate() {
+        for (idx, source_val) in self.get_slots().iter().enumerate() {
             if idx != slot_idx {
-                total_other_bytes = total_other_bytes.saturating_add(s.get_capacity_bytes());
+                total_other_bytes =
+                    total_other_bytes.saturating_add(source_val.get_capacity_bytes());
             }
         }
         let needed_cap: usize = if required_bytes == 0 {
@@ -310,8 +311,9 @@ impl GpuResourceRing {
         let completed: u64 = self.get_completed_fence_id();
         self.get_slots()
             .iter()
-            .filter(|s: &&GpuStagingSlot| {
-                s.get_in_flight() && !Self::fence_is_completed(s.get_fence_id(), completed)
+            .filter(|source_val: &&GpuStagingSlot| {
+                source_val.get_in_flight()
+                    && !Self::fence_is_completed(source_val.get_fence_id(), completed)
             })
             .count()
     }
@@ -329,8 +331,8 @@ impl GpuResourceRing {
     pub fn staging_allocated_bytes(&self) -> usize {
         self.get_slots()
             .iter()
-            .fold(0_usize, |acc: usize, s: &GpuStagingSlot| {
-                acc.saturating_add(s.get_capacity_bytes())
+            .fold(0_usize, |acc: usize, source_val: &GpuStagingSlot| {
+                acc.saturating_add(source_val.get_capacity_bytes())
             })
     }
 
@@ -442,7 +444,8 @@ impl GpuResourceRing {
         layer_node: Option<NodeId>,
         active_dpr: Option<f32>,
     ) -> usize {
-        let target_dpr_bits: Option<u32> = active_dpr.map(|d: f32| d.max(0.5).to_bits());
+        let target_dpr_bits: Option<u32> =
+            active_dpr.map(|delta_val: f32| delta_val.max(0.5).to_bits());
         let mut evicted: Vec<GpuScrollTileEntry> = Vec::new();
         self.get_mut_tiles().retain(|entry: &GpuScrollTileEntry| {
             let match_node: bool = layer_node.is_some_and(|nid: NodeId| {

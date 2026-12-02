@@ -232,8 +232,8 @@ impl GifDecoder {
             if cursor.saturating_add(gct_bytes) > bytes.len() {
                 return Err(GIF_ERR_TRUNC_GCT.to_string());
             }
-            for i in 0..gct_entries {
-                let off: usize = cursor + i * 3;
+            for item_index in 0..gct_entries {
+                let off: usize = cursor + item_index * 3;
                 global_color_table.push([bytes[off], bytes[off + 1], bytes[off + 2]]);
             }
             cursor += gct_bytes;
@@ -498,8 +498,8 @@ impl GifDecoder {
         let mut prefix: [u16; GIF_LZW_MAX_TABLE] = [0; GIF_LZW_MAX_TABLE];
         let mut suffix: [u8; GIF_LZW_MAX_TABLE] = [0; GIF_LZW_MAX_TABLE];
         let mut stack: [u8; GIF_LZW_MAX_TABLE] = [0; GIF_LZW_MAX_TABLE];
-        for (i, slot) in suffix.iter_mut().enumerate().take(clear_code as usize) {
-            *slot = i as u8;
+        for (item_index, slot) in suffix.iter_mut().enumerate().take(clear_code as usize) {
+            *slot = item_index as u8;
         }
         let mut sub_cursor: usize = 0;
         let mut cur_block_end: usize = 0;
@@ -573,10 +573,10 @@ impl GifDecoder {
                 }
                 stack[sp] = first_char;
                 sp += 1;
-                let Some(p) = prev_code else {
+                let Some(point_val) = prev_code else {
                     return Err(GIF_ERR_LZW_CODE.to_string());
                 };
-                cur = p;
+                cur = point_val;
             }
             while cur >= clear_code {
                 if (cur as usize) >= GIF_LZW_MAX_TABLE || sp >= GIF_LZW_MAX_TABLE {
@@ -595,10 +595,10 @@ impl GifDecoder {
                 sp -= 1;
                 out_indices.push(stack[sp]);
             }
-            if let Some(p) = prev_code
+            if let Some(palette_val) = prev_code
                 && (next_code as usize) < GIF_LZW_MAX_TABLE
             {
-                prefix[next_code as usize] = p;
+                prefix[next_code as usize] = palette_val;
                 suffix[next_code as usize] = first_char;
                 next_code += 1;
                 if next_code == (1_u16 << code_size) && code_size < GIF_LZW_MAX_BITS {
@@ -745,9 +745,9 @@ impl GifStreamPlayer {
     /// - `Self` - Initialized streaming GIF player with reusable canvas.
     #[must_use]
     pub fn from_decoder(decoder: GifDecoder) -> Self {
-        let w: usize = decoder.get_logical_width() as usize;
-        let h: usize = decoder.get_logical_height() as usize;
-        let canvas_len: usize = w.saturating_mul(h).saturating_mul(4);
+        let width_val: usize = decoder.get_logical_width() as usize;
+        let height_val: usize = decoder.get_logical_height() as usize;
+        let canvas_len: usize = width_val.saturating_mul(height_val).saturating_mul(4);
         Self {
             decoder,
             canvas: vec![0; canvas_len],
@@ -764,7 +764,7 @@ impl GifStreamPlayer {
             visible: true,
             visibility_policy: GifVisibilityPolicy::PauseAndResumeFromCurrent,
             status: GifPlaybackStatus::Playing,
-            last_dirty_rect: GifDirtyRect::new(0, 0, w as u32, h as u32),
+            last_dirty_rect: GifDirtyRect::new(0, 0, width_val as u32, height_val as u32),
             cache_hits: 0,
             decode_count: 0,
         }
@@ -1158,21 +1158,22 @@ impl GifStreamPlayer {
     /// - `&Self` - Mutable streaming GIF player.
     /// - `GifDecodedFrame` - Composited frame to cache.
     fn insert_cache_bounded(&mut self, frame: GifDecodedFrame) {
-        let cfg: GifDecodeConfig = self.get_decoder().get_config();
+        let config_spec: GifDecodeConfig = self.get_decoder().get_config();
         let frame_bytes: usize = frame.get_image().get_pixels().len();
-        if cfg.get_max_predecode_frames() == 0 || frame_bytes > cfg.get_max_cache_bytes() {
-            return;
-        }
-        if self
-            .get_cache()
-            .iter()
-            .any(|e: &GifDecodedFrame| e.get_frame_index() == frame.get_frame_index())
+        if config_spec.get_max_predecode_frames() == 0
+            || frame_bytes > config_spec.get_max_cache_bytes()
         {
             return;
         }
+        if self.get_cache().iter().any(|event_ref: &GifDecodedFrame| {
+            event_ref.get_frame_index() == frame.get_frame_index()
+        }) {
+            return;
+        }
         while !self.get_cache().is_empty()
-            && (self.get_cache().len() >= cfg.get_max_predecode_frames()
-                || self.get_cache_bytes().saturating_add(frame_bytes) > cfg.get_max_cache_bytes())
+            && (self.get_cache().len() >= config_spec.get_max_predecode_frames()
+                || self.get_cache_bytes().saturating_add(frame_bytes)
+                    > config_spec.get_max_cache_bytes())
         {
             let Some(evicted) = self.get_mut_cache().pop_front() else {
                 break;
@@ -1470,8 +1471,8 @@ impl GifEncoder {
         out.push(gct_packed);
         out.push(0);
         out.push(0);
-        for i in 0..gct_entries {
-            let rgb: [u8; 3] = global_palette.get(i).copied().unwrap_or([0, 0, 0]);
+        for item_index in 0..gct_entries {
+            let rgb: [u8; 3] = global_palette.get(item_index).copied().unwrap_or([0, 0, 0]);
             out.extend_from_slice(&rgb);
         }
         if let Some(loops) = netscape_loop {
@@ -1513,8 +1514,8 @@ impl GifEncoder {
             let interlace_bit: u8 = if frame.get_interlaced() { 0x40 } else { 0x00 };
             out.push(lct_flag_bits | interlace_bit);
             if let Some(lpal) = frame.local_palette_slice() {
-                for i in 0..lct_entries {
-                    let rgb: [u8; 3] = lpal.get(i).copied().unwrap_or([0, 0, 0]);
+                for outer_index in 0..lct_entries {
+                    let rgb: [u8; 3] = lpal.get(outer_index).copied().unwrap_or([0, 0, 0]);
                     out.extend_from_slice(&rgb);
                 }
             }

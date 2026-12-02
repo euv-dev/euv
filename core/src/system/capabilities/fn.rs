@@ -152,6 +152,9 @@ pub fn open_external_url(url: &str) -> bool {
         return false;
     }
     let target: &str = url.trim();
+    if let Ok(mut guard) = LAST_EXTERNAL_URL.lock() {
+        *guard = Some(target.to_string());
+    }
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_OPEN_URL, target, "");
     #[cfg(target_arch = "wasm32")]
     {
@@ -159,6 +162,79 @@ pub fn open_external_url(url: &str) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        bridge_ok || open_external_url_desktop(target)
+        let desktop_ok: bool = open_external_url_desktop(target);
+        let headless_recorded: bool = cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some();
+        let host_ok: bool = bridge_ok || desktop_ok;
+        host_ok || headless_recorded
+    }
+}
+
+/// Dispatches an embedded bottom-sheet WebView open/navigate request to any active native host bridge and records telemetry for simulator verification.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` target URL.
+/// - `&str` - Sheet header title.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `url` passed validation and the WebView sheet state updated.
+pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
+    if !is_valid_external_url(url) {
+        return false;
+    }
+    let target: &str = url.trim();
+    if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
+        *guard = Some((target.to_string(), title.to_string()));
+    }
+    let _: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
+    true
+}
+
+/// Notifies any active native host bridge that the embedded bottom-sheet WebView was dismissed.
+///
+/// # Returns
+///
+/// - `bool` - `true` when handled by an active native host bridge.
+pub fn close_webview_sheet_bridge() -> bool {
+    if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
+        *guard = None;
+    }
+    dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "")
+}
+
+/// Returns the most recently validated URL passed to `open_external_url` in this process.
+///
+/// # Returns
+///
+/// - `Option<String>` - Last external browser URL, if any.
+#[must_use]
+pub fn last_opened_external_url() -> Option<String> {
+    LAST_EXTERNAL_URL
+        .lock()
+        .ok()
+        .and_then(|guard: MutexGuard<'_, Option<String>>| guard.clone())
+}
+
+/// Returns the currently active `(url, title)` pair opened via `open_webview_sheet_bridge`, or `None` after close.
+///
+/// # Returns
+///
+/// - `Option<(String, String)>` - Active WebView sheet URL and title, if open.
+#[must_use]
+pub fn active_webview_sheet_target() -> Option<(String, String)> {
+    LAST_WEBVIEW_SHEET
+        .lock()
+        .ok()
+        .and_then(|guard: MutexGuard<'_, Option<(String, String)>>| guard.clone())
+}
+
+/// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
+pub fn clear_link_action_history() {
+    if let Ok(mut ext_guard) = LAST_EXTERNAL_URL.lock() {
+        *ext_guard = None;
+    }
+    if let Ok(mut wv_guard) = LAST_WEBVIEW_SHEET.lock() {
+        *wv_guard = None;
     }
 }

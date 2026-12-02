@@ -35,7 +35,7 @@ fn main() {
         && let Some(dir) = args.get(pos + 1)
     {
         match capture_showcase_screenshots(Path::new(dir)) {
-            Ok(n) => println!("captured={n} dir={dir}"),
+            Ok(item_count) => println!("captured={item_count} dir={dir}"),
             Err(err) => eprintln!("{err}"),
         }
         return;
@@ -106,7 +106,7 @@ fn main() {
                     let mut dev_bridge: DevAutomationBridge = {
                         let bind_addr: String = env::var(ENV_AI_INSPECTOR_ADDR)
                             .ok()
-                            .filter(|s: &String| !s.trim().is_empty())
+                            .filter(|text_value: &String| !text_value.trim().is_empty())
                             .unwrap_or_else(|| DEV_AI_INSPECTOR_ADDR.to_string());
                         DevAutomationBridge::start(&bind_addr).with_hooks(state.build_ai_hooks())
                     };

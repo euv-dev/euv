@@ -102,11 +102,11 @@ impl Camera2D {
     /// - `Point` - Shake offset `(dx, dy)`.
     #[must_use]
     pub fn shake_offset(&self) -> Point {
-        let t: f32 = self.get_trauma();
-        if t <= 0.001 {
+        let blend_factor: f32 = self.get_trauma();
+        if blend_factor <= 0.001 {
             return Point::new(0.0, 0.0);
         }
-        let mag: f32 = t * t * self.get_max_shake();
+        let mag: f32 = blend_factor * blend_factor * self.get_max_shake();
         let phase: f32 = self.get_shake_time();
         Point::new((phase * 1.7).sin() * mag, (phase * 2.3).cos() * mag)
     }
@@ -210,20 +210,21 @@ impl Camera2D {
     /// - `Self` - Render-time interpolated 2D camera.
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         let p0: Point = self.get_position();
         let p1: Point = other.get_position();
         let Self { world_bounds, .. } = other;
         Self {
             position: Point::new(
-                p0.get_x() + (p1.get_x() - p0.get_x()) * k,
-                p0.get_y() + (p1.get_y() - p0.get_y()) * k,
+                p0.get_x() + (p1.get_x() - p0.get_x()) * entry_index,
+                p0.get_y() + (p1.get_y() - p0.get_y()) * entry_index,
             ),
-            zoom: self.get_zoom() + (other.get_zoom() - self.get_zoom()) * k,
-            trauma: self.get_trauma() + (other.get_trauma() - self.get_trauma()) * k,
-            max_shake: self.get_max_shake() + (other.get_max_shake() - self.get_max_shake()) * k,
+            zoom: self.get_zoom() + (other.get_zoom() - self.get_zoom()) * entry_index,
+            trauma: self.get_trauma() + (other.get_trauma() - self.get_trauma()) * entry_index,
+            max_shake: self.get_max_shake()
+                + (other.get_max_shake() - self.get_max_shake()) * entry_index,
             shake_time: self.get_shake_time()
-                + (other.get_shake_time() - self.get_shake_time()) * k,
+                + (other.get_shake_time() - self.get_shake_time()) * entry_index,
             world_bounds,
         }
     }
@@ -241,15 +242,15 @@ impl Camera2D {
     #[must_use]
     pub fn visible_world_rect(&self, viewport: Size) -> Rect {
         let zoom: f32 = self.get_zoom().max(0.25);
-        let w: f32 = viewport.get_width() / zoom;
-        let h: f32 = viewport.get_height() / zoom;
+        let width_val: f32 = viewport.get_width() / zoom;
+        let height_val: f32 = viewport.get_height() / zoom;
         let cam: Point = self.get_position();
         let pad: f32 = self.get_max_shake();
         Rect::new(
-            cam.get_x() - w * 0.5 - pad,
-            cam.get_y() - h * 0.5 - pad,
-            w + pad * 2.0,
-            h + pad * 2.0,
+            cam.get_x() - width_val * 0.5 - pad,
+            cam.get_y() - height_val * 0.5 - pad,
+            width_val + pad * 2.0,
+            height_val + pad * 2.0,
         )
     }
 }

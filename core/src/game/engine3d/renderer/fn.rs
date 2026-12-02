@@ -40,11 +40,11 @@ pub(crate) fn run_engine3d_job_loop(job: &Engine3dJob) {
 /// - `usize` - Inclusive start row/item index.
 /// - `usize` - Exclusive end row/item index.
 #[cfg(not(target_arch = "wasm32"))]
-fn invoke_engine3d_chunk<F>(ctx_ptr: usize, start: usize, end: usize)
+fn invoke_engine3d_chunk<CallbackFn>(ctx_ptr: usize, start: usize, end: usize)
 where
-    F: Fn(usize, usize) + Sync,
+    CallbackFn: Fn(usize, usize) + Sync,
 {
-    let work: &F = unsafe { &*(ctx_ptr as *const F) };
+    let work: &CallbackFn = unsafe { &*(ctx_ptr as *const CallbackFn) };
     work(start, end);
 }
 
@@ -54,10 +54,13 @@ where
 ///
 /// - `usize` - Total item count (e.g., tiles or rows).
 /// - `usize` - Minimum chunk granularity per worker claim.
-/// - `F` - Thread-safe range worker closure receiving `(start_idx, end_idx)`.
-pub(crate) fn parallel_for_ranges<F>(total_items: usize, chunk_size: usize, work: F)
-where
-    F: Fn(usize, usize) + Sync,
+/// - `CallbackFn` - Thread-safe range worker closure receiving `(start_idx, end_idx)`.
+pub(crate) fn parallel_for_ranges<CallbackFn>(
+    total_items: usize,
+    chunk_size: usize,
+    work: CallbackFn,
+) where
+    CallbackFn: Fn(usize, usize) + Sync,
 {
     if total_items == 0 {
         return;
@@ -81,7 +84,7 @@ where
             return;
         }
         let job: Engine3dJob = Engine3dJob {
-            trampoline: invoke_engine3d_chunk::<F>,
+            trampoline: invoke_engine3d_chunk::<CallbackFn>,
             ctx_ptr: (&raw const work) as usize,
             total_items,
             chunk_size: grain,

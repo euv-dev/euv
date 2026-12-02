@@ -86,8 +86,10 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
     assert!(segs.len() >= 3);
     assert!(
         segs.last()
-            .is_some_and(|s: &(String, String, bool, String, String)| {
-                s.0 == "皖ICP备2026006804号" && s.1 == "https://beian.miit.gov.cn/" && s.2
+            .is_some_and(|label_str: &(String, String, bool, String, String)| {
+                label_str.0 == "皖ICP备2026006804号"
+                    && label_str.1 == "https://beian.miit.gov.cn/"
+                    && label_str.2
             }),
         "ICP item must be strictly last: {segs:?}"
     );
@@ -96,9 +98,9 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
         assert!(!non_icp.2);
     }
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1200, 800).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let footer_root: NodeId = app.mount(move || mount_docs_footer(&site, tokens));
     let _: FrameStats = app.step_frame().expect("frame");
     let (row_count, texts, pipe_gaps): (usize, Vec<String>, Vec<(f32, f32)>) =
@@ -110,16 +112,16 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
                 let mut gaps: Vec<(f32, f32)> = Vec::new();
                 if let Some(&row_id) = root_kids.get(1) {
                     let items: Vec<NodeId> = tree.children_vec(row_id);
-                    for i in 0..items.len() {
-                        let is_pipe: bool = tree.get_node(items[i]).is_some_and(
-                            |n: &SceneNode| matches!(n.get_kind(), NodeKind::Text(t) if t == "|"),
+                    for item_index in 0..items.len() {
+                        let is_pipe: bool = tree.get_node(items[item_index]).is_some_and(
+                            |scene_node: &SceneNode| matches!(scene_node.get_kind(), NodeKind::Text(blend_factor) if blend_factor == "|"),
                         );
-                        if is_pipe && i > 0 && i + 1 < items.len() {
+                        if is_pipe && item_index > 0 && item_index + 1 < items.len() {
                             let prev_r: Rect =
-                                tree.node_screen_bounds(items[i - 1]).unwrap_or_default();
-                            let sep_r: Rect = tree.node_screen_bounds(items[i]).unwrap_or_default();
+                                tree.node_screen_bounds(items[item_index - 1]).unwrap_or_default();
+                            let sep_r: Rect = tree.node_screen_bounds(items[item_index]).unwrap_or_default();
                             let next_r: Rect =
-                                tree.node_screen_bounds(items[i + 1]).unwrap_or_default();
+                                tree.node_screen_bounds(items[item_index + 1]).unwrap_or_default();
                             let left_gap: f32 =
                                 sep_r.get_x() - (prev_r.get_x() + prev_r.get_width());
                             let right_gap: f32 =
@@ -134,10 +136,15 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
         );
     assert_eq!(row_count, 2);
     assert!(
-        !texts.iter().any(|t: &String| t.contains('·')),
+        !texts
+            .iter()
+            .any(|content_text: &String| content_text.contains('·')),
         "footer must never use middle-dot separators: {texts:?}"
     );
-    let pipe_count: usize = texts.iter().filter(|t: &&String| t.as_str() == "|").count();
+    let pipe_count: usize = texts
+        .iter()
+        .filter(|text_value: &&String| text_value.as_str() == "|")
+        .count();
     assert_eq!(pipe_count, segs.len().saturating_sub(1));
     assert_ne!(texts.first().map(String::as_str), Some("|"));
     assert_ne!(texts.last().map(String::as_str), Some("|"));
@@ -202,22 +209,23 @@ fn docs_parse_catalog_artifacts_supports_nested_success_data_envelope() {
 fn find_visible_a11y_point(app: &App, label: &str) -> Option<Point> {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label().as_str() == label)
+                if item_count
+                    .a11y_props_ref()
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label().as_str() == label)
                 {
-                    let b: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
-                    if b.get_width() > 2.0 && b.get_height() > 2.0 {
+                    let rect_bounds: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                    if rect_bounds.get_width() > 2.0 && rect_bounds.get_height() > 2.0 {
                         return Some(Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                            rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
                         ));
                     }
                 }
@@ -228,19 +236,19 @@ fn find_visible_a11y_point(app: &App, label: &str) -> Option<Point> {
     )
 }
 
-fn click_point_headless(app: &mut App, pt: Point) {
+fn click_point_headless(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     let _: FrameStats = app.step_frame().expect("click frame");
 }
@@ -268,9 +276,9 @@ fn docs_home_cards_have_zero_open_button_and_click_opens_new_tab() {
             sha,
             1795342100,
         )]);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1280, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
     let _: FrameStats = app.step_frame().expect("frame");
@@ -283,7 +291,9 @@ fn docs_home_cards_have_zero_open_button_and_click_opens_new_tab() {
         Vec::new(),
     );
     assert!(
-        !all_texts.iter().any(|t: &String| t.trim() == "Open"),
+        !all_texts
+            .iter()
+            .any(|label_str: &String| label_str.trim() == "Open"),
         "Home cards must not render any Open button: {all_texts:?}"
     );
     let feat_pt: Point =
@@ -330,9 +340,9 @@ fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search
     let active_route: Signal<String> = Signal::new("/guide/intro".to_string());
     let state: DocsViewerState =
         DocsViewerState::new(site, active_route, Signal::new(String::new()), tokens);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1440, 900).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1440, 900).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
     let _: FrameStats = app.step_frame().expect("frame");
@@ -341,12 +351,12 @@ fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search
             tree.get_nodes()
                 .iter()
                 .enumerate()
-                .any(|(idx, n): (usize, &SceneNode)| {
-                    if !n.get_alive() {
+                .any(|(idx, scene_node): (usize, &SceneNode)| {
+                    if !scene_node.get_alive() {
                         return false;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    tree.is_node_visible(nid) && matches!(n.get_kind(), NodeKind::Input(_))
+                    let nid: NodeId = NodeId::new(idx as u32, scene_node.get_generation());
+                    tree.is_node_visible(nid) && matches!(scene_node.get_kind(), NodeKind::Input(_))
                 })
         },
         false,
@@ -405,7 +415,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     reset_reactive_runtime();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d: Duration| d.as_nanos())
+        .map(|delta_val: Duration| delta_val.as_nanos())
         .unwrap_or(0);
     let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-docs-tree-{stamp}"));
     let _: io::Result<()> = fs::create_dir_all(tmp_dir.join("euv/core"));
@@ -457,7 +467,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     assert_eq!(tree[0].try_get_route().as_deref(), Some("/"));
     let euv_dir: &DocCatalogNode = tree
         .iter()
-        .find(|n: &&DocCatalogNode| n.get_key() == "euv")
+        .find(|item_count: &&DocCatalogNode| item_count.get_key() == "euv")
         .expect("euv dir");
     assert!(euv_dir.get_is_dir());
     assert!(euv_dir.get_has_own_content());
@@ -465,21 +475,21 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
         euv_dir
             .get_children()
             .last()
-            .map(|c: &DocCatalogNode| c.get_title().as_str()),
+            .map(|char_item: &DocCatalogNode| char_item.get_title().as_str()),
         Some("开源许可证"),
         "order: 999 LICENSE.md must sort last"
     );
     let core_dir: &DocCatalogNode = euv_dir
         .get_children()
         .iter()
-        .find(|n: &&DocCatalogNode| n.get_key() == "euv/core")
+        .find(|node_entry: &&DocCatalogNode| node_entry.get_key() == "euv/core")
         .expect("euv/core dir");
     assert!(core_dir.get_index_disabled());
     assert_eq!(core_dir.get_children().len(), 1);
     assert_eq!(core_dir.get_children()[0].get_title(), "应用框架");
     let essay_dir: &DocCatalogNode = tree
         .iter()
-        .find(|n: &&DocCatalogNode| n.get_key() == "essay")
+        .find(|normal_vec: &&DocCatalogNode| normal_vec.get_key() == "essay")
         .expect("essay dir");
     assert!(!essay_dir.get_has_own_content());
     assert_eq!(
@@ -489,7 +499,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     let private_dir: &DocCatalogNode = essay_dir
         .get_children()
         .iter()
-        .find(|n: &&DocCatalogNode| n.get_key() == "essay/private")
+        .find(|total_len: &&DocCatalogNode| total_len.get_key() == "essay/private")
         .expect("essay/private dir");
     assert_eq!(private_dir.get_expanded_pref(), Some(false));
     assert_eq!(private_dir.get_order(), 2);
@@ -517,9 +527,9 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
         Signal::new(String::new()),
         tokens,
     );
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1280, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
     let _: FrameStats = app.step_frame().expect("frame");
@@ -548,7 +558,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     assert!(
         !locked_texts
             .iter()
-            .any(|t: &String| t.contains("Secret diary content"))
+            .any(|label_str: &String| label_str.contains("Secret diary content"))
     );
     assert!(!state.try_unlock_password("essay", "wrong"));
     assert!(state.try_unlock_password("essay", "essay"));
@@ -564,7 +574,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     assert!(
         unlocked_texts
             .iter()
-            .any(|t: &String| t.contains("Secret diary content"))
+            .any(|content_text: &String| content_text.contains("Secret diary content"))
     );
 }
 
@@ -573,7 +583,7 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
     reset_reactive_runtime();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d: Duration| d.as_nanos())
+        .map(|delta_val: Duration| delta_val.as_nanos())
         .unwrap_or(0);
     let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-docs-cohesion-{stamp}"));
     let _: io::Result<()> = fs::create_dir_all(tmp_dir.join("essay/public"));
@@ -630,9 +640,9 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
         "/z-last/deep/target"
     );
     assert_eq!(state.get_active_toc_slug().get_untracked(), "alpha-section");
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let mut app: App = App::headless(cfg).expect("headless cohesion app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless cohesion app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
     let _: FrameStats = app.step_frame().expect("frame 1");
@@ -669,7 +679,9 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
             }
             let sy: f32 = tree
                 .get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|scene_node: &SceneNode| {
+                    scene_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(0.0);
             let sb: Rect = tree.node_screen_bounds(scroll_id).unwrap_or_default();
             let tb: Rect = tree.node_screen_bounds(target_row).unwrap_or_default();
@@ -701,19 +713,19 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
                     found_logo = true;
                 }
                 if let NodeKind::Text(txt) = node.get_kind() {
-                    let ts: TextStyle = node.style_ref().get_text();
+                    let text_style: TextStyle = node.style_ref().get_text();
                     if (txt.contains("文档 01") || txt.contains("Alpha Section"))
-                        && ts.get_font_size() <= 14.0
-                        && (ts.get_weight() == FontWeight::Bold
-                            || ts.get_weight() == FontWeight::SemiBold)
+                        && text_style.get_font_size() <= 14.0
+                        && (text_style.get_weight() == FontWeight::Bold
+                            || text_style.get_weight() == FontWeight::SemiBold)
                     {
                         bold_violations += 1;
                     }
                     if txt.contains("MIT 许可") {
-                        mit_style = Some((ts.get_weight(), ts.get_color()));
+                        mit_style = Some((text_style.get_weight(), text_style.get_color()));
                     }
                     if txt.contains("皖ICP备2026006804号") {
-                        icp_style = Some((ts.get_weight(), ts.get_color()));
+                        icp_style = Some((text_style.get_weight(), text_style.get_color()));
                     }
                 }
                 for child in tree.children_vec(nid).into_iter() {
@@ -776,8 +788,8 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
                     .get_paint()
                     .get_transform()
                     .get_translate_y();
-                let w: f32 = node.get_layout_box().get_bounds().get_width();
-                if (w - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0
+                let width_val: f32 = node.get_layout_box().get_bounds().get_width();
+                if (width_val - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0
                     && ty > 50.0
                     && let Some(sb) = tree.node_screen_bounds(nid)
                 {
@@ -956,9 +968,9 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
         Signal::new(String::new()),
         tokens,
     );
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let mut app: App = App::headless(cfg.clone()).expect("headless docs toc app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
+    let mut app: App = App::headless(config_spec.clone()).expect("headless docs toc app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
     let _: FrameStats = app.step_frame().expect("frame 1");
@@ -976,8 +988,8 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
             let tb: Rect = tree
                 .children_iter(active_row_id)
                 .find_map(|cid: NodeId| {
-                    let n: &SceneNode = tree.get_node(cid)?;
-                    matches!(n.get_kind(), NodeKind::Text(_))
+                    let scene_node: &SceneNode = tree.get_node(cid)?;
+                    matches!(scene_node.get_kind(), NodeKind::Text(_))
                         .then(|| tree.node_screen_bounds(cid))
                         .flatten()
                 })
@@ -1017,8 +1029,8 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
             let tb: Rect = tree
                 .children_iter(home_row_id)
                 .find_map(|cid: NodeId| {
-                    let n: &SceneNode = tree.get_node(cid)?;
-                    matches!(n.get_kind(), NodeKind::Text(_))
+                    let target_node: &SceneNode = tree.get_node(cid)?;
+                    matches!(target_node.get_kind(), NodeKind::Text(_))
                         .then(|| tree.node_screen_bounds(cid))
                         .flatten()
                 })
@@ -1051,12 +1063,12 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
                             if let Some(a11y) = node.a11y_props_ref()
                                 && a11y.get_role() == A11yRole::Link
                                 && a11y.get_label() == toc_label
-                                && let Some(b) = tree.node_screen_bounds(nid)
-                                && b.get_x() > 900.0
+                                && let Some(blue_val) = tree.node_screen_bounds(nid)
+                                && blue_val.get_x() > 900.0
                             {
                                 return Some(Point::new(
-                                    b.get_x() + b.get_width() * 0.5,
-                                    b.get_y() + b.get_height() * 0.5,
+                                    blue_val.get_x() + blue_val.get_width() * 0.5,
+                                    blue_val.get_y() + blue_val.get_height() * 0.5,
                                 ));
                             }
                             stack.extend(tree.children_iter(nid));
@@ -1067,10 +1079,11 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
                 None,
             )
             .expect("right TOC link point");
-        let ev: PointerEvent = PointerEvent::mouse(toc_btn_pt.get_x(), toc_btn_pt.get_y());
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        let point_coords: PointerEvent =
+            PointerEvent::mouse(toc_btn_pt.get_x(), toc_btn_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, point_coords));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
         let _: FrameStats = app.step_frame().expect("toc click frame");
         assert_eq!(
             state.get_active_toc_slug().get_untracked(),
@@ -1094,7 +1107,7 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
     let _: bool = state_reload
         .get_pending_anchor_scroll()
         .set_if_changed(Some("bottom-second-last".to_string()));
-    let mut app_reload: App = App::headless(cfg).expect("headless reload app");
+    let mut app_reload: App = App::headless(config_spec).expect("headless reload app");
     let st_reload_m: DocsViewerState = state_reload.clone();
     let _: NodeId = app_reload.mount(move || mount_docs_viewer_with_state(&st_reload_m));
     let _: FrameStats = app_reload.step_frame().expect("reload frame 1");
@@ -1110,9 +1123,9 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
             let outlet: NodeId = state_reload.get_outlet_root().get();
             tree.children_iter(outlet)
                 .filter_map(|cid: NodeId| {
-                    let n: &SceneNode = tree.get_node(cid)?;
-                    matches!(n.get_kind(), NodeKind::ScrollView)
-                        .then(|| n.get_layout_box().get_scroll_offset().get_y())
+                    let node_entry: &SceneNode = tree.get_node(cid)?;
+                    matches!(node_entry.get_kind(), NodeKind::ScrollView)
+                        .then(|| node_entry.get_layout_box().get_scroll_offset().get_y())
                 })
                 .fold(0.0f32, f32::max)
         },

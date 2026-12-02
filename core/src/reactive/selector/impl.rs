@@ -69,8 +69,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `u8` - Input byte.
     #[inline(always)]
-    fn write_u8(&mut self, i: u8) {
-        self.mix_word(u64::from(i));
+    fn write_u8(&mut self, item_index: u8) {
+        self.mix_word(u64::from(item_index));
     }
 
     /// Feeds a `u16` directly into the FxHash accumulator.
@@ -80,8 +80,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `u16` - Input 16-bit integer.
     #[inline(always)]
-    fn write_u16(&mut self, i: u16) {
-        self.mix_word(u64::from(i));
+    fn write_u16(&mut self, item_index: u16) {
+        self.mix_word(u64::from(item_index));
     }
 
     /// Feeds a `u32` directly into the FxHash accumulator.
@@ -91,8 +91,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `u32` - Input 32-bit integer.
     #[inline(always)]
-    fn write_u32(&mut self, i: u32) {
-        self.mix_word(u64::from(i));
+    fn write_u32(&mut self, item_index: u32) {
+        self.mix_word(u64::from(item_index));
     }
 
     /// Feeds a `u64` directly into the FxHash accumulator.
@@ -102,8 +102,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `u64` - Input 64-bit integer.
     #[inline(always)]
-    fn write_u64(&mut self, i: u64) {
-        self.mix_word(i);
+    fn write_u64(&mut self, item_index: u64) {
+        self.mix_word(item_index);
     }
 
     /// Feeds a `usize` directly into the FxHash accumulator.
@@ -113,8 +113,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `usize` - Input pointer-sized integer.
     #[inline(always)]
-    fn write_usize(&mut self, i: usize) {
-        self.mix_word(i as u64);
+    fn write_usize(&mut self, item_index: usize) {
+        self.mix_word(item_index as u64);
     }
 
     /// Feeds an `i32` directly into the FxHash accumulator.
@@ -124,8 +124,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `i32` - Input signed 32-bit integer.
     #[inline(always)]
-    fn write_i32(&mut self, i: i32) {
-        self.mix_word(i as u64);
+    fn write_i32(&mut self, item_index: i32) {
+        self.mix_word(item_index as u64);
     }
 
     /// Feeds an `i64` directly into the FxHash accumulator.
@@ -135,8 +135,8 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `i64` - Input signed 64-bit integer.
     #[inline(always)]
-    fn write_i64(&mut self, i: i64) {
-        self.mix_word(i as u64);
+    fn write_i64(&mut self, item_index: i64) {
+        self.mix_word(item_index as u64);
     }
 
     /// Feeds an `isize` directly into the FxHash accumulator.
@@ -146,15 +146,15 @@ impl Hasher for SelectorFxHasher {
     /// - `&Self` - Mutable hasher reference.
     /// - `isize` - Input signed pointer-sized integer.
     #[inline(always)]
-    fn write_isize(&mut self, i: isize) {
-        self.mix_word(i as u64);
+    fn write_isize(&mut self, item_index: isize) {
+        self.mix_word(item_index as u64);
     }
 }
 
 /// Fast open-addressed hash table operations for `SelectorTable<K>`.
-impl<K> SelectorTable<K>
+impl<KeyType> SelectorTable<KeyType>
 where
-    K: Eq + Hash,
+    KeyType: Eq + Hash,
 {
     /// Creates an empty table with zero heap allocations until the first insert.
     ///
@@ -174,14 +174,14 @@ where
     ///
     /// # Arguments
     ///
-    /// - `&K` - Key reference to hash.
+    /// - `&KeyType` - Key reference to hash.
     ///
     /// # Returns
     ///
     /// - `u64` - Computed 64-bit hash value.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn hash_key(key: &K) -> u64 {
+    pub(crate) fn hash_key(key: &KeyType) -> u64 {
         let mut hasher: SelectorFxHasher = SelectorFxHasher::default();
         key.hash(&mut hasher);
         hasher.finish()
@@ -192,14 +192,14 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Table reference.
-    /// - `&K` - Key to look up.
+    /// - `&KeyType` - Key to look up.
     ///
     /// # Returns
     ///
     /// - `Option<Signal<bool>>` - Registered signal if present.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn get(&self, key: &K) -> Option<Signal<bool>> {
+    pub(crate) fn get(&self, key: &KeyType) -> Option<Signal<bool>> {
         let Self { entries, .. } = self;
         if entries.is_empty() {
             return None;
@@ -213,7 +213,7 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Table reference.
-    /// - `&K` - Key to look up.
+    /// - `&KeyType` - Key to look up.
     /// - `u64` - Precomputed 64-bit FxHash digest of `key`.
     ///
     /// # Returns
@@ -221,7 +221,7 @@ where
     /// - `Option<Signal<bool>>` - Registered signal if present.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn get_with_hash(&self, key: &K, hash: u64) -> Option<Signal<bool>> {
+    pub(crate) fn get_with_hash(&self, key: &KeyType, hash: u64) -> Option<Signal<bool>> {
         let Self { entries, .. } = self;
         let cap: usize = entries.len();
         if cap == 0 {
@@ -230,7 +230,7 @@ where
         let mask: usize = cap - 1;
         let mut idx: usize = (hash as usize) & mask;
         loop {
-            let slot: &SelectorEntry<K> = entries[idx].as_ref()?;
+            let slot: &SelectorEntry<KeyType> = entries[idx].as_ref()?;
             if slot.hash == hash && slot.key == *key {
                 return Some(slot.signal);
             }
@@ -243,17 +243,17 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Mutable table reference.
-    /// - `K` - Key to insert.
+    /// - `KeyType` - Key to insert.
     /// - `u64` - Precomputed 64-bit FxHash digest of `key`.
     /// - `Signal<bool>` - Boolean selection signal for `key`.
-    pub(crate) fn insert_with_hash(&mut self, key: K, hash: u64, signal: Signal<bool>) {
+    pub(crate) fn insert_with_hash(&mut self, key: KeyType, hash: u64, signal: Signal<bool>) {
         let Self { entries, len } = self;
         let cur_cap: usize = entries.len();
         if cur_cap == 0 {
             *entries = (0..SELECTOR_INITIAL_BUCKETS).map(|_: usize| None).collect();
         } else if (*len + 1) * 10 >= cur_cap * 7 {
             let next_cap: usize = cur_cap.saturating_mul(2);
-            let mut next_entries: Vec<Option<SelectorEntry<K>>> =
+            let mut next_entries: Vec<Option<SelectorEntry<KeyType>>> =
                 (0..next_cap).map(|_: usize| None).collect();
             let next_mask: usize = next_cap - 1;
             for entry in entries.drain(..).flatten() {
@@ -306,36 +306,36 @@ where
 }
 
 /// Keyed O(1) selection operations for `Selector<K>`.
-impl<K> Selector<K>
+impl<KeyType> Selector<KeyType>
 where
-    K: Clone + Eq + Hash + 'static,
+    KeyType: Clone + Eq + Hash + 'static,
 {
     /// Creates a selector tracking the key returned by `source`.
     ///
     /// # Arguments
     ///
-    /// - `F` - Reactive key producer closure.
+    /// - `CallbackFn` - Reactive key producer closure.
     ///
     /// # Returns
     ///
     /// - `Self` - Selector instance supporting O(1) per-key selection checks.
     #[must_use]
-    pub fn new<F>(mut source: F) -> Self
+    pub fn new<CallbackFn>(mut source: CallbackFn) -> Self
     where
-        F: FnMut() -> K + 'static,
+        CallbackFn: FnMut() -> KeyType + 'static,
     {
-        let state: Rc<RefCell<SelectorState<K>>> = Rc::new(RefCell::new(SelectorState {
+        let state: Rc<RefCell<SelectorState<KeyType>>> = Rc::new(RefCell::new(SelectorState {
             active_key: None,
             active_sig: None,
             table: SelectorTable::new(),
         }));
-        let state_clone: Rc<RefCell<SelectorState<K>>> = state.clone();
+        let state_clone: Rc<RefCell<SelectorState<KeyType>>> = state.clone();
         let watcher: Effect = Effect::new(move || {
-            let next_key: K = source();
+            let next_key: KeyType = source();
             let (old_id, new_id): (Option<SignalId>, Option<SignalId>) = state_clone
                 .try_borrow_mut()
                 .ok()
-                .map(|mut guard: RefMut<'_, SelectorState<K>>| {
+                .map(|mut guard: RefMut<'_, SelectorState<KeyType>>| {
                     let SelectorState {
                         active_key,
                         active_sig,
@@ -358,7 +358,7 @@ where
                 return;
             }
             let should_flush: bool = with_runtime(
-                |rt: &mut ReactiveRuntime| rt.write_selector_pair(old_id, new_id),
+                |runtime_ref: &mut ReactiveRuntime| runtime_ref.write_selector_pair(old_id, new_id),
                 false,
             );
             if should_flush {
@@ -373,15 +373,15 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Selector reference.
-    /// - `K` - Key to test for active selection.
+    /// - `KeyType` - Key to test for active selection.
     ///
     /// # Returns
     ///
     /// - `bool` - True when `key` equals the active selected key.
     #[must_use]
-    pub fn is_selected(&self, key: K) -> bool {
+    pub fn is_selected(&self, key: KeyType) -> bool {
         let Self { state, .. } = self;
-        let hash: u64 = SelectorTable::<K>::hash_key(&key);
+        let hash: u64 = SelectorTable::<KeyType>::hash_key(&key);
         let sig: Signal<bool> = match state.try_borrow_mut() {
             Ok(mut guard) => {
                 let SelectorState {
@@ -392,7 +392,8 @@ where
                 if let Some(found) = table.get_with_hash(&key, hash) {
                     found
                 } else {
-                    let is_active: bool = active_key.as_ref().is_some_and(|cur: &K| *cur == key);
+                    let is_active: bool =
+                        active_key.as_ref().is_some_and(|cur: &KeyType| *cur == key);
                     let created: Signal<bool> = Signal::new(is_active);
                     table.insert_with_hash(key, hash, created);
                     if is_active {
@@ -417,7 +418,7 @@ where
         let signals: Vec<Signal<bool>> = state
             .try_borrow_mut()
             .ok()
-            .map(|mut guard: RefMut<'_, SelectorState<K>>| {
+            .map(|mut guard: RefMut<'_, SelectorState<KeyType>>| {
                 let SelectorState {
                     active_key,
                     active_sig,
@@ -430,9 +431,9 @@ where
             .unwrap_or_default();
         if !signals.is_empty() {
             with_runtime(
-                |rt: &mut ReactiveRuntime| {
+                |runtime_ref: &mut ReactiveRuntime| {
                     for sig in signals.into_iter() {
-                        let _: SignalSlot = rt.dispose_signal(sig.id());
+                        let _: SignalSlot = runtime_ref.dispose_signal(sig.id());
                     }
                 },
                 (),

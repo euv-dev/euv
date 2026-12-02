@@ -702,8 +702,9 @@ pub struct DemoOpenWorld3DScene {
     /// Monotonic fixed simulation tick counter for 3D snapshot commits.
     #[get(type(copy))]
     pub(crate) ticks: u64,
-    /// Cached rendered 3D world frame reused across HUD-only overlay updates without re-ray-tracing.
-    pub(crate) cached_world_frame: Option<ImageBuffer>,
+    /// Zero-copy cached rendered 3D world frame handle reused across HUD-only overlay updates without memcpy or re-ray-tracing.
+    #[get(skip)]
+    pub(crate) cached_world_frame: Option<PooledFrameRef>,
     /// World revision matching `cached_world_frame`.
     #[get(type(copy))]
     pub(crate) cached_world_rev: u64,
@@ -716,4 +717,7 @@ pub struct DemoOpenWorld3DScene {
     /// Active quality configuration matching `cached_world_frame`.
     #[get(type(copy))]
     pub(crate) cached_quality: RenderQualityConfig,
+    /// Measured render duration of the most recent active 3D world frame in milliseconds for closed-loop frame pacing.
+    #[get(type(copy))]
+    pub(crate) last_render_ms: f32,
 }

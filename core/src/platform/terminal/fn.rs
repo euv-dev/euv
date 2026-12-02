@@ -269,13 +269,13 @@ pub fn terminal_query_pty_size() -> (u16, u16) {
     {
         let env_cols: u16 = env::var(ENV_COLUMNS)
             .ok()
-            .and_then(|v: String| v.trim().parse::<u16>().ok())
-            .filter(|v: &u16| *v > 0)
+            .and_then(|text_value: String| text_value.trim().parse::<u16>().ok())
+            .filter(|item_val: &u16| *item_val > 0)
             .unwrap_or(TERMINAL_DEFAULT_COLS);
         let env_rows: u16 = env::var(ENV_LINES)
             .ok()
-            .and_then(|v: String| v.trim().parse::<u16>().ok())
-            .filter(|v: &u16| *v > 0)
+            .and_then(|label_str: String| label_str.trim().parse::<u16>().ok())
+            .filter(|tex_v: &u16| *tex_v > 0)
             .unwrap_or(TERMINAL_DEFAULT_ROWS);
         (env_cols, env_rows)
     }
@@ -450,9 +450,10 @@ pub fn terminal_read_pty_bytes(timeout_ms: i32) -> Vec<u8> {
                 return Vec::new();
             }
             let mut buf: [u8; 256] = [0; 256];
-            let n: isize = read(UNIX_STDIN_FD, buf.as_mut_ptr().cast::<c_void>(), buf.len());
-            if n > 0 {
-                buf[..(n as usize)].to_vec()
+            let item_count: isize =
+                read(UNIX_STDIN_FD, buf.as_mut_ptr().cast::<c_void>(), buf.len());
+            if item_count > 0 {
+                buf[..(item_count as usize)].to_vec()
             } else {
                 Vec::new()
             }
@@ -583,7 +584,7 @@ pub(crate) fn terminal_parse_sgr_mouse(
         _ => PointerButton::Primary,
     };
     let is_motion: bool = (code & 32) != 0;
-    let ev: PointerEvent = PointerEvent::new(
+    let point_coords: PointerEvent = PointerEvent::new(
         1,
         PointerDevice::Mouse,
         pos,
@@ -592,11 +593,11 @@ pub(crate) fn terminal_parse_sgr_mouse(
         mods,
     );
     if is_motion {
-        Some(WindowEvent::PointerMove(wid, ev))
+        Some(WindowEvent::PointerMove(wid, point_coords))
     } else if pressed {
-        Some(WindowEvent::PointerDown(wid, ev))
+        Some(WindowEvent::PointerDown(wid, point_coords))
     } else {
-        Some(WindowEvent::PointerUp(wid, ev))
+        Some(WindowEvent::PointerUp(wid, point_coords))
     }
 }
 

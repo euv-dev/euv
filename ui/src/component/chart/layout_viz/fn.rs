@@ -11,7 +11,7 @@ use super::*;
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_treemap_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     tm: &EuvChartTreemapSeries,
@@ -30,7 +30,7 @@ pub(crate) fn render_treemap_series(
         hits,
     };
     render_treemap_level(
-        dl,
+        display_list,
         &mut walk,
         tm.get_nodes(),
         plot,
@@ -50,7 +50,7 @@ pub(crate) fn render_treemap_series(
 /// - `&[Color]` - Categorical palette.
 /// - `Option<Color>` - Optional inherited ancestor color.
 fn render_treemap_level(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     walk: &mut TreemapWalk<'_>,
     nodes: &[EuvChartHierarchyNode],
     bounds: Rect,
@@ -63,14 +63,21 @@ fn render_treemap_level(
     let mut indexed: Vec<(usize, f32)> = nodes
         .iter()
         .enumerate()
-        .map(|(i, n): (usize, &EuvChartHierarchyNode)| (i, n.total_value().max(0.0)))
-        .filter(|&(_, w): &(usize, f32)| w > 0.0)
+        .map(
+            |(item_index, item_count): (usize, &EuvChartHierarchyNode)| {
+                (item_index, item_count.total_value().max(0.0))
+            },
+        )
+        .filter(|&(_, width_val): &(usize, f32)| width_val > 0.0)
         .collect();
     if indexed.is_empty() {
         return;
     }
-    indexed.sort_by(|a: &(usize, f32), b: &(usize, f32)| {
-        b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal)
+    indexed.sort_by(|alpha_val: &(usize, f32), blue_val: &(usize, f32)| {
+        blue_val
+            .1
+            .partial_cmp(&alpha_val.1)
+            .unwrap_or(Ordering::Equal)
     });
     let rects: Vec<(usize, Rect)> = squarify_rects(&indexed, bounds);
     let pal_len: usize = palette.len().max(1);
@@ -95,7 +102,7 @@ fn render_treemap_level(
             }
         });
         let has_children: bool = !node.get_children().is_empty();
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect,
             color: if has_children {
                 base_col.multiply_alpha(0.28)
@@ -113,7 +120,7 @@ fn render_treemap_level(
                 0.0
             };
             if header_h > 0.0 {
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(rect.get_x(), rect.get_y(), rect.get_width(), header_h),
                     color: base_col,
                     radius: CornerRadius::new(walk.corner_radius, walk.corner_radius, 0.0, 0.0),
@@ -121,7 +128,7 @@ fn render_treemap_level(
                 });
                 if rect.get_width() >= 28.0 {
                     draw_label(
-                        dl,
+                        display_list,
                         Rect::new(
                             rect.get_x() + 4.0,
                             rect.get_y() + 2.0,
@@ -143,7 +150,7 @@ fn render_treemap_level(
                 (rect.get_height() - header_h - 4.0).max(1.0),
             );
             render_treemap_level(
-                dl,
+                display_list,
                 walk,
                 node.get_children(),
                 inner,
@@ -154,7 +161,7 @@ fn render_treemap_level(
             let ink: Color = contrast_ink_for(base_col);
             if rect.get_width() >= 34.0 && rect.get_height() >= 18.0 {
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(
                         rect.get_x() + 4.0,
                         rect.get_y() + 4.0,
@@ -169,7 +176,7 @@ fn render_treemap_level(
                 );
                 if rect.get_height() >= 34.0 {
                     draw_label(
-                        dl,
+                        display_list,
                         Rect::new(
                             rect.get_x() + 4.0,
                             rect.get_y() + 18.0,
@@ -214,7 +221,10 @@ fn render_treemap_level(
 fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
     let mut out: Vec<(usize, Rect)> = Vec::with_capacity(items.len());
     let mut rem: Rect = bounds;
-    let mut rem_weight: f32 = items.iter().map(|&(_, w): &(usize, f32)| w).sum();
+    let mut rem_weight: f32 = items
+        .iter()
+        .map(|&(_, width_val): &(usize, f32)| width_val)
+        .sum();
     let mut cursor: usize = 0;
     while cursor < items.len()
         && rem_weight > 1e-6
@@ -228,7 +238,7 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
         let mut best_worst: f32 = worst_aspect(
             items[cursor..row_end]
                 .iter()
-                .map(|&(_, w): &(usize, f32)| w * rem_area / rem_weight),
+                .map(|&(_, span_width): &(usize, f32)| span_width * rem_area / rem_weight),
             short_side,
         );
         while row_end < items.len() {
@@ -236,7 +246,7 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
             let cand_worst: f32 = worst_aspect(
                 items[cursor..=row_end]
                     .iter()
-                    .map(|&(_, w): &(usize, f32)| w * rem_area / rem_weight),
+                    .map(|&(_, weight_val): &(usize, f32)| weight_val * rem_area / rem_weight),
                 short_side,
             );
             if cand_worst <= best_worst {
@@ -252,10 +262,10 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
         if vertical_strip {
             let strip_w: f32 = rem.get_width() * frac;
             let mut y_cur: f32 = rem.get_y();
-            for &(idx, w) in items[cursor..row_end].iter() {
-                let h: f32 = rem.get_height() * (w / row_weight.max(1e-6));
-                out.push((idx, Rect::new(rem.get_x(), y_cur, strip_w, h)));
-                y_cur += h;
+            for &(idx, width_val_primary) in items[cursor..row_end].iter() {
+                let height_val: f32 = rem.get_height() * (width_val_primary / row_weight.max(1e-6));
+                out.push((idx, Rect::new(rem.get_x(), y_cur, strip_w, height_val)));
+                y_cur += height_val;
             }
             rem = Rect::new(
                 rem.get_x() + strip_w,
@@ -266,8 +276,8 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
         } else {
             let strip_h: f32 = rem.get_height() * frac;
             let mut x_cur: f32 = rem.get_x();
-            for &(idx, w) in items[cursor..row_end].iter() {
-                let w_px: f32 = rem.get_width() * (w / row_weight.max(1e-6));
+            for &(idx, width_val_secondary) in items[cursor..row_end].iter() {
+                let w_px: f32 = rem.get_width() * (width_val_secondary / row_weight.max(1e-6));
                 out.push((idx, Rect::new(x_cur, rem.get_y(), w_px, strip_h)));
                 x_cur += w_px;
             }
@@ -288,22 +298,22 @@ fn squarify_rects(items: &[(usize, f32)], bounds: Rect) -> Vec<(usize, Rect)> {
 ///
 /// # Arguments
 ///
-/// - `I` - Iterator yielding scaled tile areas inside the strip.
+/// - `IdValue` - Iterator yielding scaled tile areas inside the strip.
 /// - `f32` - Length of the strip edge.
 ///
 /// # Returns
 ///
 /// - `f32` - Maximum aspect ratio (`>= 1.0`).
 #[must_use]
-fn worst_aspect<I>(areas: I, side: f32) -> f32
+fn worst_aspect<IdValue>(areas: IdValue, side: f32) -> f32
 where
-    I: Iterator<Item = f32>,
+    IdValue: Iterator<Item = f32>,
 {
     let mut sum: f32 = 0.0;
     let mut min_a: f32 = f32::INFINITY;
     let mut max_a: f32 = 0.0;
-    for a in areas {
-        let safe: f32 = a.max(1e-4);
+    for alpha_val in areas {
+        let safe: f32 = alpha_val.max(1e-4);
         sum += safe;
         min_a = min_a.min(safe);
         max_a = max_a.max(safe);
@@ -327,7 +337,7 @@ where
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_sankey_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     sankey: &EuvChartSankeySeries,
@@ -339,14 +349,14 @@ pub(crate) fn render_sankey_series(
         return;
     }
     let mut name_to_idx: HashMap<&str, usize> = HashMap::new();
-    for (i, n) in nodes.iter().enumerate() {
-        let _: Option<usize> = name_to_idx.insert(n.get_name().as_str(), i);
+    for (item_index, item_count) in nodes.iter().enumerate() {
+        let _: Option<usize> = name_to_idx.insert(item_count.get_name().as_str(), item_index);
     }
     let n_count: usize = nodes.len();
     let mut depths: Vec<usize> = vec![0; n_count];
-    for (i, n) in nodes.iter().enumerate() {
-        if let Some(d) = n.depth_opt() {
-            depths[i] = d;
+    for (outer_index, node_entry) in nodes.iter().enumerate() {
+        if let Some(delta_val) = node_entry.depth_opt() {
+            depths[outer_index] = delta_val;
         }
     }
     for _ in 0..n_count {
@@ -369,13 +379,13 @@ pub(crate) fn render_sankey_series(
     let mut in_flow: Vec<f32> = vec![0.0; n_count];
     let mut out_flow: Vec<f32> = vec![0.0; n_count];
     for link in sankey.get_links().iter() {
-        let v: f32 = link.get_value().max(0.0);
+        let item_val: f32 = link.get_value().max(0.0);
         if let (Some(&s_i), Some(&t_i)) = (
             name_to_idx.get(link.get_source().as_str()),
             name_to_idx.get(link.get_target().as_str()),
         ) {
-            out_flow[s_i] += v;
-            in_flow[t_i] += v;
+            out_flow[s_i] += item_val;
+            in_flow[t_i] += item_val;
         }
     }
     let max_depth: usize = depths.iter().copied().max().unwrap_or(0);
@@ -386,14 +396,14 @@ pub(crate) fn render_sankey_series(
     let usable_w: f32 = (plot.get_width() - 12.0 - node_w).max(20.0);
     let pal_len: usize = frame.get_palette().len().max(1);
     let mut boxes: Vec<SankeyNodeBox> = Vec::with_capacity(n_count);
-    for i in 0..n_count {
+    for step_index in 0..n_count {
         boxes.push(SankeyNodeBox {
-            depth: depths[i],
+            depth: depths[step_index],
             rect: Rect::default(),
-            color: nodes[i]
+            color: nodes[step_index]
                 .color_opt()
-                .unwrap_or(frame.get_palette()[i % pal_len]),
-            flow: in_flow[i].max(out_flow[i]).max(1.0),
+                .unwrap_or(frame.get_palette()[step_index % pal_len]),
+            flow: in_flow[step_index].max(out_flow[step_index]).max(1.0),
             out_cursor_y: 0.0,
             in_cursor_y: 0.0,
         });
@@ -402,14 +412,14 @@ pub(crate) fn render_sankey_series(
     for col in 0..col_count {
         let sum: f32 = boxes
             .iter()
-            .filter(|b: &&SankeyNodeBox| b.depth == col)
-            .map(|b: &SankeyNodeBox| b.flow)
+            .filter(|blue_val: &&SankeyNodeBox| blue_val.depth == col)
+            .map(|byte_val: &SankeyNodeBox| byte_val.flow)
             .sum();
         max_col_flow = max_col_flow.max(sum);
     }
     for col in 0..col_count {
         let col_indices: Vec<usize> = (0..n_count)
-            .filter(|&i: &usize| boxes[i].depth == col)
+            .filter(|&cursor_index: &usize| boxes[cursor_index].depth == col)
             .collect();
         if col_indices.is_empty() {
             continue;
@@ -421,16 +431,19 @@ pub(crate) fn render_sankey_series(
         };
         let total_gaps: f32 = node_gap * ((col_indices.len().saturating_sub(1)) as f32);
         let avail_h: f32 = (plot.get_height() - total_gaps - 8.0).max(20.0);
-        let col_sum: f32 = col_indices.iter().map(|&i: &usize| boxes[i].flow).sum();
+        let col_sum: f32 = col_indices
+            .iter()
+            .map(|&item_index_primary: &usize| boxes[item_index_primary].flow)
+            .sum();
         let scale: f32 = avail_h / max_col_flow.max(col_sum);
         let used_h: f32 = col_sum * scale + total_gaps;
         let mut y_cur: f32 = plot.get_y() + ((plot.get_height() - used_h) * 0.5).max(4.0);
         for &idx in col_indices.iter() {
-            let h: f32 = (boxes[idx].flow * scale).max(6.0);
-            boxes[idx].rect = Rect::new(col_x, y_cur, node_w, h);
+            let height_val: f32 = (boxes[idx].flow * scale).max(6.0);
+            boxes[idx].rect = Rect::new(col_x, y_cur, node_w, height_val);
             boxes[idx].out_cursor_y = y_cur;
             boxes[idx].in_cursor_y = y_cur;
-            y_cur += h + node_gap;
+            y_cur += height_val + node_gap;
         }
     }
     let ribbon_alpha: f32 = sankey.get_ribbon_opacity().clamp(0.1, 0.85);
@@ -441,14 +454,14 @@ pub(crate) fn render_sankey_series(
         let Some(&t_i) = name_to_idx.get(link.get_target().as_str()) else {
             continue;
         };
-        let v: f32 = link.get_value().max(0.0);
-        if v <= 1e-6 {
+        let tex_v: f32 = link.get_value().max(0.0);
+        if tex_v <= 1e-6 {
             continue;
         }
         let s_rect: Rect = boxes[s_i].rect;
         let t_rect: Rect = boxes[t_i].rect;
-        let sh: f32 = (s_rect.get_height() * (v / boxes[s_i].flow.max(1e-5))).max(1.5);
-        let th: f32 = (t_rect.get_height() * (v / boxes[t_i].flow.max(1e-5))).max(1.5);
+        let sh: f32 = (s_rect.get_height() * (tex_v / boxes[s_i].flow.max(1e-5))).max(1.5);
+        let th: f32 = (t_rect.get_height() * (tex_v / boxes[t_i].flow.max(1e-5))).max(1.5);
         let sy0: f32 = boxes[s_i].out_cursor_y;
         let sy1: f32 = (sy0 + sh).min(s_rect.get_y() + s_rect.get_height());
         boxes[s_i].out_cursor_y = sy1;
@@ -473,49 +486,64 @@ pub(crate) fn render_sankey_series(
             DRAW_BEZIER_SEGMENTS,
         );
         let col: Color = boxes[s_i].color.lerp(boxes[t_i].color, 0.35);
-        draw_ribbon_fill(dl, &top_pts, &bot_pts, col.multiply_alpha(ribbon_alpha));
+        draw_ribbon_fill(
+            display_list,
+            &top_pts,
+            &bot_pts,
+            col.multiply_alpha(ribbon_alpha),
+        );
     }
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
-    for (i, b) in boxes.iter().enumerate() {
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: b.rect,
-            color: b.color,
+    for (item_index_secondary, bounds_val) in boxes.iter().enumerate() {
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: bounds_val.rect,
+            color: bounds_val.color,
             radius: CornerRadius::all(2.0),
             border: Border::default(),
         });
-        let right_label: bool = b.depth < max_depth;
+        let right_label: bool = bounds_val.depth < max_depth;
         let (lx, align): (f32, TextAlign) = if right_label {
-            (b.rect.get_x() + b.rect.get_width() + 5.0, TextAlign::Left)
+            (
+                bounds_val.rect.get_x() + bounds_val.rect.get_width() + 5.0,
+                TextAlign::Left,
+            )
         } else {
-            ((b.rect.get_x() - 78.0).max(plot.get_x()), TextAlign::Right)
+            (
+                (bounds_val.rect.get_x() - 78.0).max(plot.get_x()),
+                TextAlign::Right,
+            )
         };
         draw_label(
-            dl,
+            display_list,
             Rect::new(
                 lx,
-                b.rect.get_y() + (b.rect.get_height() - 12.0) * 0.5,
+                bounds_val.rect.get_y() + (bounds_val.rect.get_height() - 12.0) * 0.5,
                 74.0,
                 12.0,
             ),
-            nodes[i].get_name().clone(),
+            nodes[item_index_secondary].get_name().clone(),
             9.5,
             FontWeight::Medium,
             align,
             label_col,
         );
         hits.push(EuvChartDatumHit::rect_hit(
-            (meta.get_index(), meta.get_name().to_string(), i),
             (
-                nodes[i].get_name().clone(),
-                b.flow,
-                format_chart_number(b.flow, ""),
+                meta.get_index(),
+                meta.get_name().to_string(),
+                item_index_secondary,
             ),
-            b.color,
+            (
+                nodes[item_index_secondary].get_name().clone(),
+                bounds_val.flow,
+                format_chart_number(bounds_val.flow, ""),
+            ),
+            bounds_val.color,
             Point::new(
-                b.rect.get_x() + b.rect.get_width() * 0.5,
-                b.rect.get_y() + b.rect.get_height() * 0.5,
+                bounds_val.rect.get_x() + bounds_val.rect.get_width() * 0.5,
+                bounds_val.rect.get_y() + bounds_val.rect.get_height() * 0.5,
             ),
-            b.rect,
+            bounds_val.rect,
         ));
     }
 }
@@ -531,7 +559,7 @@ pub(crate) fn render_sankey_series(
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_graph_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     graph: &EuvChartGraphSeries,
@@ -542,10 +570,10 @@ pub(crate) fn render_graph_series(
     if nodes.is_empty() {
         return;
     }
-    let n: usize = nodes.len();
+    let item_count: usize = nodes.len();
     let mut id_map: HashMap<&str, usize> = HashMap::new();
-    for (i, node) in nodes.iter().enumerate() {
-        let _: Option<usize> = id_map.insert(node.get_id().as_str(), i);
+    for (item_index, node) in nodes.iter().enumerate() {
+        let _: Option<usize> = id_map.insert(node.get_id().as_str(), item_index);
     }
     let pad: f32 = 28.0;
     let inner: Rect = Rect::new(
@@ -554,21 +582,21 @@ pub(crate) fn render_graph_series(
         (plot.get_width() - pad * 2.0).max(40.0),
         (plot.get_height() - pad * 2.0).max(40.0),
     );
-    let mut positions: Vec<(f32, f32)> = Vec::with_capacity(n);
+    let mut positions: Vec<(f32, f32)> = Vec::with_capacity(item_count);
     match graph.get_layout() {
         EuvChartGraphLayout::Circular => {
             let cx: f32 = inner.get_x() + inner.get_width() * 0.5;
             let cy: f32 = inner.get_y() + inner.get_height() * 0.5;
             let rad: f32 = inner.get_width().min(inner.get_height()) * 0.44;
-            for i in 0..n {
-                let ang: f32 = -FRAC_PI_2 + TAU * ((i as f32) / (n as f32));
+            for outer_index in 0..item_count {
+                let ang: f32 = -FRAC_PI_2 + TAU * ((outer_index as f32) / (item_count as f32));
                 positions.push((cx + rad * ang.cos(), cy + rad * ang.sin()));
             }
         }
         EuvChartGraphLayout::None => {
-            for (i, node) in nodes.iter().enumerate() {
+            for (step_index, node) in nodes.iter().enumerate() {
                 let (ox, oy): (Option<f32>, Option<f32>) = node.pos_opt();
-                let nx: f32 = ox.unwrap_or(((i + 1) as f32) / ((n + 1) as f32));
+                let nx: f32 = ox.unwrap_or(((step_index + 1) as f32) / ((item_count + 1) as f32));
                 let ny: f32 = oy.unwrap_or(0.5);
                 positions.push((
                     inner.get_x() + nx.clamp(0.0, 1.0) * inner.get_width(),
@@ -577,32 +605,33 @@ pub(crate) fn render_graph_series(
             }
         }
         EuvChartGraphLayout::Force => {
-            for (i, node) in nodes.iter().enumerate() {
+            for (cursor_index, node) in nodes.iter().enumerate() {
                 let (ox, oy): (Option<f32>, Option<f32>) = node.pos_opt();
                 if let (Some(px), Some(py)) = (ox, oy) {
                     positions.push((px, py));
                 } else {
-                    let r: f32 = (((i + 1) as f32) / ((n + 1) as f32)).sqrt() * 0.42;
-                    let ang: f32 = (i as f32) * LAYOUT_GOLDEN_ANGLE;
-                    positions.push((0.5 + r * ang.cos(), 0.5 + r * ang.sin()));
+                    let red_val: f32 =
+                        (((cursor_index + 1) as f32) / ((item_count + 1) as f32)).sqrt() * 0.42;
+                    let ang: f32 = (cursor_index as f32) * LAYOUT_GOLDEN_ANGLE;
+                    positions.push((0.5 + red_val * ang.cos(), 0.5 + red_val * ang.sin()));
                 }
             }
-            let k: f32 = (1.0 / (n as f32)).sqrt().max(0.08);
+            let entry_index: f32 = (1.0 / (item_count as f32)).sqrt().max(0.08);
             let iters: usize = graph.get_iterations().clamp(8, 120);
             for iter in 0..iters {
-                let mut disp: Vec<(f32, f32)> = vec![(0.0, 0.0); n];
-                for i in 0..n {
-                    for j in (i + 1)..n {
-                        let dx: f32 = positions[i].0 - positions[j].0;
-                        let dy: f32 = positions[i].1 - positions[j].1;
+                let mut disp: Vec<(f32, f32)> = vec![(0.0, 0.0); item_count];
+                for item_index_primary in 0..item_count {
+                    for inner_index in (item_index_primary + 1)..item_count {
+                        let dx: f32 = positions[item_index_primary].0 - positions[inner_index].0;
+                        let dy: f32 = positions[item_index_primary].1 - positions[inner_index].1;
                         let dist: f32 = (dx * dx + dy * dy).sqrt().max(0.01);
-                        let force: f32 = (k * k) / dist;
+                        let force: f32 = (entry_index * entry_index) / dist;
                         let fx: f32 = (dx / dist) * force;
                         let fy: f32 = (dy / dist) * force;
-                        disp[i].0 += fx;
-                        disp[i].1 += fy;
-                        disp[j].0 -= fx;
-                        disp[j].1 -= fy;
+                        disp[item_index_primary].0 += fx;
+                        disp[item_index_primary].1 += fy;
+                        disp[inner_index].0 -= fx;
+                        disp[inner_index].1 -= fy;
                     }
                 }
                 for edge in graph.get_edges().iter() {
@@ -614,7 +643,7 @@ pub(crate) fn render_graph_series(
                         let dx: f32 = positions[s_i].0 - positions[t_i].0;
                         let dy: f32 = positions[s_i].1 - positions[t_i].1;
                         let dist: f32 = (dx * dx + dy * dy).sqrt().max(0.01);
-                        let force: f32 = (dist * dist) / k;
+                        let force: f32 = (dist * dist) / entry_index;
                         let fx: f32 = (dx / dist) * force;
                         let fy: f32 = (dy / dist) * force;
                         disp[s_i].0 -= fx;
@@ -624,13 +653,16 @@ pub(crate) fn render_graph_series(
                     }
                 }
                 let temp: f32 = 0.14 * (1.0 - (iter as f32) / (iters as f32));
-                for i in 0..n {
-                    let dl_len: f32 = (disp[i].0 * disp[i].0 + disp[i].1 * disp[i].1)
+                for item_index_secondary in 0..item_count {
+                    let dl_len: f32 = (disp[item_index_secondary].0 * disp[item_index_secondary].0
+                        + disp[item_index_secondary].1 * disp[item_index_secondary].1)
                         .sqrt()
                         .max(1e-5);
                     let step: f32 = dl_len.min(temp);
-                    positions[i].0 += (disp[i].0 / dl_len) * step;
-                    positions[i].1 += (disp[i].1 / dl_len) * step;
+                    positions[item_index_secondary].0 +=
+                        (disp[item_index_secondary].0 / dl_len) * step;
+                    positions[item_index_secondary].1 +=
+                        (disp[item_index_secondary].1 / dl_len) * step;
                 }
             }
             let mut min_x: f32 = f32::INFINITY;
@@ -665,7 +697,7 @@ pub(crate) fn render_graph_series(
         };
         let p0: Point = Point::new(positions[s_i].0, positions[s_i].1);
         let p2: Point = Point::new(positions[t_i].0, positions[t_i].1);
-        let w: f32 = edge.get_weight().clamp(1.0, 4.0);
+        let width_val: f32 = edge.get_weight().clamp(1.0, 4.0);
         let dx: f32 = p2.get_x() - p0.get_x();
         let dy: f32 = p2.get_y() - p0.get_y();
         let dist: f32 = (dx * dx + dy * dy).sqrt().max(1e-3);
@@ -680,36 +712,48 @@ pub(crate) fn render_graph_series(
                 (p0.get_y() + p2.get_y()) * 0.5 + dx * edge.get_curveness(),
             );
             let pts: Vec<Point> = sample_quad_bezier(p0, ctrl, trim_tip, DRAW_BEZIER_SEGMENTS);
-            draw_polyline(dl, &pts, edge_col, w, false);
+            draw_polyline(display_list, &pts, edge_col, width_val, false);
             if graph.get_directed() && pts.len() >= 2 {
-                draw_arrow_head(dl, pts[pts.len() - 2], trim_tip, 7.0, edge_col);
+                draw_arrow_head(display_list, pts[pts.len() - 2], trim_tip, 7.0, edge_col);
             }
         } else {
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: p0,
                 to: trim_tip,
                 color: edge_col,
-                width: w,
+                width: width_val,
             });
             if graph.get_directed() {
-                draw_arrow_head(dl, p0, trim_tip, 7.0, edge_col);
+                draw_arrow_head(display_list, p0, trim_tip, 7.0, edge_col);
             }
         }
     }
     let halo: Color = frame.get_tokens().get_palette().get_card();
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
     let pal_len: usize = frame.get_palette().len().max(1);
-    for (i, node) in nodes.iter().enumerate() {
-        let pos: Point = Point::new(positions[i].0, positions[i].1);
-        let r: f32 = node.get_size().clamp(5.0, 22.0);
+    for (item_index_next, node) in nodes.iter().enumerate() {
+        let pos: Point = Point::new(positions[item_index_next].0, positions[item_index_next].1);
+        let radius_val: f32 = node.get_size().clamp(5.0, 22.0);
         let col: Color = node
             .color_opt()
             .unwrap_or(frame.get_palette()[node.get_category() % pal_len]);
-        draw_symbol(dl, EuvChartSymbol::Circle, pos, r, col, halo);
+        draw_symbol(
+            display_list,
+            EuvChartSymbol::Circle,
+            pos,
+            radius_val,
+            col,
+            halo,
+        );
         if graph.get_show_labels() && !node.get_name().is_empty() {
             draw_label(
-                dl,
-                Rect::new(pos.get_x() - 36.0, pos.get_y() + r + 2.0, 72.0, 12.0),
+                display_list,
+                Rect::new(
+                    pos.get_x() - 36.0,
+                    pos.get_y() + radius_val + 2.0,
+                    72.0,
+                    12.0,
+                ),
                 node.get_name().clone(),
                 9.5,
                 FontWeight::Medium,
@@ -718,7 +762,11 @@ pub(crate) fn render_graph_series(
             );
         }
         hits.push(EuvChartDatumHit::point_hit(
-            (meta.get_index(), meta.get_name().to_string(), i),
+            (
+                meta.get_index(),
+                meta.get_name().to_string(),
+                item_index_next,
+            ),
             (
                 node.get_name().clone(),
                 node.get_value(),
@@ -726,7 +774,7 @@ pub(crate) fn render_graph_series(
             ),
             col,
             pos,
-            (r + 6.0).max(10.0),
+            (radius_val + 6.0).max(10.0),
         ));
     }
 }
@@ -742,7 +790,7 @@ pub(crate) fn render_graph_series(
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_tree_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     tree: &EuvChartTreeSeries,
@@ -757,7 +805,7 @@ pub(crate) fn render_tree_series(
     }
     let max_depth: usize = flat
         .iter()
-        .map(|n: &TreeLayoutNode| n.depth)
+        .map(|item_count: &TreeLayoutNode| item_count.depth)
         .max()
         .unwrap_or(0)
         .max(1);
@@ -824,32 +872,39 @@ pub(crate) fn render_tree_series(
             }
             EuvChartTreeLayout::Radial => vec![p0, p3],
         };
-        draw_polyline(dl, &curve, edge_col, 1.4, false);
+        draw_polyline(display_list, &curve, edge_col, 1.4, false);
     }
     let halo: Color = frame.get_tokens().get_palette().get_card();
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
     let pal_len: usize = frame.get_palette().len().max(1);
-    let r: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
-    for (i, item) in flat.iter().enumerate() {
+    let red_val: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
+    for (item_index, item) in flat.iter().enumerate() {
         let col: Color = item
             .color
             .unwrap_or(frame.get_palette()[item.depth % pal_len]);
-        draw_symbol(dl, EuvChartSymbol::Circle, item.pos, r, col, halo);
+        draw_symbol(
+            display_list,
+            EuvChartSymbol::Circle,
+            item.pos,
+            red_val,
+            col,
+            halo,
+        );
         if tree.get_show_labels() && !item.name.is_empty() {
             let (lx, ly, align): (f32, f32, TextAlign) = match tree.get_layout() {
                 EuvChartTreeLayout::OrthogonalLeftRight => (
-                    item.pos.get_x() + r + 4.0,
+                    item.pos.get_x() + red_val + 4.0,
                     item.pos.get_y() - 6.0,
                     TextAlign::Left,
                 ),
                 EuvChartTreeLayout::OrthogonalTopBottom | EuvChartTreeLayout::Radial => (
                     item.pos.get_x() - 32.0,
-                    item.pos.get_y() + r + 2.0,
+                    item.pos.get_y() + red_val + 2.0,
                     TextAlign::Center,
                 ),
             };
             draw_label(
-                dl,
+                display_list,
                 Rect::new(lx, ly, 64.0, 12.0),
                 item.name.clone(),
                 9.5,
@@ -859,7 +914,7 @@ pub(crate) fn render_tree_series(
             );
         }
         hits.push(EuvChartDatumHit::point_hit(
-            (meta.get_index(), meta.get_name().to_string(), i),
+            (meta.get_index(), meta.get_name().to_string(), item_index),
             (
                 item.name.clone(),
                 item.value,
@@ -867,7 +922,7 @@ pub(crate) fn render_tree_series(
             ),
             col,
             item.pos,
-            (r + 6.0).max(10.0),
+            (red_val + 6.0).max(10.0),
         ));
     }
 }
@@ -934,7 +989,7 @@ fn collect_tree_nodes(
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_parallel_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     parallel: &EuvChartParallelSeries,
@@ -945,26 +1000,26 @@ pub(crate) fn render_parallel_series(
     if axes.len() < 2 {
         return;
     }
-    let p: ThemePalette = frame.get_tokens().get_palette();
+    let theme_palette: ThemePalette = frame.get_tokens().get_palette();
     let pad_x: f32 = 28.0;
     let pad_top: f32 = 24.0;
     let pad_bot: f32 = 16.0;
     let x0: f32 = plot.get_x() + pad_x;
-    let w: f32 = (plot.get_width() - pad_x * 2.0).max(40.0);
+    let width_val: f32 = (plot.get_width() - pad_x * 2.0).max(40.0);
     let y0: f32 = plot.get_y() + pad_top;
-    let h: f32 = (plot.get_height() - pad_top - pad_bot).max(40.0);
-    let y1: f32 = y0 + h;
+    let height_val: f32 = (plot.get_height() - pad_top - pad_bot).max(40.0);
+    let y1: f32 = y0 + height_val;
     let mut bounds: Vec<(f32, f32)> = Vec::with_capacity(axes.len());
     for (dim_i, ax) in axes.iter().enumerate() {
         let (o_min, o_max): (Option<f32>, Option<f32>) = ax.bounds_opt();
         let mut lo: f32 = f32::INFINITY;
         let mut hi: f32 = f32::NEG_INFINITY;
         for row in parallel.get_rows().iter() {
-            if let Some(&v) = row.get_values().get(dim_i)
-                && v.is_finite()
+            if let Some(&item_val) = row.get_values().get(dim_i)
+                && item_val.is_finite()
             {
-                lo = lo.min(v);
-                hi = hi.max(v);
+                lo = lo.min(item_val);
+                hi = hi.max(item_val);
             }
         }
         let r_lo: f32 = o_min.unwrap_or(if lo.is_finite() { lo } else { 0.0 });
@@ -976,11 +1031,11 @@ pub(crate) fn render_parallel_series(
         bounds.push((r_lo, r_hi));
     }
     for dim_i in 0..axes.len() {
-        let ax_x: f32 = x0 + w * ((dim_i as f32) / ((axes.len() - 1) as f32));
-        dl.push(DrawCommand::Line {
+        let ax_x: f32 = x0 + width_val * ((dim_i as f32) / ((axes.len() - 1) as f32));
+        display_list.push(DrawCommand::Line {
             from: Point::new(ax_x, y0),
             to: Point::new(ax_x, y1),
-            color: p.get_border(),
+            color: theme_palette.get_border(),
             width: 1.4,
         });
     }
@@ -989,10 +1044,10 @@ pub(crate) fn render_parallel_series(
     for (r_i, row) in parallel.get_rows().iter().enumerate() {
         let mut pts: Vec<Point> = Vec::with_capacity(axes.len());
         for (dim_i, &(lo, hi)) in bounds.iter().enumerate() {
-            let v: f32 = row.get_values().get(dim_i).copied().unwrap_or(lo);
-            let frac: f32 = ((v - lo) / (hi - lo).max(1e-5)).clamp(0.0, 1.0);
-            let ax_x: f32 = x0 + w * ((dim_i as f32) / ((axes.len() - 1) as f32));
-            let py: f32 = y1 - frac * h;
+            let tex_v: f32 = row.get_values().get(dim_i).copied().unwrap_or(lo);
+            let frac: f32 = ((tex_v - lo) / (hi - lo).max(1e-5)).clamp(0.0, 1.0);
+            let ax_x: f32 = x0 + width_val * ((dim_i as f32) / ((axes.len() - 1) as f32));
+            let py: f32 = y1 - frac * height_val;
             pts.push(Point::new(ax_x, py));
         }
         let last_v: f32 = row.get_values().last().copied().unwrap_or(0.0);
@@ -1004,7 +1059,7 @@ pub(crate) fn render_parallel_series(
             }
         });
         draw_polyline(
-            dl,
+            display_list,
             &pts,
             col.multiply_alpha(alpha),
             parallel.get_line_width().max(1.0),
@@ -1025,34 +1080,34 @@ pub(crate) fn render_parallel_series(
         }
     }
     for (dim_i, ax) in axes.iter().enumerate() {
-        let ax_x: f32 = x0 + w * ((dim_i as f32) / ((axes.len() - 1) as f32));
+        let ax_x: f32 = x0 + width_val * ((dim_i as f32) / ((axes.len() - 1) as f32));
         draw_label(
-            dl,
+            display_list,
             Rect::new(ax_x - 36.0, plot.get_y() + 4.0, 72.0, 14.0),
             ax.get_name().clone(),
             9.5,
             FontWeight::SemiBold,
             TextAlign::Center,
-            p.get_foreground(),
+            theme_palette.get_foreground(),
         );
         let (lo, hi): (f32, f32) = bounds[dim_i];
         draw_label(
-            dl,
+            display_list,
             Rect::new(ax_x + 4.0, y0 - 2.0, 38.0, 11.0),
             format_chart_number(hi, ""),
             8.5,
             FontWeight::Normal,
             TextAlign::Left,
-            p.get_muted_foreground(),
+            theme_palette.get_muted_foreground(),
         );
         draw_label(
-            dl,
+            display_list,
             Rect::new(ax_x + 4.0, y1 - 10.0, 38.0, 11.0),
             format_chart_number(lo, ""),
             8.5,
             FontWeight::Normal,
             TextAlign::Left,
-            p.get_muted_foreground(),
+            theme_palette.get_muted_foreground(),
         );
     }
 }
@@ -1145,7 +1200,7 @@ fn project_geo_point(proj: GeoProjection, lon: f32, lat: f32) -> Point {
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_geo_system(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     geo: &EuvChartGeo,
     series: &[EuvChartSeries],
@@ -1158,8 +1213,8 @@ pub(crate) fn render_geo_system(
     let mut max_lon: f32 = f32::NEG_INFINITY;
     let mut min_lat: f32 = f32::INFINITY;
     let mut max_lat: f32 = f32::NEG_INFINITY;
-    for r in regions.iter() {
-        for ring in r.get_polygons().iter() {
+    for red_val in regions.iter() {
+        for ring in red_val.get_polygons().iter() {
             for &(lon, lat) in ring.iter() {
                 min_lon = min_lon.min(lon);
                 max_lon = max_lon.max(lon);
@@ -1195,43 +1250,48 @@ pub(crate) fn render_geo_system(
             vp_h,
         ),
     };
-    let p: ThemePalette = frame.get_tokens().get_palette();
-    let ocean_bg: Color = p.get_muted().multiply_alpha(0.32);
-    dl.push(DrawCommand::FillRoundedRect {
+    let theme_palette: ThemePalette = frame.get_tokens().get_palette();
+    let ocean_bg: Color = theme_palette.get_muted().multiply_alpha(0.32);
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: plot,
         color: ocean_bg,
         radius: CornerRadius::all(6.0),
-        border: Border::new(1.0, p.get_border().multiply_alpha(0.5)),
+        border: Border::new(1.0, theme_palette.get_border().multiply_alpha(0.5)),
     });
     let mut region_values: HashMap<String, (f32, Option<Color>, usize, String)> = HashMap::new();
     let mut show_map_labels: bool = geo.get_show_labels();
     let mut border_w: f32 = 1.0;
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, source_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        if let EuvChartSeriesData::GeoMap(gm) = s.get_data() {
+        if let EuvChartSeriesData::GeoMap(gm) = source_val.get_data() {
             show_map_labels = show_map_labels && gm.get_show_labels();
             border_w = gm.get_border_width().max(0.8);
-            for d in gm.get_data().iter() {
+            for delta_val in gm.get_data().iter() {
                 let _: Option<(f32, Option<Color>, usize, String)> = region_values.insert(
-                    d.get_region_name().to_ascii_lowercase(),
-                    (d.get_value(), d.color_opt(), s_i, s.get_name().clone()),
+                    delta_val.get_region_name().to_ascii_lowercase(),
+                    (
+                        delta_val.get_value(),
+                        delta_val.color_opt(),
+                        s_i,
+                        source_val.get_name().clone(),
+                    ),
                 );
             }
         }
     }
-    let fallback_land: Color = p.get_secondary();
-    let border_col: Color = p.get_card();
+    let fallback_land: Color = theme_palette.get_secondary();
+    let border_col: Color = theme_palette.get_card();
     for (r_i, reg) in regions.iter().enumerate() {
         let lookup: Option<&(f32, Option<Color>, usize, String)> = region_values
             .get(&reg.get_name().to_ascii_lowercase())
             .or_else(|| region_values.get(&reg.get_code().to_ascii_lowercase()));
         let fill: Color = match lookup {
-            Some(&(v, exp_col, _, _)) => exp_col.unwrap_or_else(|| {
+            Some(&(item_val, exp_col, _, _)) => exp_col.unwrap_or_else(|| {
                 (*frame.try_get_visual_eval())
-                    .map(|vm: &EuvChartVisualEvaluator| vm.map_color(v))
-                    .unwrap_or_else(|| p.get_primary().multiply_alpha(0.75))
+                    .map(|vm: &EuvChartVisualEvaluator| vm.map_color(item_val))
+                    .unwrap_or_else(|| theme_palette.get_primary().multiply_alpha(0.75))
             }),
             None => fallback_land,
         };
@@ -1243,13 +1303,13 @@ pub(crate) fn render_geo_system(
                 .iter()
                 .map(|&(lon, lat): &(f32, f32)| project_geo_point(proj, lon, lat))
                 .collect();
-            for &pt in pts.iter() {
-                sum_x += pt.get_x();
-                sum_y += pt.get_y();
+            for &sample_point in pts.iter() {
+                sum_x += sample_point.get_x();
+                sum_y += sample_point.get_y();
                 total_pts += 1;
             }
-            draw_polygon_fill(dl, &pts, fill);
-            draw_polygon_stroke(dl, &pts, border_col, border_w);
+            draw_polygon_fill(display_list, &pts, fill);
+            draw_polygon_stroke(display_list, &pts, border_col, border_w);
         }
         let anchor: Point = if let Some((lon, lat)) = reg.label_center_opt() {
             project_geo_point(proj, lon, lat)
@@ -1263,7 +1323,7 @@ pub(crate) fn render_geo_system(
         };
         if show_map_labels && vp_w >= 260.0 {
             draw_label(
-                dl,
+                display_list,
                 Rect::new(anchor.get_x() - 34.0, anchor.get_y() - 6.0, 68.0, 12.0),
                 reg.get_code().clone(),
                 8.5,
@@ -1272,24 +1332,30 @@ pub(crate) fn render_geo_system(
                 contrast_ink_for(fill),
             );
         }
-        if let Some(&(v, _, s_i, ref s_name)) = lookup {
+        if let Some(&(tex_v, _, s_i, ref s_name)) = lookup {
             hits.push(EuvChartDatumHit::point_hit(
                 (s_i, s_name.clone(), r_i),
-                (reg.get_name().clone(), v, format_chart_number(v, "")),
+                (
+                    reg.get_name().clone(),
+                    tex_v,
+                    format_chart_number(tex_v, ""),
+                ),
                 fill,
                 anchor,
                 20.0,
             ));
         }
     }
-    let halo: Color = p.get_card();
+    let halo: Color = theme_palette.get_card();
     let pal_len: usize = frame.get_palette().len().max(1);
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let base_col: Color = s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]);
-        match s.get_data() {
+        let base_col: Color = scale_val
+            .color_opt()
+            .unwrap_or(frame.get_palette()[s_i % pal_len]);
+        match scale_val.get_data() {
             EuvChartSeriesData::Lines(lines)
                 if lines.get_coordinate_system() == EuvChartCoordinateSystem::Geo =>
             {
@@ -1304,12 +1370,18 @@ pub(crate) fn render_geo_system(
                     );
                     let stroke: Color = arc.color_opt().unwrap_or(base_col);
                     let pts: Vec<Point> = sample_quad_bezier(p0, ctrl, p2, DRAW_BEZIER_SEGMENTS);
-                    draw_polyline(dl, &pts, stroke, lines.get_line_width().max(1.4), false);
+                    draw_polyline(
+                        display_list,
+                        &pts,
+                        stroke,
+                        lines.get_line_width().max(1.4),
+                        false,
+                    );
                     if lines.get_show_arrows() && pts.len() >= 2 {
-                        draw_arrow_head(dl, pts[pts.len() - 2], p2, 7.5, stroke);
+                        draw_arrow_head(display_list, pts[pts.len() - 2], p2, 7.5, stroke);
                     }
                     hits.push(EuvChartDatumHit::point_hit(
-                        (s_i, s.get_name().clone(), a_i),
+                        (s_i, scale_val.get_name().clone(), a_i),
                         (
                             format!("{} -> {}", arc.get_from_name(), arc.get_to_name()),
                             arc.get_value(),
@@ -1321,28 +1393,33 @@ pub(crate) fn render_geo_system(
                     ));
                 }
             }
-            EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc)
-                if sc.get_coordinate_system() == EuvChartCoordinateSystem::Geo =>
+            EuvChartSeriesData::Scatter(scale_factor)
+            | EuvChartSeriesData::EffectScatter(scale_factor)
+                if scale_factor.get_coordinate_system() == EuvChartCoordinateSystem::Geo =>
             {
-                let is_effect: bool = matches!(s.get_data(), EuvChartSeriesData::EffectScatter(_));
-                for (pt_i, pt) in sc.get_points().iter().enumerate() {
-                    let center: Point = project_geo_point(proj, pt.get_x(), pt.get_y());
-                    let r: f32 = if pt.get_size() > 0.5 {
-                        pt.get_size().clamp(3.0, 20.0)
+                let is_effect: bool =
+                    matches!(scale_val.get_data(), EuvChartSeriesData::EffectScatter(_));
+                for (pt_i, target_point) in scale_factor.get_points().iter().enumerate() {
+                    let center: Point =
+                        project_geo_point(proj, target_point.get_x(), target_point.get_y());
+                    let radius_val: f32 = if target_point.get_size() > 0.5 {
+                        target_point.get_size().clamp(3.0, 20.0)
                     } else {
-                        sc.get_default_size().clamp(3.0, 16.0)
+                        scale_factor.get_default_size().clamp(3.0, 16.0)
                     };
-                    let fill: Color = match (*frame.try_get_visual_eval(), pt.value_opt()) {
+                    let fill: Color = match (*frame.try_get_visual_eval(), target_point.value_opt())
+                    {
                         (Some(vm), Some(mv)) => vm.map_color(mv),
                         _ => base_col,
                     };
                     if is_effect {
-                        let rings: usize = sc.get_ripple_rings().clamp(1, 4);
+                        let rings: usize = scale_factor.get_ripple_rings().clamp(1, 4);
                         for ring in (1..=rings).rev() {
                             let frac: f32 = (ring as f32) / (rings as f32);
-                            let rr: f32 = r * (1.0 + (sc.get_ripple_scale() - 1.0) * frac);
+                            let rr: f32 =
+                                radius_val * (1.0 + (scale_factor.get_ripple_scale() - 1.0) * frac);
                             draw_arc_stroke(
-                                dl,
+                                display_list,
                                 center,
                                 rr,
                                 0.0,
@@ -1352,28 +1429,43 @@ pub(crate) fn render_geo_system(
                             );
                         }
                     }
-                    draw_symbol(dl, sc.get_symbol(), center, r, fill, halo);
-                    if sc.get_show_labels() && !pt.get_label().is_empty() {
+                    draw_symbol(
+                        display_list,
+                        scale_factor.get_symbol(),
+                        center,
+                        radius_val,
+                        fill,
+                        halo,
+                    );
+                    if scale_factor.get_show_labels() && !target_point.get_label().is_empty() {
                         draw_label(
-                            dl,
-                            Rect::new(center.get_x() - 32.0, center.get_y() - r - 13.0, 64.0, 12.0),
-                            pt.get_label().clone(),
+                            display_list,
+                            Rect::new(
+                                center.get_x() - 32.0,
+                                center.get_y() - radius_val - 13.0,
+                                64.0,
+                                12.0,
+                            ),
+                            target_point.get_label().clone(),
                             9.0,
                             FontWeight::SemiBold,
                             TextAlign::Center,
-                            p.get_foreground(),
+                            theme_palette.get_foreground(),
                         );
                     }
                     hits.push(EuvChartDatumHit::point_hit(
-                        (s_i, s.get_name().clone(), pt_i),
+                        (s_i, scale_val.get_name().clone(), pt_i),
                         (
-                            pt.get_label().clone(),
-                            pt.value_opt().unwrap_or(pt.get_y()),
-                            format_chart_number(pt.value_opt().unwrap_or(pt.get_y()), ""),
+                            target_point.get_label().clone(),
+                            target_point.value_opt().unwrap_or(target_point.get_y()),
+                            format_chart_number(
+                                target_point.value_opt().unwrap_or(target_point.get_y()),
+                                "",
+                            ),
                         ),
                         fill,
                         center,
-                        (r + 6.0).max(10.0),
+                        (radius_val + 6.0).max(10.0),
                     ));
                 }
             }

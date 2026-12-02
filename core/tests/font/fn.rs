@@ -82,8 +82,18 @@ fn zero_sync_probe_lazy_font_binds_defer_until_first_glyph_and_cjk_on_demand() {
         let g_zh_b: RasterizedGlyph = atlas
             .get_or_rasterize_with(GlyphKey::from_text_style('速', 16.0, style), &font_a)
             .clone();
-        assert!(g_zh_a.get_coverage().iter().any(|&a: &u8| a > 0));
-        assert!(g_zh_b.get_coverage().iter().any(|&a: &u8| a > 0));
+        assert!(
+            g_zh_a
+                .get_coverage()
+                .iter()
+                .any(|&first_val: &u8| first_val > 0)
+        );
+        assert!(
+            g_zh_b
+                .get_coverage()
+                .iter()
+                .any(|&area_val: &u8| area_val > 0)
+        );
         assert_ne!(g_zh_a.get_coverage(), g_zh_b.get_coverage());
         let fb_after_cjk: usize = NativeSystemFont::thread_fallback_font_loads();
         let _: &RasterizedGlyph =
@@ -116,10 +126,15 @@ fn clock_lru_font_cache_eviction_and_exact_dirty_bbox_clear_have_zero_bleed() {
         let after_italic_w: RasterizedGlyph = font.rasterize(wide_w).unwrap();
         assert_eq!(clean_w.get_coverage(), after_italic_w.get_coverage());
         let space_after: RasterizedGlyph = font.rasterize(space_key).unwrap();
-        assert!(space_after.get_coverage().iter().all(|&a: &u8| a == 0));
+        assert!(
+            space_after
+                .get_coverage()
+                .iter()
+                .all(|&first_val: &u8| first_val == 0)
+        );
         for step in 0..48u32 {
             let sz: f32 = 10.0 + (step as f32) * 0.5;
-            let st: TextStyle = *TextStyle::default()
+            let text_style: TextStyle = *TextStyle::default()
                 .set_font_size(sz)
                 .set_weight(if step % 2 == 0 {
                     FontWeight::Normal
@@ -132,9 +147,14 @@ fn clock_lru_font_cache_eviction_and_exact_dirty_bbox_clear_have_zero_bleed() {
                 } else {
                     FontFamily::Sans
                 });
-            let k: GlyphKey = GlyphKey::from_text_style('A', sz, st);
-            let g: RasterizedGlyph = font.rasterize(k).unwrap();
-            assert!(g.get_coverage().iter().any(|&a: &u8| a > 0));
+            let entry_index: GlyphKey = GlyphKey::from_text_style('A', sz, text_style);
+            let green_val: RasterizedGlyph = font.rasterize(entry_index).unwrap();
+            assert!(
+                green_val
+                    .get_coverage()
+                    .iter()
+                    .any(|&area_val: &u8| area_val > 0)
+            );
             if step % 4 == 0 {
                 let _: Option<RasterizedGlyph> = font.rasterize(hot_key);
             }
@@ -153,12 +173,13 @@ fn native_rasterize_into_reuses_caller_staging_buffer_without_reallocation() {
     let style: TextStyle = *TextStyle::default().set_font_size(16.0);
     for ch in "EUV0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ中国".chars() {
         let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
-        let (w, h, adv): (u32, u32, u32) = font.rasterize_into(key, &mut staging).unwrap();
-        assert_eq!(staging.len(), (w as usize) * (h as usize));
+        let (width_val, height_val, adv): (u32, u32, u32) =
+            font.rasterize_into(key, &mut staging).unwrap();
+        assert_eq!(staging.len(), (width_val as usize) * (height_val as usize));
         assert!(adv > 0);
         let expected: RasterizedGlyph = font.rasterize(key).unwrap();
-        assert_eq!(w, expected.get_width());
-        assert_eq!(h, expected.get_height());
+        assert_eq!(width_val, expected.get_width());
+        assert_eq!(height_val, expected.get_height());
         assert_eq!(adv, expected.get_advance());
         assert_eq!(staging.as_slice(), expected.get_coverage().as_slice());
     }
@@ -310,12 +331,12 @@ fn glyph_atlas_collect_missing_and_prewarm_batch_amortize_provider_calls() {
     let provider: BatchCountingProvider = BatchCountingProvider::new();
     let mut atlas: GlyphAtlas = GlyphAtlas::default();
     let style: TextStyle = *TextStyle::default().set_font_size(16.0);
-    let inserted_first: usize = atlas.prewarm_text_with("AAABBBCCC!!!", 16.0, style, &provider);
+    let inserted_first: usize = atlas.prewarm_text_with("AAA BBB CCC", 16.0, style, &provider);
     assert_eq!(inserted_first, 4);
     assert_eq!(provider.batch_calls.get(), 1);
     assert_eq!(provider.single_calls.get(), 0);
     assert_eq!(provider.total_batch_keys.get(), 4);
-    let inserted_second: usize = atlas.prewarm_text_with("AAABBBCCC!!!", 16.0, style, &provider);
+    let inserted_second: usize = atlas.prewarm_text_with("AAA BBB CCC", 16.0, style, &provider);
     assert_eq!(inserted_second, 0);
     assert_eq!(provider.batch_calls.get(), 1);
     let keys: [GlyphKey; 5] = [
@@ -380,8 +401,8 @@ fn web_css_font_cache_avoids_redundant_formatting_and_formats_all_styles() {
     assert_eq!(cache.get_misses(), 2);
     assert_eq!(cache.get_hits(), 200);
     for idx in 0..80u16 {
-        let k: GlyphKey = GlyphKey::new('A', 100 + idx, idx % 2 == 1);
-        let _: (u32, &str) = cache.resolve(k);
+        let entry_index: GlyphKey = GlyphKey::new('A', 100 + idx, idx % 2 == 1);
+        let _: (u32, &str) = cache.resolve(entry_index);
     }
     assert!(cache.len() <= 64);
     cache.clear();
@@ -394,10 +415,10 @@ fn web_glyph_strip_packer_produces_non_overlapping_shelves_within_budget() {
     for idx in 0..96u32 {
         let ch: char = char::from_u32(33 + (idx % 90)).unwrap_or('A');
         let key: GlyphKey = GlyphKey::new(ch, 160, idx % 3 == 0);
-        let w: u32 = 10 + (idx % 12);
-        let h: u32 = 18 + (idx % 6);
-        let adv: u32 = w - 2;
-        items.push((key, w, h, adv));
+        let width_val: u32 = 10 + (idx % 12);
+        let height_val: u32 = 18 + (idx % 6);
+        let adv: u32 = width_val - 2;
+        items.push((key, width_val, height_val, adv));
     }
     let gpu_batch: WebGlyphStripBatch = pack_glyph_strip_placements(&items, 256, 0);
     assert_eq!(gpu_batch.get_readbacks_performed(), 0);
@@ -409,14 +430,14 @@ fn web_glyph_strip_packer_produces_non_overlapping_shelves_within_budget() {
     assert_eq!(sw_batch.get_readbacks_performed(), 1);
     assert_eq!(sw_batch.get_placements().len(), 96);
     let placements: &[GlyphStripPlacement] = gpu_batch.get_placements().as_slice();
-    for (i, a) in placements.iter().enumerate() {
-        assert!(a.get_x() + a.get_width() < gpu_batch.get_strip_width());
-        assert!(a.get_y() + a.get_height() < gpu_batch.get_strip_height());
-        for b in placements.iter().skip(i + 1) {
-            let sep_x: bool =
-                a.get_x() + a.get_width() < b.get_x() || b.get_x() + b.get_width() < a.get_x();
-            let sep_y: bool =
-                a.get_y() + a.get_height() < b.get_y() || b.get_y() + b.get_height() < a.get_y();
+    for (item_index, alpha_val) in placements.iter().enumerate() {
+        assert!(alpha_val.get_x() + alpha_val.get_width() < gpu_batch.get_strip_width());
+        assert!(alpha_val.get_y() + alpha_val.get_height() < gpu_batch.get_strip_height());
+        for blue_val in placements.iter().skip(item_index + 1) {
+            let sep_x: bool = alpha_val.get_x() + alpha_val.get_width() < blue_val.get_x()
+                || blue_val.get_x() + blue_val.get_width() < alpha_val.get_x();
+            let sep_y: bool = alpha_val.get_y() + alpha_val.get_height() < blue_val.get_y()
+                || blue_val.get_y() + blue_val.get_height() < alpha_val.get_y();
             assert!(sep_x || sep_y);
         }
     }

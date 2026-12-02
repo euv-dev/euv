@@ -21,8 +21,11 @@ impl ProtocolRegistration {
         if !first.is_ascii_alphabetic() {
             return false;
         }
-        if !chars.all(|c: char| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '-' | '.')
+        if !chars.all(|char_value: char| {
+            let is_alnum: bool = char_value.is_ascii_lowercase() || char_value.is_ascii_digit();
+            let is_plus_or_minus: bool = char_value == '+' || char_value == '-';
+            let is_punct: bool = is_plus_or_minus || char_value == '.';
+            is_alnum || is_punct
         }) {
             return false;
         }
@@ -64,7 +67,7 @@ impl ProtocolRegistration {
                 let domains: String = self
                     .get_universal_domains()
                     .iter()
-                    .map(|d: &String| format!("applinks:{d}"))
+                    .map(|text_value: &String| format!("applinks:{text_value}"))
                     .collect::<Vec<String>>()
                     .join(",");
                 ProtocolManifestEntry::new(
@@ -159,7 +162,7 @@ impl DeepLinkEvent {
             None => (rest, ""),
         };
         let (host, path): (String, String) = match authority_and_path.split_once('/') {
-            Some((h, p)) => (h.to_string(), format!("/{p}")),
+            Some((height_val, point_val)) => (height_val.to_string(), format!("/{point_val}")),
             None => (authority_and_path.to_string(), "/".to_string()),
         };
         let mut query: HashMap<String, String> = HashMap::new();
@@ -169,8 +172,9 @@ impl DeepLinkEvent {
                     continue;
                 }
                 match pair.split_once('=') {
-                    Some((k, v)) => {
-                        let _: Option<String> = query.insert(k.to_string(), v.to_string());
+                    Some((entry_index, item_val)) => {
+                        let _: Option<String> =
+                            query.insert(entry_index.to_string(), item_val.to_string());
                     }
                     None => {
                         let _: Option<String> = query.insert(pair.to_string(), String::new());

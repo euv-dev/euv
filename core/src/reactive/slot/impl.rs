@@ -57,15 +57,15 @@ impl SignalVTable {
     /// - `&'static Self` - Static type-erased vtable for `T`.
     #[must_use]
     #[inline(always)]
-    pub(crate) const fn of<T>() -> &'static Self
+    pub(crate) const fn of<ValueType>() -> &'static Self
     where
-        T: 'static,
+        ValueType: 'static,
     {
         const {
             &Self {
-                type_id: sbo_type_id::<T>,
-                drop_fn: sbo_drop_value::<T>,
-                is_inline: is_sbo_inline::<T>(),
+                type_id: sbo_type_id::<ValueType>,
+                drop_fn: sbo_drop_value::<ValueType>,
+                is_inline: is_sbo_inline::<ValueType>(),
             }
         }
     }
@@ -118,29 +118,29 @@ impl SignalSlot {
     ///
     /// # Arguments
     ///
-    /// - `T` - Value to store.
+    /// - `ValueType` - Value to store.
     ///
     /// # Returns
     ///
     /// - `Self` - Populated SBO slot owning `value`.
     #[must_use]
     #[inline]
-    pub(crate) fn new<T>(value: T) -> Self
+    pub(crate) fn new<ValueType>(value: ValueType) -> Self
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let mut storage: SboStorage = SboStorage::uninit();
-        let vtable: &'static SignalVTable = SignalVTable::of::<T>();
-        if is_sbo_inline::<T>() {
-            let dst: *mut T = storage.as_mut_ptr().cast::<T>();
+        let vtable: &'static SignalVTable = SignalVTable::of::<ValueType>();
+        if is_sbo_inline::<ValueType>() {
+            let dst: *mut ValueType = storage.as_mut_ptr().cast::<ValueType>();
             // SAFETY: `is_sbo_inline::<T>()` guarantees `size_of::<T>() <= 24` and `align_of::<T>() <= 8`.
             // `storage` is 24 bytes aligned to 8 and uninitialized, so writing `value` is sound.
             unsafe {
                 dst.write(value);
             }
         } else {
-            let boxed_ptr: *mut T = Box::into_raw(Box::new(value));
-            let dst: *mut *mut T = storage.as_mut_ptr().cast::<*mut T>();
+            let boxed_ptr: *mut ValueType = Box::into_raw(Box::new(value));
+            let dst: *mut *mut ValueType = storage.as_mut_ptr().cast::<*mut ValueType>();
             // SAFETY: `*mut T` has size `<= 8 <= 24` and alignment `<= 8`. `storage` is 24 bytes aligned to 8.
             unsafe {
                 dst.write(boxed_ptr);
@@ -201,25 +201,6 @@ impl SignalSlot {
         vtable.is_some_and(|vt: &'static SignalVTable| vt.is_inline)
     }
 
-    /// Returns `true` when this slot holds a live value of concrete type `T`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Slot reference.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when the active value has `TypeId::of::<T>()`.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) fn is<T>(&self) -> bool
-    where
-        T: 'static,
-    {
-        let Self { vtable, .. } = self;
-        vtable.is_some_and(|vt: &'static SignalVTable| (vt.type_id)() == TypeId::of::<T>())
-    }
-
     /// Returns a shared reference `&T` if this slot holds a live value of concrete type `T`.
     ///
     /// # Arguments
@@ -228,28 +209,28 @@ impl SignalSlot {
     ///
     /// # Returns
     ///
-    /// - `Option<&T>` - Borrowed value reference when live and matching `T`.
+    /// - `Option<&ValueType>` - Borrowed value reference when live and matching `T`.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn downcast_ref<T>(&self) -> Option<&T>
+    pub(crate) fn downcast_ref<ValueType>(&self) -> Option<&ValueType>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let Self {
             storage, vtable, ..
         } = self;
         let vt: &'static SignalVTable = (*vtable)?;
-        if (vt.type_id)() != TypeId::of::<T>() {
+        if (vt.type_id)() != TypeId::of::<ValueType>() {
             return None;
         }
-        if is_sbo_inline::<T>() {
-            let src: *const T = storage.as_ptr().cast::<T>();
+        if is_sbo_inline::<ValueType>() {
+            let src: *const ValueType = storage.as_ptr().cast::<ValueType>();
             // SAFETY: `vt.type_id` matched `T` and `is_sbo_inline::<T>()` guarantees `storage` holds an initialized inline `T`.
             Some(unsafe { &*src })
         } else {
             // SAFETY: `vt.type_id` matched `T` and `!is_sbo_inline::<T>()` guarantees `storage` holds a valid `Box::into_raw` `*mut T`.
             unsafe {
-                let boxed_ptr: *mut T = storage.as_ptr().cast::<*mut T>().read();
+                let boxed_ptr: *mut ValueType = storage.as_ptr().cast::<*mut ValueType>().read();
                 Some(&*boxed_ptr)
             }
         }
@@ -263,28 +244,29 @@ impl SignalSlot {
     ///
     /// # Returns
     ///
-    /// - `Option<&mut T>` - Exclusive mutable reference when live and matching `T`.
+    /// - `Option<&mut ValueType>` - Exclusive mutable reference when live and matching `T`.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn downcast_mut<T>(&mut self) -> Option<&mut T>
+    pub(crate) fn downcast_mut<ValueType>(&mut self) -> Option<&mut ValueType>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let Self {
             storage, vtable, ..
         } = self;
         let vt: &'static SignalVTable = (*vtable)?;
-        if (vt.type_id)() != TypeId::of::<T>() {
+        if (vt.type_id)() != TypeId::of::<ValueType>() {
             return None;
         }
-        if is_sbo_inline::<T>() {
-            let src: *mut T = storage.as_mut_ptr().cast::<T>();
+        if is_sbo_inline::<ValueType>() {
+            let src: *mut ValueType = storage.as_mut_ptr().cast::<ValueType>();
             // SAFETY: `vt.type_id` matched `T`, `&mut self` grants exclusive access, and `storage` holds an initialized inline `T`.
             Some(unsafe { &mut *src })
         } else {
             // SAFETY: `vt.type_id` matched `T`, `&mut self` grants exclusive access, and `storage` holds a valid `Box::into_raw` `*mut T`.
             unsafe {
-                let boxed_ptr: *mut T = storage.as_mut_ptr().cast::<*mut T>().read();
+                let boxed_ptr: *mut ValueType =
+                    storage.as_mut_ptr().cast::<*mut ValueType>().read();
                 Some(&mut *boxed_ptr)
             }
         }
@@ -295,13 +277,13 @@ impl SignalSlot {
     /// # Arguments
     ///
     /// - `&Self` - Mutable slot reference.
-    /// - `T` - Replacement value.
+    /// - `ValueType` - Replacement value.
     #[inline]
-    pub(crate) fn replace<T>(&mut self, value: T)
+    pub(crate) fn replace<ValueType>(&mut self, value: ValueType)
     where
-        T: 'static,
+        ValueType: 'static,
     {
-        if let Some(existing) = Self::downcast_mut::<T>(self) {
+        if let Some(existing) = Self::downcast_mut::<ValueType>(self) {
             *existing = value;
         } else {
             *self = Self::new(value);

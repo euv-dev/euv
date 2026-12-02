@@ -13,11 +13,11 @@ impl GpuPrimitiveInstance {
     /// - `u32` - Packed RGBA8 color word (`R` in low byte, `A` in high byte).
     #[must_use]
     pub fn pack_rgba8_f32(rgba: [f32; 4]) -> u32 {
-        let r: u32 = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let g: u32 = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let b: u32 = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let a: u32 = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
-        r | (g << 8) | (b << 16) | (a << 24)
+        let red_val: u32 = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let green_val: u32 = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let blue_val: u32 = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let alpha_val: u32 = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+        red_val | (green_val << 8) | (blue_val << 16) | (alpha_val << 24)
     }
 
     /// Packs a `Color` into little-endian RGBA8 `u32`.
@@ -31,10 +31,10 @@ impl GpuPrimitiveInstance {
     /// - `u32` - Packed RGBA8 color word.
     #[must_use]
     pub fn pack_color_rgba8(color: Color) -> u32 {
-        (color.get_r() as u32)
-            | ((color.get_g() as u32) << 8)
-            | ((color.get_b() as u32) << 16)
-            | ((color.get_a() as u32) << 24)
+        (color.get_red() as u32)
+            | ((color.get_green() as u32) << 8)
+            | ((color.get_blue() as u32) << 16)
+            | ((color.get_alpha() as u32) << 24)
     }
 
     /// Packs a non-negative physical pixel radius into Q12.4 unsigned fixed-point (`1/16` px).
@@ -241,12 +241,12 @@ impl GpuPrimitiveInstance {
             6 => {
                 let inv_w: f32 = 1.0 / rect[2].max(1.0);
                 let inv_h: f32 = 1.0 / rect[3].max(1.0);
-                let r: [f32; 4] = quad.get_radii();
+                let red_val: [f32; 4] = quad.get_radii();
                 uv_rect = [
-                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                 ];
                 radii_border = [0; 4];
                 (PrimKind::VectorShape, VectorSubKind::Line as u16)
@@ -255,7 +255,7 @@ impl GpuPrimitiveInstance {
                 let inv_w: f32 = 1.0 / rect[2].max(1.0);
                 let inv_h: f32 = 1.0 / rect[3].max(1.0);
                 let p0: [f32; 4] = quad.get_secondary_color();
-                let r: [f32; 4] = quad.get_radii();
+                let radius_val: [f32; 4] = quad.get_radii();
                 aux_color_rgba = Self::pack_rgba8_f32([
                     ((p0[0] - rect[0]) * inv_w).clamp(0.0, 1.0),
                     ((p0[1] - rect[1]) * inv_h).clamp(0.0, 1.0),
@@ -263,10 +263,10 @@ impl GpuPrimitiveInstance {
                     1.0,
                 ]);
                 uv_rect = [
-                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                 ];
                 radii_border = [0; 4];
                 (PrimKind::VectorShape, VectorSubKind::Triangle as u16)
@@ -417,9 +417,11 @@ impl GpuDriver for RecordingGpuDriver {
         batches: &[GpuBatch],
     ) -> Result<usize, PlatformError> {
         let count: usize = batches.len();
-        let instances: usize = batches.iter().fold(0_usize, |acc: usize, b: &GpuBatch| {
-            acc + b.get_instances().len()
-        });
+        let instances: usize = batches
+            .iter()
+            .fold(0_usize, |acc: usize, blue_val: &GpuBatch| {
+                acc + blue_val.get_instances().len()
+            });
         self.set_last_clear(clear_color);
         self.set_last_instance_count(instances);
         self.set_total_draw_calls(self.get_total_draw_calls().saturating_add(count));
@@ -514,6 +516,21 @@ impl HardwareRenderer {
             active_layer_id: 0,
             last_uploaded_primitive_bytes: 0,
         }
+    }
+
+    /// Updates the native system font provider forwarded to the internal glyph atlas and CPU readback backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `NativeSystemFont` - Host font rasterizer provider.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable hardware renderer for chaining.
+    pub fn set_font_provider(&mut self, font_provider: NativeSystemFont) -> &mut Self {
+        let _: &mut SoftwareRenderer = self.get_mut_readback().set_font_provider(font_provider);
+        self
     }
 
     /// Captures an on-demand CPU reference framebuffer readback without enabling steady-state CPU mirroring.
@@ -615,13 +632,13 @@ impl HardwareRenderer {
         let active: usize = self.get_active_batches().min(self.get_batches().len());
         for batch in self.get_batches()[..active].iter() {
             for inst in batch.get_instances().iter() {
-                for v in inst
+                for item_val in inst
                     .get_rect()
                     .iter()
                     .chain(inst.get_color().iter())
                     .chain(inst.get_radii().iter())
                 {
-                    hash ^= v.to_bits() as u64;
+                    hash ^= item_val.to_bits() as u64;
                     hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
                 }
             }
@@ -787,8 +804,8 @@ impl HardwareRenderer {
             let clip_entry: GpuClipEntry = clip_stack.last().copied().unwrap_or(full_entry);
             let active_clip: Rect = clip_entry.scissor;
             match cmd {
-                DrawCommand::Clear(c) => {
-                    clear_color = *c;
+                DrawCommand::Clear(color_item) => {
+                    clear_color = *color_item;
                 }
                 DrawCommand::PushClip(rect) => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
@@ -838,7 +855,7 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let bw: f32 = if border.get_width() > 0.0 {
+                    let border_width: f32 = if border.get_width() > 0.0 {
                         (border.get_width() * scale).max(1.0)
                     } else {
                         0.0
@@ -859,7 +876,7 @@ impl HardwareRenderer {
                             radius.get_bottom_right() * scale,
                             radius.get_bottom_left() * scale,
                         ],
-                        stroke_or_blur: bw,
+                        stroke_or_blur: border_width,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::RoundedRect as u32,
                         reserved: 0,
@@ -1045,27 +1062,30 @@ impl HardwareRenderer {
                     uploaded_instances += 1;
                 }
                 DrawCommand::TextRun { rect, text, style } => {
-                    let quad: [f32; 4] = [
+                    let run_quad: [f32; 4] = [
                         rect.get_x() * scale,
                         rect.get_y() * scale,
                         rect.get_width() * scale,
                         rect.get_height() * scale,
                     ];
-                    if !Self::quad_intersects_clip(quad, active_clip) {
+                    if !Self::quad_intersects_clip(run_quad, active_clip) {
                         culled_instances += 1;
                         continue;
                     }
                     let glyph_count: usize = if text.is_ascii() {
                         text.as_bytes()
                             .iter()
-                            .filter(|b: &&u8| **b != b' ')
+                            .filter(|byte_item: &&u8| **byte_item != b' ')
                             .count()
                             .max(1)
                     } else {
-                        text.chars().filter(|c: &char| *c != ' ').count().max(1)
+                        text.chars()
+                            .filter(|char_item: &char| *char_item != ' ')
+                            .count()
+                            .max(1)
                     };
-                    let inst: GpuQuadInstance = GpuQuadInstance {
-                        rect: quad,
+                    let text_instance: GpuQuadInstance = GpuQuadInstance {
+                        rect: run_quad,
                         clip: [
                             active_clip.get_x(),
                             active_clip.get_y(),
@@ -1085,7 +1105,7 @@ impl HardwareRenderer {
                         active_batches,
                         &mut tail_state,
                         clip_entry,
-                        inst,
+                        text_instance,
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
@@ -1124,9 +1144,9 @@ impl HardwareRenderer {
                             } else {
                                 let key: GlyphKey =
                                     GlyphKey::from_text_style(ch, phys_font_px, *style);
-                                let g: &RasterizedGlyph =
+                                let green_val: &RasterizedGlyph =
                                     atlas.get_or_rasterize_with(key, &font_provider);
-                                acc += (g.get_advance() as f32).max(1.0) + letter_sp;
+                                acc += (green_val.get_advance() as f32).max(1.0) + letter_sp;
                             }
                         }
                         acc
@@ -1236,9 +1256,9 @@ impl HardwareRenderer {
                     radius,
                     color,
                 } => {
-                    let r: f32 = radius * scale;
+                    let red_val: f32 = radius * scale;
                     let pad: f32 = 1.5;
-                    let extent: f32 = r + pad;
+                    let extent: f32 = red_val + pad;
                     let quad: [f32; 4] = [
                         center.get_x() * scale - extent,
                         center.get_y() * scale - extent,
@@ -1259,8 +1279,8 @@ impl HardwareRenderer {
                         ],
                         color: color.to_f32_array(),
                         secondary_color: [0.0; 4],
-                        radii: [r; 4],
-                        stroke_or_blur: r,
+                        radii: [red_val; 4],
+                        stroke_or_blur: red_val,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::Circle as u32,
                         reserved: 0,

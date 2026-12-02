@@ -23,12 +23,15 @@ use euv_automation::{
 };
 #[cfg(any(debug_assertions, test))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefMut;
 use std::{
     cell::{Cell, RefCell},
     f32::consts::PI,
     rc::Rc,
+};
+#[cfg(target_arch = "wasm32")]
+use std::{
+    cell::{Ref, RefMut},
+    mem::take,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -48,7 +51,7 @@ use {
 };
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Object, Reflect},
+    js_sys::{Function, Object, Reflect, global},
     wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen},
     web_sys::{
         Document, DomRect, Element, Event, EventTarget, HtmlCanvasElement, HtmlElement,

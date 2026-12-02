@@ -159,13 +159,13 @@ impl ParticleSystem {
             let speed: f32 = min_speed + speed_span * r_spd;
             let life: f32 = (min_life + life_span * r_life).max(0.02);
             let slot_idx: usize = if live < cap {
-                let s: usize = live;
+                let source_val: usize = live;
                 live += 1;
-                s
+                source_val
             } else {
-                let s: usize = cur_slot % cap;
-                cur_slot = (s + 1) % cap;
-                s
+                let scale_val: usize = cur_slot % cap;
+                cur_slot = (scale_val + 1) % cap;
+                scale_val
             };
             let (sin_a, cos_a): (f32, f32) = angle.sin_cos();
             pos_x[slot_idx] = ox;
@@ -215,8 +215,8 @@ impl ParticleSystem {
             active_count,
             ..
         } = self;
-        let mut n: usize = *active_count;
-        if n == 0 {
+        let mut item_count: usize = *active_count;
+        if item_count == 0 {
             return 0;
         }
         let gx_dt: f32 = gravity.get_x() * dt_secs;
@@ -224,61 +224,61 @@ impl ParticleSystem {
         let neg_dt: f32 = -dt_secs;
         let next_min_bound: f32 = *min_remaining_life - dt_secs;
         if next_min_bound > 0.0 {
-            let px: &mut [f32] = &mut pos_x[..n];
-            let py: &mut [f32] = &mut pos_y[..n];
-            let vx: &mut [f32] = &mut vel_x[..n];
-            let vy: &mut [f32] = &mut vel_y[..n];
-            let ag: &mut [f32] = &mut age[..n];
-            let dr: &[f32] = &drag[..n];
-            for i in 0..n {
-                ag[i] += dt_secs;
-                let damp: f32 = dr[i].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
-                let nvx: f32 = (vx[i] + gx_dt) * damp;
-                let nvy: f32 = (vy[i] + gy_dt) * damp;
-                vx[i] = nvx;
-                vy[i] = nvy;
-                px[i] = nvx.mul_add(dt_secs, px[i]);
-                py[i] = nvy.mul_add(dt_secs, py[i]);
+            let px: &mut [f32] = &mut pos_x[..item_count];
+            let py: &mut [f32] = &mut pos_y[..item_count];
+            let vx: &mut [f32] = &mut vel_x[..item_count];
+            let vy: &mut [f32] = &mut vel_y[..item_count];
+            let ag: &mut [f32] = &mut age[..item_count];
+            let dr: &[f32] = &drag[..item_count];
+            for item_index in 0..item_count {
+                ag[item_index] += dt_secs;
+                let damp: f32 = dr[item_index].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
+                let nvx: f32 = (vx[item_index] + gx_dt) * damp;
+                let nvy: f32 = (vy[item_index] + gy_dt) * damp;
+                vx[item_index] = nvx;
+                vy[item_index] = nvy;
+                px[item_index] = nvx.mul_add(dt_secs, px[item_index]);
+                py[item_index] = nvy.mul_add(dt_secs, py[item_index]);
             }
             *min_remaining_life = next_min_bound;
-            return n;
+            return item_count;
         }
-        let mut i: usize = 0;
+        let mut outer_index: usize = 0;
         let mut recomputed_min_rem: f32 = f32::INFINITY;
-        while i < n {
-            let next_age: f32 = age[i] + dt_secs;
-            let life: f32 = lifetime[i];
+        while outer_index < item_count {
+            let next_age: f32 = age[outer_index] + dt_secs;
+            let life: f32 = lifetime[outer_index];
             if next_age >= life {
-                n -= 1;
-                if i < n {
-                    pos_x[i] = pos_x[n];
-                    pos_y[i] = pos_y[n];
-                    vel_x[i] = vel_x[n];
-                    vel_y[i] = vel_y[n];
-                    age[i] = age[n];
-                    lifetime[i] = lifetime[n];
-                    drag[i] = drag[n];
-                    start_size[i] = start_size[n];
-                    end_size[i] = end_size[n];
-                    start_color[i] = start_color[n];
-                    end_color[i] = end_color[n];
+                item_count -= 1;
+                if outer_index < item_count {
+                    pos_x[outer_index] = pos_x[item_count];
+                    pos_y[outer_index] = pos_y[item_count];
+                    vel_x[outer_index] = vel_x[item_count];
+                    vel_y[outer_index] = vel_y[item_count];
+                    age[outer_index] = age[item_count];
+                    lifetime[outer_index] = lifetime[item_count];
+                    drag[outer_index] = drag[item_count];
+                    start_size[outer_index] = start_size[item_count];
+                    end_size[outer_index] = end_size[item_count];
+                    start_color[outer_index] = start_color[item_count];
+                    end_color[outer_index] = end_color[item_count];
                 }
                 continue;
             }
-            let damp: f32 = drag[i].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
-            let nvx: f32 = (vel_x[i] + gx_dt) * damp;
-            let nvy: f32 = (vel_y[i] + gy_dt) * damp;
-            age[i] = next_age;
-            vel_x[i] = nvx;
-            vel_y[i] = nvy;
-            pos_x[i] = nvx.mul_add(dt_secs, pos_x[i]);
-            pos_y[i] = nvy.mul_add(dt_secs, pos_y[i]);
+            let damp: f32 = drag[outer_index].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
+            let nvx: f32 = (vel_x[outer_index] + gx_dt) * damp;
+            let nvy: f32 = (vel_y[outer_index] + gy_dt) * damp;
+            age[outer_index] = next_age;
+            vel_x[outer_index] = nvx;
+            vel_y[outer_index] = nvy;
+            pos_x[outer_index] = nvx.mul_add(dt_secs, pos_x[outer_index]);
+            pos_y[outer_index] = nvy.mul_add(dt_secs, pos_y[outer_index]);
             recomputed_min_rem = recomputed_min_rem.min(life - next_age);
-            i += 1;
+            outer_index += 1;
         }
-        *active_count = n;
+        *active_count = item_count;
         *min_remaining_life = recomputed_min_rem;
-        n
+        item_count
     }
 
     /// Returns a snapshot of the active particle at compacted slot `index`, or `None` if `index >= active_count`.

@@ -483,9 +483,9 @@ impl SystemEventNormalizer {
                 height,
                 scale_factor,
             } => {
-                let w: f32 = width.max(1.0);
-                let h: f32 = height.max(1.0);
-                let s: f32 = if scale_factor.is_finite() {
+                let width_val: f32 = width.max(1.0);
+                let height_val: f32 = height.max(1.0);
+                let source_val: f32 = if scale_factor.is_finite() {
                     scale_factor.clamp(0.5, 6.0)
                 } else {
                     1.0
@@ -496,20 +496,21 @@ impl SystemEventNormalizer {
                 };
                 let changed: bool = match prev {
                     Some((pw, ph, ps)) => {
-                        (pw - w).abs() > RESIZE_DEDUP_EPSILON
-                            || (ph - h).abs() > RESIZE_DEDUP_EPSILON
-                            || (ps - s).abs() > RESIZE_DEDUP_EPSILON
+                        (pw - width_val).abs() > RESIZE_DEDUP_EPSILON
+                            || (ph - height_val).abs() > RESIZE_DEDUP_EPSILON
+                            || (ps - source_val).abs() > RESIZE_DEDUP_EPSILON
                     }
                     None => true,
                 };
                 if changed {
-                    self.set_last_resize(Some((w, h, s)));
+                    self.set_last_resize(Some((width_val, height_val, source_val)));
                     out.push(SystemEvent::Resize {
-                        width: w,
-                        height: h,
-                        scale_factor: s,
+                        width: width_val,
+                        height: height_val,
+                        scale_factor: source_val,
                     });
-                    let derived_orient: ScreenOrientation = ScreenOrientation::from_size(w, h);
+                    let derived_orient: ScreenOrientation =
+                        ScreenOrientation::from_size(width_val, height_val);
                     let prev_orient: Option<ScreenOrientation> = {
                         let Self {
                             last_orientation, ..
@@ -708,12 +709,12 @@ impl SystemEventHub {
             return Vec::new();
         }
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
+            |runtime_ref: &mut ReactiveRuntime| {
                 let mut out: Vec<SystemEventCallback> = Vec::with_capacity(listeners.len());
                 for entry in listeners.iter() {
                     let is_frozen: bool = entry
                         .owner_scope
-                        .map(|sid: ScopeId| rt.is_scope_effectively_frozen(sid))
+                        .map(|sid: ScopeId| runtime_ref.is_scope_effectively_frozen(sid))
                         .unwrap_or(false);
                     if !is_frozen {
                         out.push(Rc::clone(&entry.callback));
@@ -742,13 +743,13 @@ impl SystemEventHub {
             return Vec::new();
         }
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
+            |runtime_ref: &mut ReactiveRuntime| {
                 let mut out: Vec<SystemEventCallback> = Vec::new();
                 for entry in listeners.iter() {
                     if let Some(owner) = entry.owner_scope
-                        && scopes
-                            .iter()
-                            .any(|root_scope: &ScopeId| rt.is_scope_in_subtree(owner, *root_scope))
+                        && scopes.iter().any(|root_scope: &ScopeId| {
+                            runtime_ref.is_scope_in_subtree(owner, *root_scope)
+                        })
                     {
                         out.push(Rc::clone(&entry.callback));
                     }

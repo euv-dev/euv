@@ -10,12 +10,12 @@ use super::*;
 /// # Returns
 ///
 /// - `(Color, Color)` - Background color and contrast-paired foreground color.
-pub(crate) fn reactive_preview_colors(p: &ThemePalette, idx: usize) -> (Color, Color) {
+pub(crate) fn reactive_preview_colors(palette: &ThemePalette, idx: usize) -> (Color, Color) {
     match idx {
-        1 => (p.get_secondary(), p.get_secondary_foreground()),
-        2 => (p.get_success(), p.get_success_foreground()),
-        3 => (p.get_warning(), p.get_warning_foreground()),
-        _ => (p.get_primary(), p.get_primary_foreground()),
+        1 => (palette.get_secondary(), palette.get_secondary_foreground()),
+        2 => (palette.get_success(), palette.get_success_foreground()),
+        3 => (palette.get_warning(), palette.get_warning_foreground()),
+        _ => (palette.get_primary(), palette.get_primary_foreground()),
     }
 }
 
@@ -42,7 +42,7 @@ pub(crate) fn reactive_seed_list() -> Vec<(u32, String)> {
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let counter: Signal<i32> = state.get_counter();
     let doubled: Memo<i32> = state.get_doubled();
     let derived_info: Memo<String> = computed!((counter) -> String => move |n: i32| {
@@ -58,17 +58,39 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
     let doubled_text = move || -> String { format!("{PREFIX_DOUBLED}{}", doubled.get()) };
     let derived_text = move || -> String { derived_info.get() };
     let on_inc = move |_: &UiEvent| {
-        let _: bool = counter.update(|v: &mut i32| *v += 1);
+        let _: bool = counter.set(counter.get_untracked() + 1);
     };
     let on_batch = move |_: &UiEvent| {
         batch(|| {
             for _ in 0..10 {
-                let _: bool = counter.update(|v: &mut i32| *v += 1);
+                let _: bool = counter.set(counter.get_untracked() + 1);
             }
         });
     };
     let on_reset = move |_: &UiEvent| {
         let _: bool = counter.set_if_changed(0);
+    };
+    let column_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(20.0)
+        FontWeight::Bold
+        TextColor(palette.get_foreground())
+    };
+    let text_eleventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(15.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_twelfth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -76,35 +98,17 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
             tokens: tokens
             subtitle: REACTIVE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 20.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_foreground()
-                    }
+                    style: text_tenth_style
                     { counter_text }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 15.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_eleventh_style
                     { doubled_text }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_twelfth_style
                     { derived_text }
                 }
                 EuvActionRow {
@@ -141,7 +145,7 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let local_count: LocalState<u32> = state!(1_u32);
     let local_note: Signal<String> = Signal::new(REACTIVE_LOCAL_DEFAULT_NOTE.to_string());
     let local_summary = move || -> String {
@@ -152,11 +156,31 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
         )
     };
     let on_local_inc = move |_: &UiEvent| {
-        let _: bool = local_count.update(|v: &mut u32| *v = v.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = local_count.try_get_untracked() {
+                {
+                    let item_val: &mut u32 = &mut updated_value;
+                    *item_val = item_val.saturating_add(1);
+                }
+                local_count.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_local_reset = move |_: &UiEvent| {
         let _: bool = local_count.set_if_changed(1);
         let _: bool = local_note.set_if_changed(REACTIVE_LOCAL_DEFAULT_NOTE.to_string());
+    };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -164,17 +188,9 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
             tokens: tokens
             subtitle: REACTIVE_LOCAL_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_ninth_style
                     { local_summary }
                 }
                 EuvInput {
@@ -186,14 +202,14 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
                     EuvButton {
                         label: REACTIVE_BTN_LOCAL_INC.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_local_inc
                     }
                     EuvButton {
                         label: REACTIVE_BTN_LOCAL_RESET.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_local_reset
                     }
                 }
@@ -212,7 +228,7 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `(NodeId, Scope)` - Mounted card node and its attached event listener scope.
 pub(crate) fn mount_reactive_store_card(tokens: ThemeTokens) -> (NodeId, Scope) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let global_banner: Signal<ShowcaseGlobalBanner> =
         state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
     let local_seq: Signal<u32> = Signal::new(0);
@@ -220,9 +236,19 @@ pub(crate) fn mount_reactive_store_card(tokens: ThemeTokens) -> (NodeId, Scope) 
     let local_last_src: Signal<String> = Signal::new(REACTIVE_SOURCE_NONE.to_string());
     let (ev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         on!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
-            let _: bool = local_received.update(|n: &mut u32| *n = n.saturating_add(1));
-            let _: bool = local_last_src.set_if_changed(ev.get_source().clone());
-        })
+                            let _: bool = {
+                    if let Some(mut updated_value) = local_received.try_get_untracked() {
+                        {
+        let n: &mut u32 = &mut updated_value;
+        *n = n.saturating_add(1);
+        }
+                        local_received.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+                            let _: bool = local_last_src.set_if_changed(ev.get_source().clone());
+                        })
     });
     let store_line = move || -> String {
         let gb: ShowcaseGlobalBanner = global_banner.get();
@@ -251,39 +277,42 @@ pub(crate) fn mount_reactive_store_card(tokens: ThemeTokens) -> (NodeId, Scope) 
             seq: next_seq,
         });
     };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_card_foreground())
+    };
+    let text_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
     let card: NodeId = view! {
         EuvCard {
             title: REACTIVE_STORE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: REACTIVE_STORE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_card_foreground()
-                    }
+                    style: text_seventh_style
                     { store_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_eighth_style
                     { listener_line }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: REACTIVE_BTN_EMIT_PULSE.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_emit
                     }
                 }
@@ -307,22 +336,30 @@ pub(crate) fn mount_reactive_watch_card(
     counter: Signal<i32>,
     tokens: ThemeTokens,
 ) -> (NodeId, Scope) {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let watch_log: Signal<Vec<String>> = Signal::new(Vec::new());
     let watch_seq: Signal<u32> = Signal::new(0);
     let (watch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         watch!((counter) => move |val: i32| {
-            let seq: u32 = watch_seq.get_untracked().saturating_add(1);
-            let _: bool = watch_seq.set(seq);
-            let line: String = format!("#{seq} watch!(counter) => {val} (x2 = {})", val * 2);
-            let _: bool = watch_log.update(|entries: &mut Vec<String>| {
-                entries.insert(0, line);
-                if entries.len() > REACTIVE_WATCH_LIMIT {
-                    entries.truncate(REACTIVE_WATCH_LIMIT);
-                }
-            });
-        })
+                            let seq: u32 = watch_seq.get_untracked().saturating_add(1);
+                            let _: bool = watch_seq.set(seq);
+                            let line: String = format!("#{seq} watch!(counter) => {val} (x2 = {})", val * 2);
+                            let _: bool = {
+                    if let Some(mut updated_value) = watch_log.try_get_untracked() {
+                        {
+        let entries: &mut Vec<String> = &mut updated_value;
+        entries.insert(0, line);
+                                if entries.len() > REACTIVE_WATCH_LIMIT {
+                                    entries.truncate(REACTIVE_WATCH_LIMIT);
+                                }
+        }
+                        watch_log.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+                        })
     });
     let watch_count_text = move || -> String {
         format!(
@@ -338,34 +375,57 @@ pub(crate) fn mount_reactive_watch_card(
         let live_p: ThemePalette = live.get_palette();
         let items: Vec<String> = watch_log.get();
         if items.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_sixth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_sixth_style
+                        { REACTIVE_WATCH_EMPTY }
                     }
-                    { REACTIVE_WATCH_EMPTY }
                 }
             }];
         }
         items
             .into_iter()
             .map(|entry: String| {
+                let text_fifth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_family: FontFamily::Monospace
-                            color: live_p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { entry }
                     }
                 }
             })
             .collect()
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(palette.get_primary())
+    };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
     };
     let card: NodeId = view! {
         EuvCard {
@@ -373,29 +433,13 @@ pub(crate) fn mount_reactive_watch_card(
             tokens: tokens
             subtitle: REACTIVE_WATCH_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_quaternary_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
-                    }
+                    style: text_quaternary_style
                     { watch_count_text }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_fifth_style
                     bind_children: build_watch_rows
                 }
                 EuvActionRow {
@@ -403,7 +447,7 @@ pub(crate) fn mount_reactive_watch_card(
                         label: REACTIVE_BTN_CLEAR_WATCH.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_clear
                     }
                 }
@@ -436,8 +480,8 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
     let base_box: Style = style! {
         FlexDirection::Column
         Overflow::Hidden
-        width: Length::Percent(100.0)
-        gap: SPACE_XS
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
     };
     let preview_box_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -452,20 +496,22 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
     let preview_title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(14.0)
-            .font_weight(FontWeight::Bold)
-            .color(fg)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::Bold
+            TextColor(fg)
+        }
     };
     let preview_meta_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(fg)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(fg)
+        }
     };
     let preview_meta_text = move || -> String {
         let (pad, rad, label): (f32, f32, &str) = match density_idx.get() {
@@ -493,16 +539,17 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         };
         format!("var! pad={pad:.0}px radius={rad:.0}px ({label}) | Role: {role_name}")
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
     view! {
         EuvCard {
             title: REACTIVE_TOKENS_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: REACTIVE_TOKENS_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_tertiary_style
                 EuvSegmented {
                     options: vec![
                         REACTIVE_DENSITY_COMPACT.to_string(),
@@ -548,7 +595,7 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let items_sig: Signal<Vec<(u32, String)>> = Signal::new(reactive_seed_list());
     let next_id_sig: Signal<u32> = Signal::new(5);
     let ops_sig: Signal<u32> = Signal::new(0);
@@ -564,35 +611,99 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
         let _: bool = next_id_sig.set(id.saturating_add(1));
         let label_idx: usize = (id as usize) % REACTIVE_EXTRA_LABELS.len();
         let label: String = format!("{} #{id}", REACTIVE_EXTRA_LABELS[label_idx]);
-        let _: bool = items_sig.update(|list: &mut Vec<(u32, String)>| {
-            list.push((id, label));
-        });
-        let _: bool = ops_sig.update(|n: &mut u32| *n = n.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = items_sig.try_get_untracked() {
+                {
+                    let list: &mut Vec<(u32, String)> = &mut updated_value;
+                    list.push((id, label));
+                }
+                items_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
+        let _: bool = {
+            if let Some(mut updated_value) = ops_sig.try_get_untracked() {
+                {
+                    let item_count: &mut u32 = &mut updated_value;
+                    *item_count = item_count.saturating_add(1);
+                }
+                ops_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_shuffle = move |_: &UiEvent| {
-        let _: bool = items_sig.update(|list: &mut Vec<(u32, String)>| {
-            if list.len() >= 2 {
-                list.rotate_left(1);
-                if list.len() >= 3 {
-                    let last: usize = list.len() - 1;
-                    list.swap(0, last);
+        let _: bool = {
+            if let Some(mut updated_value) = items_sig.try_get_untracked() {
+                {
+                    let list: &mut Vec<(u32, String)> = &mut updated_value;
+                    if list.len() >= 2 {
+                        list.rotate_left(1);
+                        if list.len() >= 3 {
+                            let last: usize = list.len() - 1;
+                            list.swap(0, last);
+                        }
+                    }
                 }
+                items_sig.set(updated_value)
+            } else {
+                false
             }
-        });
-        let _: bool = ops_sig.update(|n: &mut u32| *n = n.saturating_add(1));
+        };
+        let _: bool = {
+            if let Some(mut updated_value) = ops_sig.try_get_untracked() {
+                {
+                    let node_entry: &mut u32 = &mut updated_value;
+                    *node_entry = node_entry.saturating_add(1);
+                }
+                ops_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_remove_first = move |_: &UiEvent| {
-        let _: bool = items_sig.update(|list: &mut Vec<(u32, String)>| {
-            if !list.is_empty() {
-                let _: (u32, String) = list.remove(0);
+        let _: bool = {
+            if let Some(mut updated_value) = items_sig.try_get_untracked() {
+                {
+                    let list: &mut Vec<(u32, String)> = &mut updated_value;
+                    if !list.is_empty() {
+                        let _: (u32, String) = list.remove(0);
+                    }
+                }
+                items_sig.set(updated_value)
+            } else {
+                false
             }
-        });
-        let _: bool = ops_sig.update(|n: &mut u32| *n = n.saturating_add(1));
+        };
+        let _: bool = {
+            if let Some(mut updated_value) = ops_sig.try_get_untracked() {
+                {
+                    let normal_vec: &mut u32 = &mut updated_value;
+                    *normal_vec = normal_vec.saturating_add(1);
+                }
+                ops_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_reset = move |_: &UiEvent| {
         let _: bool = items_sig.set(reactive_seed_list());
         let _: bool = next_id_sig.set(5);
-        let _: bool = ops_sig.update(|n: &mut u32| *n = n.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = ops_sig.try_get_untracked() {
+                {
+                    let total_len: &mut u32 = &mut updated_value;
+                    *total_len = total_len.saturating_add(1);
+                }
+                ops_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let build_list_rows = move || -> Vec<NodeId> {
         let live: ThemeTokens = live_tokens_untracked(tokens);
@@ -600,14 +711,17 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
         let live_g: ThemeGeometry = live.get_geometry();
         let current: Vec<(u32, String)> = items_sig.get();
         if current.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.5)
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_tertiary_style
+                        { REACTIVE_LIST_EMPTY }
                     }
-                    { REACTIVE_LIST_EMPTY }
                 }
             }];
         }
@@ -617,31 +731,33 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
             .map(|(pos, (key_id, label)): (usize, (u32, String))| {
                 let badge_txt: String = format!("#{key_id}");
                 let row_label: String = format!("[{pos}] {label}");
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Background(live_p.get_muted())
+                    Border::new(live_g.get_border_width(), live_p.get_border())
+                    Radius(live_g.get_radius_sm())
+                    Overflow::Hidden
+                };
+                let text_secondary_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(12.5)
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            background: live_p.get_muted()
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            radius: live_g.get_radius_sm()
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_style
                         EuvBadge {
                             label: badge_txt
                             tone: EuvTone::Primary
                             tokens: live
                         }
                         text {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 12.5
-                                color: live_p.get_foreground()
-                            }
+                            style: text_secondary_style
                             { row_label }
                         }
                     }
@@ -649,59 +765,62 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
             })
             .collect()
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
+    };
     view! {
         EuvCard {
             title: REACTIVE_LIST_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: REACTIVE_LIST_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_style
                     { summary_text }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: REACTIVE_BTN_ADD_ITEM.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_add
                     }
                     EuvButton {
                         label: REACTIVE_BTN_SHUFFLE_ITEMS.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_shuffle
                     }
                     EuvButton {
                         label: REACTIVE_BTN_REMOVE_FIRST.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_remove_first
                     }
                     EuvButton {
                         label: REACTIVE_BTN_RESET_LIST.to_string()
                         tokens: tokens
                         ghost()
-                        sm()
+                        small()
                         on_click: on_reset
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_XS
-                    }
+                    style: column_secondary_style
                     bind_children: build_list_rows
                 }
             }

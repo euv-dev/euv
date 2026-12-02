@@ -52,6 +52,8 @@ pub enum UpscalerMode {
     SpatialFsr,
     /// Temporal accumulation upscaling (TAAU/DLSS-style pipeline).
     TemporalTaa,
+    /// UE5-class Temporal Super Resolution upscaling with analytical motion vectors and RCAS sharpening.
+    Tsr,
 }
 
 /// Post-processing anti-aliasing mode.
@@ -64,4 +66,6 @@ pub enum AntiAliasingMode {
     Fxaa,
     /// Temporal anti-aliasing.
     Taa,
+    /// UE5-class Temporal Super Resolution anti-aliasing and sub-pixel reconstruction.
+    Tsr,
 }

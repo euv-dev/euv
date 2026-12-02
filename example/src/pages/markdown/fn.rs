@@ -132,7 +132,12 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let tasks_toggled: Signal<u32> = state.get_markdown_tasks_toggled();
     let copy_log_doc: Signal<String> = copy_log;
     let link_log_doc: Signal<String> = link_log;
+    let link_log_wv_btn: Signal<String> = link_log;
+    let link_log_ext_btn: Signal<String> = link_log;
     let tasks_doc: Signal<u32> = tasks_toggled;
+    let link_open_mode_sig: Signal<usize> = Signal::new(0);
+    let webview_sheet_open_sig: Signal<bool> = Signal::new(false);
+    let webview_sheet_url_sig: Signal<String> = Signal::new(MD_TEST_WEBVIEW_URL.to_string());
     let disabled_code_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
     let disabled_doc_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
     let md_ctx: Context = current_context();
@@ -145,35 +150,39 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let theme_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live.get_mode());
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .font_weight(FontWeight::SemiBold)
-            .color(live_eva.get_keyword())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            FontWeight::SemiBold
+            TextColor(live_eva.get_keyword())
+        }
     };
     let mode_label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(live.get_palette().get_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_foreground())
+        }
     };
     let mode_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_primary())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_primary())
+        }
     };
     let active_mode_desc = move || -> String {
         let idx: usize = size_mode_sig.get();
@@ -191,12 +200,13 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     4 => live_eva.get_constant(),
                     _ => live_eva.get_property(),
                 };
-                Style::default()
-                    .width(Length::Px(22.0))
-                    .height(Length::Px(22.0))
-                    .radius(6.0)
-                    .background(col)
-                    .border(1.0, live_eva.get_border())
+                style! {
+                    Width(Length::Px(22.0))
+                    Height(Length::Px(22.0))
+                    Radius(6.0)
+                    Background(col)
+                    Border::new(1.0, live_eva.get_border())
+                }
             };
             view! {
                 view {
@@ -242,23 +252,32 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 ));
             })
             .mount();
-        let _: bool = disabled_code_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
-            ids.clear();
-            if !is_sel {
-                code_ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        apply_subtree_selectable_in_place(tree, block, false, ids);
-                    },
-                    (),
-                );
+        let _: bool = {
+            if let Some(mut updated_value) = disabled_code_ids.try_get_untracked() {
+                {
+                    let ids: &mut Vec<(NodeId, TextSelectMode)> = &mut updated_value;
+                    ids.clear();
+                    if !is_sel {
+                        code_ctx.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                apply_subtree_selectable_in_place(tree, block, false, ids);
+                            },
+                            (),
+                        );
+                    }
+                }
+                disabled_code_ids.set(updated_value)
+            } else {
+                false
             }
-        });
+        };
         if mode == EuvCodeBlockSizeMode::AutoExpandWidth {
+            let scroll_style: Style = style! {
+                Width(Length::Percent(100.0))
+            };
             let wrapped: NodeId = view! {
                 scroll {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: scroll_style
                     { block }
                 }
             };
@@ -280,39 +299,57 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
         .style(style! {
-            text_select: TextSelectMode::SelectAndCopy
+            TextSelectMode::SelectAndCopy
         })
         .on_link(move |url: &str| {
-            let _: bool = link_log_doc.set(url.to_string());
+            if link_open_mode_sig.get_untracked() == 0 {
+                let _: bool = webview_sheet_url_sig.set(url.to_string());
+                let _: bool = webview_sheet_open_sig.set(true);
+                let _: bool = link_log_doc.set(format!("WebView Sheet: {url}"));
+            } else {
+                let launched: bool = open_external_url(url);
+                let _: bool = link_log_doc.set(format!("System Browser ({launched}): {url}"));
+            }
         })
         .on_copy(move |code: &str| {
             let _: bool =
                 copy_log_doc.set(format!("Copied {} bytes from Markdown block", code.len()));
         })
         .on_toggle_task(move |_idx: usize, _checked: bool| {
-            let _: bool = tasks_doc.update(|n: &mut u32| *n += 1);
+            let _: bool = tasks_doc.set(tasks_doc.get_untracked() + 1);
         })
         .mount();
     let mut code_host_id: NodeId = NodeId::default();
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let main_col: NodeId = view! {
         EuvCard {
             title: MD_DOC_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: MD_DOC_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_tertiary_style
                 { md_doc_node }
             }
         }
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        FlexWrap::Wrap
+        Gap(SPACE_SM)
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let rail_col: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_style
             EuvCard {
                 title: MD_THEME_CARD_TITLE.to_string()
                 tokens: tokens
@@ -322,26 +359,21 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     { active_theme_desc }
                 }
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Center
-                        flex_wrap: FlexWrap::Wrap
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     ..swatch_nodes
                 }
                 EuvActionRow {
                     EuvButton {
                         label: BTN_TOGGLE_EVA_MODE.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_toggle_eva
                     }
                     EuvButton {
                         label: BTN_EMIT_PULSE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_emit_pulse
                     }
                 }
@@ -385,10 +417,41 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 }
                 column {
                     node_ref: code_host_id
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_secondary_style
                     bind_children: build_code_tab
+                }
+            }
+            EuvCard {
+                title: MD_LINK_BENCH_TITLE.to_string()
+                tokens: tokens
+                subtitle: MD_LINK_BENCH_SUB
+                EuvSegmented {
+                    options: vec![
+                        MD_LINK_MODE_WEBVIEW.to_string(),
+                        MD_LINK_MODE_BROWSER.to_string(),
+                    ]
+                    selected: link_open_mode_sig
+                    tokens: tokens
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: MD_BTN_OPEN_WEBVIEW.to_string()
+                        tokens: tokens
+                        small()
+                        on_click: move |_: &UiEvent| {
+                            let _: bool = webview_sheet_url_sig.set(MD_TEST_WEBVIEW_URL.to_string());
+                            let _: bool = webview_sheet_open_sig.set(true);
+                            let _: bool = link_log_wv_btn.set(format!("WebView Sheet: {MD_TEST_WEBVIEW_URL}"));
+                        }
+                    }
+                    EuvExternalLink {
+                        label: MD_BTN_OPEN_BROWSER.to_string()
+                        url: MD_TEST_BROWSER_URL.to_string()
+                        tokens: tokens
+                        on_open: move |opened_url: &str, launched_ok: bool| {
+                            let _: bool = link_log_ext_btn.set(format!("System Browser ({launched_ok}): {opened_url}"));
+                        }
+                    }
                 }
             }
             EuvCard {
@@ -403,12 +466,21 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let studio_node: NodeId = mount_studio_layout(main_col, rail_col);
+    let webview_sheet_node: NodeId = view! {
+        EuvWebViewSheet {
+            open: webview_sheet_open_sig
+            url: webview_sheet_url_sig
+            title: MD_WEBVIEW_SHEET_TITLE.to_string()
+            tokens: tokens
+        }
+    };
     let page_node: NodeId = view! {
         EuvPage {
             title: MD_STUDIO_TITLE.to_string()
             subtitle: MD_STUDIO_SUBTITLE.to_string()
             tokens: tokens
             { studio_node }
+            { webview_sheet_node }
         }
     };
     let prev_sel: Rc<Cell<bool>> = Rc::new(Cell::new(true));
@@ -419,22 +491,43 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             if prev_sel.replace(next_sel) == next_sel {
                 return;
             }
-            let _: bool = disabled_code_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
-                sel_ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        apply_subtree_selectable_in_place(tree, code_host_id, next_sel, ids);
-                    },
-                    (),
-                );
-            });
-            let _: bool = disabled_doc_ids.update(|ids: &mut Vec<(NodeId, TextSelectMode)>| {
-                sel_ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        apply_subtree_selectable_in_place(tree, md_doc_node, next_sel, ids);
-                    },
-                    (),
-                );
-            });
+            let _: bool = {
+                if let Some(mut updated_value) = disabled_code_ids.try_get_untracked() {
+                    {
+                        let ids: &mut Vec<(NodeId, TextSelectMode)> = &mut updated_value;
+                        sel_ctx.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                apply_subtree_selectable_in_place(
+                                    tree,
+                                    code_host_id,
+                                    next_sel,
+                                    ids,
+                                );
+                            },
+                            (),
+                        );
+                    }
+                    disabled_code_ids.set(updated_value)
+                } else {
+                    false
+                }
+            };
+            let _: bool = {
+                if let Some(mut updated_value) = disabled_doc_ids.try_get_untracked() {
+                    {
+                        let ids: &mut Vec<(NodeId, TextSelectMode)> = &mut updated_value;
+                        sel_ctx.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                apply_subtree_selectable_in_place(tree, md_doc_node, next_sel, ids);
+                            },
+                            (),
+                        );
+                    }
+                    disabled_doc_ids.set(updated_value)
+                } else {
+                    false
+                }
+            };
         })
     });
     md_ctx.get_scene().with_write(

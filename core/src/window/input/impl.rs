@@ -13,11 +13,11 @@ impl PointerEvent {
     ///
     /// - `Self` - Mouse pointer event.
     #[must_use]
-    pub fn mouse(x: f32, y: f32) -> Self {
+    pub fn mouse(pos_x: f32, pos_y: f32) -> Self {
         Self::new(
             0,
             PointerDevice::Mouse,
-            Point::new(x, y),
+            Point::new(pos_x, pos_y),
             PointerButton::Primary,
             1.0,
             Modifiers::default(),
@@ -36,11 +36,11 @@ impl PointerEvent {
     ///
     /// - `Self` - Touch pointer event.
     #[must_use]
-    pub fn touch(finger_id: u64, x: f32, y: f32) -> Self {
+    pub fn touch(finger_id: u64, pos_x: f32, pos_y: f32) -> Self {
         Self::new(
             finger_id,
             PointerDevice::Touch,
-            Point::new(x, y),
+            Point::new(pos_x, pos_y),
             PointerButton::Primary,
             1.0,
             Modifiers::default(),

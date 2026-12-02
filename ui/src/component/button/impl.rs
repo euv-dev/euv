@@ -7,15 +7,15 @@ impl EuvButton {
     /// # Arguments
     ///
     /// - `Self` - Source button.
-    /// - `F` - Click callback closure.
+    /// - `CallbackFn` - Click callback closure.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated button.
     #[must_use]
-    pub fn on_click<F>(mut self, callback: F) -> Self
+    pub fn on_click<CallbackFn>(mut self, callback: CallbackFn) -> Self
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         self.set_on_click(Some(Rc::new(RefCell::new(callback))));
         self
@@ -133,7 +133,7 @@ impl EuvButton {
     ///
     /// - `Self` - Small button.
     #[must_use]
-    pub fn sm(self) -> Self {
+    pub fn small(self) -> Self {
         self.size(EuvButtonSize::Small)
     }
 
@@ -147,7 +147,7 @@ impl EuvButton {
     ///
     /// - `Self` - Large button.
     #[must_use]
-    pub fn lg(self) -> Self {
+    pub fn large(self) -> Self {
         self.size(EuvButtonSize::Large)
     }
 
@@ -216,110 +216,25 @@ impl EuvButton {
         hovered: bool,
         pressed: bool,
     ) -> (Option<Color>, Color, Option<Color>) {
-        if pressed {
-            match variant {
-                EuvButtonVariant::Primary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Primary);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(44), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Secondary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Muted);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(28), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Destructive => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Destructive);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(44), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Outline => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Muted);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(28), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, Some(s.get_border()))
-                }
-                EuvButtonVariant::Ghost => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Muted);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(28), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Link => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Muted);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(20), s.get_bg());
-                    let opaque_bg: Color = blend_over(bg, palette.get_background());
-                    let fg: Color =
-                        palette.readable_foreground_with(palette.get_primary(), opaque_bg);
-                    (Some(bg), fg, None)
-                }
-            }
-        } else if hovered {
-            match variant {
-                EuvButtonVariant::Primary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Primary);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(24), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Secondary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Accent);
-                    (Some(s.get_bg()), s.get_fg(), None)
-                }
-                EuvButtonVariant::Destructive => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Destructive);
-                    let bg: Color = blend_over(s.get_fg().with_alpha(24), s.get_bg());
-                    let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                    (Some(bg), fg, None)
-                }
-                EuvButtonVariant::Outline => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Accent);
-                    (Some(s.get_bg()), s.get_fg(), Some(s.get_border()))
-                }
-                EuvButtonVariant::Ghost => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Accent);
-                    (Some(s.get_bg()), s.get_fg(), None)
-                }
-                EuvButtonVariant::Link => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Muted);
-                    let opaque_bg: Color = blend_over(s.get_bg(), palette.get_background());
-                    let fg: Color =
-                        palette.readable_foreground_with(palette.get_primary(), opaque_bg);
-                    (Some(s.get_bg()), fg, None)
-                }
-            }
+        let role: InteractionRole = match variant {
+            EuvButtonVariant::Primary => InteractionRole::SolidPrimary,
+            EuvButtonVariant::Secondary => InteractionRole::SecondarySurface,
+            EuvButtonVariant::Destructive => InteractionRole::SolidDestructive,
+            EuvButtonVariant::Outline => InteractionRole::OutlineSurface,
+            EuvButtonVariant::Ghost => InteractionRole::GhostSurface,
+            EuvButtonVariant::Link => InteractionRole::LinkSurface,
+        };
+        let surface: SurfaceColors = palette.interaction_colors(role, false, hovered, pressed);
+        let bg_opt: Option<Color> = if surface.get_bg().get_alpha() == 0 {
+            None
         } else {
-            match variant {
-                EuvButtonVariant::Primary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Primary);
-                    (Some(s.get_bg()), s.get_fg(), None)
-                }
-                EuvButtonVariant::Secondary => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Secondary);
-                    (Some(s.get_bg()), s.get_fg(), None)
-                }
-                EuvButtonVariant::Destructive => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Destructive);
-                    (Some(s.get_bg()), s.get_fg(), None)
-                }
-                EuvButtonVariant::Outline => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Card);
-                    (Some(s.get_bg()), s.get_fg(), Some(s.get_border()))
-                }
-                EuvButtonVariant::Ghost => {
-                    let s: SurfaceColors = palette.surface(SurfaceRole::Background);
-                    (None, s.get_fg(), None)
-                }
-                EuvButtonVariant::Link => {
-                    let fg: Color = palette
-                        .readable_foreground_with(palette.get_primary(), palette.get_background());
-                    (None, fg, None)
-                }
-            }
-        }
+            Some(surface.get_bg())
+        };
+        let border_opt: Option<Color> = match variant {
+            EuvButtonVariant::Outline => Some(surface.get_border()),
+            _ => None,
+        };
+        (bg_opt, surface.get_fg(), border_opt)
     }
 
     /// Writes variant and interaction-state paint onto `paint` and returns the paired text color.
@@ -342,23 +257,23 @@ impl EuvButton {
         hovered: bool,
         pressed: bool,
     ) -> Color {
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let (bg, fg, border_col): (Option<Color>, Color, Option<Color>) =
-            Self::state_colors(variant, p, hovered, pressed);
+            Self::state_colors(variant, theme_palette, hovered, pressed);
         let has_shadow: bool = matches!(
             variant,
             EuvButtonVariant::Primary | EuvButtonVariant::Destructive | EuvButtonVariant::Outline
         );
         let border: Border = match border_col {
-            Some(col) => Border::new(g.get_border_width().max(0.0), col),
+            Some(col) => Border::new(geometry.get_border_width().max(0.0), col),
             None => Border::default(),
         };
         let _: &mut PaintStyle = paint
             .set_background(bg)
             .set_border(border)
             .set_shadow(if has_shadow {
-                Some(g.get_shadow_xs())
+                Some(geometry.get_shadow_xs())
             } else {
                 None
             })
@@ -378,15 +293,30 @@ impl EuvButton {
     /// - `Style` - Compiled cross-platform style.
     #[must_use]
     pub fn resolved_style_with_tokens(&self, tokens: ThemeTokens) -> Style {
-        let g: ThemeGeometry = tokens.get_geometry();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let size: EuvButtonSize = self.get_size();
         let disabled: bool = self.get_disabled();
         let variant: EuvButtonVariant = self.get_variant();
         let (height, pad_x, font_sz, radius): (f32, f32, f32, f32) = match size {
-            EuvButtonSize::Small => (g.get_control_sm(), SPACE_SM, 12.0, g.get_radius_sm()),
-            EuvButtonSize::Default => (g.get_control_md(), SPACE_MD, 13.0, g.get_radius_md()),
-            EuvButtonSize::Large => (g.get_control_lg(), SPACE_XL, 14.0, g.get_radius_md()),
-            EuvButtonSize::Icon => (g.get_control_md(), 0.0, 13.0, RADIUS_PILL),
+            EuvButtonSize::Small => (
+                geometry.get_control_sm(),
+                SPACE_SM,
+                12.0,
+                geometry.get_radius_sm(),
+            ),
+            EuvButtonSize::Default => (
+                geometry.get_control_md(),
+                SPACE_MD,
+                13.0,
+                geometry.get_radius_md(),
+            ),
+            EuvButtonSize::Large => (
+                geometry.get_control_lg(),
+                SPACE_XL,
+                14.0,
+                geometry.get_radius_md(),
+            ),
+            EuvButtonSize::Icon => (geometry.get_control_md(), 0.0, 13.0, RADIUS_PILL),
         };
         let mut style: Style = Style::default();
         let layout: &mut LayoutStyle = style.get_mut_layout();
@@ -400,7 +330,11 @@ impl EuvButton {
         if size == EuvButtonSize::Icon {
             let _: &mut LayoutStyle = layout.set_width(Length::Px(height));
         } else if self.get_fill() {
-            let _: &mut LayoutStyle = layout.set_flex_grow(1.0).set_flex_shrink(1.0);
+            let _: &mut LayoutStyle = layout
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_flex_basis(Length::Px(0.0))
+                .set_min_width(Length::Px(72.0));
         }
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint
@@ -475,17 +409,17 @@ impl EuvButton {
         } else {
             None
         };
-        let mut txt_st: Style = Style::default();
-        let _: &mut LayoutStyle = txt_st
-            .get_mut_layout()
-            .set_max_width(Length::Percent(100.0));
-        let _: &mut TextStyle = txt_st
-            .get_mut_text()
-            .set_color(text_color)
-            .set_font_size(font_sz)
-            .set_weight(font_wt)
-            .set_align(TextAlign::Center)
-            .set_overflow(TextOverflow::Ellipsis);
+        let txt_st: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            MaxWidth(Length::Percent(100.0))
+            Overflow::Hidden
+            TextColor(text_color)
+            FontSize(font_sz)
+            font_wt
+            TextAlign::Center
+            TextOverflow::Ellipsis
+        };
         let (btn_node, txt_node): (NodeId, NodeId) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let btn_node: NodeId = tree.create_view(style);
@@ -518,15 +452,17 @@ impl EuvButton {
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
         if !disabled {
-            ctx.on_hover(btn_node, move |ev: &UiEvent| match ev.get_kind() {
-                UiEventKind::PointerEnter => {
-                    let _: bool = hovered_sig.set_if_changed(true);
+            ctx.on_hover(btn_node, move |ui_event: &UiEvent| {
+                match ui_event.get_kind() {
+                    UiEventKind::PointerEnter => {
+                        let _: bool = hovered_sig.set_if_changed(true);
+                    }
+                    UiEventKind::PointerLeave => {
+                        let _: bool = hovered_sig.set_if_changed(false);
+                        let _: bool = pressed_sig.set_if_changed(false);
+                    }
+                    _ => {}
                 }
-                UiEventKind::PointerLeave => {
-                    let _: bool = hovered_sig.set_if_changed(false);
-                    let _: bool = pressed_sig.set_if_changed(false);
-                }
-                _ => {}
             });
             ctx.on_pointer_down(btn_node, move |_: &UiEvent| {
                 let _: bool = pressed_sig.set_if_changed(true);
@@ -562,17 +498,18 @@ impl EuvButton {
                     |tree: &mut SceneTree| {
                         let mut fg_color: Color = text_color;
                         if let Some(node) = tree.get_node_mut(btn_node) {
-                            let st: &mut Style = node.get_mut_style();
+                            let computed_style: &mut Style = node.get_mut_style();
                             fg_color = Self::apply_state_paint(
-                                st.get_mut_paint(),
+                                computed_style.get_mut_paint(),
                                 variant,
                                 tok,
                                 is_hovered,
                                 is_pressed,
                             );
-                            let _: &mut TextStyle = st.get_mut_text().set_color(fg_color);
+                            let _: &mut TextStyle =
+                                computed_style.get_mut_text().set_color(fg_color);
                             if !disabled {
-                                let mut hover_paint: PaintStyle = st.get_paint();
+                                let mut hover_paint: PaintStyle = computed_style.get_paint();
                                 if !is_pressed {
                                     let _: Color = Self::apply_state_paint(
                                         &mut hover_paint,

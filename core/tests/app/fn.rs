@@ -30,9 +30,9 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     app.set_telemetry_enabled(true);
     let wid: WindowId = app.get_window_state().get_id();
     let game_ticks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -90,14 +90,15 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
                 .width(Length::Px(180.0))
                 .height(Length::Px(120.0)),
         );
-        let (inactive_scope, inactive_node): (Scope, NodeId) = Scope::run(move |_s: Scope| {
-            let _: Effect = Effect::new(move || {
-                let _: i32 = frozen_page_sig.get();
-                frz_eff_c.set(frz_eff_c.get().saturating_add(1));
+        let (inactive_scope, inactive_node): (Scope, NodeId) =
+            Scope::run(move |_reactive_scope: Scope| {
+                let _: Effect = Effect::new(move || {
+                    let _: i32 = frozen_page_sig.get();
+                    frz_eff_c.set(frz_eff_c.get().saturating_add(1));
+                });
+                let mut inner_ctx: Context = current_context();
+                inner_ctx.view(Style::default())
             });
-            let mut inner_ctx: Context = current_context();
-            inner_ctx.view(Style::default())
-        });
         inactive_scope.freeze();
         frz_scope_c.set(Some(inactive_scope));
         ctx.get_scene().with_write(
@@ -127,7 +128,7 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
     let opacity_before_bg: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(anim_node)
-                .map(|n: &SceneNode| n.get_style().get_paint().get_opacity())
+                .map(|scene_node: &SceneNode| scene_node.get_style().get_paint().get_opacity())
                 .unwrap_or(0.0)
         },
         0.0,
@@ -162,13 +163,13 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
                 Modifiers::default(),
             ),
         ));
-        let st: FrameStats = app.step_frame().unwrap();
+        let node_style: FrameStats = app.step_frame().unwrap();
         let tel: FrameTelemetry = app.last_frame_telemetry();
-        assert_eq!(st.get_layout_nodes(), 0);
-        assert_eq!(st.get_draw_commands(), 0);
-        assert_eq!(st.get_draw_batches(), 0);
-        assert_eq!(st.get_pixels_shaded(), 0);
-        assert_eq!(st.get_frame_hash(), hash_before_bg);
+        assert_eq!(node_style.get_layout_nodes(), 0);
+        assert_eq!(node_style.get_draw_commands(), 0);
+        assert_eq!(node_style.get_draw_batches(), 0);
+        assert_eq!(node_style.get_pixels_shaded(), 0);
+        assert_eq!(node_style.get_frame_hash(), hash_before_bg);
         assert!(tel.get_is_idle());
         assert_eq!(tel.get_present_fps(), 0.0);
         assert_eq!(tel.get_layout_nodes(), 0);
@@ -177,12 +178,12 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
         assert_eq!(tel.get_dirty_area_ratio(), 0.0);
     }
     for _ in 0_u32..60 {
-        let st: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        assert_eq!(st.get_layout_nodes(), 0);
-        assert_eq!(st.get_draw_commands(), 0);
-        assert_eq!(st.get_draw_batches(), 0);
-        assert_eq!(st.get_pixels_shaded(), 0);
-        assert_eq!(st.get_frame_hash(), hash_before_bg);
+        let active_style: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert_eq!(active_style.get_layout_nodes(), 0);
+        assert_eq!(active_style.get_draw_commands(), 0);
+        assert_eq!(active_style.get_draw_batches(), 0);
+        assert_eq!(active_style.get_pixels_shaded(), 0);
+        assert_eq!(active_style.get_frame_hash(), hash_before_bg);
     }
     assert_eq!(active_effect_runs.get(), effect_runs_before_bg);
     assert_eq!(frozen_effect_runs.get(), frozen_runs_before_bg);
@@ -192,7 +193,7 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
     let opacity_after_bg: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(anim_node)
-                .map(|n: &SceneNode| n.get_style().get_paint().get_opacity())
+                .map(|target_node: &SceneNode| target_node.get_style().get_paint().get_opacity())
                 .unwrap_or(0.0)
         },
         0.0,
@@ -214,7 +215,7 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
     let opacity_on_restore: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(anim_node)
-                .map(|n: &SceneNode| n.get_style().get_paint().get_opacity())
+                .map(|node_entry: &SceneNode| node_entry.get_style().get_paint().get_opacity())
                 .unwrap_or(0.0)
         },
         0.0,
@@ -231,9 +232,9 @@ fn background_freeze_processes_lifecycle_and_system_events_wakes_and_handles_ter
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let term_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let fg_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -301,9 +302,9 @@ fn platform_backends_pause_and_resume_frame_pumps_across_all_seven_targets() {
             HeadlessPlatform::emulating(target, 2.0, SafeAreaInsets::default());
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(320, 200).set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
         let _: NodeId = app.mount(|| {
             let mut ctx: Context = current_context();
             ctx.view(
@@ -340,9 +341,9 @@ fn unresponsive_ui_recovers_from_swallowed_pointer_up_and_pointer_cancel() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancels: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -359,20 +360,20 @@ fn unresponsive_ui_recovers_from_swallowed_pointer_up_and_pointer_cancel() {
                 .height(Length::Px(240.0))
                 .padding(Edges::all(20.0)),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(140.0))
                 .height(Length::Px(48.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &UiEvent| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(btn, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
-        btn_c.set(btn);
-        ctx.append(root, btn);
+        btn_c.set(node_id);
+        ctx.append(root, node_id);
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
@@ -552,9 +553,10 @@ fn unresponsive_ui_recovers_from_swallowed_pointer_up_and_pointer_cancel() {
             Modifiers::default(),
         ),
     ));
-    app.get_scene().mutate_style(btn_id, |s: &mut Style| {
-        let _: &mut LayoutStyle = s.get_mut_layout().set_display(Display::None);
-    });
+    app.get_scene()
+        .mutate_style(btn_id, |computed_style: &mut Style| {
+            let _: &mut LayoutStyle = computed_style.get_mut_layout().set_display(Display::None);
+        });
     let _: FrameStats = app.step_frame().unwrap();
     let pressed_after_hide: Option<NodeId> = app
         .get_scene()
@@ -567,9 +569,9 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bg_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let modal_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -677,9 +679,10 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
     ));
     assert_eq!(modal_clicks.get(), 1);
     assert_eq!(bg_clicks.get(), 0);
-    app.get_scene().mutate_style(portal_id, |s: &mut Style| {
-        let _: &mut PaintStyle = s.get_mut_paint().set_opacity(0.0);
-    });
+    app.get_scene()
+        .mutate_style(portal_id, |computed_style: &mut Style| {
+            let _: &mut PaintStyle = computed_style.get_mut_paint().set_opacity(0.0);
+        });
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
@@ -704,9 +707,10 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         ),
     ));
     assert_eq!(bg_clicks.get(), 1);
-    app.get_scene().mutate_style(portal_id, |s: &mut Style| {
-        let _: &mut PaintStyle = s.get_mut_paint().set_opacity(0.0005);
-    });
+    app.get_scene()
+        .mutate_style(portal_id, |element_style: &mut Style| {
+            let _: &mut PaintStyle = element_style.get_mut_paint().set_opacity(0.0005);
+        });
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
@@ -731,10 +735,11 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         ),
     ));
     assert_eq!(bg_clicks.get(), 2);
-    app.get_scene().mutate_style(portal_id, |s: &mut Style| {
-        let _: &mut PaintStyle = s.get_mut_paint().set_opacity(1.0);
-        let _: &mut LayoutStyle = s.get_mut_layout().set_display(Display::None);
-    });
+    app.get_scene()
+        .mutate_style(portal_id, |resolved_style: &mut Style| {
+            let _: &mut PaintStyle = resolved_style.get_mut_paint().set_opacity(1.0);
+            let _: &mut LayoutStyle = resolved_style.get_mut_layout().set_display(Display::None);
+        });
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
@@ -759,10 +764,13 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         ),
     ));
     assert_eq!(bg_clicks.get(), 3);
-    app.get_scene().mutate_style(portal_id, |s: &mut Style| {
-        let _: &mut LayoutStyle = s.get_mut_layout().set_display(Display::Flex);
-        let _: &mut PaintStyle = s.get_mut_paint().set_pointer_events(PointerEvents::None);
-    });
+    app.get_scene()
+        .mutate_style(portal_id, |source_val: &mut Style| {
+            let _: &mut LayoutStyle = source_val.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = source_val
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None);
+        });
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
@@ -787,9 +795,12 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         ),
     ));
     assert_eq!(bg_clicks.get(), 4);
-    app.get_scene().mutate_style(portal_id, |s: &mut Style| {
-        let _: &mut PaintStyle = s.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-    });
+    app.get_scene()
+        .mutate_style(portal_id, |scale_val: &mut Style| {
+            let _: &mut PaintStyle = scale_val
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto);
+        });
     app.get_scene().remove_and_dispose_child(root_id, portal_id);
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::PointerDown(
@@ -822,9 +833,9 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let click_sig: Signal<u32> = Signal::new(0);
     let effect_runs: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -847,21 +858,31 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
                 .width(Length::Px(360.0))
                 .height(Length::Px(320.0)),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(200.0))
                 .height(Length::Px(60.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
-            let _: bool = click_sig.update(|v: &mut u32| *v = v.saturating_add(1));
+        ctx.on_click(node_id, move |_: &UiEvent| {
+            let _: bool = {
+                if let Some(mut updated_value) = click_sig.try_get_untracked() {
+                    {
+                        let item_val: &mut u32 = &mut updated_value;
+                        *item_val = item_val.saturating_add(1);
+                    }
+                    click_sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
         });
         let spacer: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(360.0))
                 .height(Length::Px(1200.0)),
         );
-        ctx.append_many(scroll, &[btn, spacer]);
+        ctx.append_many(scroll, &[node_id, spacer]);
         sc_c.set(scroll);
         scroll
     });
@@ -1041,9 +1062,9 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancels: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1059,16 +1080,16 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
                 .width(Length::Px(360.0))
                 .height(Length::Px(240.0)),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(320.0))
                 .height(Length::Px(80.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &UiEvent| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(btn, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
         let filler: NodeId = ctx.view(
@@ -1076,7 +1097,7 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
                 .width(Length::Px(320.0))
                 .height(Length::Px(1200.0)),
         );
-        ctx.append_many(scroll, &[btn, filler]);
+        ctx.append_many(scroll, &[node_id, filler]);
         sc_c.set(scroll);
         scroll
     });
@@ -1121,7 +1142,7 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
         app.get_context()
             .get_gesture()
             .get_untracked()
-            .map(|g: GestureEvent| g.get_kind()),
+            .map(|green_val: GestureEvent| green_val.get_kind()),
         Some(GestureEventKind::Tap)
     );
     app.dispatch_window_event(WindowEvent::PointerDown(
@@ -1186,9 +1207,9 @@ fn gesture_arena_horizontal_scroll_beats_route_swipe_while_non_scrollable_allows
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 260).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let code_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let card_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1333,7 +1354,7 @@ fn gesture_arena_horizontal_scroll_beats_route_swipe_while_non_scrollable_allows
         app.get_context()
             .get_gesture()
             .get_untracked()
-            .map(|g: GestureEvent| g.get_kind()),
+            .map(|green_val: GestureEvent| green_val.get_kind()),
         Some(GestureEventKind::SwipeLeft)
     );
     assert_eq!(app.active_gesture(), ActiveGesture::Idle);
@@ -1344,9 +1365,9 @@ fn gesture_arena_inertial_fling_tap_to_stop_arrests_fling_and_suppresses_click()
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 260).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1490,9 +1511,9 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 260).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancels: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1512,16 +1533,16 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
                 .width(Length::Px(360.0))
                 .height(Length::Px(260.0)),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(320.0))
                 .height(Length::Px(80.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &UiEvent| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(btn, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
         let slider: NodeId = ctx.view(
@@ -1539,7 +1560,7 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
                 .width(Length::Px(320.0))
                 .height(Length::Px(1200.0)),
         );
-        ctx.append_many(scroll, &[btn, slider, filler]);
+        ctx.append_many(scroll, &[node_id, slider, filler]);
         sc_c.set(scroll);
         dg_c.set(slider);
         scroll
@@ -1647,9 +1668,9 @@ fn reactive_safe_area_delayed_atomic_island_and_immersive_fullscreen_commands() 
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(390, 844).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let safe_updates: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let fs_updates: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1739,9 +1760,9 @@ fn horizontal_route_swipe_crossing_code_block_never_scrolls_code_block() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let code_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cs_c: Rc<Cell<NodeId>> = code_scroll_cell.clone();
@@ -1842,9 +1863,9 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1953,8 +1974,9 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(inner_id, Point::default());
             tree.set_scroll_offset(outer_id, Point::default());
-            if let Some(n) = tree.get_node_mut(inner_id) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(inner_id) {
+                item_count
+                    .get_mut_style()
                     .get_mut_paint()
                     .set_stop_scroll_propagation(true);
             }
@@ -2033,9 +2055,9 @@ fn diagonal_vertical_scroll_over_code_block_never_shifts_code_block_horizontally
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let page_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2145,16 +2167,16 @@ fn wheel_horizontal_scroll_isolates_single_code_block_and_never_leaks_outside_ho
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let oc: Rc<Cell<NodeId>> = outer_cell.clone();
     let ca: Rc<Cell<NodeId>> = code_a_cell.clone();
-    let cb: Rc<Cell<NodeId>> = code_b_cell.clone();
+    let node_id: Rc<Cell<NodeId>> = code_b_cell.clone();
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let outer: NodeId = ctx.scroll_view(
@@ -2195,7 +2217,7 @@ fn wheel_horizontal_scroll_isolates_single_code_block_and_never_leaks_outside_ho
         ctx.append_many(outer, &[header, code_a, code_b]);
         oc.set(outer);
         ca.set(code_a);
-        cb.set(code_b);
+        node_id.set(code_b);
         outer
     });
     let _: FrameStats = app.step_frame().unwrap();
@@ -2283,9 +2305,9 @@ fn newly_created_subtree_text_updates_never_skip_frames_after_initial_layout() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let hc: Rc<Cell<NodeId>> = host_cell.clone();
     let _: NodeId = app.mount(move || {
@@ -2344,9 +2366,9 @@ fn scroll_chaining_rule_a_non_scrollable_nested_container_bubbles_wheel_and_touc
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_no_ov_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2539,9 +2561,9 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 400).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2675,10 +2697,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     let _: FrameStats = app.step_frame().unwrap();
     let iv_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            let rect_bounds: Rect = tree.node_screen_bounds(inner_v).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2710,10 +2732,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!((ov_y - 20.0).abs() <= 0.5);
     let iv_pt2: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            let clip_bounds: Rect = tree.node_screen_bounds(inner_v).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                clip_bounds.get_x() + clip_bounds.get_width() * 0.5,
+                clip_bounds.get_y() + clip_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2766,10 +2788,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!((ov_after_partial - 70.0).abs() <= 0.5);
     let iv_pt3: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_v).unwrap();
+            let region_bounds: Rect = tree.node_screen_bounds(inner_v).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                region_bounds.get_x() + region_bounds.get_width() * 0.5,
+                region_bounds.get_y() + region_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2793,10 +2815,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!((ov_after_bottom - 100.0).abs() <= 0.5);
     let ihv_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_h_in_v).unwrap();
+            let blue_val: Rect = tree.node_screen_bounds(inner_h_in_v).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                blue_val.get_x() + blue_val.get_width() * 0.5,
+                blue_val.get_y() + blue_val.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2828,10 +2850,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!(ihv_x.abs() <= 0.01);
     let ih_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_h).unwrap();
+            let byte_val: Rect = tree.node_screen_bounds(inner_h).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                byte_val.get_x() + byte_val.get_width() * 0.5,
+                byte_val.get_y() + byte_val.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2863,10 +2885,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!((oh_left - 35.0).abs() <= 0.5);
     let ih_pt2: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_h).unwrap();
+            let bounds_val: Rect = tree.node_screen_bounds(inner_h).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                bounds_val.get_x() + bounds_val.get_width() * 0.5,
+                bounds_val.get_y() + bounds_val.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2898,10 +2920,10 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     assert!((oh_right - 75.0).abs() <= 0.5);
     let ivh_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(inner_v_in_h).unwrap();
+            let second_val: Rect = tree.node_screen_bounds(inner_v_in_h).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                second_val.get_x() + second_val.get_width() * 0.5,
+                second_val.get_y() + second_val.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -2940,9 +2962,9 @@ fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resiz
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3090,8 +3112,9 @@ fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resiz
     assert!(outer_smooth > 70.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(portal) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(portal) {
+                item_count
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::Flex);
             }
@@ -3123,8 +3146,9 @@ fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resiz
     assert!((outer_behind_portal - outer_smooth).abs() <= 0.5);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(portal) {
-                n.get_mut_style()
+            if let Some(node_entry) = tree.get_node_mut(portal) {
+                node_entry
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::None);
             }
@@ -3141,11 +3165,11 @@ fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resiz
     let _: FrameStats = app.step_frame().unwrap();
     let (clamped_y, new_max_y): (f32, f32) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let lbox: LayoutBox = tree.get_node(outer).unwrap().get_layout_box();
-            let max_y: f32 = (lbox.get_content_size().get_height()
-                - lbox.get_content_bounds().get_height())
+            let layout_box: LayoutBox = tree.get_node(outer).unwrap().get_layout_box();
+            let max_y: f32 = (layout_box.get_content_size().get_height()
+                - layout_box.get_content_bounds().get_height())
             .max(0.0);
-            (lbox.get_scroll_offset().get_y(), max_y)
+            (layout_box.get_scroll_offset().get_y(), max_y)
         },
         (0.0, 0.0),
     );
@@ -3209,13 +3233,13 @@ fn surface_present_distinguishes_skip_submit_failure_and_auto_retries_same_gener
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(FailOncePlatform {
         inner: HeadlessPlatform::default(),
         remaining_failures: 1,
     });
-    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    let mut app: App = App::with_platform(config_spec, backend).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         ctx.view(
@@ -3520,9 +3544,9 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 520).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let passive_canvas_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3590,13 +3614,17 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
                 let in_sc: NodeId = tree.create_scroll_view(inner_st);
                 let p_cv: NodeId = tree.create_canvas(
                     passive_st,
-                    Rc::new(RefCell::new(|_b: Rect, _dl: &mut DisplayList| {})),
+                    Rc::new(RefCell::new(
+                        |_rect_bounds: Rect, _display_list: &mut DisplayList| {},
+                    )),
                 );
                 tree.append_child(in_sc, p_cv);
                 let it_sc: NodeId = tree.create_scroll_view(inter_scroll_st);
                 let it_cv: NodeId = tree.create_canvas(
                     inter_canvas_st,
-                    Rc::new(RefCell::new(|_b: Rect, _dl: &mut DisplayList| {})),
+                    Rc::new(RefCell::new(
+                        |_clip_bounds: Rect, _draw_commands: &mut DisplayList| {},
+                    )),
                 );
                 tree.append_child(it_sc, it_cv);
                 let sp: NodeId = tree.create_view(spacer_st);
@@ -3636,13 +3664,13 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
         |tree: &SceneTree| {
             let sc_b: Rect = tree.node_screen_bounds(inner_id).unwrap();
             let cv_b: Rect = tree.node_screen_bounds(passive_id).unwrap();
-            let pt: Point = Point::new(
+            let point_coords: Point = Point::new(
                 sc_b.get_x() + sc_b.get_width() * 0.5,
                 sc_b.get_y() + sc_b.get_height() * 0.5,
             );
-            assert!(cv_b.contains(pt));
-            assert_eq!(hit_test(tree, pt), Some(passive_id));
-            pt
+            assert!(cv_b.contains(point_coords));
+            assert_eq!(hit_test(tree, point_coords), Some(passive_id));
+            point_coords
         },
         Point::default(),
     );
@@ -3788,12 +3816,12 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
     let inter_center: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
             let sc_b: Rect = tree.node_screen_bounds(inter_sc_id).unwrap();
-            let pt: Point = Point::new(
+            let cursor_point: Point = Point::new(
                 sc_b.get_x() + sc_b.get_width() * 0.5,
                 sc_b.get_y() + sc_b.get_height() * 0.5,
             );
-            assert_eq!(hit_test(tree, pt), Some(inter_cv_id));
-            pt
+            assert_eq!(hit_test(tree, cursor_point), Some(inter_cv_id));
+            cursor_point
         },
         Point::default(),
     );
@@ -3828,9 +3856,9 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 420).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let sel_tint: Color = Color::rgba(37, 99, 235, 96);
     let ids: (
         NodeId,
@@ -3862,23 +3890,23 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
                     .text_select(TextSelectMode::SelectAndCopy)
                     .selection_color(sel_tint),
             );
-            fn make_span(t: &mut SceneTree, s: &str) -> NodeId {
-                t.create_text(
-                    s.to_string(),
+            fn make_span(scene_tree: &mut SceneTree, text_value: &str) -> NodeId {
+                scene_tree.create_text(
+                    text_value.to_string(),
                     Style::default()
                         .font_size(14.0)
                         .font_family(FontFamily::Monospace)
                         .color(COLOR_BLACK),
                 )
             }
-            fn make_gutter(t: &mut SceneTree, num: &str) -> NodeId {
-                let g_row: NodeId = t.create_view(
+            fn make_gutter(scene_tree: &mut SceneTree, num: &str) -> NodeId {
+                let g_row: NodeId = scene_tree.create_view(
                     Style::default()
                         .row()
                         .width(Length::Px(32.0))
                         .text_select(TextSelectMode::None),
                 );
-                let g_txt: NodeId = t.create_text(
+                let g_txt: NodeId = scene_tree.create_text(
                     num.to_string(),
                     Style::default()
                         .font_size(13.0)
@@ -3886,7 +3914,7 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
                         .color(COLOR_BLACK)
                         .text_select(TextSelectMode::None),
                 );
-                t.append_child(g_row, g_txt);
+                scene_tree.append_child(g_row, g_txt);
                 g_row
             }
             let row1: NodeId = tree.create_view(Style::default().row());
@@ -4106,14 +4134,20 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
     assert!(!multi_sel.contains("1pub"));
     assert!(!multi_sel.contains("2let"));
     assert!(!multi_sel.contains("3val"));
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, Size::new(640.0, 420.0), 1.0, COLOR_WHITE, &mut dl);
+            PaintPass::build(
+                tree,
+                Size::new(640.0, 420.0),
+                1.0,
+                COLOR_WHITE,
+                &mut display_list,
+            );
         },
         (),
     );
-    let hl_count: usize = dl
+    let hl_count: usize = display_list
         .get_commands()
         .iter()
         .filter(|cmd: &&DrawCommand| {
@@ -4206,9 +4240,9 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1200, 800).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let far_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let near_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let far_c: Rc<Cell<NodeId>> = far_badge_cell.clone();
@@ -4325,9 +4359,9 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
     assert!(set.union_waste_ratio() > 100.0);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1200, 800).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let top_right_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bottom_left_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let tr_c: Rc<Cell<NodeId>> = top_right_cell.clone();
@@ -4370,13 +4404,15 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
     let bl_id: NodeId = bottom_left_cell.get();
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(tr_id) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(tr_id) {
+                item_count
+                    .get_mut_style()
                     .get_mut_paint()
                     .set_background(Some(Color::hex(0xEAB308)));
             }
-            if let Some(n) = tree.get_node_mut(bl_id) {
-                n.get_mut_style()
+            if let Some(node_entry) = tree.get_node_mut(bl_id) {
+                node_entry
+                    .get_mut_style()
                     .get_mut_paint()
                     .set_background(Some(Color::hex(0xF43F5E)));
             }

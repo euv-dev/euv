@@ -8,10 +8,10 @@ pub(crate) const SWIPE_DIRECTION_RATIO: f32 = 2.0;
 pub(crate) const SWIPE_MAX_CROSS_AXIS_DP: f32 = 52.0;
 
 /// Minimum post-slop touch drag travel in logical pixels required before releasing inertial fling momentum.
-pub(crate) const TOUCH_MIN_FLING_DRAG_DP: f32 = 16.0;
+pub(crate) const TOUCH_MIN_FLING_DRAG_DP: f32 = 8.0;
 
 /// Minimum release velocity in logical pixels per second required to launch touch scroll inertia.
-pub(crate) const TOUCH_MIN_FLING_SPEED_DP_S: f32 = 95.0;
+pub(crate) const TOUCH_MIN_FLING_SPEED_DP_S: f32 = 42.0;
 
 /// Native action argument instructing the host OS to display the system soft keyboard / IME.
 pub(crate) const IME_ACTION_SHOW: &str = "show";
@@ -44,4 +44,4 @@ pub(crate) const PRECISION_SCROLL_STREAM_MAX_GAP_NS: u64 = 28_000_000;
 pub(crate) const DISCRETE_WHEEL_DETENT_MIN_DP: f32 = 24.0;
 
 /// Exponential velocity decay constant (`1/s`) for frame-rate-invariant smooth scroll inertia.
-pub(crate) const SCROLL_INERTIA_DECAY_RATE: f32 = 3.2;
+pub(crate) const SCROLL_INERTIA_DECAY_RATE: f32 = 2.15;

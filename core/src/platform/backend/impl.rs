@@ -12,12 +12,14 @@ impl fmt::Display for PlatformError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WindowNotFound(id) => write!(f, "{ERR_WINDOW_NOT_FOUND}: {id}"),
-            Self::InitializationFailed(msg) => write!(f, "{ERR_NATIVE_INIT_FAILED}: {msg}"),
-            Self::SurfaceError(msg) => write!(f, "{ERR_SURFACE_UNAVAILABLE}: {msg}"),
-            Self::Unsupported(msg) => write!(f, "{msg}"),
+            Self::WindowNotFound(id) => write!(factor_val, "{ERR_WINDOW_NOT_FOUND}: {id}"),
+            Self::InitializationFailed(msg) => {
+                write!(factor_val, "{ERR_NATIVE_INIT_FAILED}: {msg}")
+            }
+            Self::SurfaceError(msg) => write!(factor_val, "{ERR_SURFACE_UNAVAILABLE}: {msg}"),
+            Self::Unsupported(msg) => write!(factor_val, "{msg}"),
         }
     }
 }

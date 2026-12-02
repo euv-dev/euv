@@ -409,15 +409,15 @@ impl WindowController for MacOsPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let w: u32 = width.max(1);
-                let h: u32 = height.max(1);
+                let width_val: u32 = width.max(1);
+                let height_val: u32 = height.max(1);
                 if record.get_ns_window() != 0 {
                     objc_send_void_size(
                         record.get_ns_window() as *mut c_void,
                         objc_sel(OBJC_SEL_SET_CONTENT_SIZE),
                         CgSize {
-                            width: w as f64,
-                            height: h as f64,
+                            width: width_val as f64,
+                            height: height_val as f64,
                         },
                     );
                 }
@@ -426,8 +426,8 @@ impl WindowController for MacOsPlatform {
                 } else {
                     record.get_state().get_scale_factor()
                 };
-                let phys_w: u32 = ((w as f32) * scale).round().max(1.0) as u32;
-                let phys_h: u32 = ((h as f32) * scale).round().max(1.0) as u32;
+                let phys_w: u32 = ((width_val as f32) * scale).round().max(1.0) as u32;
+                let phys_h: u32 = ((height_val as f32) * scale).round().max(1.0) as u32;
                 let layer_ptr: *mut c_void = record.get_metal_layer() as *mut c_void;
                 if !layer_ptr.is_null() {
                     objc_send_void_f64(
@@ -444,10 +444,10 @@ impl WindowController for MacOsPlatform {
                         },
                     );
                 }
-                record.get_mut_config().set_width(w);
-                record.get_mut_config().set_height(h);
-                record.get_mut_state().set_logical_width(w as f32);
-                record.get_mut_state().set_logical_height(h as f32);
+                record.get_mut_config().set_width(width_val);
+                record.get_mut_config().set_height(height_val);
+                record.get_mut_state().set_logical_width(width_val as f32);
+                record.get_mut_state().set_logical_height(height_val as f32);
                 record.get_mut_state().set_scale_factor(scale);
                 record.get_mut_state().set_physical_width(phys_w);
                 record.get_mut_state().set_physical_height(phys_h);
@@ -615,15 +615,20 @@ impl WindowController for MacOsPlatform {
                                 }
                             }
                         }
-                        if let Some((w, h)) = macos_view_logical_size(view_ptr) {
+                        if let Some((span_width, span_height)) = macos_view_logical_size(view_ptr) {
                             let scale: f32 = macos_window_backing_scale(win_ptr);
                             let prev_w: u32 = record.get_state().get_logical_width().round() as u32;
                             let prev_h: u32 =
                                 record.get_state().get_logical_height().round() as u32;
                             let prev_scale: f32 = record.get_state().get_scale_factor();
-                            if w != prev_w || h != prev_h || (scale - prev_scale).abs() > 0.01 {
-                                let phys_w: u32 = ((w as f32) * scale).round().max(1.0) as u32;
-                                let phys_h: u32 = ((h as f32) * scale).round().max(1.0) as u32;
+                            if span_width != prev_w
+                                || span_height != prev_h
+                                || (scale - prev_scale).abs() > 0.01
+                            {
+                                let phys_w: u32 =
+                                    ((span_width as f32) * scale).round().max(1.0) as u32;
+                                let phys_h: u32 =
+                                    ((span_height as f32) * scale).round().max(1.0) as u32;
                                 if !layer_ptr.is_null() {
                                     objc_send_void_f64(
                                         layer_ptr,
@@ -639,12 +644,14 @@ impl WindowController for MacOsPlatform {
                                         },
                                     );
                                 }
-                                record.get_mut_state().set_logical_width(w as f32);
-                                record.get_mut_state().set_logical_height(h as f32);
+                                record.get_mut_state().set_logical_width(span_width as f32);
+                                record
+                                    .get_mut_state()
+                                    .set_logical_height(span_height as f32);
                                 record.get_mut_state().set_scale_factor(scale);
                                 record.get_mut_state().set_physical_width(phys_w);
                                 record.get_mut_state().set_physical_height(phys_h);
-                                pending_resize = Some((w, h, scale));
+                                pending_resize = Some((span_width, span_height, scale));
                             }
                         }
                     }
@@ -655,9 +662,13 @@ impl WindowController for MacOsPlatform {
                     self.get_mut_pending_events()
                         .push(WindowEvent::SafeAreaChanged(id, safe));
                 }
-                if let Some((w, h, scale)) = pending_resize {
-                    self.get_mut_pending_events()
-                        .push(WindowEvent::Resized(id, w, h, scale));
+                if let Some((weight_val, half_extent, scale)) = pending_resize {
+                    self.get_mut_pending_events().push(WindowEvent::Resized(
+                        id,
+                        weight_val,
+                        half_extent,
+                        scale,
+                    ));
                 }
                 Ok(())
             }
@@ -701,12 +712,12 @@ impl WindowController for MacOsPlatform {
                 record.get_mut_config().set_decorations(decorations);
                 Ok(())
             }
-            WindowCommand::SetPosition(id, x, y) => {
+            WindowCommand::SetPosition(id, pos_x, pos_y) => {
                 let record: &mut MacOsWindowRecord = self
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_position(Some((x, y)));
+                record.get_mut_config().set_position(Some((pos_x, pos_y)));
                 Ok(())
             }
             WindowCommand::SetResizable(id, resizable) => {
@@ -809,10 +820,10 @@ impl PlatformBackend for MacOsPlatform {
             let (ns_window, ns_view, metal_layer): (usize, usize, usize) =
                 macos_create_native_window(config)?;
             if self.get_display_link() == 0 {
-                let dl: usize = macos_create_display_link();
-                self.set_display_link(dl);
+                let display_list: usize = macos_create_display_link();
+                self.set_display_link(display_list);
                 if self.get_pump_paused() {
-                    macos_set_display_link_paused(dl, true);
+                    macos_set_display_link_paused(display_list, true);
                 }
             }
             let id: WindowId = WindowId::new(self.get_next_id());
@@ -978,14 +989,17 @@ impl PlatformBackend for MacOsPlatform {
                     }
                 }
                 let view_ptr: *mut c_void = rec.get_ns_view() as *mut c_void;
-                if let Some((w, h)) = macos_view_logical_size(view_ptr) {
+                if let Some((width_val, height_val)) = macos_view_logical_size(view_ptr) {
                     let prev_w: u32 = rec.get_state().get_logical_width().round() as u32;
                     let prev_h: u32 = rec.get_state().get_logical_height().round() as u32;
                     let prev_scale: f32 = rec.get_state().get_scale_factor();
                     let scale: f32 = macos_window_backing_scale(win_ptr);
-                    if w != prev_w || h != prev_h || (scale - prev_scale).abs() > 0.01 {
-                        let phys_w: u32 = ((w as f32) * scale).round().max(1.0) as u32;
-                        let phys_h: u32 = ((h as f32) * scale).round().max(1.0) as u32;
+                    if width_val != prev_w
+                        || height_val != prev_h
+                        || (scale - prev_scale).abs() > 0.01
+                    {
+                        let phys_w: u32 = ((width_val as f32) * scale).round().max(1.0) as u32;
+                        let phys_h: u32 = ((height_val as f32) * scale).round().max(1.0) as u32;
                         let layer_ptr: *mut c_void = rec.get_metal_layer() as *mut c_void;
                         if !layer_ptr.is_null() {
                             objc_send_void_f64(
@@ -1002,12 +1016,12 @@ impl PlatformBackend for MacOsPlatform {
                                 },
                             );
                         }
-                        rec.get_mut_state().set_logical_width(w as f32);
-                        rec.get_mut_state().set_logical_height(h as f32);
+                        rec.get_mut_state().set_logical_width(width_val as f32);
+                        rec.get_mut_state().set_logical_height(height_val as f32);
                         rec.get_mut_state().set_scale_factor(scale);
                         rec.get_mut_state().set_physical_width(phys_w);
                         rec.get_mut_state().set_physical_height(phys_h);
-                        resized_events.push((*id, w, h, scale));
+                        resized_events.push((*id, width_val, height_val, scale));
                     }
                 }
             }
@@ -1081,9 +1095,13 @@ impl PlatformBackend for MacOsPlatform {
                 self.get_mut_pending_events()
                     .push(WindowEvent::Focused(id, focused));
             }
-            for (id, w, h, scale) in resized_events.into_iter() {
-                self.get_mut_pending_events()
-                    .push(WindowEvent::Resized(id, w, h, scale));
+            for (id, span_width, span_height, scale) in resized_events.into_iter() {
+                self.get_mut_pending_events().push(WindowEvent::Resized(
+                    id,
+                    span_width,
+                    span_height,
+                    scale,
+                ));
             }
             self.get_mut_pending_events().extend(pumped);
             for id in closed_ids.into_iter() {

@@ -11,7 +11,7 @@ use super::*;
 /// - `Color` - Foreground stroke and fill color.
 pub(crate) fn draw_bottom_nav_icon(
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     path: &str,
     label: &str,
     color: Color,
@@ -33,37 +33,37 @@ pub(crate) fn draw_bottom_nav_icon(
         let wall_bl: Point = Point::new(cx - 5.0, cy + 6.0);
         let wall_br: Point = Point::new(cx + 5.0, cy + 6.0);
         let wall_tr: Point = Point::new(cx + 5.0, cy - 2.2);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: roof_l,
             to: top,
             color,
             width: stroke,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: top,
             to: roof_r,
             color,
             width: stroke,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: wall_tl,
             to: wall_bl,
             color,
             width: stroke,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: wall_bl,
             to: wall_br,
             color,
             width: stroke,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: wall_br,
             to: wall_tr,
             color,
             width: stroke,
         });
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(cx - 1.6, cy + 1.5, 3.2, 4.5),
             color,
             radius: CornerRadius::new(1.0, 1.0, 0.0, 0.0),
@@ -75,25 +75,25 @@ pub(crate) fn draw_bottom_nav_icon(
         || p_low.contains(NAV_ICON_DOCS)
         || l_low.contains(NAV_ICON_DOCS)
     {
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(cx - 5.5, cy - 6.5, 11.0, 13.0),
             color: COLOR_TRANSPARENT,
             radius: CornerRadius::all(2.4),
             border: Border::new(1.5, color),
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - 2.8, cy - 2.8),
             to: Point::new(cx + 2.8, cy - 2.8),
             color,
             width: 1.4,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - 2.8, cy),
             to: Point::new(cx + 2.8, cy),
             color,
             width: 1.4,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - 2.8, cy + 2.8),
             to: Point::new(cx + 1.0, cy + 2.8),
             color,
@@ -113,7 +113,7 @@ pub(crate) fn draw_bottom_nav_icon(
         let y0: f32 = cy - sz - gap * 0.5;
         let y1: f32 = cy + gap * 0.5;
         for (rx, ry) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].into_iter() {
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(rx, ry, sz, sz),
                 color: COLOR_TRANSPARENT,
                 radius: CornerRadius::all(1.6),
@@ -132,10 +132,12 @@ pub(crate) fn draw_bottom_nav_icon(
         let p3: Point = Point::new(cx - 1.2, cy + 6.5);
         let p4: Point = Point::new(cx + 5.0, cy - 0.6);
         let p5: Point = Point::new(cx - 0.2, cy - 0.6);
-        for (a, b) in [(p0, p1), (p1, p2), (p2, p3), (p3, p4), (p4, p5), (p5, p0)].into_iter() {
-            dl.push(DrawCommand::Line {
-                from: a,
-                to: b,
+        for (alpha_val, blue_val) in
+            [(p0, p1), (p1, p2), (p2, p3), (p3, p4), (p4, p5), (p5, p0)].into_iter()
+        {
+            display_list.push(DrawCommand::Line {
+                from: alpha_val,
+                to: blue_val,
                 color,
                 width: stroke,
             });
@@ -150,7 +152,7 @@ pub(crate) fn draw_bottom_nav_icon(
         let ur: Point = Point::new(cx + 5.8, cy - 3.3);
         let bl: Point = Point::new(cx - 5.8, cy + 3.3);
         let br: Point = Point::new(cx + 5.8, cy + 3.3);
-        for (a, b) in [
+        for (first_val, byte_val) in [
             (top, ur),
             (ur, br),
             (br, bot),
@@ -163,9 +165,9 @@ pub(crate) fn draw_bottom_nav_icon(
         ]
         .into_iter()
         {
-            dl.push(DrawCommand::Line {
-                from: a,
-                to: b,
+            display_list.push(DrawCommand::Line {
+                from: first_val,
+                to: byte_val,
                 color,
                 width: 1.45,
             });
@@ -176,15 +178,16 @@ pub(crate) fn draw_bottom_nav_icon(
     let right: Point = Point::new(cx + 6.2, cy);
     let bot: Point = Point::new(cx, cy + 6.2);
     let left: Point = Point::new(cx - 6.2, cy);
-    for (a, b) in [(top, right), (right, bot), (bot, left), (left, top)].into_iter() {
-        dl.push(DrawCommand::Line {
-            from: a,
-            to: b,
+    for (area_val, bounds_val) in [(top, right), (right, bot), (bot, left), (left, top)].into_iter()
+    {
+        display_list.push(DrawCommand::Line {
+            from: area_val,
+            to: bounds_val,
             color,
             width: stroke,
         });
     }
-    dl.push(DrawCommand::Circle {
+    display_list.push(DrawCommand::Circle {
         center: Point::new(cx, cy),
         radius: 1.8,
         color,

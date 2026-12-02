@@ -59,14 +59,14 @@ impl EuvOverlayStack {
     ///
     /// - `&str` - Human-readable overlay label.
     /// - `i32` - Layer stacking z-index (`Z_INDEX_MODAL`, `Z_INDEX_DRAWER`, etc.).
-    /// - `F` - Closure closing the overlay when dismissed by system back.
+    /// - `CallbackFn` - Closure closing the overlay when dismissed by system back.
     ///
     /// # Returns
     ///
     /// - `u64` - Unique registration ID used to remove the entry upon manual dismissal.
-    pub fn push<F>(label: &str, z_index: i32, on_dismiss: F) -> u64
+    pub fn push<CallbackFn>(label: &str, z_index: i32, on_dismiss: CallbackFn) -> u64
     where
-        F: FnMut() + 'static,
+        CallbackFn: FnMut() + 'static,
     {
         let id: u64 = OVERLAY_STACK_NEXT_ID.with(|seq: &Cell<u64>| {
             let cur: u64 = seq.get();
@@ -120,22 +120,23 @@ impl EuvOverlayStack {
                     return None;
                 }
                 let mut best_idx: usize = 0;
-                for i in 1..list.len() {
-                    let a: &OverlayStackEntry = &list[best_idx];
-                    let b: &OverlayStackEntry = &list[i];
-                    if b.get_z_index() > a.get_z_index()
-                        || (b.get_z_index() == a.get_z_index() && b.get_id() > a.get_id())
+                for item_index in 1..list.len() {
+                    let alpha_val: &OverlayStackEntry = &list[best_idx];
+                    let blue_val: &OverlayStackEntry = &list[item_index];
+                    if blue_val.get_z_index() > alpha_val.get_z_index()
+                        || (blue_val.get_z_index() == alpha_val.get_z_index()
+                            && blue_val.get_id() > alpha_val.get_id())
                     {
-                        best_idx = i;
+                        best_idx = item_index;
                     }
                 }
                 let removed: OverlayStackEntry = list.remove(best_idx);
                 let OverlayStackEntry { on_dismiss, .. } = removed;
                 Some(on_dismiss)
             });
-        if let Some(cb) = top_cb {
+        if let Some(callback_fn) = top_cb {
             Self::sync_active_count_signal();
-            if let Ok(mut func) = cb.try_borrow_mut() {
+            if let Ok(mut func) = callback_fn.try_borrow_mut() {
                 func();
             }
             return true;
@@ -170,7 +171,7 @@ impl EuvOverlayStack {
                         return None;
                     };
                     let mut best_idx: Option<usize> = None;
-                    for (i, entry) in list.iter().enumerate() {
+                    for (item_index, entry) in list.iter().enumerate() {
                         if entry.get_z_index() < Z_INDEX_FULLSCREEN {
                             continue;
                         }
@@ -184,7 +185,7 @@ impl EuvOverlayStack {
                             }
                         };
                         if replace_best {
-                            best_idx = Some(i);
+                            best_idx = Some(item_index);
                         }
                     }
                     let idx: usize = best_idx?;
@@ -192,9 +193,9 @@ impl EuvOverlayStack {
                     let OverlayStackEntry { on_dismiss, .. } = removed;
                     Some(on_dismiss)
                 });
-            if let Some(cb) = top_fs_cb {
+            if let Some(callback_fn) = top_fs_cb {
                 Self::sync_active_count_signal();
-                if let Ok(mut func) = cb.try_borrow_mut() {
+                if let Ok(mut func) = callback_fn.try_borrow_mut() {
                     func();
                 }
                 closed += 1;

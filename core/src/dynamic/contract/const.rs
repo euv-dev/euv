@@ -17,10 +17,10 @@ pub const PRODUCT_CARD_ACTION_INC: &str = "product_card_increment";
 pub const PRODUCT_CARD_ACTION_SAVE: &str = "product_card_save";
 
 /// Default label on the fallback product card increment button.
-pub(crate) const PRODUCT_CARD_BTN_INC_LABEL: &str = "+1 Qty";
+pub(crate) const PRODUCT_CARD_BUTTON_INCREMENT_LABEL: &str = "+1 Qty";
 
 /// Default label on the fallback product card save button.
-pub(crate) const PRODUCT_CARD_BTN_SAVE_LABEL: &str = "Save";
+pub(crate) const PRODUCT_CARD_BUTTON_SAVE_LABEL: &str = "Save";
 
 /// Action prefix encoding typed JSON event payloads dispatched across the dynamic contract boundary.
 pub(crate) const TYPED_EVENT_ACTION_PREFIX: &str = "euv:typed-event:";

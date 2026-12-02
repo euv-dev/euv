@@ -19,8 +19,8 @@ pub fn bench_reactive_signals_and_memos(iterations: usize) -> BenchMetric {
     let sum: Memo<i64> = Memo::new(move || left.get() + right.get());
     let start: Instant = Instant::now();
     let mut checksum: i64 = 0;
-    for i in 1..=(count as i64) {
-        let _: bool = source.set(i);
+    for item_index in 1..=(count as i64) {
+        let _: bool = source.set(item_index);
         checksum = checksum.wrapping_add(sum.get());
     }
     build_metric(
@@ -48,8 +48,8 @@ pub fn bench_selector_o1(iterations: usize) -> BenchMetric {
     let selector: Selector<usize> = Selector::new(move || selected.get());
     let start: Instant = Instant::now();
     let mut hits: usize = 0;
-    for i in 0..count {
-        let key: usize = i % 1_000;
+    for item_index in 0..count {
+        let key: usize = item_index % 1_000;
         let _: bool = selected.set(key);
         if selector.is_selected(key) {
             hits += 1;
@@ -79,19 +79,21 @@ pub fn bench_layout_cache(iterations: usize) -> BenchMetric {
     let scene: SceneHandle = SceneHandle::new_tree();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let container: NodeId = with_context(ctx, || {
+        let column_thirteenth_style: Style = style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(600.0))
+            Gap(SPACE_XS)
+        };
+        let row_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(24.0))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(800.0)
-                    height: Length::Px(600.0)
-                    gap: SPACE_XS
-                }
+                style: column_thirteenth_style
                 for idx in 0..120usize {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(24.0)
-                        }
+                        style: row_eighth_style
                         text {
                             { format!("{BENCH_ROW_LABEL} {idx}") }
                         }
@@ -207,19 +209,20 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(BENCH_SW_FULL_NAME, count, Duration::ZERO, String::new());
     };
     let _: NodeId = app.mount(|| {
+        let column_twelfth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_LG))
+            Gap(SPACE_MD)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_LG)
-                    gap: SPACE_MD
-                }
+                style: column_twelfth_style
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -358,13 +361,17 @@ pub fn bench_game_particles(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let origin: Point = Point::new(400.0, 300.0);
     let mut system: ParticleSystem = ParticleSystem::with_capacity(BENCH_PARTICLE_TARGET_ACTIVE);
-    let mut cfg: ParticleEmitterConfig = ParticleEmitterConfig::default();
-    cfg.set_min_life(2.0).set_max_life(4.0);
-    system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE, cfg);
+    let mut config_spec: ParticleEmitterConfig = ParticleEmitterConfig::default();
+    config_spec.set_min_life(2.0).set_max_life(4.0);
+    system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE, config_spec);
     for _ in 0..2usize {
         let warm_live: usize = system.update(1.0 / 60.0);
         if warm_live < BENCH_PARTICLE_TARGET_ACTIVE {
-            system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE - warm_live, cfg);
+            system.emit_burst(
+                origin,
+                BENCH_PARTICLE_TARGET_ACTIVE - warm_live,
+                config_spec,
+            );
         }
     }
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
@@ -374,7 +381,7 @@ pub fn bench_game_particles(iterations: usize) -> BenchMetric {
     for _ in 0..count {
         live = system.update(1.0 / 60.0);
         if live < BENCH_PARTICLE_TARGET_ACTIVE {
-            system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE - live, cfg);
+            system.emit_burst(origin, BENCH_PARTICLE_TARGET_ACTIVE - live, config_spec);
             live = system.get_active_count();
         }
         min_active = min_active.min(live);
@@ -469,14 +476,14 @@ pub fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
     let mut world: World3D = World3D::create_open_world_city();
     world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
-    let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let config_spec: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
     let actions: ActionMap = ActionMap::default();
     let mut input: InputState = InputState::new();
     for warm_step in 0..warmup {
         drive_game3d_camera_input(&mut input, warm_step);
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
-        let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &cfg);
+        let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &config_spec);
     }
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let start: Instant = Instant::now();
@@ -486,10 +493,10 @@ pub fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
         drive_game3d_camera_input(&mut input, warmup + step);
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
-        let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &cfg);
-        let st: RenderStats3D = renderer.get_last_stats();
-        last_rays = st.get_rays_traced();
-        last_tris = st.get_triangles_drawn();
+        let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &config_spec);
+        let node_style: RenderStats3D = renderer.get_last_stats();
+        last_rays = node_style.get_rays_traced();
+        last_tris = node_style.get_triangles_drawn();
     }
     let elapsed: Duration = start.elapsed();
     let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
@@ -528,8 +535,10 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
     let mut world: World3D = World3D::create_open_world_city();
     world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
-    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
-    cfg.set_ray_tracing(RayTracingMode::FullPathTracedGi)
+    let mut config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    config_spec
+        .set_ray_tracing(RayTracingMode::FullPathTracedGi)
         .set_resolution_scale(1.25);
     let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
     pool.preallocate(1200, 600);
@@ -542,7 +551,7 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
         if let Some(lease) =
-            renderer.render_world_into_pool(&mut world, 960, 480, &cfg, &pool, fence_id)
+            renderer.render_world_into_pool(&mut world, 960, 480, &config_spec, &pool, fence_id)
         {
             lease.submit_in_flight();
             let _: usize = pool.retire_fence(fence_id);
@@ -559,15 +568,15 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
         world.step_simulation(1.0 / 60.0, &input, &actions);
         world.ensure_bvh();
         if let Some(lease) =
-            renderer.render_world_into_pool(&mut world, 960, 480, &cfg, &pool, fence_id)
+            renderer.render_world_into_pool(&mut world, 960, 480, &config_spec, &pool, fence_id)
         {
             lease.submit_in_flight();
             let _: usize = pool.retire_fence(fence_id);
         }
-        let st: RenderStats3D = renderer.get_last_stats();
-        last_rays = st.get_rays_traced();
-        last_w = st.get_render_width();
-        last_h = st.get_render_height();
+        let node_style: RenderStats3D = renderer.get_last_stats();
+        last_rays = node_style.get_rays_traced();
+        last_w = node_style.get_render_width();
+        last_h = node_style.get_render_height();
     }
     let elapsed: Duration = start.elapsed();
     let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
@@ -579,6 +588,101 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
         elapsed,
         format!(
             "warmup={warmup} res={last_w}x{last_h} rays={last_rays} allocs={:.1}/f bytes={:.0}B/f",
+            (alloc_snap.get_alloc_count() as f64) / denom,
+            (alloc_snap.get_bytes_allocated() as f64) / denom,
+        ),
+    )
+    .with_allocations(alloc_snap)
+}
+
+/// Benchmarks the UE5-aligned dense open-world metropolis (`300+` buildings, clustered neon lights, Hi-Z occlusion culling, Lumen motion-vector probe reprojection, and sub-native TSR upscaling to `960x540`).
+///
+/// # Arguments
+///
+/// - `usize` - Number of warmed animated dense-city frames to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured frame latency, Hi-Z occlusion culling, probe reprojection hits, and zero-alloc telemetry.
+#[must_use]
+pub fn bench_game3d_ue5_dense_city_hiz_tsr(iterations: usize) -> BenchMetric {
+    let count: usize = iterations.max(1);
+    let warmup: usize = if count >= 10 {
+        BENCH_GAME3D_WARMUP_ITERS
+    } else {
+        1
+    };
+    let mut world: World3D = World3D::create_dense_open_world_city(3);
+    world.ensure_bvh();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::High);
+    config_spec
+        .set_resolution_scale(0.67)
+        .set_upscaler(UpscalerMode::Tsr)
+        .set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
+    pool.preallocate(960, 540);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    let mut fence_id: u64 = 0;
+    for warm_step in 0..warmup {
+        fence_id += 1;
+        drive_game3d_camera_input(&mut input, warm_step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        if let Some(lease) = renderer.render_world_tsr_into_pool(
+            &mut world,
+            (960, 540),
+            &config_spec,
+            (&pool, fence_id),
+        ) {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    let start: Instant = Instant::now();
+    let mut total_hiz: usize = 0;
+    let mut total_reproj: usize = 0;
+    let mut total_rays: usize = 0;
+    let mut last_lights: usize = 0;
+    let mut last_tris: usize = 0;
+    for step in 0..count {
+        fence_id += 1;
+        drive_game3d_camera_input(&mut input, warmup + step);
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        if let Some(lease) = renderer.render_world_tsr_into_pool(
+            &mut world,
+            (960, 540),
+            &config_spec,
+            (&pool, fence_id),
+        ) {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+        let stats: RenderStats3D = renderer.get_last_stats();
+        total_hiz += stats.get_hiz_culled_objects();
+        total_reproj += stats.get_probe_reproj_hits();
+        total_rays += stats.get_rays_traced();
+        last_lights = stats.get_active_local_lights();
+        last_tris = stats.get_triangles_drawn();
+    }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let denom: f64 = count as f64;
+    build_metric(
+        BENCH_GAME_3D_UE5_DENSE_TSR_NAME,
+        count,
+        elapsed,
+        format!(
+            "objs={} hiz_culled={} tris={last_tris} rays={} reproj={} lights={last_lights} out=960x540_TSR allocs={:.1}/f bytes={:.0}B/f",
+            world.get_objects().len(),
+            total_hiz / count,
+            total_rays / count,
+            total_reproj / count,
             (alloc_snap.get_alloc_count() as f64) / denom,
             (alloc_snap.get_bytes_allocated() as f64) / denom,
         ),
@@ -600,13 +704,13 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_STRESS_LONG_LIST_NAME,
             count,
@@ -619,20 +723,22 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
         let vlist: EuvVirtualList =
             EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
         vlist.mount_with(move |idx: usize| {
+            let row_seventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(36.0))
+                Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                AlignItems::Center
+                Border::new(geometry.get_border_width(), palette.get_border())
+            };
+            let text_eleventh_style: Style = style! {
+                FontSize(13.0)
+                TextColor(palette.get_foreground())
+            };
             view! {
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(36.0)
-                        padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                        align: AlignItems::Center
-                        border: (g.get_border_width(), p.get_border())
-                    }
+                    style: row_seventh_style
                     text {
-                        style: {
-                            font_size: 13.0
-                            color: p.get_foreground()
-                        }
+                        style: text_eleventh_style
                         { format!("{BENCH_ROW_LABEL} #{idx}") }
                     }
                 }
@@ -688,45 +794,48 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
         let mut sections: Vec<NodeId> = Vec::with_capacity(50);
         for section_idx in 0..50usize {
             let mut first_title: NodeId = NodeId::default();
+            let grid_fifth_style: Style = style! {
+                GridColumns(4)
+                Width(Length::Percent(100.0))
+                Gap(SPACE_SM)
+            };
+            let column_eleventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_SM))
+                Gap(SPACE_XS)
+            };
+            let row_sixth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+            };
+            let text_ninth_style: Style = style! {
+                FontSize(13.0)
+            };
+            let text_tenth_style: Style = style! {
+                FontSize(11.0)
+            };
             let grid_node: NodeId = view! {
                 grid {
-                    style: {
-                        columns: 4
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_fifth_style
                     for card_idx in 0..8usize {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                            }
+                            style: column_eleventh_style
                             row {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    justify: JustifyContent::SpaceBetween
-                                }
+                                style: row_sixth_style
                                 if card_idx == 0 {
                                     text {
                                         node_ref: first_title
-                                        style: {
-                                            font_size: 13.0
-                                        }
+                                        style: text_ninth_style
                                         { format!("{BENCH_CELL_LABEL} {section_idx}-{card_idx}") }
                                     }
                                 } else {
                                     text {
-                                        style: {
-                                            font_size: 13.0
-                                        }
+                                        style: text_ninth_style
                                         { format!("{BENCH_CELL_LABEL} {section_idx}-{card_idx}") }
                                     }
                                 }
                                 text {
-                                    style: {
-                                        font_size: 11.0
-                                    }
+                                    style: text_tenth_style
                                     { format!("{section_idx}") }
                                 }
                             }
@@ -737,13 +846,14 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
             leaves.push(first_title);
             sections.push(grid_node);
         }
+        let column_tenth_style: Style = style! {
+            Width(Length::Px(1280.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
         let p_node: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(1280.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_tenth_style
                 ..sections
             }
         };
@@ -804,12 +914,12 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_STRESS_BULK_REACTIVE_NAME,
             count,
@@ -827,19 +937,21 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
             .into_iter()
             .map(|sig: Signal<u32>| Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1)))
             .collect();
+        let scroll_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Gap(2.0)
+        };
+        let text_eighth_style: Style = style! {
+            FontSize(12.0)
+            TextColor(palette.get_foreground())
+        };
         view! {
             scroll {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    gap: 2.0
-                }
+                style: scroll_fifth_style
                 for derived in derived_memos.into_iter() {
                     text {
-                        style: {
-                            font_size: 12.0
-                            color: p.get_foreground()
-                        }
+                        style: text_eighth_style
                         { move || format!("{BENCH_CELL_LABEL} {}", derived.get()) }
                     }
                 }
@@ -883,9 +995,9 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_STRESS_WASM_LOAD_NAME,
             count,
@@ -915,14 +1027,15 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
         WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
     let hub_slot: DynamicUpdateHub = hub;
     let _: NodeId = app.mount(move || {
+        let text_seventh_style: Style = style! {
+            FontSize(14.0)
+        };
         view! {
             slot {
                 id: BENCH_WASM_SLOT
                 hub: hub_slot
                 text {
-                    style: {
-                        font_size: 14.0
-                    }
+                    style: text_seventh_style
                     { BENCH_TITLE }
                 }
             }
@@ -981,9 +1094,9 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 792).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_STRESS_HIDPI_4X_NAME,
             count,
@@ -993,16 +1106,17 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
     };
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
+        let scroll_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_MD)
+            Background(tokens.get_palette().get_background())
+        };
         view! {
             scroll {
                 node_ref: scroll_id
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_MD
-                    background: tokens.get_palette().get_background()
-                }
+                style: scroll_quaternary_style
                 for idx in 0..16usize {
                     EuvCard {
                         title: format!("{BENCH_TITLE} #{idx}")
@@ -1071,9 +1185,9 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 792).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_STRESS_INPUT_HITTEST_NAME,
             count,
@@ -1082,20 +1196,22 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
         );
     };
     let _: NodeId = app.mount(|| {
+        let scroll_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Gap(4.0)
+        };
+        let row_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(32.0))
+            CursorIcon::Pointer
+        };
         view! {
             scroll {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    gap: 4.0
-                }
+                style: scroll_tertiary_style
                 for idx in 0..1_000usize {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(32.0)
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: row_fifth_style
                         text {
                             { format!("{BENCH_ROW_LABEL} {idx}") }
                         }
@@ -1114,10 +1230,10 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
         PointerEvent::touch(1, 180.0, 620.0),
     ));
     for step in 0..count {
-        let y: f32 = 620.0 - ((step % 48) as f32) * 8.0;
+        let pos_y: f32 = 620.0 - ((step % 48) as f32) * 8.0;
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
-            PointerEvent::touch(1, 180.0, y),
+            PointerEvent::touch(1, 180.0, pos_y),
         ));
         let found: bool = app.get_scene().with_read(
             |tree: &SceneTree| hit_test(tree, Point::new(180.0, 320.0)).is_some(),
@@ -1165,13 +1281,13 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_SW_ROUNDED_CLIP_NAME,
             count,
@@ -1180,42 +1296,51 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
         );
     };
     let _: NodeId = app.mount(|| {
+        let grid_quaternary_style: Style = style! {
+            GridColumns(3)
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_SM)
+            Background(palette.get_background())
+        };
+        let column_ninth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(16.0)
+            geometry.get_shadow_md()
+            Overflow::Hidden
+        };
+        let row_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+        };
+        let text_fifth_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let text_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+        };
         view! {
             grid {
-                style: {
-                    columns: 3
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_SM
-                    background: p.get_background()
-                }
+                style: grid_quaternary_style
                 for idx in 0..12usize {
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            gap: SPACE_XS
-                            background: p.get_card()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: 16.0
-                            shadow: g.get_shadow_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_ninth_style
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                justify: JustifyContent::SpaceBetween
-                                align: AlignItems::Center
-                            }
+                            style: row_quaternary_style
                             text {
-                                style: {
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    font_size: 13.0
-                                    font_weight: FontWeight::SemiBold
-                                    color: p.get_card_foreground()
-                                }
+                                style: text_fifth_style
                                 { format!("{BENCH_TITLE} #{idx}") }
                             }
                             EuvBadge {
@@ -1225,11 +1350,7 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
                             }
                         }
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 11.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_sixth_style
                             { BENCH_CARD_WRAP_COPY }
                         }
                         EuvProgress {
@@ -1276,9 +1397,9 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_SW_PRIMITIVES_NAME,
             count,
@@ -1293,10 +1414,10 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
     let img_canvas_scaled: ImageBuffer = img_rounded.clone();
     let canvas_sprites: ImageBuffer = sprite_sheet;
     let _: NodeId = app.mount(move || {
-        let painter = move |bounds: Rect, dl: &mut DisplayList| {
+        let painter = move |bounds: Rect, display_list: &mut DisplayList| {
             let bx: f32 = bounds.get_x();
             let by: f32 = bounds.get_y();
-            dl.push(DrawCommand::LinearGradientRect {
+            display_list.push(DrawCommand::LinearGradientRect {
                 rect: Rect::new(bx + 8.0, by + 8.0, 240.0, 110.0),
                 gradient: LinearGradient::new(
                     0.0,
@@ -1305,7 +1426,7 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                 ),
                 radius: CornerRadius::all(14.0),
             });
-            dl.push(DrawCommand::LinearGradientRect {
+            display_list.push(DrawCommand::LinearGradientRect {
                 rect: Rect::new(bx + 260.0, by + 8.0, 240.0, 110.0),
                 gradient: LinearGradient::new(
                     45.0,
@@ -1314,12 +1435,12 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                 ),
                 radius: CornerRadius::all(14.0),
             });
-            dl.push(DrawCommand::Image {
+            display_list.push(DrawCommand::Image {
                 rect: Rect::new(bx + 516.0, by + 8.0, 128.0, 128.0),
                 buffer: img_canvas_opaque.clone(),
                 radius: CornerRadius::all(0.0),
             });
-            dl.push(DrawCommand::Image {
+            display_list.push(DrawCommand::Image {
                 rect: Rect::new(bx + 654.0, by + 8.0, 130.0, 116.0),
                 buffer: img_canvas_scaled.clone(),
                 radius: CornerRadius::all(18.0),
@@ -1331,7 +1452,7 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                 } else {
                     Color::rgba(220, 235, 255, 220)
                 };
-                dl.push(DrawCommand::SpriteRegion {
+                display_list.push(DrawCommand::SpriteRegion {
                     rect: Rect::new(fx, by + 150.0, 76.0, 64.0),
                     buffer: canvas_sprites.clone(),
                     src_rect: Rect::new(
@@ -1346,7 +1467,7 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
             for idx in 0..12usize {
                 let cx: f32 = bx + 42.0 + (idx as f32) * 62.0;
                 let cy: f32 = by + 258.0 + ((idx % 2) as f32) * 26.0;
-                dl.push(DrawCommand::Circle {
+                display_list.push(DrawCommand::Circle {
                     center: Point::new(cx, cy),
                     radius: 14.0 + ((idx % 4) as f32) * 4.0,
                     color: Color::rgba(59 + ((idx as u8) * 14), 130, 246 - ((idx as u8) * 12), 235),
@@ -1354,7 +1475,7 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
             }
             for idx in 0..16usize {
                 let lx: f32 = bx + 16.0 + (idx as f32) * 46.0;
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(lx, by + 312.0),
                     to: Point::new(lx + 72.0, by + 372.0),
                     color: Color::rgba(244, 63, 94, 230),
@@ -1377,7 +1498,7 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                         Point::new(tx + 27.0, ty + 48.0),
                     )
                 };
-                dl.push(DrawCommand::Triangle {
+                display_list.push(DrawCommand::Triangle {
                     p0,
                     p1,
                     p2,
@@ -1385,66 +1506,73 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                 });
             }
         };
+        let column_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_SM)
+            Background(Color::rgb(15, 23, 42))
+        };
+        let row_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(104.0))
+            Gap(SPACE_SM)
+        };
+        let view_tertiary_style: Style = style! {
+            FlexGrow(1.0)
+            Height(Length::Percent(100.0))
+            LinearGradient::new(
+                0.0,
+                Color::rgb(30, 64, 175),
+                Color::rgb(15, 23, 42),
+            )
+            Radius(12.0)
+        };
+        let view_quaternary_style: Style = style! {
+            FlexGrow(1.0)
+            Height(Length::Percent(100.0))
+            LinearGradient::new(
+                135.0,
+                Color::rgb(168, 85, 247),
+                Color::rgb(236, 72, 153),
+            )
+            Radius(12.0)
+        };
+        let image_style: Style = style! {
+            Width(Length::Px(96.0))
+            Height(Length::Px(96.0))
+        };
+        let image_secondary_style: Style = style! {
+            Width(Length::Px(132.0))
+            Height(Length::Px(96.0))
+            Radius(14.0)
+        };
+        let canvas_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexGrow(1.0)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_SM
-                    background: Color::rgb(15, 23, 42)
-                }
+                style: column_eighth_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(104.0)
-                        gap: SPACE_SM
+                    style: row_tertiary_style
+                    view {
+                        style: view_tertiary_style
                     }
                     view {
-                        style: {
-                            flex_grow: 1.0
-                            height: Length::Percent(100.0)
-                            gradient: LinearGradient::new(
-                                0.0,
-                                Color::rgb(30, 64, 175),
-                                Color::rgb(15, 23, 42),
-                            )
-                            radius: 12.0
-                        }
-                    }
-                    view {
-                        style: {
-                            flex_grow: 1.0
-                            height: Length::Percent(100.0)
-                            gradient: LinearGradient::new(
-                                135.0,
-                                Color::rgb(168, 85, 247),
-                                Color::rgb(236, 72, 153),
-                            )
-                            radius: 12.0
-                        }
+                        style: view_quaternary_style
                     }
                     image {
                         source: img_opaque
-                        style: {
-                            width: Length::Px(96.0)
-                            height: Length::Px(96.0)
-                        }
+                        style: image_style
                     }
                     image {
                         source: img_rounded
-                        style: {
-                            width: Length::Px(132.0)
-                            height: Length::Px(96.0)
-                            radius: 14.0
-                        }
+                        style: image_secondary_style
                     }
                 }
                 canvas {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_grow: 1.0
-                    }
+                    style: canvas_style
                     painter: painter
                 }
             }
@@ -1484,12 +1612,12 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_SW_PORTAL_ANIM_NAME,
             count,
@@ -1499,18 +1627,20 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
     };
     let drawer_open: Signal<bool> = Signal::new(false);
     let _: NodeId = app.mount(move || {
+        let column_seventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(palette.get_muted_foreground())
+        };
         let drawer_body: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_quaternary_style
                     { BENCH_DRAWER_BODY }
                 }
                 EuvBadge {
@@ -1524,21 +1654,23 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
                 }
             }
         };
+        let column_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_SM)
+            Background(palette.get_background())
+        };
+        let grid_tertiary_style: Style = style! {
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_SM
-                    background: p.get_background()
-                }
+                style: column_sixth_style
                 grid {
-                    style: {
-                        columns: 2
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_tertiary_style
                     for idx in 0..8usize {
                         EuvCard {
                             title: format!("{BENCH_TITLE} #{idx}")
@@ -1613,12 +1745,12 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_HW_ACTIVE_BATCH_NAME,
             count,
@@ -1628,15 +1760,27 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     };
     let mut accent_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
+        let column_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Background(palette.get_background())
+        };
+        let view_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(12.0))
+            Radius(6.0)
+            Background(palette.get_primary())
+        };
+        let grid_secondary_style: Style = style! {
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    background: p.get_background()
-                }
+                style: column_fifth_style
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -1644,19 +1788,10 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
                 }
                 view {
                     node_ref: accent_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(12.0)
-                        radius: 6.0
-                        background: p.get_primary()
-                    }
+                    style: view_secondary_style
                 }
                 grid {
-                    style: {
-                        columns: 2
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_secondary_style
                     for idx in 0..8usize {
                         EuvCard {
                             title: format!("{BENCH_TITLE} #{idx}")
@@ -1687,9 +1822,9 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node(accent_node) {
-                    let mut st: Style = *node.style_ref();
-                    st.get_mut_paint().set_opacity(next_opacity);
-                    tree.set_style(accent_node, st);
+                    let mut computed_style: Style = *node.style_ref();
+                    computed_style.get_mut_paint().set_opacity(next_opacity);
+                    tree.set_style(accent_node, computed_style);
                 }
             },
             (),
@@ -1777,9 +1912,9 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 792).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_APP_SMOOTH_SCROLL_NAME,
             count,
@@ -1788,20 +1923,22 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
         );
     };
     let _: NodeId = app.mount(|| {
+        let scroll_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Gap(4.0)
+        };
+        let row_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(32.0))
+            CursorIcon::Pointer
+        };
         view! {
             scroll {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    gap: 4.0
-                }
+                style: scroll_secondary_style
                 for idx in 0..1_000usize {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(32.0)
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: row_secondary_style
                         text {
                             { format!("{BENCH_ROW_LABEL} #{idx}") }
                         }
@@ -1904,8 +2041,8 @@ pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let scene: SceneHandle = SceneHandle::new_tree();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let start: Instant = Instant::now();
@@ -1916,19 +2053,19 @@ pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
                 let shell_style: Style = style! {
                     FlexDirection::Column
                     Overflow::Hidden
-                    width: Length::Px(1200.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    background: p.get_background()
+                    Width(Length::Px(1200.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_SM)
+                    Background(palette.get_background())
                 };
                 let strip_style: Style = style! {
                     FlexDirection::Row
                     AlignItems::Center
-                    gap: SPACE_XS
-                    width: Length::Percent(100.0)
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_sm()
-                    padding: Edges::all(SPACE_XS)
+                    Gap(SPACE_XS)
+                    Width(Length::Percent(100.0))
+                    Border::new(geometry.get_border_width(), palette.get_border())
+                    Radius(geometry.get_radius_sm())
+                    Padding(Edges::all(SPACE_XS))
                 };
                 view! {
                     view {
@@ -2001,9 +2138,9 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_UI_ROUTER_FREEZE_NAME,
             count,
@@ -2022,16 +2159,17 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
                 let counter: Signal<u32> = Signal::new(idx as u32);
                 let label_text: Box<dyn Fn() -> String> =
                     Box::new(move || format!("{route_label} active={}", counter.get()));
+                let text_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(13.0)
+                };
                 view! {
                     EuvCard {
                         title: route_label.to_string()
                         tokens: tokens
                         subtitle: BENCH_SUBTITLE
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                            }
+                            style: text_tertiary_style
                             { label_text }
                         }
                         EuvProgress {
@@ -2057,7 +2195,7 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
             .iter()
             .map(|label: &&str| (*label).to_string())
             .collect();
-        let outlet: EuvRouterOutlet = router_mount.outlet(|_m: &EuvRouteMatch| {
+        let outlet: EuvRouterOutlet = router_mount.outlet(|_matrix_elems: &EuvRouteMatch| {
             view! {
                 text {
                     { BENCH_FALLBACK_LABEL }
@@ -2065,18 +2203,24 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
             }
         });
         let outlet_node: NodeId = outlet.mount();
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_MD)
+        };
+        let column_tertiary_style: Style = style! {
+            Width(Length::Px(180.0))
+        };
+        let column_quaternary_style: Style = style! {
+            FlexGrow(1.0)
+            Gap(SPACE_SM)
+        };
         view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_MD
-                }
+                style: row_style
                 column {
-                    style: {
-                        width: Length::Px(180.0)
-                    }
+                    style: column_tertiary_style
                     EuvSidebarNav {
                         items: nav_items
                         active_route: router_mount.get_current_path()
@@ -2084,10 +2228,7 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
                     }
                 }
                 column {
-                    style: {
-                        flex_grow: 1.0
-                        gap: SPACE_SM
-                    }
+                    style: column_quaternary_style
                     EuvTabs {
                         labels: tab_labels
                         active: active_tab
@@ -2133,9 +2274,9 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(
             BENCH_UI_DATATABLE_NAME,
             count,
@@ -2145,7 +2286,7 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     };
     let headers: Vec<String> = BENCH_TABLE_HEADERS
         .iter()
-        .map(|h: &&str| (*h).to_string())
+        .map(|height_val: &&str| (*height_val).to_string())
         .collect();
     let mut rows: Vec<Vec<String>> = Vec::with_capacity(120);
     for idx in 0..120usize {
@@ -2163,13 +2304,14 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     let sort_sig: Signal<bool> = Signal::new(true);
     let selected_sig: Signal<Option<usize>> = Signal::new(None);
     let _: NodeId = app.mount(move || {
+        let scroll_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+        };
         view! {
             scroll {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                }
+                style: scroll_style
                 EuvDataTable {
                     headers: headers
                     rows: rows
@@ -2229,7 +2371,7 @@ pub fn run_full_benchmark_suite() -> BenchReport {
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
 pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
-    let entries: [BenchCase; 28] = [
+    let entries: [BenchCase; 29] = [
         BenchCase {
             name: BENCH_REACTIVE_NAME,
             runner: || bench_reactive_signals_and_memos(10_000),
@@ -2273,6 +2415,10 @@ pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
         BenchCase {
             name: BENCH_GAME_3D_MAX_RT_NAME,
             runner: || bench_game3d_cinematic_max_rt(BENCH_GAME3D_DEFAULT_ITERS),
+        },
+        BenchCase {
+            name: BENCH_GAME_3D_UE5_DENSE_TSR_NAME,
+            runner: || bench_game3d_ue5_dense_city_hiz_tsr(BENCH_GAME3D_DEFAULT_ITERS),
         },
         BenchCase {
             name: BENCH_STRESS_LONG_LIST_NAME,
@@ -2369,11 +2515,11 @@ pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
 fn build_test_image_buffer(width: u32, height: u32, alpha: u8) -> ImageBuffer {
     let pixel_count: usize = (width as usize).saturating_mul(height as usize);
     let mut pixels: Vec<u8> = Vec::with_capacity(pixel_count.saturating_mul(4));
-    for y in 0..height {
-        for x in 0..width {
-            pixels.push(((x.wrapping_mul(3) + y) & 0xFF) as u8);
-            pixels.push(((y.wrapping_mul(3) + x) & 0xFF) as u8);
-            pixels.push(((x ^ y).wrapping_mul(5) & 0xFF) as u8);
+    for pos_y in 0..height {
+        for pos_x in 0..width {
+            pixels.push(((pos_x.wrapping_mul(3) + pos_y) & 0xFF) as u8);
+            pixels.push(((pos_y.wrapping_mul(3) + pos_x) & 0xFF) as u8);
+            pixels.push(((pos_x ^ pos_y).wrapping_mul(5) & 0xFF) as u8);
             pixels.push(alpha);
         }
     }
@@ -2392,16 +2538,16 @@ fn build_test_image_buffer(width: u32, height: u32, alpha: u8) -> ImageBuffer {
 #[must_use]
 pub fn format_bench_report(report: &BenchReport) -> String {
     let mut out: String = String::from(REPORT_HEADER);
-    for m in report.get_metrics().iter() {
+    for matrix_elems in report.get_metrics().iter() {
         out.push_str(&format!(
             "{:32} iters={:6} avg={:10.1} ns/op  throughput={:10.0} ops/s  allocs={:6.1}/op ({:8.0}B/op)  {}\n",
-            m.get_name(),
-            m.get_iterations(),
-            m.get_ns_per_op(),
-            m.get_ops_per_sec(),
-            m.get_allocs_per_op(),
-            m.get_bytes_per_op(),
-            m.get_detail()
+            matrix_elems.get_name(),
+            matrix_elems.get_iterations(),
+            matrix_elems.get_ns_per_op(),
+            matrix_elems.get_ops_per_sec(),
+            matrix_elems.get_allocs_per_op(),
+            matrix_elems.get_bytes_per_op(),
+            matrix_elems.get_detail()
         ));
     }
     out
@@ -2436,27 +2582,61 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(render);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return build_metric(name, count, Duration::ZERO, String::new());
     };
     let mut accent_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Background(palette.get_background())
+        };
+        let view_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(10.0))
+            Radius(5.0)
+            Background(palette.get_primary())
+            Border::new(geometry.get_border_width(), palette.get_border())
+        };
+        let grid_style: Style = style! {
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_md())
+            geometry.get_shadow_md()
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                    background: p.get_background()
-                }
+                style: column_style
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -2464,47 +2644,19 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
                 }
                 view {
                     node_ref: accent_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(10.0)
-                        radius: 5.0
-                        background: p.get_primary()
-                        border: (g.get_border_width(), p.get_border())
-                    }
+                    style: view_style
                 }
                 grid {
-                    style: {
-                        columns: 2
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_style
                     for idx in 0..4usize {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                                overflow: Overflow::Hidden
-                                background: p.get_card()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
-                                shadow: g.get_shadow_md()
-                            }
+                            style: column_secondary_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.0
-                                    font_weight: FontWeight::SemiBold
-                                    color: p.get_card_foreground()
-                                }
+                                style: text_style
                                 { format!("{BENCH_TITLE} #{idx}") }
                             }
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 11.0
-                                    color: p.get_muted_foreground()
-                                }
+                                style: text_secondary_style
                                 { BENCH_CARD_WRAP_COPY }
                             }
                             EuvBadge {
@@ -2537,8 +2689,9 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
         let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let _: bool = tree.mutate_style(accent_node, |st: &mut Style| {
-                    let _: &mut PaintStyle = st.get_mut_paint().set_opacity(next_opacity);
+                let _: bool = tree.mutate_style(accent_node, |computed_style: &mut Style| {
+                    let _: &mut PaintStyle =
+                        computed_style.get_mut_paint().set_opacity(next_opacity);
                 });
             },
             (),

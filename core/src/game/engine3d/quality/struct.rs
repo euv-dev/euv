@@ -48,4 +48,16 @@ pub struct RenderQualityConfig {
     /// Enables GPU instancing batch deduplication.
     #[get(type(copy))]
     pub(crate) gpu_instancing: bool,
+    /// Enables conservative Hi-Z occlusion culling and screen-space Nanite cluster culling.
+    #[get(type(copy))]
+    pub(crate) occlusion_culling: bool,
+    /// Enables UE5-class Virtual Shadow Map directional cascades with static page caching.
+    #[get(type(copy))]
+    pub(crate) virtual_shadow_maps: bool,
+    /// Enables 3D froxel clustered deferred point and spot lighting.
+    #[get(type(copy))]
+    pub(crate) clustered_lighting: bool,
+    /// Enables Lumen-class world-space multi-bounce radiance cache and motion-vector probe reprojection.
+    #[get(type(copy))]
+    pub(crate) lumen_radiance_cache: bool,
 }

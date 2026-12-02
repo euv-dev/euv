@@ -25,7 +25,7 @@ pub struct EuvButton {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) fill: bool,
-    /// Optional style overrides merged onto the resolved button style (`style: { min_width: ..., margin: ... }`).
+    /// Optional style overrides merged onto the resolved button style (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

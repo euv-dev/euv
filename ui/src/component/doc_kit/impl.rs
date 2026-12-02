@@ -7,15 +7,15 @@ impl EuvDocToc {
     /// # Arguments
     ///
     /// - `Self` - Source table-of-contents component.
-    /// - `S` - Heading title convertible into `String`.
+    /// - `TextValue` - Heading title convertible into `String`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated table-of-contents component.
     #[must_use]
-    pub fn title<S>(mut self, title: S) -> Self
+    pub fn title<TextValue>(mut self, title: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_title(title.into());
         self
@@ -26,15 +26,15 @@ impl EuvDocToc {
     /// # Arguments
     ///
     /// - `Self` - Source table-of-contents component.
-    /// - `F` - Selection callback receiving the heading slug slice.
+    /// - `CallbackFn` - Selection callback receiving the heading slug slice.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated table-of-contents component.
     #[must_use]
-    pub fn on_select<F>(mut self, handler: F) -> Self
+    pub fn on_select<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_select(Some(Rc::new(handler)));
         self
@@ -53,22 +53,14 @@ impl EuvDocToc {
     /// - `(Color, Color, Color)` - Paired row background, rail indicator fill, and readable label color.
     #[must_use]
     pub fn row_colors(palette: ThemePalette, active: bool, hovered: bool) -> (Color, Color, Color) {
-        if active {
-            let bg: Color = palette.get_primary().with_alpha(22);
-            let effective_bg: Color = blend_over(bg, palette.get_card());
-            let fg: Color =
-                palette.readable_foreground_with(palette.get_foreground(), effective_bg);
-            (bg, palette.get_primary(), fg)
-        } else if hovered {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            (accent.get_bg(), palette.get_border(), accent.get_fg())
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::NavItem, active, hovered, false);
+        let rail_color: Color = if active {
+            surface.get_border()
         } else {
-            (
-                COLOR_TRANSPARENT,
-                palette.get_border(),
-                palette.get_muted_foreground(),
-            )
-        }
+            palette.get_border()
+        };
+        (surface.get_bg(), rail_color, surface.get_fg())
     }
 }
 
@@ -125,8 +117,8 @@ impl EuvDocToc {
             let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
             let on_pick = move |_: &UiEvent| {
                 let _: bool = active_slug.set_if_changed(slug_owned.clone());
-                if let Some(cb) = cb_opt.as_ref() {
-                    cb(&slug_owned);
+                if let Some(callback_fn) = cb_opt.as_ref() {
+                    callback_fn(&slug_owned);
                 }
             };
             let on_enter = move |_: &UiEvent| {
@@ -140,19 +132,37 @@ impl EuvDocToc {
             let mut row_id: NodeId = NodeId::default();
             let mut bar_id: NodeId = NodeId::default();
             let mut lbl_id: NodeId = NodeId::default();
+            let row_eighth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent))
+                AlignItems::Center
+                Gap(SPACE_SM)
+                Radius(row_radius)
+                Background(init_row_bg)
+                CursorIcon::Pointer
+                Overflow::Hidden
+            };
+            let view_fifth_style: Style = style! {
+                Width(Length::Px(2.5))
+                Height(Length::Px(14.0))
+                FlexShrink(0.0)
+                Radius(RADIUS_PILL)
+                Background(init_bar_bg)
+            };
+            let text_eighth_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(12.5)
+                if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
+                TextColor(init_lbl_fg)
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
             let item_node: NodeId = view! {
                 row {
                     node_ref: row_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent)
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        radius: row_radius
-                        background: init_row_bg
-                        cursor: CursorIcon::Pointer
-                        overflow: Overflow::Hidden
-                    }
+                    style: row_eighth_style
                     role: A11yRole::Button
                     a11y_label: item.get_title().clone()
                     on_click: on_pick
@@ -160,26 +170,11 @@ impl EuvDocToc {
                     on_pointer_leave: on_leave
                     view {
                         node_ref: bar_id
-                        style: {
-                            width: Length::Px(2.5)
-                            height: Length::Px(14.0)
-                            flex_shrink: 0.0
-                            radius: RADIUS_PILL
-                            background: init_bar_bg
-                        }
+                        style: view_fifth_style
                     }
                     text {
                         node_ref: lbl_id
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 12.5
-                            font_weight: if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                            color: init_lbl_fg
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                        }
+                        style: text_eighth_style
                         { item.get_title().as_str() }
                     }
                 }
@@ -190,25 +185,27 @@ impl EuvDocToc {
             bound_rows.push((row_id, bar_id, lbl_id));
             row_nodes.push(item_node);
         }
+        let column_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_XS)
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(outer_radius)
+            Overflow::Hidden
+        };
+        let text_seventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.5)
+            FontWeight::Bold
+            TextColor(init_p.get_muted_foreground())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_XS
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: outer_radius
-                    overflow: Overflow::Hidden
-                }
+                style: column_fifth_style
                 text {
                     node_ref: header_txt_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 11.5
-                        font_weight: FontWeight::Bold
-                        color: init_p.get_muted_foreground()
-                    }
+                    style: text_seventh_style
                     { heading_label }
                 }
             }
@@ -235,45 +232,52 @@ impl EuvDocToc {
                 prev_tok = live_tok;
                 prev_slug = next_slug.clone();
                 prev_hover = next_hover;
-                let p: ThemePalette = live_tok.get_palette();
-                let g: ThemeGeometry = live_tok.get_geometry();
-                let muted: Color = p.get_muted_foreground();
+                let theme_palette: ThemePalette = live_tok.get_palette();
+                let geometry: ThemeGeometry = live_tok.get_geometry();
+                let muted: Color = theme_palette.get_muted_foreground();
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed {
-                            if let Some(n) = tree.get_node_mut(root) {
-                                n.get_mut_style()
+                            if let Some(item_count) = tree.get_node_mut(root) {
+                                item_count
+                                    .get_mut_style()
                                     .get_mut_paint()
-                                    .set_background(Some(p.get_card()))
-                                    .set_border(Border::new(g.get_border_width(), p.get_border()));
+                                    .set_background(Some(theme_palette.get_card()))
+                                    .set_border(Border::new(
+                                        geometry.get_border_width(),
+                                        theme_palette.get_border(),
+                                    ));
                                 tree.mark_dirty(root, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(header_txt_node) {
-                                n.get_mut_style().get_mut_text().set_color(muted);
+                            if let Some(node_entry) = tree.get_node_mut(header_txt_node) {
+                                node_entry.get_mut_style().get_mut_text().set_color(muted);
                                 tree.mark_dirty(header_txt_node, DIRTY_PAINT);
                             }
                         }
                         for (idx, &(row_id, bar_id, lbl_id)) in bound_rows.iter().enumerate() {
-                            let is_cur: bool = slugs
-                                .get(idx)
-                                .is_some_and(|s: &String| !next_slug.is_empty() && s == &next_slug);
+                            let is_cur: bool = slugs.get(idx).is_some_and(|text_value: &String| {
+                                !next_slug.is_empty() && text_value == &next_slug
+                            });
                             let is_hov: bool = !is_cur && next_hover == Some(idx);
                             let (row_bg, bar_bg, lbl_fg): (Color, Color, Color) =
-                                Self::row_colors(p, is_cur, is_hov);
-                            if let Some(n) = tree.get_node_mut(row_id) {
-                                n.get_mut_style()
+                                Self::row_colors(theme_palette, is_cur, is_hov);
+                            if let Some(normal_vec) = tree.get_node_mut(row_id) {
+                                normal_vec
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(row_bg));
                                 tree.mark_dirty(row_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(bar_id) {
-                                n.get_mut_style()
+                            if let Some(total_len) = tree.get_node_mut(bar_id) {
+                                total_len
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(bar_bg));
                                 tree.mark_dirty(bar_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(lbl_id) {
-                                n.get_mut_style()
+                            if let Some(item_count_primary) = tree.get_node_mut(lbl_id) {
+                                item_count_primary
+                                    .get_mut_style()
                                     .get_mut_text()
                                     .set_weight(if is_cur {
                                         FontWeight::SemiBold
@@ -307,15 +311,15 @@ impl EuvDocPager {
     /// # Arguments
     ///
     /// - `Self` - Source documentation pager.
-    /// - `S` - Localized previous-page label.
+    /// - `TextValue` - Localized previous-page label.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated documentation pager.
     #[must_use]
-    pub fn prev_label<S>(mut self, label: S) -> Self
+    pub fn prev_label<TextValue>(mut self, label: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_prev_label(label.into());
         self
@@ -326,15 +330,15 @@ impl EuvDocPager {
     /// # Arguments
     ///
     /// - `Self` - Source documentation pager.
-    /// - `S` - Localized next-page label.
+    /// - `TextValue` - Localized next-page label.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated documentation pager.
     #[must_use]
-    pub fn next_label<S>(mut self, label: S) -> Self
+    pub fn next_label<TextValue>(mut self, label: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_next_label(label.into());
         self
@@ -345,15 +349,15 @@ impl EuvDocPager {
     /// # Arguments
     ///
     /// - `Self` - Source documentation pager.
-    /// - `F` - Navigation callback receiving the destination route slice.
+    /// - `CallbackFn` - Navigation callback receiving the destination route slice.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated documentation pager.
     #[must_use]
-    pub fn on_navigate<F>(mut self, handler: F) -> Self
+    pub fn on_navigate<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_navigate(Some(Rc::new(handler)));
         self
@@ -371,25 +375,16 @@ impl EuvDocPager {
     /// - `(Color, Color, Color, Color)` - Paired card background, border color, readable title color, and muted caption color.
     #[must_use]
     pub fn card_colors(palette: ThemePalette, hovered: bool) -> (Color, Color, Color, Color) {
-        if hovered {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            let meta_fg: Color =
-                palette.readable_foreground_with(palette.get_muted_foreground(), accent.get_bg());
-            (
-                accent.get_bg(),
-                palette.get_primary(),
-                accent.get_fg(),
-                meta_fg,
-            )
-        } else {
-            let card: SurfaceColors = palette.surface(SurfaceRole::Card);
-            (
-                card.get_bg(),
-                card.get_border(),
-                card.get_fg(),
-                palette.get_muted_foreground(),
-            )
-        }
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::OutlineSurface, false, hovered, false);
+        let meta_fg: Color =
+            palette.readable_foreground_with(palette.get_muted_foreground(), surface.get_bg());
+        (
+            surface.get_bg(),
+            surface.get_border(),
+            surface.get_fg(),
+            meta_fg,
+        )
     }
 
     /// Mounts one directional pager card (`Previous` or `Next`) with compact height, vector arrow, and route handler.
@@ -416,16 +411,16 @@ impl EuvDocPager {
     ) -> NodeId {
         let ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let hovered: Signal<bool> = Signal::new(false);
         let (init_bg, init_border, init_title_fg, init_meta_fg): (Color, Color, Color, Color) =
-            Self::card_colors(p, false);
+            Self::card_colors(theme_palette, false);
         let target_route: String = link.get_route().clone();
         let on_card_click = move |_: &UiEvent| {
             let _: bool = active_route.set_if_changed(target_route.clone());
-            if let Some(cb) = on_navigate.as_ref() {
-                cb(&target_route);
+            if let Some(callback_fn) = on_navigate.as_ref() {
+                callback_fn(&target_route);
             }
         };
         let on_card_enter = move |_: &UiEvent| {
@@ -439,9 +434,9 @@ impl EuvDocPager {
         } else {
             EuvIconName::ArrowLeft
         };
-        let paint_arrow = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_arrow = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-            draw_euv_icon(arrow_icon, bounds, dl, live_p.get_primary());
+            draw_euv_icon(arrow_icon, bounds, display_list, live_p.get_primary());
         };
         let dir_label: &str = if !custom_label.trim().is_empty() {
             custom_label.trim()
@@ -471,88 +466,105 @@ impl EuvDocPager {
         let mut arrow_id: NodeId = NodeId::default();
         let mut title_txt_id: NodeId = NodeId::default();
         let dir_row: NodeId = if is_next {
+            let row_seventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(15.0))
+                header_justify
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let text_sixth_style: Style = style! {
+                FlexShrink(0.0)
+                Height(Length::Px(15.0))
+                FontSize(11.0)
+                FontWeight::Medium
+                TextColor(init_meta_fg)
+            };
+            let canvas_tertiary_style: Style = style! {
+                Width(Length::Px(12.0))
+                Height(Length::Px(12.0))
+                FlexShrink(0.0)
+            };
             view! {
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(15.0)
-                        justify: header_justify
-                        align: AlignItems::Center
-                        gap: SPACE_XS
-                    }
+                    style: row_seventh_style
                     text {
                         node_ref: dir_txt_id
-                        style: {
-                            flex_shrink: 0.0
-                            height: Length::Px(15.0)
-                            font_size: 11.0
-                            font_weight: FontWeight::Medium
-                            color: init_meta_fg
-                        }
+                        style: text_sixth_style
                         { dir_label }
                     }
                     canvas {
                         node_ref: arrow_id
-                        style: {
-                            width: Length::Px(12.0)
-                            height: Length::Px(12.0)
-                            flex_shrink: 0.0
-                        }
+                        style: canvas_tertiary_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_arrow
                     }
                 }
             }
         } else {
+            let row_sixth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(15.0))
+                header_justify
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let canvas_secondary_style: Style = style! {
+                Width(Length::Px(12.0))
+                Height(Length::Px(12.0))
+                FlexShrink(0.0)
+            };
+            let text_fifth_style: Style = style! {
+                FlexShrink(0.0)
+                Height(Length::Px(15.0))
+                FontSize(11.0)
+                FontWeight::Medium
+                TextColor(init_meta_fg)
+            };
             view! {
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(15.0)
-                        justify: header_justify
-                        align: AlignItems::Center
-                        gap: SPACE_XS
-                    }
+                    style: row_sixth_style
                     canvas {
                         node_ref: arrow_id
-                        style: {
-                            width: Length::Px(12.0)
-                            height: Length::Px(12.0)
-                            flex_shrink: 0.0
-                        }
+                        style: canvas_secondary_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_arrow
                     }
                     text {
                         node_ref: dir_txt_id
-                        style: {
-                            flex_shrink: 0.0
-                            height: Length::Px(15.0)
-                            font_size: 11.0
-                            font_weight: FontWeight::Medium
-                            color: init_meta_fg
-                        }
+                        style: text_fifth_style
                         { dir_label }
                     }
                 }
             }
         };
+        let column_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(56.0))
+            MinWidth(Length::Px(0.0))
+            Padding(Edges::symmetric(DOC_PAGER_PAD_V, DOC_PAGER_PAD_H))
+            Gap(DOC_PAGER_INNER_GAP)
+            JustifyContent::Center
+            align_items
+            Background(init_bg)
+            Border::new(geometry.get_border_width(), init_border)
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(20.0))
+            FontSize(14.0)
+            FontWeight::SemiBold
+            TextColor(init_title_fg)
+            text_align
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
         let card_node: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(56.0)
-                    min_width: Length::Px(0.0)
-                    padding: Edges::symmetric(DOC_PAGER_PAD_V, DOC_PAGER_PAD_H)
-                    gap: DOC_PAGER_INNER_GAP
-                    justify: JustifyContent::Center
-                    align: align_items
-                    background: init_bg
-                    border: (g.get_border_width(), init_border)
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
-                }
+                style: column_quaternary_style
                 role: A11yRole::Button
                 a11y_label: a11y_text
                 on_click: on_card_click
@@ -561,16 +573,7 @@ impl EuvDocPager {
                 { dir_row }
                 text {
                     node_ref: title_txt_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(20.0)
-                        font_size: 14.0
-                        font_weight: FontWeight::SemiBold
-                        color: init_title_fg
-                        text_align: text_align
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_quaternary_style
                     { title_lbl }
                 }
             }
@@ -588,24 +591,28 @@ impl EuvDocPager {
                     return;
                 }
                 let live_p: ThemePalette = live_tok.get_palette();
-                let bw: f32 = live_tok.get_geometry().get_border_width();
+                let border_width: f32 = live_tok.get_geometry().get_border_width();
                 let (bg, border, title_fg, meta_fg): (Color, Color, Color, Color) =
                     Self::card_colors(live_p, is_hov);
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(card_node) {
-                            n.get_mut_style()
+                        if let Some(item_count) = tree.get_node_mut(card_node) {
+                            item_count
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(bg))
-                                .set_border(Border::new(bw, border));
+                                .set_border(Border::new(border_width, border));
                             tree.mark_dirty(card_node, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(dir_txt_id) {
-                            n.get_mut_style().get_mut_text().set_color(meta_fg);
+                        if let Some(node_entry) = tree.get_node_mut(dir_txt_id) {
+                            node_entry.get_mut_style().get_mut_text().set_color(meta_fg);
                             tree.mark_dirty(dir_txt_id, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(title_txt_id) {
-                            n.get_mut_style().get_mut_text().set_color(title_fg);
+                        if let Some(normal_vec) = tree.get_node_mut(title_txt_id) {
+                            normal_vec
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(title_fg);
                             tree.mark_dirty(title_txt_id, DIRTY_PAINT);
                         }
                         tree.mark_dirty(arrow_id, DIRTY_PAINT);
@@ -655,12 +662,13 @@ impl EuvDocPager {
         } = self;
         let has_any: bool = prev.is_some() || next.is_some();
         if !has_any {
+            let view_quaternary_style: Style = style! {
+                Display::None
+                Width(Length::Percent(100.0))
+            };
             return view! {
                 view {
-                    style: {
-                        display: Display::None
-                        width: Length::Percent(100.0)
-                    }
+                    style: view_quaternary_style
                 }
             };
         }
@@ -675,14 +683,15 @@ impl EuvDocPager {
                 tokens,
             )
         } else {
+            let view_tertiary_style: Style = style! {
+                if init_wide { Display::Flex } else { Display::None }
+                Width(Length::Percent(100.0))
+                Height(Length::Px(1.0))
+                PointerEvents::None
+            };
             let spacer: NodeId = view! {
                 view {
-                    style: {
-                        display: if init_wide { Display::Flex } else { Display::None }
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        pointer_events: PointerEvents::None
-                    }
+                    style: view_tertiary_style
                 }
             };
             spacer_slots.push(spacer);
@@ -698,27 +707,29 @@ impl EuvDocPager {
                 tokens,
             )
         } else {
+            let view_secondary_style: Style = style! {
+                if init_wide { Display::Flex } else { Display::None }
+                Width(Length::Percent(100.0))
+                Height(Length::Px(1.0))
+                PointerEvents::None
+            };
             let spacer: NodeId = view! {
                 view {
-                    style: {
-                        display: if init_wide { Display::Flex } else { Display::None }
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        pointer_events: PointerEvents::None
-                    }
+                    style: view_secondary_style
                 }
             };
             spacer_slots.push(spacer);
             spacer
         };
+        let grid_style: Style = style! {
+            GridColumns(if init_wide { 2 } else { 1 })
+            Width(Length::Percent(100.0))
+            Gap(if init_wide { SPACE_MD } else { SPACE_SM })
+            Padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
+        };
         let root: NodeId = view! {
             grid {
-                style: {
-                    columns: if init_wide { 2 } else { 1 }
-                    width: Length::Percent(100.0)
-                    gap: if init_wide { SPACE_MD } else { SPACE_SM }
-                    padding: Edges::new(SPACE_SM, 0.0, 0.0, 0.0)
-                }
+                style: grid_style
             }
         };
         ctx.append_many(root, &[left_slot, right_slot]);
@@ -735,18 +746,20 @@ impl EuvDocPager {
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(n) = tree.get_node_mut(root) {
-                            let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                        if let Some(item_count) = tree.get_node_mut(root) {
+                            let lay: &mut LayoutStyle = item_count.get_mut_style().get_mut_layout();
                             lay.set_grid_columns(if is_wide { 2 } else { 1 });
                             tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
                         }
                         for &spacer_id in spacer_slots.iter() {
-                            if let Some(n) = tree.get_node_mut(spacer_id) {
-                                n.get_mut_style().get_mut_layout().set_display(if is_wide {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                });
+                            if let Some(node_entry) = tree.get_node_mut(spacer_id) {
+                                node_entry.get_mut_style().get_mut_layout().set_display(
+                                    if is_wide {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    },
+                                );
                                 tree.mark_dirty(spacer_id, dirty_l | DIRTY_PAINT);
                             }
                         }
@@ -791,15 +804,15 @@ impl EuvDocSectionNav {
     /// # Arguments
     ///
     /// - `Self` - Source section navigation component.
-    /// - `F` - Callback receiving the selected route path slice.
+    /// - `CallbackFn` - Callback receiving the selected route path slice.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated section navigation component.
     #[must_use]
-    pub fn on_select<F>(mut self, handler: F) -> Self
+    pub fn on_select<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_select(Some(Rc::new(handler)));
         self
@@ -822,22 +835,14 @@ impl EuvDocSectionNav {
         active: bool,
         hovered: bool,
     ) -> (Color, Color, Color) {
-        if active {
-            let bg: Color = palette.get_primary().with_alpha(24);
-            let effective_bg: Color = blend_over(bg, palette.get_card());
-            let fg: Color =
-                palette.readable_foreground_with(palette.get_foreground(), effective_bg);
-            (bg, palette.get_primary(), fg)
-        } else if hovered {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            (accent.get_bg(), COLOR_TRANSPARENT, accent.get_fg())
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::NavItem, active, hovered, false);
+        let indicator_color: Color = if active {
+            surface.get_border()
         } else {
-            (
-                COLOR_TRANSPARENT,
-                COLOR_TRANSPARENT,
-                palette.get_muted_foreground(),
-            )
-        }
+            COLOR_TRANSPARENT
+        };
+        (surface.get_bg(), indicator_color, surface.get_fg())
     }
 }
 
@@ -881,21 +886,21 @@ impl EuvDocSectionNav {
                 .collect();
             let contains_active: bool = group_routes
                 .iter()
-                .any(|r: &String| r.as_str() == init_route.as_str());
+                .any(|text_value: &String| text_value.as_str() == init_route.as_str());
             let open_sig: Signal<bool> = Signal::new(contains_active || !group.get_collapsed());
             let count_text: String = group.get_items().len().to_string();
             let title_upper: String = group.get_title().to_ascii_uppercase();
             let on_toggle_group = move |_: &UiEvent| {
-                let _: bool = open_sig.update(|v: &mut bool| *v = !*v);
+                let _: bool = open_sig.set(!open_sig.get_untracked());
             };
-            let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+            let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                 let icon: EuvIconName = if open_sig.get_untracked() {
                     EuvIconName::ChevronDown
                 } else {
                     EuvIconName::ArrowRight
                 };
-                draw_euv_icon(icon, bounds, dl, live_p.get_muted_foreground());
+                draw_euv_icon(icon, bounds, display_list, live_p.get_muted_foreground());
             };
             let mut item_nodes: Vec<NodeId> = Vec::with_capacity(group.get_items().len());
             for item in group.get_items().iter() {
@@ -907,8 +912,8 @@ impl EuvDocSectionNav {
                 let cb_opt: Option<MarkdownStrCallback> = on_select.clone();
                 let on_pick_route = move |_: &UiEvent| {
                     let _: bool = active_route.set_if_changed(path_owned.clone());
-                    if let Some(cb) = cb_opt.as_ref() {
-                        cb(&path_owned);
+                    if let Some(callback_fn) = cb_opt.as_ref() {
+                        callback_fn(&path_owned);
                     }
                 };
                 let on_enter_item = move |_: &UiEvent| {
@@ -922,20 +927,38 @@ impl EuvDocSectionNav {
                 let mut row_id: NodeId = NodeId::default();
                 let mut ind_id: NodeId = NodeId::default();
                 let mut lbl_id: NodeId = NodeId::default();
+                let row_fifth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(row_h))
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Radius(init_g.get_radius_md())
+                    Background(init_row_bg)
+                    CursorIcon::Pointer
+                    Overflow::Hidden
+                };
+                let view_style: Style = style! {
+                    Width(Length::Px(3.5))
+                    Height(Length::Px(18.0))
+                    FlexShrink(0.0)
+                    Radius(RADIUS_PILL)
+                    Background(init_ind_bg)
+                };
+                let text_tertiary_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(13.0)
+                    if is_active { FontWeight::SemiBold } else { FontWeight::Medium }
+                    TextColor(init_lbl_fg)
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                };
                 let item_row: NodeId = view! {
                     row {
                         node_ref: row_id
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(row_h)
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            padding: Edges::symmetric(0.0, SPACE_SM)
-                            radius: init_g.get_radius_md()
-                            background: init_row_bg
-                            cursor: CursorIcon::Pointer
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_fifth_style
                         role: A11yRole::Button
                         a11y_label: item.get_label().clone()
                         on_click: on_pick_route
@@ -943,26 +966,11 @@ impl EuvDocSectionNav {
                         on_pointer_leave: on_leave_item
                         view {
                             node_ref: ind_id
-                            style: {
-                                width: Length::Px(3.5)
-                                height: Length::Px(18.0)
-                                flex_shrink: 0.0
-                                radius: RADIUS_PILL
-                                background: init_ind_bg
-                            }
+                            style: view_style
                         }
                         text {
                             node_ref: lbl_id
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 13.0
-                                font_weight: if is_active { FontWeight::SemiBold } else { FontWeight::Medium }
-                                color: init_lbl_fg
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                            }
+                            style: text_tertiary_style
                             { item.get_label().as_str() }
                         }
                     }
@@ -979,90 +987,98 @@ impl EuvDocSectionNav {
             let mut badge_txt: NodeId = NodeId::default();
             let mut chev_node: NodeId = NodeId::default();
             let mut list_col: NodeId = NodeId::default();
+            let column_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(2.0)
+                Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
+            };
+            let row_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::symmetric(4.0, SPACE_SM))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_XS)
+                Radius(init_g.get_radius_sm())
+                CursorIcon::Pointer
+                Overflow::Hidden
+            };
+            let row_tertiary_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                AlignItems::Center
+                Gap(SPACE_XS)
+                Overflow::Hidden
+            };
+            let canvas_style: Style = style! {
+                Width(Length::Px(12.0))
+                Height(Length::Px(12.0))
+                FlexShrink(0.0)
+            };
+            let text_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(11.0)
+                FontWeight::Bold
+                TextColor(init_p.get_muted_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
+            let row_quaternary_style: Style = style! {
+                FlexShrink(0.0)
+                JustifyContent::Center
+                AlignItems::Center
+                Padding(Edges::symmetric(1.0, 6.0))
+                Radius(RADIUS_PILL)
+                Background(init_p.get_muted())
+                Border::new(init_g.get_border_width(), init_p.get_border())
+                Overflow::Hidden
+            };
+            let text_secondary_style: Style = style! {
+                FontSize(10.5)
+                FontWeight::SemiBold
+                TextColor(init_badge_fg)
+            };
+            let column_tertiary_style: Style = style! {
+                if init_open { Display::Flex } else { Display::None }
+                Width(Length::Percent(100.0))
+                Gap(2.0)
+            };
             let group_col: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: 2.0
-                        padding: Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0)
-                    }
+                    style: column_secondary_style
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(4.0, SPACE_SM)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_XS
-                            radius: init_g.get_radius_sm()
-                            cursor: CursorIcon::Pointer
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_secondary_style
                         role: A11yRole::Button
                         a11y_label: group.get_title().clone()
                         on_click: on_toggle_group
                         row {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                align: AlignItems::Center
-                                gap: SPACE_XS
-                                overflow: Overflow::Hidden
-                            }
+                            style: row_tertiary_style
                             canvas {
                                 node_ref: chev_node
-                                style: {
-                                    width: Length::Px(12.0)
-                                    height: Length::Px(12.0)
-                                    flex_shrink: 0.0
-                                }
+                                style: canvas_style
                                 painter: paint_chev
                             }
                             text {
                                 node_ref: hdr_txt
-                                style: {
-                                    flex_grow: 1.0
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    font_size: 11.0
-                                    font_weight: FontWeight::Bold
-                                    color: init_p.get_muted_foreground()
-                                    overflow: Overflow::Hidden
-                                    text_overflow: TextOverflow::Ellipsis
-                                }
+                                style: text_style
                                 { title_upper }
                             }
                         }
                         row {
                             node_ref: badge_box
-                            style: {
-                                flex_shrink: 0.0
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                padding: Edges::symmetric(1.0, 6.0)
-                                radius: RADIUS_PILL
-                                background: init_p.get_muted()
-                                border: (init_g.get_border_width(), init_p.get_border())
-                                overflow: Overflow::Hidden
-                            }
+                            style: row_quaternary_style
                             text {
                                 node_ref: badge_txt
-                                style: {
-                                    font_size: 10.5
-                                    font_weight: FontWeight::SemiBold
-                                    color: init_badge_fg
-                                }
+                                style: text_secondary_style
                                 { count_text }
                             }
                         }
                     }
                     column {
                         node_ref: list_col
-                        style: {
-                            display: if init_open { Display::Flex } else { Display::None }
-                            width: Length::Percent(100.0)
-                            gap: 2.0
-                        }
+                        style: column_tertiary_style
                         ..item_nodes
                     }
                 }
@@ -1082,12 +1098,13 @@ impl EuvDocSectionNav {
             });
             group_nodes.push(group_col);
         }
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_XS)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                }
+                style: column_style
             }
         };
         if !group_nodes.is_empty() {
@@ -1100,17 +1117,19 @@ impl EuvDocSectionNav {
                 let chev_id: NodeId = entry.chev_id;
                 let list_id: NodeId = entry.list_id;
                 let open_sig: Signal<bool> = entry.open_sig;
-                let sc: SceneHandle = scene_eff.clone();
+                let scale_factor: SceneHandle = scene_eff.clone();
                 let _: Effect = Effect::new(move || {
                     let is_open: bool = open_sig.get();
-                    sc.with_write(
+                    scale_factor.with_write(
                         |tree: &mut SceneTree| {
-                            if let Some(n) = tree.get_node_mut(list_id) {
-                                n.get_mut_style().get_mut_layout().set_display(if is_open {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                });
+                            if let Some(item_count) = tree.get_node_mut(list_id) {
+                                item_count.get_mut_style().get_mut_layout().set_display(
+                                    if is_open {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    },
+                                );
                                 let dirty_flags: u16 =
                                     (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT;
                                 tree.mark_dirty(list_id, dirty_flags);
@@ -1141,16 +1160,17 @@ impl EuvDocSectionNav {
                         if entry
                             .routes
                             .iter()
-                            .any(|r: &String| r.as_str() == next_route.as_str())
+                            .any(|label_str: &String| label_str.as_str() == next_route.as_str())
                         {
                             let _: bool = entry.open_sig.set_if_changed(true);
                         }
                     }
                 }
-                let p: ThemePalette = live_tok.get_palette();
-                let bw: f32 = live_tok.get_geometry().get_border_width();
-                let muted: Color = p.get_muted_foreground();
-                let badge_fg: Color = p.readable_foreground_with(muted, p.get_muted());
+                let theme_palette: ThemePalette = live_tok.get_palette();
+                let border_width: f32 = live_tok.get_geometry().get_border_width();
+                let muted: Color = theme_palette.get_muted_foreground();
+                let badge_fg: Color =
+                    theme_palette.readable_foreground_with(muted, theme_palette.get_muted());
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed {
@@ -1159,19 +1179,23 @@ impl EuvDocSectionNav {
                                 let badge_id: NodeId = entry.badge_id;
                                 let badge_txt_id: NodeId = entry.badge_txt_id;
                                 let chev_id: NodeId = entry.chev_id;
-                                if let Some(n) = tree.get_node_mut(hdr_id) {
-                                    n.get_mut_style().get_mut_text().set_color(muted);
+                                if let Some(node_entry) = tree.get_node_mut(hdr_id) {
+                                    node_entry.get_mut_style().get_mut_text().set_color(muted);
                                     tree.mark_dirty(hdr_id, DIRTY_PAINT);
                                 }
-                                if let Some(n) = tree.get_node_mut(badge_id) {
-                                    n.get_mut_style()
+                                if let Some(normal_vec) = tree.get_node_mut(badge_id) {
+                                    normal_vec
+                                        .get_mut_style()
                                         .get_mut_paint()
-                                        .set_background(Some(p.get_muted()))
-                                        .set_border(Border::new(bw, p.get_border()));
+                                        .set_background(Some(theme_palette.get_muted()))
+                                        .set_border(Border::new(
+                                            border_width,
+                                            theme_palette.get_border(),
+                                        ));
                                     tree.mark_dirty(badge_id, DIRTY_PAINT);
                                 }
-                                if let Some(n) = tree.get_node_mut(badge_txt_id) {
-                                    n.get_mut_style().get_mut_text().set_color(badge_fg);
+                                if let Some(total_len) = tree.get_node_mut(badge_txt_id) {
+                                    total_len.get_mut_style().get_mut_text().set_color(badge_fg);
                                     tree.mark_dirty(badge_txt_id, DIRTY_PAINT);
                                 }
                                 tree.mark_dirty(chev_id, DIRTY_PAINT);
@@ -1182,21 +1206,24 @@ impl EuvDocSectionNav {
                             let is_cur: bool = path.as_str() == next_route.as_str();
                             let is_hov: bool = !is_cur && next_hover == Some(idx);
                             let (row_bg, ind_bg, lbl_fg): (Color, Color, Color) =
-                                Self::item_colors(p, is_cur, is_hov);
-                            if let Some(n) = tree.get_node_mut(*row_id) {
-                                n.get_mut_style()
+                                Self::item_colors(theme_palette, is_cur, is_hov);
+                            if let Some(item_count_primary) = tree.get_node_mut(*row_id) {
+                                item_count_primary
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(row_bg));
                                 tree.mark_dirty(*row_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(*ind_id) {
-                                n.get_mut_style()
+                            if let Some(item_count_secondary) = tree.get_node_mut(*ind_id) {
+                                item_count_secondary
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(ind_bg));
                                 tree.mark_dirty(*ind_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(*lbl_id) {
-                                n.get_mut_style()
+                            if let Some(item_count_next) = tree.get_node_mut(*lbl_id) {
+                                item_count_next
+                                    .get_mut_style()
                                     .get_mut_text()
                                     .set_weight(if is_cur {
                                         FontWeight::SemiBold
@@ -1230,15 +1257,15 @@ impl EuvDocMetaBar {
     /// # Arguments
     ///
     /// - `Self` - Source metadata bar.
-    /// - `S` - Updated date or label convertible into `String`.
+    /// - `TextValue` - Updated date or label convertible into `String`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated metadata bar.
     #[must_use]
-    pub fn updated<S>(mut self, updated: S) -> Self
+    pub fn updated<TextValue>(mut self, updated: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_updated(updated.into());
         self
@@ -1249,15 +1276,15 @@ impl EuvDocMetaBar {
     /// # Arguments
     ///
     /// - `Self` - Source metadata bar.
-    /// - `S` - Source path label convertible into `String`.
+    /// - `TextValue` - Source path label convertible into `String`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated metadata bar.
     #[must_use]
-    pub fn source_path<S>(mut self, source_path: S) -> Self
+    pub fn source_path<TextValue>(mut self, source_path: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_source_path(source_path.into());
         self
@@ -1292,14 +1319,15 @@ impl EuvDocMetaBar {
         let has_updated: bool = !updated.trim().is_empty();
         let updated_tag: String = format!("{DOC_META_UPDATED_PREFIX} {}", updated.trim());
         let has_source: bool = !source_path.trim().is_empty();
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
         view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                }
+                style: row_style
                 if !section.trim().is_empty() {
                     EuvBadge {
                         label: section.clone()

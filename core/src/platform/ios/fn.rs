@@ -376,6 +376,10 @@ pub(crate) fn ios_present_cg_image(
     let width: usize = framebuffer.get_width() as usize;
     let height: usize = framebuffer.get_height() as usize;
     let bytes: &[u8] = framebuffer.get_pixels().as_slice();
+    let expected_bytes: usize = width.saturating_mul(height).saturating_mul(4);
+    if width == 0 || height == 0 || expected_bytes == 0 || bytes.len() < expected_bytes {
+        return Ok(());
+    }
     // SAFETY: `CFDataCreate` copies `bytes` into Apple-owned immutable storage retained safely by CoreAnimation.
     unsafe {
         let owned_space: bool = cached_space == 0;

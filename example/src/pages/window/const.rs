@@ -46,7 +46,7 @@ pub(crate) const WINDOW_CAMERA_REASON: &str = "Native camera preview";
 pub(crate) const WINDOW_A11Y_PULSE_MSG: &str = "euv native accessibility pulse";
 pub(crate) const WINDOW_ISLAND_CARD_TITLE: &str = "Cross-Platform Dynamic Island & Notifications";
 pub(crate) const WINDOW_ISLAND_CARD_SUB: &str =
-    "Test Live Activities across all 7 platforms and dispatch native OS notifications.";
+    "Test Live Activities across all target platforms and dispatch native OS notifications.";
 pub(crate) const WINDOW_PLAT_IOS: &str = "iOS";
 pub(crate) const WINDOW_PLAT_IPADOS: &str = "iPadOS";
 pub(crate) const WINDOW_PLAT_WINDOWS: &str = "Windows";

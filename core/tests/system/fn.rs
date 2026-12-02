@@ -5,9 +5,9 @@ fn accessibility_tree_compiles_scene_and_maps_roles_across_all_seven_platforms()
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut btn_id: NodeId = NodeId::default();
     let mut hidden_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -86,9 +86,9 @@ fn protocol_registration_and_deep_link_dispatch_work_across_all_seven_platforms(
     );
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(240, 120).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     app.dispatch_window_event(WindowEvent::DeepLink(parsed.clone()));
     assert_eq!(app.get_deep_link().get_untracked(), Some(parsed));
 }
@@ -406,9 +406,9 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 700).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let all_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let appear_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -478,8 +478,8 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
         nt_sig_c.set(Some(use_network_status()));
         kb_sig_c.set(Some(use_keyboard_height()));
         sf_sig_c.set(Some(use_safe_area()));
-        let (scope_a, _): (Scope, ()) = Scope::run(move |_s: Scope| {
-            let _: SystemEventSubscription = on_system_event(move |_ev: &SystemEvent| {
+        let (scope_a, _): (Scope, ()) = Scope::run(move |_reactive_scope: Scope| {
+            let _: SystemEventSubscription = on_system_event(move |_system_event: &SystemEvent| {
                 all_c.set(all_c.get() + 1);
             });
             let _: SystemEventSubscription = on_appear(move || {
@@ -503,9 +503,10 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
             let _: SystemEventSubscription = on_focus_change(move |focused: bool| {
                 foc_c.set(Some(focused));
             });
-            let _: SystemEventSubscription = on_resize(move |w: f32, h: f32, s: f32| {
-                res_c.set((w, h, s));
-            });
+            let _: SystemEventSubscription =
+                on_resize(move |width_val: f32, height_val: f32, source_val: f32| {
+                    res_c.set((width_val, height_val, source_val));
+                });
             let _: SystemEventSubscription = on_safe_area_change(move |insets: SafeAreaInsets| {
                 safe_c.set(insets);
             });
@@ -519,17 +520,18 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
             let _: SystemEventSubscription = on_locale_change(move |loc: &str| {
                 *loc_c.borrow_mut() = loc.to_string();
             });
-            let _: SystemEventSubscription = on_keyboard_change(move |vis: bool, h: f32| {
-                kb_c.set((vis, h));
-            });
-            let _: SystemEventSubscription = on_memory_warning(move |p: MemoryPressure| {
-                mem_c.set(Some(p));
+            let _: SystemEventSubscription =
+                on_keyboard_change(move |vis: bool, span_height: f32| {
+                    kb_c.set((vis, span_height));
+                });
+            let _: SystemEventSubscription = on_memory_warning(move |point_val: MemoryPressure| {
+                mem_c.set(Some(point_val));
             });
             let _: SystemEventSubscription = on_low_power_change(move |en: bool| {
                 lp_c.set(en);
             });
-            let _: SystemEventSubscription = on_network_change(move |st: NetworkStatus| {
-                net_c.set(Some(st));
+            let _: SystemEventSubscription = on_network_change(move |node_style: NetworkStatus| {
+                net_c.set(Some(node_style));
             });
             let _: SystemEventSubscription = on_system_back(move || {
                 back_c.set(back_c.get() + 1);
@@ -541,7 +543,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
                 clip_c.set(clip_c.get() + 1);
             });
         });
-        let (scope_b, _): (Scope, ()) = Scope::run(move |_s: Scope| {
+        let (scope_b, _): (Scope, ()) = Scope::run(move |_owner_scope: Scope| {
             let _: SystemEventSubscription = on_system_back(move || {
                 frz_c.set(frz_c.get() + 1);
             });
@@ -661,9 +663,9 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let page_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -675,7 +677,7 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
         let root: NodeId = ctx.view(Style::default().column());
         let log_a1: Rc<RefCell<Vec<String>>> = log_c.clone();
         let log_a2: Rc<RefCell<Vec<String>>> = log_c.clone();
-        let (scope_a, page_a): (Scope, NodeId) = Scope::run(move |_s: Scope| {
+        let (scope_a, page_a): (Scope, NodeId) = Scope::run(move |_reactive_scope: Scope| {
             let _: SystemEventSubscription = on_appear(move || {
                 log_a1.borrow_mut().push("hook:a:appear".to_string());
             });
@@ -687,7 +689,7 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
         });
         let log_b1: Rc<RefCell<Vec<String>>> = log_c.clone();
         let log_b2: Rc<RefCell<Vec<String>>> = log_c.clone();
-        let (scope_b, page_b): (Scope, NodeId) = Scope::run(move |_s: Scope| {
+        let (scope_b, page_b): (Scope, NodeId) = Scope::run(move |_owner_scope: Scope| {
             let _: SystemEventSubscription = on_appear(move || {
                 log_b1.borrow_mut().push("hook:b:appear".to_string());
             });
@@ -735,8 +737,16 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
     log.borrow_mut().clear();
     app.get_context().emit_page_disappear();
     app.get_context().emit_page_appear();
-    assert!(log.borrow().iter().any(|s: &String| s == "lc:a:disappear"));
-    assert!(log.borrow().iter().any(|s: &String| s == "lc:b:appear"));
+    assert!(
+        log.borrow()
+            .iter()
+            .any(|content_text: &String| content_text == "lc:a:disappear")
+    );
+    assert!(
+        log.borrow()
+            .iter()
+            .any(|scale_val: &String| scale_val == "lc:b:appear")
+    );
 }
 
 #[test]
@@ -830,47 +840,53 @@ fn style_and_scene_soa_sizes_and_effect_table_recycling_meet_budgets() {
 fn scene_tree_intrusive_topology_nonzero_z_scroll_registry_hover_and_dirty_scroll_work() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let a: NodeId = tree.create_view(Style::default());
-    let b: NodeId = tree.create_view(Style::default().z_index(5));
-    let c: NodeId = tree.create_scroll_view(Style::default());
-    let d: NodeId = tree.create_view(Style::default());
-    tree.append_children(root, &[a, b, c]);
+    let node_id: NodeId = tree.create_view(Style::default());
+    let target_node_id: NodeId = tree.create_view(Style::default().z_index(5));
+    let element_id: NodeId = tree.create_scroll_view(Style::default());
+    let delta_val: NodeId = tree.create_view(Style::default());
+    tree.append_children(root, &[node_id, target_node_id, element_id]);
     assert_eq!(tree.child_count(root), 3);
     assert!(tree.has_children(root));
-    assert_eq!(tree.first_child(root), Some(a));
-    assert_eq!(tree.last_child(root), Some(c));
-    assert_eq!(tree.next_sibling(a), Some(b));
-    assert_eq!(tree.prev_sibling(c), Some(b));
-    assert_eq!(tree.children_vec(root), vec![a, b, c]);
+    assert_eq!(tree.first_child(root), Some(node_id));
+    assert_eq!(tree.last_child(root), Some(element_id));
+    assert_eq!(tree.next_sibling(node_id), Some(target_node_id));
+    assert_eq!(tree.prev_sibling(element_id), Some(target_node_id));
+    assert_eq!(
+        tree.children_vec(root),
+        vec![node_id, target_node_id, element_id]
+    );
     let rev: Vec<NodeId> = tree.children_iter(root).rev().collect();
-    assert_eq!(rev, vec![c, b, a]);
+    assert_eq!(rev, vec![element_id, target_node_id, node_id]);
     assert!(tree.has_nonzero_z_child(root));
-    assert_eq!(tree.scroll_nodes(), &[c]);
-    assert!(tree.replace_child(root, b, d));
-    assert_eq!(tree.children_vec(root), vec![a, d, c]);
+    assert_eq!(tree.scroll_nodes(), &[element_id]);
+    assert!(tree.replace_child(root, target_node_id, delta_val));
+    assert_eq!(
+        tree.children_vec(root),
+        vec![node_id, delta_val, element_id]
+    );
     assert!(!tree.has_nonzero_z_child(root));
-    let _: bool = tree.mutate_style(d, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_z_index(3);
+    let _: bool = tree.mutate_style(delta_val, |computed_style: &mut Style| {
+        let _: &mut LayoutStyle = computed_style.get_mut_layout().set_z_index(3);
     });
     assert!(tree.has_nonzero_z_child(root));
-    let _: bool = tree.set_children_detached(root, &[c, a]);
-    assert_eq!(tree.children_vec(root), vec![c, a]);
+    let _: bool = tree.set_children_detached(root, &[element_id, node_id]);
+    assert_eq!(tree.children_vec(root), vec![element_id, node_id]);
     assert!(!tree.has_nonzero_z_child(root));
     let nested: NodeId = tree.create_view(Style::default());
-    tree.append_child(a, nested);
-    assert!(tree.is_in_subtree(nested, a));
-    assert!(!tree.is_in_subtree(c, a));
+    tree.append_child(node_id, nested);
+    assert!(tree.is_in_subtree(nested, node_id));
+    assert!(!tree.is_in_subtree(element_id, node_id));
     tree.get_mut_focus().set_hovered(Some(nested));
     tree.get_mut_focus().set_pressed(Some(nested));
-    tree.get_mut_focus().set_focused(Some(c));
+    tree.get_mut_focus().set_focused(Some(element_id));
     tree.get_node_mut(nested)
         .unwrap()
         .get_mut_interaction()
         .set_hovered(true);
-    tree.clear_subtree_hover(a);
+    tree.clear_subtree_hover(node_id);
     assert_eq!(tree.get_focus().hovered_node(), None);
     assert_eq!(tree.get_focus().pressed_node(), None);
-    assert_eq!(tree.get_focus().focused_node(), Some(c));
+    assert_eq!(tree.get_focus().focused_node(), Some(element_id));
     assert!(
         !tree
             .get_node(nested)
@@ -880,31 +896,34 @@ fn scene_tree_intrusive_topology_nonzero_z_scroll_registry_hover_and_dirty_scrol
     );
     assert_eq!(DIRTY_ANCESTOR_PAINT_TRIGGER & DIRTY_SCROLL, 0);
     let _: DamageRegion = tree.collect_paint_damage(1.0);
-    tree.mark_dirty(c, DIRTY_SCROLL | DIRTY_COMPOSITE);
+    tree.mark_dirty(element_id, DIRTY_SCROLL | DIRTY_COMPOSITE);
     let root_bits: u16 = tree.get_node(root).unwrap().get_dirty().get_bits();
     assert_ne!(root_bits & DIRTY_SUBTREE_COMPOSITE, 0);
     assert_eq!(root_bits & DIRTY_SUBTREE_PAINT, 0);
-    let _: bool = tree.mutate_style(a, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_overflow(Overflow::Scroll);
+    let _: bool = tree.mutate_style(node_id, |element_style: &mut Style| {
+        let _: &mut LayoutStyle = element_style
+            .get_mut_layout()
+            .set_overflow(Overflow::Scroll);
     });
-    assert_eq!(tree.scroll_nodes(), &[c, a]);
-    tree.dispose_subtree(c);
-    assert_eq!(tree.scroll_nodes(), &[a]);
+    assert_eq!(tree.scroll_nodes(), &[element_id, node_id]);
+    tree.dispose_subtree(element_id);
+    assert_eq!(tree.scroll_nodes(), &[node_id]);
 }
 
 #[test]
 fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let static_painter: CanvasDrawCallback =
-        Rc::new(RefCell::new(|rect: Rect, dl: &mut DisplayList| {
-            dl.push(DrawCommand::FillRoundedRect {
+    let static_painter: CanvasDrawCallback = Rc::new(RefCell::new(
+        |rect: Rect, display_list: &mut DisplayList| {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect,
                 color: Color::rgb(10, 20, 30),
                 radius: CornerRadius::default(),
                 border: Border::default(),
             });
-        }));
+        },
+    ));
     let static_cv: NodeId = tree.create_canvas_with_caching(
         Style::default()
             .width(Length::Px(32.0))
@@ -914,32 +933,33 @@ fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
     );
     tree.append_child(root, static_cv);
     let mut layout_engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(200.0, 200.0);
-    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    let box_size: Size = Size::new(200.0, 200.0);
+    let _: LayoutStats = layout_engine.compute(&mut tree, box_size);
     let mut cache: PaintFragmentCache = PaintFragmentCache::default();
-    let mut dl: DisplayList = DisplayList::default();
+    let mut draw_commands: DisplayList = DisplayList::default();
     PaintPass::build_retained(
         &tree,
-        vp,
+        box_size,
         1.0,
         COLOR_TRANSPARENT,
         false,
-        &mut dl,
+        &mut draw_commands,
         &mut cache,
     );
     assert_eq!(cache.get_whole_list_hits(), 0);
     PaintPass::build_retained(
         &tree,
-        vp,
+        box_size,
         1.0,
         COLOR_TRANSPARENT,
         false,
-        &mut dl,
+        &mut draw_commands,
         &mut cache,
     );
     assert_eq!(cache.get_whole_list_hits(), 1);
-    let dyn_painter: CanvasDrawCallback =
-        Rc::new(RefCell::new(|_rect: Rect, _dl: &mut DisplayList| {}));
+    let dyn_painter: CanvasDrawCallback = Rc::new(RefCell::new(
+        |_rect: Rect, _display_list: &mut DisplayList| {},
+    ));
     let dyn_cv: NodeId = tree.create_canvas_with_caching(
         Style::default()
             .width(Length::Px(32.0))
@@ -948,24 +968,24 @@ fn retained_static_canvas_preserves_paint_fragment_whole_list_cache_hits() {
         dyn_painter,
     );
     tree.append_child(root, dyn_cv);
-    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    let _: LayoutStats = layout_engine.compute(&mut tree, box_size);
     PaintPass::build_retained(
         &tree,
-        vp,
+        box_size,
         1.0,
         COLOR_TRANSPARENT,
         false,
-        &mut dl,
+        &mut draw_commands,
         &mut cache,
     );
     let hits_before_dyn: u64 = cache.get_whole_list_hits();
     PaintPass::build_retained(
         &tree,
-        vp,
+        box_size,
         1.0,
         COLOR_TRANSPARENT,
         false,
-        &mut dl,
+        &mut draw_commands,
         &mut cache,
     );
     assert_eq!(cache.get_whole_list_hits(), hits_before_dyn);
@@ -976,9 +996,9 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let list_sig: Signal<Vec<u32>> = Signal::new(vec![1, 2]);
     let keyed_sig: Signal<Vec<u32>> = Signal::new(vec![10, 20, 30]);
     let unkeyed_drops: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1006,10 +1026,12 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
                 ud_inner.set(ud_inner.get() + 1);
             });
             vals.into_iter()
-                .map(|v: u32| {
-                    with_current_context(|c: &Context| {
-                        c.get_scene().with_write(
-                            |t: &mut SceneTree| t.create_text(format!("u{v}"), Style::default()),
+                .map(|item_val: u32| {
+                    with_current_context(|ui_context: &Context| {
+                        ui_context.get_scene().with_write(
+                            |scene_tree: &mut SceneTree| {
+                                scene_tree.create_text(format!("u{item_val}"), Style::default())
+                            },
                             NodeId::default(),
                         )
                     })
@@ -1026,9 +1048,11 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
                 on_cleanup(move || {
                     kd_inner.set(kd_inner.get() + 1);
                 });
-                with_current_context(|c: &Context| {
-                    c.get_scene().with_write(
-                        |t: &mut SceneTree| t.create_text(format!("k{item}"), Style::default()),
+                with_current_context(|active_context: &Context| {
+                    active_context.get_scene().with_write(
+                        |tree_ref: &mut SceneTree| {
+                            tree_ref.create_text(format!("k{item}"), Style::default())
+                        },
                         NodeId::default(),
                     )
                 })
@@ -1084,16 +1108,15 @@ fn open_external_url_validates_scheme_and_dispatches_bridge() {
     assert!(!open_external_url("javascript:alert(1)"));
     assert!(!open_external_url(""));
     assert!(!open_external_url("https://example.com/\r\nbad"));
-    let invalid_captured: Option<(String, String, String)> = LAST_CALL
-        .lock()
-        .ok()
-        .and_then(|g: MutexGuard<'_, Option<(String, String, String)>>| g.clone());
+    let invalid_captured: Option<(String, String, String)> = LAST_CALL.lock().ok().and_then(
+        |text_value: MutexGuard<'_, Option<(String, String, String)>>| text_value.clone(),
+    );
     assert!(invalid_captured.is_none());
     assert!(open_external_url("  https://github.com/euv-dev/euv  "));
     let captured: Option<(String, String, String)> = LAST_CALL
         .lock()
         .ok()
-        .and_then(|g: MutexGuard<'_, Option<(String, String, String)>>| g.clone());
+        .and_then(|label_str: MutexGuard<'_, Option<(String, String, String)>>| label_str.clone());
     assert_eq!(
         captured,
         Some((

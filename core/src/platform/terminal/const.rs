@@ -158,28 +158,63 @@ pub(crate) const UNIX_SIGWINCH: i32 = 28;
 #[cfg(unix)]
 pub(crate) const UNIX_POLLIN: i16 = 0x0001;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TIOCGWINSZ: usize = 0x4008_7468;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const UNIX_TIOCGWINSZ: usize = 0x5413;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_IFLAG_RAW_MASK: u64 = 0x0332;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_OFLAG_OPOST: u64 = 0x0001;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_CFLAG_CS8: u64 = 0x0300;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_LFLAG_RAW_MASK: u64 = 0x0598;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_VMIN_IDX: usize = 16;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
 pub(crate) const UNIX_TERMIOS_VTIME_IDX: usize = 17;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

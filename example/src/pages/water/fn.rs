@@ -17,25 +17,22 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let motion_sig: Signal<DeviceMotionSample> = use_device_motion();
     scene.bind_device_motion(motion_sig);
     let _: bool = stats_sig.set_if_changed(scene.stats());
-    let viewport: NodeId = host.mount_viewport(
-        Style::default()
-            .width(Length::Percent(100.0))
-            .height(Length::Percent(100.0)),
-    );
+    let viewport: NodeId = host.mount_viewport(style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    });
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        let h: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(h))
-            .overflow(Overflow::Hidden)
-            .border(
-                live.get_geometry().get_border_width(),
-                live.get_palette().get_border(),
-            )
-            .radius(live.get_geometry().get_radius_md())
+        let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(height_val))
+            Overflow::Hidden
+            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
+            Radius(live.get_geometry().get_radius_md())
+        }
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -49,12 +46,13 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let motion_card: NodeId = mount_water_motion_card(state, &scene, tokens);
     let physics_card: NodeId = mount_water_physics_card(state, &scene, tokens);
     let telemetry_card: NodeId = mount_water_telemetry_card(stats_sig, tokens);
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let rail: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_seventh_style
             { sensor_card }
             { motion_card }
             { physics_card }
@@ -117,7 +115,9 @@ fn create_water_sync_scope(
             if sample.get_sensor_active() {
                 scene_motion.set_sensor_mode(FluidSensorMode::Auto);
                 scene_motion.set_device_motion(None);
-                let _: u32 = host_motion.step(WATER_STEP_DT);
+                if host_motion.is_paused() {
+                    let _: u32 = host_motion.step(WATER_STEP_DT);
+                }
                 let _: bool = stats_sig.set_if_changed(scene_motion.stats());
             }
         });
@@ -132,16 +132,20 @@ fn create_water_sync_scope(
                 let _: bool = stats_sig.set_if_changed(scene_fill.stats());
             }
         });
+        let prev_visc_idx: Rc<Cell<usize>> = Rc::new(Cell::new(0));
         let _: Effect = Effect::new(move || {
-            let (visc, tension): (f32, f32) = match visc_idx_sig.get() {
+            let idx: usize = visc_idx_sig.get();
+            let (visc, tension): (f32, f32) = match idx {
                 1 => (WATER_VISC_SCALE_OIL, WATER_TENSION_OIL),
                 2 => (WATER_VISC_SCALE_HONEY, WATER_TENSION_HONEY),
                 _ => (WATER_VISC_SCALE_WATER, WATER_TENSION_WATER),
             };
             scene_visc.set_viscosity(visc);
             scene_visc.set_surface_tension(tension);
-            let _: u32 = host_visc.step(WATER_STEP_DT);
-            let _: bool = stats_sig.set_if_changed(scene_visc.stats());
+            if prev_visc_idx.replace(idx) != idx {
+                let _: u32 = host_visc.step(WATER_STEP_DT);
+                let _: bool = stats_sig.set_if_changed(scene_visc.stats());
+            }
         });
         Effect::new(move || {
             let enabled: bool = buoyant_sig.get();
@@ -210,11 +214,17 @@ fn mount_water_viewport_card(
     };
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -222,31 +232,27 @@ fn mount_water_viewport_card(
             tokens: tokens
             subtitle: WATER_VESSEL_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                    overflow: Overflow::Hidden
-                }
+                style: column_sixth_style
                 { viewport_frame }
                 EuvActionRow {
                     EuvButton {
                         label: BTN_WATER_FULLSCREEN.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_open_fs
                     }
                     EuvButton {
                         label: BTN_WATER_ROTATE_90.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_rotate_90
                     }
                     EuvButton {
                         label: BTN_WATER_SHAKE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_shake
                     }
                 }
@@ -306,12 +312,13 @@ fn mount_water_sensor_card(
         } else {
             live_p.get_secondary()
         };
-        Style::default()
-            .row()
-            .padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-            .radius(WATER_FS_PILL_RADIUS)
-            .background(bg)
-            .align(AlignItems::Center)
+        style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Radius(WATER_FS_PILL_RADIUS)
+            Background(bg)
+            AlignItems::Center
+        }
     };
     let badge_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -322,10 +329,11 @@ fn mount_water_sensor_card(
         } else {
             live_p.get_secondary_foreground()
         };
-        Style::default()
-            .font_size(12.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(fg)
+        style! {
+            FontSize(12.0)
+            FontWeight::SemiBold
+            TextColor(fg)
+        }
     };
     let badge_label = move || -> String {
         if stats_sig.get().get_sensor_active() {
@@ -336,30 +344,33 @@ fn mount_water_sensor_card(
     };
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let status_text = move || -> String { perm_status_sig.get() };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+        Overflow::Hidden
+    };
+    let row_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
     view! {
         EuvCard {
             title: WATER_SENSOR_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: WATER_SENSOR_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                }
+                style: column_fifth_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_tertiary_style
                     row {
                         bind_style: badge_box_style
                         text {
@@ -371,7 +382,7 @@ fn mount_water_sensor_card(
                         label: BTN_WATER_ENABLE_SENSOR.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_request_perm
                     }
                 }
@@ -452,11 +463,17 @@ fn mount_water_motion_card(
     };
     let key_hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -464,31 +481,27 @@ fn mount_water_motion_card(
             tokens: tokens
             subtitle: WATER_MOTION_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                }
+                style: column_quaternary_style
                 EuvActionRow {
                     EuvButton {
                         label: BTN_WATER_TILT_LEFT.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_tilt_left
                     }
                     EuvButton {
                         label: BTN_WATER_LEVEL.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_level
                     }
                     EuvButton {
                         label: BTN_WATER_TILT_RIGHT.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_tilt_right
                     }
                 }
@@ -497,27 +510,27 @@ fn mount_water_motion_card(
                         label: BTN_WATER_ROT_CW.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_rot_cw
                     }
                     EuvButton {
                         label: BTN_WATER_ROT_CCW.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_rot_ccw
                     }
                     EuvButton {
                         label: BTN_WATER_FLIP_180.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_flip_180
                     }
                     EuvButton {
                         label: BTN_WATER_SHAKE_IMPULSE.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_shake
                     }
                 }
@@ -578,11 +591,12 @@ fn mount_water_physics_card(
     };
     let fill_label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .font_weight(FontWeight::Medium)
-            .color(live.get_palette().get_card_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(live.get_palette().get_card_foreground())
+        }
     };
     let host_reset: GameEngineHost = state.get_water_host().clone();
     let scene_reset: GyroLiquidGameScene = scene.clone();
@@ -598,22 +612,24 @@ fn mount_water_physics_card(
         scene_reset.reset_water();
         step_and_refresh_water(&host_reset, &scene_reset, stats_sig);
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+        Overflow::Hidden
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
+    };
     view! {
         EuvCard {
             title: WATER_PHYSICS_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: WATER_PHYSICS_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                    overflow: Overflow::Hidden
-                }
+                style: column_secondary_style
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_XS
-                    }
+                    style: column_tertiary_style
                     text {
                         bind_style: fill_label_style
                         { fill_label_text }
@@ -635,7 +651,7 @@ fn mount_water_physics_card(
                         label: BTN_WATER_RESET.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_reset_params
                     }
                 }
@@ -657,55 +673,62 @@ fn mount_water_physics_card(
 fn mount_water_telemetry_card(stats_sig: Signal<GyroLiquidStats>, tokens: ThemeTokens) -> NodeId {
     let mono_primary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .font_family(FontFamily::Monospace)
-            .font_weight(FontWeight::SemiBold)
-            .color(live.get_palette().get_card_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontFamily::Monospace
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_card_foreground())
+        }
     };
     let mono_muted_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let gravity_text = move || -> String {
-        let s: GyroLiquidStats = stats_sig.get();
+        let source_val: GyroLiquidStats = stats_sig.get();
         format!(
             "Gravity: ({:+.2}, {:+.2}, {:+.2}) m/s²",
-            s.get_gravity_x(),
-            s.get_gravity_y(),
-            s.get_gravity_z()
+            source_val.get_gravity_x(),
+            source_val.get_gravity_y(),
+            source_val.get_gravity_z()
         )
     };
     let tilt_text = move || -> String {
-        let s: GyroLiquidStats = stats_sig.get();
+        let scale_val: GyroLiquidStats = stats_sig.get();
         format!(
             "Tilt: {:+.1}° · Wave Peak: {:.1} mm",
-            s.get_tilt_angle_deg(),
-            s.get_peak_wave_height_m() * 1000.0
+            scale_val.get_tilt_angle_deg(),
+            scale_val.get_peak_wave_height_m() * 1000.0
         )
     };
     let counts_text = move || -> String {
-        let s: GyroLiquidStats = stats_sig.get();
+        let series_item: GyroLiquidStats = stats_sig.get();
         format!(
             "Particles: {} · Micro-Bubbles: {} · Bodies: {}",
-            s.get_particle_count(),
-            s.get_bubble_count(),
-            s.get_buoyant_body_count()
+            series_item.get_particle_count(),
+            series_item.get_bubble_count(),
+            series_item.get_buoyant_body_count()
         )
     };
     let perf_text = move || -> String {
-        let s: GyroLiquidStats = stats_sig.get();
+        let text_slice: GyroLiquidStats = stats_sig.get();
         format!(
             "Kinetic: {:.2} mJ · Sim: {:.2} ms · Render: {:.2} ms",
-            s.get_kinetic_energy_mj(),
-            s.get_sim_time_ms(),
-            s.get_render_time_ms()
+            text_slice.get_kinetic_energy_mj(),
+            text_slice.get_sim_time_ms(),
+            text_slice.get_render_time_ms()
         )
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -713,11 +736,7 @@ fn mount_water_telemetry_card(stats_sig: Signal<GyroLiquidStats>, tokens: ThemeT
             tokens: tokens
             subtitle: WATER_TELEMETRY_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                    overflow: Overflow::Hidden
-                }
+                style: column_style
                 text {
                     bind_style: mono_primary_style
                     { gravity_text }
@@ -745,14 +764,18 @@ fn mount_water_telemetry_card(stats_sig: Signal<GyroLiquidStats>, tokens: ThemeT
 ///
 /// - `&str` - Pill button label.
 /// - `ThemeTokens` - Active design tokens whose scheme drives the dark HUD surface.
-/// - `F` - Click handler closure.
+/// - `CallbackFn` - Click handler closure.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted translucent floating control button handle.
-fn mount_water_fs_pill_button<F>(label: &str, tokens: ThemeTokens, on_click: F) -> NodeId
+fn mount_water_fs_pill_button<CallbackFn>(
+    label: &str,
+    tokens: ThemeTokens,
+    on_click: CallbackFn,
+) -> NodeId
 where
-    F: Fn(&UiEvent) + 'static,
+    CallbackFn: Fn(&UiEvent) + 'static,
 {
     let text_str: String = label.to_string();
     let a11y_str: String = label.to_string();
@@ -761,24 +784,26 @@ where
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        Style::default()
-            .row()
-            .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            .radius(WATER_FS_PILL_RADIUS)
-            .background(dark_p.get_card().with_alpha(232))
-            .border(dark_g.get_border_width(), dark_p.get_border())
-            .align(AlignItems::Center)
-            .justify(JustifyContent::Center)
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            Radius(WATER_FS_PILL_RADIUS)
+            Background(dark_p.get_card().with_alpha(232))
+            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            AlignItems::Center
+            JustifyContent::Center
+            CursorIcon::Pointer
+        }
     };
     let text_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        Style::default()
-            .font_size(12.5)
-            .font_weight(FontWeight::SemiBold)
-            .color(dark_tok.get_palette().get_foreground())
-            .text_overflow(TextOverflow::Clip)
+        style! {
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(dark_tok.get_palette().get_foreground())
+            TextOverflow::Clip
+        }
     };
     view! {
         row {
@@ -817,16 +842,15 @@ fn mount_water_fullscreen_portal(
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
     let ctx: Context = current_context();
     bind_fullscreen_context(&ctx);
-    let fs_viewport: NodeId = host.mount_viewport(
-        Style::default()
-            .position(Position::Absolute)
-            .inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .width(Length::Percent(100.0))
-            .height(Length::Percent(100.0))
-            .overflow(Overflow::Hidden)
-            .stop_scroll_propagation(true)
-            .stop_event_propagation(true),
-    );
+    let fs_viewport: NodeId = host.mount_viewport(style! {
+        Position::Absolute
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Overflow::Hidden
+        StopScrollPropagation(true)
+        StopEventPropagation(true)
+    });
     let host_rot: GameEngineHost = host.clone();
     let scene_rot: GyroLiquidGameScene = scene.clone();
     let host_shake: GameEngineHost = host.clone();
@@ -859,93 +883,117 @@ fn mount_water_fullscreen_portal(
     let fs_exit_btn: NodeId =
         mount_water_fs_pill_button(BTN_WATER_EXIT_FS, tokens, on_fs_exit_bottom);
     let hud_telemetry = move || -> String {
-        let s: GyroLiquidStats = stats_sig.get();
-        format!("{} · {:+.1}°", WATER_FS_TITLE, s.get_tilt_angle_deg())
+        let source_val: GyroLiquidStats = stats_sig.get();
+        format!(
+            "{} · {:+.1}°",
+            WATER_FS_TITLE,
+            source_val.get_tilt_angle_deg()
+        )
     };
     let hud_chip_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        Style::default()
-            .row()
-            .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            .radius(WATER_FS_PILL_RADIUS)
-            .background(dark_p.get_card().with_alpha(232))
-            .border(dark_g.get_border_width(), dark_p.get_border())
-            .align(AlignItems::Center)
-            .pointer_events(PointerEvents::Auto)
+        style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            Radius(WATER_FS_PILL_RADIUS)
+            Background(dark_p.get_card().with_alpha(232))
+            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            AlignItems::Center
+            PointerEvents::Auto
+        }
     };
     let hud_chip_text_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        Style::default()
-            .font_size(12.5)
-            .font_weight(FontWeight::SemiBold)
-            .color(dark_tok.get_palette().get_foreground())
-            .text_overflow(TextOverflow::Clip)
+        style! {
+            FontSize(12.5)
+            FontWeight::SemiBold
+            TextColor(dark_tok.get_palette().get_foreground())
+            TextOverflow::Clip
+        }
     };
     let hud_exit_icon_btn_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Px(FS_EXIT_BTN_SIZE))
-            .height(Length::Px(FS_EXIT_BTN_SIZE))
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .radius(WATER_FS_PILL_RADIUS)
-            .background(dark_p.get_card().with_alpha(232))
-            .border(dark_g.get_border_width(), dark_p.get_border())
-            .cursor(CursorIcon::Pointer)
-            .pointer_events(PointerEvents::Auto)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(FS_EXIT_BTN_SIZE))
+            Height(Length::Px(FS_EXIT_BTN_SIZE))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(WATER_FS_PILL_RADIUS)
+            Background(dark_p.get_card().with_alpha(232))
+            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            CursorIcon::Pointer
+            PointerEvents::Auto
+        }
     };
-    let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_exit_icon = move |bounds: Rect, display_list: &mut DisplayList| {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
         draw_euv_icon(
             EuvIconName::Minimize,
             bounds,
-            dl,
+            display_list,
             dark_tok.get_palette().get_foreground(),
         );
     };
     let mut top_hud_id: NodeId = NodeId::default();
     let mut bottom_hud_id: NodeId = NodeId::default();
+    let portal_style: Style = style! {
+        FlexDirection::Column
+        Display::None
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Padding(Edges::all(0.0))
+        Margin(Edges::all(0.0))
+        Background(Color::hex(WATER_FS_BG_HEX))
+        Border::new(0.0, COLOR_TRANSPARENT)
+        Radius(0.0)
+        Overflow::Hidden
+        PointerEvents::None
+        StopScrollPropagation(true)
+        StopEventPropagation(true)
+        ZIndex(Z_INDEX_FULLSCREEN)
+    };
+    let row_style: Style = style! {
+        Position::Absolute
+        Inset(Some(0.0), Some(0.0), None, Some(0.0))
+        Width(Length::Percent(100.0))
+        JustifyContent::SpaceBetween
+        AlignItems::Center
+        Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        PointerEvents::None
+    };
+    let canvas_style: Style = style! {
+        Width(Length::Px(WATER_FS_EXIT_ICON_SIZE))
+        Height(Length::Px(WATER_FS_EXIT_ICON_SIZE))
+    };
+    let row_secondary_style: Style = style! {
+        Position::Absolute
+        Inset(None, Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        JustifyContent::Center
+        AlignItems::Center
+        FlexWrap::Wrap
+        Gap(SPACE_SM)
+        Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        PointerEvents::Auto
+    };
     let portal: NodeId = view! {
         portal {
-            style: {
-                Style::default().column()
-                display: Display::None
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(0.0)
-                margin: Edges::all(0.0)
-                background: Color::hex(WATER_FS_BG_HEX)
-                border: (0.0, COLOR_TRANSPARENT)
-                radius: 0.0
-                overflow: Overflow::Hidden
-                pointer_events: PointerEvents::None
-                stop_scroll_propagation: true
-                stop_event_propagation: true
-                z_index: Z_INDEX_FULLSCREEN
-            }
+            style: portal_style
             { fs_viewport }
             row {
                 node_ref: top_hud_id
-                style: {
-                    position: Position::Absolute
-                    inset: (Some(0.0), Some(0.0), None, Some(0.0))
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    pointer_events: PointerEvents::None
-                }
+                style: row_style
                 row {
                     bind_style: hud_chip_style
                     text {
@@ -960,27 +1008,14 @@ fn mount_water_fullscreen_portal(
                     on_click: on_fs_exit_top
                     canvas {
                         caching: CanvasCaching::RetainedStatic
-                        style: {
-                            width: Length::Px(WATER_FS_EXIT_ICON_SIZE)
-                            height: Length::Px(WATER_FS_EXIT_ICON_SIZE)
-                        }
+                        style: canvas_style
                         painter: paint_exit_icon
                     }
                 }
             }
             row {
                 node_ref: bottom_hud_id
-                style: {
-                    position: Position::Absolute
-                    inset: (None, Some(0.0), Some(0.0), Some(0.0))
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    flex_wrap: FlexWrap::Wrap
-                    gap: SPACE_SM
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    pointer_events: PointerEvents::Auto
-                }
+                style: row_secondary_style
                 { fs_rot_btn }
                 { fs_shake_btn }
                 { fs_reset_btn }
@@ -990,6 +1025,7 @@ fn mount_water_fullscreen_portal(
     };
     let handle: SceneHandle = ctx.get_scene().clone();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -1003,7 +1039,8 @@ fn mount_water_fullscreen_portal(
             EuvOverlayStack::bind_signal(open, WATER_FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
         Effect::new(move || {
             let is_open: bool = open.get();
-            let safe: SafeAreaInsets = safe_sig.get();
+            let fs_lay: FullscreenSafeLayout =
+                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
             if is_open != prev_fs.replace(is_open) {
                 if is_open {
                     if !fs_acquired.replace(true) {
@@ -1016,24 +1053,25 @@ fn mount_water_fullscreen_portal(
             handle.with_write(
                 |tree: &mut SceneTree| {
                     tree.cancel_subtree_transitions(portal);
-                    if let Some(n) = tree.get_node_mut(inline_viewport) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                        let mut computed_style: Style = item_count.get_style();
+                        computed_style.get_mut_layout().set_display(if is_open {
                             Display::None
                         } else {
                             Display::Flex
                         });
-                        n.set_style(st);
+                        item_count.set_style(computed_style);
                         tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(portal) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(node_entry) = tree.get_node_mut(portal) {
+                        let mut element_style: Style = node_entry.get_style();
+                        element_style.get_mut_layout().set_display(if is_open {
                             Display::Flex
                         } else {
                             Display::None
                         });
-                        st.get_mut_paint()
+                        element_style
+                            .get_mut_paint()
                             .set_pointer_events(if is_open {
                                 PointerEvents::Auto
                             } else {
@@ -1041,28 +1079,22 @@ fn mount_water_fullscreen_portal(
                             })
                             .set_opacity(1.0)
                             .set_transform(Transform2D::default());
-                        n.set_style(st);
+                        node_entry.set_style(element_style);
                     }
-                    if let Some(n) = tree.get_node_mut(top_hud_id) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM + safe.get_top(),
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM,
-                            SPACE_MD + safe.get_left(),
-                        ));
-                        n.set_style(st);
+                    if let Some(normal_vec) = tree.get_node_mut(top_hud_id) {
+                        let mut resolved_style: Style = normal_vec.get_style();
+                        resolved_style
+                            .get_mut_layout()
+                            .set_padding(fs_lay.get_header_padding());
+                        normal_vec.set_style(resolved_style);
                         tree.mark_dirty(top_hud_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(bottom_hud_id) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM,
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM + safe.get_bottom(),
-                            SPACE_MD + safe.get_left(),
-                        ));
-                        n.set_style(st);
+                    if let Some(total_len) = tree.get_node_mut(bottom_hud_id) {
+                        let mut node_style: Style = total_len.get_style();
+                        node_style
+                            .get_mut_layout()
+                            .set_padding(fs_lay.get_footer_padding());
+                        total_len.set_style(node_style);
                         tree.mark_dirty(bottom_hud_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;

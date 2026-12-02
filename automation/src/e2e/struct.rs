@@ -521,3 +521,126 @@ pub(crate) struct UiE2eAttemptOutcome {
     /// Chronological execution event log for this attempt.
     pub(crate) events: Vec<UiE2eEventLogEntry>,
 }
+
+/// Canonical device posture, viewport, DPI, safe-area, and terminal grid profile for a target `UiE2ePlatform`.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct AiPlatformProfile {
+    /// Target E2E platform classification.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Mapped `euv::PlatformKind` runtime host category.
+    #[get(type(copy))]
+    pub(crate) platform_kind: PlatformKind,
+    /// Logical viewport width in points.
+    #[get(type(copy))]
+    pub(crate) viewport_width: u32,
+    /// Logical viewport height in points.
+    #[get(type(copy))]
+    pub(crate) viewport_height: u32,
+    /// Display scale factor (`dpr`).
+    #[get(type(copy))]
+    pub(crate) scale_factor: f32,
+    /// Device cutout, status-bar, and home-indicator safe-area insets.
+    #[get(type(copy))]
+    pub(crate) safe_area: SafeAreaInsets,
+    /// Terminal character-grid columns (`0` for graphical platforms).
+    #[get(type(copy))]
+    pub(crate) terminal_cols: u16,
+    /// Terminal character-grid rows (`0` for graphical platforms).
+    #[get(type(copy))]
+    pub(crate) terminal_rows: u16,
+}
+
+/// Live platform-backed AI Schema v2 protocol and E2E session supporting all 14 `UiE2ePlatform` targets.
+#[derive(CustomDebug, Data)]
+pub struct LivePlatformAiSession {
+    /// Active target platform.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// Active viewport, DPI, safe-area, and terminal grid profile.
+    #[get(type(copy))]
+    pub(crate) profile: AiPlatformProfile,
+    /// Live `euv::App` instance running the platform's backend.
+    #[debug(skip)]
+    #[get(skip)]
+    #[set(skip)]
+    pub(crate) app: App,
+    /// Optional host navigation, theme, and config hooks wired to `AiSchemaProtocol`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) hooks: Option<AiAppHooks>,
+    /// Incremental `SnapshotDelta` state tracker across frames.
+    pub(crate) delta_tracker: AiDeltaTracker,
+    /// Whether a real OS host stream or window is attached.
+    #[get(type(copy))]
+    pub(crate) real_host_attached: bool,
+}
+
+/// Per-platform AI protocol introspection, actionability, and UI consistency verification record.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AiPlatformParityEntry {
+    /// Audited target platform.
+    #[get(type(copy))]
+    pub(crate) platform: UiE2ePlatform,
+    /// True when zero layout anomalies, locator failures, or state mismatches occurred on this platform.
+    #[get(type(copy))]
+    pub(crate) passed: bool,
+    /// Number of `AiLayoutAnomaly` findings detected on this platform.
+    #[get(type(copy))]
+    pub(crate) anomaly_count: usize,
+    /// Count of required locators resolved visibly and uniquely.
+    #[get(type(copy))]
+    pub(crate) matched_locators: usize,
+    /// Count of interactive locators passing `CheckActionable` hit-testing.
+    #[get(type(copy))]
+    pub(crate) actionable_locators: usize,
+    /// Whether same-frame layout and framebuffer capture remained synchronized.
+    #[get(type(copy))]
+    pub(crate) synced_capture: bool,
+    /// Whether a clean second mount produced an identical `rgba_fnv1a` framebuffer hash or terminal projection.
+    #[get(type(copy))]
+    pub(crate) deterministic_repeat: bool,
+    /// Optional initial redacted framebuffer FNV-1a digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(type(copy))]
+    pub(crate) initial_rgba_fnv1a: Option<u64>,
+    /// Ordered post-action text or input values observed for `required_locators`.
+    pub(crate) post_action_states: Vec<String>,
+    /// Rendered terminal UTF-8 lines when `platform` is `TerminalTui` or `TerminalCli`.
+    pub(crate) terminal_lines: Vec<String>,
+    /// Diagnostic messages explaining any failure on this platform.
+    pub(crate) diagnostics: Vec<String>,
+}
+
+/// Aggregate cross-platform UI acceptance and AI Schema v2 parity verification report.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiParityAuditReport {
+    /// Parity report schema version (`"euv.ai.parity.v1"`).
+    pub(crate) schema: String,
+    /// True only when all audited platforms passed with zero reading-order or post-action state mismatches.
+    #[get(type(copy))]
+    pub(crate) passed: bool,
+    /// Total number of platforms evaluated.
+    #[get(type(copy))]
+    pub(crate) platforms_tested: usize,
+    /// Count of platforms whose individual entry passed.
+    #[get(type(copy))]
+    pub(crate) platforms_passed: usize,
+    /// Detailed per-platform audit records.
+    pub(crate) entries: Vec<AiPlatformParityEntry>,
+    /// Cross-platform reading-order or state-parity mismatch diagnostics.
+    pub(crate) mismatches: Vec<String>,
+}
+
+/// Multi-platform UI acceptance engine verifying layout anomalies, locator reading order, hit-test actionability, and post-action state parity across platforms.
+#[derive(Clone, Data, Debug, Default)]
+pub struct AiCrossPlatformParityVerifier {
+    /// Ordered list of target platforms to mount and verify.
+    pub(crate) platforms: Vec<UiE2ePlatform>,
+    /// Semantic locators required to resolve visibly in consistent reading order on every platform.
+    pub(crate) required_locators: Vec<UiSelector>,
+    /// Interactive locators required to pass `CheckActionable` hit-testing.
+    pub(crate) interactive_locators: Vec<UiSelector>,
+    /// Protocol actions executed sequentially on each interactive platform before state-parity comparison.
+    pub(crate) actions: Vec<AiAction>,
+}

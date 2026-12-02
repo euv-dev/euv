@@ -10,14 +10,24 @@ use super::*;
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let clicks: Signal<u32> = Signal::new(0);
     let loading: Signal<bool> = Signal::new(false);
     let on_primary = move |_: &UiEvent| {
-        let _: bool = clicks.update(|n: &mut u32| *n = n.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = clicks.try_get_untracked() {
+                {
+                    let item_count: &mut u32 = &mut updated_value;
+                    *item_count = item_count.saturating_add(1);
+                }
+                clicks.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_toggle_loading = move |_: &UiEvent| {
-        let _: bool = loading.update(|v: &mut bool| *v = !*v);
+        let _: bool = loading.set(!loading.get_untracked());
     };
     let status_text = move || -> String {
         let state_label: &str = if loading.get() {
@@ -29,14 +39,24 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
     };
     let spinner_box_style = move || -> Style {
         let visible: bool = loading.get();
-        Style::default()
-            .row()
-            .align(AlignItems::Center)
-            .display(if visible {
+        style! {
+            FlexDirection::Row
+            AlignItems::Center
+            if visible {
                 Display::Flex
             } else {
                 Display::None
-            })
+            }
+        }
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -44,46 +64,43 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
             tokens: tokens
             subtitle: CONTROLS_BUTTONS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_sixth_style
                 EuvActionRow {
                     EuvButton {
                         label: CONTROLS_BTN_PRIMARY.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_primary
                     }
                     EuvButton {
                         label: CONTROLS_BTN_SECONDARY.to_string()
                         tokens: tokens
                         secondary()
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: CONTROLS_BTN_OUTLINE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: CONTROLS_BTN_GHOST.to_string()
                         tokens: tokens
                         ghost()
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: CONTROLS_BTN_DESTRUCTIVE.to_string()
                         tokens: tokens
                         destructive()
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: CONTROLS_BTN_LINK.to_string()
                         tokens: tokens
                         link()
-                        sm()
+                        small()
                     }
                 }
                 EuvActionRow {
@@ -110,7 +127,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                         label: CONTROLS_BTN_SMALL.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                     }
                 }
                 EuvActionRow {
@@ -118,7 +135,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                         label: CONTROLS_BTN_LARGE.to_string()
                         tokens: tokens
                         outline()
-                        lg()
+                        large()
                     }
                 }
                 row {
@@ -127,7 +144,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                         label: CONTROLS_BTN_LOADING_TOGGLE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_loading
                     }
                     row {
@@ -139,11 +156,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_seventh_style
                     { status_text }
                 }
             }
@@ -162,7 +175,7 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let align_idx: Signal<usize> = Signal::new(0);
     let toggle_idx: Signal<usize> = state.get_toggle_group_index();
     let align_labels: [&str; 3] = [
@@ -173,16 +186,16 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
     let group_buttons: Vec<NodeId> = align_labels
         .iter()
         .enumerate()
-        .map(|(idx, lbl): (usize, &&str)| {
+        .map(|(idx, label_text): (usize, &&str)| {
             let on_align = move |_: &UiEvent| {
                 let _: bool = align_idx.set_if_changed(idx);
             };
             view! {
                 EuvButton {
-                    label: (*lbl).to_string()
+                    label: (*label_text).to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_align
                 }
             }
@@ -205,16 +218,22 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
         };
         format!("Alignment: {a_lbl} | Formatting: {fmt_lbl}")
     };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: CONTROLS_GROUPS_TITLE.to_string()
             tokens: tokens
             subtitle: CONTROLS_GROUPS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_fifth_style
                 EuvButtonGroup {
                     children: group_buttons
                     tokens: tokens
@@ -225,11 +244,7 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_sixth_style
                     { groups_summary }
                 }
             }
@@ -248,7 +263,7 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_tabs_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let active_tab: Signal<usize> = state.get_active_tab();
     let nav_active: Signal<Option<usize>> = Signal::new(None);
     let tab_labels: Vec<String> = vec![
@@ -278,27 +293,29 @@ pub(crate) fn mount_controls_tabs_card(state: &ShowcaseState, tokens: ThemeToken
         };
         format!("Active Tab: {name} (index {})", active_tab.get())
     };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: CONTROLS_TABS_TITLE.to_string()
             tokens: tokens
             subtitle: CONTROLS_TABS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_quaternary_style
                 EuvTabs {
                     labels: tab_labels
                     active: active_tab
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifth_style
                     { tab_summary }
                 }
                 EuvNavigationMenu {
@@ -322,7 +339,7 @@ pub(crate) fn mount_controls_tabs_card(state: &ShowcaseState, tokens: ThemeToken
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let menu_active: Signal<Option<usize>> = state.get_menubar_active();
     let menu_names: Vec<String> = vec![
         CONTROLS_MENU_FILE.to_string(),
@@ -339,25 +356,27 @@ pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTo
         .iter()
         .map(|(key, desc): &(&str, &str)| {
             let desc_owned: String = (*desc).to_string();
+            let row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                AlignItems::Center
+                Gap(SPACE_SM)
+            };
+            let text_quaternary_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(12.5)
+                TextColor(palette.get_foreground())
+            };
             view! {
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     EuvKbd {
                         key: (*key).to_string()
                         tokens: tokens
                     }
                     text {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 12.5
-                            color: p.get_foreground()
-                        }
+                        style: text_quaternary_style
                         { desc_owned }
                     }
                 }
@@ -374,27 +393,29 @@ pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTo
         };
         format!("Active Menu: {cur}")
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: CONTROLS_MENUBAR_TITLE.to_string()
             tokens: tokens
             subtitle: CONTROLS_MENUBAR_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_tertiary_style
                 EuvMenubar {
                     menus: menu_names
                     active_menu: menu_active
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_tertiary_style
                     { menu_summary }
                 }
                 ..shortcut_rows
@@ -414,7 +435,7 @@ pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTo
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_wayfinding_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let crumb_sig: Signal<usize> = state.get_breadcrumb_active();
     let page_sig: Signal<usize> = state.get_page_index();
     let segments: Vec<String> = vec![
@@ -429,16 +450,22 @@ pub(crate) fn mount_controls_wayfinding_card(state: &ShowcaseState, tokens: Them
             page_sig.get()
         )
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: CONTROLS_WAYFINDING_TITLE.to_string()
             tokens: tokens
             subtitle: CONTROLS_WAYFINDING_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 EuvBreadcrumb {
                     segments: segments
                     tokens: tokens
@@ -450,11 +477,7 @@ pub(crate) fn mount_controls_wayfinding_card(state: &ShowcaseState, tokens: Them
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_secondary_style
                     { wayfinding_summary }
                 }
             }
@@ -473,7 +496,7 @@ pub(crate) fn mount_controls_wayfinding_card(state: &ShowcaseState, tokens: Them
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let step_sig: Signal<usize> = state.get_step_index();
     let step_labels: Vec<String> = vec![
         CONTROLS_STEP_LAYOUT.to_string(),
@@ -481,14 +504,30 @@ pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeToke
         CONTROLS_STEP_PRESENT.to_string(),
     ];
     let on_prev = move |_: &UiEvent| {
-        let _: bool = step_sig.update(|s: &mut usize| {
-            *s = s.saturating_sub(1);
-        });
+        let _: bool = {
+            if let Some(mut updated_value) = step_sig.try_get_untracked() {
+                {
+                    let source_val: &mut usize = &mut updated_value;
+                    *source_val = source_val.saturating_sub(1);
+                }
+                step_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_next = move |_: &UiEvent| {
-        let _: bool = step_sig.update(|s: &mut usize| {
-            *s = (*s + 1).min(2);
-        });
+        let _: bool = {
+            if let Some(mut updated_value) = step_sig.try_get_untracked() {
+                {
+                    let scale_val: &mut usize = &mut updated_value;
+                    *scale_val = (*scale_val + 1).min(2);
+                }
+                step_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let step_summary = move || -> String {
         let name: &str = match step_sig.get() {
@@ -498,16 +537,22 @@ pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeToke
         };
         format!("Current Stage: {name} ({}/3)", step_sig.get() + 1)
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: CONTROLS_STEPS_TITLE.to_string()
             tokens: tokens
             subtitle: CONTROLS_STEPS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 EuvSteps {
                     labels: step_labels
                     active: step_sig
@@ -518,22 +563,18 @@ pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeToke
                         label: CONTROLS_BTN_PREV_STEP.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_prev
                     }
                     EuvButton {
                         label: CONTROLS_BTN_NEXT_STEP.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_next
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { step_summary }
                 }
             }

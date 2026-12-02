@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.48.7"
+version = "0.49.0"
 edition = "2024"
 
 [lib]
@@ -1428,9 +1428,6 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (UIEdgeInsets)resolveEffectiveSafeArea {
-    if (_immersiveFullscreen) {
-        return UIEdgeInsetsZero;
-    }
     UIEdgeInsets insets = self.safeAreaInsets;
     if (self.window) {
         UIEdgeInsets winInsets = self.window.safeAreaInsets;
@@ -1439,18 +1436,34 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         if (winInsets.bottom > insets.bottom) insets.bottom = winInsets.bottom;
         if (winInsets.left > insets.left) insets.left = winInsets.left;
         if (self.window.windowScene && self.window.windowScene.statusBarManager) {
-            CGFloat sbH = self.window.windowScene.statusBarManager.statusBarFrame.size.height;
-            if (sbH > insets.top) {
-                insets.top = sbH;
+            CGRect sbFrame = self.window.windowScene.statusBarManager.statusBarFrame;
+            CGSize winSize = self.window.bounds.size;
+            if (sbFrame.size.width >= 8.0 && sbFrame.size.height >= 8.0) {
+                if (sbFrame.size.width >= sbFrame.size.height) {
+                    if (sbFrame.origin.y <= 10.0 && sbFrame.size.height > insets.top) {
+                        insets.top = sbFrame.size.height;
+                    } else if (sbFrame.origin.y + sbFrame.size.height >= winSize.height - 10.0
+                               && sbFrame.size.height > insets.bottom) {
+                        insets.bottom = sbFrame.size.height;
+                    }
+                } else {
+                    if (sbFrame.origin.x <= 10.0 && sbFrame.size.width > insets.left) {
+                        insets.left = sbFrame.size.width;
+                    } else if (sbFrame.origin.x + sbFrame.size.width >= winSize.width - 10.0
+                               && sbFrame.size.width > insets.right) {
+                        insets.right = sbFrame.size.width;
+                    }
+                }
             }
         }
     }
     BOOL isIpad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+    BOOL hasSideOrBottomRail = (insets.left >= 20.0 || insets.right >= 20.0 || insets.bottom >= 44.0);
     if (isIpad) {
-        if (insets.top < 1.0) {
+        if (insets.top < 1.0 && !hasSideOrBottomRail) {
             insets.top = 24.0;
         }
-    } else if (insets.top < 20.0) {
+    } else if (insets.top < 20.0 && !hasSideOrBottomRail) {
         CGFloat screenH = fmax(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         insets.top = (screenH >= 812.0) ? 47.0 : 20.0;
         if (insets.bottom < 1.0 && screenH >= 812.0) {
@@ -1498,10 +1511,6 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                                                  selector:@selector(onStatusBarOrCaptureChanged:)
                                                      name:UIScreenCapturedDidChangeNotification
                                                    object:nil];
-        [[NSNotificationCenter defaultCenter] addObserver:self
-                                                 selector:@selector(onStatusBarOrCaptureChanged:)
-                                                     name:UIApplicationDidChangeStatusBarFrameNotification
-                                                   object:nil];
         _colorSpace = CGColorSpaceCreateDeviceRGB();
         CGFloat scale = fmin(4.5, UIScreen.mainScreen.scale);
         self.layer.contentsScale = scale;
@@ -1512,7 +1521,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             if (_metalDevice) {
                 CAMetalLayer *ml = (CAMetalLayer *)self.layer;
                 ml.device = _metalDevice;
-                ml.pixelFormat = MTLPixelFormatRGBA8Unorm;
+                ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
                 ml.framebufferOnly = YES;
                 ml.maximumDrawableCount = 3;
                 ml.presentsWithTransaction = NO;
@@ -1526,7 +1535,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                     MTLRenderPipelineDescriptor *pdesc = [[MTLRenderPipelineDescriptor alloc] init];
                     pdesc.vertexFunction = [lib newFunctionWithName:@"euv_ios_blit_vs"];
                     pdesc.fragmentFunction = [lib newFunctionWithName:@"euv_ios_blit_fs"];
-                    pdesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                    pdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
                     _blitPipeline = [_metalDevice newRenderPipelineStateWithDescriptor:pdesc error:&err];
                 }
             }
@@ -1569,7 +1578,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                     dpd.vertexFunction = [dLib newFunctionWithName:@"euv_ui_vertex"];
                     dpd.fragmentFunction = [dLib newFunctionWithName:@"euv_ui_fragment"];
                     MTLRenderPipelineColorAttachmentDescriptor *att = dpd.colorAttachments[0];
-                    att.pixelFormat = MTLPixelFormatRGBA8Unorm;
+                    att.pixelFormat = MTLPixelFormatBGRA8Unorm;
                     att.blendingEnabled = YES;
                     att.rgbBlendOperation = MTLBlendOperationAdd;
                     att.alphaBlendOperation = MTLBlendOperationAdd;
@@ -1631,6 +1640,17 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         return;
     }
     _lastDispatchedSafeArea = insets;
+    UIEdgeInsets selfIn = self.safeAreaInsets;
+    UIEdgeInsets winIn = self.window ? self.window.safeAreaInsets : UIEdgeInsetsZero;
+    CGRect sbRect = (self.window && self.window.windowScene && self.window.windowScene.statusBarManager)
+        ? self.window.windowScene.statusBarManager.statusBarFrame
+        : CGRectZero;
+    NSLog(@"[euv-safe-area] vp=%.1fx%.1f self=(%.1f,%.1f,%.1f,%.1f) win=(%.1f,%.1f,%.1f,%.1f) sb=(%.1f,%.1f,%.1f,%.1f) resolved=(%.1f,%.1f,%.1f,%.1f)",
+          self.bounds.size.width, self.bounds.size.height,
+          selfIn.top, selfIn.right, selfIn.bottom, selfIn.left,
+          winIn.top, winIn.right, winIn.bottom, winIn.left,
+          sbRect.origin.x, sbRect.origin.y, sbRect.size.width, sbRect.size.height,
+          insets.top, insets.right, insets.bottom, insets.left);
     euv_ios_set_safe_area(_handle, (float)insets.top, (float)insets.right, (float)insets.bottom, (float)insets.left);
 }
 
@@ -1855,6 +1875,10 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         frame->clear_rgba[3]
     );
     id<MTLCommandBuffer> cmd = [_metalQueue commandBuffer];
+    if (!cmd) {
+        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
+        return NO;
+    }
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
     if (enc && instBuf && frame->ranges_ptr && frame->ranges_len > 0) {
         [enc setRenderPipelineState:_directUiPipeline];
@@ -1993,7 +2017,15 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLCommandBuffer> cmd = [_metalQueue commandBuffer];
+    if (!cmd) {
+        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
+        return NO;
+    }
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
+    if (!enc) {
+        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
+        return NO;
+    }
     [enc setRenderPipelineState:_blitPipeline];
     [enc setFragmentTexture:_uploadTex atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -2088,16 +2120,18 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                 size_t bytes = (size_t)w * (size_t)h * 4;
                 NSData *copyData = [NSData dataWithBytes:pixels length:bytes];
                 CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)copyData);
-                CGBitmapInfo info = kCGBitmapByteOrder32Big | kCGImageAlphaLast;
-                CGImageRef img = CGImageCreate(w, h, 8, 32, (size_t)w * 4, _colorSpace, info, provider, NULL, false, kCGRenderingIntentDefault);
-                if (img) {
-                    self.layer.contents = (__bridge id)img;
-                    self.layer.contentsGravity = kCAGravityResize;
-                    CGImageRelease(img);
-                    euv_ios_commit_fallback_present(_handle, 0);
-                    presented = YES;
+                if (provider) {
+                    CGBitmapInfo info = kCGBitmapByteOrder32Big | kCGImageAlphaLast;
+                    CGImageRef img = CGImageCreate(w, h, 8, 32, (size_t)w * 4, _colorSpace, info, provider, NULL, false, kCGRenderingIntentDefault);
+                    if (img) {
+                        self.layer.contents = (__bridge id)img;
+                        self.layer.contentsGravity = kCAGravityResize;
+                        CGImageRelease(img);
+                        euv_ios_commit_fallback_present(_handle, 0);
+                        presented = YES;
+                    }
+                    CGDataProviderRelease(provider);
                 }
-                CGDataProviderRelease(provider);
             }
         }
     }
@@ -2463,8 +2497,8 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.48.7</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleShortVersionString</key><string>0.49.0</string>
+    <key>CFBundleVersion</key><string>9</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UIApplicationSceneManifest</key>

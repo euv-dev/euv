@@ -9,39 +9,40 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `usize` - Minimum single-character edits required to transform `a` into `b`.
-pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
-    let a_bytes: &[u8] = a.as_bytes();
-    let b_bytes: &[u8] = b.as_bytes();
-    let m: usize = a_bytes.len();
-    let n: usize = b_bytes.len();
-    if m == 0 {
-        return n;
+/// - `usize` - Minimum single-character edits required to transform `left_text` into `right_text`.
+pub(crate) fn edit_distance(left_text: &str, right_text: &str) -> usize {
+    let left_bytes: &[u8] = left_text.as_bytes();
+    let right_bytes: &[u8] = right_text.as_bytes();
+    let left_len: usize = left_bytes.len();
+    let right_len: usize = right_bytes.len();
+    if left_len == 0 {
+        return right_len;
     }
-    if n == 0 {
-        return m;
+    if right_len == 0 {
+        return left_len;
     }
-    let mut prev: Vec<usize> = (0..=n).collect();
-    let mut curr: Vec<usize> = vec![0; n + 1];
-    for i in 1..=m {
-        curr[0] = i;
-        for j in 1..=n {
-            let cost: usize = if a_bytes[i - 1] == b_bytes[j - 1] {
-                0
-            } else {
-                1
-            };
-            let del: usize = prev[j] + 1;
-            let ins: usize = curr[j - 1] + 1;
-            let sub: usize = prev[j - 1] + cost;
-            curr[j] = del.min(ins).min(sub);
+    let mut previous_row: Vec<usize> = (0..=right_len).collect();
+    let mut current_row: Vec<usize> = vec![0; right_len + 1];
+    for row_index in 1..=left_len {
+        current_row[0] = row_index;
+        for col_index in 1..=right_len {
+            let substitution_cost: usize =
+                if left_bytes[row_index - 1] == right_bytes[col_index - 1] {
+                    0
+                } else {
+                    1
+                };
+            let deletion_cost: usize = previous_row[col_index] + 1;
+            let insertion_cost: usize = current_row[col_index - 1] + 1;
+            let replacement_cost: usize = previous_row[col_index - 1] + substitution_cost;
+            current_row[col_index] = deletion_cost.min(insertion_cost).min(replacement_cost);
         }
-        prev.copy_from_slice(&curr);
+        previous_row.copy_from_slice(&current_row);
     }
-    prev[n]
+    previous_row[right_len]
 }
 
-/// Finds the closest known property candidate to `input` for friendly compiler suggestions.
+/// Finds the closest known property candidate to `input_name` for friendly compiler suggestions.
 ///
 /// # Arguments
 ///
@@ -51,22 +52,22 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 /// # Returns
 ///
 /// - `Option<&'a str>` - Closest candidate within edit distance 2 (or prefix match), if any.
-pub(crate) fn suggest_closest<'a>(input: &str, candidates: &[&'a str]) -> Option<&'a str> {
-    let mut best: Option<(&'a str, usize)> = None;
+pub(crate) fn suggest_closest<'a>(input_name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let mut best_match: Option<(&'a str, usize)> = None;
     for candidate in candidates.iter().copied() {
-        let dist: usize = edit_distance(input, candidate);
-        let is_prefix: bool =
-            input.len() >= 2 && (candidate.starts_with(input) || input.starts_with(candidate));
-        if dist <= 2 || is_prefix {
-            match best {
-                Some((_, best_dist)) if dist >= best_dist => {}
+        let distance: usize = edit_distance(input_name, candidate);
+        let is_prefix: bool = input_name.len() >= 2
+            && (candidate.starts_with(input_name) || input_name.starts_with(candidate));
+        if distance <= 2 || is_prefix {
+            match best_match {
+                Some((_, best_distance)) if distance >= best_distance => {}
                 _ => {
-                    best = Some((candidate, dist));
+                    best_match = Some((candidate, distance));
                 }
             }
         }
     }
-    best.map(|(name, _): (&'a str, usize)| name)
+    best_match.map(|(candidate_name, _): (&'a str, usize)| candidate_name)
 }
 
 /// Builds a span-accurate `syn::Error` for an unknown macro property with a typo suggestion and valid list.
@@ -79,15 +80,21 @@ pub(crate) fn suggest_closest<'a>(input: &str, candidates: &[&'a str]) -> Option
 ///
 /// # Returns
 ///
-/// - `Error` - Actionable compiler error pointing directly at `ident`.
-pub(crate) fn unknown_prop_error(ident: &Ident, scope: &str, candidates: &[&str]) -> Error {
-    let name: String = ident.to_string();
-    let supported: String = candidates.join(", ");
-    let msg: String = match suggest_closest(&name, candidates) {
+/// - `Error` - Actionable compiler error pointing directly at `property_ident`.
+pub(crate) fn unknown_prop_error(
+    property_ident: &Ident,
+    scope_label: &str,
+    candidates: &[&str],
+) -> Error {
+    let property_name: String = property_ident.to_string();
+    let supported_list: String = candidates.join(", ");
+    let message: String = match suggest_closest(&property_name, candidates) {
         Some(suggestion) => format!(
-            "unknown property `{name}` in {scope} — did you mean `{suggestion}`? Supported properties: {supported}"
+            "unknown property `{property_name}` in {scope_label} — did you mean `{suggestion}`? Supported properties: {supported_list}"
         ),
-        None => format!("unknown property `{name}` in {scope}. Supported properties: {supported}"),
+        None => format!(
+            "unknown property `{property_name}` in {scope_label}. Supported properties: {supported_list}"
+        ),
     };
-    Error::new(ident.span(), msg)
+    Error::new(property_ident.span(), message)
 }

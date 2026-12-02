@@ -10,18 +10,18 @@ use super::*;
 ///
 /// - `f32` - Accurate `exp(-x)` value in `(0.0, 1.0]`.
 #[must_use]
-pub(crate) const fn const_exp_neg_f32(x: f32) -> f32 {
-    if x <= 0.0 {
+pub(crate) const fn const_exp_neg_f32(pos_x: f32) -> f32 {
+    if pos_x <= 0.0 {
         return 1.0;
     }
-    let reduced: f32 = -x * 0.0625;
+    let reduced: f32 = -pos_x * 0.0625;
     let mut sum: f32 = 1.0;
     let mut term: f32 = 1.0;
-    let mut k: usize = 1;
-    while k <= 10 {
-        term = term * reduced / (k as f32);
+    let mut entry_index: usize = 1;
+    while entry_index <= 10 {
+        term = term * reduced / (entry_index as f32);
         sum += term;
-        k += 1;
+        entry_index += 1;
     }
     let p2: f32 = sum * sum;
     let p4: f32 = p2 * p2;
@@ -40,15 +40,19 @@ pub(crate) const fn build_gaussian_erfc_lut() -> [f32; 513] {
     let step: f32 = (GAUSSIAN_LUT_RANGE * 2.0) / (GAUSSIAN_LUT_SEGMENTS as f32);
     let mut idx: usize = 0;
     while idx <= GAUSSIAN_LUT_SEGMENTS {
-        let u: f32 = -GAUSSIAN_LUT_RANGE + (idx as f32) * step;
-        let x: f32 = u / SQRT_2;
-        let abs_x: f32 = if x < 0.0 { -x } else { x };
-        let t: f32 = 1.0 / (1.0 + 0.327_591_1 * abs_x);
-        let poly: f32 = t
+        let tex_u: f32 = -GAUSSIAN_LUT_RANGE + (idx as f32) * step;
+        let pos_x: f32 = tex_u / SQRT_2;
+        let abs_x: f32 = if pos_x < 0.0 { -pos_x } else { pos_x };
+        let blend_factor: f32 = 1.0 / (1.0 + 0.327_591_1 * abs_x);
+        let poly: f32 = blend_factor
             * (0.254_829_6
-                + t * (-0.284_496_72 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+                + blend_factor
+                    * (-0.284_496_72
+                        + blend_factor
+                            * (1.421_413_7
+                                + blend_factor * (-1.453_152 + blend_factor * 1.061_405_4))));
         let erfc_abs: f32 = poly * const_exp_neg_f32(abs_x * abs_x);
-        let val: f32 = if x >= 0.0 {
+        let val: f32 = if pos_x >= 0.0 {
             0.5 * erfc_abs
         } else {
             1.0 - 0.5 * erfc_abs
@@ -77,19 +81,19 @@ pub(crate) const fn build_gaussian_erfc_lut() -> [f32; 513] {
 /// - `f32` - Smooth $C^\infty$ shadow opacity multiplier in `[0.0, 1.0]`.
 #[must_use]
 pub fn fast_gaussian_shadow_falloff(dist: f32, inv_sigma: f32) -> f32 {
-    let u: f32 = dist * inv_sigma;
-    if u >= GAUSSIAN_LUT_RANGE {
+    let tex_u: f32 = dist * inv_sigma;
+    if tex_u >= GAUSSIAN_LUT_RANGE {
         return 0.0;
     }
-    if u <= -GAUSSIAN_LUT_RANGE {
+    if tex_u <= -GAUSSIAN_LUT_RANGE {
         return 1.0;
     }
-    let pos: f32 = (u + GAUSSIAN_LUT_RANGE) * GAUSSIAN_LUT_STEP_INV;
+    let pos: f32 = (tex_u + GAUSSIAN_LUT_RANGE) * GAUSSIAN_LUT_STEP_INV;
     let idx: usize = (pos as usize).min(GAUSSIAN_LUT_SEGMENTS - 1);
     let frac: f32 = pos - (idx as f32);
-    let a: f32 = GAUSSIAN_ERFC_LUT[idx];
-    let b: f32 = GAUSSIAN_ERFC_LUT[idx + 1];
-    a + (b - a) * frac
+    let alpha_val: f32 = GAUSSIAN_ERFC_LUT[idx];
+    let blue_val: f32 = GAUSSIAN_ERFC_LUT[idx + 1];
+    alpha_val + (blue_val - alpha_val) * frac
 }
 
 /// Computes a deterministic 64-bit FxHash key for caching `TextLayoutResult` entries across frames.
@@ -141,11 +145,11 @@ pub(crate) fn hash_text_layout_key(text: &str, style: TextStyle) -> u64 {
 ///
 /// - `f32` - Centered high-frequency dither value in `[-0.5, 0.5]`.
 #[must_use]
-pub fn interleaved_gradient_noise(x: u32, y: u32) -> f32 {
-    let fx: f32 = x as f32;
-    let fy: f32 = y as f32;
-    let n: f32 = (52.982_918 * (fx * 0.067_110_56 + fy * 0.005_837_15).fract()).fract();
-    n - 0.5
+pub fn interleaved_gradient_noise(pos_x: u32, pos_y: u32) -> f32 {
+    let fx: f32 = pos_x as f32;
+    let fy: f32 = pos_y as f32;
+    let item_count: f32 = (52.982_918 * (fx * 0.067_110_56 + fy * 0.005_837_15).fract()).fract();
+    item_count - 0.5
 }
 
 /// Evaluates the true 2D analytical Gaussian shadow falloff `0.5 * erfc(dist / (sigma * sqrt(2)))`.
@@ -161,14 +165,18 @@ pub fn interleaved_gradient_noise(x: u32, y: u32) -> f32 {
 #[must_use]
 pub fn gaussian_shadow_falloff(dist: f32, sigma: f32) -> f32 {
     let safe_sigma: f32 = sigma.max(0.5);
-    let x: f32 = dist / (safe_sigma * SQRT_2);
-    let abs_x: f32 = x.abs();
-    let t: f32 = 1.0 / (1.0 + 0.327_591_1 * abs_x);
-    let poly: f32 = t
+    let pos_x: f32 = dist / (safe_sigma * SQRT_2);
+    let abs_x: f32 = pos_x.abs();
+    let blend_factor: f32 = 1.0 / (1.0 + 0.327_591_1 * abs_x);
+    let poly: f32 = blend_factor
         * (0.254_829_6
-            + t * (-0.284_496_72 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+            + blend_factor
+                * (-0.284_496_72
+                    + blend_factor
+                        * (1.421_413_7
+                            + blend_factor * (-1.453_152 + blend_factor * 1.061_405_4))));
     let erfc_abs: f32 = poly * (-abs_x * abs_x).exp();
-    let falloff: f32 = if x >= 0.0 {
+    let falloff: f32 = if pos_x >= 0.0 {
         0.5 * erfc_abs
     } else {
         1.0 - 0.5 * erfc_abs
@@ -217,12 +225,12 @@ pub fn quadrant_corner_radius(radius: CornerRadius, px: f32, py: f32) -> f32 {
 /// - `f32` - Signed distance (`<= 0.0` inside, `> 0.0` outside).
 #[must_use]
 pub fn rounded_box_sdf(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
-    let r: f32 = radius.min(half_w).min(half_h).max(0.0);
-    let qx: f32 = px.abs() - half_w + r;
-    let qy: f32 = py.abs() - half_h + r;
+    let red_val: f32 = radius.min(half_w).min(half_h).max(0.0);
+    let qx: f32 = px.abs() - half_w + red_val;
+    let qy: f32 = py.abs() - half_h + red_val;
     let outside: f32 = (qx.max(0.0) * qx.max(0.0) + qy.max(0.0) * qy.max(0.0)).sqrt();
     let inside: f32 = qx.max(qy).min(0.0);
-    outside + inside - r
+    outside + inside - red_val
 }
 
 /// Converts a signed distance into exact pixel-width anti-aliased coverage in `[0.0, 1.0]` with zero straight-edge bleed.
@@ -393,12 +401,12 @@ pub fn circle_supersampled_coverage(dx: f32, dy: f32, radius: f32) -> f32 {
 #[inline(always)]
 #[must_use]
 pub(crate) fn triangle_supersampled_coverage_precomputed(
-    pt: (f32, f32),
+    sample_point: (f32, f32),
     verts: (Point, Point, Point),
     edge_deltas: [(f32, f32); 3],
     sign: f32,
 ) -> f32 {
-    let (px, py): (f32, f32) = pt;
+    let (px, py): (f32, f32) = sample_point;
     let (p0, p1, p2): (Point, Point, Point) = verts;
     let (dx0, dy0): (f32, f32) = edge_deltas[0];
     let (dx1, dy1): (f32, f32) = edge_deltas[1];
@@ -514,27 +522,28 @@ pub fn composite_fill_and_border(
     inner_cov: f32,
 ) -> Color {
     let border_cov: f32 = (outer_cov - inner_cov).clamp(0.0, 1.0);
-    let fill_a: f32 = ((fill.get_a() as f32) / 255.0) * inner_cov;
-    let border_a: f32 = ((border.get_a() as f32) / 255.0) * border_cov;
+    let fill_a: f32 = ((fill.get_alpha() as f32) / 255.0) * inner_cov;
+    let border_a: f32 = ((border.get_alpha() as f32) / 255.0) * border_cov;
     let total_a: f32 = (fill_a + border_a).clamp(0.0, 1.0);
     if total_a <= 0.0001 {
         return COLOR_TRANSPARENT;
     }
     let inv_a: f32 = 1.0 / total_a;
-    let fr: f32 = SRGB_TO_LIN_LUT[fill.get_r() as usize];
-    let fg: f32 = SRGB_TO_LIN_LUT[fill.get_g() as usize];
-    let fb: f32 = SRGB_TO_LIN_LUT[fill.get_b() as usize];
-    let br: f32 = SRGB_TO_LIN_LUT[border.get_r() as usize];
-    let bg: f32 = SRGB_TO_LIN_LUT[border.get_g() as usize];
-    let bb: f32 = SRGB_TO_LIN_LUT[border.get_b() as usize];
+    let fr: f32 = SRGB_TO_LIN_LUT[fill.get_red() as usize];
+    let fg: f32 = SRGB_TO_LIN_LUT[fill.get_green() as usize];
+    let framebuffer: f32 = SRGB_TO_LIN_LUT[fill.get_blue() as usize];
+    let br: f32 = SRGB_TO_LIN_LUT[border.get_red() as usize];
+    let bg: f32 = SRGB_TO_LIN_LUT[border.get_green() as usize];
+    let bb: f32 = SRGB_TO_LIN_LUT[border.get_blue() as usize];
     let ir: usize = (((fr * fill_a + br * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
     let ig: usize = (((fg * fill_a + bg * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = (((fb * fill_a + bb * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let r: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-    let g: u8 = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-    let b: u8 = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
-    let a: u8 = (total_a * 255.0).round().clamp(0.0, 255.0) as u8;
-    Color::new(r, g, b, a)
+    let ib: usize =
+        (((framebuffer * fill_a + bb * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let red_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
+    let green_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
+    let blue_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+    let alpha_val: u8 = (total_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::new(red_val, green_val, blue_val, alpha_val)
 }
 
 /// Composites rounded-rectangle fill and border using precomputed linear-light RGB and normalized alphas.
@@ -571,11 +580,11 @@ pub(crate) fn composite_fill_and_border_precomputed(
         .clamp(0.0, 4095.0) as usize;
     let ib: usize = (((fill_lin[2] * fill_a + border_lin[2] * border_a) * inv_a) * 4095.0)
         .clamp(0.0, 4095.0) as usize;
-    let r: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-    let g: u8 = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-    let b: u8 = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
-    let a: u8 = (total_a * 255.0).round().clamp(0.0, 255.0) as u8;
-    Color::new(r, g, b, a)
+    let red_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
+    let green_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
+    let blue_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+    let alpha_val: u8 = (total_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::new(red_val, green_val, blue_val, alpha_val)
 }
 
 /// Blends an undithered RGBA `Color` directly into a mutable 4-byte pixel slot using linear-light compositing.
@@ -589,30 +598,30 @@ pub(crate) fn composite_fill_and_border_precomputed(
 #[inline(always)]
 pub(crate) fn blend_row_pixel_linear_precomputed(
     row: &mut [u8],
-    x: u32,
+    pos_x: u32,
     color: Color,
     lin_rgb: [f32; 3],
 ) {
-    let sa: u8 = color.get_a();
-    let off: usize = (x as usize) * 4;
+    let sa: u8 = color.get_alpha();
+    let off: usize = (pos_x as usize) * 4;
     if sa == 0 || off + 4 > row.len() {
         return;
     }
     if sa == 255 {
-        row[off] = color.get_r();
-        row[off + 1] = color.get_g();
-        row[off + 2] = color.get_b();
+        row[off] = color.get_red();
+        row[off + 1] = color.get_green();
+        row[off + 2] = color.get_blue();
         row[off + 3] = 255;
         return;
     }
-    let a: f32 = (sa as f32) * (1.0 / 255.0);
-    let inv_a: f32 = 1.0 - a;
+    let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+    let inv_a: f32 = 1.0 - alpha_val;
     let dr: f32 = SRGB_TO_LIN_LUT[row[off] as usize];
     let dg: f32 = SRGB_TO_LIN_LUT[row[off + 1] as usize];
     let db: f32 = SRGB_TO_LIN_LUT[row[off + 2] as usize];
-    let ir: usize = ((lin_rgb[0] * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((lin_rgb[1] * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((lin_rgb[2] * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ir: usize = ((lin_rgb[0] * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((lin_rgb[1] * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((lin_rgb[2] * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
     row[off] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
     row[off + 1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
     row[off + 2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
@@ -633,34 +642,34 @@ pub(crate) fn blend_row_pixel_linear_precomputed(
 #[inline(always)]
 pub(crate) fn blend_row_pixel_f32_precomputed(
     row: &mut [u8],
-    x: u32,
+    pos_x: u32,
     color: Color,
     lin_rgb: [f32; 3],
     alpha_f: f32,
 ) {
-    let off: usize = (x as usize) * 4;
+    let off: usize = (pos_x as usize) * 4;
     if alpha_f <= 0.0002 || off + 4 > row.len() {
         return;
     }
-    let a: f32 = alpha_f.clamp(0.0, 1.0);
-    if a >= 0.9995 {
-        row[off] = color.get_r();
-        row[off + 1] = color.get_g();
-        row[off + 2] = color.get_b();
+    let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+    if alpha_val >= 0.9995 {
+        row[off] = color.get_red();
+        row[off + 1] = color.get_green();
+        row[off + 2] = color.get_blue();
         row[off + 3] = 255;
         return;
     }
-    let inv_a: f32 = 1.0 - a;
+    let inv_a: f32 = 1.0 - alpha_val;
     let dr: f32 = SRGB_TO_LIN_LUT[row[off] as usize];
     let dg: f32 = SRGB_TO_LIN_LUT[row[off + 1] as usize];
     let db: f32 = SRGB_TO_LIN_LUT[row[off + 2] as usize];
-    let ir: usize = ((lin_rgb[0] * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((lin_rgb[1] * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((lin_rgb[2] * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ir: usize = ((lin_rgb[0] * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((lin_rgb[1] * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((lin_rgb[2] * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
     row[off] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
     row[off + 1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
     row[off + 2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
-    let sa_u32: u32 = (a * 255.0) as u32;
+    let sa_u32: u32 = (alpha_val * 255.0) as u32;
     let va: u32 = (row[off + 3] as u32) * (255 - sa_u32) + 128;
     row[off + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
 }
@@ -861,16 +870,16 @@ pub(crate) fn collect_rounded_clip_boxes(
 /// - `f32` - Mask coverage in `[0.0, 1.0]` (`1.0` inside, `0.0` outside).
 #[must_use]
 pub(crate) fn rounded_clip_coverage(
-    x: u32,
-    y: u32,
+    pos_x: u32,
+    pos_y: u32,
     mask: RoundedClipMask,
     aa: AntialiasingMode,
 ) -> f32 {
     let rect: Rect = mask.get_rect();
     let half_w: f32 = rect.get_width() * 0.5;
     let half_h: f32 = rect.get_height() * 0.5;
-    let px: f32 = (x as f32) + 0.5 - (rect.get_x() + half_w);
-    let py: f32 = (y as f32) + 0.5 - (rect.get_y() + half_h);
+    let px: f32 = (pos_x as f32) + 0.5 - (rect.get_x() + half_w);
+    let py: f32 = (pos_y as f32) + 0.5 - (rect.get_y() + half_h);
     let corner_r: f32 = quadrant_corner_radius(mask.get_radius(), px, py)
         .min(half_w)
         .min(half_h)
@@ -927,21 +936,21 @@ pub(crate) fn lerp_pixel_slice_from_saved_linear(dst: &mut [u8], saved_rgba: [u8
     if cur == saved_rgba {
         return;
     }
-    let c: f32 = cov.clamp(0.0, 1.0);
-    let inv_c: f32 = 1.0 - c;
+    let char_item: f32 = cov.clamp(0.0, 1.0);
+    let inv_c: f32 = 1.0 - char_item;
     let nr: f32 = SRGB_TO_LIN_LUT[cur[0] as usize];
     let ng: f32 = SRGB_TO_LIN_LUT[cur[1] as usize];
     let nb: f32 = SRGB_TO_LIN_LUT[cur[2] as usize];
     let or: f32 = SRGB_TO_LIN_LUT[saved_rgba[0] as usize];
     let og: f32 = SRGB_TO_LIN_LUT[saved_rgba[1] as usize];
     let ob: f32 = SRGB_TO_LIN_LUT[saved_rgba[2] as usize];
-    let ir: usize = ((nr * c + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((ng * c + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((nb * c + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ir: usize = ((nr * char_item + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((ng * char_item + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((nb * char_item + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
     dst[0] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
     dst[1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
     dst[2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
-    let na: f32 = (cur[3] as f32) * c + (saved_rgba[3] as f32) * inv_c;
+    let na: f32 = (cur[3] as f32) * char_item + (saved_rgba[3] as f32) * inv_c;
     dst[3] = na.round().clamp(0.0, 255.0) as u8;
 }
 
@@ -961,8 +970,8 @@ pub(crate) fn lerp_pixel_slice_from_saved_linear(dst: &mut [u8], saved_rgba: [u8
 #[inline(always)]
 #[must_use]
 pub(crate) fn rounded_clip_coverage_cached(
-    x: u32,
-    y: u32,
+    pos_x: u32,
+    pos_y: u32,
     mask: RoundedClipMask,
     corner_masks: &[CachedCornerMask],
     aa: AntialiasingMode,
@@ -970,8 +979,8 @@ pub(crate) fn rounded_clip_coverage_cached(
     let rect: Rect = mask.get_rect();
     let half_w: f32 = rect.get_width() * 0.5;
     let half_h: f32 = rect.get_height() * 0.5;
-    let px: f32 = (x as f32) + 0.5 - (rect.get_x() + half_w);
-    let py: f32 = (y as f32) + 0.5 - (rect.get_y() + half_h);
+    let px: f32 = (pos_x as f32) + 0.5 - (rect.get_x() + half_w);
+    let py: f32 = (pos_y as f32) + 0.5 - (rect.get_y() + half_h);
     let quad: usize = if px < 0.0 {
         if py < 0.0 { 0 } else { 3 }
     } else if py < 0.0 {
@@ -994,15 +1003,15 @@ pub(crate) fn rounded_clip_coverage_cached(
         } else {
             (rect.bottom().round() as i32) - dim_i
         };
-        let mx: i32 = (x as i32) - origin_x;
-        let my: i32 = (y as i32) - origin_y;
+        let mx: i32 = (pos_x as i32) - origin_x;
+        let my: i32 = (pos_y as i32) - origin_y;
         if mx >= 0 && mx < dim_i && my >= 0 && my < dim_i {
             let cov_u8: u8 = cm.cov[(my as usize) * (cm.dim as usize) + (mx as usize)];
             return (cov_u8 as f32) * 0.0625;
         }
         return 1.0;
     }
-    rounded_clip_coverage(x, y, mask, aa)
+    rounded_clip_coverage(pos_x, pos_y, mask, aa)
 }
 
 /// Returns `true` when every RGBA8 pixel in `rgba_slice` has alpha `255` using branchless 4-pixel chunk reduction.
@@ -1019,8 +1028,8 @@ pub(crate) fn rounded_clip_coverage_cached(
 pub(crate) fn is_rgba_slice_opaque(rgba_slice: &[u8]) -> bool {
     let mut alpha_and: u8 = 0xFF;
     let (chunks, rem): (&[[u8; 16]], &[u8]) = rgba_slice.as_chunks::<16>();
-    for c in chunks.iter() {
-        alpha_and &= c[3] & c[7] & c[11] & c[15];
+    for char_item in chunks.iter() {
+        alpha_and &= char_item[3] & char_item[7] & char_item[11] & char_item[15];
         if alpha_and != 0xFF {
             return false;
         }
@@ -1171,18 +1180,18 @@ pub(crate) fn sample_bilinear_fixed(
             return [0, 0, 0, 0];
         }
         let half_a: u32 = a_sum >> 1;
-        let r: u32 = (((src_bytes[i0] as u32) * aw0 + (src_bytes[i1] as u32) * aw1 + half_a)
+        let red_val: u32 = (((src_bytes[i0] as u32) * aw0 + (src_bytes[i1] as u32) * aw1 + half_a)
             / a_sum)
             .min(255);
-        let g: u32 =
+        let green_val: u32 =
             (((src_bytes[i0 + 1] as u32) * aw0 + (src_bytes[i1 + 1] as u32) * aw1 + half_a)
                 / a_sum)
                 .min(255);
-        let b: u32 =
+        let blue_val: u32 =
             (((src_bytes[i0 + 2] as u32) * aw0 + (src_bytes[i1 + 2] as u32) * aw1 + half_a)
                 / a_sum)
                 .min(255);
-        return [r as u8, g as u8, b as u8, a_val as u8];
+        return [red_val as u8, green_val as u8, blue_val as u8, a_val as u8];
     }
     let i00: usize = (row0 + sx0) * 4;
     let i10: usize = (row0 + sx1) * 4;
@@ -1232,28 +1241,33 @@ pub(crate) fn sample_bilinear_fixed(
         return [0, 0, 0, 0];
     }
     let half_a: u64 = a_sum >> 1;
-    let r: u64 = (((src_bytes[i00] as u64) * aw00
+    let radius_val: u64 = (((src_bytes[i00] as u64) * aw00
         + (src_bytes[i10] as u64) * aw10
         + (src_bytes[i01] as u64) * aw01
         + (src_bytes[i11] as u64) * aw11
         + half_a)
         / a_sum)
         .min(255);
-    let g: u64 = (((src_bytes[i00 + 1] as u64) * aw00
+    let geometry_val: u64 = (((src_bytes[i00 + 1] as u64) * aw00
         + (src_bytes[i10 + 1] as u64) * aw10
         + (src_bytes[i01 + 1] as u64) * aw01
         + (src_bytes[i11 + 1] as u64) * aw11
         + half_a)
         / a_sum)
         .min(255);
-    let b: u64 = (((src_bytes[i00 + 2] as u64) * aw00
+    let byte_val: u64 = (((src_bytes[i00 + 2] as u64) * aw00
         + (src_bytes[i10 + 2] as u64) * aw10
         + (src_bytes[i01 + 2] as u64) * aw01
         + (src_bytes[i11 + 2] as u64) * aw11
         + half_a)
         / a_sum)
         .min(255);
-    [r as u8, g as u8, b as u8, a_val as u8]
+    [
+        radius_val as u8,
+        geometry_val as u8,
+        byte_val as u8,
+        a_val as u8,
+    ]
 }
 
 /// Blends a single gradient pixel sample with coverage `cov` and bit-exact IGN dithering into scanline `row`.
@@ -1268,40 +1282,40 @@ pub(crate) fn sample_bilinear_fixed(
 #[inline(always)]
 pub(crate) fn blend_gradient_row_pixel(
     row: &mut [u8],
-    x: u32,
+    pos_x: u32,
     y_term: f32,
     sample: Color,
     cov: f32,
 ) {
-    let off: usize = (x as usize) * 4;
-    let alpha_f: f32 = ((sample.get_a() as f32) * (1.0 / 255.0)) * cov;
+    let off: usize = (pos_x as usize) * 4;
+    let alpha_f: f32 = ((sample.get_alpha() as f32) * (1.0 / 255.0)) * cov;
     if alpha_f <= 0.0002 || off + 4 > row.len() {
         return;
     }
-    let a: f32 = alpha_f.clamp(0.0, 1.0);
-    if a >= 0.9995 {
-        row[off] = sample.get_r();
-        row[off + 1] = sample.get_g();
-        row[off + 2] = sample.get_b();
+    let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+    if alpha_val >= 0.9995 {
+        row[off] = sample.get_red();
+        row[off + 1] = sample.get_green();
+        row[off + 2] = sample.get_blue();
         row[off + 3] = 255;
         return;
     }
-    let inv_a: f32 = 1.0 - a;
-    let sr: f32 = SRGB_TO_LIN_LUT[sample.get_r() as usize];
-    let sg: f32 = SRGB_TO_LIN_LUT[sample.get_g() as usize];
-    let sb: f32 = SRGB_TO_LIN_LUT[sample.get_b() as usize];
+    let inv_a: f32 = 1.0 - alpha_val;
+    let sr: f32 = SRGB_TO_LIN_LUT[sample.get_red() as usize];
+    let sg: f32 = SRGB_TO_LIN_LUT[sample.get_green() as usize];
+    let sb: f32 = SRGB_TO_LIN_LUT[sample.get_blue() as usize];
     let dr: f32 = SRGB_TO_LIN_LUT[row[off] as usize];
     let dg: f32 = SRGB_TO_LIN_LUT[row[off + 1] as usize];
     let db: f32 = SRGB_TO_LIN_LUT[row[off + 2] as usize];
-    let ir: usize = ((sr * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((sg * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((sb * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let n: f32 = (52.982_918 * ((x as f32) * 0.067_110_56 + y_term).fract()).fract();
-    let dq: i32 = ((n - 0.5) * 16.0) as i32 + 8;
+    let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let item_count: f32 = (52.982_918 * ((pos_x as f32) * 0.067_110_56 + y_term).fract()).fract();
+    let dq: i32 = ((item_count - 0.5) * 16.0) as i32 + 8;
     row[off] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
     row[off + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
     row[off + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
-    let sa_u32: u32 = (a * 255.0) as u32;
+    let sa_u32: u32 = (alpha_val * 255.0) as u32;
     let va: u32 = (row[off + 3] as u32) * (255 - sa_u32) + 128;
     row[off + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
 }
@@ -1400,22 +1414,22 @@ pub(crate) fn shadow_corner_dist_fast(
     qy_pos_sq: f32,
     geom: (f32, f32, f32, f32),
 ) -> f32 {
-    let (half_w, r, cutoff, cutoff_r_safe_sq): (f32, f32, f32, f32) = geom;
-    let qx: f32 = px_abs - half_w + r;
+    let (half_w, red_val, cutoff, cutoff_r_safe_sq): (f32, f32, f32, f32) = geom;
+    let qx: f32 = px_abs - half_w + red_val;
     if qx > 0.0 {
         if qy > 0.0 {
             let d_sq: f32 = qx * qx + qy_pos_sq;
             if d_sq >= cutoff_r_safe_sq {
                 return cutoff;
             }
-            d_sq.sqrt() - r
+            d_sq.sqrt() - red_val
         } else {
-            qx - r
+            qx - red_val
         }
     } else if qy > 0.0 {
-        qy - r
+        qy - red_val
     } else {
-        qx.max(qy) - r
+        qx.max(qy) - red_val
     }
 }
 
@@ -1432,37 +1446,37 @@ pub(crate) fn shadow_corner_dist_fast(
 #[inline(always)]
 pub(crate) fn blend_shadow_row_pixel(
     row: &mut [u8],
-    x: u32,
+    pos_x: u32,
     y_term: f32,
     color_rgb: [u8; 3],
     lin_rgb: [f32; 3],
     alpha_f: f32,
 ) {
-    let off: usize = (x as usize) * 4;
+    let off: usize = (pos_x as usize) * 4;
     if off + 4 > row.len() {
         return;
     }
-    let a: f32 = alpha_f.clamp(0.0, 1.0);
-    if a >= 0.9995 {
+    let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+    if alpha_val >= 0.9995 {
         row[off] = color_rgb[0];
         row[off + 1] = color_rgb[1];
         row[off + 2] = color_rgb[2];
         row[off + 3] = 255;
         return;
     }
-    let inv_a: f32 = 1.0 - a;
+    let inv_a: f32 = 1.0 - alpha_val;
     let dr: f32 = SRGB_TO_LIN_LUT[row[off] as usize];
     let dg: f32 = SRGB_TO_LIN_LUT[row[off + 1] as usize];
     let db: f32 = SRGB_TO_LIN_LUT[row[off + 2] as usize];
-    let ir: usize = ((lin_rgb[0] * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((lin_rgb[1] * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((lin_rgb[2] * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let n: f32 = (52.982_918 * ((x as f32) * 0.067_110_56 + y_term).fract()).fract();
-    let dq: i32 = ((n - 0.5) * 16.0) as i32 + 8;
+    let ir: usize = ((lin_rgb[0] * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ig: usize = ((lin_rgb[1] * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let ib: usize = ((lin_rgb[2] * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+    let item_count: f32 = (52.982_918 * ((pos_x as f32) * 0.067_110_56 + y_term).fract()).fract();
+    let dq: i32 = ((item_count - 0.5) * 16.0) as i32 + 8;
     row[off] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
     row[off + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
     row[off + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
-    let sa_u32: u32 = (a * 255.0) as u32;
+    let sa_u32: u32 = (alpha_val * 255.0) as u32;
     let va: u32 = (row[off + 3] as u32) * (255 - sa_u32) + 128;
     row[off + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
 }
@@ -1479,12 +1493,12 @@ pub(crate) fn blend_shadow_row_pixel(
 #[inline(always)]
 pub(crate) fn blend_shadow_mirrored_pixel(
     row: &mut [u8],
-    x: u32,
+    pos_x: u32,
     y_term: f32,
     params: ShadowStripParams,
     cache: &mut ShadowPixelCache,
 ) {
-    let off: usize = (x as usize) * 4;
+    let off: usize = (pos_x as usize) * 4;
     if off + 4 > row.len() {
         return;
     }
@@ -1508,8 +1522,8 @@ pub(crate) fn blend_shadow_mirrored_pixel(
         };
         cache.valid = true;
     }
-    let n: f32 = (52.982_918 * ((x as f32) * 0.067_110_56 + y_term).fract()).fract();
-    let dq: i32 = ((n - 0.5) * 16.0) as i32 + 8;
+    let item_count: f32 = (52.982_918 * ((pos_x as f32) * 0.067_110_56 + y_term).fract()).fract();
+    let dq: i32 = ((item_count - 0.5) * 16.0) as i32 + 8;
     row[off] = ((cache.q4_r + dq) >> 4) as u8;
     row[off + 1] = ((cache.q4_g + dq) >> 4) as u8;
     row[off + 2] = ((cache.q4_b + dq) >> 4) as u8;
@@ -1521,7 +1535,7 @@ pub(crate) fn blend_shadow_mirrored_pixel(
 /// # Arguments
 ///
 /// - `(u32, u32)` - Inclusive/exclusive horizontal pixel span `(x_start, x_end)`.
-/// - `&ShadowRenderCtx` - Shared shadow geometry and hoisted linear tint constants.
+/// - `&ShadowRenderContext` - Shared shadow geometry and hoisted linear tint constants.
 /// - `&mut Vec<ShadowStripHot>` - Output hot per-column cache vector (cleared and populated).
 /// - `&mut Vec<ShadowStripParams>` - Output cold blend parameter vector (cleared and populated).
 ///
@@ -1531,7 +1545,7 @@ pub(crate) fn blend_shadow_mirrored_pixel(
 #[must_use]
 pub(crate) fn build_shadow_vertical_strip(
     x_span: (u32, u32),
-    ctx: &ShadowRenderCtx,
+    ctx: &ShadowRenderContext,
     hot_out: &mut Vec<ShadowStripHot>,
     params_out: &mut Vec<ShadowStripParams>,
 ) -> (u32, u32) {
@@ -1543,8 +1557,8 @@ pub(crate) fn build_shadow_vertical_strip(
     }
     let mut first_active: Option<u32> = None;
     let mut last_active_end: u32 = x_start;
-    for x in x_start..x_end {
-        let dist: f32 = ((x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
+    for pos_x in x_start..x_end {
+        let dist: f32 = ((pos_x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
         let alpha_f: f32 = if dist < ctx.cutoff {
             ctx.base_alpha * fast_gaussian_shadow_falloff(dist, ctx.inv_sigma)
         } else {
@@ -1558,12 +1572,12 @@ pub(crate) fn build_shadow_vertical_strip(
             continue;
         }
         if first_active.is_none() {
-            first_active = Some(x);
+            first_active = Some(pos_x);
         }
-        last_active_end = x + 1;
-        let a: f32 = alpha_f.clamp(0.0, 1.0);
-        let ign_x: f32 = (x as f32) * 0.067_110_56;
-        if a >= 0.9995 {
+        last_active_end = pos_x + 1;
+        let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+        let ign_x: f32 = (pos_x as f32) * 0.067_110_56;
+        if alpha_val >= 0.9995 {
             hot_out.push(ShadowStripHot {
                 ign_x,
                 cached_dst: 0,
@@ -1575,8 +1589,8 @@ pub(crate) fn build_shadow_vertical_strip(
             });
             params_out.push(ShadowStripParams::default());
         } else {
-            let inv_a: f32 = 1.0 - a;
-            let sa_u32: u32 = (a * 255.0) as u32;
+            let inv_a: f32 = 1.0 - alpha_val;
+            let sa_u32: u32 = (alpha_val * 255.0) as u32;
             hot_out.push(ShadowStripHot {
                 ign_x,
                 cached_dst: 0,
@@ -1587,9 +1601,9 @@ pub(crate) fn build_shadow_vertical_strip(
                 state: 1,
             });
             params_out.push(ShadowStripParams {
-                sr_a: ctx.lin_rgb[0] * a,
-                sg_a: ctx.lin_rgb[1] * a,
-                sb_a: ctx.lin_rgb[2] * a,
+                sr_a: ctx.lin_rgb[0] * alpha_val,
+                sg_a: ctx.lin_rgb[1] * alpha_val,
+                sb_a: ctx.lin_rgb[2] * alpha_val,
                 inv_a,
                 sa_u32,
                 inv_a_u32: 255 - sa_u32,
@@ -1644,8 +1658,8 @@ pub(crate) fn apply_shadow_strip_span(
     let hot_slice: &mut [ShadowStripHot] = &mut hot[start_idx..start_idx + count];
     let params_slice: &[ShadowStripParams] = &params[start_idx..start_idx + count];
     let mut shaded: usize = 0;
-    for (idx, (px, h)) in dst_chunks.iter_mut().zip(hot_slice.iter_mut()).enumerate() {
-        let state: u8 = h.state;
+    for (idx, (px, height_val)) in dst_chunks.iter_mut().zip(hot_slice.iter_mut()).enumerate() {
+        let state: u8 = height_val.state;
         if state == 0 {
             continue;
         }
@@ -1658,32 +1672,35 @@ pub(crate) fn apply_shadow_strip_span(
             continue;
         }
         let dst_u32: u32 = u32::from_ne_bytes(*px);
-        if state != 2 || dst_u32 != h.cached_dst {
-            let p: ShadowStripParams = params_slice[idx];
+        if state != 2 || dst_u32 != height_val.cached_dst {
+            let point_val: ShadowStripParams = params_slice[idx];
             let dr: f32 = SRGB_TO_LIN_LUT[px[0] as usize];
             let dg: f32 = SRGB_TO_LIN_LUT[px[1] as usize];
             let db: f32 = SRGB_TO_LIN_LUT[px[2] as usize];
-            let ir: usize = ((p.sr_a + dr * p.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-            let ig: usize = ((p.sg_a + dg * p.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-            let ib: usize = ((p.sb_a + db * p.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-            h.cached_dst = dst_u32;
-            h.q4_r = LIN_TO_SRGB_Q4_LUT[ir] as i16;
-            h.q4_g = LIN_TO_SRGB_Q4_LUT[ig] as i16;
-            h.q4_b = LIN_TO_SRGB_Q4_LUT[ib] as i16;
-            h.out_a = if px[3] == 255 {
+            let ir: usize =
+                ((point_val.sr_a + dr * point_val.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+            let ig: usize =
+                ((point_val.sg_a + dg * point_val.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+            let ib: usize =
+                ((point_val.sb_a + db * point_val.inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+            height_val.cached_dst = dst_u32;
+            height_val.q4_r = LIN_TO_SRGB_Q4_LUT[ir] as i16;
+            height_val.q4_g = LIN_TO_SRGB_Q4_LUT[ig] as i16;
+            height_val.q4_b = LIN_TO_SRGB_Q4_LUT[ib] as i16;
+            height_val.out_a = if px[3] == 255 {
                 255
             } else {
-                let va: u32 = (px[3] as u32) * p.inv_a_u32 + 128;
-                (p.sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8
+                let va: u32 = (px[3] as u32) * point_val.inv_a_u32 + 128;
+                (point_val.sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8
             };
-            h.state = 2;
+            height_val.state = 2;
         }
-        let n: f32 = (52.982_918 * (h.ign_x + y_term).fract()).fract();
-        let dq: i32 = ((n - 0.5) * 16.0) as i32 + 8;
-        px[0] = (((h.q4_r as i32) + dq) >> 4) as u8;
-        px[1] = (((h.q4_g as i32) + dq) >> 4) as u8;
-        px[2] = (((h.q4_b as i32) + dq) >> 4) as u8;
-        px[3] = h.out_a;
+        let item_count: f32 = (52.982_918 * (height_val.ign_x + y_term).fract()).fract();
+        let dq: i32 = ((item_count - 0.5) * 16.0) as i32 + 8;
+        px[0] = (((height_val.q4_r as i32) + dq) >> 4) as u8;
+        px[1] = (((height_val.q4_g as i32) + dq) >> 4) as u8;
+        px[2] = (((height_val.q4_b as i32) + dq) >> 4) as u8;
+        px[3] = height_val.out_a;
         shaded += 1;
     }
     shaded
@@ -1870,27 +1887,27 @@ pub(crate) fn blur_horiz_strip_slices(
     row_range: (usize, usize),
 ) {
     let (ly_start, ly_end): (usize, usize) = row_range;
-    let sw: usize = desc.sw as usize;
+    let stroke_width: usize = desc.sw as usize;
     let sh: usize = desc.sh as usize;
     let clamped_end: usize = ly_end.min(sh);
-    if sw == 0 || ly_start >= clamped_end {
+    if stroke_width == 0 || ly_start >= clamped_end {
         return;
     }
     let fb_stride: usize = (desc.fb_w as usize) * 4;
     let sx0_bytes: usize = (desc.sx0 as usize) * 4;
     let r_i: isize = desc.rad as isize;
-    let sw_i: isize = sw as isize;
+    let sw_i: isize = stroke_width as isize;
     let inv_q24: u64 = desc.inv_win_q24;
     for ly in ly_start..clamped_end {
         let fb_y: usize = (desc.sy0 as usize) + ly;
         let row_start: usize = fb_y * fb_stride + sx0_bytes;
-        let row_end: usize = row_start + sw * 4;
+        let row_end: usize = row_start + stroke_width * 4;
         let Some(src_bytes) = fb_pixels.get(row_start..row_end) else {
             continue;
         };
         let src_px: &[[u8; 4]] = src_bytes.as_chunks::<4>().0;
-        let local_off: usize = (ly - ly_start) * sw;
-        let Some(dst_row) = horiz_strip.get_mut(local_off..local_off + sw) else {
+        let local_off: usize = (ly - ly_start) * stroke_width;
+        let Some(dst_row) = horiz_strip.get_mut(local_off..local_off + stroke_width) else {
             continue;
         };
         let mut ar: u32 = 0;
@@ -1911,7 +1928,7 @@ pub(crate) fn blur_horiz_strip_slices(
             (((ab as u64) * inv_q24) >> 24) as u8,
             (((aa as u64) * inv_q24) >> 24) as u8,
         ];
-        for (lx, dst_px) in dst_row.iter_mut().enumerate().take(sw).skip(1) {
+        for (lx, dst_px) in dst_row.iter_mut().enumerate().take(stroke_width).skip(1) {
             let out_x: usize = ((lx as isize) - 1 - r_i).clamp(0, sw_i - 1) as usize;
             let in_x: usize = ((lx as isize) + r_i).clamp(0, sw_i - 1) as usize;
             let out_px: [u8; 4] = src_px[out_x];
@@ -1939,14 +1956,14 @@ pub(crate) fn blur_horiz_strip_slices(
 /// - `usize` - Exclusive ending local halo row index (`ly_start..=sh`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn blur_horiz_strip(desc: &BlurPassDesc, ly_start: usize, ly_end: usize) {
-    let sw: usize = desc.sw as usize;
+    let stroke_width: usize = desc.sw as usize;
     let sh: usize = desc.sh as usize;
     let clamped_end: usize = ly_end.min(sh);
-    if sw == 0 || ly_start >= clamped_end || desc.fb_ptr == 0 || desc.horiz_ptr == 0 {
+    if stroke_width == 0 || ly_start >= clamped_end || desc.fb_ptr == 0 || desc.horiz_ptr == 0 {
         return;
     }
-    let strip_start: usize = ly_start.saturating_mul(sw);
-    let strip_elems: usize = (clamped_end - ly_start).saturating_mul(sw);
+    let strip_start: usize = ly_start.saturating_mul(stroke_width);
+    let strip_elems: usize = (clamped_end - ly_start).saturating_mul(stroke_width);
     if strip_start.saturating_add(strip_elems) > desc.horiz_len {
         return;
     }
@@ -1977,14 +1994,14 @@ pub(crate) fn blur_horiz_strip(desc: &BlurPassDesc, ly_start: usize, ly_end: usi
 #[inline(always)]
 #[must_use]
 fn blur_pixel_inside_rounded(
-    x: u32,
-    y: u32,
+    pos_x: u32,
+    pos_y: u32,
     box_geom: (f32, f32, f32, f32),
     radius: CornerRadius,
 ) -> bool {
     let (cx, cy, hx, hy): (f32, f32, f32, f32) = box_geom;
-    let px_f: f32 = (x as f32) + 0.5 - cx;
-    let py_f: f32 = (y as f32) + 0.5 - cy;
+    let px_f: f32 = (pos_x as f32) + 0.5 - cx;
+    let py_f: f32 = (pos_y as f32) + 0.5 - cy;
     let corner_r: f32 = if px_f < 0.0 {
         if py_f < 0.0 {
             radius.get_top_left()
@@ -2030,7 +2047,7 @@ pub(crate) fn blur_vert_strip_slices(
     if clamped_y0 >= clamped_y1 || out_w == 0 || desc.sw == 0 || desc.sh == 0 {
         return 0;
     }
-    let sw: usize = desc.sw as usize;
+    let stroke_width: usize = desc.sw as usize;
     let sh_i: isize = desc.sh as isize;
     let r_i: isize = desc.rad as isize;
     let lx_off: usize = (desc.x0 - desc.sx0) as usize;
@@ -2059,7 +2076,7 @@ pub(crate) fn blur_vert_strip_slices(
     let first_ly: isize = (clamped_y0 - desc.sy0) as isize;
     for dy in -r_i..=r_i {
         let ny: usize = (first_ly + dy).clamp(0, sh_i - 1) as usize;
-        let row_off: usize = ny * sw + lx_off;
+        let row_off: usize = ny * stroke_width + lx_off;
         if row_off + out_w > horiz.len() {
             continue;
         }
@@ -2072,11 +2089,11 @@ pub(crate) fn blur_vert_strip_slices(
         }
     }
     let mut shaded: usize = 0;
-    for y in clamped_y0..clamped_y1 {
-        let dst_byte_off: usize = ((y - clamped_y0) as usize) * fb_stride + x0_bytes;
+    for pos_y in clamped_y0..clamped_y1 {
+        let dst_byte_off: usize = ((pos_y - clamped_y0) as usize) * fb_stride + x0_bytes;
         if let Some(dst_slice) = fb_strip.get_mut(dst_byte_off..dst_byte_off + row_out_bytes) {
             let dst_px: &mut [[u8; 4]] = dst_slice.as_chunks_mut::<4>().0;
-            let row_unrounded: bool = !desc.has_radius || (y >= safe_y0 && y < safe_y1);
+            let row_unrounded: bool = !desc.has_radius || (pos_y >= safe_y0 && pos_y < safe_y1);
             if row_unrounded {
                 for (dp, acc) in dst_px.iter_mut().zip(col_sums.iter()) {
                     *dp = [
@@ -2088,9 +2105,9 @@ pub(crate) fn blur_vert_strip_slices(
                 }
                 shaded += out_w;
             } else {
-                for (c, (dp, acc)) in dst_px.iter_mut().zip(col_sums.iter()).enumerate() {
-                    let x: u32 = desc.x0 + (c as u32);
-                    if blur_pixel_inside_rounded(x, y, (cx, cy, hx, hy), desc.radius) {
+                for (char_item, (dp, acc)) in dst_px.iter_mut().zip(col_sums.iter()).enumerate() {
+                    let pos_x: u32 = desc.x0 + (char_item as u32);
+                    if blur_pixel_inside_rounded(pos_x, pos_y, (cx, cy, hx, hy), desc.radius) {
                         *dp = [
                             (((acc[0] as u64) * inv_q24) >> 24) as u8,
                             (((acc[1] as u64) * inv_q24) >> 24) as u8,
@@ -2102,12 +2119,12 @@ pub(crate) fn blur_vert_strip_slices(
                 }
             }
         }
-        if y + 1 < clamped_y1 {
-            let cur_ly: isize = (y - desc.sy0) as isize;
+        if pos_y + 1 < clamped_y1 {
+            let cur_ly: isize = (pos_y - desc.sy0) as isize;
             let out_ny: usize = (cur_ly - r_i).clamp(0, sh_i - 1) as usize;
             let in_ny: usize = (cur_ly + 1 + r_i).clamp(0, sh_i - 1) as usize;
-            let out_off: usize = out_ny * sw + lx_off;
-            let in_off: usize = in_ny * sw + lx_off;
+            let out_off: usize = out_ny * stroke_width + lx_off;
+            let in_off: usize = in_ny * stroke_width + lx_off;
             if out_off + out_w <= horiz.len() && in_off + out_w <= horiz.len() {
                 let out_row: &[[u8; 4]] = &horiz[out_off..out_off + out_w];
                 let in_row: &[[u8; 4]] = &horiz[in_off..in_off + out_w];
@@ -2434,7 +2451,7 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             return;
         }
         BandJobKind::HashTiles => {
-            let fb: &Framebuffer = unsafe { &*(job.tasks_ptr as *const Framebuffer) };
+            let framebuffer: &Framebuffer = unsafe { &*(job.tasks_ptr as *const Framebuffer) };
             let total_chunks: usize = job.tasks_len;
             let hash_tiles_ptr: *mut u64 = job.commands_ptr as *mut u64;
             let total_tiles: usize = job.commands_len;
@@ -2451,9 +2468,9 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
                     for tile_idx in start_tile..end_tile {
                         let ty: u32 = (tile_idx / tiles_x) as u32;
                         let tx: u32 = (tile_idx % tiles_x) as u32;
-                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        let height_val: u64 = framebuffer.hash_tile_fnv1a(tx, ty);
                         unsafe {
-                            *hash_tiles_ptr.add(tile_idx) = h;
+                            *hash_tiles_ptr.add(tile_idx) = height_val;
                         }
                     }
                 } else {
@@ -2464,9 +2481,9 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
                         }
                         let ty: u32 = (tile_idx / tiles_x) as u32;
                         let tx: u32 = (tile_idx % tiles_x) as u32;
-                        let h: u64 = fb.hash_tile_fnv1a(tx, ty);
+                        let span_height: u64 = framebuffer.hash_tile_fnv1a(tx, ty);
                         unsafe {
-                            *hash_tiles_ptr.add(tile_idx) = h;
+                            *hash_tiles_ptr.add(tile_idx) = span_height;
                         }
                     }
                 }

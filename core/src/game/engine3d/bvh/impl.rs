@@ -278,7 +278,7 @@ impl BvhGeomTri {
                     e2x,
                     qx,
                 );
-                let st: core::arch::aarch64::float32x4_t =
+                let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(t_raw),
                         sign_bits,
@@ -291,11 +291,11 @@ impl BvhGeomTri {
                 let m3: core::arch::aarch64::uint32x4_t =
                     core::arch::aarch64::vcleq_f32(core::arch::aarch64::vaddq_f32(su, sv), ad);
                 let m4: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcgtq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(t_min), ad),
                 );
                 let m5: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcltq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(t_max), ad),
                 );
                 let hit_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
@@ -403,7 +403,7 @@ impl BvhGeomTri {
                     ),
                     core::arch::x86_64::_mm_mul_ps(e2z, qz),
                 );
-                let st: core::arch::x86_64::__m128 =
+                let active_style: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_xor_ps(t_raw, sign_bits);
                 let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_setzero_ps();
                 let m0: core::arch::x86_64::__m128 =
@@ -413,11 +413,11 @@ impl BvhGeomTri {
                 let m3: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_cmple_ps(core::arch::x86_64::_mm_add_ps(su, sv), ad);
                 let m4: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpgt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_min), ad),
                 );
                 let m5: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmplt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_max), ad),
                 );
                 let hit_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_and_ps(
@@ -516,7 +516,8 @@ impl BvhGeomTri {
                     ),
                     core::arch::wasm32::f32x4_mul(e2z, qz),
                 );
-                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let state_val: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_xor(t_raw, sign_bits);
                 let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
                 let m0: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
@@ -525,11 +526,11 @@ impl BvhGeomTri {
                 let m3: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
                 let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
                 );
                 let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_max), ad),
                 );
                 let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
@@ -756,7 +757,7 @@ impl BvhTri4 {
                     ve2x,
                     qx,
                 );
-                let st: core::arch::aarch64::float32x4_t =
+                let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(t_raw),
                         sign_bits,
@@ -769,11 +770,11 @@ impl BvhTri4 {
                 let m3: core::arch::aarch64::uint32x4_t =
                     core::arch::aarch64::vcleq_f32(core::arch::aarch64::vaddq_f32(su, sv), ad);
                 let m4: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcgtq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(t_min), ad),
                 );
                 let m5: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcltq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(t_max), ad),
                 );
                 let hit_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
@@ -890,7 +891,7 @@ impl BvhTri4 {
                     ),
                     core::arch::x86_64::_mm_mul_ps(ve2z, qz),
                 );
-                let st: core::arch::x86_64::__m128 =
+                let active_style: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_xor_ps(t_raw, sign_bits);
                 let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_setzero_ps();
                 let m0: core::arch::x86_64::__m128 =
@@ -900,11 +901,11 @@ impl BvhTri4 {
                 let m3: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_cmple_ps(core::arch::x86_64::_mm_add_ps(su, sv), ad);
                 let m4: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpgt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_min), ad),
                 );
                 let m5: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmplt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_max), ad),
                 );
                 let hit_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_and_ps(
@@ -1013,7 +1014,8 @@ impl BvhTri4 {
                     ),
                     core::arch::wasm32::f32x4_mul(ve2z, qz),
                 );
-                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let state_val: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_xor(t_raw, sign_bits);
                 let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
                 let m0: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
@@ -1022,11 +1024,11 @@ impl BvhTri4 {
                 let m3: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
                 let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
                 );
                 let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_max), ad),
                 );
                 let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
@@ -1054,26 +1056,29 @@ impl BvhTri4 {
             let dx: f32 = dir[0];
             let dy: f32 = dir[1];
             let dz: f32 = dir[2];
-            for i in 0..4 {
-                let hx: f32 = dy.mul_add(e2z[i], -(dz * e2y[i]));
-                let hy: f32 = dz.mul_add(e2x[i], -(dx * e2z[i]));
-                let hz: f32 = dx.mul_add(e2y[i], -(dy * e2x[i]));
-                let det: f32 = e1x[i].mul_add(hx, e1y[i].mul_add(hy, e1z[i] * hz));
+            for item_index in 0..4 {
+                let hx: f32 = dy.mul_add(e2z[item_index], -(dz * e2y[item_index]));
+                let hy: f32 = dz.mul_add(e2x[item_index], -(dx * e2z[item_index]));
+                let hz: f32 = dx.mul_add(e2y[item_index], -(dy * e2x[item_index]));
+                let det: f32 =
+                    e1x[item_index].mul_add(hx, e1y[item_index].mul_add(hy, e1z[item_index] * hz));
                 let sign: f32 = 1.0_f32.copysign(det);
                 let ad: f32 = det.abs();
-                let sx: f32 = ox - v0x[i];
-                let sy: f32 = oy - v0y[i];
-                let sz: f32 = oz - v0z[i];
+                let sx: f32 = ox - v0x[item_index];
+                let sy: f32 = oy - v0y[item_index];
+                let sz: f32 = oz - v0z[item_index];
                 let su: f32 = sx.mul_add(hx, sy.mul_add(hy, sz * hz)) * sign;
-                let qx: f32 = sy.mul_add(e1z[i], -(sz * e1y[i]));
-                let qy: f32 = sz.mul_add(e1x[i], -(sx * e1z[i]));
-                let qz: f32 = sx.mul_add(e1y[i], -(sy * e1x[i]));
+                let qx: f32 = sy.mul_add(e1z[item_index], -(sz * e1y[item_index]));
+                let qy: f32 = sz.mul_add(e1x[item_index], -(sx * e1z[item_index]));
+                let qz: f32 = sx.mul_add(e1y[item_index], -(sy * e1x[item_index]));
                 let sv: f32 = dx.mul_add(qx, dy.mul_add(qy, dz * qz)) * sign;
-                let st: f32 = e2x[i].mul_add(qx, e2y[i].mul_add(qy, e2z[i] * qz)) * sign;
+                let node_style_primary: f32 = e2x[item_index]
+                    .mul_add(qx, e2y[item_index].mul_add(qy, e2z[item_index] * qz))
+                    * sign;
                 let uv_ok: bool = su >= 0.0 && sv >= 0.0 && (su + sv) <= ad;
-                let t_ok: bool = st > t_min * ad && st < t_max * ad;
+                let t_ok: bool = node_style_primary > t_min * ad && node_style_primary < t_max * ad;
                 if ad > 1e-6 && uv_ok && t_ok {
-                    return tri_indices[i];
+                    return tri_indices[item_index];
                 }
             }
             u32::MAX
@@ -1224,7 +1229,7 @@ impl BvhTri4 {
                     ve2x,
                     qx,
                 );
-                let st: core::arch::aarch64::float32x4_t =
+                let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(t_raw),
                         sign_bits,
@@ -1237,11 +1242,11 @@ impl BvhTri4 {
                 let m3: core::arch::aarch64::uint32x4_t =
                     core::arch::aarch64::vcleq_f32(core::arch::aarch64::vaddq_f32(su, sv), ad);
                 let m4: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcgtq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(t_min), ad),
                 );
                 let m5: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vcltq_f32(
-                    st,
+                    node_style,
                     core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(cur_max), ad),
                 );
                 let hit_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
@@ -1258,18 +1263,18 @@ impl BvhTri4 {
                 ));
                 if hmask != 0 {
                     core::arch::aarch64::vst1q_f32(ad_arr.as_mut_ptr(), ad);
-                    core::arch::aarch64::vst1q_f32(st_arr.as_mut_ptr(), st);
+                    core::arch::aarch64::vst1q_f32(st_arr.as_mut_ptr(), node_style);
                 }
                 hmask
             };
             let mut rem: u32 = mask;
             while rem != 0 {
-                let i: usize = rem.trailing_zeros() as usize;
+                let item_index: usize = rem.trailing_zeros() as usize;
                 rem &= rem - 1;
-                let t: f32 = st_arr[i] / ad_arr[i];
-                if t < *best_t {
-                    *best_t = t;
-                    *best_idx = tri_indices[i] as usize;
+                let blend_factor: f32 = st_arr[item_index] / ad_arr[item_index];
+                if blend_factor < *best_t {
+                    *best_t = blend_factor;
+                    *best_idx = tri_indices[item_index] as usize;
                 }
             }
         }
@@ -1370,7 +1375,7 @@ impl BvhTri4 {
                     ),
                     core::arch::x86_64::_mm_mul_ps(ve2z, qz),
                 );
-                let st: core::arch::x86_64::__m128 =
+                let active_style: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_xor_ps(t_raw, sign_bits);
                 let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_setzero_ps();
                 let m0: core::arch::x86_64::__m128 =
@@ -1380,11 +1385,11 @@ impl BvhTri4 {
                 let m3: core::arch::x86_64::__m128 =
                     core::arch::x86_64::_mm_cmple_ps(core::arch::x86_64::_mm_add_ps(su, sv), ad);
                 let m4: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmpgt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(t_min), ad),
                 );
                 let m5: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_cmplt_ps(
-                    st,
+                    active_style,
                     core::arch::x86_64::_mm_mul_ps(core::arch::x86_64::_mm_set1_ps(cur_max), ad),
                 );
                 let hit_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_and_ps(
@@ -1397,18 +1402,18 @@ impl BvhTri4 {
                 let hmask: i32 = core::arch::x86_64::_mm_movemask_ps(hit_v);
                 if hmask != 0 {
                     core::arch::x86_64::_mm_storeu_ps(ad_arr.as_mut_ptr(), ad);
-                    core::arch::x86_64::_mm_storeu_ps(st_arr.as_mut_ptr(), st);
+                    core::arch::x86_64::_mm_storeu_ps(st_arr.as_mut_ptr(), active_style);
                 }
                 hmask
             };
             let mut rem: u32 = mask as u32;
             while rem != 0 {
-                let i: usize = rem.trailing_zeros() as usize;
+                let outer_index: usize = rem.trailing_zeros() as usize;
                 rem &= rem - 1;
-                let t: f32 = st_arr[i] / ad_arr[i];
-                if t < *best_t {
-                    *best_t = t;
-                    *best_idx = tri_indices[i] as usize;
+                let time_step: f32 = st_arr[outer_index] / ad_arr[outer_index];
+                if time_step < *best_t {
+                    *best_t = time_step;
+                    *best_idx = tri_indices[outer_index] as usize;
                 }
             }
         }
@@ -1505,7 +1510,8 @@ impl BvhTri4 {
                     ),
                     core::arch::wasm32::f32x4_mul(ve2z, qz),
                 );
-                let st: core::arch::wasm32::v128 = core::arch::wasm32::v128_xor(t_raw, sign_bits);
+                let state_val: core::arch::wasm32::v128 =
+                    core::arch::wasm32::v128_xor(t_raw, sign_bits);
                 let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
                 let m0: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_gt(ad, core::arch::wasm32::f32x4_splat(1e-6));
@@ -1514,11 +1520,11 @@ impl BvhTri4 {
                 let m3: core::arch::wasm32::v128 =
                     core::arch::wasm32::f32x4_le(core::arch::wasm32::f32x4_add(su, sv), ad);
                 let m4: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_gt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(t_min), ad),
                 );
                 let m5: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_lt(
-                    st,
+                    state_val,
                     core::arch::wasm32::f32x4_mul(core::arch::wasm32::f32x4_splat(cur_max), ad),
                 );
                 let hit_v: core::arch::wasm32::v128 = core::arch::wasm32::v128_and(
@@ -1531,18 +1537,18 @@ impl BvhTri4 {
                 let hmask: u32 = core::arch::wasm32::i32x4_bitmask(hit_v) as u32;
                 if hmask != 0 {
                     core::arch::wasm32::v128_store(ad_arr.as_mut_ptr().cast(), ad);
-                    core::arch::wasm32::v128_store(st_arr.as_mut_ptr().cast(), st);
+                    core::arch::wasm32::v128_store(st_arr.as_mut_ptr().cast(), state_val);
                 }
                 hmask
             };
             let mut rem: u32 = mask;
             while rem != 0 {
-                let i: usize = rem.trailing_zeros() as usize;
+                let step_index: usize = rem.trailing_zeros() as usize;
                 rem &= rem - 1;
-                let t: f32 = st_arr[i] / ad_arr[i];
-                if t < *best_t {
-                    *best_t = t;
-                    *best_idx = tri_indices[i] as usize;
+                let token_val: f32 = st_arr[step_index] / ad_arr[step_index];
+                if token_val < *best_t {
+                    *best_t = token_val;
+                    *best_idx = tri_indices[step_index] as usize;
                 }
             }
         }
@@ -1559,34 +1565,38 @@ impl BvhTri4 {
             let mut ad_arr: [f32; 4] = [0.0; 4];
             let mut st_arr: [f32; 4] = [0.0; 4];
             let mut hits: [bool; 4] = [false; 4];
-            for i in 0..4 {
-                let hx: f32 = dy.mul_add(e2z[i], -(dz * e2y[i]));
-                let hy: f32 = dz.mul_add(e2x[i], -(dx * e2z[i]));
-                let hz: f32 = dx.mul_add(e2y[i], -(dy * e2x[i]));
-                let det: f32 = e1x[i].mul_add(hx, e1y[i].mul_add(hy, e1z[i] * hz));
+            for cursor_index in 0..4 {
+                let hx: f32 = dy.mul_add(e2z[cursor_index], -(dz * e2y[cursor_index]));
+                let hy: f32 = dz.mul_add(e2x[cursor_index], -(dx * e2z[cursor_index]));
+                let hz: f32 = dx.mul_add(e2y[cursor_index], -(dy * e2x[cursor_index]));
+                let det: f32 = e1x[cursor_index]
+                    .mul_add(hx, e1y[cursor_index].mul_add(hy, e1z[cursor_index] * hz));
                 let sign: f32 = 1.0_f32.copysign(det);
                 let ad: f32 = det.abs();
-                let sx: f32 = ox - v0x[i];
-                let sy: f32 = oy - v0y[i];
-                let sz: f32 = oz - v0z[i];
+                let sx: f32 = ox - v0x[cursor_index];
+                let sy: f32 = oy - v0y[cursor_index];
+                let sz: f32 = oz - v0z[cursor_index];
                 let su: f32 = sx.mul_add(hx, sy.mul_add(hy, sz * hz)) * sign;
-                let qx: f32 = sy.mul_add(e1z[i], -(sz * e1y[i]));
-                let qy: f32 = sz.mul_add(e1x[i], -(sx * e1z[i]));
-                let qz: f32 = sx.mul_add(e1y[i], -(sy * e1x[i]));
+                let qx: f32 = sy.mul_add(e1z[cursor_index], -(sz * e1y[cursor_index]));
+                let qy: f32 = sz.mul_add(e1x[cursor_index], -(sx * e1z[cursor_index]));
+                let qz: f32 = sx.mul_add(e1y[cursor_index], -(sy * e1x[cursor_index]));
                 let sv: f32 = dx.mul_add(qx, dy.mul_add(qy, dz * qz)) * sign;
-                let st: f32 = e2x[i].mul_add(qx, e2y[i].mul_add(qy, e2z[i] * qz)) * sign;
-                ad_arr[i] = ad;
-                st_arr[i] = st;
+                let node_style_primary: f32 = e2x[cursor_index]
+                    .mul_add(qx, e2y[cursor_index].mul_add(qy, e2z[cursor_index] * qz))
+                    * sign;
+                ad_arr[cursor_index] = ad;
+                st_arr[cursor_index] = node_style_primary;
                 let uv_ok: bool = su >= 0.0 && sv >= 0.0 && (su + sv) <= ad;
-                let t_ok: bool = st > t_min * ad && st < cur_max * ad;
-                hits[i] = ad > 1e-6 && uv_ok && t_ok;
+                let t_ok: bool =
+                    node_style_primary > t_min * ad && node_style_primary < cur_max * ad;
+                hits[cursor_index] = ad > 1e-6 && uv_ok && t_ok;
             }
-            for i in 0..4 {
-                if hits[i] {
-                    let t: f32 = st_arr[i] / ad_arr[i];
-                    if t < *best_t {
-                        *best_t = t;
-                        *best_idx = tri_indices[i] as usize;
+            for item_index_primary in 0..4 {
+                if hits[item_index_primary] {
+                    let target_val: f32 = st_arr[item_index_primary] / ad_arr[item_index_primary];
+                    if target_val < *best_t {
+                        *best_t = target_val;
+                        *best_idx = tri_indices[item_index_primary] as usize;
                     }
                 }
             }
@@ -1616,8 +1626,8 @@ impl BvhFlatNode {
     ///
     /// # Arguments
     ///
-    /// - `[f32; 3]` - Minimum AABB corner.
-    /// - `[f32; 3]` - Maximum AABB corner.
+    /// - `[f32; 3]` - Minimum axis-aligned bounding box corner.
+    /// - `[f32; 3]` - Maximum axis-aligned bounding box corner.
     /// - `[f32; 3]` - Precomputed safe reciprocal direction `(ix, iy, iz)`.
     /// - `[f32; 3]` - Precomputed negated origin-times-inverse `(-ox * ix, -oy * iy, -oz * iz)`.
     /// - `f32` - Minimum valid distance.
@@ -1680,7 +1690,7 @@ impl Bvh4Node {
         }
     }
 
-    /// Tests a single ray simultaneously against all 4 child AABBs via NEON/SSE2 SIMD (with scalar fallback), returning `(t_near_4, 4_bit_hit_mask)`.
+    /// Tests a single ray simultaneously against all 4 child axis-aligned bounding boxes via NEON/SSE2 SIMD (with scalar fallback), returning `(t_near_4, 4_bit_hit_mask)`.
     ///
     /// # Arguments
     ///
@@ -1952,18 +1962,18 @@ impl Bvh4Node {
             let mut t_out: [f32; 4] = [f32::INFINITY; 4];
             let mut mask: u32 = 0;
             let count: usize = *valid_count as usize;
-            for c in 0..count {
-                let t: f32 = BvhFlatNode::intersect_box_fma(
-                    [min_x[c], min_y[c], min_z[c]],
-                    [max_x[c], max_y[c], max_z[c]],
+            for char_item in 0..count {
+                let blend_factor: f32 = BvhFlatNode::intersect_box_fma(
+                    [min_x[char_item], min_y[char_item], min_z[char_item]],
+                    [max_x[char_item], max_y[char_item], max_z[char_item]],
                     inv,
                     neg_orig_inv,
                     t_min,
                     t_max,
                 );
-                t_out[c] = t;
-                if t.is_finite() {
-                    mask |= 1_u32 << c;
+                t_out[char_item] = blend_factor;
+                if blend_factor.is_finite() {
+                    mask |= 1_u32 << char_item;
                 }
             }
             (t_out, mask & valid_mask)
@@ -1973,7 +1983,7 @@ impl Bvh4Node {
     /// Tests a coherent 4-ray packet against child slot `lane` simultaneously, returning a 4-bit hit mask across the 4 rays.
     ///
     /// # Arguments
-    /// Tests all 4 packet rays against a single world/local AABB in one SIMD pass, returning a 4-bit hit mask.
+    /// Tests all 4 packet rays against a single world/local axis-aligned bounding box in one SIMD pass, returning a 4-bit hit mask.
     ///
     /// # Arguments
     ///
@@ -1986,10 +1996,10 @@ impl Bvh4Node {
     ///
     /// # Returns
     ///
-    /// - `u8` - 4-bit mask of rays intersecting the AABB within `[t_min, t_max_4[r]]`.
+    /// - `u8` - 4-bit mask of rays intersecting the axis-aligned bounding box within `[t_min, t_max_4[r]]`.
     #[inline(always)]
     #[must_use]
-    pub(crate) fn intersect_aabb_packet4(
+    pub(crate) fn intersect_bounds_packet4(
         bmin: [f32; 3],
         bmax: [f32; 3],
         pkt: &RayPacket4,
@@ -2189,17 +2199,17 @@ impl Bvh4Node {
         #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut mask: u8 = 0;
-            for r in 0..4 {
-                let t: f32 = BvhFlatNode::intersect_box_fma(
+            for red_val in 0..4 {
+                let blend_factor: f32 = BvhFlatNode::intersect_box_fma(
                     [bx0, by0, bz0],
                     [bx1, by1, bz1],
-                    [pkt.ix[r], pkt.iy[r], pkt.iz[r]],
-                    [neg_oi[0][r], neg_oi[1][r], neg_oi[2][r]],
+                    [pkt.ix[red_val], pkt.iy[red_val], pkt.iz[red_val]],
+                    [neg_oi[0][red_val], neg_oi[1][red_val], neg_oi[2][red_val]],
                     t_min,
-                    t_max_4[r],
+                    t_max_4[red_val],
                 );
-                if t.is_finite() {
-                    mask |= 1_u8 << r;
+                if blend_factor.is_finite() {
+                    mask |= 1_u8 << red_val;
                 }
             }
             mask
@@ -2239,7 +2249,7 @@ impl Bvh4Node {
             max_z,
             ..
         } = self;
-        Self::intersect_aabb_packet4(
+        Self::intersect_bounds_packet4(
             [min_x[lane], min_y[lane], min_z[lane]],
             [max_x[lane], max_y[lane], max_z[lane]],
             pkt,
@@ -2420,11 +2430,11 @@ impl Bvh4Node {
                 let mut t_arr: [f32; 4] = [0.0; 4];
                 core::arch::x86_64::_mm_storeu_ps(t_arr.as_mut_ptr(), vmin);
                 let mut min_t: f32 = f32::INFINITY;
-                let mut m: u8 = mask;
-                while m != 0 {
-                    let r: usize = m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    min_t = min_t.min(t_arr[r]);
+                let mut matrix_elems: u8 = mask;
+                while matrix_elems != 0 {
+                    let red_val: usize = matrix_elems.trailing_zeros() as usize;
+                    matrix_elems &= matrix_elems - 1;
+                    min_t = min_t.min(t_arr[red_val]);
                 }
                 (mask, min_t)
             }
@@ -2511,18 +2521,22 @@ impl Bvh4Node {
         {
             let mut mask: u8 = 0;
             let mut min_t: f32 = f32::INFINITY;
-            for r in 0..4 {
-                let t: f32 = BvhFlatNode::intersect_box_fma(
+            for radius_val in 0..4 {
+                let blend_factor: f32 = BvhFlatNode::intersect_box_fma(
                     [bx0, by0, bz0],
                     [bx1, by1, bz1],
-                    [pkt.ix[r], pkt.iy[r], pkt.iz[r]],
-                    [neg_oi[0][r], neg_oi[1][r], neg_oi[2][r]],
+                    [pkt.ix[radius_val], pkt.iy[radius_val], pkt.iz[radius_val]],
+                    [
+                        neg_oi[0][radius_val],
+                        neg_oi[1][radius_val],
+                        neg_oi[2][radius_val],
+                    ],
                     t_min,
-                    t_max_4[r],
+                    t_max_4[radius_val],
                 );
-                if t.is_finite() {
-                    mask |= 1_u8 << r;
-                    min_t = min_t.min(t);
+                if blend_factor.is_finite() {
+                    mask |= 1_u8 << radius_val;
+                    min_t = min_t.min(blend_factor);
                 }
             }
             (mask, min_t)
@@ -2594,7 +2608,7 @@ impl Bvh8Node {
         }
     }
 
-    /// Tests a single ray simultaneously against all 8 child AABBs via x86_64 AVX2+FMA, returning `(t_near_8, 8_bit_hit_mask)`.
+    /// Tests a single ray simultaneously against all 8 child axis-aligned bounding boxes via x86_64 AVX2+FMA, returning `(t_near_8, 8_bit_hit_mask)`.
     ///
     /// # Arguments
     ///
@@ -2728,7 +2742,7 @@ impl BvhTriangle {
         let edge2: Vec3 = v2.sub(v0);
         let normal: Vec3 = edge1.cross(edge2).normalize();
         let centroid: Vec3 = v0.add(v1).add(v2).scale(1.0 / 3.0);
-        let mut bounds: Aabb3D = Aabb3D::empty();
+        let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
         bounds.expand_point(v0);
         bounds.expand_point(v1);
         bounds.expand_point(v2);
@@ -2757,8 +2771,8 @@ impl BvhTriangle {
     /// - `Option<f32>` - Parametric hit distance if intersected.
     #[must_use]
     pub fn intersect(&self, ray: &Ray3D, t_min: f32, t_max: f32) -> Option<f32> {
-        let g: BvhGeomTri = BvhGeomTri::from_triangle(self);
-        g.intersect_raw(ray.get_origin(), ray.get_direction(), t_min, t_max)
+        let green_val: BvhGeomTri = BvhGeomTri::from_triangle(self);
+        green_val.intersect_raw(ray.get_origin(), ray.get_direction(), t_min, t_max)
     }
 }
 
@@ -2826,12 +2840,12 @@ impl Bvh3D {
         if src_idx < node_to_flat.len() {
             node_to_flat[src_idx] = dst_idx as u32;
         }
-        let n: &BvhNode3D = &nodes[src_idx];
-        let mn: Vec3 = n.get_bounds().get_min();
-        let mx: Vec3 = n.get_bounds().get_max();
-        let tc: u32 = n.get_tri_count();
+        let item_count: &BvhNode3D = &nodes[src_idx];
+        let mn: Vec3 = item_count.get_bounds().get_min();
+        let mx: Vec3 = item_count.get_bounds().get_max();
+        let tc: u32 = item_count.get_tri_count();
         if tc > 0 {
-            let first_tri: usize = n.get_first_tri() as usize;
+            let first_tri: usize = item_count.get_first_tri() as usize;
             let end_tri: usize = first_tri + (tc as usize);
             let pkt_first: u32 = leaf_packets.len() as u32;
             let mut cursor: usize = first_tri;
@@ -2866,7 +2880,7 @@ impl Bvh3D {
                 leaf_packets,
                 flat_nodes,
                 node_to_flat,
-                n.get_left() as usize,
+                item_count.get_left() as usize,
                 first_child,
             );
             Self::flatten_sibling_pair(
@@ -2875,7 +2889,7 @@ impl Bvh3D {
                 leaf_packets,
                 flat_nodes,
                 node_to_flat,
-                n.get_right() as usize,
+                item_count.get_right() as usize,
                 first_child + 1,
             );
         }
@@ -3274,10 +3288,10 @@ impl Bvh3D {
                 }
             }
             let mut sah_sum: f32 = 0.0;
-            for n in nodes.iter() {
-                let area: f32 = n.get_bounds().surface_area();
-                if n.get_tri_count() > 0 {
-                    sah_sum += area * (n.get_tri_count() as f32);
+            for item_count in nodes.iter() {
+                let area: f32 = item_count.get_bounds().surface_area();
+                if item_count.get_tri_count() > 0 {
+                    sah_sum += area * (item_count.get_tri_count() as f32);
                 } else {
                     sah_sum += area * 0.5;
                 }
@@ -3312,10 +3326,10 @@ impl Bvh3D {
     #[must_use]
     pub fn surface_area_cost(&self) -> f32 {
         let mut cost: f32 = 0.0;
-        for n in self.get_nodes().iter() {
-            let area: f32 = n.get_bounds().surface_area();
-            if n.get_tri_count() > 0 {
-                cost += area * (n.get_tri_count() as f32);
+        for item_count in self.get_nodes().iter() {
+            let area: f32 = item_count.get_bounds().surface_area();
+            if item_count.get_tri_count() > 0 {
+                cost += area * (item_count.get_tri_count() as f32);
             } else {
                 cost += area * 0.5;
             }
@@ -3395,7 +3409,7 @@ impl Bvh3D {
             if tc > 0 {
                 let first: usize = nodes[node_idx].get_first_tri() as usize;
                 let end: usize = (first + (tc as usize)).min(count);
-                let mut bounds: Aabb3D = Aabb3D::empty();
+                let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
                 for tri in triangles[first..end].iter() {
                     bounds.expand_box(tri.get_bounds());
                 }
@@ -3418,7 +3432,7 @@ impl Bvh3D {
             } else {
                 let left_idx: usize = nodes[node_idx].get_left() as usize;
                 let right_idx: usize = nodes[node_idx].get_right() as usize;
-                let mut bounds: Aabb3D = nodes[left_idx].get_bounds();
+                let mut bounds: AxisAlignedBox3D = nodes[left_idx].get_bounds();
                 bounds.expand_box(nodes[right_idx].get_bounds());
                 nodes[node_idx].set_bounds(bounds);
                 if let Some(flat_node) = flat_nodes.get_mut(flat_idx) {
@@ -3480,11 +3494,11 @@ impl Bvh3D {
     ///
     /// - `f32` - Selected scalar component.
     #[must_use]
-    fn vec_axis(v: Vec3, axis: usize) -> f32 {
+    fn vec_axis(vec_value: Vec3, axis: usize) -> f32 {
         match axis {
-            0 => v.get_x(),
-            1 => v.get_y(),
-            _ => v.get_z(),
+            0 => vec_value.get_x(),
+            1 => vec_value.get_y(),
+            _ => vec_value.get_z(),
         }
     }
 
@@ -3493,7 +3507,7 @@ impl Bvh3D {
     /// # Arguments
     ///
     /// - `&[BvhTriangle]` - Active triangle range.
-    /// - `Aabb3D` - Centroid bounding box of the range.
+    /// - `AxisAlignedBox3D` - Centroid bounding box of the range.
     /// - `f32` - Parent bounding-box surface area.
     ///
     /// # Returns
@@ -3502,7 +3516,7 @@ impl Bvh3D {
     #[must_use]
     fn find_sah_split(
         tris: &[BvhTriangle],
-        cent_bounds: Aabb3D,
+        cent_bounds: AxisAlignedBox3D,
         parent_area: f32,
     ) -> Option<(usize, f32)> {
         let bins: usize = 12;
@@ -3531,23 +3545,26 @@ impl Bvh3D {
                 0.0
             },
         ];
-        let mut bin_bounds: [[Aabb3D; 12]; 3] = [[Aabb3D::empty(); 12]; 3];
+        let mut bin_bounds: [[AxisAlignedBox3D; 12]; 3] = [[AxisAlignedBox3D::empty(); 12]; 3];
         let mut bin_counts: [[u32; 12]; 3] = [[0; 12]; 3];
         for tri in tris.iter() {
-            let c: Vec3 = tri.get_centroid();
-            let tb: Aabb3D = tri.get_bounds();
+            let vec_value: Vec3 = tri.get_centroid();
+            let tb: AxisAlignedBox3D = tri.get_bounds();
             if active[0] {
-                let b0: usize = (((c.get_x() - cmins[0]) * scales[0]) as usize).min(bins - 1);
+                let b0: usize =
+                    (((vec_value.get_x() - cmins[0]) * scales[0]) as usize).min(bins - 1);
                 bin_counts[0][b0] += 1;
                 bin_bounds[0][b0].expand_box(tb);
             }
             if active[1] {
-                let b1: usize = (((c.get_y() - cmins[1]) * scales[1]) as usize).min(bins - 1);
+                let b1: usize =
+                    (((vec_value.get_y() - cmins[1]) * scales[1]) as usize).min(bins - 1);
                 bin_counts[1][b1] += 1;
                 bin_bounds[1][b1].expand_box(tb);
             }
             if active[2] {
-                let b2: usize = (((c.get_z() - cmins[2]) * scales[2]) as usize).min(bins - 1);
+                let b2: usize =
+                    (((vec_value.get_z() - cmins[2]) * scales[2]) as usize).min(bins - 1);
                 bin_counts[2][b2] += 1;
                 bin_bounds[2][b2].expand_box(tb);
             }
@@ -3559,41 +3576,42 @@ impl Bvh3D {
                 continue;
             }
             let counts: &[u32; 12] = &bin_counts[axis];
-            let bounds_arr: &[Aabb3D; 12] = &bin_bounds[axis];
+            let bounds_arr: &[AxisAlignedBox3D; 12] = &bin_bounds[axis];
             let mut left_area: [f32; 11] = [0.0; 11];
             let mut left_count: [u32; 11] = [0; 11];
-            let mut acc_box: Aabb3D = Aabb3D::empty();
+            let mut acc_box: AxisAlignedBox3D = AxisAlignedBox3D::empty();
             let mut acc_cnt: u32 = 0;
-            for i in 0..(bins - 1) {
-                acc_cnt += counts[i];
-                if counts[i] > 0 {
-                    acc_box.expand_box(bounds_arr[i]);
+            for item_index in 0..(bins - 1) {
+                acc_cnt += counts[item_index];
+                if counts[item_index] > 0 {
+                    acc_box.expand_box(bounds_arr[item_index]);
                 }
-                left_count[i] = acc_cnt;
-                left_area[i] = if acc_cnt > 0 {
+                left_count[item_index] = acc_cnt;
+                left_area[item_index] = if acc_cnt > 0 {
                     acc_box.surface_area()
                 } else {
                     0.0
                 };
             }
-            let mut r_box: Aabb3D = Aabb3D::empty();
+            let mut r_box: AxisAlignedBox3D = AxisAlignedBox3D::empty();
             let mut r_cnt: u32 = 0;
             let step: f32 = exts[axis] / (bins as f32);
-            for i in (1..bins).rev() {
-                r_cnt += counts[i];
-                if counts[i] > 0 {
-                    r_box.expand_box(bounds_arr[i]);
+            for outer_index in (1..bins).rev() {
+                r_cnt += counts[outer_index];
+                if counts[outer_index] > 0 {
+                    r_box.expand_box(bounds_arr[outer_index]);
                 }
-                let l_cnt: u32 = left_count[i - 1];
+                let l_cnt: u32 = left_count[outer_index - 1];
                 if l_cnt == 0 || r_cnt == 0 {
                     continue;
                 }
                 let r_area: f32 = r_box.surface_area();
-                let cost: f32 =
-                    0.5 * parent_area + (l_cnt as f32) * left_area[i - 1] + (r_cnt as f32) * r_area;
+                let cost: f32 = 0.5 * parent_area
+                    + (l_cnt as f32) * left_area[outer_index - 1]
+                    + (r_cnt as f32) * r_area;
                 if cost < best_cost {
                     best_cost = cost;
-                    let split_pos: f32 = cmins[axis] + (i as f32) * step;
+                    let split_pos: f32 = cmins[axis] + (outer_index as f32) * step;
                     best_split = Some((axis, split_pos));
                 }
             }
@@ -3614,8 +3632,8 @@ impl Bvh3D {
     /// - `u32` - Index of the created node in `self.nodes`.
     fn build_node(&mut self, start: usize, end: usize) -> u32 {
         let count: usize = end - start;
-        let mut bounds: Aabb3D = Aabb3D::empty();
-        let mut cent_bounds: Aabb3D = Aabb3D::empty();
+        let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+        let mut cent_bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
         for tri in self.get_triangles()[start..end].iter() {
             bounds.expand_box(tri.get_bounds());
             cent_bounds.expand_point(tri.get_centroid());
@@ -3642,21 +3660,21 @@ impl Bvh3D {
             } = self;
             let slice: &mut [BvhTriangle] = &mut triangles[start..end];
             let idx_slice: &mut [u32] = &mut orig_indices[start..end];
-            let mut i: usize = 0;
-            let mut j: usize = slice.len();
-            while i < j {
-                if Self::vec_axis(slice[i].get_centroid(), axis) < split_pos {
-                    i += 1;
+            let mut item_index: usize = 0;
+            let mut inner_index: usize = slice.len();
+            while item_index < inner_index {
+                if Self::vec_axis(slice[item_index].get_centroid(), axis) < split_pos {
+                    item_index += 1;
                 } else {
-                    j -= 1;
-                    slice.swap(i, j);
-                    idx_slice.swap(i, j);
+                    inner_index -= 1;
+                    slice.swap(item_index, inner_index);
+                    idx_slice.swap(item_index, inner_index);
                 }
             }
-            if i == 0 || i == count {
+            if item_index == 0 || item_index == count {
                 start + count / 2
             } else {
-                start + i
+                start + item_index
             }
         } else if count <= 6 {
             return node_idx;
@@ -3679,21 +3697,21 @@ impl Bvh3D {
             } = self;
             let slice: &mut [BvhTriangle] = &mut triangles[start..end];
             let idx_slice: &mut [u32] = &mut orig_indices[start..end];
-            let mut i: usize = 0;
-            let mut j: usize = slice.len();
-            while i < j {
-                if Self::vec_axis(slice[i].get_centroid(), axis) < mid_pos {
-                    i += 1;
+            let mut outer_index: usize = 0;
+            let mut col_index: usize = slice.len();
+            while outer_index < col_index {
+                if Self::vec_axis(slice[outer_index].get_centroid(), axis) < mid_pos {
+                    outer_index += 1;
                 } else {
-                    j -= 1;
-                    slice.swap(i, j);
-                    idx_slice.swap(i, j);
+                    col_index -= 1;
+                    slice.swap(outer_index, col_index);
+                    idx_slice.swap(outer_index, col_index);
                 }
             }
-            if i == 0 || i == count {
+            if outer_index == 0 || outer_index == count {
                 start + count / 2
             } else {
-                start + i
+                start + outer_index
             }
         };
         let left_idx: u32 = self.build_node(start, mid);
@@ -3787,15 +3805,16 @@ impl Bvh3D {
         let mut cur_idx: usize = 0;
         loop {
             // SAFETY: Every pushed or root index is a valid index inside `bvh4_nodes`.
-            let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
-            let (_, mut mask): ([f32; 4], u32) = n.intersect_4(inv_arr, neg_orig_inv, t_min, t_max);
+            let item_count: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
+            let (_, mut mask): ([f32; 4], u32) =
+                item_count.intersect_4(inv_arr, neg_orig_inv, t_min, t_max);
             let mut next_interior: u32 = u32::MAX;
             while mask != 0 {
-                let c: usize = mask.trailing_zeros() as usize;
+                let char_item: usize = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                let lc: usize = n.leaf_count[c] as usize;
+                let lc: usize = item_count.leaf_count[char_item] as usize;
                 if lc > 0 {
-                    let first_pkt: usize = n.child[c] as usize;
+                    let first_pkt: usize = item_count.child[char_item] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
                         // SAFETY: Leaf packet ranges are validated during BVH build.
                         let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -3806,9 +3825,9 @@ impl Bvh3D {
                         }
                     }
                 } else if next_interior == u32::MAX {
-                    next_interior = n.child[c];
+                    next_interior = item_count.child[char_item];
                 } else if sp < 64 {
-                    stack[sp] = n.child[c];
+                    stack[sp] = item_count.child[char_item];
                     sp += 1;
                 }
             }
@@ -3866,17 +3885,17 @@ impl Bvh3D {
         let mut cur_idx: usize = 0;
         loop {
             // SAFETY: Every pushed or root index is a valid index inside `bvh8_nodes`.
-            let n: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
+            let item_count: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
             // SAFETY: Caller guarantees AVX2 + FMA target features.
             let (_, mut mask): ([f32; 8], u32) =
-                unsafe { n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, t_max) };
+                unsafe { item_count.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, t_max) };
             let mut next_interior: u32 = u32::MAX;
             while mask != 0 {
-                let c: usize = mask.trailing_zeros() as usize;
+                let char_item: usize = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                let lc: usize = n.leaf_count[c] as usize;
+                let lc: usize = item_count.leaf_count[char_item] as usize;
                 if lc > 0 {
-                    let first_pkt: usize = n.child[c] as usize;
+                    let first_pkt: usize = item_count.child[char_item] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
                         // SAFETY: Leaf packet ranges are validated during BVH build.
                         let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -3887,9 +3906,9 @@ impl Bvh3D {
                         }
                     }
                 } else if next_interior == u32::MAX {
-                    next_interior = n.child[c];
+                    next_interior = item_count.child[char_item];
                 } else if sp < 96 {
-                    stack[sp] = n.child[c];
+                    stack[sp] = item_count.child[char_item];
                     sp += 1;
                 }
             }
@@ -3992,31 +4011,34 @@ impl Bvh3D {
             cur_mask &= active_mask;
             if cur_mask != 0 {
                 // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
-                let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
-                let vcnt: usize = n.valid_count as usize;
+                let item_count: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
+                let vcnt: usize = item_count.valid_count as usize;
                 let mut next_interior: (u32, u8) = (u32::MAX, 0);
-                for c in 0..vcnt {
-                    let hit_rays: u8 =
-                        n.intersect_child_packet4(c, pkt, &neg_oi, t_min, t_max_4) & cur_mask;
+                for char_item in 0..vcnt {
+                    let hit_rays: u8 = item_count
+                        .intersect_child_packet4(char_item, pkt, &neg_oi, t_min, t_max_4)
+                        & cur_mask;
                     if hit_rays == 0 {
                         continue;
                     }
-                    let lc: usize = n.leaf_count[c] as usize;
+                    let lc: usize = item_count.leaf_count[char_item] as usize;
                     if lc > 0 {
-                        let first_pkt: usize = n.child[c] as usize;
+                        let first_pkt: usize = item_count.child[char_item] as usize;
                         let mut rem_rays: u8 = hit_rays & active_mask;
                         while rem_rays != 0 {
-                            let r: usize = rem_rays.trailing_zeros() as usize;
+                            let red_val: usize = rem_rays.trailing_zeros() as usize;
                             rem_rays &= rem_rays - 1;
-                            let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
-                            let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
+                            let orig_r: [f32; 3] =
+                                [pkt.ox[red_val], pkt.oy[red_val], pkt.oz[red_val]];
+                            let dir_r: [f32; 3] =
+                                [pkt.dx[red_val], pkt.dy[red_val], pkt.dz[red_val]];
                             for pkt_i in first_pkt..(first_pkt + lc) {
                                 // SAFETY: Leaf packet ranges are validated during BVH build.
                                 let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
                                 let hit_tri: u32 = tp.intersect_any_4(orig_r, dir_r, t_min, t_max);
                                 if hit_tri != u32::MAX {
                                     *cached_tri = hit_tri;
-                                    let bit: u8 = 1_u8 << r;
+                                    let bit: u8 = 1_u8 << red_val;
                                     occluded |= bit;
                                     active_mask &= !bit;
                                     cur_mask &= !bit;
@@ -4028,9 +4050,9 @@ impl Bvh3D {
                             return occluded;
                         }
                     } else if next_interior.0 == u32::MAX {
-                        next_interior = (n.child[c], hit_rays);
+                        next_interior = (item_count.child[char_item], hit_rays);
                     } else if sp < 64 {
-                        stack[sp] = (n.child[c], hit_rays);
+                        stack[sp] = (item_count.child[char_item], hit_rays);
                         sp += 1;
                     }
                 }
@@ -4087,16 +4109,16 @@ impl Bvh3D {
             return;
         }
         if active_mask.count_ones() == 1 {
-            let r: usize = active_mask.trailing_zeros() as usize;
-            if let Some((t, idx)) = self.trace_closest_raw(
-                Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]),
-                Vec3::new(pkt.dx[r], pkt.dy[r], pkt.dz[r]),
-                Vec3::new(pkt.ix[r], pkt.iy[r], pkt.iz[r]),
+            let red_val: usize = active_mask.trailing_zeros() as usize;
+            if let Some((blend_factor, idx)) = self.trace_closest_raw(
+                Vec3::new(pkt.ox[red_val], pkt.oy[red_val], pkt.oz[red_val]),
+                Vec3::new(pkt.dx[red_val], pkt.dy[red_val], pkt.dz[red_val]),
+                Vec3::new(pkt.ix[red_val], pkt.iy[red_val], pkt.iz[red_val]),
                 t_min,
-                best_t[r],
+                best_t[red_val],
             ) {
-                best_t[r] = t;
-                best_idx[r] = idx;
+                best_t[red_val] = blend_factor;
+                best_idx[red_val] = idx;
             }
             return;
         }
@@ -4127,13 +4149,17 @@ impl Bvh3D {
         let mut cur_mask: u8 = active_mask;
         loop {
             if cur_mask.count_ones() == 1 {
-                let r: usize = cur_mask.trailing_zeros() as usize;
-                let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
-                let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
-                let inv_r: [f32; 3] = [pkt.ix[r], pkt.iy[r], pkt.iz[r]];
-                let neg_r: [f32; 3] = [neg_oi[0][r], neg_oi[1][r], neg_oi[2][r]];
-                let mut r_best_t: f32 = best_t[r];
-                let mut r_best_idx: usize = best_idx[r];
+                let radius_val: usize = cur_mask.trailing_zeros() as usize;
+                let orig_r: [f32; 3] = [pkt.ox[radius_val], pkt.oy[radius_val], pkt.oz[radius_val]];
+                let dir_r: [f32; 3] = [pkt.dx[radius_val], pkt.dy[radius_val], pkt.dz[radius_val]];
+                let inv_r: [f32; 3] = [pkt.ix[radius_val], pkt.iy[radius_val], pkt.iz[radius_val]];
+                let neg_r: [f32; 3] = [
+                    neg_oi[0][radius_val],
+                    neg_oi[1][radius_val],
+                    neg_oi[2][radius_val],
+                ];
+                let mut r_best_t: f32 = best_t[radius_val];
+                let mut r_best_idx: usize = best_idx[radius_val];
                 let mut s_sp: usize = 0;
                 let mut s_cur: usize = cur_idx;
                 loop {
@@ -4144,15 +4170,15 @@ impl Bvh3D {
                     let mut sh_hits: [(u32, f32); 4] = [(0, 0.0); 4];
                     let mut sh_len: usize = 0;
                     while smask != 0 {
-                        let c: usize = smask.trailing_zeros() as usize;
+                        let char_item: usize = smask.trailing_zeros() as usize;
                         smask &= smask - 1;
-                        let tc: f32 = t_near[c];
+                        let tc: f32 = t_near[char_item];
                         if tc >= r_best_t {
                             continue;
                         }
-                        let lc: usize = sn.leaf_count[c] as usize;
+                        let lc: usize = sn.leaf_count[char_item] as usize;
                         if lc > 0 {
-                            let first_pkt: usize = sn.child[c] as usize;
+                            let first_pkt: usize = sn.child[char_item] as usize;
                             for pkt_i in first_pkt..(first_pkt + lc) {
                                 // SAFETY: Leaf packet ranges are validated during BVH build.
                                 let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -4165,20 +4191,20 @@ impl Bvh3D {
                                 );
                             }
                         } else {
-                            sh_hits[sh_len] = (sn.child[c], tc);
+                            sh_hits[sh_len] = (sn.child[char_item], tc);
                             sh_len += 1;
                         }
                     }
                     if sh_len > 0 {
                         if sh_len > 1 {
-                            for i in 1..sh_len {
-                                let key: (u32, f32) = sh_hits[i];
-                                let mut j: usize = i;
-                                while j > 0 && sh_hits[j - 1].1 < key.1 {
-                                    sh_hits[j] = sh_hits[j - 1];
-                                    j -= 1;
+                            for item_index in 1..sh_len {
+                                let key: (u32, f32) = sh_hits[item_index];
+                                let mut inner_index: usize = item_index;
+                                while inner_index > 0 && sh_hits[inner_index - 1].1 < key.1 {
+                                    sh_hits[inner_index] = sh_hits[inner_index - 1];
+                                    inner_index -= 1;
                                 }
-                                sh_hits[j] = key;
+                                sh_hits[inner_index] = key;
                             }
                         }
                         for hit in sh_hits.iter().take(sh_len - 1) {
@@ -4204,30 +4230,32 @@ impl Bvh3D {
                         break;
                     }
                 }
-                best_t[r] = r_best_t;
-                best_idx[r] = r_best_idx;
+                best_t[radius_val] = r_best_t;
+                best_idx[radius_val] = r_best_idx;
             } else {
                 // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
-                let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
-                let vcnt: usize = n.valid_count as usize;
+                let item_count: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
+                let vcnt: usize = item_count.valid_count as usize;
                 let mut hits: [(u32, u8, f32); 4] = [(0, 0, 0.0); 4];
                 let mut hit_len: usize = 0;
-                for c in 0..vcnt {
-                    let (raw_rays, min_t): (u8, f32) =
-                        n.intersect_child_packet4_near(c, pkt, &neg_oi, t_min, *best_t);
+                for color_item in 0..vcnt {
+                    let (raw_rays, min_t): (u8, f32) = item_count
+                        .intersect_child_packet4_near(color_item, pkt, &neg_oi, t_min, *best_t);
                     let hit_rays: u8 = raw_rays & cur_mask;
                     if hit_rays == 0 {
                         continue;
                     }
-                    let lc: usize = n.leaf_count[c] as usize;
+                    let lc: usize = item_count.leaf_count[color_item] as usize;
                     if lc > 0 {
-                        let first_pkt: usize = n.child[c] as usize;
+                        let first_pkt: usize = item_count.child[color_item] as usize;
                         let mut rem_rays: u8 = hit_rays;
                         while rem_rays != 0 {
-                            let r: usize = rem_rays.trailing_zeros() as usize;
+                            let rect_val: usize = rem_rays.trailing_zeros() as usize;
                             rem_rays &= rem_rays - 1;
-                            let orig_r: [f32; 3] = [pkt.ox[r], pkt.oy[r], pkt.oz[r]];
-                            let dir_r: [f32; 3] = [pkt.dx[r], pkt.dy[r], pkt.dz[r]];
+                            let orig_r: [f32; 3] =
+                                [pkt.ox[rect_val], pkt.oy[rect_val], pkt.oz[rect_val]];
+                            let dir_r: [f32; 3] =
+                                [pkt.dx[rect_val], pkt.dy[rect_val], pkt.dz[rect_val]];
                             for pkt_i in first_pkt..(first_pkt + lc) {
                                 // SAFETY: Leaf packet ranges are validated during BVH build.
                                 let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -4235,26 +4263,26 @@ impl Bvh3D {
                                     orig_r,
                                     dir_r,
                                     t_min,
-                                    &mut best_t[r],
-                                    &mut best_idx[r],
+                                    &mut best_t[rect_val],
+                                    &mut best_idx[rect_val],
                                 );
                             }
                         }
                     } else {
-                        hits[hit_len] = (n.child[c], hit_rays, min_t);
+                        hits[hit_len] = (item_count.child[color_item], hit_rays, min_t);
                         hit_len += 1;
                     }
                 }
                 if hit_len > 0 {
                     if hit_len > 1 {
-                        for i in 1..hit_len {
-                            let key: (u32, u8, f32) = hits[i];
-                            let mut j: usize = i;
-                            while j > 0 && hits[j - 1].2 < key.2 {
-                                hits[j] = hits[j - 1];
-                                j -= 1;
+                        for outer_index in 1..hit_len {
+                            let key: (u32, u8, f32) = hits[outer_index];
+                            let mut col_index: usize = outer_index;
+                            while col_index > 0 && hits[col_index - 1].2 < key.2 {
+                                hits[col_index] = hits[col_index - 1];
+                                col_index -= 1;
                             }
-                            hits[j] = key;
+                            hits[col_index] = key;
                         }
                     }
                     for hit in hits.iter().take(hit_len - 1) {
@@ -4274,11 +4302,11 @@ impl Bvh3D {
                 sp -= 1;
                 let (nid, nmask, nt): (u32, u8, f32) = stack[sp];
                 let mut max_bt: f32 = 0.0;
-                let mut m: u8 = nmask;
-                while m != 0 {
-                    let r: usize = m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    max_bt = max_bt.max(best_t[r]);
+                let mut matrix_elems: u8 = nmask;
+                while matrix_elems != 0 {
+                    let row_val: usize = matrix_elems.trailing_zeros() as usize;
+                    matrix_elems &= matrix_elems - 1;
+                    max_bt = max_bt.max(best_t[row_val]);
                 }
                 if nt < max_bt {
                     cur_idx = nid as usize;
@@ -4388,21 +4416,21 @@ impl Bvh3D {
         let mut best_idx: usize = usize::MAX;
         loop {
             // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
-            let n: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
+            let item_count: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
             let (t_near, mut mask): ([f32; 4], u32) =
-                n.intersect_4(inv_arr, neg_orig_inv, t_min, best_t);
+                item_count.intersect_4(inv_arr, neg_orig_inv, t_min, best_t);
             let mut hits: [(u32, f32); 4] = [(0, 0.0); 4];
             let mut hit_len: usize = 0;
             while mask != 0 {
-                let c: usize = mask.trailing_zeros() as usize;
+                let char_item: usize = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                let tc: f32 = t_near[c];
+                let tc: f32 = t_near[char_item];
                 if tc >= best_t {
                     continue;
                 }
-                let lc: usize = n.leaf_count[c] as usize;
+                let lc: usize = item_count.leaf_count[char_item] as usize;
                 if lc > 0 {
-                    let first_pkt: usize = n.child[c] as usize;
+                    let first_pkt: usize = item_count.child[char_item] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
                         // SAFETY: Leaf packet ranges are validated during BVH build.
                         let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -4415,20 +4443,20 @@ impl Bvh3D {
                         );
                     }
                 } else {
-                    hits[hit_len] = (n.child[c], tc);
+                    hits[hit_len] = (item_count.child[char_item], tc);
                     hit_len += 1;
                 }
             }
             if hit_len > 0 {
                 if hit_len > 1 {
-                    for i in 1..hit_len {
-                        let key: (u32, f32) = hits[i];
-                        let mut j: usize = i;
-                        while j > 0 && hits[j - 1].1 < key.1 {
-                            hits[j] = hits[j - 1];
-                            j -= 1;
+                    for item_index in 1..hit_len {
+                        let key: (u32, f32) = hits[item_index];
+                        let mut inner_index: usize = item_index;
+                        while inner_index > 0 && hits[inner_index - 1].1 < key.1 {
+                            hits[inner_index] = hits[inner_index - 1];
+                            inner_index -= 1;
                         }
-                        hits[j] = key;
+                        hits[inner_index] = key;
                     }
                 }
                 let near_last: usize = hit_len - 1;
@@ -4506,22 +4534,22 @@ impl Bvh3D {
         let mut best_idx: usize = usize::MAX;
         loop {
             // SAFETY: Every root or pushed index lies within `bvh8_nodes`.
-            let n: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
+            let item_count: &Bvh8Node = unsafe { bvh8_nodes.get_unchecked(cur_idx) };
             // SAFETY: Caller guarantees AVX2 + FMA target features.
             let (t_near, mut mask): ([f32; 8], u32) =
-                unsafe { n.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, best_t) };
+                unsafe { item_count.intersect_8_avx2(inv_arr, neg_orig_inv, t_min, best_t) };
             let mut hits: [(u32, f32); 8] = [(0, 0.0); 8];
             let mut hit_len: usize = 0;
             while mask != 0 {
-                let c: usize = mask.trailing_zeros() as usize;
+                let char_item: usize = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                let tc: f32 = t_near[c];
+                let tc: f32 = t_near[char_item];
                 if tc >= best_t {
                     continue;
                 }
-                let lc: usize = n.leaf_count[c] as usize;
+                let lc: usize = item_count.leaf_count[char_item] as usize;
                 if lc > 0 {
-                    let first_pkt: usize = n.child[c] as usize;
+                    let first_pkt: usize = item_count.child[char_item] as usize;
                     for pkt_i in first_pkt..(first_pkt + lc) {
                         // SAFETY: Leaf packet ranges are validated during BVH build.
                         let pkt: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
@@ -4534,20 +4562,20 @@ impl Bvh3D {
                         );
                     }
                 } else {
-                    hits[hit_len] = (n.child[c], tc);
+                    hits[hit_len] = (item_count.child[char_item], tc);
                     hit_len += 1;
                 }
             }
             if hit_len > 0 {
                 if hit_len > 1 {
-                    for i in 1..hit_len {
-                        let key: (u32, f32) = hits[i];
-                        let mut j: usize = i;
-                        while j > 0 && hits[j - 1].1 < key.1 {
-                            hits[j] = hits[j - 1];
-                            j -= 1;
+                    for item_index in 1..hit_len {
+                        let key: (u32, f32) = hits[item_index];
+                        let mut inner_index: usize = item_index;
+                        while inner_index > 0 && hits[inner_index - 1].1 < key.1 {
+                            hits[inner_index] = hits[inner_index - 1];
+                            inner_index -= 1;
                         }
-                        hits[j] = key;
+                        hits[inner_index] = key;
                     }
                 }
                 let near_last: usize = hit_len - 1;
@@ -4597,7 +4625,7 @@ impl Bvh3D {
     /// - `Option<RayHit3D>` - Closest hit metadata if any geometry was struck.
     #[must_use]
     pub fn trace_closest(&self, ray: &Ray3D, t_min: f32, t_max: f32) -> Option<RayHit3D> {
-        let (t, idx): (f32, usize) = self.trace_closest_raw(
+        let (blend_factor, idx): (f32, usize) = self.trace_closest_raw(
             ray.get_origin(),
             ray.get_direction(),
             ray.get_inv_direction(),
@@ -4605,10 +4633,12 @@ impl Bvh3D {
             t_max,
         )?;
         let tri: &BvhTriangle = &self.get_triangles()[idx];
-        let pt: Vec3 = ray.get_origin().add(ray.get_direction().scale(t));
+        let vec_value: Vec3 = ray
+            .get_origin()
+            .add(ray.get_direction().scale(blend_factor));
         Some(RayHit3D {
-            distance: t,
-            point: pt,
+            distance: blend_factor,
+            point: vec_value,
             normal: tri.get_normal(),
             material: tri.get_material(),
         })

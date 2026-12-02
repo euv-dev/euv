@@ -12,17 +12,19 @@ impl fmt::Display for DocsCodecError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting result.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::BadMagic => write!(f, "{CODEC_ERR_BAD_MAGIC}"),
-            Self::UnsupportedVersion(version) => write!(f, "{CODEC_ERR_VERSION}: {version}"),
-            Self::Truncated => write!(f, "{CODEC_ERR_TRUNCATED}"),
-            Self::InvalidCodeLengths => write!(f, "{CODEC_ERR_CODE_LENGTHS}"),
-            Self::InvalidSymbol => write!(f, "{CODEC_ERR_SYMBOL}"),
-            Self::InvalidDistance => write!(f, "{CODEC_ERR_DISTANCE}"),
-            Self::LengthMismatch => write!(f, "{CODEC_ERR_LENGTH}"),
-            Self::PageCountMismatch => write!(f, "{CODEC_ERR_PAGE_COUNT}"),
-            Self::InvalidPayload(reason) => write!(f, "{CODEC_ERR_PAYLOAD}: {reason}"),
+            Self::BadMagic => write!(factor_val, "{CODEC_ERR_BAD_MAGIC}"),
+            Self::UnsupportedVersion(version) => {
+                write!(factor_val, "{CODEC_ERR_VERSION}: {version}")
+            }
+            Self::Truncated => write!(factor_val, "{CODEC_ERR_TRUNCATED}"),
+            Self::InvalidCodeLengths => write!(factor_val, "{CODEC_ERR_CODE_LENGTHS}"),
+            Self::InvalidSymbol => write!(factor_val, "{CODEC_ERR_SYMBOL}"),
+            Self::InvalidDistance => write!(factor_val, "{CODEC_ERR_DISTANCE}"),
+            Self::LengthMismatch => write!(factor_val, "{CODEC_ERR_LENGTH}"),
+            Self::PageCountMismatch => write!(factor_val, "{CODEC_ERR_PAGE_COUNT}"),
+            Self::InvalidPayload(reason) => write!(factor_val, "{CODEC_ERR_PAYLOAD}: {reason}"),
         }
     }
 }

@@ -34,11 +34,11 @@ impl RenderConfig {
     /// - `Self` - Software-mode `RenderConfig`.
     #[must_use]
     pub fn software() -> Self {
-        let mut cfg: Self = Self::default();
-        cfg.set_mode(RenderMode::Software);
-        cfg.set_preferred_backend(Some(GraphicsBackend::SoftwareCpu));
-        cfg.set_direct_gpu_present(false);
-        cfg
+        let mut config_spec: Self = Self::default();
+        config_spec.set_mode(RenderMode::Software);
+        config_spec.set_preferred_backend(Some(GraphicsBackend::SoftwareCpu));
+        config_spec.set_direct_gpu_present(false);
+        config_spec
     }
 
     /// Creates an explicit deterministic CPU software reference configuration for headless and visual-parity tests.
@@ -58,9 +58,9 @@ impl RenderConfig {
     /// - `Self` - Hardware-mode `RenderConfig`.
     #[must_use]
     pub fn hardware() -> Self {
-        let mut cfg: Self = Self::default();
-        cfg.set_mode(RenderMode::Hardware);
-        cfg
+        let mut config_spec: Self = Self::default();
+        config_spec.set_mode(RenderMode::Hardware);
+        config_spec
     }
 
     /// Creates a hardware GPU direct-draw configuration skipping steady-state CPU RGBA mirror generation.
@@ -70,9 +70,9 @@ impl RenderConfig {
     /// - `Self` - Direct-draw hardware-mode `RenderConfig`.
     #[must_use]
     pub fn hardware_direct() -> Self {
-        let mut cfg: Self = Self::hardware();
-        cfg.set_direct_gpu_present(true);
-        cfg
+        let mut config_spec: Self = Self::hardware();
+        config_spec.set_direct_gpu_present(true);
+        config_spec
     }
 
     /// Configures whether `Hardware` mode renders directly to the GPU without steady-state CPU RGBA readback.
@@ -145,9 +145,9 @@ impl RenderConfig {
     /// - `Self` - Hybrid-mode `RenderConfig`.
     #[must_use]
     pub fn hybrid() -> Self {
-        let mut cfg: Self = Self::default();
-        cfg.set_mode(RenderMode::Hybrid);
-        cfg
+        let mut config_spec: Self = Self::default();
+        config_spec.set_mode(RenderMode::Hybrid);
+        config_spec
     }
 
     /// Creates a GPU-first adaptive rendering configuration starting in shadow `RecommendOnly` mode.
@@ -157,11 +157,11 @@ impl RenderConfig {
     /// - `Self` - Adaptive GPU-first `RenderConfig` with direct GPU presentation enabled.
     #[must_use]
     pub fn adaptive() -> Self {
-        let mut cfg: Self = Self::default();
-        cfg.set_mode(RenderMode::Auto);
-        cfg.set_direct_gpu_present(true);
-        cfg.set_adaptive_switch_mode(AdaptiveSwitchMode::RecommendOnly);
-        cfg
+        let mut config_spec: Self = Self::default();
+        config_spec.set_mode(RenderMode::Auto);
+        config_spec.set_direct_gpu_present(true);
+        config_spec.set_adaptive_switch_mode(AdaptiveSwitchMode::RecommendOnly);
+        config_spec
     }
 
     /// Creates a GPU-first adaptive rendering configuration with live frame-boundary `AutoSwitch` enabled.
@@ -171,9 +171,9 @@ impl RenderConfig {
     /// - `Self` - Adaptive GPU-first `RenderConfig` with `AutoSwitch` enabled.
     #[must_use]
     pub fn adaptive_auto_switch() -> Self {
-        let mut cfg: Self = Self::adaptive();
-        cfg.set_adaptive_switch_mode(AdaptiveSwitchMode::AutoSwitch);
-        cfg
+        let mut config_spec: Self = Self::adaptive();
+        config_spec.set_adaptive_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+        config_spec
     }
 
     /// Configures the adaptive router rollout switch mode (`RecommendOnly` vs `AutoSwitch`).

@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `proc_macro2::TokenStream` - Generated `ComponentProps` and inherent fluent setter implementations.
 pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStream {
-    let ident: &Ident = &input.ident;
+    let struct_ident: &Ident = &input.ident;
     let (impl_generics, ty_generics, where_clause): (
         ImplGenerics<'_>,
         TypeGenerics<'_>,
@@ -20,81 +20,82 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
         Data::Struct(data_struct) => match &data_struct.fields {
             Fields::Named(fields) => &fields.named,
             _ => {
-                return Error::new(ident.span(), ERR_PROPS_NAMED_STRUCT_ONLY).to_compile_error();
+                return Error::new(struct_ident.span(), ERR_PROPS_NAMED_STRUCT_ONLY)
+                    .to_compile_error();
             }
         },
         _ => {
-            return Error::new(ident.span(), ERR_PROPS_NAMED_STRUCT_ONLY).to_compile_error();
+            return Error::new(struct_ident.span(), ERR_PROPS_NAMED_STRUCT_ONLY).to_compile_error();
         }
     };
     let mut init_fields: Vec<proc_macro2::TokenStream> = Vec::with_capacity(named_fields.len());
     let mut setters: Vec<proc_macro2::TokenStream> = Vec::with_capacity(named_fields.len());
     for field in named_fields.iter() {
-        let Some(fname) = field.ident.as_ref() else {
+        let Some(field_name) = field.ident.as_ref() else {
             continue;
         };
         let (skip_setter, default_expr): (bool, Option<Expr>) =
             match parse_prop_field_attrs(&field.attrs) {
                 Ok(parsed) => parsed,
-                Err(err) => return err.to_compile_error(),
+                Err(parse_error) => return parse_error.to_compile_error(),
             };
-        let init_val: proc_macro2::TokenStream = match default_expr {
+        let init_value: proc_macro2::TokenStream = match default_expr {
             Some(expr) => quote_spanned! {expr.span()=> #expr },
-            None => quote_spanned! {fname.span()=> ::core::default::Default::default() },
+            None => quote_spanned! {field_name.span()=> ::core::default::Default::default() },
         };
-        init_fields.push(quote_spanned! {fname.span()=> #fname: #init_val });
+        init_fields.push(quote_spanned! {field_name.span()=> #field_name: #init_value });
         if !skip_setter {
-            let fty: &Type = &field.ty;
-            let setter: proc_macro2::TokenStream = if is_string_type(fty) {
-                quote_spanned! {fname.span()=>
+            let field_type: &Type = &field.ty;
+            let setter_tokens: proc_macro2::TokenStream = if is_string_type(field_type) {
+                quote_spanned! {field_name.span()=>
                     #[must_use]
                     #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                    pub fn #fname<__EuvStr>(mut self, value: __EuvStr) -> Self
+                    pub fn #field_name<StringValue>(mut self, value: StringValue) -> Self
                     where
-                        __EuvStr: ::core::convert::Into<::std::string::String>,
+                        StringValue: ::core::convert::Into<::std::string::String>,
                     {
-                        self.#fname = ::core::convert::Into::into(value);
+                        self.#field_name = ::core::convert::Into::into(value);
                         self
                     }
                 }
-            } else if is_option_style_type(fty) {
-                quote_spanned! {fname.span()=>
+            } else if is_option_style_type(field_type) {
+                quote_spanned! {field_name.span()=>
                     #[must_use]
                     #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                    pub fn #fname<__EuvStyle>(mut self, value: __EuvStyle) -> Self
+                    pub fn #field_name<StyleValue>(mut self, value: StyleValue) -> Self
                     where
-                        __EuvStyle: ::core::convert::Into<#fty>,
+                        StyleValue: ::core::convert::Into<#field_type>,
                     {
-                        self.#fname = ::core::convert::Into::into(value);
+                        self.#field_name = ::core::convert::Into::into(value);
                         self
                     }
                 }
             } else {
-                quote_spanned! {fname.span()=>
+                quote_spanned! {field_name.span()=>
                     #[must_use]
                     #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                    pub fn #fname(mut self, value: #fty) -> Self {
-                        self.#fname = value;
+                    pub fn #field_name(mut self, value: #field_type) -> Self {
+                        self.#field_name = value;
                         self
                     }
                 }
             };
-            setters.push(setter);
+            setters.push(setter_tokens);
         }
     }
     let setters_impl: proc_macro2::TokenStream = if setters.is_empty() {
         quote! {}
     } else {
         quote! {
-        /// Implements `impl #impl_generics #ident #ty_generics #where_clause`.
-                    impl #impl_generics #ident #ty_generics #where_clause {
+        /// Implements `impl #impl_generics #struct_ident #ty_generics #where_clause`.
+                    impl #impl_generics #struct_ident #ty_generics #where_clause {
                         #(#setters)*
                     }
                 }
     };
     quote! {
-    /// Implements `impl #impl_generics ::euv::ComponentProps for #ident #ty_generics #where_clause`.
-            impl #impl_generics ::euv::ComponentProps for #ident #ty_generics #where_clause {
+    /// Implements `impl #impl_generics ::euv::ComponentProps for #struct_ident #ty_generics #where_clause`.
+            impl #impl_generics ::euv::ComponentProps for #struct_ident #ty_generics #where_clause {
     /// Implements the `init_props` operation on [`Self`].
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 fn init_props() -> Self {
@@ -116,25 +117,25 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
 /// # Returns
 ///
 /// - `Result<(bool, Option<Expr>)>` - `(skip_setter, optional_default_expr)`.
-fn parse_prop_field_attrs(attrs: &[Attribute]) -> Result<(bool, Option<Expr>)> {
+fn parse_prop_field_attrs(attributes: &[Attribute]) -> Result<(bool, Option<Expr>)> {
     let mut skip_setter: bool = false;
     let mut default_expr: Option<Expr> = None;
-    for attr in attrs.iter() {
-        if !attr.path().is_ident(ATTR_PROP) {
+    for attribute in attributes.iter() {
+        if !attribute.path().is_ident(ATTR_PROP) {
             continue;
         }
-        let nested: Punctuated<Meta, Token![,]> =
-            attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
-        for meta in nested.into_iter() {
-            match meta {
+        let nested_metas: Punctuated<Meta, Token![,]> =
+            attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+        for meta_item in nested_metas.into_iter() {
+            match meta_item {
                 Meta::Path(path) if path.is_ident(PROP_OPT_SKIP) => {
                     skip_setter = true;
                 }
-                Meta::NameValue(nv) if nv.path.is_ident(PROP_OPT_DEFAULT) => {
-                    default_expr = Some(nv.value);
+                Meta::NameValue(name_value) if name_value.path.is_ident(PROP_OPT_DEFAULT) => {
+                    default_expr = Some(name_value.value);
                 }
-                other => {
-                    return Err(Error::new(other.span(), ERR_PROPS_UNKNOWN_OPTION));
+                other_meta => {
+                    return Err(Error::new(other_meta.span(), ERR_PROPS_UNKNOWN_OPTION));
                 }
             }
         }
@@ -142,7 +143,7 @@ fn parse_prop_field_attrs(attrs: &[Attribute]) -> Result<(bool, Option<Expr>)> {
     Ok((skip_setter, default_expr))
 }
 
-/// Returns `true` when `ty` is an unqualified or qualified `String` type without generic arguments.
+/// Returns `true` when `field_type` is an unqualified or qualified `String` type without generic arguments.
 ///
 /// # Arguments
 ///
@@ -150,21 +151,21 @@ fn parse_prop_field_attrs(attrs: &[Attribute]) -> Result<(bool, Option<Expr>)> {
 ///
 /// # Returns
 ///
-/// - `bool` - Whether `ty` is `String`.
-fn is_string_type(ty: &Type) -> bool {
-    let Type::Path(type_path) = ty else {
+/// - `bool` - Whether `field_type` is `String`.
+fn is_string_type(field_type: &Type) -> bool {
+    let Type::Path(type_path) = field_type else {
         return false;
     };
     if type_path.qself.is_some() {
         return false;
     }
-    let Some(last) = type_path.path.segments.last() else {
+    let Some(last_segment) = type_path.path.segments.last() else {
         return false;
     };
-    last.ident == TYPE_NAME_STRING && matches!(last.arguments, PathArguments::None)
+    last_segment.ident == TYPE_NAME_STRING && matches!(last_segment.arguments, PathArguments::None)
 }
 
-/// Returns `true` when `ty` is `Option<Style>` (unqualified or module-qualified) so `#[derive(Props)]` accepts `Style`, `style: { ... }`, `style! { ... }`, and `Option<Style>` uniformly.
+/// Returns `true` when `field_type` is `Option<Style>` so `#[derive(Props)]` accepts `Style` or `Option<Style>` uniformly.
 ///
 /// # Arguments
 ///
@@ -172,27 +173,27 @@ fn is_string_type(ty: &Type) -> bool {
 ///
 /// # Returns
 ///
-/// - `bool` - Whether `ty` is `Option<Style>`.
-fn is_option_style_type(ty: &Type) -> bool {
-    let Type::Path(type_path) = ty else {
+/// - `bool` - Whether `field_type` is `Option<Style>`.
+fn is_option_style_type(field_type: &Type) -> bool {
+    let Type::Path(type_path) = field_type else {
         return false;
     };
     if type_path.qself.is_some() {
         return false;
     }
-    let Some(last) = type_path.path.segments.last() else {
+    let Some(last_segment) = type_path.path.segments.last() else {
         return false;
     };
-    if last.ident != TYPE_NAME_OPTION {
+    if last_segment.ident != TYPE_NAME_OPTION {
         return false;
     }
-    let PathArguments::AngleBracketed(ref args) = last.arguments else {
+    let PathArguments::AngleBracketed(ref angle_args) = last_segment.arguments else {
         return false;
     };
-    if args.args.len() != 1 {
+    if angle_args.args.len() != 1 {
         return false;
     }
-    let Some(GenericArgument::Type(Type::Path(inner_path))) = args.args.first() else {
+    let Some(GenericArgument::Type(Type::Path(inner_path))) = angle_args.args.first() else {
         return false;
     };
     if inner_path.qself.is_some() {

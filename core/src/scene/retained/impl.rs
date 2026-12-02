@@ -82,7 +82,7 @@ impl RetainedLayerRegistry {
         let tick: u64 = self.bump_touch_clock();
         let primary_scroll: Point = tree
             .get_node(wrapper)
-            .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+            .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_scroll_offset())
             .unwrap_or_default();
         let mut nested_scrolls: Vec<(NodeId, Point)> = Vec::new();
         let mut subtree_ids: HashSet<NodeId> = HashSet::new();
@@ -109,28 +109,29 @@ impl RetainedLayerRegistry {
             .focused_node()
             .filter(|fid: &NodeId| subtree_ids.contains(fid));
         let mut suspended: Vec<NodeTransition> = Vec::new();
-        tree.get_mut_transitions().retain(|tr: &NodeTransition| {
-            let target: NodeId = tr.get_node();
-            if target != wrapper && subtree_ids.contains(&target) {
-                if suspended.len() < RETAINED_TRANSITION_CAP {
-                    suspended.push(*tr);
+        tree.get_mut_transitions()
+            .retain(|transform_val: &NodeTransition| {
+                let target: NodeId = transform_val.get_node();
+                if target != wrapper && subtree_ids.contains(&target) {
+                    if suspended.len() < RETAINED_TRANSITION_CAP {
+                        suspended.push(*transform_val);
+                    }
+                    false
+                } else {
+                    true
                 }
-                false
-            } else {
-                true
-            }
-        });
+            });
         let existing_meta: Option<(u64, u64, u64, usize, usize, f64)> = self
             .get_entries()
             .get(route_key)
-            .map(|e: &RetainedScrollLayer| {
+            .map(|event_ref: &RetainedScrollLayer| {
                 (
-                    e.get_layer_generation(),
-                    e.get_reuse_count(),
-                    e.get_prewarm_count(),
-                    e.get_prewarmed_layout_nodes(),
-                    e.get_prewarmed_glyph_strings(),
-                    e.get_animation_timeline_secs(),
+                    event_ref.get_layer_generation(),
+                    event_ref.get_reuse_count(),
+                    event_ref.get_prewarm_count(),
+                    event_ref.get_prewarmed_layout_nodes(),
+                    event_ref.get_prewarmed_glyph_strings(),
+                    event_ref.get_animation_timeline_secs(),
                 )
             });
         let (generation, reuse_count, prewarm_count, warmed_nodes, warmed_glyphs, prev_tl): (
@@ -141,13 +142,12 @@ impl RetainedLayerRegistry {
             usize,
             f64,
         ) = match existing_meta {
-            Some(m)
-                if self
-                    .get_entries()
-                    .get(route_key)
-                    .is_some_and(|e: &RetainedScrollLayer| e.get_wrapper_node() == wrapper) =>
+            Some(matrix_elems)
+                if self.get_entries().get(route_key).is_some_and(
+                    |error_val: &RetainedScrollLayer| error_val.get_wrapper_node() == wrapper,
+                ) =>
             {
-                m
+                matrix_elems
             }
             _ => (self.allocate_generation(), 0, 0, 0, 0, 0.0),
         };
@@ -203,7 +203,7 @@ impl RetainedLayerRegistry {
         }
         let cur_scroll: Point = tree
             .get_node(wrapper)
-            .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+            .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_scroll_offset())
             .unwrap_or_default();
         let saved_scroll: Point = entry_clone.get_scroll_offset();
         if (cur_scroll.get_x() - saved_scroll.get_x()).abs() > 0.01
@@ -226,9 +226,9 @@ impl RetainedLayerRegistry {
         {
             tree.get_mut_focus().set_focused(Some(fid));
         }
-        for tr in entry_clone.get_suspended_transitions().iter().copied() {
-            if tree.get_node(tr.get_node()).is_some() {
-                tree.start_transition(tr);
+        for transform_val in entry_clone.get_suspended_transitions().iter().copied() {
+            if tree.get_node(transform_val.get_node()).is_some() {
+                tree.start_transition(transform_val);
             }
         }
         let next_reuse: u64 = entry_clone.get_reuse_count().saturating_add(1);
@@ -272,7 +272,7 @@ impl RetainedLayerRegistry {
         let mut scroll_layers: usize = 0;
         let mut glyph_strings: usize = sample_texts
             .iter()
-            .filter(|s: &&&str| !s.is_empty())
+            .filter(|source_val: &&&str| !source_val.is_empty())
             .count();
         let mut stack: Vec<NodeId> = vec![wrapper];
         let mut visited: HashSet<NodeId> = HashSet::new();
@@ -298,18 +298,18 @@ impl RetainedLayerRegistry {
         let existing_same_wrapper: bool = self
             .get_entries()
             .get(route_key)
-            .is_some_and(|e: &RetainedScrollLayer| e.get_wrapper_node() == wrapper);
+            .is_some_and(|event_ref: &RetainedScrollLayer| event_ref.get_wrapper_node() == wrapper);
         let generation: u64 = if existing_same_wrapper {
             self.get_entries()
                 .get(route_key)
-                .map(|e: &RetainedScrollLayer| e.get_layer_generation())
+                .map(|error_val: &RetainedScrollLayer| error_val.get_layer_generation())
                 .unwrap_or_else(|| self.allocate_generation())
         } else {
             self.allocate_generation()
         };
         let scroll_off: Point = tree
             .get_node(wrapper)
-            .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+            .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_scroll_offset())
             .unwrap_or_default();
         self.evict_oldest_if_full(route_key);
         let Self {
@@ -399,9 +399,13 @@ impl RetainedLayerRegistry {
         let oldest_key: Option<String> = self
             .get_entries()
             .iter()
-            .filter(|(k, _): &(&String, &RetainedScrollLayer)| k.as_str() != keep_key)
-            .min_by_key(|(_, v): &(&String, &RetainedScrollLayer)| v.get_last_used_tick())
-            .map(|(k, _): (&String, &RetainedScrollLayer)| k.clone());
+            .filter(|(entry_index, _): &(&String, &RetainedScrollLayer)| {
+                entry_index.as_str() != keep_key
+            })
+            .min_by_key(|(_, item_val): &(&String, &RetainedScrollLayer)| {
+                item_val.get_last_used_tick()
+            })
+            .map(|(axis_index, _): (&String, &RetainedScrollLayer)| axis_index.clone());
         if let Some(key) = oldest_key {
             let _: Option<RetainedScrollLayer> = self.get_mut_entries().remove(&key);
         }

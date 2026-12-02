@@ -25,30 +25,36 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let link_log_text = move || -> String { link_log.get() };
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .font_weight(FontWeight::Medium)
-            .color(live.get_palette().get_primary())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(live.get_palette().get_primary())
+        }
     };
     let link_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let on_html_link = move |href: String| {
+        let _: bool = open_external_url(&href);
         let _: bool = link_log_cb.set_if_changed(format!("Opened native link: {href}"));
     };
     let media_cards: Vec<NodeId> = vec![
-        view! {
-            EuvImage {
-                asset: ImageAsset::sample_photo(MEDIA_PHOTO_LABEL)
-                tokens: tokens
-                style: {
-                    height: Length::Px(MEDIA_PHOTO_HEIGHT)
+        {
+            let euv_image_style: Style = style! {
+                Height(Length::Px(MEDIA_PHOTO_HEIGHT))
+            };
+            view! {
+                EuvImage {
+                    asset: ImageAsset::sample_photo(MEDIA_PHOTO_LABEL)
+                    tokens: tokens
+                    style: euv_image_style
                 }
             }
         },

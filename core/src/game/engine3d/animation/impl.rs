@@ -52,8 +52,10 @@ impl JointTrack3D {
     /// - `Self` - Ready animation track.
     #[must_use]
     pub fn new(joint_index: usize, mut keyframes: Vec<Keyframe3D>) -> Self {
-        keyframes.sort_by(|a: &Keyframe3D, b: &Keyframe3D| {
-            a.get_time_secs().total_cmp(&b.get_time_secs())
+        keyframes.sort_by(|alpha_val: &Keyframe3D, blue_val: &Keyframe3D| {
+            alpha_val
+                .get_time_secs()
+                .total_cmp(&blue_val.get_time_secs())
         });
         Self {
             joint_index,
@@ -85,7 +87,8 @@ impl JointTrack3D {
         if time_secs >= last.get_time_secs() {
             return last.get_transform();
         }
-        let hi: usize = keys.partition_point(|k: &Keyframe3D| k.get_time_secs() <= time_secs);
+        let hi: usize = keys
+            .partition_point(|entry_index: &Keyframe3D| entry_index.get_time_secs() <= time_secs);
         let idx1: usize = hi.clamp(1, keys.len() - 1);
         let k0: Keyframe3D = keys[idx1 - 1];
         let k1: Keyframe3D = keys[idx1];
@@ -197,7 +200,7 @@ impl SkeletonRig3D {
         cut: bool,
         out: &mut SkeletonPoseSnapshot,
     ) {
-        let t: f32 = clip.normalize_time(time_secs);
+        let blend_factor: f32 = clip.normalize_time(time_secs);
         let joints: &[SkeletonJoint3D] = self.get_joints().as_slice();
         let locals: &mut Vec<Transform3D> = out.get_mut_joint_transforms();
         locals.clear();
@@ -206,9 +209,9 @@ impl SkeletonRig3D {
             locals.push(joint.get_rest_transform());
         }
         for track in clip.get_tracks().iter() {
-            let j: usize = track.get_joint_index();
-            if j < locals.len() {
-                locals[j] = track.sample(t, locals[j]);
+            let inner_index: usize = track.get_joint_index();
+            if inner_index < locals.len() {
+                locals[inner_index] = track.sample(blend_factor, locals[inner_index]);
             }
         }
         out.set_cut(cut);
@@ -264,7 +267,7 @@ impl SkeletonRig3D {
                 .unwrap_or_else(|| joint.get_rest_transform());
             let local_m: Mat4 = local_tr.to_mat4();
             let parent_m: Mat4 = match joint.parent_index() {
-                Some(p) if p < out.len() => out[p],
+                Some(point_val) if point_val < out.len() => out[point_val],
                 _ => root_m,
             };
             out.push(parent_m.mul(local_m));
@@ -336,5 +339,65 @@ impl SkeletonRig3D {
     ) -> Vec<Mat4> {
         let pose: SkeletonPoseSnapshot = self.sample_pose_snapshot(clip, time_secs, false);
         self.evaluate_world_matrices(&pose, root_world)
+    }
+
+    /// Evaluates 4-bone linear-blend vertex skinning from bind-pose vertices and joint palette into `out_vertices` with zero allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Vertex3D]` - Bind-pose mesh vertices.
+    /// - `&[SkinWeight3D]` - Matching per-vertex joint indices and weights.
+    /// - `&[Mat4]` - World or skinning joint palette matrices.
+    /// - `&mut Vec<Vertex3D>` - Reusable destination skinned vertex buffer overwritten in place.
+    pub fn skin_vertices_into(
+        &self,
+        bind_vertices: &[Vertex3D],
+        skin_weights: &[SkinWeight3D],
+        world_matrices: &[Mat4],
+        out_vertices: &mut Vec<Vertex3D>,
+    ) {
+        let vertex_count: usize = bind_vertices.len().min(skin_weights.len());
+        out_vertices.clear();
+        out_vertices.reserve(vertex_count);
+        if world_matrices.is_empty() {
+            out_vertices.extend_from_slice(&bind_vertices[..vertex_count]);
+            return;
+        }
+        let max_joint: usize = world_matrices.len() - 1;
+        for vertex_idx in 0..vertex_count {
+            let bind_vertex: Vertex3D = bind_vertices[vertex_idx];
+            let bind_pos: Vec3 = bind_vertex.get_position();
+            let bind_normal: Vec3 = bind_vertex.get_normal();
+            let skin: SkinWeight3D = skin_weights[vertex_idx];
+            let indices: [u16; 4] = skin.get_joint_indices();
+            let weights: [f32; 4] = skin.get_weights();
+            let mut skinned_pos: Vec3 = Vec3::zero();
+            let mut skinned_normal: Vec3 = Vec3::zero();
+            let mut weight_sum: f32 = 0.0;
+            for lane in 0..4usize {
+                let bone_weight: f32 = weights[lane];
+                if bone_weight <= 1e-6 {
+                    continue;
+                }
+                let joint_idx: usize = (indices[lane] as usize).min(max_joint);
+                let bone_matrix: Mat4 = world_matrices[joint_idx];
+                skinned_pos = skinned_pos.add(bone_matrix.mul_point3(bind_pos).scale(bone_weight));
+                skinned_normal =
+                    skinned_normal.add(bone_matrix.mul_vec3(bind_normal).scale(bone_weight));
+                weight_sum += bone_weight;
+            }
+            if weight_sum > 1e-5 {
+                let inv_weight: f32 = 1.0 / weight_sum;
+                let final_pos: Vec3 = skinned_pos.scale(inv_weight);
+                let final_normal: Vec3 = if skinned_normal.length_sq() > 1e-8 {
+                    skinned_normal.normalize()
+                } else {
+                    bind_normal
+                };
+                out_vertices.push(Vertex3D::new(final_pos, final_normal));
+            } else {
+                out_vertices.push(bind_vertex);
+            }
+        }
     }
 }

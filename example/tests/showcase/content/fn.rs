@@ -14,8 +14,8 @@ fn collect_horizontal_overflows(app: &App, vp_w: u32) -> Vec<(f32, f32, String)>
                 while let Some(pid) = anc {
                     if let Some(pnode) = tree.get_node(pid) {
                         let pb: Rect = pnode.get_layout_box().get_bounds();
-                        let ov: Overflow = pnode.get_style().get_layout().get_overflow();
-                        if (ov == Overflow::Scroll || ov == Overflow::Hidden)
+                        let overflow_mode: Overflow = pnode.get_style().get_layout().get_overflow();
+                        if (overflow_mode == Overflow::Scroll || overflow_mode == Overflow::Hidden)
                             && pb.get_width() > 0.0
                             && pb.right() <= (vp_w as f32) + 1.5
                         {
@@ -30,9 +30,13 @@ fn collect_horizontal_overflows(app: &App, vp_w: u32) -> Vec<(f32, f32, String)>
                 if clipped_by_scroll {
                     continue;
                 }
-                let b: Rect = node.get_layout_box().get_bounds();
-                if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
-                    out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                if rect_bounds.get_width() > 0.0 && rect_bounds.right() > (vp_w as f32) + 1.5 {
+                    out.push((
+                        rect_bounds.get_x(),
+                        rect_bounds.right(),
+                        format!("{:?}", node.get_kind()),
+                    ));
                 }
             }
             out
@@ -47,12 +51,12 @@ fn count_visible_large_canvases(app: &App, min_height: f32) -> usize {
             tree.get_nodes()
                 .iter()
                 .enumerate()
-                .filter(|(idx, n): &(usize, &SceneNode)| {
-                    let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
-                    n.get_alive()
+                .filter(|(idx, item_count): &(usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(*idx as u32, item_count.get_generation());
+                    item_count.get_alive()
                         && tree.is_node_visible(nid)
-                        && matches!(n.get_kind(), NodeKind::Canvas(_))
-                        && n.get_layout_box().get_bounds().get_height() >= min_height
+                        && matches!(item_count.get_kind(), NodeKind::Canvas(_))
+                        && item_count.get_layout_box().get_bounds().get_height() >= min_height
                 })
                 .count()
         },
@@ -66,11 +70,11 @@ fn count_selectable_text_nodes(app: &App) -> usize {
             tree.get_nodes()
                 .iter()
                 .enumerate()
-                .filter(|(idx, n): &(usize, &SceneNode)| {
-                    let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
-                    n.get_alive()
+                .filter(|(idx, item_count): &(usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(*idx as u32, item_count.get_generation());
+                    item_count.get_alive()
                         && tree.is_node_visible(nid)
-                        && n.style_ref().get_text().get_selectable()
+                        && item_count.style_ref().get_text().get_selectable()
                 })
                 .count()
         },
@@ -84,11 +88,11 @@ fn has_visible_text_containing(app: &App, needle: &str) -> bool {
             tree.get_nodes()
                 .iter()
                 .enumerate()
-                .any(|(idx, n): (usize, &SceneNode)| {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    n.get_alive()
+                .any(|(idx, scene_node): (usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(idx as u32, scene_node.get_generation());
+                    scene_node.get_alive()
                         && tree.is_node_visible(nid)
-                        && matches!(n.get_kind(), NodeKind::Text(t) if t.contains(needle))
+                        && matches!(scene_node.get_kind(), NodeKind::Text(blend_factor) if blend_factor.contains(needle))
                 })
         },
         false,

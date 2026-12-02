@@ -57,8 +57,13 @@ impl PbrMaterial {
     /// - `Self` - Conductor PBR material.
     #[must_use]
     pub fn metallic(color: Color, roughness: f32) -> Self {
-        let r: f32 = roughness.clamp(0.04, 1.0);
-        Self::pbr(color, 0.92, r, (1.0 - r * 0.8).clamp(0.15, 0.96))
+        let red_val: f32 = roughness.clamp(0.04, 1.0);
+        Self::pbr(
+            color,
+            0.92,
+            red_val,
+            (1.0 - red_val * 0.8).clamp(0.15, 0.96),
+        )
     }
 
     /// Creates a non-metallic dielectric PBR material (asphalt, concrete, matte plastic, cloth).
@@ -73,8 +78,13 @@ impl PbrMaterial {
     /// - `Self` - Dielectric PBR material.
     #[must_use]
     pub fn dielectric(color: Color, roughness: f32) -> Self {
-        let r: f32 = roughness.clamp(0.04, 1.0);
-        Self::pbr(color, 0.04, r, (0.35 * (1.0 - r)).clamp(0.04, 0.35))
+        let red_val: f32 = roughness.clamp(0.04, 1.0);
+        Self::pbr(
+            color,
+            0.04,
+            red_val,
+            (0.35 * (1.0 - red_val)).clamp(0.04, 0.35),
+        )
     }
 
     /// Creates a highly reflective architectural glass PBR material.
@@ -89,8 +99,8 @@ impl PbrMaterial {
     /// - `Self` - Reflective glass PBR material.
     #[must_use]
     pub fn glass(color: Color, roughness: f32) -> Self {
-        let r: f32 = roughness.clamp(0.04, 0.4);
-        Self::pbr(color, 0.12, r, 0.88)
+        let red_val: f32 = roughness.clamp(0.04, 0.4);
+        Self::pbr(color, 0.12, red_val, 0.88)
     }
 
     /// Creates an emissive neon PBR material for city signage, vehicle tail-lights, and beacons.
@@ -311,7 +321,7 @@ impl GroundPlaneDesc {
 
 /// Mesh construction, Nanite-style meshlet clustering, decimation, and procedural asset generators for `Mesh3D`.
 impl Mesh3D {
-    /// Partitions indexed triangles into Nanite-style `Meshlet3D` clusters with tight AABBs and normal cones.
+    /// Partitions indexed triangles into Nanite-style `Meshlet3D` clusters with tight axis-aligned bounding boxes and normal cones.
     ///
     /// # Arguments
     ///
@@ -334,7 +344,7 @@ impl Mesh3D {
         let mut start: usize = 0;
         while start < indices.len() {
             let end: usize = (start + MESHLET_MAX_TRIS).min(indices.len());
-            let mut cluster_box: Aabb3D = Aabb3D::empty();
+            let mut cluster_box: AxisAlignedBox3D = AxisAlignedBox3D::empty();
             let mut avg_n: Vec3 = Vec3::zero();
             let mut valid_tris: usize = 0;
             for tri in &indices[start..end] {
@@ -353,7 +363,7 @@ impl Mesh3D {
                 }
             }
             if valid_tris == 0 {
-                cluster_box = Aabb3D::new(Vec3::zero(), Vec3::zero());
+                cluster_box = AxisAlignedBox3D::new(Vec3::zero(), Vec3::zero());
             }
             let cone_axis: Vec3 = avg_n.normalize();
             let mut min_dot: f32 = 1.0;
@@ -383,7 +393,7 @@ impl Mesh3D {
         out
     }
 
-    /// Constructs a `Mesh3D`, computes its local `Aabb3D`, and partitions Nanite-style `Meshlet3D` clusters.
+    /// Constructs a `Mesh3D`, computes its local `AxisAlignedBox3D`, and partitions Nanite-style `Meshlet3D` clusters.
     ///
     /// # Arguments
     ///
@@ -402,12 +412,12 @@ impl Mesh3D {
         indices: Vec<[u32; 3]>,
         material: PbrMaterial,
     ) -> Self {
-        let mut bounds: Aabb3D = Aabb3D::empty();
-        for v in vertices.iter() {
-            bounds.expand_point(v.get_position());
+        let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+        for item_val in vertices.iter() {
+            bounds.expand_point(item_val.get_position());
         }
         if vertices.is_empty() {
-            bounds = Aabb3D::new(Vec3::zero(), Vec3::zero());
+            bounds = AxisAlignedBox3D::new(Vec3::zero(), Vec3::zero());
         }
         let meshlets: Vec<Meshlet3D> = Self::build_meshlets_from_parts(&vertices, &indices);
         Self {
@@ -438,16 +448,20 @@ impl Mesh3D {
     #[must_use]
     pub fn box_mesh(
         name: &str,
-        w: f32,
-        h: f32,
-        d: f32,
+        width_val: f32,
+        height_val: f32,
+        delta_val: f32,
         ground_pivot: bool,
         material: PbrMaterial,
     ) -> Self {
-        let hx: f32 = w * 0.5;
-        let hz: f32 = d * 0.5;
-        let y0: f32 = if ground_pivot { 0.0 } else { -h * 0.5 };
-        let y1: f32 = if ground_pivot { h } else { h * 0.5 };
+        let hx: f32 = width_val * 0.5;
+        let hz: f32 = delta_val * 0.5;
+        let y0: f32 = if ground_pivot { 0.0 } else { -height_val * 0.5 };
+        let y1: f32 = if ground_pivot {
+            height_val
+        } else {
+            height_val * 0.5
+        };
         let faces: [([Vec3; 4], Vec3); 6] = [
             (
                 [
@@ -506,10 +520,10 @@ impl Mesh3D {
         ];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(24);
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(12);
-        for (quad, n) in faces.into_iter() {
+        for (quad, item_count) in faces.into_iter() {
             let base: u32 = vertices.len() as u32;
-            for p in quad.into_iter() {
-                vertices.push(Vertex3D::new(p, n));
+            for point_val in quad.into_iter() {
+                vertices.push(Vertex3D::new(point_val, item_count));
             }
             indices.push([base, base + 1, base + 2]);
             indices.push([base, base + 2, base + 3]);
@@ -535,8 +549,8 @@ impl Mesh3D {
     #[must_use]
     pub fn ground_plane(
         name: &str,
-        w: f32,
-        d: f32,
+        width_val: f32,
+        delta_val: f32,
         subdivisions: usize,
         material: PbrMaterial,
     ) -> Self {
@@ -545,9 +559,9 @@ impl Mesh3D {
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(segs * segs * 2);
         let up: Vec3 = Vec3::new(0.0, 1.0, 0.0);
         for iz in 0..=segs {
-            let vz: f32 = ((iz as f32) / (segs as f32) - 0.5) * d;
+            let vz: f32 = ((iz as f32) / (segs as f32) - 0.5) * delta_val;
             for ix in 0..=segs {
-                let vx: f32 = ((ix as f32) / (segs as f32) - 0.5) * w;
+                let vx: f32 = ((ix as f32) / (segs as f32) - 0.5) * width_val;
                 vertices.push(Vertex3D::new(Vec3::new(vx, 0.0, vz), up));
             }
         }
@@ -583,11 +597,15 @@ impl Mesh3D {
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(144);
         let mut indices: Vec<[u32; 3]> = Vec::with_capacity(72);
         let lower_offset: u32 = vertices.len() as u32;
-        for v in lower.get_vertices().iter() {
-            let p: Vec3 = v.get_position();
+        for item_val in lower.get_vertices().iter() {
+            let vec_value: Vec3 = item_val.get_position();
             vertices.push(Vertex3D::new(
-                Vec3::new(p.get_x(), p.get_y() + 0.24, p.get_z()),
-                v.get_normal(),
+                Vec3::new(
+                    vec_value.get_x(),
+                    vec_value.get_y() + 0.24,
+                    vec_value.get_z(),
+                ),
+                item_val.get_normal(),
             ));
         }
         for tri in lower.get_indices().iter() {
@@ -598,11 +616,15 @@ impl Mesh3D {
             ]);
         }
         let cabin_offset: u32 = vertices.len() as u32;
-        for v in cabin.get_vertices().iter() {
-            let p: Vec3 = v.get_position();
+        for tex_v in cabin.get_vertices().iter() {
+            let direction_vec: Vec3 = tex_v.get_position();
             vertices.push(Vertex3D::new(
-                Vec3::new(p.get_x(), p.get_y() + 1.04, p.get_z() - 0.15),
-                v.get_normal(),
+                Vec3::new(
+                    direction_vec.get_x(),
+                    direction_vec.get_y() + 1.04,
+                    direction_vec.get_z() - 0.15,
+                ),
+                tex_v.get_normal(),
             ));
         }
         for tri in cabin.get_indices().iter() {
@@ -616,11 +638,15 @@ impl Mesh3D {
             [(-1.12, -1.45), (1.12, -1.45), (-1.12, 1.45), (1.12, 1.45)];
         for (wx, wz) in wheel_offsets.into_iter() {
             let base: u32 = vertices.len() as u32;
-            for v in wheel.get_vertices().iter() {
-                let p: Vec3 = v.get_position();
+            for bary_v in wheel.get_vertices().iter() {
+                let position_vec: Vec3 = bary_v.get_position();
                 vertices.push(Vertex3D::new(
-                    Vec3::new(p.get_x() + wx, p.get_y() + 0.02, p.get_z() + wz),
-                    v.get_normal(),
+                    Vec3::new(
+                        position_vec.get_x() + wx,
+                        position_vec.get_y() + 0.02,
+                        position_vec.get_z() + wz,
+                    ),
+                    bary_v.get_normal(),
                 ));
             }
             for tri in wheel.get_indices().iter() {
@@ -674,7 +700,7 @@ impl Mesh3D {
         )
     }
 
-    /// Builds a simplified proxy mesh enclosing this mesh's AABB for distant LOD tiers.
+    /// Builds a simplified proxy mesh enclosing this mesh's axis-aligned bounding box for distant LOD tiers.
     ///
     /// # Arguments
     ///
@@ -686,9 +712,9 @@ impl Mesh3D {
     /// - `Self` - Lightweight 12-triangle LOD proxy mesh.
     #[must_use]
     pub fn build_lod_proxy(&self, suffix: &str) -> Self {
-        let b: Aabb3D = self.get_bounds();
-        let size: Vec3 = b.get_max().sub(b.get_min());
-        let center: Vec3 = b.center();
+        let blue_val: AxisAlignedBox3D = self.get_bounds();
+        let size: Vec3 = blue_val.get_max().sub(blue_val.get_min());
+        let center: Vec3 = blue_val.center();
         let mut proxy: Self = Self::box_mesh(
             &format!("{}_{suffix}", self.get_name()),
             size.get_x().max(0.2),
@@ -697,10 +723,10 @@ impl Mesh3D {
             false,
             self.get_material(),
         );
-        for v in proxy.get_mut_vertices().iter_mut() {
-            v.set_position(v.get_position().add(center));
+        for item_val in proxy.get_mut_vertices().iter_mut() {
+            item_val.set_position(item_val.get_position().add(center));
         }
-        proxy.set_bounds(b);
+        proxy.set_bounds(blue_val);
         let meshlets: Vec<Meshlet3D> =
             Self::build_meshlets_from_parts(proxy.get_vertices(), proxy.get_indices());
         proxy.set_meshlets(meshlets);
@@ -736,12 +762,14 @@ impl Mesh3D {
                 scored.push((area2, tri));
             }
         }
-        scored.sort_unstable_by(|a: &(f32, [u32; 3]), b: &(f32, [u32; 3])| b.0.total_cmp(&a.0));
+        scored.sort_unstable_by(|alpha_val: &(f32, [u32; 3]), blue_val: &(f32, [u32; 3])| {
+            blue_val.0.total_cmp(&alpha_val.0)
+        });
         let keep: usize = (scored.len() / 2).max(12);
         let reduced: Vec<[u32; 3]> = scored
             .into_iter()
             .take(keep)
-            .map(|(_, t): (f32, [u32; 3])| t)
+            .map(|(_, blend_factor): (f32, [u32; 3])| blend_factor)
             .collect();
         Self::from_parts(
             format!("{}_{suffix}", self.get_name()),
@@ -898,16 +926,16 @@ impl ModelImporter3D {
                     model_name = parts[1].to_string();
                 }
                 "v" if parts.len() >= 4 => {
-                    let x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
-                    let y: f32 = parts[2].parse::<f32>().unwrap_or(0.0);
-                    let z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
-                    positions.push(Vec3::new(x, y, z));
+                    let pos_x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
+                    let pos_y: f32 = parts[2].parse::<f32>().unwrap_or(0.0);
+                    let pos_z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
+                    positions.push(Vec3::new(pos_x, pos_y, pos_z));
                 }
                 "vn" if parts.len() >= 4 => {
-                    let x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
-                    let y: f32 = parts[2].parse::<f32>().unwrap_or(1.0);
-                    let z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
-                    normals.push(Vec3::new(x, y, z).normalize());
+                    let coord_x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
+                    let coord_y: f32 = parts[2].parse::<f32>().unwrap_or(1.0);
+                    let coord_z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
+                    normals.push(Vec3::new(coord_x, coord_y, coord_z).normalize());
                 }
                 "f" if parts.len() >= 4 => {
                     let mut face_verts: Vec<(Vec3, Option<Vec3>)> =
@@ -916,7 +944,7 @@ impl ModelImporter3D {
                         let comps: Vec<&str> = token.split('/').collect();
                         let v_idx_raw: i32 = comps
                             .first()
-                            .and_then(|s: &&str| s.parse::<i32>().ok())
+                            .and_then(|source_val: &&str| source_val.parse::<i32>().ok())
                             .unwrap_or(0);
                         let p_opt: Option<Vec3> = if v_idx_raw > 0 {
                             positions.get((v_idx_raw - 1) as usize).copied()
@@ -932,7 +960,7 @@ impl ModelImporter3D {
                         };
                         let n_opt: Option<Vec3> = comps
                             .get(2)
-                            .and_then(|s: &&str| s.parse::<i32>().ok())
+                            .and_then(|scale_val: &&str| scale_val.parse::<i32>().ok())
                             .and_then(|n_raw: i32| {
                                 if n_raw > 0 {
                                     normals.get((n_raw - 1) as usize).copied()
@@ -945,10 +973,10 @@ impl ModelImporter3D {
                         }
                     }
                     if face_verts.len() >= 3 {
-                        for k in 1..(face_verts.len() - 1) {
+                        for entry_index in 1..(face_verts.len() - 1) {
                             let (p0, n0): (Vec3, Option<Vec3>) = face_verts[0];
-                            let (p1, n1): (Vec3, Option<Vec3>) = face_verts[k];
-                            let (p2, n2): (Vec3, Option<Vec3>) = face_verts[k + 1];
+                            let (p1, n1): (Vec3, Option<Vec3>) = face_verts[entry_index];
+                            let (p2, n2): (Vec3, Option<Vec3>) = face_verts[entry_index + 1];
                             let face_n: Vec3 = p1.sub(p0).cross(p2.sub(p0)).normalize();
                             let base: u32 = vertices.len() as u32;
                             vertices.push(Vertex3D::new(p0, n0.unwrap_or(face_n)));
@@ -995,7 +1023,7 @@ impl ModelImporter3D {
             .ok_or_else(|| ERR_GLTF_JSON.to_string())?;
         let name: String = root
             .get(GLTF_KEY_ASSET)
-            .and_then(|a: &Value| a.get(GLTF_KEY_GENERATOR))
+            .and_then(|alpha_val: &Value| alpha_val.get(GLTF_KEY_GENERATOR))
             .and_then(Value::as_str)
             .unwrap_or(MESH_GLTF_DEFAULT_NAME)
             .to_string();
@@ -1004,15 +1032,15 @@ impl ModelImporter3D {
             .get(GLTF_KEY_MATERIALS)
             .and_then(Value::as_array)
             .and_then(|arr: &Vec<Value>| arr.first())
-            .and_then(|m: &Value| m.get(GLTF_KEY_PBR))
+            .and_then(|matrix_elems: &Value| matrix_elems.get(GLTF_KEY_PBR))
         {
             if let Some(bc) = pbr.get(GLTF_KEY_BASE_COLOR).and_then(Value::as_array)
                 && bc.len() >= 3
             {
-                let r: f32 = bc[0].as_f64().unwrap_or(0.8) as f32;
-                let g: f32 = bc[1].as_f64().unwrap_or(0.8) as f32;
-                let b: f32 = bc[2].as_f64().unwrap_or(0.8) as f32;
-                mat.set_base_color(Vec3::new(r, g, b));
+                let red_val: f32 = bc[0].as_f64().unwrap_or(0.8) as f32;
+                let green_val: f32 = bc[1].as_f64().unwrap_or(0.8) as f32;
+                let blue_val: f32 = bc[2].as_f64().unwrap_or(0.8) as f32;
+                mat.set_base_color(Vec3::new(red_val, green_val, blue_val));
             }
             if let Some(met) = pbr.get(GLTF_KEY_METALLIC).and_then(Value::as_f64) {
                 mat.set_metallic((met as f32).clamp(0.0, 1.0));
@@ -1040,18 +1068,24 @@ impl ModelImporter3D {
                     let pos_vals: Vec<f32> = extras
                         .get(GLTF_KEY_POSITIONS)
                         .and_then(Value::as_array)
-                        .map(|a: &Vec<Value>| {
-                            a.iter()
-                                .filter_map(|v: &Value| v.as_f64().map(|n: f64| n as f32))
+                        .map(|first_val: &Vec<Value>| {
+                            first_val
+                                .iter()
+                                .filter_map(|item_val: &Value| {
+                                    item_val.as_f64().map(|item_count: f64| item_count as f32)
+                                })
                                 .collect()
                         })
                         .unwrap_or_default();
                     let idx_vals: Vec<u32> = extras
                         .get(GLTF_KEY_INDICES)
                         .and_then(Value::as_array)
-                        .map(|a: &Vec<Value>| {
-                            a.iter()
-                                .filter_map(|v: &Value| v.as_u64().map(|n: u64| n as u32))
+                        .map(|area_val: &Vec<Value>| {
+                            area_val
+                                .iter()
+                                .filter_map(|tex_v: &Value| {
+                                    tex_v.as_u64().map(|node_entry: u64| node_entry as u32)
+                                })
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -1068,11 +1102,11 @@ impl ModelImporter3D {
                             let p0: Vec3 = raw_pts[i0];
                             let p1: Vec3 = raw_pts[i1];
                             let p2: Vec3 = raw_pts[i2];
-                            let n: Vec3 = p1.sub(p0).cross(p2.sub(p0)).normalize();
+                            let vec_value: Vec3 = p1.sub(p0).cross(p2.sub(p0)).normalize();
                             let base: u32 = verts.len() as u32;
-                            verts.push(Vertex3D::new(p0, n));
-                            verts.push(Vertex3D::new(p1, n));
-                            verts.push(Vertex3D::new(p2, n));
+                            verts.push(Vertex3D::new(p0, vec_value));
+                            verts.push(Vertex3D::new(p1, vec_value));
+                            verts.push(Vertex3D::new(p2, vec_value));
                             tris.push([base, base + 1, base + 2]);
                         }
                     }

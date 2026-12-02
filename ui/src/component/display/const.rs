@@ -20,10 +20,10 @@ pub(crate) const TABLE_BODY_FONT_SIZE: f32 = 13.0;
 pub(crate) const TABLE_HEADER_TITLE: &str = "Table";
 
 /// Accessibility label for the `EuvTable` fullscreen toggle button.
-pub(crate) const TABLE_BTN_FULLSCREEN: &str = "Fullscreen";
+pub(crate) const TABLE_BUTTON_FULLSCREEN: &str = "Fullscreen";
 
 /// Accessibility label for the `EuvTable` fullscreen modal close button.
-pub(crate) const TABLE_BTN_CLOSE: &str = "Close";
+pub(crate) const TABLE_BUTTON_CLOSE: &str = "Close";
 
 /// Overlay stack identifier for the `EuvTable` fullscreen modal portal.
 pub(crate) const TABLE_FULLSCREEN_OVERLAY_NAME: &str = "EuvTableFullscreen";

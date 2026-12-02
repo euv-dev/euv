@@ -37,7 +37,7 @@ impl MarkdownStudioPage {
         let box_style: Style = style! {
             AlignItems::Center
             Overflow::Hidden
-            width: Length::Percent(100.0)
+            Width(Length::Percent(100.0))
         };
         let on_copy_cb = move |copied_source: &str| {
             let _: usize = copied_source.len();
@@ -83,9 +83,10 @@ pub(crate) const MD_SAMPLE_JSON: &str = r##"{
 pub(crate) const MD_SAMPLE_DIFF: &str = r##"@@ -1,4 +1,5 @@
 -let style = Style::empty().align(AlignItems::Center).overflow(Overflow::Hidden);
 +let style = style! {
-+    AlignItems::Center
-+    Overflow::Hidden
-+};
+    +    AlignItems::Center
+    +    Overflow::Hidden
+    +
+};
 -impl Mountable for MyPage { fn mount(self, ctx: &mut BuildContext) -> NodeId { ... } }
 +#[component(retention = Freeze)]
 +impl MyPage { fn render(&self) -> NodeId { view! { ... } } }"##;
@@ -106,7 +107,9 @@ Second line starts directly beneath via trailing two-space break. :check:
 > Inactive showcase routes use `PageRetention::Freeze` — reactive effects, scroll offsets, and 3D engines persist at 0% CPU until resumed.
 
 > [!WARNING]
-> :warning: Always place each style statement inside `style! { ... }` on its own line without semicolons.
+> :warning: Always place each style statement inside `style! {
+    ...
+}` on its own line without semicolons.
 
 > [!CAUTION]
 > :fire: Legacy `Mountable` and `Style::empty()` APIs have been removed in favor of `Component`, `Lifecycle`, and `Style::default()`.
@@ -191,3 +194,13 @@ pub(crate) const MD_FILE_TS: &str = "src/pipeline.ts";
 pub(crate) const MD_FILE_JSON: &str = "eva-theme.json";
 pub(crate) const MD_FILE_DIFF: &str = "refactor.patch";
 pub(crate) const MD_CODE_MAX_HEIGHT: f32 = 220.0;
+
+pub(crate) const MD_LINK_BENCH_TITLE: &str = "Hyperlink & WebView Test Bench";
+pub(crate) const MD_LINK_BENCH_SUB: &str = "Test opening links inside an embedded bottom half-sheet WebView drawer or launching via the system default browser.";
+pub(crate) const MD_LINK_MODE_WEBVIEW: &str = "WebView Sheet";
+pub(crate) const MD_LINK_MODE_BROWSER: &str = "System Browser";
+pub(crate) const MD_BTN_OPEN_WEBVIEW: &str = "Open WebView Drawer";
+pub(crate) const MD_BTN_OPEN_BROWSER: &str = "Open Default Browser";
+pub(crate) const MD_WEBVIEW_SHEET_TITLE: &str = "Embedded WebView Preview";
+pub(crate) const MD_TEST_WEBVIEW_URL: &str = "https://euv.ltpp.vip/docs/markdown";
+pub(crate) const MD_TEST_BROWSER_URL: &str = "https://euv.ltpp.vip";

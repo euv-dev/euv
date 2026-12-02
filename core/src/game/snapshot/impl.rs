@@ -1,21 +1,21 @@
 use super::*;
 
 /// Construction, zero-allocation in-place capture, discontinuity handling, and interpolation sampling for `DoubleBufferedSnapshot`.
-impl<S> DoubleBufferedSnapshot<S>
+impl<TextValue> DoubleBufferedSnapshot<TextValue>
 where
-    S: Clone,
+    TextValue: Clone,
 {
     /// Initializes a three-slot double-buffered snapshot store with `initial` across all persistent slots.
     ///
     /// # Arguments
     ///
-    /// - `S` - Initial simulation state snapshot.
+    /// - `TextValue` - Initial simulation state snapshot.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized three-slot snapshot buffer.
     #[must_use]
-    pub fn new(initial: S) -> Self {
+    pub fn new(initial: TextValue) -> Self {
         Self {
             prev_state: initial.clone(),
             interp_scratch: initial.clone(),
@@ -31,9 +31,9 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Mutable snapshot buffer.
-    /// - `S` - New immutable simulation state snapshot.
-    pub fn commit(&mut self, next: S) {
-        let mut incoming: S = next;
+    /// - `TextValue` - New immutable simulation state snapshot.
+    pub fn commit(&mut self, next: TextValue) {
+        let mut incoming: TextValue = next;
         swap(self.get_mut_curr_state(), &mut incoming);
         self.set_prev_state(incoming);
         let next_tick: u64 = self.get_tick().wrapping_add(1);
@@ -46,10 +46,10 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Mutable snapshot buffer.
-    /// - `F` - Closure overwriting the recycled `&mut S` slot in place.
-    pub fn capture_into<F>(&mut self, capture_fn: F)
+    /// - `CallbackFn` - Closure overwriting the recycled `&mut S` slot in place.
+    pub fn capture_into<CallbackFn>(&mut self, capture_fn: CallbackFn)
     where
-        F: FnOnce(&mut S),
+        CallbackFn: FnOnce(&mut TextValue),
     {
         let Self {
             prev_state,
@@ -68,10 +68,10 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Mutable snapshot buffer.
-    /// - `F` - Closure overwriting `curr_state` in place.
-    pub fn capture_discontinuous_into<F>(&mut self, capture_fn: F)
+    /// - `CallbackFn` - Closure overwriting `curr_state` in place.
+    pub fn capture_discontinuous_into<CallbackFn>(&mut self, capture_fn: CallbackFn)
     where
-        F: FnOnce(&mut S),
+        CallbackFn: FnOnce(&mut TextValue),
     {
         let Self { curr_state, .. } = self;
         capture_fn(curr_state);
@@ -86,8 +86,8 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Mutable snapshot buffer.
-    /// - `S` - New immutable simulation state snapshot.
-    pub fn commit_discontinuous(&mut self, next: S) {
+    /// - `TextValue` - New immutable simulation state snapshot.
+    pub fn commit_discontinuous(&mut self, next: TextValue) {
         let next_tick: u64 = self.get_tick().wrapping_add(1);
         self.set_prev_state(next.clone());
         self.set_curr_state(next);
@@ -102,10 +102,10 @@ where
     ///
     /// - `&Self` - Snapshot buffer reference.
     /// - `f32` - Normalized interpolation factor between previous and current fixed steps.
-    /// - `&mut S` - Persistent destination snapshot overwritten in place.
-    pub fn sample_into(&self, alpha: f32, out: &mut S)
+    /// - `&mut TextValue` - Persistent destination snapshot overwritten in place.
+    pub fn sample_into(&self, alpha: f32, out: &mut TextValue)
     where
-        S: InterpolatableState,
+        TextValue: InterpolatableState,
     {
         let clamped: f32 = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
@@ -136,11 +136,11 @@ where
     ///
     /// # Returns
     ///
-    /// - `&S` - Borrowed interpolated snapshot stored in the persistent scratch slot.
+    /// - `&TextValue` - Borrowed interpolated snapshot stored in the persistent scratch slot.
     #[must_use]
-    pub fn sample_cached(&mut self, alpha: f32) -> &S
+    pub fn sample_cached(&mut self, alpha: f32) -> &TextValue
     where
-        S: InterpolatableState,
+        TextValue: InterpolatableState,
     {
         let clamped: f32 = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
@@ -175,11 +175,11 @@ where
     ///
     /// # Returns
     ///
-    /// - `S` - Interpolated snapshot or exact `curr_state` on discontinuities.
+    /// - `TextValue` - Interpolated snapshot or exact `curr_state` on discontinuities.
     #[must_use]
-    pub fn sample(&self, alpha: f32) -> S
+    pub fn sample(&self, alpha: f32) -> TextValue
     where
-        S: InterpolatableState,
+        TextValue: InterpolatableState,
     {
         let clamped: f32 = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
@@ -296,11 +296,11 @@ impl InterpolatableState for World2DSnapshot {
     /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
     /// - `&mut Self` - Pre-allocated destination 2D snapshot overwritten in place.
     fn interpolate_into(&self, next: &Self, alpha: f32, out: &mut Self) {
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         let camera: Camera2D = if next.get_camera_cut() {
             next.get_camera()
         } else {
-            self.get_camera().lerp(next.get_camera(), k)
+            self.get_camera().lerp(next.get_camera(), entry_index)
         };
         out.set_tick(next.get_tick());
         out.set_camera(camera);
@@ -323,7 +323,7 @@ impl InterpolatableState for World2DSnapshot {
                 let not_fresh_spawn: bool = curr.get_spawn_tick() <= prev_tick;
                 if same_entity && no_teleport && not_fresh_spawn {
                     let interp_tr: EntityTransform =
-                        prev.get_transform().lerp(curr.get_transform(), k);
+                        prev.get_transform().lerp(curr.get_transform(), entry_index);
                     blended.set_transform(interp_tr);
                 }
             }
@@ -382,15 +382,15 @@ impl InterpolatableState for SkeletonPoseSnapshot {
             out.copy_from_snapshot(next);
             return;
         }
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         out.set_cut(false);
         let dst: &mut Vec<Transform3D> = out.get_mut_joint_transforms();
         dst.clear();
         if dst.capacity() < next_joints.len() {
             dst.reserve(next_joints.len() - dst.capacity());
         }
-        for (a, b) in prev_joints.iter().copied().zip(next_joints.iter().copied()) {
-            dst.push(a.lerp_shortest_angle(b, k));
+        for (alpha_val, blue_val) in prev_joints.iter().copied().zip(next_joints.iter().copied()) {
+            dst.push(alpha_val.lerp_shortest_angle(blue_val, entry_index));
         }
     }
 
@@ -550,8 +550,8 @@ impl InterpolatableState for World3DSnapshot {
         let src_skels: &[SkeletonPoseSnapshot] = src.get_skeletons().as_slice();
         let dst_skels: &mut Vec<SkeletonPoseSnapshot> = self.get_mut_skeletons();
         dst_skels.resize_with(src_skels.len(), SkeletonPoseSnapshot::default);
-        for (dst, s) in dst_skels.iter_mut().zip(src_skels.iter()) {
-            dst.copy_from_snapshot(s);
+        for (dst, source_val) in dst_skels.iter_mut().zip(src_skels.iter()) {
+            dst.copy_from_snapshot(source_val);
         }
         let evs: &mut Vec<DiscreteGameEvent> = self.get_mut_discrete_events();
         evs.clear();
@@ -567,11 +567,11 @@ impl InterpolatableState for World3DSnapshot {
     /// - `f32` - Normalized interpolation factor in `[0.0, 1.0]`.
     /// - `&mut Self` - Pre-allocated destination 3D snapshot overwritten in place.
     fn interpolate_into(&self, next: &Self, alpha: f32, out: &mut Self) {
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         let camera: Camera3D = if next.get_camera_cut() {
             next.get_camera()
         } else {
-            self.get_camera().lerp(next.get_camera(), k)
+            self.get_camera().lerp(next.get_camera(), entry_index)
         };
         out.set_tick(next.get_tick());
         out.set_camera(camera);
@@ -594,7 +594,7 @@ impl InterpolatableState for World3DSnapshot {
                 if continuous {
                     blended.set_transform(
                         prev.get_transform()
-                            .lerp_shortest_angle(curr.get_transform(), k),
+                            .lerp_shortest_angle(curr.get_transform(), entry_index),
                     );
                 }
             }
@@ -606,7 +606,7 @@ impl InterpolatableState for World3DSnapshot {
         out_skels.resize_with(next_skels.len(), SkeletonPoseSnapshot::default);
         for (idx, curr_sk) in next_skels.iter().enumerate() {
             if let Some(prev_sk) = prev_skels.get(idx) {
-                prev_sk.interpolate_into(curr_sk, k, &mut out_skels[idx]);
+                prev_sk.interpolate_into(curr_sk, entry_index, &mut out_skels[idx]);
             } else {
                 out_skels[idx].copy_from_snapshot(curr_sk);
             }

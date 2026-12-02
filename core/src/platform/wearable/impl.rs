@@ -39,12 +39,17 @@ impl WearableVendor {
     pub fn from_str_id(name: &str) -> Option<Self> {
         let lower: String = name.trim().to_ascii_lowercase();
         match lower.as_str() {
-            WEARABLE_VENDOR_WEAR_OS => Some(Self::WearOs),
-            WEARABLE_VENDOR_WATCH_OS => Some(Self::WatchOs),
-            WEARABLE_VENDOR_HARMONY_WATCH | WEARABLE_ALIAS_HARMONY_WEARABLE => {
-                Some(Self::HarmonyWatch)
+            WEARABLE_VENDOR_WEAR_OS
+            | WEARABLE_ALIAS_SAMSUNG_WATCH
+            | WEARABLE_ALIAS_GALAXY_WATCH
+            | WEARABLE_ALIAS_PIXEL_WATCH => Some(Self::WearOs),
+            WEARABLE_VENDOR_WATCH_OS | WEARABLE_ALIAS_APPLE_WATCH => Some(Self::WatchOs),
+            WEARABLE_VENDOR_HARMONY_WATCH
+            | WEARABLE_ALIAS_HARMONY_WEARABLE
+            | WEARABLE_ALIAS_HUAWEI_WATCH => Some(Self::HarmonyWatch),
+            WEARABLE_VENDOR_HYPEROS_VELA | WEARABLE_ALIAS_VELA | WEARABLE_ALIAS_MI_WATCH => {
+                Some(Self::HyperOsVela)
             }
-            WEARABLE_VENDOR_HYPEROS_VELA | WEARABLE_ALIAS_VELA => Some(Self::HyperOsVela),
             WEARABLE_VENDOR_OPPO_WATCH | WEARABLE_ALIAS_OPPO | WEARABLE_ALIAS_COLOROS_WATCH => {
                 Some(Self::OppoColorOsWatch)
             }
@@ -555,9 +560,9 @@ impl WearablePlatform {
         if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
             rec.set_ambient_tick_count(rec.get_ambient_tick_count().saturating_add(1));
         }
-        let ev: WindowEvent = WindowEvent::RedrawRequested(wid);
-        self.get_mut_pending_events().push(ev.clone());
-        Some(ev)
+        let window_event: WindowEvent = WindowEvent::RedrawRequested(wid);
+        self.get_mut_pending_events().push(window_event.clone());
+        Some(window_event)
     }
 
     /// Transitions the watch into full `ScreenOff` background freeze (0% CPU/GPU).
@@ -701,15 +706,15 @@ impl WindowController for WearablePlatform {
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let s: f32 = rec.get_state().get_scale_factor();
+                    let source_val: f32 = rec.get_state().get_scale_factor();
                     rec.get_mut_config().set_size(width.max(1), height.max(1));
                     rec.get_mut_state()
                         .set_logical_width(width.max(1) as f32)
                         .set_logical_height(height.max(1) as f32)
-                        .set_physical_width(((width.max(1) as f32) * s).round() as u32)
-                        .set_physical_height(((height.max(1) as f32) * s).round() as u32)
+                        .set_physical_width(((width.max(1) as f32) * source_val).round() as u32)
+                        .set_physical_height(((height.max(1) as f32) * source_val).round() as u32)
                         .set_safe_area(safe);
-                    s
+                    source_val
                 };
                 self.get_mut_pending_events().push(WindowEvent::Resized(
                     id,

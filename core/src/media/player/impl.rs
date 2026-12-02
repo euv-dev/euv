@@ -55,17 +55,17 @@ impl GifAnimation {
             Color::hex(0x34D399),
         ];
         let mut frames: Vec<MediaFrame> = Vec::with_capacity(8);
-        for i in 0..8 {
+        for item_index in 0..8 {
             frames.push(MediaFrame {
                 image: MediaCodecRegistry::synthesize_frame(
                     220,
                     124,
                     Color::hex(0x111827),
-                    accents[i % accents.len()],
-                    i,
+                    accents[item_index % accents.len()],
+                    item_index,
                 ),
                 delay_ms: 120,
-                timestamp_secs: (i as f32) * 0.12,
+                timestamp_secs: (item_index as f32) * 0.12,
             });
         }
         Self {
@@ -143,7 +143,7 @@ impl GifAnimation {
         self.get_frames()
             .get(self.get_current_frame())
             .or_else(|| self.get_frames().first())
-            .map(|f: &MediaFrame| f.get_image().clone())
+            .map(|factor_val: &MediaFrame| factor_val.get_image().clone())
             .unwrap_or_else(|| ImageBuffer::solid(64, 64, Color::hex(0x0F172A)))
     }
 }
@@ -165,17 +165,17 @@ impl LivePhotoAsset {
             0,
         );
         let mut motion_frames: Vec<MediaFrame> = Vec::with_capacity(6);
-        for i in 0..6 {
+        for item_index in 0..6 {
             motion_frames.push(MediaFrame {
                 image: MediaCodecRegistry::synthesize_frame(
                     240,
                     135,
                     Color::hex(0x1E1B4B),
                     Color::hex(0xF59E0B),
-                    i + 1,
+                    item_index + 1,
                 ),
                 delay_ms: 110,
-                timestamp_secs: (i as f32) * 0.11,
+                timestamp_secs: (item_index as f32) * 0.11,
             });
         }
         Self {
@@ -275,17 +275,17 @@ impl VideoTrack {
             Color::hex(0xEC4899),
             Color::hex(0x10B981),
         ];
-        for i in 0..12 {
+        for item_index in 0..12 {
             frames.push(MediaFrame {
                 image: MediaCodecRegistry::synthesize_frame(
                     280,
                     158,
                     Color::hex(0x090D16),
-                    palette[i % palette.len()],
-                    i + 1,
+                    palette[item_index % palette.len()],
+                    item_index + 1,
                 ),
                 delay_ms: 1000,
-                timestamp_secs: i as f32,
+                timestamp_secs: item_index as f32,
             });
         }
         Self {
@@ -394,7 +394,7 @@ impl VideoTrack {
                 decoded_frames.push(frame);
             }
         }
-        decoded_frames.sort_by_key(|f: &DecodedVideoFrame| f.get_pts_us());
+        decoded_frames.sort_by_key(|factor_val: &DecodedVideoFrame| factor_val.get_pts_us());
         let mut frames: Vec<MediaFrame> = Vec::with_capacity(decoded_frames.len());
         for frame in decoded_frames.into_iter() {
             let delay_ms: u32 = ((frame.get_duration_us() / 1_000) as u32).max(1);
@@ -410,7 +410,7 @@ impl VideoTrack {
         }
         let poster: ImageBuffer = frames
             .first()
-            .map(|f: &MediaFrame| f.get_image().clone())
+            .map(|callback_ref: &MediaFrame| callback_ref.get_image().clone())
             .unwrap_or_else(|| {
                 ImageBuffer::solid(
                     config.get_width(),
@@ -428,10 +428,10 @@ impl VideoTrack {
         let duration_secs: f32 = (demuxer.get_movie_duration_us() as f32) / 1_000_000.0;
         let audio_info: Option<&Mp4TrackInfo> = demuxer.audio_track();
         let sample_rate_hz: u32 = audio_info
-            .map(|a: &Mp4TrackInfo| a.get_sample_rate_hz())
+            .map(|alpha_val: &Mp4TrackInfo| alpha_val.get_sample_rate_hz())
             .unwrap_or(0);
         let channels: u16 = audio_info
-            .map(|a: &Mp4TrackInfo| a.get_channels())
+            .map(|first_val: &Mp4TrackInfo| first_val.get_channels())
             .unwrap_or(0);
         Ok(Self {
             metadata: MediaMetadata {
@@ -542,10 +542,12 @@ impl AudioTrack {
         wav.extend_from_slice(&16_u16.to_le_bytes());
         wav.extend_from_slice(MAGIC_WAV_DATA);
         wav.extend_from_slice(&data_bytes.to_le_bytes());
-        for i in 0..sample_count {
-            let t: f32 = (i as f32) / (sample_rate as f32);
-            let env: f32 = 0.35 + 0.65 * (t * 1.4).sin().abs();
-            let sig: f32 = ((t * 440.0 * TAU).sin() * 0.55 + (t * 659.25 * TAU).sin() * 0.35) * env;
+        for item_index in 0..sample_count {
+            let blend_factor: f32 = (item_index as f32) / (sample_rate as f32);
+            let env: f32 = 0.35 + 0.65 * (blend_factor * 1.4).sin().abs();
+            let sig: f32 = ((blend_factor * 440.0 * TAU).sin() * 0.55
+                + (blend_factor * 659.25 * TAU).sin() * 0.35)
+                * env;
             let s16: i16 = (sig.clamp(-1.0, 1.0) * 28_000.0) as i16;
             wav.extend_from_slice(&s16.to_le_bytes());
         }

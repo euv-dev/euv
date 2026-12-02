@@ -2,12 +2,12 @@ use super::*;
 
 /// Scoped reactive local component state automatically disposed on unmount and frozen/resumed with its owning `Scope`.
 #[derive(Debug)]
-pub struct LocalState<T>
+pub struct LocalState<ValueType>
 where
-    T: 'static,
+    ValueType: 'static,
 {
     /// Underlying scope-owned fine-grained signal.
-    pub(crate) signal: Signal<T>,
+    pub(crate) signal: Signal<ValueType>,
 }
 
 /// App-wide reactive global state registry supporting type-keyed and named singleton stores plus scope-aware `watch` observers.

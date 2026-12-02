@@ -16,16 +16,16 @@ pub struct DiscreteGameEvent {
 
 /// Three-slot double-buffered snapshot store decoupling fixed-step simulation commits from zero-allocation high-refresh render interpolation.
 #[derive(Clone, Data, Debug, PartialEq)]
-pub struct DoubleBufferedSnapshot<S> {
+pub struct DoubleBufferedSnapshot<TextValue> {
     /// Persistent snapshot slot captured at the previous fixed simulation step.
-    pub(crate) prev_state: S,
+    pub(crate) prev_state: TextValue,
     /// Persistent snapshot slot captured at the latest fixed simulation step.
-    pub(crate) curr_state: S,
+    pub(crate) curr_state: TextValue,
     /// Third persistent scratch slot overwritten in place during zero-allocation `sample_cached` calls.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) interp_scratch: S,
+    pub(crate) interp_scratch: TextValue,
     /// Monotonic simulation tick counter incremented on every commit.
     #[get(type(copy))]
     pub(crate) tick: u64,

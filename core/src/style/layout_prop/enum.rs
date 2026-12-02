@@ -108,7 +108,7 @@ pub enum Overflow {
     Scroll,
 }
 
-/// Responsive layout breakpoint class unified across all 7 platforms.
+/// Responsive layout breakpoint class unified across all target platforms.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Breakpoint {
     /// Compact viewport (`< 768px`, phones and narrow split-views).

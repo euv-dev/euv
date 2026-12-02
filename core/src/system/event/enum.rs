@@ -58,7 +58,7 @@ pub enum NetworkStatus {
     Unknown,
 }
 
-/// Unified cross-platform system and lifecycle event smoothing all 7-platform OS differences.
+/// Unified cross-platform system and lifecycle event smoothing cross-platform OS differences.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
     /// Active window or routed page became visually presented.

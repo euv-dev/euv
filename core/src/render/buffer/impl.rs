@@ -14,12 +14,14 @@ impl Framebuffer {
     /// - `Self` - Allocated framebuffer.
     #[must_use]
     pub fn allocate(width: u32, height: u32) -> Self {
-        let w: u32 = width.max(1);
-        let h: u32 = height.max(1);
-        let byte_len: usize = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        let width_val: u32 = width.max(1);
+        let height_val: u32 = height.max(1);
+        let byte_len: usize = (width_val as usize)
+            .saturating_mul(height_val as usize)
+            .saturating_mul(4);
         Self {
-            width: w,
-            height: h,
+            width: width_val,
+            height: height_val,
             pixels: vec![0; byte_len],
         }
     }
@@ -50,14 +52,16 @@ impl Framebuffer {
     ///
     /// - `bool` - True if dimensions changed and buffer was resized.
     pub fn resize(&mut self, width: u32, height: u32) -> bool {
-        let w: u32 = width.max(1);
-        let h: u32 = height.max(1);
-        if self.get_width() == w && self.get_height() == h {
+        let width_val: u32 = width.max(1);
+        let height_val: u32 = height.max(1);
+        if self.get_width() == width_val && self.get_height() == height_val {
             return false;
         }
-        self.set_width(w);
-        self.set_height(h);
-        let byte_len: usize = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        self.set_width(width_val);
+        self.set_height(height_val);
+        let byte_len: usize = (width_val as usize)
+            .saturating_mul(height_val as usize)
+            .saturating_mul(4);
         self.get_mut_pixels().resize(byte_len, 0);
         true
     }
@@ -81,27 +85,30 @@ impl Framebuffer {
     /// - `u32` - Exclusive end X pixel coordinate.
     /// - `u32` - Row Y pixel coordinate.
     /// - `Color` - Foreground color to write or alpha-blend.
-    pub fn fill_span(&mut self, x0: u32, x1: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
+    pub fn fill_span(&mut self, x0: u32, x1: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
         let width: u32 = self.get_width();
         let height: u32 = self.get_height();
-        if sa == 0 || y >= height || x0 >= x1 || x0 >= width {
+        if sa == 0 || pos_y >= height || x0 >= x1 || x0 >= width {
             return;
         }
         let end_x: u32 = x1.min(width);
-        let row_base: usize = (y as usize) * (width as usize);
+        let row_base: usize = (pos_y as usize) * (width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = self.get_mut_pixels().get_mut(start_byte..end_byte) else {
             return;
         };
         if sa == 255 {
-            fill_rgba_span_32(span, [color.get_r(), color.get_g(), color.get_b(), 255]);
+            fill_rgba_span_32(
+                span,
+                [color.get_red(), color.get_green(), color.get_blue(), 255],
+            );
             return;
         }
-        let sr: u32 = color.get_r() as u32;
-        let sg: u32 = color.get_g() as u32;
-        let sb: u32 = color.get_b() as u32;
+        let sr: u32 = color.get_red() as u32;
+        let sg: u32 = color.get_green() as u32;
+        let sb: u32 = color.get_blue() as u32;
         let sa_u32: u32 = sa as u32;
         let inv_a: u32 = 255 - sa_u32;
         for px in span.as_chunks_mut::<4>().0.iter_mut() {
@@ -129,29 +136,29 @@ impl Framebuffer {
     /// - `u32` - Exclusive end X pixel coordinate.
     /// - `u32` - Row Y pixel coordinate.
     /// - `Color` - Foreground color to write or linear-light blend.
-    pub fn fill_span_linear(&mut self, x0: u32, x1: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
+    pub fn fill_span_linear(&mut self, x0: u32, x1: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
         let width: u32 = self.get_width();
         let height: u32 = self.get_height();
-        if sa == 0 || y >= height || x0 >= x1 || x0 >= width {
+        if sa == 0 || pos_y >= height || x0 >= x1 || x0 >= width {
             return;
         }
         if sa == 255 {
-            self.fill_span(x0, x1, y, color);
+            self.fill_span(x0, x1, pos_y, color);
             return;
         }
         let end_x: u32 = x1.min(width);
-        let row_base: usize = (y as usize) * (width as usize);
+        let row_base: usize = (pos_y as usize) * (width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = self.get_mut_pixels().get_mut(start_byte..end_byte) else {
             return;
         };
-        let a: f32 = (sa as f32) * (1.0 / 255.0);
-        let inv_a: f32 = 1.0 - a;
-        let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize] * a;
-        let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize] * a;
-        let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize] * a;
+        let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize] * alpha_val;
+        let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize] * alpha_val;
+        let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize] * alpha_val;
         let sa_u32: u32 = sa as u32;
         let inv_a_u32: u32 = 255 - sa_u32;
         for px in span.as_chunks_mut::<4>().0.iter_mut() {
@@ -185,7 +192,7 @@ impl Framebuffer {
     pub fn blend_glyph_row(&mut self, dx: u32, dy: u32, coverage: &[u8], color: Color) -> usize {
         let width: u32 = self.get_width();
         let height: u32 = self.get_height();
-        if color.get_a() == 0 || dy >= height || dx >= width || coverage.is_empty() {
+        if color.get_alpha() == 0 || dy >= height || dx >= width || coverage.is_empty() {
             return 0;
         }
         let max_len: usize = ((width - dx) as usize).min(coverage.len());
@@ -209,11 +216,11 @@ impl Framebuffer {
     ///
     /// - `Option<Color>` - Pixel color if within bounds.
     #[must_use]
-    pub fn get_pixel(&self, x: u32, y: u32) -> Option<Color> {
-        if x >= self.get_width() || y >= self.get_height() {
+    pub fn get_pixel(&self, pos_x: u32, pos_y: u32) -> Option<Color> {
+        if pos_x >= self.get_width() || pos_y >= self.get_height() {
             return None;
         }
-        let offset: usize = ((y as usize) * (self.get_width() as usize) + (x as usize)) * 4;
+        let offset: usize = ((pos_y as usize) * (self.get_width() as usize) + (pos_x as usize)) * 4;
         let slice: &[u8] = self.get_pixels().get(offset..offset + 4)?;
         Some(Color::new(slice[0], slice[1], slice[2], slice[3]))
     }
@@ -227,34 +234,40 @@ impl Framebuffer {
     /// - `u32` - Y pixel coordinate.
     /// - `Color` - Foreground color to composite.
     /// - `f32` - Normalized dither offset in `[-0.5, 0.5]` to eliminate 8-bit banding.
-    pub fn blend_pixel_linear_dithered(&mut self, x: u32, y: u32, color: Color, dither: f32) {
-        let sa: u8 = color.get_a();
-        if sa == 0 || x >= self.get_width() || y >= self.get_height() {
+    pub fn blend_pixel_linear_dithered(
+        &mut self,
+        pos_x: u32,
+        pos_y: u32,
+        color: Color,
+        dither: f32,
+    ) {
+        let sa: u8 = color.get_alpha();
+        if sa == 0 || pos_x >= self.get_width() || pos_y >= self.get_height() {
             return;
         }
-        let offset: usize = ((y as usize) * (self.get_width() as usize) + (x as usize)) * 4;
+        let offset: usize = ((pos_y as usize) * (self.get_width() as usize) + (pos_x as usize)) * 4;
         let pixels: &mut [u8] = self.get_mut_pixels().as_mut_slice();
         if offset + 4 > pixels.len() {
             return;
         }
         if sa == 255 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
-        let a: f32 = (sa as f32) * (1.0 / 255.0);
-        let inv_a: f32 = 1.0 - a;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize];
+        let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
+        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
+        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
         let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
         let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
         let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
         let dq: i32 = (dither * 16.0) as i32 + 8;
         pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
@@ -276,43 +289,43 @@ impl Framebuffer {
     /// - `f32` - Normalized dither offset in `[-0.5, 0.5]`.
     pub fn blend_pixel_f32_dithered(
         &mut self,
-        x: u32,
-        y: u32,
+        pos_x: u32,
+        pos_y: u32,
         color: Color,
         alpha_f: f32,
         dither: f32,
     ) {
-        if alpha_f <= 0.0002 || x >= self.get_width() || y >= self.get_height() {
+        if alpha_f <= 0.0002 || pos_x >= self.get_width() || pos_y >= self.get_height() {
             return;
         }
-        let offset: usize = ((y as usize) * (self.get_width() as usize) + (x as usize)) * 4;
+        let offset: usize = ((pos_y as usize) * (self.get_width() as usize) + (pos_x as usize)) * 4;
         let pixels: &mut [u8] = self.get_mut_pixels().as_mut_slice();
         if offset + 4 > pixels.len() {
             return;
         }
-        let a: f32 = alpha_f.clamp(0.0, 1.0);
-        if a >= 0.9995 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+        let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+        if alpha_val >= 0.9995 {
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
-        let inv_a: f32 = 1.0 - a;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize];
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
+        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
+        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
         let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
         let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
         let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
         let dq: i32 = (dither * 16.0) as i32 + 8;
         pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        let sa_u32: u32 = (a * 255.0) as u32;
+        let sa_u32: u32 = (alpha_val * 255.0) as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
     }
@@ -325,20 +338,20 @@ impl Framebuffer {
     /// - `u32` - X pixel coordinate.
     /// - `u32` - Y pixel coordinate.
     /// - `Color` - Foreground color to composite.
-    pub fn blend_pixel(&mut self, x: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
-        if sa == 0 || x >= self.get_width() || y >= self.get_height() {
+    pub fn blend_pixel(&mut self, pos_x: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
+        if sa == 0 || pos_x >= self.get_width() || pos_y >= self.get_height() {
             return;
         }
-        let offset: usize = ((y as usize) * (self.get_width() as usize) + (x as usize)) * 4;
+        let offset: usize = ((pos_y as usize) * (self.get_width() as usize) + (pos_x as usize)) * 4;
         let pixels: &mut [u8] = self.get_mut_pixels().as_mut_slice();
         if offset + 4 > pixels.len() {
             return;
         }
         if sa == 255 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
@@ -349,10 +362,10 @@ impl Framebuffer {
             pixels[offset + 3],
         );
         let blended: Color = color.blend_over(dst);
-        pixels[offset] = blended.get_r();
-        pixels[offset + 1] = blended.get_g();
-        pixels[offset + 2] = blended.get_b();
-        pixels[offset + 3] = blended.get_a();
+        pixels[offset] = blended.get_red();
+        pixels[offset + 1] = blended.get_green();
+        pixels[offset + 2] = blended.get_blue();
+        pixels[offset + 3] = blended.get_alpha();
     }
 
     /// Converts RGBA8 pixels into BGRA8 byte order required by Win32 GDI, X11, and Cocoa/Metal.
@@ -371,19 +384,33 @@ impl Framebuffer {
         let mut out: Vec<u8> = vec![0u8; len];
         let (src_wide, src_tail): (&[[u8; 16]], &[u8]) = src[..len].as_chunks::<16>();
         let (dst_wide, dst_tail): (&mut [[u8; 16]], &mut [u8]) = out.as_chunks_mut::<16>();
-        for (s, d) in src_wide.iter().zip(dst_wide.iter_mut()) {
-            *d = [
-                s[2], s[1], s[0], s[3], s[6], s[5], s[4], s[7], s[10], s[9], s[8], s[11], s[14],
-                s[13], s[12], s[15],
+        for (source_val, delta_val) in src_wide.iter().zip(dst_wide.iter_mut()) {
+            *delta_val = [
+                source_val[2],
+                source_val[1],
+                source_val[0],
+                source_val[3],
+                source_val[6],
+                source_val[5],
+                source_val[4],
+                source_val[7],
+                source_val[10],
+                source_val[9],
+                source_val[8],
+                source_val[11],
+                source_val[14],
+                source_val[13],
+                source_val[12],
+                source_val[15],
             ];
         }
-        for (s, d) in src_tail
+        for (scale_val, distance_val) in src_tail
             .as_chunks::<4>()
             .0
             .iter()
             .zip(dst_tail.as_chunks_mut::<4>().0.iter_mut())
         {
-            *d = [s[2], s[1], s[0], s[3]];
+            *distance_val = [scale_val[2], scale_val[1], scale_val[0], scale_val[3]];
         }
         out
     }
@@ -401,14 +428,14 @@ impl Framebuffer {
     /// - `u64` - Deterministic endian-independent hash for tile `(tx, ty)`.
     #[must_use]
     pub(crate) fn hash_tile_fnv1a(&self, tx: u32, ty: u32) -> u64 {
-        let w: u32 = self.get_width();
-        let h: u32 = self.get_height();
-        let x0: usize = (tx.saturating_mul(FB_HASH_TILE_W) as usize).min(w as usize);
-        let x1: usize = (x0.saturating_add(FB_HASH_TILE_W as usize)).min(w as usize);
-        let y0: usize = (ty.saturating_mul(FB_HASH_TILE_H) as usize).min(h as usize);
-        let y1: usize = (y0.saturating_add(FB_HASH_TILE_H as usize)).min(h as usize);
+        let width_val: u32 = self.get_width();
+        let height_val: u32 = self.get_height();
+        let x0: usize = (tx.saturating_mul(FB_HASH_TILE_W) as usize).min(width_val as usize);
+        let x1: usize = (x0.saturating_add(FB_HASH_TILE_W as usize)).min(width_val as usize);
+        let y0: usize = (ty.saturating_mul(FB_HASH_TILE_H) as usize).min(height_val as usize);
+        let y1: usize = (y0.saturating_add(FB_HASH_TILE_H as usize)).min(height_val as usize);
         let bytes: &[u8] = self.get_pixels().as_slice();
-        let row_stride: usize = (w as usize).saturating_mul(4);
+        let row_stride: usize = (width_val as usize).saturating_mul(4);
         let mut lanes: [u64; 8] = [
             FNV1A_OFFSET_BASIS,
             FNV1A_OFFSET_BASIS ^ 0x9E37_79B9_7F4A_7C15,
@@ -422,8 +449,8 @@ impl Framebuffer {
         let mut tail_hash: u64 = FNV1A_OFFSET_BASIS;
         let x0_b: usize = x0.saturating_mul(4);
         let x1_b: usize = x1.saturating_mul(4);
-        for y in y0..y1 {
-            let base: usize = y.saturating_mul(row_stride);
+        for pos_y in y0..y1 {
+            let base: usize = pos_y.saturating_mul(row_stride);
             let start: usize = base.saturating_add(x0_b);
             let end: usize = base.saturating_add(x1_b);
             if end > bytes.len() {
@@ -491,16 +518,16 @@ impl Framebuffer {
     /// - `u64` - Deterministic endian-independent pixel hash.
     #[must_use]
     pub fn fnv1a_hash(&self) -> u64 {
-        let w: u32 = self.get_width();
-        let h: u32 = self.get_height();
+        let width_val: u32 = self.get_width();
+        let height_val: u32 = self.get_height();
         let mut acc: u64 = FNV1A_OFFSET_BASIS;
-        acc = (acc ^ (w as u64)).wrapping_mul(FNV1A_PRIME);
-        acc = (acc ^ (h as u64)).wrapping_mul(FNV1A_PRIME);
-        if w == 0 || h == 0 || self.get_pixels().is_empty() {
+        acc = (acc ^ (width_val as u64)).wrapping_mul(FNV1A_PRIME);
+        acc = (acc ^ (height_val as u64)).wrapping_mul(FNV1A_PRIME);
+        if width_val == 0 || height_val == 0 || self.get_pixels().is_empty() {
             return acc;
         }
-        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
-        let tiles_y: u32 = h.div_ceil(FB_HASH_TILE_H);
+        let tiles_x: u32 = width_val.div_ceil(FB_HASH_TILE_W);
+        let tiles_y: u32 = height_val.div_ceil(FB_HASH_TILE_H);
         for ty in 0..tiles_y {
             for tx in 0..tiles_x {
                 let tile_h: u64 = self.hash_tile_fnv1a(tx, ty);
@@ -642,17 +669,17 @@ impl<'a> PixelBand<'a> {
     /// # Returns
     ///
     /// - `Option<&mut [u8]>` - Mutable row byte slice (`width * 4` bytes).
-    pub fn row_slice_mut(&mut self, y: u32) -> Option<&mut [u8]> {
+    pub fn row_slice_mut(&mut self, pos_y: u32) -> Option<&mut [u8]> {
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if y < *y_offset || y >= *y_offset + *height {
+        if pos_y < *y_offset || pos_y >= *y_offset + *height {
             return None;
         }
-        let local_y: usize = (y - *y_offset) as usize;
+        let local_y: usize = (pos_y - *y_offset) as usize;
         let stride: usize = (*width as usize) * 4;
         let start: usize = local_y * stride;
         pixels.get_mut(start..start + stride)
@@ -716,7 +743,9 @@ impl<'a> PixelBand<'a> {
         let stride: usize = (*width as usize) * 4;
         let start: usize = ((y0 - *y_offset) as usize) * stride;
         let end: usize = ((y1 - *y_offset) as usize) * stride;
-        pixels.get_mut(start..end).map(|s: &mut [u8]| (s, stride))
+        pixels
+            .get_mut(start..end)
+            .map(|source_val: &mut [u8]| (source_val, stride))
     }
 
     /// Fills a pre-clipped opaque rectangle `[x0, x1) x [y0, y1)` using 32-byte wide stores with zero per-row bounds checks.
@@ -788,31 +817,35 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Exclusive end X coordinate.
     /// - `u32` - Global physical Y coordinate.
     /// - `Color` - Foreground RGBA color.
-    pub fn fill_span(&mut self, x0: u32, x1: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
+    pub fn fill_span(&mut self, x0: u32, x1: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if sa == 0 || y < *y_offset || y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
+        if sa == 0 || pos_y < *y_offset || pos_y >= *y_offset + *height || x0 >= x1 || x0 >= *width
+        {
             return;
         }
         let end_x: u32 = x1.min(*width);
-        let row_base: usize = ((y - *y_offset) as usize) * (*width as usize);
+        let row_base: usize = ((pos_y - *y_offset) as usize) * (*width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = pixels.get_mut(start_byte..end_byte) else {
             return;
         };
         if sa == 255 {
-            fill_rgba_span_32(span, [color.get_r(), color.get_g(), color.get_b(), 255]);
+            fill_rgba_span_32(
+                span,
+                [color.get_red(), color.get_green(), color.get_blue(), 255],
+            );
             return;
         }
-        let sr: u32 = color.get_r() as u32;
-        let sg: u32 = color.get_g() as u32;
-        let sb: u32 = color.get_b() as u32;
+        let sr: u32 = color.get_red() as u32;
+        let sg: u32 = color.get_green() as u32;
+        let sb: u32 = color.get_blue() as u32;
         let sa_u32: u32 = sa as u32;
         let inv_a: u32 = 255 - sa_u32;
         for px in span.as_chunks_mut::<4>().0.iter_mut() {
@@ -840,10 +873,10 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Exclusive end X coordinate.
     /// - `u32` - Global physical Y coordinate.
     /// - `Color` - Foreground RGBA color.
-    pub fn fill_span_linear(&mut self, x0: u32, x1: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
+    pub fn fill_span_linear(&mut self, x0: u32, x1: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
         if sa == 255 {
-            self.fill_span(x0, x1, y, color);
+            self.fill_span(x0, x1, pos_y, color);
             return;
         }
         let Self {
@@ -852,11 +885,12 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        if sa == 0 || y < *y_offset || y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
+        if sa == 0 || pos_y < *y_offset || pos_y >= *y_offset + *height || x0 >= x1 || x0 >= *width
+        {
             return;
         }
         let end_x: u32 = x1.min(*width);
-        let row_base: usize = ((y - *y_offset) as usize) * (*width as usize);
+        let row_base: usize = ((pos_y - *y_offset) as usize) * (*width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = pixels.get_mut(start_byte..end_byte) else {
@@ -874,18 +908,18 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Exclusive end X coordinate.
     /// - `u32` - Global physical Y coordinate.
     /// - `&[[u8; 256]; 4]` - Precomputed per-channel lookup tables.
-    pub fn fill_span_linear_luts(&mut self, x0: u32, x1: u32, y: u32, luts: &[[u8; 256]; 4]) {
+    pub fn fill_span_linear_luts(&mut self, x0: u32, x1: u32, pos_y: u32, luts: &[[u8; 256]; 4]) {
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if y < *y_offset || y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
+        if pos_y < *y_offset || pos_y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
             return;
         }
         let end_x: u32 = x1.min(*width);
-        let row_base: usize = ((y - *y_offset) as usize) * (*width as usize);
+        let row_base: usize = ((pos_y - *y_offset) as usize) * (*width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = pixels.get_mut(start_byte..end_byte) else {
@@ -908,7 +942,7 @@ impl<'a> PixelBand<'a> {
         &mut self,
         x0: u32,
         x1: u32,
-        y: u32,
+        pos_y: u32,
         color: Color,
         alpha_f: f32,
     ) {
@@ -921,23 +955,23 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        if y < *y_offset || y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
+        if pos_y < *y_offset || pos_y >= *y_offset + *height || x0 >= x1 || x0 >= *width {
             return;
         }
         let end_x: u32 = x1.min(*width);
-        let row_base: usize = ((y - *y_offset) as usize) * (*width as usize);
+        let row_base: usize = ((pos_y - *y_offset) as usize) * (*width as usize);
         let start_byte: usize = (row_base + (x0 as usize)) * 4;
         let end_byte: usize = (row_base + (end_x as usize)) * 4;
         let Some(span) = pixels.get_mut(start_byte..end_byte) else {
             return;
         };
-        let a: f32 = alpha_f.clamp(0.0, 1.0);
-        let cr: u8 = color.get_r();
-        let cg: u8 = color.get_g();
-        let cb: u8 = color.get_b();
+        let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+        let cr: u8 = color.get_red();
+        let cg: u8 = color.get_green();
+        let callback_fn: u8 = color.get_blue();
         let (chunks, _): (&mut [[u8; 4]], &mut [u8]) = span.as_chunks_mut::<4>();
-        if a >= 0.9995 {
-            let opaque: [u8; 4] = [cr, cg, cb, 255];
+        if alpha_val >= 0.9995 {
+            let opaque: [u8; 4] = [cr, cg, callback_fn, 255];
             for px in chunks.iter_mut() {
                 *px = opaque;
             }
@@ -946,15 +980,15 @@ impl<'a> PixelBand<'a> {
         let Some(first_px) = chunks.first().copied() else {
             return;
         };
-        let inv_a: f32 = 1.0 - a;
-        let sr_a: f32 = SRGB_TO_LIN_LUT[cr as usize] * a;
-        let sg_a: f32 = SRGB_TO_LIN_LUT[cg as usize] * a;
-        let sb_a: f32 = SRGB_TO_LIN_LUT[cb as usize] * a;
-        let sa_u32: u32 = (a * 255.0) as u32;
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr_a: f32 = SRGB_TO_LIN_LUT[cr as usize] * alpha_val;
+        let sg_a: f32 = SRGB_TO_LIN_LUT[cg as usize] * alpha_val;
+        let sb_a: f32 = SRGB_TO_LIN_LUT[callback_fn as usize] * alpha_val;
+        let sa_u32: u32 = (alpha_val * 255.0) as u32;
         let inv_a_u32: u32 = 255 - sa_u32;
         let mut phase_u32: u32 = x0
             .wrapping_mul(IGN_X_STEP_U32)
-            .wrapping_add(y.wrapping_mul(IGN_Y_STEP_U32));
+            .wrapping_add(pos_y.wrapping_mul(IGN_Y_STEP_U32));
         let mut prev_px: [u8; 4] = first_px;
         let dr0: f32 = SRGB_TO_LIN_LUT[first_px[0] as usize];
         let dg0: f32 = SRGB_TO_LIN_LUT[first_px[1] as usize];
@@ -1004,8 +1038,8 @@ impl<'a> PixelBand<'a> {
         if split_idx < total_len {
             let tail: &mut [[u8; 4]] = &mut chunks[split_idx..];
             let same_rg: bool = cr == cg;
-            let same_rb: bool = cr == cb;
-            let lut_r: [u16; 256] = build_shadow_q4_lut_channel(cr, a);
+            let same_rb: bool = cr == callback_fn;
+            let lut_r: [u16; 256] = build_shadow_q4_lut_channel(cr, alpha_val);
             if same_rg && same_rb {
                 for px in tail.iter_mut() {
                     let dq: u16 =
@@ -1023,12 +1057,12 @@ impl<'a> PixelBand<'a> {
                 let lut_g: [u16; 256] = if same_rg {
                     lut_r
                 } else {
-                    build_shadow_q4_lut_channel(cg, a)
+                    build_shadow_q4_lut_channel(cg, alpha_val)
                 };
                 let lut_b: [u16; 256] = if same_rb {
                     lut_r
                 } else {
-                    build_shadow_q4_lut_channel(cb, a)
+                    build_shadow_q4_lut_channel(callback_fn, alpha_val)
                 };
                 for px in tail.iter_mut() {
                     let dq: u16 =
@@ -1066,7 +1100,7 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        if color.get_a() == 0
+        if color.get_alpha() == 0
             || dy < *y_offset
             || dy >= *y_offset + *height
             || dx >= *width
@@ -1092,25 +1126,26 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - X pixel coordinate.
     /// - `u32` - Global Y pixel coordinate.
     /// - `Color` - Foreground color.
-    pub fn blend_pixel(&mut self, x: u32, y: u32, color: Color) {
-        let sa: u8 = color.get_a();
+    pub fn blend_pixel(&mut self, pos_x: u32, pos_y: u32, color: Color) {
+        let sa: u8 = color.get_alpha();
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if sa == 0 || x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if sa == 0 || pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height {
             return;
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return;
         }
         if sa == 255 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
@@ -1121,10 +1156,10 @@ impl<'a> PixelBand<'a> {
             pixels[offset + 3],
         );
         let blended: Color = color.blend_over(dst);
-        pixels[offset] = blended.get_r();
-        pixels[offset + 1] = blended.get_g();
-        pixels[offset + 2] = blended.get_b();
-        pixels[offset + 3] = blended.get_a();
+        pixels[offset] = blended.get_red();
+        pixels[offset + 1] = blended.get_green();
+        pixels[offset + 2] = blended.get_blue();
+        pixels[offset + 3] = blended.get_alpha();
     }
 
     /// Blends `color` over global pixel `(x, y)` using L1 LUT linear-light compositing with optional sub-LSB dithering.
@@ -1136,39 +1171,46 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Global Y pixel coordinate.
     /// - `Color` - Foreground color.
     /// - `f32` - Normalized dither offset in `[-0.5, 0.5]`.
-    pub fn blend_pixel_linear_dithered(&mut self, x: u32, y: u32, color: Color, dither: f32) {
-        let sa: u8 = color.get_a();
+    pub fn blend_pixel_linear_dithered(
+        &mut self,
+        pos_x: u32,
+        pos_y: u32,
+        color: Color,
+        dither: f32,
+    ) {
+        let sa: u8 = color.get_alpha();
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if sa == 0 || x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if sa == 0 || pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height {
             return;
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return;
         }
         if sa == 255 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
-        let a: f32 = (sa as f32) * (1.0 / 255.0);
-        let inv_a: f32 = 1.0 - a;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize];
+        let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
+        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
+        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
         let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
         let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
         let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
         let dq: i32 = (dither * 16.0) as i32 + 8;
         pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
@@ -1190,8 +1232,8 @@ impl<'a> PixelBand<'a> {
     /// - `f32` - Normalized dither offset in `[-0.5, 0.5]`.
     pub fn blend_pixel_f32_dithered(
         &mut self,
-        x: u32,
-        y: u32,
+        pos_x: u32,
+        pos_y: u32,
         color: Color,
         alpha_f: f32,
         dither: f32,
@@ -1202,36 +1244,38 @@ impl<'a> PixelBand<'a> {
             height,
             pixels,
         } = self;
-        if alpha_f <= 0.0002 || x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if alpha_f <= 0.0002 || pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height
+        {
             return;
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return;
         }
-        let a: f32 = alpha_f.clamp(0.0, 1.0);
-        if a >= 0.9995 {
-            pixels[offset] = color.get_r();
-            pixels[offset + 1] = color.get_g();
-            pixels[offset + 2] = color.get_b();
+        let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+        if alpha_val >= 0.9995 {
+            pixels[offset] = color.get_red();
+            pixels[offset + 1] = color.get_green();
+            pixels[offset + 2] = color.get_blue();
             pixels[offset + 3] = 255;
             return;
         }
-        let inv_a: f32 = 1.0 - a;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize];
+        let inv_a: f32 = 1.0 - alpha_val;
+        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
+        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
+        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
         let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
         let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
         let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
         let dq: i32 = (dither * 16.0) as i32 + 8;
         pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
         pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        let sa_u32: u32 = (a * 255.0) as u32;
+        let sa_u32: u32 = (alpha_val * 255.0) as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
     }
@@ -1248,17 +1292,18 @@ impl<'a> PixelBand<'a> {
     ///
     /// - `[u8; 4]` - Pixel RGBA8 bytes (`[0, 0, 0, 0]` when out of bounds).
     #[must_use]
-    pub fn get_pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
+    pub fn get_pixel_rgba(&self, pos_x: u32, pos_y: u32) -> [u8; 4] {
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height {
             return [0, 0, 0, 0];
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return [0, 0, 0, 0];
         }
@@ -1278,17 +1323,18 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - X pixel coordinate.
     /// - `u32` - Global Y pixel coordinate.
     /// - `[u8; 4]` - Target RGBA8 pixel bytes.
-    pub fn set_pixel_rgba(&mut self, x: u32, y: u32, rgba: [u8; 4]) {
+    pub fn set_pixel_rgba(&mut self, pos_x: u32, pos_y: u32, rgba: [u8; 4]) {
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height {
             return;
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return;
         }
@@ -1307,17 +1353,24 @@ impl<'a> PixelBand<'a> {
     /// - `u32` - Global Y pixel coordinate.
     /// - `[u8; 4]` - Pre-command saved RGBA8 pixel bytes.
     /// - `f32` - Clip mask coverage in `[0.0, 1.0]` (`1.0` keeps current pixel, `0.0` restores `saved_rgba`).
-    pub fn lerp_pixel_from_saved_linear(&mut self, x: u32, y: u32, saved_rgba: [u8; 4], cov: f32) {
+    pub fn lerp_pixel_from_saved_linear(
+        &mut self,
+        pos_x: u32,
+        pos_y: u32,
+        saved_rgba: [u8; 4],
+        cov: f32,
+    ) {
         let Self {
             width,
             y_offset,
             height,
             pixels,
         } = self;
-        if x >= *width || y < *y_offset || y >= *y_offset + *height {
+        if pos_x >= *width || pos_y < *y_offset || pos_y >= *y_offset + *height {
             return;
         }
-        let offset: usize = (((y - *y_offset) as usize) * (*width as usize) + (x as usize)) * 4;
+        let offset: usize =
+            (((pos_y - *y_offset) as usize) * (*width as usize) + (pos_x as usize)) * 4;
         if offset + 4 > pixels.len() {
             return;
         }
@@ -1330,21 +1383,21 @@ impl<'a> PixelBand<'a> {
         if cur == saved_rgba {
             return;
         }
-        let c: f32 = cov.clamp(0.0, 1.0);
-        let inv_c: f32 = 1.0 - c;
+        let char_item: f32 = cov.clamp(0.0, 1.0);
+        let inv_c: f32 = 1.0 - char_item;
         let nr: f32 = SRGB_TO_LIN_LUT[cur[0] as usize];
         let ng: f32 = SRGB_TO_LIN_LUT[cur[1] as usize];
         let nb: f32 = SRGB_TO_LIN_LUT[cur[2] as usize];
         let or: f32 = SRGB_TO_LIN_LUT[saved_rgba[0] as usize];
         let og: f32 = SRGB_TO_LIN_LUT[saved_rgba[1] as usize];
         let ob: f32 = SRGB_TO_LIN_LUT[saved_rgba[2] as usize];
-        let ir: usize = ((nr * c + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((ng * c + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((nb * c + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ir: usize = ((nr * char_item + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ig: usize = ((ng * char_item + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
+        let ib: usize = ((nb * char_item + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
         pixels[offset] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
         pixels[offset + 1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
         pixels[offset + 2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
-        let na: f32 = (cur[3] as f32) * c + (saved_rgba[3] as f32) * inv_c;
+        let na: f32 = (cur[3] as f32) * char_item + (saved_rgba[3] as f32) * inv_c;
         pixels[offset + 3] = na.round().clamp(0.0, 255.0) as u8;
     }
 }
@@ -1395,9 +1448,9 @@ impl DamageRegion {
         let mut changed: bool = true;
         while changed {
             changed = false;
-            let mut i: usize = 0;
-            while i < count {
-                let cur: Rect = rects[i];
+            let mut item_index: usize = 0;
+            while item_index < count {
+                let cur: Rect = rects[item_index];
                 let touches: bool = merged.get_x() - 2.0 <= cur.right()
                     && cur.get_x() - 2.0 <= merged.right()
                     && merged.get_y() - 2.0 <= cur.bottom()
@@ -1410,15 +1463,15 @@ impl DamageRegion {
                 if touches || stacked_column {
                     merged = merged.union(cur);
                     count -= 1;
-                    let mut j: usize = i;
-                    while j < count {
-                        rects[j] = rects[j + 1];
-                        j += 1;
+                    let mut inner_index: usize = item_index;
+                    while inner_index < count {
+                        rects[inner_index] = rects[inner_index + 1];
+                        inner_index += 1;
                     }
                     rects[count] = Rect::default();
                     changed = true;
                 } else {
-                    i += 1;
+                    item_index += 1;
                 }
             }
         }
@@ -1444,16 +1497,19 @@ impl DamageRegion {
             let mut best_a: usize = 0;
             let mut best_b: usize = 1;
             let mut best_waste: f32 = f32::INFINITY;
-            for a in 0..9usize {
-                let area_a: f32 = candidates[a].get_width() * candidates[a].get_height();
-                for b in (a + 1)..9usize {
-                    let area_b: f32 = candidates[b].get_width() * candidates[b].get_height();
-                    let u: Rect = candidates[a].union(candidates[b]);
-                    let waste: f32 = (u.get_width() * u.get_height()) - area_a - area_b;
+            for alpha_val in 0..9usize {
+                let area_a: f32 =
+                    candidates[alpha_val].get_width() * candidates[alpha_val].get_height();
+                for blue_val in (alpha_val + 1)..9usize {
+                    let area_b: f32 =
+                        candidates[blue_val].get_width() * candidates[blue_val].get_height();
+                    let rect_bounds: Rect = candidates[alpha_val].union(candidates[blue_val]);
+                    let waste: f32 =
+                        (rect_bounds.get_width() * rect_bounds.get_height()) - area_a - area_b;
                     if waste < best_waste {
                         best_waste = waste;
-                        best_a = a;
-                        best_b = b;
+                        best_a = alpha_val;
+                        best_b = blue_val;
                     }
                 }
             }
@@ -1613,12 +1669,15 @@ impl DamageRegion {
         while merged_any && count > 1 {
             merged_any = false;
             let mut best_pair: Option<(usize, usize, Rect, f32)> = None;
-            for i in 0..count {
-                let area_i: f32 = list[i].get_width().max(0.0) * list[i].get_height().max(0.0);
-                for j in (i + 1)..count {
-                    let area_j: f32 = list[j].get_width().max(0.0) * list[j].get_height().max(0.0);
-                    let u: Rect = list[i].union(list[j]);
-                    let union_area: f32 = u.get_width().max(0.0) * u.get_height().max(0.0);
+            for item_index in 0..count {
+                let area_i: f32 =
+                    list[item_index].get_width().max(0.0) * list[item_index].get_height().max(0.0);
+                for inner_index in (item_index + 1)..count {
+                    let area_j: f32 = list[inner_index].get_width().max(0.0)
+                        * list[inner_index].get_height().max(0.0);
+                    let rect_bounds: Rect = list[item_index].union(list[inner_index]);
+                    let union_area: f32 =
+                        rect_bounds.get_width().max(0.0) * rect_bounds.get_height().max(0.0);
                     let waste: f32 = (union_area - (area_i + area_j)).max(0.0);
                     let acceptable: bool = waste <= (area_i + area_j) * 0.25 || count > 4;
                     if acceptable {
@@ -1627,17 +1686,17 @@ impl DamageRegion {
                             None => true,
                         };
                         if better {
-                            best_pair = Some((i, j, u, waste));
+                            best_pair = Some((item_index, inner_index, rect_bounds, waste));
                         }
                     }
                 }
             }
-            if let Some((i, j, u, _)) = best_pair {
-                list[i] = u;
-                let mut k: usize = j;
-                while k + 1 < count {
-                    list[k] = list[k + 1];
-                    k += 1;
+            if let Some((outer_index, col_index, tex_u, _)) = best_pair {
+                list[outer_index] = tex_u;
+                let mut entry_index: usize = col_index;
+                while entry_index + 1 < count {
+                    list[entry_index] = list[entry_index + 1];
+                    entry_index += 1;
                 }
                 list[count - 1] = Rect::default();
                 count -= 1;

@@ -133,17 +133,19 @@ pub(crate) fn reset_system_event_hub() {
 ///
 /// # Arguments
 ///
-/// - `F` - Handler closure receiving `&SystemEvent`.
+/// - `CallbackFn` - Handler closure receiving `&SystemEvent`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Copyable handle supporting optional early `.unsubscribe()`.
-pub fn on_system_event<F>(handler: F) -> SystemEventSubscription
+pub fn on_system_event<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(&SystemEvent) + 'static,
+    CallbackFn: FnMut(&SystemEvent) + 'static,
 {
-    let owner_scope: Option<ScopeId> =
-        with_runtime(|rt: &mut ReactiveRuntime| rt.current_scope_id(), None);
+    let owner_scope: Option<ScopeId> = with_runtime(
+        |runtime_ref: &mut ReactiveRuntime| runtime_ref.current_scope_id(),
+        None,
+    );
     let callback: SystemEventCallback = Rc::new(RefCell::new(handler));
     let id: u64 = SYSTEM_EVENT_HUB
         .try_with(|cell: &RefCell<SystemEventHub>| {
@@ -165,14 +167,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Appear`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Appear`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_appear<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_appear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Appear) {
@@ -185,14 +187,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Disappear`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Disappear`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_disappear<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_disappear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Disappear) {
@@ -205,14 +207,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Foreground`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Foreground`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_foreground<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_foreground<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Foreground) {
@@ -225,14 +227,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Background`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Background`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_background<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_background<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Background) {
@@ -245,14 +247,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Inactive`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Inactive`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_inactive<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_inactive<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Inactive) {
@@ -265,14 +267,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::Terminate`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Terminate`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_terminate<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_terminate<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::Terminate) {
@@ -285,14 +287,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving `true` on focus gain and `false` on focus loss.
+/// - `CallbackFn` - Callback receiving `true` on focus gain and `false` on focus loss.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_focus_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_focus_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(bool) + 'static,
+    CallbackFn: FnMut(bool) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::FocusChanged(focused) = event {
@@ -305,14 +307,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving `(width, height, scale_factor)`.
+/// - `CallbackFn` - Callback receiving `(width, height, scale_factor)`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_resize<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_resize<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(f32, f32, f32) + 'static,
+    CallbackFn: FnMut(f32, f32, f32) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::Resize {
@@ -330,14 +332,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving updated `SafeAreaInsets`.
+/// - `CallbackFn` - Callback receiving updated `SafeAreaInsets`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_safe_area_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_safe_area_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(SafeAreaInsets) + 'static,
+    CallbackFn: FnMut(SafeAreaInsets) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::SafeAreaChanged(insets) = event {
@@ -350,14 +352,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving updated `ScreenOrientation`.
+/// - `CallbackFn` - Callback receiving updated `ScreenOrientation`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_orientation_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_orientation_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(ScreenOrientation) + 'static,
+    CallbackFn: FnMut(ScreenOrientation) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::OrientationChanged(orient) = event {
@@ -370,14 +372,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving updated `ThemeMode`.
+/// - `CallbackFn` - Callback receiving updated `ThemeMode`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_theme_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_theme_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(ThemeMode) + 'static,
+    CallbackFn: FnMut(ThemeMode) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::ThemeChanged(theme) = event {
@@ -390,14 +392,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving the updated BCP-47 locale tag slice.
+/// - `CallbackFn` - Callback receiving the updated BCP-47 locale tag slice.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_locale_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_locale_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(&str) + 'static,
+    CallbackFn: FnMut(&str) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::LocaleChanged(locale) = event {
@@ -410,14 +412,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving `(visible, height_dp)`.
+/// - `CallbackFn` - Callback receiving `(visible, height_dp)`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_keyboard_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_keyboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(bool, f32) + 'static,
+    CallbackFn: FnMut(bool, f32) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::KeyboardVisibilityChanged { visible, height } = event {
@@ -430,14 +432,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving `MemoryPressure`.
+/// - `CallbackFn` - Callback receiving `MemoryPressure`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_memory_warning<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_memory_warning<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(MemoryPressure) + 'static,
+    CallbackFn: FnMut(MemoryPressure) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::MemoryWarning(pressure) = event {
@@ -450,14 +452,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving `true` when low-power mode is enabled.
+/// - `CallbackFn` - Callback receiving `true` when low-power mode is enabled.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_low_power_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_low_power_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(bool) + 'static,
+    CallbackFn: FnMut(bool) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::LowPowerModeChanged(enabled) = event {
@@ -470,14 +472,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving updated `NetworkStatus`.
+/// - `CallbackFn` - Callback receiving updated `NetworkStatus`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_network_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_network_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(NetworkStatus) + 'static,
+    CallbackFn: FnMut(NetworkStatus) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::NetworkStatusChanged(status) = event {
@@ -490,14 +492,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::BackPressed`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::BackPressed`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_system_back<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_system_back<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::BackPressed) {
@@ -510,14 +512,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving the deep link URI slice.
+/// - `CallbackFn` - Callback receiving the deep link URI slice.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_deep_link<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_deep_link<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(&str) + 'static,
+    CallbackFn: FnMut(&str) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::DeepLink(uri) = event {
@@ -530,14 +532,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Zero-argument callback invoked on `SystemEvent::ClipboardChanged`.
+/// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::ClipboardChanged`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_clipboard_change<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_clipboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut() + 'static,
+    CallbackFn: FnMut() + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if matches!(event, SystemEvent::ClipboardChanged) {
@@ -590,14 +592,14 @@ pub fn use_keyboard_height() -> Signal<f32> {
 ///
 /// # Arguments
 ///
-/// - `F` - Callback receiving the sanitized screen-aligned `DeviceMotionSample`.
+/// - `CallbackFn` - Callback receiving the sanitized screen-aligned `DeviceMotionSample`.
 ///
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_device_motion<F>(mut handler: F) -> SystemEventSubscription
+pub fn on_device_motion<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
-    F: FnMut(DeviceMotionSample) + 'static,
+    CallbackFn: FnMut(DeviceMotionSample) + 'static,
 {
     on_system_event(move |event: &SystemEvent| {
         if let SystemEvent::DeviceMotion(sample) = event {

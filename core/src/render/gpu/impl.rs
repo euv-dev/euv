@@ -335,12 +335,12 @@ impl PixelDirtyRect {
         let y0: u32 = self.get_y().min(fb_h);
         let x1: u32 = self.right().min(fb_w);
         let y1: u32 = self.bottom().min(fb_h);
-        let w: u32 = x1.saturating_sub(x0);
-        let h: u32 = y1.saturating_sub(y0);
-        if w == 0 || h == 0 {
+        let width_val: u32 = x1.saturating_sub(x0);
+        let height_val: u32 = y1.saturating_sub(y0);
+        if width_val == 0 || height_val == 0 {
             None
         } else {
-            Some(Self::new(x0, y0, w, h))
+            Some(Self::new(x0, y0, width_val, height_val))
         }
     }
 
@@ -546,8 +546,8 @@ impl MobilePresentTelemetry {
     pub fn record_compositor_present_timestamp(&mut self, presented_ns: Option<u64>) {
         let is_sim: bool = self.get_is_simulator();
         match presented_ns {
-            Some(ts) if ts > 0 && !is_sim => {
-                self.set_last_presented_timestamp_ns(Some(ts));
+            Some(timestamp_val) if timestamp_val > 0 && !is_sim => {
+                self.set_last_presented_timestamp_ns(Some(timestamp_val));
                 self.set_timing_source(MobilePresentTimingSource::CompositorMeasured);
                 self.set_unobservable_reason(None);
             }

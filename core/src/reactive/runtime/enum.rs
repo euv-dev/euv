@@ -40,11 +40,11 @@ pub(crate) enum MemoCheckDeps {
 }
 
 /// Fused single-borrow preparation outcome for reading a typed `Memo<T>`.
-pub(crate) enum MemoReadPrep<T> {
+pub(crate) enum MemoReadPrep<ValueType> {
     /// Target memo slot is disposed or invalid.
     Dead,
     /// Memo was already `NodeState::Clean`; dependency tracked and value cloned in one borrow.
-    Ready(Option<T>),
+    Ready(Option<ValueType>),
     /// Memo is `NodeState::Dirty`; compute closure and prior value staged with tracking frame pushed.
     Compute(MemoComputeFn, SignalSlot),
     /// Memo is `NodeState::Check`; upstream memo dependencies extracted for pull verification.

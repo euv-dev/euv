@@ -164,7 +164,7 @@ impl DemoPage {
         let card_style: Style = style! {
             AlignItems::Center
             Overflow::Hidden
-            width: Length::Percent(100.0)
+            Width(Length::Percent(100.0))
         };
         let label_text = move || -> String { format!("Count: {}", count.get()) };
         view! {

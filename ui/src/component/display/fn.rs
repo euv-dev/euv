@@ -72,7 +72,9 @@ pub(crate) fn compute_table_column_widths(
     for ci in 0..col_count {
         let mut max_text_w: f32 = headers
             .get(ci)
-            .map(|h: &String| estimate_table_text_width(h.as_str(), header_font, true))
+            .map(|height_val: &String| {
+                estimate_table_text_width(height_val.as_str(), header_font, true)
+            })
             .unwrap_or(0.0);
         for row in rows.iter() {
             if let Some(cell) = row.get(ci) {

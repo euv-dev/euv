@@ -14,25 +14,22 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game_host().clone();
     let host_btn: GameEngineHost = host.clone();
     let host_wave: GameEngineHost = host.clone();
-    let viewport: NodeId = host.mount_viewport(
-        Style::default()
-            .width(Length::Percent(100.0))
-            .height(Length::Percent(100.0)),
-    );
+    let viewport: NodeId = host.mount_viewport(style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    });
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        let h: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(h))
-            .overflow(Overflow::Hidden)
-            .border(
-                live.get_geometry().get_border_width(),
-                live.get_palette().get_border(),
-            )
-            .radius(live.get_geometry().get_radius_md())
+        let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(height_val))
+            Overflow::Hidden
+            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
+            Radius(live.get_geometry().get_radius_md())
+        }
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -62,11 +59,12 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let ctrl_left: NodeId =
         mount_game_control_button(BTN_GAME_LEFT, &host, KeyCode::ArrowLeft, tokens);
@@ -99,20 +97,20 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     label: BTN_STEP_PHYSICS.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_step_physics
                 }
                 EuvButton {
                     label: BTN_SPAWN_WAVE.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_spawn_wave
                 }
                 EuvButton {
                     label: BTN_GAME_FULLSCREEN.to_string()
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_open_fs
                 }
             }
@@ -132,12 +130,13 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             }
         }
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let rail: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_style
             { sim_card }
             { input_card }
         }
@@ -178,16 +177,15 @@ pub(crate) fn mount_game_fullscreen_portal(
 ) -> NodeId {
     let ctx: Context = current_context();
     bind_fullscreen_context(&ctx);
-    let fs_viewport: NodeId = host.mount_viewport(
-        Style::default()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .min_height(Length::Px(0.0))
-            .width(Length::Percent(100.0))
-            .overflow(Overflow::Hidden)
-            .stop_scroll_propagation(true)
-            .stop_event_propagation(true),
-    );
+    let fs_viewport: NodeId = host.mount_viewport(style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinHeight(Length::Px(0.0))
+        Width(Length::Percent(100.0))
+        Overflow::Hidden
+        StopScrollPropagation(true)
+        StopEventPropagation(true)
+    });
     let ctrl_left: NodeId =
         mount_game_control_button(FS_CTRL_LEFT, host, KeyCode::ArrowLeft, tokens);
     let ctrl_up: NodeId = mount_game_control_button(
@@ -222,7 +220,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                 label: FS_CTRL_CAMERA.to_string()
                 tokens: tokens
                 outline()
-                sm()
+                small()
                 on_click: on_cam
             }
         }
@@ -236,13 +234,13 @@ pub(crate) fn mount_game_fullscreen_portal(
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
     let init_dark_p: ThemePalette = init_dark.get_palette();
     let init_dark_g: ThemeGeometry = init_dark.get_geometry();
-    let paint_exit_icon = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_exit_icon = move |bounds: Rect, display_list: &mut DisplayList| {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
         draw_euv_icon(
             EuvIconName::Minimize,
             bounds,
-            dl,
+            display_list,
             dark_tok.get_palette().get_foreground(),
         );
     };
@@ -251,59 +249,74 @@ pub(crate) fn mount_game_fullscreen_portal(
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Px(FS_EXIT_BTN_SIZE))
-            .height(Length::Px(FS_EXIT_BTN_SIZE))
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .radius(dark_g.get_radius_md())
-            .background(dark_p.get_card())
-            .border(dark_g.get_border_width(), dark_p.get_border())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(FS_EXIT_BTN_SIZE))
+            Height(Length::Px(FS_EXIT_BTN_SIZE))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(dark_g.get_radius_md())
+            Background(dark_p.get_card())
+            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            CursorIcon::Pointer
+        }
     };
     let title_str: String = title.to_string();
     let mut top_bar_id: NodeId = NodeId::default();
     let mut bottom_bar_id: NodeId = NodeId::default();
+    let portal_style: Style = style! {
+        FlexDirection::Column
+        Display::None
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Padding(Edges::all(0.0))
+        Margin(Edges::all(0.0))
+        Background(init_dark_p.get_background())
+        Border::new(0.0, COLOR_TRANSPARENT)
+        Radius(0.0)
+        Overflow::Hidden
+        PointerEvents::None
+        StopScrollPropagation(true)
+        StopEventPropagation(true)
+        ZIndex(Z_INDEX_FULLSCREEN)
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        JustifyContent::SpaceBetween
+        AlignItems::Center
+        Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        Background(init_dark_p.get_background().with_alpha(236))
+    };
+    let text_style: Style = style! {
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FontSize(14.0)
+        FontWeight::SemiBold
+        TextColor(init_dark_p.get_foreground())
+        TextOverflow::Ellipsis
+    };
+    let canvas_style: Style = style! {
+        Width(Length::Px(FS_EXIT_ICON_SIZE))
+        Height(Length::Px(FS_EXIT_ICON_SIZE))
+    };
+    let row_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexShrink(0.0)
+        Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        Background(init_dark_p.get_background().with_alpha(232))
+        Border::new(init_dark_g.get_border_width(), init_dark_p.get_border())
+    };
     let portal: NodeId = view! {
         portal {
-            style: {
-                Style::default().column()
-                display: Display::None
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                padding: Edges::all(0.0)
-                margin: Edges::all(0.0)
-                background: init_dark_p.get_background()
-                border: (0.0, COLOR_TRANSPARENT)
-                radius: 0.0
-                overflow: Overflow::Hidden
-                pointer_events: PointerEvents::None
-                stop_scroll_propagation: true
-                stop_event_propagation: true
-                z_index: Z_INDEX_FULLSCREEN
-            }
+            style: portal_style
             row {
                 node_ref: top_bar_id
-                style: {
-                    width: Length::Percent(100.0)
-                    flex_shrink: 0.0
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    background: init_dark_p.get_background().with_alpha(236)
-                }
+                style: row_style
                 text {
-                    style: {
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 14.0
-                        font_weight: FontWeight::SemiBold
-                        color: init_dark_p.get_foreground()
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_style
                     { title_str }
                 }
                 row {
@@ -313,10 +326,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                     on_click: on_exit
                     canvas {
                         caching: CanvasCaching::RetainedStatic
-                        style: {
-                            width: Length::Px(FS_EXIT_ICON_SIZE)
-                            height: Length::Px(FS_EXIT_ICON_SIZE)
-                        }
+                        style: canvas_style
                         painter: paint_exit_icon
                     }
                 }
@@ -324,13 +334,7 @@ pub(crate) fn mount_game_fullscreen_portal(
             { fs_viewport }
             row {
                 node_ref: bottom_bar_id
-                style: {
-                    width: Length::Percent(100.0)
-                    flex_shrink: 0.0
-                    padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                    background: init_dark_p.get_background().with_alpha(232)
-                    border: (init_dark_g.get_border_width(), init_dark_p.get_border())
-                }
+                style: row_secondary_style
                 EuvActionRow {
                     { ctrl_left }
                     { ctrl_up }
@@ -343,6 +347,7 @@ pub(crate) fn mount_game_fullscreen_portal(
     };
     let handle: SceneHandle = ctx.get_scene().clone();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
@@ -355,7 +360,8 @@ pub(crate) fn mount_game_fullscreen_portal(
         let _: Effect = EuvOverlayStack::bind_signal(open, FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
         Effect::new(move || {
             let is_open: bool = open.get();
-            let safe: SafeAreaInsets = safe_sig.get();
+            let fs_lay: FullscreenSafeLayout =
+                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
             if is_open != prev_fs.replace(is_open) {
                 if is_open {
                     if !fs_acquired.replace(true) {
@@ -368,24 +374,25 @@ pub(crate) fn mount_game_fullscreen_portal(
             handle.with_write(
                 |tree: &mut SceneTree| {
                     tree.cancel_subtree_transitions(portal);
-                    if let Some(n) = tree.get_node_mut(inline_viewport) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                        let mut computed_style: Style = item_count.get_style();
+                        computed_style.get_mut_layout().set_display(if is_open {
                             Display::None
                         } else {
                             Display::Flex
                         });
-                        n.set_style(st);
+                        item_count.set_style(computed_style);
                         tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(portal) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(node_entry) = tree.get_node_mut(portal) {
+                        let mut element_style: Style = node_entry.get_style();
+                        element_style.get_mut_layout().set_display(if is_open {
                             Display::Flex
                         } else {
                             Display::None
                         });
-                        st.get_mut_paint()
+                        element_style
+                            .get_mut_paint()
                             .set_pointer_events(if is_open {
                                 PointerEvents::Auto
                             } else {
@@ -393,28 +400,22 @@ pub(crate) fn mount_game_fullscreen_portal(
                             })
                             .set_opacity(1.0)
                             .set_transform(Transform2D::default());
-                        n.set_style(st);
+                        node_entry.set_style(element_style);
                     }
-                    if let Some(n) = tree.get_node_mut(top_bar_id) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM + safe.get_top(),
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM,
-                            SPACE_MD + safe.get_left(),
-                        ));
-                        n.set_style(st);
+                    if let Some(normal_vec) = tree.get_node_mut(top_bar_id) {
+                        let mut resolved_style: Style = normal_vec.get_style();
+                        resolved_style
+                            .get_mut_layout()
+                            .set_padding(fs_lay.get_header_padding());
+                        normal_vec.set_style(resolved_style);
                         tree.mark_dirty(top_bar_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(bottom_bar_id) {
-                        let mut st: Style = n.get_style();
-                        st.get_mut_layout().set_padding(Edges::new(
-                            SPACE_SM,
-                            SPACE_MD + safe.get_right(),
-                            SPACE_SM + safe.get_bottom(),
-                            SPACE_MD + safe.get_left(),
-                        ));
-                        n.set_style(st);
+                    if let Some(total_len) = tree.get_node_mut(bottom_bar_id) {
+                        let mut node_style: Style = total_len.get_style();
+                        node_style
+                            .get_mut_layout()
+                            .set_padding(fs_lay.get_footer_padding());
+                        total_len.set_style(node_style);
                         tree.mark_dirty(bottom_bar_id, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -462,7 +463,7 @@ pub(crate) fn mount_game_control_button(
             label: label.to_string()
             tokens: tokens
             outline()
-            sm()
+            small()
             on_click: on_click
         }
     };

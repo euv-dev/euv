@@ -7,38 +7,40 @@ var! {
 
 style! {
     c_card {
-        direction: column
-        padding: Edges::all(12.0)
-        gap: 8.0
-        radius: 8.0
-        align: AlignItems::Start
-        justify: JustifyContent::Start
-        background: TEST_BG
-        border: (1.0, TEST_FG)
+        FlexDirection::Column
+        Padding(Edges::all(12.0))
+        Gap(8.0)
+        Radius(8.0)
+        AlignItems::Start
+        JustifyContent::Start
+        Background(TEST_BG)
+        Border::new(1.0, TEST_FG)
     }
     c_panel {
-        direction: column
-        padding: Edges::all(12.0)
-        gap: 8.0
-        radius: 8.0
-        overflow: Overflow::Hidden
-        background: TEST_BG
-        border: (1.0, TEST_FG)
+        FlexDirection::Column
+        Padding(Edges::all(12.0))
+        Gap(8.0)
+        Radius(8.0)
+        Overflow::Hidden
+        Background(TEST_BG)
+        Border::new(1.0, TEST_FG)
     }
 }
 
 fn demo_badge() -> NodeId {
+    let row_secondary_style: Style = style! {
+        Padding(Edges::symmetric(4.0, 8.0))
+        Background(TEST_BG)
+        Radius(6.0)
+    };
+    let text_seventeenth_style: Style = style! {
+        TextColor(TEST_FG)
+    };
     view! {
         row {
-            style: {
-                padding: Edges::symmetric(4.0, 8.0)
-                background: TEST_BG
-                radius: 6.0
-            }
+            style: row_secondary_style
             text {
-                style: {
-                    color: TEST_FG
-                }
+                style: text_seventeenth_style
                 "Native"
             }
         }
@@ -60,20 +62,22 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
     assert_eq!(observed.get(), 10);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
+        let column_tenth_style: Style = style! {
+            c_card()
+            Width(Length::Px(300.0))
+        };
+        let text_sixteenth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    c_card()
-                    width: Length::Px(300.0)
-                }
+                style: column_tenth_style
                 text {
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_sixteenth_style
                     { move || format!("Value: {}", doubled.get()) }
                 }
                 demo_badge {}
@@ -97,16 +101,18 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
     let cfg_b: AppConfig = cfg_a.clone();
     let mut app_macro: App = App::headless(cfg_a).unwrap();
     let _: NodeId = app_macro.mount(|| {
+        let column_ninth_style: Style = style! {
+            c_panel()
+            Width(Length::Px(240.0))
+        };
+        let text_fifteenth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    c_panel()
-                    width: Length::Px(240.0)
-                }
+                style: column_ninth_style
                 text {
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_fifteenth_style
                     "Native Macro Parity"
                 }
             }
@@ -143,32 +149,32 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 260).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let _: NodeId = app.mount(|| {
+        let column_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(8.0)
+        };
+        let text_fourteenth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: 8.0
-                }
+                style: column_eighth_style
                 slot {
                     id: "macro_banner"
                     text {
-                        style: {
-                            color: TEST_FG
-                        }
+                        style: text_fourteenth_style
                         "Macro Fallback Banner"
                     }
                 }
                 page_slot {
                     route: "/macro-page"
                     text {
-                        style: {
-                            color: TEST_FG
-                        }
+                        style: text_fourteenth_style
                         "Macro Fallback Page"
                     }
                 }
@@ -200,17 +206,17 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
 
 style! {
     c_extended {
-        direction: row
-        min_width: Length::Px(120.0)
-        min_height: Length::Px(40.0)
-        max_height: Length::Px(160.0)
-        flex_shrink: 0.0
-        aspect_ratio: 2.0
-        cursor: CursorIcon::Pointer
-        text_align: TextAlign::Center
-        font_family: FontFamily::Monospace
-        gradient: LinearGradient::new(90.0, TEST_BG, TEST_FG)
-        shadow: Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 40))
+        FlexDirection::Row
+        MinWidth(Length::Px(120.0))
+        MinHeight(Length::Px(40.0))
+        MaxHeight(Length::Px(160.0))
+        FlexShrink(0.0)
+        AspectRatio(2.0)
+        CursorIcon::Pointer
+        TextAlign::Center
+        FontFamily::Monospace
+        LinearGradient::new(90.0, TEST_BG, TEST_FG)
+        Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 40))
     }
 }
 
@@ -229,26 +235,28 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
     assert_eq!(seen.get(), 21);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 180).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
+        let column_seventh_style: Style = style! {
+            c_extended()
+            MinWidth(Length::Px(160.0))
+            FlexShrink(0.0)
+            CursorIcon::Pointer
+        };
+        let text_thirteenth_style: Style = style! {
+            FontFamily::Monospace
+            TextAlign::Center
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    c_extended()
-                    min_width: Length::Px(160.0)
-                    flex_shrink: 0.0
-                    cursor: CursorIcon::Pointer
-                }
+                style: column_seventh_style
                 on_hover: |_ev: &UiEvent| {}
                 on_key: |_ev: &UiEvent| {}
                 text {
-                    style: {
-                        font_family: FontFamily::Monospace
-                        text_align: TextAlign::Center
-                        color: TEST_FG
-                    }
+                    style: text_thirteenth_style
                     "Shorthand Ready"
                 }
             }
@@ -260,13 +268,13 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
 
 style! {
     c_param_pill(bg: Color, radius: f32) {
-        direction: row
-        padding: Edges::symmetric(6.0, 12.0)
-        background: bg
-        radius: radius
-        pointer_events: PointerEvents::Auto
-        stop_scroll_propagation: true
-        stop_event_propagation: true
+        FlexDirection::Row
+        Padding(Edges::symmetric(6.0, 12.0))
+        Background(bg)
+        Radius(radius)
+        PointerEvents::Auto
+        StopScrollPropagation(true)
+        StopEventPropagation(true)
     }
 }
 
@@ -311,25 +319,25 @@ impl Component for MockCard {
         let subtitle: Option<String> = self.subtitle.clone();
         let elevated: bool = self.elevated;
         let children: Vec<NodeId> = self.children.clone();
+        let column_sixth_style: Style = style! {
+            Padding(Edges::all(12.0))
+            Gap(6.0)
+            Background(TEST_BG)
+            Radius(if elevated { 12.0 } else { 6.0 })
+        };
+        let text_twelfth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    padding: Edges::all(12.0)
-                    gap: 6.0
-                    background: TEST_BG
-                    radius: if elevated { 12.0 } else { 6.0 }
-                }
+                style: column_sixth_style
                 text {
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_twelfth_style
                     { title }
                 }
                 if let Some(sub) = subtitle {
                     text {
-                        style: {
-                            color: TEST_FG
-                        }
+                        style: text_twelfth_style
                         { sub }
                     }
                 }
@@ -362,30 +370,38 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let _: NodeId = app_macro.mount(move || {
         let tags: [&str; 2] = ["Alpha", "Beta"];
         let mode: u8 = 2;
-        let extra: Vec<NodeId> = vec![view! {
-            text {
-                style: {
-                    color: TEST_FG
+        let extra: Vec<NodeId> = vec![{
+            let text_eleventh_style: Style = style! {
+                TextColor(TEST_FG)
+            };
+            view! {
+                text {
+                    style: text_eleventh_style
+                    "SpreadItem"
                 }
-                "SpreadItem"
             }
         }];
+        let text_tenth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         let sibling_after_bare_comp: NodeId = view! {
             text {
-                style: {
-                    color: TEST_FG
-                }
+                style: text_tenth_style
                 "AfterBareComp"
             }
         };
         let mut local_input: NodeId = NodeId::default();
         let mut local_card: NodeId = NodeId::default();
+        let column_fifth_style: Style = style! {
+            Width(Length::Px(340.0))
+            Gap(8.0)
+        };
+        let text_ninth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(340.0)
-                    gap: 8.0
-                }
+                style: column_fifth_style
                 MockCard {
                     title: "Bare Sibling"
                 }
@@ -400,20 +416,22 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                         row {
                             style: c_param_pill(TEST_BG, 8.0)
                             text {
-                                style: {
-                                    color: TEST_FG
-                                }
+                                style: text_ninth_style
                                 { label }
                             }
                         }
                     }
                     match mode {
-                        1 => text { style: { color: TEST_FG } "Mode1" },
+                        1 => text { style: text_ninth_style
+                        "Mode1" },
                         2 => fragment {
-                            text { style: { color: TEST_FG } "Mode2A" }
-                            text { style: { color: TEST_FG } "Mode2B" }
+                            text { style: text_ninth_style
+                            "Mode2A" }
+                            text { style: text_ninth_style
+                            "Mode2B" }
                         },
-                        _ => text { style: { color: TEST_FG } "Other" },
+                        _ => text { style: text_ninth_style
+                        "Other" },
                     }
                     if true {
                         ..extra
@@ -431,11 +449,12 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                         .get()
                         .into_iter()
                         .map(|label: &str| {
+                            let text_eighth_style: Style = style! {
+                                TextColor(TEST_FG)
+                            };
                             view! {
                                 text {
-                                    style: {
-                                        color: TEST_FG
-                                    }
+                                    style: text_eighth_style
                                     { label }
                                 }
                             }
@@ -485,16 +504,22 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     assert_ne!(f1.get_frame_hash(), f0.get_frame_hash());
     let mut app_in_ctx: App = App::headless(cfg_b.clone()).unwrap();
     let _: NodeId = app_in_ctx.mount(|| {
+        let row_style: Style = style! {
+            Padding(Edges::all(8.0))
+            Gap(6.0)
+            Background(TEST_BG)
+            Inset(Some(0.0), None, None, Some(0.0))
+        };
+        let text_seventh_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             row {
-                style: {
-                    padding: Edges::all(8.0)
-                    gap: 6.0
-                    background: TEST_BG
-                    inset: (Some(0.0), None, None, Some(0.0))
-                }
-                text { style: { color: TEST_FG } "A" }
-                text { style: { color: TEST_FG } "B" }
+                style: row_style
+                text { style: text_seventh_style
+                "A" }
+                text { style: text_seventh_style
+                "B" }
             }
         }
     });
@@ -509,9 +534,9 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
                 .background(TEST_BG)
                 .inset(Some(0.0), None, None, Some(0.0)),
         );
-        let a: NodeId = ctx.text("A".to_string(), Style::default().color(TEST_FG));
-        let b: NodeId = ctx.text("B".to_string(), Style::default().color(TEST_FG));
-        ctx.append_many(row_id, &[a, b]);
+        let node_id: NodeId = ctx.text("A".to_string(), Style::default().color(TEST_FG));
+        let target_node_id: NodeId = ctx.text("B".to_string(), Style::default().color(TEST_FG));
+        ctx.append_many(row_id, &[node_id, target_node_id]);
         row_id
     });
     let f2: FrameStats = app_in_ctx.step_frame().unwrap();
@@ -558,17 +583,18 @@ impl MacroFreezeCard {
             FlexDirection::Column
             AlignItems::Center
             Overflow::Hidden
-            width: Length::Px(180.0)
-            padding: Edges::all(12.0)
-            background: TEST_BG
+            Width(Length::Px(180.0))
+            Padding(Edges::all(12.0))
+            Background(TEST_BG)
+        };
+        let text_sixth_style: Style = style! {
+            TextColor(TEST_FG)
         };
         view! {
             view {
                 style: card_style
                 text {
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_sixth_style
                     "Macro Component"
                 }
             }
@@ -583,7 +609,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
         AlignItems::Center
         Overflow::Hidden
         FlexDirection::Row
-        width: Length::Px(120.0)
+        Width(Length::Px(120.0))
     };
     assert_eq!(inline_st.get_layout().get_align_items(), AlignItems::Center);
     assert_eq!(inline_st.get_layout().get_overflow(), Overflow::Hidden);
@@ -602,8 +628,18 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
         watched_total_c.set(next.total);
     });
     let _ev_sub: Effect = on!(MacroTestEvent => move |ev: &MacroTestEvent| {
-        let _: bool = store_sig.update(|s: &mut MacroTestStore| s.total += ev.value);
-    });
+                let _: bool = {
+            if let Some(mut updated_value) = store_sig.try_get_untracked() {
+                {
+    let s: &mut MacroTestStore = &mut updated_value;
+    s.total += ev.value;
+    }
+                store_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
+            });
     let local_num: LocalState<u32> = state!(10_u32);
     emit!(MacroTestEvent {
         value: local_num.get_untracked(),
@@ -621,9 +657,9 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
     assert_eq!(card.retention_policy(), PageRetention::Freeze);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let card_c: MacroFreezeCard = card.clone();
     let root_id: NodeId = app.mount(move || card_c.mount());
     assert_eq!(mounted_hits.get(), 1);
@@ -640,31 +676,33 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     reset_reactive_runtime();
     let tint: Color = Color::rgba(37, 99, 235, 96);
     let styled: Style = style! {
-        selectable: true
-        selection_color: tint
+        Selectable(true)
+        SelectionColor(tint)
     };
     assert!(styled.get_text().get_selectable());
     assert_eq!(styled.get_text().selection_color(), Some(tint));
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let captured_txt: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cap_c: Rc<Cell<NodeId>> = captured_txt.clone();
     let _: NodeId = app.mount(move || {
         let mut txt_id: NodeId = NodeId::default();
+        let column_quaternary_style: Style = style! {
+            Selectable(true)
+            SelectionColor(tint)
+        };
+        let text_fifth_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    selectable: true
-                    selection_color: tint
-                }
+                style: column_quaternary_style
                 text {
                     node_ref: txt_id
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_fifth_style
                     "Selectable Macro Text"
                 }
             }
@@ -689,27 +727,30 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
             let mut copy_id: NodeId = NodeId::default();
             let mut all_id: NodeId = NodeId::default();
             let mut none_id: NodeId = NodeId::default();
+            let column_tertiary_style: Style = style! {
+                TextSelectMode::SelectAndCopy
+            };
+            let text_tertiary_style: Style = style! {
+                TextSelectMode::All
+            };
+            let text_quaternary_style: Style = style! {
+                TextSelectMode::None
+            };
             let root: NodeId = view! {
                 column {
-                    style: {
-                        text_select: TextSelectMode::SelectAndCopy
-                    }
+                    style: column_tertiary_style
                     text {
                         node_ref: copy_id
                         "Copyable"
                     }
                     text {
                         node_ref: all_id
-                        style: {
-                            text_select: TextSelectMode::All
-                        }
+                        style: text_tertiary_style
                         "Select All"
                     }
                     text {
                         node_ref: none_id
-                        style: {
-                            text_select: TextSelectMode::None
-                        }
+                        style: text_quaternary_style
                         "Opt Out"
                     }
                 }
@@ -790,15 +831,17 @@ impl MacroSystemLifecycleCard {
     }
 
     fn render(&self) -> NodeId {
+        let column_secondary_style: Style = style! {
+            Width(Length::Px(200.0))
+        };
+        let text_secondary_style: Style = style! {
+            TextColor(TEST_FG)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(200.0)
-                }
+                style: column_secondary_style
                 text {
-                    style: {
-                        color: TEST_FG
-                    }
+                    style: text_secondary_style
                     "System Lifecycle Component"
                 }
             }
@@ -813,9 +856,9 @@ fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
     let card: MacroSystemLifecycleCard = MacroSystemLifecycleCard { log: log.clone() };
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let card_c: MacroSystemLifecycleCard = card.clone();
     let root_id: NodeId = app.mount(move || card_c.mount());
     let _: FrameStats = app.step_frame().unwrap();
@@ -864,8 +907,6 @@ fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
 #[test]
 fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
     reset_reactive_runtime();
-    let _: fn() = StyleProps::width;
-    let _: fn() = StyleProps::columns;
     let _: fn() = ViewElement::element;
     let _: fn() = ColumnElement::style;
     let _: fn() = RowElement::on_click;
@@ -890,16 +931,18 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
             fullscreen = false
         )]
         fn app() -> NodeId {
+            let column_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(8.0))
+            };
+            let text_style: Style = style! {
+                TextColor(TEST_FG)
+            };
             view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(8.0)
-                    }
+                    style: column_style
                     text {
-                        style: {
-                            color: TEST_FG
-                        }
+                        style: text_style
                         "Entry Macro Ready"
                     }
                 }
@@ -923,9 +966,9 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
         fn bootstrap() -> Result<App, PlatformError> {
             let mut win: WindowConfig = WindowConfig::default();
             win.set_size(240, 120).set_render(RenderConfig::software());
-            let mut cfg: AppConfig = AppConfig::default();
-            cfg.set_window(win);
-            let mut app: App = App::headless(cfg)?;
+            let mut config_spec: AppConfig = AppConfig::default();
+            config_spec.set_window(win);
+            let mut app: App = App::headless(config_spec)?;
             let _: NodeId = app.mount(|| view! { text { "Bootstrap Entry" } });
             Ok(app)
         }
@@ -959,9 +1002,9 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
     }
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let static_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let dyn_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -976,26 +1019,26 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
         };
         let mut static_cv: NodeId = NodeId::default();
         let mut dyn_cv: NodeId = NodeId::default();
-        let draw_icon: fn(Rect, &mut DisplayList) = |_rect: Rect, _dl: &mut DisplayList| {};
-        let draw_anim: fn(Rect, &mut DisplayList) = |_rect: Rect, _dl: &mut DisplayList| {};
+        let draw_icon: fn(Rect, &mut DisplayList) =
+            |_rect: Rect, _display_list: &mut DisplayList| {};
+        let draw_anim: fn(Rect, &mut DisplayList) =
+            |_rect: Rect, _draw_commands: &mut DisplayList| {};
+        let canvas_style: Style = style! {
+            Width(Length::Px(24.0))
+            Height(Length::Px(24.0))
+        };
         let root: NodeId = view! {
             column {
                 { badge }
                 canvas {
                     node_ref: static_cv
                     caching: CanvasCaching::RetainedStatic
-                    style: {
-                        width: Length::Px(24.0)
-                        height: Length::Px(24.0)
-                    }
+                    style: canvas_style
                     painter: draw_icon
                 }
                 canvas {
                     node_ref: dyn_cv
-                    style: {
-                        width: Length::Px(24.0)
-                        height: Length::Px(24.0)
-                    }
+                    style: canvas_style
                     painter: draw_anim
                 }
             }
@@ -1036,8 +1079,8 @@ impl MacroStyledCard {
     fn render(&self) -> NodeId {
         let Self { title, style } = self;
         let card_st: Style = style! {
-            width: Length::Percent(100.0)
-            padding: Edges::all(8.0)
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(8.0))
         }
         .with_overrides(*style);
         view! {
@@ -1056,9 +1099,9 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 300).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let inline_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let expr_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let none_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1070,19 +1113,20 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
         let mut expr_id: NodeId = NodeId::default();
         let mut none_id: NodeId = NodeId::default();
         let preset: Style = style! {
-            max_width: Length::Px(260.0)
-            gap: 10.0
+            MaxWidth(Length::Px(260.0))
+            Gap(10.0)
+        };
+        let macro_styled_card_style: Style = style! {
+            Width(Length::Px(180.0))
+            Padding(Edges::all(16.0))
+            TextSelectMode::SelectAndCopy
         };
         let root: NodeId = view! {
             column {
                 MacroStyledCard {
                     node_ref: inline_id
                     title: "Inline"
-                    style: {
-                        width: Length::Px(180.0)
-                        padding: Edges::all(16.0)
-                        text_select: TextSelectMode::SelectAndCopy
-                    }
+                    style: macro_styled_card_style
                 }
                 MacroStyledCard {
                     node_ref: expr_id
@@ -1221,20 +1265,20 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
         let mut in_str: bool = false;
         let mut esc: bool = false;
         while end < len {
-            let b: u8 = bytes[end];
+            let blue_val: u8 = bytes[end];
             if in_str {
                 if esc {
                     esc = false;
-                } else if b == b'\\' {
+                } else if blue_val == b'\\' {
                     esc = true;
-                } else if b == b'"' {
+                } else if blue_val == b'"' {
                     in_str = false;
                 }
-            } else if b == b'"' {
+            } else if blue_val == b'"' {
                 in_str = true;
-            } else if b == b'{' {
+            } else if blue_val == b'{' {
                 depth += 1;
-            } else if b == b'}' {
+            } else if blue_val == b'}' {
                 depth -= 1;
                 if depth == 0 {
                     break;
@@ -1246,56 +1290,58 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
         let bbytes: &[u8] = block.as_bytes();
         let blen: usize = bbytes.len();
         let mut style_stack: Vec<bool> = Vec::new();
-        let mut i: usize = 0;
+        let mut item_index: usize = 0;
         let mut prev_tok: String = String::new();
         let mut prev2_tok: String = String::new();
-        while i < blen {
-            let b: u8 = bbytes[i];
-            if b == b'/' && i + 1 < blen && bbytes[i + 1] == b'/' {
-                while i < blen && bbytes[i] != b'\n' {
-                    i += 1;
+        while item_index < blen {
+            let byte_val: u8 = bbytes[item_index];
+            if byte_val == b'/' && item_index + 1 < blen && bbytes[item_index + 1] == b'/' {
+                while item_index < blen && bbytes[item_index] != b'\n' {
+                    item_index += 1;
                 }
                 continue;
             }
-            if b == b'"' {
-                i += 1;
-                while i < blen {
-                    if bbytes[i] == b'\\' {
-                        i += 2;
-                    } else if bbytes[i] == b'"' {
-                        i += 1;
+            if byte_val == b'"' {
+                item_index += 1;
+                while item_index < blen {
+                    if bbytes[item_index] == b'\\' {
+                        item_index += 2;
+                    } else if bbytes[item_index] == b'"' {
+                        item_index += 1;
                         break;
                     } else {
-                        i += 1;
+                        item_index += 1;
                     }
                 }
                 prev2_tok = prev_tok;
                 prev_tok = "\"\"".to_string();
                 continue;
             }
-            if b == b'{' {
+            if byte_val == b'{' {
                 let is_style: bool = prev2_tok == "style" && (prev_tok == ":" || prev_tok == "!");
                 style_stack.push(is_style);
                 prev2_tok = prev_tok;
                 prev_tok = "{".to_string();
-                i += 1;
+                item_index += 1;
                 continue;
             }
-            if b == b'}' {
+            if byte_val == b'}' {
                 let _: Option<bool> = style_stack.pop();
                 prev2_tok = prev_tok;
                 prev_tok = "}".to_string();
-                i += 1;
+                item_index += 1;
                 continue;
             }
-            if b.is_ascii_alphabetic() || b == b'_' {
-                let start: usize = i;
-                i += 1;
-                while i < blen && (bbytes[i].is_ascii_alphanumeric() || bbytes[i] == b'_') {
-                    i += 1;
+            if byte_val.is_ascii_alphabetic() || byte_val == b'_' {
+                let start: usize = item_index;
+                item_index += 1;
+                while item_index < blen
+                    && (bbytes[item_index].is_ascii_alphanumeric() || bbytes[item_index] == b'_')
+                {
+                    item_index += 1;
                 }
-                let ident: &str = &block[start..i];
-                let mut probe: usize = i;
+                let ident: &str = &block[start..item_index];
+                let mut probe: usize = item_index;
                 while probe < blen && (bbytes[probe] == b' ' || bbytes[probe] == b'\t') {
                     probe += 1;
                 }
@@ -1303,12 +1349,12 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
                     && bbytes[probe] == b':'
                     && (probe + 1 >= blen || bbytes[probe + 1] != b':');
                 if is_prop_colon
-                    && !style_stack.iter().any(|s: &bool| *s)
+                    && !style_stack.iter().any(|flag_value: &bool| *flag_value)
                     && STYLE_KEYS.contains(&ident)
                 {
                     let line_no: usize = text[..pos + start]
                         .bytes()
-                        .filter(|c: &u8| *c == b'\n')
+                        .filter(|char_item: &u8| *char_item == b'\n')
                         .count()
                         + 1;
                     violations.push(format!("L{line_no}:{ident}"));
@@ -1317,11 +1363,11 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
                 prev_tok = ident.to_string();
                 continue;
             }
-            if !b.is_ascii_whitespace() {
+            if !byte_val.is_ascii_whitespace() {
                 prev2_tok = prev_tok;
-                prev_tok = (b as char).to_string();
+                prev_tok = (byte_val as char).to_string();
             }
-            i += 1;
+            item_index += 1;
         }
         search_idx = end + 1;
     }

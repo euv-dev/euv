@@ -255,13 +255,13 @@ impl Rect {
     #[must_use]
     #[inline(always)]
     pub fn inset(&self, edges: Edges) -> Self {
-        let w: f32 = (self.get_width() - edges.horizontal()).max(0.0);
-        let h: f32 = (self.get_height() - edges.vertical()).max(0.0);
+        let width_val: f32 = (self.get_width() - edges.horizontal()).max(0.0);
+        let height_val: f32 = (self.get_height() - edges.vertical()).max(0.0);
         Self::new(
             self.get_x() + edges.get_left(),
             self.get_y() + edges.get_top(),
-            w,
-            h,
+            width_val,
+            height_val,
         )
     }
 }

@@ -598,19 +598,19 @@ pub(crate) fn append_sgr_style(
     }
     if let Some(color) = fg {
         out.push_str(ANSI_FG_TRUECOLOR_PREFIX);
-        append_u8_ascii(out, color.get_r());
+        append_u8_ascii(out, color.get_red());
         out.push(';');
-        append_u8_ascii(out, color.get_g());
+        append_u8_ascii(out, color.get_green());
         out.push(';');
-        append_u8_ascii(out, color.get_b());
+        append_u8_ascii(out, color.get_blue());
     }
     if let Some(color) = bg {
         out.push_str(ANSI_BG_TRUECOLOR_PREFIX);
-        append_u8_ascii(out, color.get_r());
+        append_u8_ascii(out, color.get_red());
         out.push(';');
-        append_u8_ascii(out, color.get_g());
+        append_u8_ascii(out, color.get_green());
         out.push(';');
-        append_u8_ascii(out, color.get_b());
+        append_u8_ascii(out, color.get_blue());
     }
     out.push('m');
 }
@@ -684,11 +684,11 @@ pub(crate) fn append_sgr_delta(
             out.push(';');
         }
         out.push_str(ANSI_FG_TRUECOLOR_HEAD);
-        append_u8_ascii(out, fg.get_r());
+        append_u8_ascii(out, fg.get_red());
         out.push(';');
-        append_u8_ascii(out, fg.get_g());
+        append_u8_ascii(out, fg.get_green());
         out.push(';');
-        append_u8_ascii(out, fg.get_b());
+        append_u8_ascii(out, fg.get_blue());
         emitted = true;
     }
     if let Some(bg) = next.bg_color()
@@ -698,11 +698,11 @@ pub(crate) fn append_sgr_delta(
             out.push(';');
         }
         out.push_str(ANSI_BG_TRUECOLOR_HEAD);
-        append_u8_ascii(out, bg.get_r());
+        append_u8_ascii(out, bg.get_red());
         out.push(';');
-        append_u8_ascii(out, bg.get_g());
+        append_u8_ascii(out, bg.get_green());
         out.push(';');
-        append_u8_ascii(out, bg.get_b());
+        append_u8_ascii(out, bg.get_blue());
     }
     out.push('m');
 }
@@ -743,20 +743,20 @@ pub(crate) fn hash_terminal_row(cells: &[TerminalCell]) -> u64 {
     let mut hash: u64 = TERMINAL_FNV_OFFSET_BASIS;
     for cell in cells.iter() {
         let fg_bits: u64 = match cell.fg_color() {
-            Some(c) => {
+            Some(char_item) => {
                 0x0100_0000_u64
-                    | ((c.get_r() as u64) << 16)
-                    | ((c.get_g() as u64) << 8)
-                    | (c.get_b() as u64)
+                    | ((char_item.get_red() as u64) << 16)
+                    | ((char_item.get_green() as u64) << 8)
+                    | (char_item.get_blue() as u64)
             }
             None => 0,
         };
         let bg_bits: u64 = match cell.bg_color() {
-            Some(c) => {
+            Some(color_item) => {
                 0x0100_0000_u64
-                    | ((c.get_r() as u64) << 16)
-                    | ((c.get_g() as u64) << 8)
-                    | (c.get_b() as u64)
+                    | ((color_item.get_red() as u64) << 16)
+                    | ((color_item.get_green() as u64) << 8)
+                    | (color_item.get_blue() as u64)
             }
             None => 0,
         };
@@ -785,19 +785,19 @@ pub(crate) fn hash_terminal_row(cells: &[TerminalCell]) -> u64 {
 ///
 /// # Arguments
 ///
-/// - `&mut W` - Target output writer (PTY, pipe, or test sink).
+/// - `&mut WriterType` - Target output writer (PTY, pipe, or test sink).
 /// - `&[u8]` - Coalesced UTF-8 output payload.
 ///
 /// # Returns
 ///
 /// - `Result<(u64, u64), (io::Error, u64, u64)>` - `Ok((bytes_written, backpressure_events))` or `Err((error, bytes_written, backpressure_events))`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write_all_with_backpressure<W>(
-    writer: &mut W,
+pub(crate) fn write_all_with_backpressure<WriterType>(
+    writer: &mut WriterType,
     payload: &[u8],
 ) -> Result<(u64, u64), (io::Error, u64, u64)>
 where
-    W: Write,
+    WriterType: Write,
 {
     let mut offset: usize = 0;
     let mut backpressure_events: u64 = 0;
@@ -853,7 +853,7 @@ where
 ///
 /// # Arguments
 ///
-/// - `&mut W` - Destination CLI writer (stdout, pipe, or deterministic buffer).
+/// - `&mut WriterType` - Destination CLI writer (stdout, pipe, or deterministic buffer).
 /// - `&[&str]` - Ordered UTF-8 output chunks to batch.
 /// - `usize` - Maximum byte size per flushed batch (`>= 1`).
 ///
@@ -861,13 +861,13 @@ where
 ///
 /// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_cli_batched_output<W>(
-    writer: &mut W,
+pub fn write_cli_batched_output<WriterType>(
+    writer: &mut WriterType,
     chunks: &[&str],
     max_batch_bytes: usize,
 ) -> TerminalWriteResult
 where
-    W: Write,
+    WriterType: Write,
 {
     let batch_cap: usize = max_batch_bytes.max(1);
     let mut batch_buf: Vec<u8> =
@@ -883,15 +883,15 @@ where
         }
         if !batch_buf.is_empty() && batch_buf.len().saturating_add(bytes.len()) > batch_cap {
             match write_all_with_backpressure(writer, batch_buf.as_slice()) {
-                Ok((written, bp)) => {
+                Ok((written, breakpoint_tier)) => {
                     total_written = total_written.saturating_add(written);
-                    total_bp = total_bp.saturating_add(bp);
+                    total_bp = total_bp.saturating_add(breakpoint_tier);
                     flush_count = flush_count.saturating_add(1);
                 }
-                Err((err, written, bp)) => {
+                Err((err, written, active_breakpoint)) => {
                     let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
                     total_written = total_written.saturating_add(written);
-                    total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                    total_bp = total_bp.saturating_add(active_breakpoint).saturating_add(1);
                     let status: CliWriteStatus = classify_io_error(&err);
                     let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
                         mode: TerminalRenderMode::StaticPlainText,
@@ -920,15 +920,17 @@ where
         if bytes.len() > batch_cap {
             for slice in bytes.chunks(batch_cap) {
                 match write_all_with_backpressure(writer, slice) {
-                    Ok((written, bp)) => {
+                    Ok((written, breakpoint_tier_primary)) => {
                         total_written = total_written.saturating_add(written);
-                        total_bp = total_bp.saturating_add(bp);
+                        total_bp = total_bp.saturating_add(breakpoint_tier_primary);
                         flush_count = flush_count.saturating_add(1);
                     }
-                    Err((err, written, bp)) => {
+                    Err((err, written, breakpoint_tier_secondary)) => {
                         let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
                         total_written = total_written.saturating_add(written);
-                        total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                        total_bp = total_bp
+                            .saturating_add(breakpoint_tier_secondary)
+                            .saturating_add(1);
                         let status: CliWriteStatus = classify_io_error(&err);
                         let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
                             mode: TerminalRenderMode::StaticPlainText,
@@ -965,15 +967,17 @@ where
     }
     if !batch_buf.is_empty() {
         match write_all_with_backpressure(writer, batch_buf.as_slice()) {
-            Ok((written, bp)) => {
+            Ok((written, breakpoint_tier_next)) => {
                 total_written = total_written.saturating_add(written);
-                total_bp = total_bp.saturating_add(bp);
+                total_bp = total_bp.saturating_add(breakpoint_tier_next);
                 flush_count = flush_count.saturating_add(1);
             }
-            Err((err, written, bp)) => {
+            Err((err, written, breakpoint_tier_alt)) => {
                 let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
                 total_written = total_written.saturating_add(written);
-                total_bp = total_bp.saturating_add(bp).saturating_add(1);
+                total_bp = total_bp
+                    .saturating_add(breakpoint_tier_alt)
+                    .saturating_add(1);
                 let status: CliWriteStatus = classify_io_error(&err);
                 let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
                     mode: TerminalRenderMode::StaticPlainText,

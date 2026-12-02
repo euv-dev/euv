@@ -36,7 +36,7 @@ pub(crate) fn hit_test_with_cache(
     visited: &mut usize,
 ) -> Option<NodeId> {
     let active_cache: Option<&SplitLayoutCache> =
-        cache.filter(|c: &&SplitLayoutCache| c.is_synced_with(tree));
+        cache.filter(|char_item: &&SplitLayoutCache| char_item.is_synced_with(tree));
     let registered: &[NodeId] = tree.portal_nodes();
     if !registered.is_empty() {
         let root: NodeId = tree.get_root();
@@ -82,12 +82,15 @@ pub(crate) fn hit_test_with_cache(
                 return Some(hit);
             }
         } else if stack_len > 1 {
-            stack_portals[..stack_len].sort_unstable_by(|a: &PortalZItem, b: &PortalZItem| {
-                b.z_index.cmp(&a.z_index).then_with(|| {
-                    let (rb, ra): (usize, usize) = tree_order_pair(tree, b.node_id, a.node_id);
-                    rb.cmp(&ra)
-                })
-            });
+            stack_portals[..stack_len].sort_unstable_by(
+                |alpha_val: &PortalZItem, blue_val: &PortalZItem| {
+                    blue_val.z_index.cmp(&alpha_val.z_index).then_with(|| {
+                        let (rb, ra): (usize, usize) =
+                            tree_order_pair(tree, blue_val.node_id, alpha_val.node_id);
+                        rb.cmp(&ra)
+                    })
+                },
+            );
             for item in stack_portals[..stack_len].iter().copied() {
                 if let Some(hit) = hit_test_subtree(
                     portal_query,
@@ -151,13 +154,18 @@ fn hit_test_overflow_portals(
                 }
             }
             let end: usize = scratch.portals.len();
-            scratch.portals[base..end].sort_unstable_by(|a: &PortalZItem, b: &PortalZItem| {
-                b.z_index.cmp(&a.z_index).then_with(|| {
-                    let (rb, ra): (usize, usize) =
-                        tree_order_pair_stack_only(query.tree, b.node_id, a.node_id);
-                    rb.cmp(&ra)
-                })
-            });
+            scratch.portals[base..end].sort_unstable_by(
+                |alpha_val: &PortalZItem, blue_val: &PortalZItem| {
+                    blue_val.z_index.cmp(&alpha_val.z_index).then_with(|| {
+                        let (rb, ra): (usize, usize) = tree_order_pair_stack_only(
+                            query.tree,
+                            blue_val.node_id,
+                            alpha_val.node_id,
+                        );
+                        rb.cmp(&ra)
+                    })
+                },
+            );
             Some((base, end))
         })
         .ok()
@@ -169,8 +177,11 @@ fn hit_test_overflow_portals(
             .try_with(|cell: &RefCell<HitTestScratch>| {
                 cell.try_borrow()
                     .ok()
-                    .and_then(|s: Ref<'_, HitTestScratch>| {
-                        s.portals.get(idx).map(|p: &PortalZItem| p.node_id)
+                    .and_then(|source_val: Ref<'_, HitTestScratch>| {
+                        source_val
+                            .portals
+                            .get(idx)
+                            .map(|point_val: &PortalZItem| point_val.node_id)
                     })
             })
             .ok()
@@ -263,14 +274,14 @@ fn is_active_top_layer_portal(tree: &SceneTree, root: NodeId, portal_id: NodeId)
 /// # Returns
 ///
 /// - `(usize, usize)` - Comparable rank pair where `rank_a < rank_b` iff `a` precedes `b` in preorder.
-fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
-    if a == b {
+fn tree_order_pair(tree: &SceneTree, target_node_id: NodeId, element_id: NodeId) -> (usize, usize) {
+    if target_node_id == element_id {
         return (0, 0);
     }
     let mut path_a: [NodeId; HIT_TEST_STACK_PATH_CAP] =
         [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
     let mut len_a: usize = 0;
-    let mut cur_a: Option<NodeId> = Some(a);
+    let mut cur_a: Option<NodeId> = Some(target_node_id);
     let mut overflow_a: bool = false;
     while let Some(id) = cur_a {
         if len_a < HIT_TEST_STACK_PATH_CAP {
@@ -285,7 +296,7 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
     let mut path_b: [NodeId; HIT_TEST_STACK_PATH_CAP] =
         [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
     let mut len_b: usize = 0;
-    let mut cur_b: Option<NodeId> = Some(b);
+    let mut cur_b: Option<NodeId> = Some(element_id);
     let mut overflow_b: bool = false;
     while let Some(id) = cur_b {
         if len_b < HIT_TEST_STACK_PATH_CAP {
@@ -300,34 +311,45 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
     if !overflow_a && !overflow_b {
         path_a[..len_a].reverse();
         path_b[..len_b].reverse();
-        return compare_root_paths(tree, &path_a[..len_a], &path_b[..len_b], a, b);
+        return compare_root_paths(
+            tree,
+            &path_a[..len_a],
+            &path_b[..len_b],
+            target_node_id,
+            element_id,
+        );
     }
     HIT_TEST_SCRATCH
         .try_with(|cell: &RefCell<HitTestScratch>| {
             let Ok(mut scratch) = cell.try_borrow_mut() else {
-                return (a.as_usize(), b.as_usize());
+                return (target_node_id.as_usize(), element_id.as_usize());
             };
             scratch.path_a.clear();
-            let mut ca: Option<NodeId> = Some(a);
+            let mut ca: Option<NodeId> = Some(target_node_id);
             while let Some(id) = ca {
                 scratch.path_a.push(id);
                 ca = tree.get_node(id).and_then(SceneNode::parent_id);
             }
             scratch.path_a.reverse();
             scratch.path_b.clear();
-            let mut cb: Option<NodeId> = Some(b);
-            while let Some(id) = cb {
+            let mut callback_fn: Option<NodeId> = Some(element_id);
+            while let Some(id) = callback_fn {
                 scratch.path_b.push(id);
-                cb = tree.get_node(id).and_then(SceneNode::parent_id);
+                callback_fn = tree.get_node(id).and_then(SceneNode::parent_id);
             }
             scratch.path_b.reverse();
-            let res: (usize, usize) =
-                compare_root_paths(tree, &scratch.path_a, &scratch.path_b, a, b);
+            let res: (usize, usize) = compare_root_paths(
+                tree,
+                &scratch.path_a,
+                &scratch.path_b,
+                target_node_id,
+                element_id,
+            );
             scratch.path_a.clear();
             scratch.path_b.clear();
             res
         })
-        .unwrap_or((a.as_usize(), b.as_usize()))
+        .unwrap_or((target_node_id.as_usize(), element_id.as_usize()))
 }
 
 /// Stack-only preorder comparison safe to invoke while `HIT_TEST_SCRATCH` is already mutably borrowed.
@@ -341,17 +363,21 @@ fn tree_order_pair(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
 /// # Returns
 ///
 /// - `(usize, usize)` - Comparable preorder rank pair.
-fn tree_order_pair_stack_only(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize, usize) {
-    if a == b {
+fn tree_order_pair_stack_only(
+    tree: &SceneTree,
+    target_node_id: NodeId,
+    element_id: NodeId,
+) -> (usize, usize) {
+    if target_node_id == element_id {
         return (0, 0);
     }
     let mut path_a: [NodeId; HIT_TEST_STACK_PATH_CAP] =
         [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
     let mut len_a: usize = 0;
-    let mut cur_a: Option<NodeId> = Some(a);
+    let mut cur_a: Option<NodeId> = Some(target_node_id);
     while let Some(id) = cur_a {
         if len_a == HIT_TEST_STACK_PATH_CAP {
-            return (a.as_usize(), b.as_usize());
+            return (target_node_id.as_usize(), element_id.as_usize());
         }
         path_a[len_a] = id;
         len_a += 1;
@@ -360,10 +386,10 @@ fn tree_order_pair_stack_only(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize,
     let mut path_b: [NodeId; HIT_TEST_STACK_PATH_CAP] =
         [NodeId::default(); HIT_TEST_STACK_PATH_CAP];
     let mut len_b: usize = 0;
-    let mut cur_b: Option<NodeId> = Some(b);
+    let mut cur_b: Option<NodeId> = Some(element_id);
     while let Some(id) = cur_b {
         if len_b == HIT_TEST_STACK_PATH_CAP {
-            return (a.as_usize(), b.as_usize());
+            return (target_node_id.as_usize(), element_id.as_usize());
         }
         path_b[len_b] = id;
         len_b += 1;
@@ -371,7 +397,13 @@ fn tree_order_pair_stack_only(tree: &SceneTree, a: NodeId, b: NodeId) -> (usize,
     }
     path_a[..len_a].reverse();
     path_b[..len_b].reverse();
-    compare_root_paths(tree, &path_a[..len_a], &path_b[..len_b], a, b)
+    compare_root_paths(
+        tree,
+        &path_a[..len_a],
+        &path_b[..len_b],
+        target_node_id,
+        element_id,
+    )
 }
 
 /// Compares two root-to-node ancestor slices at their lowest common ancestor to determine tree preorder.
@@ -391,8 +423,8 @@ fn compare_root_paths(
     tree: &SceneTree,
     path_a: &[NodeId],
     path_b: &[NodeId],
-    a: NodeId,
-    b: NodeId,
+    target_node_id: NodeId,
+    element_id: NodeId,
 ) -> (usize, usize) {
     let min_len: usize = path_a.len().min(path_b.len());
     let mut diff_idx: usize = 0;
@@ -403,7 +435,7 @@ fn compare_root_paths(
         return (path_a.len(), path_b.len());
     }
     if diff_idx == 0 {
-        return (a.as_usize(), b.as_usize());
+        return (target_node_id.as_usize(), element_id.as_usize());
     }
     let lca: NodeId = path_a[diff_idx - 1];
     let branch_a: NodeId = path_a[diff_idx];
@@ -418,7 +450,7 @@ fn compare_root_paths(
             }
         }
     }
-    (a.as_usize(), b.as_usize())
+    (target_node_id.as_usize(), element_id.as_usize())
 }
 
 /// Computes screen-space node bounds after applying accumulated scroll offset and `Transform2D`.
@@ -539,8 +571,8 @@ fn hit_test_resolved(
         return None;
     }
     if !is_clipped
-        && let Some(sc) = query.active_cache
-        && let Some(sb) = sc.subtree_bounds_for(node_id)
+        && let Some(scale_factor) = query.active_cache
+        && let Some(sb) = scale_factor.subtree_bounds_for(node_id)
     {
         let shifted_sb: Rect = Rect::new(
             sb.get_x() - scroll_offset.get_x(),
@@ -651,7 +683,7 @@ fn hit_test_multi_children(
     let all_zero_z: bool = !query.tree.has_nonzero_z_child(node_id)
         || query
             .active_cache
-            .and_then(|c: &SplitLayoutCache| c.has_nonzero_z_child(node_id))
+            .and_then(|char_item: &SplitLayoutCache| char_item.has_nonzero_z_child(node_id))
             == Some(false);
     if all_zero_z {
         for child_id in query.tree.children_iter(node_id).rev() {
@@ -727,10 +759,11 @@ fn hit_test_z_sorted_children(
                 stack_len += 1;
             }
         }
-        stack_items[..stack_len].sort_unstable_by(|a: &ZItem, b: &ZItem| {
-            b.z_index
-                .cmp(&a.z_index)
-                .then_with(|| b.order.cmp(&a.order))
+        stack_items[..stack_len].sort_unstable_by(|alpha_val: &ZItem, blue_val: &ZItem| {
+            blue_val
+                .z_index
+                .cmp(&alpha_val.z_index)
+                .then_with(|| blue_val.order.cmp(&alpha_val.order))
         });
         for item in stack_items[..stack_len].iter().copied() {
             if let Some(hit) =
@@ -772,19 +805,20 @@ fn hit_test_z_sorted_scratch(
             let base: usize = scratch.z_items.len();
             for (order, cid) in query.tree.children_iter(node_id).enumerate() {
                 if let Some(child_node) = query.tree.get_node(cid) {
-                    let z: i32 = child_node.style_ref().get_layout().get_z_index();
+                    let pos_z: i32 = child_node.style_ref().get_layout().get_z_index();
                     scratch.z_items.push(ZItem {
-                        z_index: z,
+                        z_index: pos_z,
                         order,
                         node_id: cid,
                     });
                 }
             }
             let end: usize = scratch.z_items.len();
-            scratch.z_items[base..end].sort_unstable_by(|a: &ZItem, b: &ZItem| {
-                b.z_index
-                    .cmp(&a.z_index)
-                    .then_with(|| b.order.cmp(&a.order))
+            scratch.z_items[base..end].sort_unstable_by(|alpha_val: &ZItem, blue_val: &ZItem| {
+                blue_val
+                    .z_index
+                    .cmp(&alpha_val.z_index)
+                    .then_with(|| blue_val.order.cmp(&alpha_val.order))
             });
             Some((base, end))
         })
@@ -797,8 +831,11 @@ fn hit_test_z_sorted_scratch(
             .try_with(|cell: &RefCell<HitTestScratch>| {
                 cell.try_borrow()
                     .ok()
-                    .and_then(|s: Ref<'_, HitTestScratch>| {
-                        s.z_items.get(idx).map(|z: &ZItem| z.node_id)
+                    .and_then(|source_val: Ref<'_, HitTestScratch>| {
+                        source_val
+                            .z_items
+                            .get(idx)
+                            .map(|coord_z: &ZItem| coord_z.node_id)
                     })
             })
             .ok()

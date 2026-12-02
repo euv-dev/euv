@@ -1314,7 +1314,7 @@ fn linux_x11_keysym_to_keycode(keysym: u64, ch: Option<char>) -> KeyCode {
         0x0020 => KeyCode::Space,
         0x0021..=0x007E => KeyCode::Character((keysym as u8 as char).to_ascii_lowercase()),
         _ => match ch {
-            Some(c) if !c.is_control() => KeyCode::Character(c),
+            Some(char_item) if !char_item.is_control() => KeyCode::Character(char_item),
             _ => KeyCode::Unknown,
         },
     }
@@ -1361,7 +1361,7 @@ unsafe fn linux_x11_handle_raw_event(
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
-    let ev_type: i32 = (raw.pad[0] & 0xFFFF_FFFF) as i32;
+    let ev_type: i32 = ((raw.pad[0] as u64) & 0xFFFF_FFFF) as i32;
     // SAFETY: Caller guarantees `raw` was initialized by Xlib `XNextEvent` with LP64 union alignment.
     unsafe {
         match ev_type {
@@ -1454,7 +1454,7 @@ unsafe fn linux_x11_handle_raw_event(
                 if let Some((wid, scale, _)) = linux_find_window(mot.window, windows) {
                     let pos: Point = Point::new((mot.x as f32) / scale, (mot.y as f32) / scale);
                     let pressed_btn: f32 = if (mot.state & 0x0100) != 0 { 1.0 } else { 0.0 };
-                    let ev: PointerEvent = PointerEvent::new(
+                    let point_coords: PointerEvent = PointerEvent::new(
                         1,
                         PointerDevice::Mouse,
                         pos,
@@ -1462,31 +1462,38 @@ unsafe fn linux_x11_handle_raw_event(
                         pressed_btn,
                         linux_x11_modifiers(mot.state),
                     );
-                    out_events.push(WindowEvent::PointerMove(wid, ev));
+                    out_events.push(WindowEvent::PointerMove(wid, point_coords));
                 }
             }
             X11_BUTTON_PRESS | X11_BUTTON_RELEASE => {
-                let btn: X11KeyOrButtonEvent =
+                let button_node: X11KeyOrButtonEvent =
                     *(raw as *const X11EventRaw).cast::<X11KeyOrButtonEvent>();
-                if let Some((wid, scale, _)) = linux_find_window(btn.window, windows) {
-                    if ev_type == X11_BUTTON_PRESS && (btn.detail == 4 || btn.detail == 5) {
-                        let step: f32 = if btn.detail == 4 { -40.0 } else { 40.0 };
-                        let delta: Point = if (btn.state & X11_SHIFT_MASK) != 0 {
+                if let Some((wid, scale, _)) = linux_find_window(button_node.window, windows) {
+                    if ev_type == X11_BUTTON_PRESS
+                        && (button_node.detail == 4 || button_node.detail == 5)
+                    {
+                        let step: f32 = if button_node.detail == 4 { -40.0 } else { 40.0 };
+                        let delta: Point = if (button_node.state & X11_SHIFT_MASK) != 0 {
                             Point::new(step, 0.0)
                         } else {
                             Point::new(0.0, step)
                         };
                         out_events.push(WindowEvent::Scroll(wid, delta));
-                    } else if ev_type == X11_BUTTON_PRESS && (btn.detail == 6 || btn.detail == 7) {
-                        let dx: f32 = if btn.detail == 6 { -40.0 } else { 40.0 };
+                    } else if ev_type == X11_BUTTON_PRESS
+                        && (button_node.detail == 6 || button_node.detail == 7)
+                    {
+                        let dx: f32 = if button_node.detail == 6 { -40.0 } else { 40.0 };
                         out_events.push(WindowEvent::Scroll(wid, Point::new(dx, 0.0)));
-                    } else if btn.detail <= 3 {
-                        let button: PointerButton = match btn.detail {
+                    } else if button_node.detail <= 3 {
+                        let button: PointerButton = match button_node.detail {
                             2 => PointerButton::Auxiliary,
                             3 => PointerButton::Secondary,
                             _ => PointerButton::Primary,
                         };
-                        let pos: Point = Point::new((btn.x as f32) / scale, (btn.y as f32) / scale);
+                        let pos: Point = Point::new(
+                            (button_node.x as f32) / scale,
+                            (button_node.y as f32) / scale,
+                        );
                         let pressed: bool = ev_type == X11_BUTTON_PRESS;
                         let pev: PointerEvent = PointerEvent::new(
                             1,
@@ -1494,7 +1501,7 @@ unsafe fn linux_x11_handle_raw_event(
                             pos,
                             button,
                             if pressed { 1.0 } else { 0.0 },
-                            linux_x11_modifiers(btn.state),
+                            linux_x11_modifiers(button_node.state),
                         );
                         if pressed {
                             out_events.push(WindowEvent::PointerDown(wid, pev));
@@ -1532,7 +1539,8 @@ unsafe fn linux_x11_handle_raw_event(
                     } else {
                         None
                     };
-                    let first_ch: Option<char> = decoded_str.and_then(|s: &str| s.chars().next());
+                    let first_ch: Option<char> =
+                        decoded_str.and_then(|text_value: &str| text_value.chars().next());
                     let code: KeyCode = linux_x11_keysym_to_keycode(keysym, first_ch);
                     let mods: Modifiers = linux_x11_modifiers(key_ev.state);
                     let kev: KeyEvent = KeyEvent::new(code, mods, false);
@@ -1541,7 +1549,9 @@ unsafe fn linux_x11_handle_raw_event(
                         if !mods.get_ctrl()
                             && !mods.get_meta()
                             && let Some(text) = decoded_str
-                            && text.chars().all(|c: char| !c.is_control())
+                            && text
+                                .chars()
+                                .all(|char_value: char| !char_value.is_control())
                             && !text.is_empty()
                         {
                             out_events.push(WindowEvent::TextInput(wid, text.to_string()));

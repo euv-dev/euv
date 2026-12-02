@@ -139,6 +139,7 @@ impl Default for SceneTree {
             paint_epochs: vec![0],
             style_sigs: vec![root_sigs],
             has_stale_hidden_dirty: false,
+            pending_scroll_into_view: Vec::new(),
         }
     }
 }
@@ -186,10 +187,10 @@ impl SceneTree {
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Mutation applied to the fresh or existing entry.
-    fn update_theme_entry<F>(&mut self, id: NodeId, apply: F)
+    /// - `CallbackFn` - Mutation applied to the fresh or existing entry.
+    fn update_theme_entry<CallbackFn>(&mut self, id: NodeId, apply: CallbackFn)
     where
-        F: FnOnce(&mut ThemeNodeEntry),
+        CallbackFn: FnOnce(&mut ThemeNodeEntry),
     {
         let Some(generation) = self.live_generation(id) else {
             return;
@@ -406,7 +407,7 @@ impl SceneTree {
                 let overlaps: bool = rects
                     .iter()
                     .take(count)
-                    .any(|r: &Rect| r.intersect(sample_phys).is_some());
+                    .any(|rect_bounds: &Rect| rect_bounds.intersect(sample_phys).is_some());
                 if overlaps {
                     damage.add_rect(output_phys);
                     dirtied[idx] = true;
@@ -462,7 +463,7 @@ impl SceneTree {
             {
                 let is_dirty: bool = self
                     .get_node(nid)
-                    .map(|n: &SceneNode| n.get_dirty().get_bits() != DIRTY_NONE)
+                    .map(|scene_node: &SceneNode| scene_node.get_dirty().get_bits() != DIRTY_NONE)
                     .unwrap_or(false);
                 combined.push(PortalBackdropRegion::new(
                     screen_rect,
@@ -800,11 +801,11 @@ impl SceneTree {
     ///
     /// - `&Self` - Scene tree reference.
     /// - `NodeId` - Parent container node handle.
-    /// - `F` - Visitor callback invoked with each child `NodeId`.
+    /// - `CallbackFn` - Visitor callback invoked with each child `NodeId`.
     #[inline]
-    pub fn for_each_child<F>(&self, parent: NodeId, mut visit: F)
+    pub fn for_each_child<CallbackFn>(&self, parent: NodeId, mut visit: CallbackFn)
     where
-        F: FnMut(NodeId),
+        CallbackFn: FnMut(NodeId),
     {
         for child_id in self.children_iter(parent) {
             visit(child_id);
@@ -817,11 +818,11 @@ impl SceneTree {
     ///
     /// - `&Self` - Scene tree reference.
     /// - `NodeId` - Parent container node handle.
-    /// - `F` - Visitor callback invoked with each child `NodeId` back-to-front.
+    /// - `CallbackFn` - Visitor callback invoked with each child `NodeId` back-to-front.
     #[inline]
-    pub fn for_each_child_rev<F>(&self, parent: NodeId, mut visit: F)
+    pub fn for_each_child_rev<CallbackFn>(&self, parent: NodeId, mut visit: CallbackFn)
     where
-        F: FnMut(NodeId),
+        CallbackFn: FnMut(NodeId),
     {
         for child_id in self.children_iter(parent).rev() {
             visit(child_id);
@@ -1785,9 +1786,9 @@ impl SceneTree {
         let focus_removed: bool =
             prev.focus_ring_border().is_some() && next.focus_ring_border().is_none();
         let opacity_toggled_zero: bool = (prev.get_opacity() > 0.0) != (next.get_opacity() > 0.0);
-        let a: bool = shadow_changed || transform_changed;
-        let b: bool = border_shrank || focus_removed;
-        let ab: bool = a || b;
+        let flag_value: bool = shadow_changed || transform_changed;
+        let is_matched: bool = border_shrank || focus_removed;
+        let ab: bool = flag_value || is_matched;
         ab || opacity_toggled_zero
     }
 
@@ -1862,14 +1863,14 @@ impl SceneTree {
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
-    /// - `F` - In-place style mutator closure receiving `&mut Style`.
+    /// - `CallbackFn` - In-place style mutator closure receiving `&mut Style`.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the node existed and its style changed.
-    pub fn mutate_style<F>(&mut self, id: NodeId, mutator: F) -> bool
+    pub fn mutate_style<CallbackFn>(&mut self, id: NodeId, mutator: CallbackFn) -> bool
     where
-        F: FnOnce(&mut Style),
+        CallbackFn: FnOnce(&mut Style),
     {
         let has_children: bool = self.has_children(id);
         let prev_opt: Option<(Style, bool, bool, u32)> =
@@ -2048,10 +2049,10 @@ impl SceneTree {
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target text node handle.
-    /// - `F` - Closure writing the updated text into the existing `&mut String` buffer.
-    pub fn mutate_text<F>(&mut self, id: NodeId, mutate: F)
+    /// - `CallbackFn` - Closure writing the updated text into the existing `&mut String` buffer.
+    pub fn mutate_text<CallbackFn>(&mut self, id: NodeId, mutate: CallbackFn)
     where
-        F: FnOnce(&mut String),
+        CallbackFn: FnOnce(&mut String),
     {
         let (updated, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
@@ -2121,6 +2122,113 @@ impl SceneTree {
         }
     }
 
+    /// Schedules `target` to be scrolled into its nearest ancestor `ScrollView` viewport once laid out and visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target descendant node to reveal inside its scroll container.
+    pub fn request_scroll_into_view(&mut self, target: NodeId) {
+        if self.live_generation(target).is_none() {
+            return;
+        }
+        let target_parent: Option<NodeId> = self.get_node(target).and_then(SceneNode::parent_id);
+        let mut retained: Vec<NodeId> = take(self.get_mut_pending_scroll_into_view());
+        retained.retain(|existing: &NodeId| {
+            *existing != target
+                && self.live_generation(*existing).is_some()
+                && (target_parent.is_none()
+                    || self.get_node(*existing).and_then(SceneNode::parent_id) != target_parent)
+        });
+        retained.push(target);
+        let _: &mut Self = self.set_pending_scroll_into_view(retained);
+        self.mark_dirty(target, DIRTY_COMPOSITE);
+    }
+
+    /// Resolves pending `request_scroll_into_view` targets immediately after `LayoutEngine` finishes computing bounds.
+    ///
+    /// Targets inside currently hidden (`Display::None`) subtrees remain queued until their container becomes visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one scroll container's offset changed.
+    pub fn flush_scroll_into_view_requests(&mut self) -> bool {
+        if self.get_pending_scroll_into_view().is_empty() {
+            return false;
+        }
+        let requests: Vec<NodeId> = take(self.get_mut_pending_scroll_into_view());
+        let mut any_scrolled: bool = false;
+        for target in requests.into_iter() {
+            if self.live_generation(target).is_none() {
+                continue;
+            }
+            if !self.is_node_visible(target) {
+                self.get_mut_pending_scroll_into_view().push(target);
+                continue;
+            }
+            let Some(target_node) = self.get_node(target) else {
+                continue;
+            };
+            let target_raw: Rect = target_node.get_layout_box().get_bounds();
+            if target_raw.get_height() <= 0.0 && target_raw.get_width() <= 0.0 {
+                self.get_mut_pending_scroll_into_view().push(target);
+                continue;
+            }
+            let mut scroll_ancestor: Option<NodeId> = None;
+            let mut cursor: Option<NodeId> = target_node.parent_id();
+            while let Some(parent_id) = cursor {
+                if let Some(parent_node) = self.get_node(parent_id) {
+                    if matches!(parent_node.get_kind(), NodeKind::ScrollView)
+                        || parent_node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                    {
+                        scroll_ancestor = Some(parent_id);
+                        break;
+                    }
+                    cursor = parent_node.parent_id();
+                } else {
+                    break;
+                }
+            }
+            let Some(scroll_id) = scroll_ancestor else {
+                continue;
+            };
+            let Some(scroll_node) = self.get_node(scroll_id) else {
+                continue;
+            };
+            let scroll_box: LayoutBox = scroll_node.get_layout_box();
+            let view_rect: Rect = scroll_box.get_content_bounds();
+            if view_rect.get_height() <= 1.0 {
+                self.get_mut_pending_scroll_into_view().push(target);
+                continue;
+            }
+            let current_scroll: Point = scroll_box.get_scroll_offset();
+            let visible_top: f32 = target_raw.get_y() - current_scroll.get_y();
+            let visible_bottom: f32 = target_raw.bottom() - current_scroll.get_y();
+            if visible_top < view_rect.get_y() || visible_bottom > view_rect.bottom() {
+                let offset_in_content: f32 = target_raw.get_y() - view_rect.get_y();
+                let centered_scroll_y: f32 = offset_in_content
+                    - (view_rect.get_height() - target_raw.get_height()).max(0.0) * 0.5;
+                let before_offset: Point = current_scroll;
+                self.set_scroll_offset(
+                    scroll_id,
+                    Point::new(current_scroll.get_x(), centered_scroll_y),
+                );
+                let after_offset: Point = self
+                    .get_node(scroll_id)
+                    .map(|node_ref: &SceneNode| node_ref.get_layout_box().get_scroll_offset())
+                    .unwrap_or(before_offset);
+                if after_offset != before_offset {
+                    any_scrolled = true;
+                }
+            }
+        }
+        any_scrolled
+    }
+
     /// Records virtualized scroll progress `(scroll_y, content_height)` on `id` for overlay scrollbar rendering.
     ///
     /// # Arguments
@@ -2142,14 +2250,14 @@ impl SceneTree {
                 changed = true;
                 node.set_virtual_scroll(next);
                 let raw_b: Rect = node.get_layout_box().get_bounds();
-                let bw: f32 = node.style_ref().paint_ref().get_border().get_width();
+                let border_width: f32 = node.style_ref().paint_ref().get_border().get_width();
                 let view_h: f32 = node
                     .get_layout_box()
                     .get_content_bounds()
                     .get_height()
                     .max(1.0);
                 if raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0 {
-                    scrollbar_bounds = Some((raw_b, bw, view_h));
+                    scrollbar_bounds = Some((raw_b, border_width, view_h));
                 }
             }
         }
@@ -2160,21 +2268,21 @@ impl SceneTree {
             }
             let show_scrollbar: bool = self
                 .get_node(self.get_root())
-                .map(|r: &SceneNode| {
-                    let rb: Rect = r.get_layout_box().get_bounds();
+                .map(|scene_node: &SceneNode| {
+                    let rb: Rect = scene_node.get_layout_box().get_bounds();
                     rb.get_width().min(rb.get_height()) >= 540.0
                 })
                 .unwrap_or(true);
             if !show_scrollbar {
                 let next_rev: u64 = self.get_revision().wrapping_add(1);
                 self.set_revision(next_rev);
-            } else if let Some((raw_b, bw, view_h)) = scrollbar_bounds
+            } else if let Some((raw_b, bloom_width, view_h)) = scrollbar_bounds
                 && let Some(screen_b) = self.node_screen_bounds(id)
                 && screen_b.get_width() > 0.0
                 && screen_b.get_height() > 0.0
             {
-                let inner_y: f32 = screen_b.get_y() + bw;
-                let inner_h: f32 = (raw_b.get_height() - bw * 2.0).max(1.0);
+                let inner_y: f32 = screen_b.get_y() + bloom_width;
+                let inner_h: f32 = (raw_b.get_height() - bloom_width * 2.0).max(1.0);
                 let track_y: f32 = inner_y + 3.0;
                 let track_h: f32 = (inner_h - 6.0).max(16.0);
                 let n_max_sy: f32 = (next_metrics.1 - view_h).max(0.0);
@@ -2206,7 +2314,7 @@ impl SceneTree {
                 };
                 let clamped_y0: f32 = y0.max(screen_b.get_y());
                 let clamped_y1: f32 = y1.min(screen_b.bottom());
-                let strip_x: f32 = (screen_b.right() - bw - 12.0).max(screen_b.get_x());
+                let strip_x: f32 = (screen_b.right() - bloom_width - 12.0).max(screen_b.get_x());
                 let strip_w: f32 = (screen_b.right() - strip_x + 2.0).max(1.0);
                 let strip_rect: Rect = Rect::new(
                     strip_x,
@@ -2276,11 +2384,11 @@ impl SceneTree {
         if style.layout_ref().get_display() == Display::None {
             return None;
         }
-        let tr: Transform2D = style.paint_ref().get_transform();
-        let mut tx: f32 = tr.get_translate_x();
-        let mut ty: f32 = tr.get_translate_y();
-        let sx_scale: f32 = tr.get_scale_x();
-        let sy_scale: f32 = tr.get_scale_y();
+        let transform_val: Transform2D = style.paint_ref().get_transform();
+        let mut tx: f32 = transform_val.get_translate_x();
+        let mut ty: f32 = transform_val.get_translate_y();
+        let sx_scale: f32 = transform_val.get_scale_x();
+        let sy_scale: f32 = transform_val.get_scale_y();
         let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
             || style.layout_ref().get_position() == Position::Fixed;
         let mut stop_transform: bool = false;
@@ -2337,10 +2445,10 @@ impl SceneTree {
         }
         let style: &Style = node.style_ref();
         let paint: &PaintStyle = style.paint_ref();
-        let tr: Transform2D = paint.get_transform();
-        if tr.get_rotation_rad().abs() > 0.0001
-            || tr.get_scale_x() <= 0.0
-            || tr.get_scale_y() <= 0.0
+        let transform_val: Transform2D = paint.get_transform();
+        if transform_val.get_rotation_rad().abs() > 0.0001
+            || transform_val.get_scale_x() <= 0.0
+            || transform_val.get_scale_y() <= 0.0
         {
             return None;
         }
@@ -2368,10 +2476,10 @@ impl SceneTree {
             let blur_halo: f32 = (sigma * 3.0).ceil() + 4.0;
             margin = margin.max(blur_halo);
         }
-        let tx: f32 = tr.get_translate_x();
-        let ty: f32 = tr.get_translate_y();
-        let sx: f32 = tr.get_scale_x();
-        let sy: f32 = tr.get_scale_y();
+        let tx: f32 = transform_val.get_translate_x();
+        let ty: f32 = transform_val.get_translate_y();
+        let sx: f32 = transform_val.get_scale_x();
+        let sy: f32 = transform_val.get_scale_y();
         let base_rect: Rect = Rect::new(
             raw_bounds.get_x() - margin,
             raw_bounds.get_y() - margin,
@@ -2551,16 +2659,16 @@ impl SceneTree {
         let had_active: bool = self
             .get_transitions()
             .iter()
-            .any(|tr: &NodeTransition| tr.get_node() == target);
+            .any(|transform_val: &NodeTransition| transform_val.get_node() == target);
         self.get_mut_transitions()
-            .retain(|tr: &NodeTransition| tr.get_node() != target);
+            .retain(|object_transform: &NodeTransition| object_transform.get_node() != target);
         if had_active && let Some(node) = self.get_node(target) {
             let paint: PaintStyle = node.get_style().get_paint();
-            let tr: Transform2D = paint.get_transform();
+            let transform_val_primary: Transform2D = paint.get_transform();
             let cur_op: f32 = paint.get_opacity();
-            let cur_tx: f32 = tr.get_translate_x();
-            let cur_ty: f32 = tr.get_translate_y();
-            let cur_sc: f32 = tr.get_scale_x();
+            let cur_tx: f32 = transform_val_primary.get_translate_x();
+            let cur_ty: f32 = transform_val_primary.get_translate_y();
+            let cur_sc: f32 = transform_val_primary.get_scale_x();
             let full_dist: f32 = (transition.get_to_tx() - transition.get_from_tx())
                 .hypot(transition.get_to_ty() - transition.get_from_ty())
                 .max((transition.get_to_opacity() - transition.get_from_opacity()).abs() * 100.0);
@@ -2623,19 +2731,19 @@ impl SceneTree {
                 continue;
             }
             let (done, sample_opt, hide): (bool, Option<(f32, Transform2D)>, bool) = {
-                let tr: &mut NodeTransition = &mut self.get_mut_transitions()[read_idx];
-                let total_span: f32 = tr.get_delay() + tr.get_duration();
-                let prev_elapsed: f32 = tr.get_elapsed();
+                let transform_val: &mut NodeTransition = &mut self.get_mut_transitions()[read_idx];
+                let total_span: f32 = transform_val.get_delay() + transform_val.get_duration();
+                let prev_elapsed: f32 = transform_val.get_elapsed();
                 let next_elapsed: f32 = (prev_elapsed + step).min(total_span);
-                tr.set_elapsed(next_elapsed);
-                let is_done: bool = tr.is_complete();
+                transform_val.set_elapsed(next_elapsed);
+                let is_done: bool = transform_val.is_complete();
                 let in_hold: bool =
-                    prev_elapsed > 0.0 && next_elapsed <= tr.get_delay() && !is_done;
+                    prev_elapsed > 0.0 && next_elapsed <= transform_val.get_delay() && !is_done;
                 if in_hold {
                     (is_done, None, false)
                 } else {
-                    let sampled: (f32, Transform2D) = tr.sample();
-                    let should_hide: bool = is_done && tr.get_hide_on_complete();
+                    let sampled: (f32, Transform2D) = transform_val.sample();
+                    let should_hide: bool = is_done && transform_val.get_hide_on_complete();
                     (is_done, Some(sampled), should_hide)
                 }
             };
@@ -2895,7 +3003,7 @@ impl SceneTree {
             }
         }
         self.get_mut_transitions()
-            .retain(|tr: &NodeTransition| !ids.contains(&tr.get_node()));
+            .retain(|transform_val: &NodeTransition| !ids.contains(&transform_val.get_node()));
     }
 
     /// Cancels only active transitions targeting the single node `node_id` without disturbing descendant animation timelines.
@@ -2909,7 +3017,7 @@ impl SceneTree {
             return;
         }
         self.get_mut_transitions()
-            .retain(|tr: &NodeTransition| tr.get_node() != node_id);
+            .retain(|transform_val: &NodeTransition| transform_val.get_node() != node_id);
     }
 
     /// Attaches a reactive `Scope` to `id` so it automatically disposes when the node unmounts.
@@ -3228,16 +3336,16 @@ impl SceneTree {
         let mut region: DamageRegion = DamageRegion::default();
         if !full {
             let extra_len: usize = self.get_extra_logical_damage().len();
-            for i in 0..extra_len {
-                let logical_rect: Rect = self.get_extra_logical_damage()[i];
+            for item_index in 0..extra_len {
+                let logical_rect: Rect = self.get_extra_logical_damage()[item_index];
                 if logical_rect.get_width() > 0.0 && logical_rect.get_height() > 0.0 {
                     region.add_rect(Self::scale_logical_to_phys_rect(logical_rect, scale));
                 }
             }
             let dirty_len: usize = self.get_dirty_paint_nodes().len();
             let visual_mask: u16 = DIRTY_PAINT + DIRTY_SCROLL + DIRTY_COMPOSITE;
-            for i in 0..dirty_len {
-                let nid: NodeId = self.get_dirty_paint_nodes()[i];
+            for outer_index in 0..dirty_len {
+                let nid: NodeId = self.get_dirty_paint_nodes()[outer_index];
                 let Some(node) = self.get_node(nid) else {
                     continue;
                 };
@@ -3289,8 +3397,8 @@ impl SceneTree {
         if !full {
             let dirty_len: usize = self.get_dirty_paint_nodes().len();
             let ancestor_clear: u16 = DIRTY_SUBTREE_PAINT | DIRTY_SUBTREE_COMPOSITE;
-            for i in 0..dirty_len {
-                let nid: NodeId = self.get_dirty_paint_nodes()[i];
+            for step_index in 0..dirty_len {
+                let nid: NodeId = self.get_dirty_paint_nodes()[step_index];
                 let mut parent_opt: Option<NodeId> = match self.get_node_mut(nid) {
                     Some(node) => {
                         node.get_mut_dirty().remove(clear_mask);
@@ -3623,7 +3731,7 @@ impl SceneTree {
                     .style_ref()
                     .text_ref()
                     .text_select_mode()
-                    .is_some_and(|m: TextSelectMode| m != target_mode)
+                    .is_some_and(|matrix_elems: TextSelectMode| matrix_elems != target_mode)
                 {
                     continue;
                 }
@@ -3652,9 +3760,9 @@ impl SceneTree {
     #[must_use]
     pub(crate) fn text_node_screen_content_rect(&self, node_id: NodeId) -> Option<Rect> {
         let node: &SceneNode = self.get_node(node_id)?;
-        let lbox: LayoutBox = node.get_layout_box();
-        let outer: Rect = lbox.get_bounds();
-        let content_rect: Rect = lbox.get_content_bounds();
+        let computed_box: LayoutBox = node.get_layout_box();
+        let outer: Rect = computed_box.get_bounds();
+        let content_rect: Rect = computed_box.get_content_bounds();
         let screen_outer: Rect = self.node_screen_bounds(node_id).unwrap_or(outer);
         Some(Rect::new(
             screen_outer.get_x() + (content_rect.get_x() - outer.get_x()),
@@ -3736,8 +3844,12 @@ impl SceneTree {
         let anchor_id: NodeId = selection.get_anchor_node();
         let focus_id: NodeId = selection.get_focus_node();
         let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(anchor_id);
-        let anchor_pos: Option<usize> = nodes.iter().position(|n: &NodeId| *n == anchor_id);
-        let focus_pos: Option<usize> = nodes.iter().position(|n: &NodeId| *n == focus_id);
+        let anchor_pos: Option<usize> = nodes
+            .iter()
+            .position(|target_node_id: &NodeId| *target_node_id == anchor_id);
+        let focus_pos: Option<usize> = nodes
+            .iter()
+            .position(|element_id: &NodeId| *element_id == focus_id);
         let (Some(a_pos), Some(f_pos)) = (anchor_pos, focus_pos) else {
             return Vec::new();
         };
@@ -3767,14 +3879,14 @@ impl SceneTree {
                 continue;
             };
             let len: usize = content.chars().count();
-            let s: usize = if idx == start_pos {
+            let source_val: usize = if idx == start_pos {
                 start_ch.min(len)
             } else {
                 0
             };
-            let e: usize = if idx == end_pos { end_ch.min(len) } else { len };
-            if s < e || (idx > start_pos && idx < end_pos) {
-                spans.push((nid, s, e));
+            let event_ref: usize = if idx == end_pos { end_ch.min(len) } else { len };
+            if source_val < event_ref || (idx > start_pos && idx < end_pos) {
+                spans.push((nid, source_val, event_ref));
             }
         }
         spans
@@ -3814,9 +3926,13 @@ impl SceneTree {
         if spans.is_empty() {
             return None;
         }
-        for &(nid, s, e) in spans.iter() {
+        for &(nid, source_val, event_ref) in spans.iter() {
             if nid == id {
-                return if s < e { Some((s, e)) } else { None };
+                return if source_val < event_ref {
+                    Some((source_val, event_ref))
+                } else {
+                    None
+                };
             }
         }
         None
@@ -3966,7 +4082,7 @@ impl SceneTree {
             return None;
         }
         if spans.len() == 1 {
-            let (nid, s, e): (NodeId, usize, usize) = spans[0];
+            let (nid, source_val, event_ref): (NodeId, usize, usize) = spans[0];
             if let Some(root) = container
                 && !self.is_descendant_of(nid, root)
             {
@@ -3976,7 +4092,7 @@ impl SceneTree {
             let NodeKind::Text(content) = node.get_kind() else {
                 return None;
             };
-            let extracted: &str = extract_char_range(content.as_str(), s, e);
+            let extracted: &str = extract_char_range(content.as_str(), source_val, event_ref);
             return if extracted.is_empty() {
                 None
             } else {
@@ -3986,7 +4102,7 @@ impl SceneTree {
         let mut out: String = String::new();
         let mut prev_emitted_node: Option<NodeId> = None;
         let last_span_idx: usize = spans.len().saturating_sub(1);
-        for (idx, &(nid, s, e)) in spans.iter().enumerate() {
+        for (idx, &(nid, scale_val, error_val)) in spans.iter().enumerate() {
             if let Some(root) = container
                 && !self.is_descendant_of(nid, root)
             {
@@ -3998,7 +4114,7 @@ impl SceneTree {
             let NodeKind::Text(content) = node.get_kind() else {
                 continue;
             };
-            let part: &str = extract_char_range(content.as_str(), s, e);
+            let part: &str = extract_char_range(content.as_str(), scale_val, error_val);
             let is_middle_empty: bool = part.is_empty() && idx > 0 && idx < last_span_idx;
             if part.is_empty() && !is_middle_empty {
                 continue;
@@ -4104,7 +4220,10 @@ impl SceneTree {
             return false;
         }
         let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(id);
-        let Some(pos) = nodes.iter().position(|n: &NodeId| *n == id) else {
+        let Some(pos) = nodes
+            .iter()
+            .position(|target_node_id: &NodeId| *target_node_id == id)
+        else {
             return false;
         };
         let mut start_idx: usize = pos;
@@ -4433,10 +4552,10 @@ impl SceneHandle {
     /// # Arguments
     ///
     /// - `&Self` - Scene handle reference.
-    /// - `F` - Guaranteed-delivery scene mutation closure.
-    pub fn mutate<F>(&self, operation: F)
+    /// - `CallbackFn` - Guaranteed-delivery scene mutation closure.
+    pub fn mutate<CallbackFn>(&self, operation: CallbackFn)
     where
-        F: FnOnce(&mut SceneTree) + 'static,
+        CallbackFn: FnOnce(&mut SceneTree) + 'static,
     {
         let ran_inline: bool = {
             let Self { inner } = self;
@@ -4538,27 +4657,27 @@ impl SceneHandle {
                 let mut all_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
                 if new_children.is_empty() {
                     for old_child in old_children.into_iter() {
-                        let (sc, ob): DisposedSubtreePayload =
+                        let (scale_factor, ob): DisposedSubtreePayload =
                             tree.dispose_subtree_collect(old_child);
-                        all_scopes.extend(sc);
+                        all_scopes.extend(scale_factor);
                         all_obs.extend(ob);
                     }
                 } else if old_children.len() > 16 && new_children.len() > 16 {
                     let keep_set: HashSet<NodeId> = new_children.iter().copied().collect();
                     for old_child in old_children.into_iter() {
                         if !keep_set.contains(&old_child) {
-                            let (sc, ob): DisposedSubtreePayload =
+                            let (dpi_scale, ob): DisposedSubtreePayload =
                                 tree.dispose_subtree_collect(old_child);
-                            all_scopes.extend(sc);
+                            all_scopes.extend(dpi_scale);
                             all_obs.extend(ob);
                         }
                     }
                 } else {
                     for old_child in old_children.into_iter() {
                         if !new_children.contains(&old_child) {
-                            let (sc, ob): DisposedSubtreePayload =
+                            let (scroll_val, ob): DisposedSubtreePayload =
                                 tree.dispose_subtree_collect(old_child);
-                            all_scopes.extend(sc);
+                            all_scopes.extend(scroll_val);
                             all_obs.extend(ob);
                         }
                     }
@@ -4595,9 +4714,10 @@ impl SceneHandle {
                 tree.cancel_subtree_transitions(portal);
                 tree.clear_subtree_hover(portal);
                 if let Some(node) = tree.get_node_mut(portal) {
-                    let st: &mut Style = node.get_mut_style();
-                    st.get_mut_layout().set_display(Display::None);
-                    st.get_mut_paint()
+                    let computed_style: &mut Style = node.get_mut_style();
+                    computed_style.get_mut_layout().set_display(Display::None);
+                    computed_style
+                        .get_mut_paint()
                         .set_pointer_events(PointerEvents::None)
                         .set_opacity(0.0);
                 }
@@ -4639,14 +4759,14 @@ impl SceneHandle {
     ///
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Target node handle.
-    /// - `F` - In-place style mutator closure receiving `&mut Style`.
+    /// - `CallbackFn` - In-place style mutator closure receiving `&mut Style`.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the node existed and its style changed.
-    pub fn mutate_style<F>(&self, id: NodeId, mutator: F) -> bool
+    pub fn mutate_style<CallbackFn>(&self, id: NodeId, mutator: CallbackFn) -> bool
     where
-        F: FnOnce(&mut Style),
+        CallbackFn: FnOnce(&mut Style),
     {
         self.with_write(|tree: &mut SceneTree| tree.mutate_style(id, mutator), false)
     }
@@ -4700,17 +4820,21 @@ impl SceneHandle {
                 let mut prev_z: i32 = 0;
                 if let Some(node) = tree.get_node_mut(root) {
                     let is_portal: bool = matches!(node.get_kind(), NodeKind::Portal);
-                    let st: &mut Style = node.get_mut_style();
-                    prev_z = st.layout_ref().get_z_index();
-                    demoted_fixed = !is_portal && st.layout_ref().get_position() == Position::Fixed;
-                    st.get_mut_layout()
+                    let computed_style: &mut Style = node.get_mut_style();
+                    prev_z = computed_style.layout_ref().get_z_index();
+                    demoted_fixed =
+                        !is_portal && computed_style.layout_ref().get_position() == Position::Fixed;
+                    computed_style
+                        .get_mut_layout()
                         .set_position(Position::Absolute)
                         .set_top(Some(0.0))
                         .set_right(Some(0.0))
                         .set_bottom(None)
                         .set_left(Some(0.0))
                         .set_z_index(0);
-                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
+                    computed_style
+                        .get_mut_paint()
+                        .set_pointer_events(PointerEvents::None);
                 }
                 if prev_z != 0 {
                     let parent_idx: u32 = tree.get_topology()[root.as_usize()].get_parent();
@@ -4804,9 +4928,9 @@ impl SceneHandle {
             },
             (Vec::new(), Vec::new()),
         );
-        let ev: SystemEvent = SystemEvent::Appear;
-        dispatch_lifecycle_system_event(&observers, &ev);
-        dispatch_system_event_to_scopes(&scopes, &ev);
+        let system_event: SystemEvent = SystemEvent::Appear;
+        dispatch_lifecycle_system_event(&observers, &system_event);
+        dispatch_system_event_to_scopes(&scopes, &system_event);
     }
 
     /// Dispatches `SystemEvent::Disappear` to all `Lifecycle` observers and scoped hooks owned by `root`'s subtree.
@@ -4825,9 +4949,9 @@ impl SceneHandle {
             },
             (Vec::new(), Vec::new()),
         );
-        let ev: SystemEvent = SystemEvent::Disappear;
-        dispatch_lifecycle_system_event(&observers, &ev);
-        dispatch_system_event_to_scopes(&scopes, &ev);
+        let system_event: SystemEvent = SystemEvent::Disappear;
+        dispatch_lifecycle_system_event(&observers, &system_event);
+        dispatch_system_event_to_scopes(&scopes, &system_event);
     }
 
     /// Returns `true` if any node transition is currently active.
@@ -4890,17 +5014,21 @@ impl SceneHandle {
     /// # Arguments
     ///
     /// - `&Self` - Scene handle.
-    /// - `F` - Reader closure.
-    /// - `R` - Fallback if re-entrantly borrowed.
+    /// - `CallbackFn` - Reader closure.
+    /// - `ReturnValue` - Fallback if re-entrantly borrowed.
     ///
     /// # Returns
     ///
-    /// - `R` - Closure result or fallback.
-    pub fn with_read<F, R>(&self, operation: F, fallback: R) -> R
+    /// - `ReturnValue` - Closure result or fallback.
+    pub fn with_read<CallbackFn, ReturnValue>(
+        &self,
+        operation: CallbackFn,
+        fallback: ReturnValue,
+    ) -> ReturnValue
     where
-        F: FnOnce(&SceneTree) -> R,
+        CallbackFn: FnOnce(&SceneTree) -> ReturnValue,
     {
-        let result: R = {
+        let result: ReturnValue = {
             let Self { inner } = self;
             match inner.tree.try_borrow() {
                 Ok(guard) => {
@@ -4919,22 +5047,26 @@ impl SceneHandle {
     /// # Arguments
     ///
     /// - `&Self` - Scene handle.
-    /// - `F` - Mutation closure.
-    /// - `R` - Fallback if re-entrantly borrowed.
+    /// - `CallbackFn` - Mutation closure.
+    /// - `ReturnValue` - Fallback if re-entrantly borrowed.
     ///
     /// # Returns
     ///
-    /// - `R` - Closure result or fallback.
-    pub fn with_write<F, R>(&self, operation: F, fallback: R) -> R
+    /// - `ReturnValue` - Closure result or fallback.
+    pub fn with_write<CallbackFn, ReturnValue>(
+        &self,
+        operation: CallbackFn,
+        fallback: ReturnValue,
+    ) -> ReturnValue
     where
-        F: FnOnce(&mut SceneTree) -> R,
+        CallbackFn: FnOnce(&mut SceneTree) -> ReturnValue,
     {
-        let result: R = {
+        let result: ReturnValue = {
             let Self { inner } = self;
             match inner.tree.try_borrow_mut() {
                 Ok(mut guard) => {
                     let _depth: SceneBorrowGuard = SceneBorrowGuard::enter();
-                    let out: R = operation(&mut guard);
+                    let out: ReturnValue = operation(&mut guard);
                     if inner.has_deferred.get() {
                         let _: usize = Self::drain_deferred_locked(inner, &mut guard);
                     }
@@ -4953,14 +5085,14 @@ impl SceneHandle {
     ///
     /// - `&Self` - Scene handle.
     /// - `NodeId` - Target text node.
-    /// - `F` - Reactive text producer closure.
+    /// - `CallbackFn` - Reactive text producer closure.
     ///
     /// # Returns
     ///
     /// - `Effect` - Registered reactive effect.
-    pub fn bind_text<F>(&self, node_id: NodeId, mut producer: F) -> Effect
+    pub fn bind_text<CallbackFn>(&self, node_id: NodeId, mut producer: CallbackFn) -> Effect
     where
-        F: FnMut() -> String + 'static,
+        CallbackFn: FnMut() -> String + 'static,
     {
         let handle: Self = self.clone();
         Effect::new(move || {
@@ -4977,14 +5109,14 @@ impl SceneHandle {
     ///
     /// - `&Self` - Scene handle.
     /// - `NodeId` - Target node.
-    /// - `F` - Reactive style producer closure.
+    /// - `CallbackFn` - Reactive style producer closure.
     ///
     /// # Returns
     ///
     /// - `Effect` - Registered reactive effect.
-    pub fn bind_style<F>(&self, node_id: NodeId, mut producer: F) -> Effect
+    pub fn bind_style<CallbackFn>(&self, node_id: NodeId, mut producer: CallbackFn) -> Effect
     where
-        F: FnMut() -> Style + 'static,
+        CallbackFn: FnMut() -> Style + 'static,
     {
         let handle: Self = self.clone();
         Effect::new(move || {
@@ -5014,7 +5146,7 @@ impl Drop for ContextShared {
         }
         for sig_id in owned_signals.iter().copied() {
             let dropped: SignalSlot = with_runtime(
-                |rt: &mut ReactiveRuntime| rt.dispose_signal(sig_id),
+                |runtime_ref: &mut ReactiveRuntime| runtime_ref.dispose_signal(sig_id),
                 SignalSlot::empty(),
             );
             drop(dropped);
@@ -5251,12 +5383,12 @@ impl Context {
     ///
     /// - `&Self` - Context reference.
     pub fn emit_page_appear(&self) {
-        let ev: SystemEvent = SystemEvent::Appear;
+        let system_event: SystemEvent = SystemEvent::Appear;
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
             .get_scene()
             .with_read(SceneTree::collect_visible_lifecycles, Vec::new());
-        dispatch_lifecycle_system_event(&observers, &ev);
-        dispatch_system_event_listeners(&ev);
+        dispatch_lifecycle_system_event(&observers, &system_event);
+        dispatch_system_event_listeners(&system_event);
     }
 
     /// Dispatches a page-level `SystemEvent::Disappear` to all currently active non-frozen hooks and visible observers.
@@ -5265,12 +5397,12 @@ impl Context {
     ///
     /// - `&Self` - Context reference.
     pub fn emit_page_disappear(&self) {
-        let ev: SystemEvent = SystemEvent::Disappear;
+        let system_event: SystemEvent = SystemEvent::Disappear;
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
             .get_scene()
             .with_read(SceneTree::collect_visible_lifecycles, Vec::new());
-        dispatch_lifecycle_system_event(&observers, &ev);
-        dispatch_system_event_listeners(&ev);
+        dispatch_lifecycle_system_event(&observers, &system_event);
+        dispatch_system_event_listeners(&system_event);
     }
 
     /// Dispatches `SystemEvent::Appear` strictly to `Lifecycle` components and scoped hooks within `root`'s subtree.
@@ -5386,14 +5518,14 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `Style` - Text style.
-    /// - `F` - Reactive text producer.
+    /// - `CallbackFn` - Reactive text producer.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Created reactive text node handle.
-    pub fn reactive_text<F>(&mut self, style: Style, producer: F) -> NodeId
+    pub fn reactive_text<CallbackFn>(&mut self, style: Style, producer: CallbackFn) -> NodeId
     where
-        F: FnMut() -> String + 'static,
+        CallbackFn: FnMut() -> String + 'static,
     {
         let node_id: NodeId = self.text(String::new(), style);
         let handle: SceneHandle = self.get_scene().clone();
@@ -5467,14 +5599,14 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `Style` - Canvas style.
-    /// - `F` - Draw callback receiving node bounds and mutable `DisplayList`.
+    /// - `CallbackFn` - Draw callback receiving node bounds and mutable `DisplayList`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Created canvas handle.
-    pub fn canvas<F>(&mut self, style: Style, painter: F) -> NodeId
+    pub fn canvas<CallbackFn>(&mut self, style: Style, painter: CallbackFn) -> NodeId
     where
-        F: FnMut(Rect, &mut DisplayList) + 'static,
+        CallbackFn: FnMut(Rect, &mut DisplayList) + 'static,
     {
         self.canvas_with_caching(style, CanvasCaching::DynamicPerFrame, painter)
     }
@@ -5486,23 +5618,23 @@ impl Context {
     /// - `&Self` - Build context.
     /// - `Style` - Canvas style.
     /// - `CanvasCaching` - Fragment caching strategy (`DynamicPerFrame` or `RetainedStatic`).
-    /// - `F` - Draw callback receiving node bounds and mutable `DisplayList`.
+    /// - `CallbackFn` - Draw callback receiving node bounds and mutable `DisplayList`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Created canvas handle.
-    pub fn canvas_with_caching<F>(
+    pub fn canvas_with_caching<CallbackFn>(
         &mut self,
         style: Style,
         caching: CanvasCaching,
-        painter: F,
+        painter: CallbackFn,
     ) -> NodeId
     where
-        F: FnMut(Rect, &mut DisplayList) + 'static,
+        CallbackFn: FnMut(Rect, &mut DisplayList) + 'static,
     {
-        let cb: CanvasDrawCallback = Rc::new(RefCell::new(painter));
+        let callback_fn: CanvasDrawCallback = Rc::new(RefCell::new(painter));
         self.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_canvas_with_caching(style, caching, cb),
+            |tree: &mut SceneTree| tree.create_canvas_with_caching(style, caching, callback_fn),
             NodeId::default(),
         )
     }
@@ -5581,10 +5713,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target scene node.
-    /// - `F` - Reactive `Style` producer closure.
-    pub fn bind_style<F>(&mut self, node_id: NodeId, producer: F)
+    /// - `CallbackFn` - Reactive `Style` producer closure.
+    pub fn bind_style<CallbackFn>(&mut self, node_id: NodeId, producer: CallbackFn)
     where
-        F: FnMut() -> Style + 'static,
+        CallbackFn: FnMut() -> Style + 'static,
     {
         let handle: SceneHandle = self.get_scene().clone();
         let (scope, _): (Scope, Effect) =
@@ -5603,10 +5735,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-enter callback closure.
-    pub fn on_pointer_enter<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-enter callback closure.
+    pub fn on_pointer_enter<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5625,10 +5757,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-leave callback closure.
-    pub fn on_pointer_leave<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-leave callback closure.
+    pub fn on_pointer_leave<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5647,10 +5779,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Focus callback closure receiving `UiEventKind::Focus`.
-    pub fn on_focus<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Focus callback closure receiving `UiEventKind::Focus`.
+    pub fn on_focus<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5670,10 +5802,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Blur callback closure receiving `UiEventKind::Blur`.
-    pub fn on_blur<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Blur callback closure receiving `UiEventKind::Blur`.
+    pub fn on_blur<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5710,10 +5842,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node.
-    /// - `F` - Click callback closure.
-    pub fn on_click<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Click callback closure.
+    pub fn on_click<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5737,10 +5869,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target input node.
-    /// - `F` - Change callback closure.
-    pub fn on_change<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Change callback closure.
+    pub fn on_change<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5777,10 +5909,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target scroll container node.
-    /// - `F` - Scroll callback closure receiving `UiEventKind::Scroll(delta)`.
-    pub fn on_scroll<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Scroll callback closure receiving `UiEventKind::Scroll(delta)`.
+    pub fn on_scroll<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5799,10 +5931,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-down callback closure.
-    pub fn on_pointer_down<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-down callback closure.
+    pub fn on_pointer_down<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5825,10 +5957,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-move callback closure.
-    pub fn on_pointer_move<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-move callback closure.
+    pub fn on_pointer_move<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5847,10 +5979,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-up callback closure.
-    pub fn on_pointer_up<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-up callback closure.
+    pub fn on_pointer_up<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5869,10 +6001,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Pointer-cancel callback closure receiving `UiEventKind::PointerCancel`.
-    pub fn on_pointer_cancel<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Pointer-cancel callback closure receiving `UiEventKind::PointerCancel`.
+    pub fn on_pointer_cancel<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5891,10 +6023,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Hover callback closure receiving `UiEventKind::PointerEnter` or `PointerLeave`.
-    pub fn on_hover<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Hover callback closure receiving `UiEventKind::PointerEnter` or `PointerLeave`.
+    pub fn on_hover<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         let leave_handler: UiEventHandler = handler.clone();
@@ -5916,10 +6048,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `F` - Key-down callback closure receiving `UiEventKind::KeyDown`.
-    pub fn on_key<F>(&mut self, node_id: NodeId, callback: F)
+    /// - `CallbackFn` - Key-down callback closure receiving `UiEventKind::KeyDown`.
+    pub fn on_key<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        F: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&UiEvent) + 'static,
     {
         let handler: UiEventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
@@ -5978,10 +6110,10 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Host container node.
-    /// - `F` - Reactive zero-`ctx` builder returning child `NodeId` values.
-    pub fn bind_children<F>(&mut self, host: NodeId, mut builder: F)
+    /// - `CallbackFn` - Reactive zero-`ctx` builder returning child `NodeId` values.
+    pub fn bind_children<CallbackFn>(&mut self, host: NodeId, mut builder: CallbackFn)
     where
-        F: FnMut() -> Vec<NodeId> + 'static,
+        CallbackFn: FnMut() -> Vec<NodeId> + 'static,
     {
         let ctx_clone: Self = self.clone();
         let handle: SceneHandle = self.get_scene().clone();
@@ -6014,30 +6146,31 @@ impl Context {
     /// - `Items` - Reactive producer returning the ordered list of item data `Vec<T>`.
     /// - `KeyFn` - Pure key extractor mapping `&T` to a stable key `K`.
     /// - `RenderFn` - Item builder mounting one child `NodeId` for a newly inserted item `T`.
-    pub fn bind_children_keyed<T, K, Items, KeyFn, RenderFn>(
+    pub fn bind_children_keyed<ValueType, KeyType, Items, KeyFn, RenderFn>(
         &mut self,
         host: NodeId,
         mut items_fn: Items,
         mut key_fn: KeyFn,
         mut render_fn: RenderFn,
     ) where
-        T: 'static,
-        K: Eq + Hash + 'static,
-        Items: FnMut() -> Vec<T> + 'static,
-        KeyFn: FnMut(&T) -> K + 'static,
-        RenderFn: FnMut(T) -> NodeId + 'static,
+        ValueType: 'static,
+        KeyType: Eq + Hash + 'static,
+        Items: FnMut() -> Vec<ValueType> + 'static,
+        KeyFn: FnMut(&ValueType) -> KeyType + 'static,
+        RenderFn: FnMut(ValueType) -> NodeId + 'static,
     {
         let ctx_clone: Self = self.clone();
         let handle: SceneHandle = self.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut live_nodes: HashMap<K, NodeId> = HashMap::new();
+            let mut live_nodes: HashMap<KeyType, NodeId> = HashMap::new();
             Effect::new(move || {
-                let next_items: Vec<T> = items_fn();
-                let mut next_map: HashMap<K, NodeId> = HashMap::with_capacity(next_items.len());
+                let next_items: Vec<ValueType> = items_fn();
+                let mut next_map: HashMap<KeyType, NodeId> =
+                    HashMap::with_capacity(next_items.len());
                 let mut next_children: Vec<NodeId> = Vec::with_capacity(next_items.len());
                 let mut new_scopes: Vec<(NodeId, Scope)> = Vec::new();
                 for item in next_items.into_iter() {
-                    let key: K = key_fn(&item);
+                    let key: KeyType = key_fn(&item);
                     if let Some(existing_id) = live_nodes.remove(&key) {
                         next_children.push(existing_id);
                         let _: Option<NodeId> = next_map.insert(key, existing_id);
@@ -6313,10 +6446,10 @@ impl TextNodeContent for Cow<'_, str> {
 }
 
 /// `TextNodeContent` implementation mounting any `FnMut() -> S` closure or function item as a reactive text node.
-impl<F, S> TextNodeContent for F
+impl<CallbackFn, TextValue> TextNodeContent for CallbackFn
 where
-    F: FnMut() -> S + 'static,
-    S: Into<String>,
+    CallbackFn: FnMut() -> TextValue + 'static,
+    TextValue: Into<String>,
 {
     /// Mounts a reactive text scene node bound to this closure or function item.
     ///

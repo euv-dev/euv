@@ -19,7 +19,7 @@ metadata:
 
 2. **AI Schema v2 Same-Frame Protocol (`automation/src/schema/`)**:
 
-- Constants: `AI_SCHEMA_PROTOCOL_VERSION = "euv.ai.schema.v1"`, `AI_SCHEMA_V2_PROTOCOL_VERSION = "euv.ai.schema.v2"`, `AI_SCHEMA_REDACTED_VALUE = "[REDACTED]"`.
+- Constants: `AI_SCHEMA_PROTOCOL_VERSION = "euv.ai.schema.v1"`, `AI_SCHEMA_V2_PROTOCOL_VERSION = "euv.ai.schema.v2"`, `AI_PARITY_SCHEMA_V1 = "euv.ai.parity.v1"`, `AI_SCHEMA_REDACTED_VALUE = "[REDACTED]"`. Supports both PascalCase and snake_case JSON `op` names (`snapshot`, `snapshot_v2`, `describe_schema`) plus `euv://automation/{snapshot,snapshot_v2,query,click}` URI commands.
 - Use `AiSchemaProtocol::capture_same_frame(&app, include_layout_tree, include_rgba_hash, hooks)` (or `UiAutomator::capture_same_frame`) to return `AiSameFrameCapture` binding `frame_id`, `scene_revision`, `asset_version`, `AiCaptureSource` (`SoftwareBuffer`/`GpuReadback`/`OsWindow`/`Unsynced`), logical tree (`AiLogicalNode`), paint/clip/z-order tree (`AiPaintNode`), a11y tree, and auditable `masked_regions` (`AiRedactedRegion`).
 - `synced` is `true` only when pixel state and scene mutation revision match the same rendered frame (`last_rendered_revision == scene_revision && frame_id > 0` when `include_rgba_hash` is enabled). Always render (`step_frame` / `UiAutomator::step`) after mutations before capturing.
 - Every `AiLayoutNode` reports `layout_state: AiLayoutState::{Measured, Unmeasured}`, arena-independent `stable_key`, `test_id`, `component_key`, `row_key`, and `source_location`. Unmounted virtual rows/portals or `Display::None` nodes MUST report `AiLayoutState::Unmeasured` with zeroed bounds, never fabricated geometry.
@@ -69,7 +69,7 @@ metadata:
 - expected text/state (`auto.assert_visible`, `assert_not_visible`, `assert_text_equals`);
 - zero layout defects (`capture.get_snapshot().get_anomalies().is_empty()`, covering `AiAnomalyKind::{HorizontalOverflow, NegativeBounds, ZeroSizeVisible, TextOverlap}`, or `auto.assert_no_horizontal_overflow()` and `auto.assert_no_text_overlap()`), plus full 9-rule `UiAnomalyAuditor` (`auto.audit_ui_anomalies(&UiAnomalyAuditConfig::default())` / `auto.assert_no_ui_anomalies()`: `EdgeFlushInset`, `ClippedOrOverflowingContent`, `SafeAreaCollision`, `SiblingOverlap`, `ContrastFloor`, `SiblingControlHeightParity`, `ScrollTrapWithoutChaining`, `ReactiveRenderCoherency`, `DisplayListZOrder`).
 
-6. For multi-step declarative checks without E2E verdict persistence, run `UiTestScript` (`UiTestStep`) via `auto.run_script(&script)` and assert `report.get_passed() && report.get_final_anomalies().is_empty()`.
+6. **All-14-Platform Live AI Protocol & UI Parity (`LivePlatformAiSession` / `AiCrossPlatformParityVerifier`)**: Drive and verify identical AI Schema v1/v2 introspection, `UiSelector` queries, `AiAction` mutations, `euv://automation/*` URI dispatch, zero `UiAnomalyAuditor` violations, and deterministic cross-platform UI acceptance parity across all 14 `UiE2ePlatform` targets (`WebWasm`, `Android`, `Ios`, `IpadOs`, `MacOs`, `Windows`, `LinuxWayland`, `LinuxX11`, `HarmonyOs`, `Wearable`, `MiniApp`, `QuickApp`, `TerminalTui`, `TerminalCli`).
 
 ## Verification Commands
 

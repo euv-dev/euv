@@ -23,6 +23,10 @@ pub fn detect_current_platform() -> PlatformKind {
     {
         ios_detect_platform_kind()
     }
+    #[cfg(target_os = "watchos")]
+    {
+        PlatformKind::Wearable
+    }
     #[cfg(target_os = "macos")]
     {
         PlatformKind::MacOs
@@ -63,6 +67,10 @@ pub fn create_native_platform() -> Box<dyn PlatformBackend> {
     #[cfg(target_os = "ios")]
     {
         Box::new(IosPlatform::default())
+    }
+    #[cfg(target_os = "watchos")]
+    {
+        Box::new(WearablePlatform::for_vendor(WearableVendor::WatchOs))
     }
     #[cfg(target_os = "macos")]
     {

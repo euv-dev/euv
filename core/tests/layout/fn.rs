@@ -237,15 +237,15 @@ fn top_layer_portal_hit_test_and_overlay_scrollbar_commands_work_when_scrolled()
         land_phone_scrollbars, 0,
         "landscape phone viewports must hide scrollbars"
     );
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     PaintPass::build(
         &tree,
         Size::new(800.0, 640.0),
         1.0,
         Color::hex(0xFFFFFF),
-        &mut dl,
+        &mut display_list,
     );
-    let scrollbar_rects: usize = dl
+    let scrollbar_rects: usize = display_list
         .get_commands()
         .iter()
         .filter(|cmd: &&DrawCommand| {
@@ -310,9 +310,9 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let (page_a, scroll_a, page_b, scroll_b): (NodeId, NodeId, NodeId, NodeId) =
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -402,9 +402,11 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
     assert!((sb_scrolled.get_y() - 90.0).abs() < 0.01);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let mut st: Style = tree.get_node(scroll_a).unwrap().get_style();
-            st = st.background(Color::hex(0x0F172A)).color(COLOR_WHITE);
-            tree.set_style(scroll_a, st);
+            let mut computed_style: Style = tree.get_node(scroll_a).unwrap().get_style();
+            computed_style = computed_style
+                .background(Color::hex(0x0F172A))
+                .color(COLOR_WHITE);
+            tree.set_style(scroll_a, computed_style);
         },
         (),
     );
@@ -425,11 +427,11 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
     assert!((sa_resumed.get_y() - 320.0).abs() < 0.01);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let mut st: Style = tree.get_node(scroll_a).unwrap().get_style();
-            st = st
+            let mut element_style: Style = tree.get_node(scroll_a).unwrap().get_style();
+            element_style = element_style
                 .background(Color::hex(0x1E293B))
                 .color(Color::hex(0xE2E8F0));
-            tree.set_style(scroll_a, st);
+            tree.set_style(scroll_a, element_style);
         },
         (),
     );
@@ -469,9 +471,9 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let (outer_sc, inner_sc): (NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -647,15 +649,21 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
         "leftover vertical scroll must propagate to outer container: outer_y={}",
         outer_v2.get_y()
     );
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, Size::new(800.0, 640.0), 1.0, COLOR_WHITE, &mut dl);
+            PaintPass::build(
+                tree,
+                Size::new(800.0, 640.0),
+                1.0,
+                COLOR_WHITE,
+                &mut display_list,
+            );
         },
         (),
     );
     let inner_screen: Rect = app.get_scene().node_screen_bounds(inner_sc).unwrap();
-    let has_v_thumb: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+    let has_v_thumb: bool = display_list.get_commands().iter().any(|cmd: &DrawCommand| {
         matches!(
             cmd,
             DrawCommand::FillRoundedRect { rect, .. }
@@ -667,7 +675,7 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
                     && rect.bottom() <= inner_screen.bottom()
         )
     });
-    let has_h_thumb: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+    let has_h_thumb: bool = display_list.get_commands().iter().any(|cmd: &DrawCommand| {
         matches!(
             cmd,
             DrawCommand::FillRoundedRect { rect, .. }
@@ -826,8 +834,8 @@ fn text_measurer_wrap_tolerates_float_rounding_and_chrome_round_trips() {
     for width_sample in [pass1_w, pass1_chrome_rt, pass1_w - 0.01] {
         let pass2: TextLayoutResult = measurer.measure(paragraph, body_style, Some(width_sample));
         assert_eq!(pass2.get_lines().len(), pass1.get_lines().len());
-        for (a, b) in pass1.get_lines().iter().zip(pass2.get_lines().iter()) {
-            assert_eq!(a.get_text(), b.get_text());
+        for (alpha_val, blue_val) in pass1.get_lines().iter().zip(pass2.get_lines().iter()) {
+            assert_eq!(alpha_val.get_text(), blue_val.get_text());
         }
     }
     let mut tree: SceneTree = SceneTree::default();
@@ -863,9 +871,9 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
         win_cfg
             .set_size(640, 480)
             .set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win_cfg);
-        let mut app: App = App::headless(cfg).expect("headless app");
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win_cfg);
+        let mut app: App = App::headless(config_spec).expect("headless app");
         app.set_partial_layout_damage(partial_enabled);
         app.set_telemetry_enabled(true);
         let mut ids: (NodeId, NodeId, NodeId, NodeId, NodeId, NodeId) = (
@@ -958,12 +966,12 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
                     .border(1.0, Color::rgb(148, 163, 184))
                     .background(Color::rgb(255, 255, 255)),
             );
-            for i in 0..8usize {
+            for item_index in 0..8usize {
                 let item: NodeId = ctx.view(
                     Style::default()
                         .width(Length::Px(210.0))
                         .height(Length::Px(34.0))
-                        .background(if i % 2 == 0 {
+                        .background(if item_index % 2 == 0 {
                             Color::rgb(226, 232, 240)
                         } else {
                             Color::rgb(203, 213, 225)
@@ -971,7 +979,7 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
                         .radius(4.0),
                 );
                 let label: NodeId = ctx.text(
-                    format!("Row {i}"),
+                    format!("Row {item_index}"),
                     Style::default()
                         .font_size(12.0)
                         .color(Color::rgb(15, 23, 42)),
@@ -1038,12 +1046,14 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
     assert!(idle_tel.get_is_idle());
     assert_eq!(idle_tel.get_dirty_area_ratio(), 0.0);
     for (app, target) in [(&mut app_p, a_p), (&mut app_f, a_f)] {
-        let _: bool = app.get_scene().mutate_style(target, |st: &mut Style| {
-            let _: &mut LayoutStyle = st
-                .get_mut_layout()
-                .set_width(Length::Px(140.0))
-                .set_margin(Edges::new(14.0, 0.0, 0.0, 28.0));
-        });
+        let _: bool = app
+            .get_scene()
+            .mutate_style(target, |computed_style: &mut Style| {
+                let _: &mut LayoutStyle = computed_style
+                    .get_mut_layout()
+                    .set_width(Length::Px(140.0))
+                    .set_margin(Edges::new(14.0, 0.0, 0.0, 28.0));
+            });
         let _: FrameStats = app.step_frame().expect("move+grow");
     }
     let tel_grow: FrameTelemetry = app_p.last_frame_telemetry();
@@ -1055,14 +1065,16 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
     );
     assert_pixel_parity("move_and_grow_with_shadow", &app_p, &app_f);
     for (app, target) in [(&mut app_p, a_p), (&mut app_f, a_f)] {
-        let _: bool = app.get_scene().mutate_style(target, |st: &mut Style| {
-            let _: &mut LayoutStyle = st
-                .get_mut_layout()
-                .set_width(Length::Px(64.0))
-                .set_height(Length::Px(32.0))
-                .set_margin(Edges::new(4.0, 0.0, 0.0, 6.0));
-            let _: &mut PaintStyle = st.get_mut_paint().set_shadow(None);
-        });
+        let _: bool = app
+            .get_scene()
+            .mutate_style(target, |element_style: &mut Style| {
+                let _: &mut LayoutStyle = element_style
+                    .get_mut_layout()
+                    .set_width(Length::Px(64.0))
+                    .set_height(Length::Px(32.0))
+                    .set_margin(Edges::new(4.0, 0.0, 0.0, 6.0));
+                let _: &mut PaintStyle = element_style.get_mut_paint().set_shadow(None);
+            });
         let _: FrameStats = app.step_frame().expect("shrink+no_shadow");
     }
     let tel_shrink: FrameTelemetry = app_p.last_frame_telemetry();
@@ -1078,22 +1090,24 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
     assert!(tel_del.get_dirty_area_ratio() < 0.75);
     assert_pixel_parity("delete_node_with_shadow", &app_p, &app_f);
     for (app, target) in [(&mut app_p, clip_p), (&mut app_f, clip_f)] {
-        let _: bool = app.get_scene().mutate_style(target, |st: &mut Style| {
-            let _: &mut LayoutStyle = st
-                .get_mut_layout()
-                .set_width(Length::Px(220.0))
-                .set_margin(Edges::new(0.0, 0.0, 0.0, 32.0));
-        });
+        let _: bool = app
+            .get_scene()
+            .mutate_style(target, |resolved_style: &mut Style| {
+                let _: &mut LayoutStyle = resolved_style
+                    .get_mut_layout()
+                    .set_width(Length::Px(220.0))
+                    .set_margin(Edges::new(0.0, 0.0, 0.0, 32.0));
+            });
         let _: FrameStats = app.step_frame().expect("rounded_clip_move");
     }
     let tel_clip: FrameTelemetry = app_p.last_frame_telemetry();
     assert_eq!(tel_clip.get_full_redraw_reason(), FullRedrawReason::None);
     assert!(tel_clip.get_dirty_area_ratio() < 0.75);
     assert_pixel_parity("rounded_overflow_hidden_clip", &app_p, &app_f);
-    for (app, sc) in [(&mut app_p, scroll_p), (&mut app_f, scroll_f)] {
+    for (app, scale_factor) in [(&mut app_p, scroll_p), (&mut app_f, scroll_f)] {
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
-                tree.set_scroll_offset(sc, Point::new(0.0, 72.0));
+                tree.set_scroll_offset(scale_factor, Point::new(0.0, 72.0));
             },
             (),
         );
@@ -1104,9 +1118,11 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
     assert!(tel_scroll.get_dirty_area_ratio() < 0.75);
     assert_pixel_parity("scroll_container", &app_p, &app_f);
     for (app, target) in [(&mut app_p, b_p), (&mut app_f, b_f)] {
-        let _: bool = app.get_scene().mutate_style(target, |st: &mut Style| {
-            let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(150.0));
-        });
+        let _: bool = app
+            .get_scene()
+            .mutate_style(target, |node_style: &mut Style| {
+                let _: &mut LayoutStyle = node_style.get_mut_layout().set_width(Length::Px(150.0));
+            });
         let _: FrameStats = app.step_frame().expect("sibling_resize");
     }
     assert_eq!(
@@ -1128,8 +1144,8 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     );
     tree.append_child(root, box_id);
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(400.0, 300.0);
-    let s1: LayoutStats = engine.compute(&mut tree, vp);
+    let box_size: Size = Size::new(400.0, 300.0);
+    let s1: LayoutStats = engine.compute(&mut tree, box_size);
     assert!(s1.get_nodes_changed() >= 2);
     let t1: LayoutTelemetry = engine.layout_telemetry();
     assert_eq!(t1.get_passes(), 1);
@@ -1138,8 +1154,8 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     let inv_after_init: u64 = t1.get_invalidations();
     assert!(inv_after_init >= 1);
     let _: DamageRegion = tree.collect_paint_damage(1.0);
-    let _: bool = tree.mutate_style(box_id, |st: &mut Style| {
-        let _: &mut PaintStyle = st
+    let _: bool = tree.mutate_style(box_id, |computed_style: &mut Style| {
+        let _: &mut PaintStyle = computed_style
             .get_mut_paint()
             .set_transform(Transform2D::new(24.0, 8.0, 1.0, 1.0, 0.0));
     });
@@ -1149,7 +1165,7 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     assert_eq!(bits_comp & DIRTY_PAINT, 0);
     let _: DamageRegion = tree.collect_paint_damage(1.0);
     assert!(tree.get_last_collect_composite_only());
-    let s2: LayoutStats = engine.compute(&mut tree, vp);
+    let s2: LayoutStats = engine.compute(&mut tree, box_size);
     assert_eq!(s2.get_nodes_computed(), 0);
     assert_eq!(s2.get_nodes_changed(), 0);
     let t2: LayoutTelemetry = engine.layout_telemetry();
@@ -1157,11 +1173,11 @@ fn layout_telemetry_separates_invalidations_passes_changed_passes_and_composite_
     assert_eq!(t2.get_passes(), 2);
     assert_eq!(t2.get_changed_passes(), 1);
     assert_eq!(t2.get_changed_nodes_total(), t1.get_changed_nodes_total());
-    let _: bool = tree.mutate_style(box_id, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(220.0));
+    let _: bool = tree.mutate_style(box_id, |element_style: &mut Style| {
+        let _: &mut LayoutStyle = element_style.get_mut_layout().set_width(Length::Px(220.0));
     });
     assert!(tree.get_layout_invalidations() > inv_after_init);
-    let s3: LayoutStats = engine.compute(&mut tree, vp);
+    let s3: LayoutStats = engine.compute(&mut tree, box_size);
     assert!(s3.get_nodes_changed() >= 1);
     let t3: LayoutTelemetry = engine.layout_telemetry();
     assert_eq!(t3.get_passes(), 3);
@@ -1239,12 +1255,12 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         .iter()
         .copied()
         .map(|sid: NodeId| {
-            let b: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
-            Size::new(b.get_width(), b.get_height())
+            let rect_bounds: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
+            Size::new(rect_bounds.get_width(), rect_bounds.get_height())
         })
         .collect();
-    let _: bool = tree_a.mutate_style(leaf_a, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(68.0));
+    let _: bool = tree_a.mutate_style(leaf_a, |computed_style: &mut Style| {
+        let _: &mut LayoutStyle = computed_style.get_mut_layout().set_width(Length::Px(68.0));
     });
     let edit_a: LayoutStats = engine_a.compute(&mut tree_a, viewport);
     let split_a: SplitCacheStats = engine_a.split_cache_stats();
@@ -1265,9 +1281,9 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         split_a.final_hits()
     );
     for (idx, sid) in clean_siblings_a.iter().copied().enumerate() {
-        let b: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
-        assert!((b.get_width() - clean_sizes_before[idx].get_width()).abs() < 0.01);
-        assert!((b.get_height() - clean_sizes_before[idx].get_height()).abs() < 0.01);
+        let clip_bounds: Rect = tree_a.get_node(sid).unwrap().get_layout_box().get_bounds();
+        assert!((clip_bounds.get_width() - clean_sizes_before[idx].get_width()).abs() < 0.01);
+        assert!((clip_bounds.get_height() - clean_sizes_before[idx].get_height()).abs() < 0.01);
     }
     let new_leaf_w: f32 = tree_a
         .get_node(leaf_a)
@@ -1315,8 +1331,8 @@ fn deep_nested_multipass_flex_cold_layout_is_strict_on_and_edit_zero_clean_sibli
         "depth-{depth} nested flex_grow+auto_cross cold layout must be O(N), got {} for N={total_nodes_b}",
         cold_b.get_nodes_computed()
     );
-    let _: bool = tree_b.mutate_style(leaf_b, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_height(Length::Px(42.0));
+    let _: bool = tree_b.mutate_style(leaf_b, |element_style: &mut Style| {
+        let _: &mut LayoutStyle = element_style.get_mut_layout().set_height(Length::Px(42.0));
     });
     let edit_b: LayoutStats = engine_b.compute(&mut tree_b, viewport);
     let split_b: SplitCacheStats = engine_b.split_cache_stats();
@@ -1403,22 +1419,22 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
     }
     tree.append_child(root, page_a);
     tree.append_child(root, page_b);
-    let vp: Size = Size::new(960.0, 640.0);
+    let box_size: Size = Size::new(960.0, 640.0);
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let init_stats: LayoutStats = engine.compute(&mut tree, vp);
+    let init_stats: LayoutStats = engine.compute(&mut tree, box_size);
     assert!(init_stats.get_nodes_computed() >= 190);
     let expected_a_rects: Vec<Rect> = sample_cards_a
         .iter()
         .copied()
         .map(|id: NodeId| tree.get_node(id).unwrap().get_layout_box().get_bounds())
         .collect();
-    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    let _: bool = tree.mutate_style(page_a, |computed_style: &mut Style| {
+        let _: &mut LayoutStyle = computed_style.get_mut_layout().set_display(Display::None);
     });
-    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    let _: bool = tree.mutate_style(page_b, |element_style: &mut Style| {
+        let _: &mut LayoutStyle = element_style.get_mut_layout().set_display(Display::Flex);
     });
-    let freeze_stats: LayoutStats = engine.compute(&mut tree, vp);
+    let freeze_stats: LayoutStats = engine.compute(&mut tree, box_size);
     assert!(engine.split_cache_stats().display_none_skips() >= 1);
     assert_eq!(
         tree.get_node(page_a).unwrap().get_layout_box().get_bounds(),
@@ -1429,13 +1445,13 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
         "hiding 190+ node page_a must be O(1), computed={}",
         freeze_stats.get_nodes_computed()
     );
-    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    let _: bool = tree.mutate_style(page_b, |resolved_style: &mut Style| {
+        let _: &mut LayoutStyle = resolved_style.get_mut_layout().set_display(Display::None);
     });
-    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    let _: bool = tree.mutate_style(page_a, |node_style: &mut Style| {
+        let _: &mut LayoutStyle = node_style.get_mut_layout().set_display(Display::Flex);
     });
-    let resume_stats: LayoutStats = engine.compute(&mut tree, vp);
+    let resume_stats: LayoutStats = engine.compute(&mut tree, box_size);
     let resume_split: SplitCacheStats = engine.split_cache_stats();
     assert!(
         resume_stats.get_nodes_computed() <= 6,
@@ -1452,14 +1468,14 @@ fn display_none_preserves_frozen_page_split_cache_in_o1_on_resume() {
         assert_eq!(actual, expected_a_rects[idx]);
     }
     tree.set_text(b_children[5], "Mutated While Frozen".to_string());
-    let _: LayoutStats = engine.compute(&mut tree, vp);
-    let _: bool = tree.mutate_style(page_a, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+    let _: LayoutStats = engine.compute(&mut tree, box_size);
+    let _: bool = tree.mutate_style(page_a, |active_style: &mut Style| {
+        let _: &mut LayoutStyle = active_style.get_mut_layout().set_display(Display::None);
     });
-    let _: bool = tree.mutate_style(page_b, |st: &mut Style| {
-        let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+    let _: bool = tree.mutate_style(page_b, |state_val: &mut Style| {
+        let _: &mut LayoutStyle = state_val.get_mut_layout().set_display(Display::Flex);
     });
-    let resume_b_stats: LayoutStats = engine.compute(&mut tree, vp);
+    let resume_b_stats: LayoutStats = engine.compute(&mut tree, box_size);
     assert!(
         resume_b_stats.get_nodes_computed() <= 10,
         "resuming page_b with 1 dirty descendant must recompute only the dirty path, got {}",
@@ -1490,23 +1506,25 @@ fn generation_stamped_snapshot_dedup_handles_repeated_passes_and_mutations_in_o1
         cells.push(cell);
     }
     tree.append_child(root, grid);
-    let vp: Size = Size::new(600.0, 400.0);
+    let box_size: Size = Size::new(600.0, 400.0);
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let _: LayoutStats = engine.compute(&mut tree, vp);
+    let _: LayoutStats = engine.compute(&mut tree, box_size);
     for step in 0..8usize {
         let target: NodeId = cells[step % cells.len()];
-        let next_h: f32 = 44.0 + (step as f32) * 6.0;
-        let _: bool = tree.mutate_style(target, |st: &mut Style| {
-            let _: &mut LayoutStyle = st.get_mut_layout().set_height(Length::Px(next_h));
+        let next_h: f32 = 48.0 + (step as f32) * 6.0;
+        let _: bool = tree.mutate_style(target, |computed_style: &mut Style| {
+            let _: &mut LayoutStyle = computed_style
+                .get_mut_layout()
+                .set_height(Length::Px(next_h));
         });
-        let (st, report): (LayoutStats, LayoutDamageReport) =
-            engine.compute_with_damage(&mut tree, vp, 2.0);
+        let (node_style, report): (LayoutStats, LayoutDamageReport) =
+            engine.compute_with_damage(&mut tree, box_size, 2.0);
         assert_eq!(report.fallback_kind, LAYOUT_FALLBACK_NONE);
-        assert!(st.get_nodes_changed() >= 1);
+        assert!(node_style.get_nodes_changed() >= 1);
         assert!(report.damage.bounds_rect().is_some());
     }
     let (idle_st, idle_report): (LayoutStats, LayoutDamageReport) =
-        engine.compute_with_damage(&mut tree, vp, 2.0);
+        engine.compute_with_damage(&mut tree, box_size, 2.0);
     assert_eq!(idle_st.get_nodes_computed(), 0);
     assert_eq!(idle_report.fallback_kind, LAYOUT_FALLBACK_NONE);
     assert!(idle_report.damage.bounds_rect().is_none());
@@ -1528,9 +1546,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         wrap_style,
         Some(1000.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, text_style: TextStyle, limit: Option<f32>| {
             calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, text_style, limit)
         },
     );
     assert_eq!(calls, 1);
@@ -1543,9 +1561,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
             key,
             wrap_style,
             Some(probe_w),
-            |raw: &str, st: TextStyle, limit: Option<f32>| {
+            |raw: &str, node_text_style: TextStyle, limit: Option<f32>| {
                 calls += 1;
-                measurer.measure_size(raw, st, limit)
+                measurer.measure_size(raw, node_text_style, limit)
             },
         );
         assert_eq!(calls, 1);
@@ -1561,9 +1579,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         wrap_style,
         Some(140.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, node_style: TextStyle, limit: Option<f32>| {
             calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, node_style, limit)
         },
     );
     assert_eq!(calls, 2);
@@ -1577,9 +1595,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         wrap_style,
         Some(140.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, active_style: TextStyle, limit: Option<f32>| {
             calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, active_style, limit)
         },
     );
     assert_eq!(calls, 2);
@@ -1590,9 +1608,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         wrap_style,
         Some(max_w + 40.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, state_val: TextStyle, limit: Option<f32>| {
             calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, state_val, limit)
         },
     );
     assert_eq!(calls, 2);
@@ -1607,9 +1625,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         ellipsis_style,
         Some(900.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, text_style_primary: TextStyle, limit: Option<f32>| {
             ell_calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, text_style_primary, limit)
         },
     );
     assert_eq!(ell_calls, 1);
@@ -1618,9 +1636,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         ellipsis_style,
         Some(ell_wide.max_content_w + 2.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, text_style_secondary: TextStyle, limit: Option<f32>| {
             ell_calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, text_style_secondary, limit)
         },
     );
     assert_eq!(ell_calls, 1);
@@ -1630,9 +1648,9 @@ fn interval_aware_text_size_cache_avoids_remeasure_and_rehash_above_max_content_
         key,
         ellipsis_style,
         Some(90.0),
-        |raw: &str, st: TextStyle, limit: Option<f32>| {
+        |raw: &str, text_style_next: TextStyle, limit: Option<f32>| {
             ell_calls += 1;
-            measurer.measure_size(raw, st, limit)
+            measurer.measure_size(raw, text_style_next, limit)
         },
     );
     assert_eq!(ell_calls, 2);
@@ -1896,9 +1914,10 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
 #[test]
 fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
     reset_reactive_runtime();
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 640).clone());
-    let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 640).clone());
+    let mut app: App =
+        App::with_platform(config_spec, Box::new(HeadlessPlatform::default())).unwrap();
     let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);
     let scroller_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1909,13 +1928,13 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
     let edge_btn_mount: Rc<Cell<NodeId>> = Rc::clone(&edge_btn_ref);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.scroll_view(
+        let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
                 .width(Length::Px(400.0))
                 .height(Length::Px(200.0)),
         );
-        scroller_mount.set(sc);
+        scroller_mount.set(node_id);
         let row: NodeId = ctx.view(
             Style::default()
                 .row()
@@ -1925,15 +1944,15 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
                 .align(AlignItems::Center),
         );
         child_row_mount.set(row);
-        let btn: NodeId = ctx.view(
+        let target_node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(60.0))
                 .height(Length::Px(32.0))
                 .background(Color::hex(0x2563EB))
                 .cursor(CursorIcon::Pointer),
         );
-        edge_btn_mount.set(btn);
-        ctx.on_click(btn, move |_: &UiEvent| {
+        edge_btn_mount.set(target_node_id);
+        ctx.on_click(target_node_id, move |_: &UiEvent| {
             clicked_cb.set(clicked_cb.get() + 1);
         });
         let filler: NodeId = ctx.view(
@@ -1941,10 +1960,10 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
                 .width(Length::Percent(100.0))
                 .height(Length::Px(800.0)),
         );
-        ctx.append(row, btn);
-        ctx.append(sc, row);
-        ctx.append(sc, filler);
-        sc
+        ctx.append(row, target_node_id);
+        ctx.append(node_id, row);
+        ctx.append(node_id, filler);
+        node_id
     });
     let _: FrameStats = app.step_frame().unwrap();
     let sc_id: NodeId = scroller_ref.get();
@@ -1975,13 +1994,13 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
     );
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(sc_id) {
-                n.get_mut_interaction().set_hovered(true);
+            if let Some(item_count) = tree.get_node_mut(sc_id) {
+                item_count.get_mut_interaction().set_hovered(true);
             }
         },
         (),
     );
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     app.get_scene().with_read(
         |tree: &SceneTree| {
             PaintPass::build(
@@ -1989,12 +2008,12 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
                 Size::new(800.0, 640.0),
                 2.0,
                 Color::hex(0xFFFFFF),
-                &mut dl,
+                &mut display_list,
             );
         },
         (),
     );
-    let scrollbar_cmds: Vec<Rect> = dl
+    let scrollbar_cmds: Vec<Rect> = display_list
         .get_commands()
         .iter()
         .filter_map(|cmd: &DrawCommand| match cmd {

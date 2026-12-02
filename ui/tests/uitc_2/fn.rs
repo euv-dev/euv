@@ -4,9 +4,9 @@ fn build_headless_app(width: u32, height: u32) -> App {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(width, height)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).unwrap()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).unwrap()
 }
 
 fn step_frames(app: &mut App, count: usize) {
@@ -15,19 +15,19 @@ fn step_frames(app: &mut App, count: usize) {
     }
 }
 
-fn dispatch_click(app: &mut App, pt: Point) {
+fn dispatch_click(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
 }
 
@@ -36,7 +36,7 @@ fn node_bounds(app: &App, node: NodeId) -> Rect {
         |tree: &SceneTree| {
             tree.node_screen_bounds(node).unwrap_or_else(|| {
                 tree.get_node(node)
-                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                    .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_bounds())
                     .unwrap_or_default()
             })
         },
@@ -45,26 +45,26 @@ fn node_bounds(app: &App, node: NodeId) -> Rect {
 }
 
 fn node_center(app: &App, node: NodeId) -> Point {
-    let b: Rect = node_bounds(app, node);
+    let rect_bounds: Rect = node_bounds(app, node);
     Point::new(
-        b.get_x() + b.get_width() * 0.5,
-        b.get_y() + b.get_height() * 0.5,
+        rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+        rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
     )
 }
 
 fn read_display_pe_op_tx_ty(app: &App, node: NodeId) -> (Display, PointerEvents, f32, f32, f32) {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let n: &SceneNode = tree.get_node(node).unwrap();
-            let st: &Style = n.style_ref();
-            let pt: PaintStyle = st.get_paint();
-            let tr: Transform2D = pt.get_transform();
+            let scene_node: &SceneNode = tree.get_node(node).unwrap();
+            let computed_style: &Style = scene_node.style_ref();
+            let paint_style: PaintStyle = computed_style.get_paint();
+            let transform_val: Transform2D = paint_style.get_transform();
             (
-                st.get_layout().get_display(),
-                pt.get_pointer_events(),
-                pt.get_opacity(),
-                tr.get_translate_x(),
-                tr.get_translate_y(),
+                computed_style.get_layout().get_display(),
+                paint_style.get_pointer_events(),
+                paint_style.get_opacity(),
+                transform_val.get_translate_x(),
+                transform_val.get_translate_y(),
             )
         },
         (Display::None, PointerEvents::None, 0.0, 0.0, 0.0),
@@ -77,11 +77,11 @@ fn find_first_text_color(app: &App, root: NodeId, needle: &str) -> Color {
         |tree: &SceneTree| {
             let mut stack: Vec<NodeId> = vec![root];
             while let Some(cur) = stack.pop() {
-                if let Some(n) = tree.get_node(cur) {
-                    if let NodeKind::Text(t) = n.get_kind()
-                        && t.as_str() == target.as_str()
+                if let Some(item_count) = tree.get_node(cur) {
+                    if let NodeKind::Text(blend_factor) = item_count.get_kind()
+                        && blend_factor.as_str() == target.as_str()
                     {
-                        return n.style_ref().get_text().get_color();
+                        return item_count.style_ref().get_text().get_color();
                     }
                     stack.extend(tree.children_iter(cur));
                 }
@@ -96,7 +96,9 @@ fn read_bg_color(app: &App, node: NodeId) -> Color {
     app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(node)
-                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+                .and_then(|scene_node: &SceneNode| {
+                    scene_node.style_ref().get_paint().background_color()
+                })
                 .unwrap_or(COLOR_TRANSPARENT)
         },
         COLOR_TRANSPARENT,
@@ -119,25 +121,25 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
             clear_provided_theme();
             EuvOverlayStack::clear();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tokens.get_palette();
-            let g: ThemeGeometry = tokens.get_geometry();
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
             for tone in tones.into_iter() {
-                let s: SurfaceColors = EuvToast::surface_colors(p, tone);
-                let opaque_bg: Color = blend_over(s.get_bg(), p.get_background());
-                let ratio: f32 = contrast_ratio(s.get_fg(), opaque_bg);
+                let color_value: SurfaceColors = EuvToast::surface_colors(palette, tone);
+                let opaque_bg: Color = blend_over(color_value.get_bg(), palette.get_background());
+                let ratio: f32 = contrast_ratio(color_value.get_fg(), opaque_bg);
                 assert!(
                     ratio >= CONTRAST_MIN_TEXT,
                     "EuvToast contrast {ratio:.2} < 4.5 for {scheme:?}/{mode:?}/{tone:?}"
                 );
             }
             for (sel, hov) in [(false, false), (false, true), (true, false), (true, true)] {
-                let (bg, fg): (Color, Color) = EuvDropdown::item_colors(p, sel, hov);
-                let base_bg: Color = if bg.get_a() == 0 {
-                    p.surface(SurfaceRole::Card).get_bg()
+                let (bg, fg): (Color, Color) = EuvDropdown::item_colors(palette, sel, hov);
+                let base_bg: Color = if bg.get_alpha() == 0 {
+                    palette.surface(SurfaceRole::Card).get_bg()
                 } else {
                     bg
                 };
-                let opaque_bg: Color = blend_over(base_bg, p.get_background());
+                let opaque_bg: Color = blend_over(base_bg, palette.get_background());
                 let ratio: f32 = contrast_ratio(fg, opaque_bg);
                 assert!(
                     ratio >= CONTRAST_MIN_TEXT,
@@ -188,13 +190,14 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
                 let mut dd_id: NodeId = NodeId::default();
                 let mut no_id: NodeId = NodeId::default();
                 let mut lo_id: NodeId = NodeId::default();
+                let column_quaternary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_MD)
+                };
                 let root: NodeId = view! {
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            gap: SPACE_MD
-                        }
+                        style: column_quaternary_style
                         EuvPopover {
                             open: pop_open
                             trigger: p_trig
@@ -368,7 +371,7 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
             assert_eq!(dd_menu_gap, CONTROL_INSET);
             assert_eq!(
                 dd_item_r,
-                concentric_radius(g.get_radius_md(), CONTROL_INSET)
+                concentric_radius(geometry.get_radius_md(), CONTROL_INSET)
             );
             let left_in: f32 = dd_items_b[0].get_x() - dd_menu_b.get_x();
             let right_in: f32 = dd_menu_b.right() - dd_items_b[0].right();
@@ -381,7 +384,7 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
             assert!((gap_01 - CONTROL_INSET).abs() <= 0.5);
             assert!((gap_12 - CONTROL_INSET).abs() <= 0.5);
             assert!(
-                contrast_ratio(dd_sel_fg, blend_over(dd_sel_bg, p.get_background()))
+                contrast_ratio(dd_sel_fg, blend_over(dd_sel_bg, palette.get_background()))
                     >= CONTRAST_MIN_TEXT
             );
             let (pop_pad, pop_ov): (Edges, Overflow) = app.get_scene().with_read(
@@ -414,21 +417,27 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
                 (COLOR_TRANSPARENT, COLOR_TRANSPARENT),
             );
             assert!(
-                contrast_ratio(tip_fg, blend_over(tip_bg, p.get_background())) >= CONTRAST_MIN_TEXT
+                contrast_ratio(tip_fg, blend_over(tip_bg, palette.get_background()))
+                    >= CONTRAST_MIN_TEXT
             );
             let modal_dialog: NodeId = app.get_scene().with_read(
                 |tree: &SceneTree| tree.first_child(modal_ref.get()).unwrap(),
                 NodeId::default(),
             );
-            let modal_bg: Color = blend_over(read_bg_color(&app, modal_dialog), p.get_background());
+            let modal_bg: Color =
+                blend_over(read_bg_color(&app, modal_dialog), palette.get_background());
             let modal_fg: Color = find_first_text_color(&app, modal_dialog, "ModalTitle");
             assert!(contrast_ratio(modal_fg, modal_bg) >= CONTRAST_MIN_TEXT);
-            let toast_bg: Color =
-                blend_over(read_bg_color(&app, toast_ref.get()), p.get_background());
+            let toast_bg: Color = blend_over(
+                read_bg_color(&app, toast_ref.get()),
+                palette.get_background(),
+            );
             let toast_fg: Color = find_first_text_color(&app, toast_ref.get(), "ToastMsg");
             assert!(contrast_ratio(toast_fg, toast_bg) >= CONTRAST_MIN_TEXT);
-            let notif_bg: Color =
-                blend_over(read_bg_color(&app, notif_ref.get()), p.get_background());
+            let notif_bg: Color = blend_over(
+                read_bg_color(&app, notif_ref.get()),
+                palette.get_background(),
+            );
             let notif_title_fg: Color = find_first_text_color(&app, notif_ref.get(), "NotifTitle");
             let notif_msg_fg: Color = find_first_text_color(&app, notif_ref.get(), "NotifDetail");
             assert!(contrast_ratio(notif_title_fg, notif_bg) >= CONTRAST_MIN_TEXT);
@@ -437,7 +446,8 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
                 |tree: &SceneTree| tree.first_child(load_ref.get()).unwrap(),
                 NodeId::default(),
             );
-            let load_bg: Color = blend_over(read_bg_color(&app, load_card), p.get_background());
+            let load_bg: Color =
+                blend_over(read_bg_color(&app, load_card), palette.get_background());
             let load_fg: Color = find_first_text_color(&app, load_card, "LoadingCaption");
             assert!(contrast_ratio(load_fg, load_bg) >= CONTRAST_MIN_TEXT);
         }
@@ -498,13 +508,14 @@ fn live_theme_switch_and_interaction_have_zero_stale_colors() {
         let mut dd_id: NodeId = NodeId::default();
         let mut no_id: NodeId = NodeId::default();
         let mut lo_id: NodeId = NodeId::default();
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_MD)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_MD
-                }
+                style: column_tertiary_style
                 EuvDropdown {
                     label: "Actions".to_string()
                     items: vec!["Alpha".to_string(), "Beta".to_string()]
@@ -776,13 +787,14 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
         let mut dd_id: NodeId = NodeId::default();
         let mut no_id: NodeId = NodeId::default();
         let mut lo_id: NodeId = NodeId::default();
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_secondary_style
                 { outlet }
                 EuvPopover {
                     open: pop_open
@@ -972,12 +984,13 @@ fn drawer_and_sheet_drag_to_close_animates_from_live_offset_zero_overshoot() {
         let s_body: NodeId = view! { text { "SheetBody" } };
         let mut dr_id: NodeId = NodeId::default();
         let mut sh_id: NodeId = NodeId::default();
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                }
+                style: column_style
                 EuvDrawer {
                     open: drawer_open
                     title: "DragDrawer".to_string()
@@ -1113,18 +1126,22 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
     let mut app: App = build_headless_app(720, 960);
     let code_clone: String = sample_code.clone();
     let _: NodeId = app.mount(move || {
-        let on_copy_cb = move |s: &str| {
-            *copied_c.borrow_mut() = s.to_string();
+        let on_copy_cb = move |text_value: &str| {
+            *copied_c.borrow_mut() = text_value.to_string();
+        };
+        let scroll_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let euv_card_style: Style = style! {
+            TextSelectMode::SelectAndCopy
         };
         view! {
             scroll {
-                style: {
-                    Style::default().column()
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: scroll_style
                 EuvCodeBlock {
                     code: code_clone
                     tokens: tokens
@@ -1151,16 +1168,12 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
                 EuvCard {
                     title: "OptInCardTitle".to_string()
                     tokens: tokens
-                    style: {
-                        text_select: TextSelectMode::SelectAndCopy
-                    }
+                    style: euv_card_style
                     EuvTable {
                         headers: vec!["OptK".to_string()]
                         rows: vec![vec!["OptInTableVal".to_string()]]
                         tokens: tokens
-                        style: {
-                            text_select: TextSelectMode::SelectAndCopy
-                        }
+                        style: euv_card_style
                     }
                 }
                 EuvMarkdown {
@@ -1178,7 +1191,7 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
         Option<Point>,
     ) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let mut m: [TextSelectMode; 9] = [
+            let mut matrix_elems: [TextSelectMode; 9] = [
                 TextSelectMode::SelectAndCopy,
                 TextSelectMode::SelectAndCopy,
                 TextSelectMode::SelectAndCopy,
@@ -1192,51 +1205,56 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
             let mut tok_add: Option<Rect> = None;
             let mut tok_sum: Option<Rect> = None;
             let mut copy_btn: Option<Point> = None;
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                if let Some(a11y) = n.a11y_props_ref()
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                if let Some(a11y) = item_count.a11y_props_ref()
                     && a11y.get_label() == "Copy"
                     && copy_btn.is_none()
-                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && let Some(blue_val) = tree.node_screen_bounds(nid)
                 {
                     copy_btn = Some(Point::new(
-                        b.get_x() + b.get_width() * 0.5,
-                        b.get_y() + b.get_height() * 0.5,
+                        blue_val.get_x() + blue_val.get_width() * 0.5,
+                        blue_val.get_y() + blue_val.get_height() * 0.5,
                     ));
                 }
-                if let NodeKind::Text(t) = n.get_kind() {
+                if let NodeKind::Text(blend_factor) = item_count.get_kind() {
                     let mode: TextSelectMode = tree.effective_text_select_mode(nid);
-                    match t.as_str() {
-                        "DefaultCardTitle" => m[0] = mode,
-                        "DefaultAlertDesc" => m[1] = mode,
-                        "DefaultCellKey" => m[2] = mode,
-                        "Default paragraph body." => m[3] = mode,
-                        "OptInCardTitle" => m[5] = mode,
-                        "OptInTableVal" => m[6] = mode,
-                        "math.rs" => m[7] = mode,
-                        "1" if m[8] == TextSelectMode::SelectAndCopy => m[8] = mode,
+                    match blend_factor.as_str() {
+                        "DefaultCardTitle" => matrix_elems[0] = mode,
+                        "DefaultAlertDesc" => matrix_elems[1] = mode,
+                        "DefaultCellKey" => matrix_elems[2] = mode,
+                        "Default paragraph body." => matrix_elems[3] = mode,
+                        "OptInCardTitle" => matrix_elems[5] = mode,
+                        "OptInTableVal" => matrix_elems[6] = mode,
+                        "math.rs" => matrix_elems[7] = mode,
+                        "1" if matrix_elems[8] == TextSelectMode::SelectAndCopy => {
+                            matrix_elems[8] = mode
+                        }
                         _ => {}
                     }
-                    if t.contains("embedded_code") {
-                        m[4] = mode;
+                    if blend_factor.contains("embedded_code") {
+                        matrix_elems[4] = mode;
                     }
-                    if t == "add" && tok_add.is_none() && mode == TextSelectMode::SelectAndCopy {
+                    if blend_factor == "add"
+                        && tok_add.is_none()
+                        && mode == TextSelectMode::SelectAndCopy
+                    {
                         tok_add = tree.node_screen_bounds(nid);
                     }
-                    if t.contains("lhs") && tok_sum.is_none() && tok_add.is_some() {
+                    if blend_factor.contains("lhs") && tok_sum.is_none() && tok_add.is_some() {
                         let b_opt: Option<Rect> = tree.node_screen_bounds(nid);
-                        if let (Some(add_r), Some(b)) = (tok_add, b_opt)
-                            && b.get_y() > add_r.get_y() + 8.0
+                        if let (Some(add_r), Some(byte_val)) = (tok_add, b_opt)
+                            && byte_val.get_y() > add_r.get_y() + 8.0
                         {
-                            tok_sum = Some(b);
+                            tok_sum = Some(byte_val);
                         }
                     }
                 }
             }
-            (m, tok_add, tok_sum, copy_btn)
+            (matrix_elems, tok_add, tok_sum, copy_btn)
         },
         (
             [

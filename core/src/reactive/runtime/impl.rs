@@ -36,8 +36,8 @@ impl Drop for TrackingGuard {
         let Self { active } = self;
         if *active {
             with_runtime(
-                |rt: &mut ReactiveRuntime| {
-                    rt.abort_tracking();
+                |runtime_ref: &mut ReactiveRuntime| {
+                    runtime_ref.abort_tracking();
                 },
                 (),
             );
@@ -98,8 +98,8 @@ impl UntrackedGuard {
         let prev_active: bool = set_tracking_active(false);
         let pushed_frame: bool = if ref_borrow_depth() == 0 {
             with_runtime(
-                |rt: &mut ReactiveRuntime| {
-                    rt.get_mut_observer_stack().push(None);
+                |runtime_ref: &mut ReactiveRuntime| {
+                    runtime_ref.get_mut_observer_stack().push(None);
                     true
                 },
                 false,
@@ -129,9 +129,10 @@ impl Drop for UntrackedGuard {
         } = *self;
         if pushed_frame {
             with_runtime(
-                |rt: &mut ReactiveRuntime| {
-                    let _: Option<Option<ObserverFrame>> = rt.get_mut_observer_stack().pop();
-                    rt.sync_tracking_active();
+                |runtime_ref: &mut ReactiveRuntime| {
+                    let _: Option<Option<ObserverFrame>> =
+                        runtime_ref.get_mut_observer_stack().pop();
+                    runtime_ref.sync_tracking_active();
                 },
                 (),
             );
@@ -229,14 +230,14 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `T` - Initial signal value.
+    /// - `ValueType` - Initial signal value.
     ///
     /// # Returns
     ///
     /// - `SignalId` - Handle for the newly created signal.
-    pub(crate) fn create_signal<T>(&mut self, initial_value: T) -> SignalId
+    pub(crate) fn create_signal<ValueType>(&mut self, initial_value: ValueType) -> SignalId
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let slot_val: SignalSlot = SignalSlot::new(initial_value);
         let id: SignalId = if let Some(index) = self.get_mut_free_signals().pop() {
@@ -272,14 +273,14 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reactive runtime.
-    /// - `T` - Initial signal value.
+    /// - `ValueType` - Initial signal value.
     ///
     /// # Returns
     ///
     /// - `SignalId` - Newly allocated detached signal identifier.
-    pub(crate) fn create_detached_signal<T>(&mut self, initial_value: T) -> SignalId
+    pub(crate) fn create_detached_signal<ValueType>(&mut self, initial_value: ValueType) -> SignalId
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let slot_val: SignalSlot = SignalSlot::new(initial_value);
         if let Some(index) = self.get_mut_free_signals().pop() {
@@ -311,23 +312,24 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reactive runtime.
-    /// - `T` - Initial or replacement global state value.
+    /// - `ValueType` - Initial or replacement global state value.
     ///
     /// # Returns
     ///
     /// - `(SignalId, bool)` - Tuple of `(signal_id, should_flush)` when updating an existing slot.
-    pub(crate) fn provide_global_state<T>(&mut self, initial: T) -> (SignalId, bool)
+    pub(crate) fn provide_global_state<ValueType>(&mut self, initial: ValueType) -> (SignalId, bool)
     where
-        T: 'static,
+        ValueType: 'static,
     {
-        let key: TypeId = TypeId::of::<T>();
+        let key: TypeId = TypeId::of::<ValueType>();
         if let Some(existing_id) = self.get_global_states().get(&key).copied() {
             let slot: SlotId = existing_id.slot();
             let alive: bool = self
                 .get_signals()
                 .get(slot.as_usize())
-                .map(|e: &SignalEntry| {
-                    e.get_generation() == slot.get_generation() && e.get_value().is_some()
+                .map(|event_ref: &SignalEntry| {
+                    event_ref.get_generation() == slot.get_generation()
+                        && event_ref.get_value().is_some()
                 })
                 .unwrap_or(false);
             if alive {
@@ -349,11 +351,13 @@ impl ReactiveRuntime {
     /// # Returns
     ///
     /// - `Option<SignalId>` - Registered signal handle if present.
-    pub(crate) fn lookup_global_state<T>(&self) -> Option<SignalId>
+    pub(crate) fn lookup_global_state<ValueType>(&self) -> Option<SignalId>
     where
-        T: 'static,
+        ValueType: 'static,
     {
-        self.get_global_states().get(&TypeId::of::<T>()).copied()
+        self.get_global_states()
+            .get(&TypeId::of::<ValueType>())
+            .copied()
     }
 
     /// Looks up a registered global state signal or initializes it lazily with `init`.
@@ -361,17 +365,20 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reactive runtime.
-    /// - `F` - Lazy initializer invoked only when absent.
+    /// - `CallbackFn` - Lazy initializer invoked only when absent.
     ///
     /// # Returns
     ///
     /// - `SignalId` - Existing or newly created global state signal handle.
-    pub(crate) fn get_or_init_global_state<T, F>(&mut self, init: F) -> SignalId
+    pub(crate) fn get_or_init_global_state<ValueType, CallbackFn>(
+        &mut self,
+        init: CallbackFn,
+    ) -> SignalId
     where
-        T: 'static,
-        F: FnOnce() -> T,
+        ValueType: 'static,
+        CallbackFn: FnOnce() -> ValueType,
     {
-        let key: TypeId = TypeId::of::<T>();
+        let key: TypeId = TypeId::of::<ValueType>();
         if let Some(existing_id) = self.get_global_states().get(&key).copied() {
             return existing_id;
         }
@@ -386,26 +393,27 @@ impl ReactiveRuntime {
     ///
     /// - `&Self` - Mutable reactive runtime.
     /// - `&str` - Global state channel name.
-    /// - `T` - Initial or replacement value.
+    /// - `ValueType` - Initial or replacement value.
     ///
     /// # Returns
     ///
     /// - `(SignalId, bool)` - Tuple of `(signal_id, should_flush)`.
-    pub(crate) fn provide_named_global_state<T>(
+    pub(crate) fn provide_named_global_state<ValueType>(
         &mut self,
         name: &str,
-        initial: T,
+        initial: ValueType,
     ) -> (SignalId, bool)
     where
-        T: 'static,
+        ValueType: 'static,
     {
         if let Some(existing_id) = self.get_named_global_states().get(name).copied() {
             let slot: SlotId = existing_id.slot();
             let alive: bool = self
                 .get_signals()
                 .get(slot.as_usize())
-                .map(|e: &SignalEntry| {
-                    e.get_generation() == slot.get_generation() && e.get_value().is_some()
+                .map(|event_ref: &SignalEntry| {
+                    event_ref.get_generation() == slot.get_generation()
+                        && event_ref.get_value().is_some()
                 })
                 .unwrap_or(false);
             if alive {
@@ -443,15 +451,15 @@ impl ReactiveRuntime {
     /// # Returns
     ///
     /// - `SignalId` - Detached `Signal<(u64, Option<E>)>` channel identifier.
-    pub(crate) fn ensure_event_channel<E>(&mut self) -> SignalId
+    pub(crate) fn ensure_event_channel<ErrorType>(&mut self) -> SignalId
     where
-        E: CustomEvent,
+        ErrorType: CustomEvent,
     {
-        let key: TypeId = TypeId::of::<E>();
+        let key: TypeId = TypeId::of::<ErrorType>();
         if let Some(existing_id) = self.get_event_channels().get(&key).copied() {
             return existing_id;
         }
-        let initial: (u64, Option<E>) = (0, None);
+        let initial: (u64, Option<ErrorType>) = (0, None);
         let id: SignalId = self.create_detached_signal(initial);
         let _: Option<SignalId> = self.get_mut_event_channels().insert(key, id);
         id
@@ -466,11 +474,11 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Cloned signal value if the slot is alive and matches type `T`.
+    /// - `Option<ValueType>` - Cloned signal value if the slot is alive and matches type `T`.
     #[inline]
-    pub(crate) fn read_signal_cloned<T>(&mut self, id: SignalId) -> Option<T>
+    pub(crate) fn read_signal_cloned<ValueType>(&mut self, id: SignalId) -> Option<ValueType>
     where
-        T: Clone + 'static,
+        ValueType: Clone + 'static,
     {
         if !self.get_observer_stack().is_empty() {
             self.track_dependency(DependencyId::Signal(id));
@@ -480,7 +488,7 @@ impl ReactiveRuntime {
         if entry.get_generation() != slot.get_generation() {
             return None;
         }
-        entry.get_value().downcast_ref::<T>().cloned()
+        entry.get_value().downcast_ref::<ValueType>().cloned()
     }
 
     /// Reads a signal value without recording any reactive dependency.
@@ -492,18 +500,18 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Cloned signal value if alive and matching type `T`.
+    /// - `Option<ValueType>` - Cloned signal value if alive and matching type `T`.
     #[inline]
-    pub(crate) fn read_signal_untracked<T>(&self, id: SignalId) -> Option<T>
+    pub(crate) fn read_signal_untracked<ValueType>(&self, id: SignalId) -> Option<ValueType>
     where
-        T: Clone + 'static,
+        ValueType: Clone + 'static,
     {
         let slot: SlotId = id.slot();
         let entry: &SignalEntry = self.get_signals().get(slot.as_usize())?;
         if entry.get_generation() != slot.get_generation() {
             return None;
         }
-        entry.get_value().downcast_ref::<T>().cloned()
+        entry.get_value().downcast_ref::<ValueType>().cloned()
     }
 
     /// Returns whether a live signal slot currently has one or more active subscribers.
@@ -646,15 +654,15 @@ impl ReactiveRuntime {
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to update.
-    /// - `T` - Replacement value.
+    /// - `ValueType` - Replacement value.
     ///
     /// # Returns
     ///
     /// - `(bool, bool)` - Tuple `(updated, should_flush)` indicating whether the signal was alive and whether effects are pending.
     #[inline]
-    pub(crate) fn write_signal<T>(&mut self, id: SignalId, value: T) -> (bool, bool)
+    pub(crate) fn write_signal<ValueType>(&mut self, id: SignalId, value: ValueType) -> (bool, bool)
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
@@ -684,91 +692,21 @@ impl ReactiveRuntime {
         (true, should_flush)
     }
 
-    /// Moves a live signal's SBO payload out for zero-clone in-place mutation outside the runtime borrow.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `SignalId` - Signal identifier whose payload should be temporarily taken.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<SignalSlot>` - Existing SBO slot when alive and matching type `T`.
-    #[inline]
-    pub(crate) fn take_signal_slot<T>(&mut self, id: SignalId) -> Option<SignalSlot>
-    where
-        T: 'static,
-    {
-        let slot: SlotId = id.slot();
-        let entry: &mut SignalEntry = self.get_mut_signals().get_mut(slot.as_usize())?;
-        if entry.get_generation() != slot.get_generation() {
-            return None;
-        }
-        if !entry.get_value().is::<T>() {
-            return None;
-        }
-        Some(entry.get_mut_value().take())
-    }
-
-    /// Restores a mutated SBO signal slot, bumps version and clock, and returns immediately when unobserved.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `SignalId` - Signal identifier receiving its mutated SBO slot.
-    /// - `SignalSlot` - Mutated SBO slot previously taken via `take_signal_slot`.
-    ///
-    /// # Returns
-    ///
-    /// - `(bool, bool)` - Tuple `(updated, should_flush)` indicating whether the signal was alive and whether effects must flush.
-    #[inline]
-    pub(crate) fn commit_signal_slot(
-        &mut self,
-        id: SignalId,
-        slot_val: SignalSlot,
-    ) -> (bool, bool) {
-        let slot: SlotId = id.slot();
-        let idx: usize = slot.as_usize();
-        let sub_head: u32 = {
-            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-                return (false, false);
-            };
-            if entry.get_generation() != slot.get_generation() {
-                return (false, false);
-            }
-            entry.set_value(slot_val);
-            let next_ver: u64 = entry.get_version().wrapping_add(1);
-            entry.set_version(next_ver);
-            entry.get_sub_head()
-        };
-        let target: DirtyTarget = self.dirty_target_from_head(sub_head);
-        let next_clock: u64 = self.get_clock().wrapping_add(1);
-        self.set_clock(next_clock);
-        if matches!(target, DirtyTarget::Empty) {
-            return (true, false);
-        }
-        self.propagate_signal_dirty(idx, target);
-        let should_flush: bool = self.get_batch_depth() == 0
-            && !self.get_flushing()
-            && !self.get_pending_effects().is_empty();
-        (true, should_flush)
-    }
-
     /// Writes a signal value and propagates dirtiness without checking flush state, returning whether subscribers existed.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to update.
-    /// - `T` - Replacement value.
+    /// - `ValueType` - Replacement value.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the signal was alive and had at least one downstream subscriber.
     #[inline]
-    fn write_signal_no_flush<T>(&mut self, id: SignalId, value: T) -> bool
+    fn write_signal_no_flush<ValueType>(&mut self, id: SignalId, value: ValueType) -> bool
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
@@ -834,15 +772,19 @@ impl ReactiveRuntime {
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `SignalId` - Signal identifier to update.
-    /// - `T` - Candidate value compared using `PartialEq`.
+    /// - `ValueType` - Candidate value compared using `PartialEq`.
     ///
     /// # Returns
     ///
     /// - `(bool, bool)` - Tuple `(changed, should_flush)` indicating whether the value changed and whether effects are pending.
     #[inline]
-    pub(crate) fn write_signal_if_changed<T>(&mut self, id: SignalId, value: T) -> (bool, bool)
+    pub(crate) fn write_signal_if_changed<ValueType>(
+        &mut self,
+        id: SignalId,
+        value: ValueType,
+    ) -> (bool, bool)
     where
-        T: PartialEq + 'static,
+        ValueType: PartialEq + 'static,
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
@@ -853,7 +795,7 @@ impl ReactiveRuntime {
             if entry.get_generation() != slot.get_generation() {
                 return (false, false);
             }
-            let Some(current) = entry.get_mut_value().downcast_mut::<T>() else {
+            let Some(current) = entry.get_mut_value().downcast_mut::<ValueType>() else {
                 return (false, false);
             };
             if *current == value {
@@ -882,14 +824,14 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `F` - Memo computation closure mutating the cached `SignalSlot` in place and returning `changed`.
+    /// - `CallbackFn` - Memo computation closure mutating the cached `SignalSlot` in place and returning `changed`.
     ///
     /// # Returns
     ///
     /// - `MemoId` - Handle for the newly created lazy memo.
-    pub(crate) fn create_memo<F>(&mut self, compute: F) -> MemoId
+    pub(crate) fn create_memo<CallbackFn>(&mut self, compute: CallbackFn) -> MemoId
     where
-        F: FnMut(&mut SignalSlot) -> bool + 'static,
+        CallbackFn: FnMut(&mut SignalSlot) -> bool + 'static,
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
         let compute_rc: MemoComputeFn = Rc::new(RefCell::new(compute));
@@ -942,14 +884,14 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `F` - Effect callback closure.
+    /// - `CallbackFn` - Effect callback closure.
     ///
     /// # Returns
     ///
     /// - `EffectId` - Handle for the newly created effect.
-    pub(crate) fn create_effect<F>(&mut self, callback: F) -> EffectId
+    pub(crate) fn create_effect<CallbackFn>(&mut self, callback: CallbackFn) -> EffectId
     where
-        F: FnMut() + 'static,
+        CallbackFn: FnMut() + 'static,
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
         let callback_rc: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(callback));
@@ -1054,10 +996,10 @@ impl ReactiveRuntime {
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the reactive runtime.
-    /// - `F` - Cleanup closure invoked when the active scope disposes.
-    pub(crate) fn register_cleanup<F>(&mut self, cleanup: F)
+    /// - `CallbackFn` - Cleanup closure invoked when the active scope disposes.
+    pub(crate) fn register_cleanup<CallbackFn>(&mut self, cleanup: CallbackFn)
     where
-        F: FnOnce() + 'static,
+        CallbackFn: FnOnce() + 'static,
     {
         if let Some(scope_id) = self.get_scope_stack().last().copied() {
             let slot: SlotId = scope_id.slot();

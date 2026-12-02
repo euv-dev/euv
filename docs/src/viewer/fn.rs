@@ -13,9 +13,9 @@ fn is_safe_catalog_segment(seg: &str) -> bool {
     !seg.is_empty()
         && !seg.starts_with('-')
         && !seg.ends_with('-')
-        && seg
-            .bytes()
-            .all(|b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == DOCS_BYTE_DASH)
+        && seg.bytes().all(|blue_val: u8| {
+            blue_val.is_ascii_lowercase() || blue_val.is_ascii_digit() || blue_val == DOCS_BYTE_DASH
+        })
 }
 
 /// Validates a published artifact name (`name` or `org/repo`) against path traversal and unsafe characters.
@@ -51,7 +51,7 @@ fn is_valid_sha256_hex(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()
-            .all(|b: u8| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            .all(|blue_val: u8| blue_val.is_ascii_hexdigit() && !blue_val.is_ascii_uppercase())
 }
 
 /// Parses and validates a `/api/page-artifacts` JSON response into `DocsCatalogArtifact` entries.
@@ -70,7 +70,7 @@ pub fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact
     }
     let container: &Value = val
         .get(DOCS_CATALOG_FIELD_DATA)
-        .filter(|v: &&Value| v.is_object())
+        .filter(|item_val: &&Value| item_val.is_object())
         .unwrap_or(&val);
     let expected_count: Option<u64> = container
         .get(DOCS_CATALOG_FIELD_COUNT)
@@ -292,6 +292,10 @@ fn navigate_doc_href(
     {
         #[cfg(target_arch = "wasm32")]
         open_browser_url(trimmed, true);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: bool = open_external_url(trimmed);
+        }
         return;
     }
     if let Some(page) = site.find_by_route(trimmed) {
@@ -367,7 +371,7 @@ async fn fetch_catalog_wasm() -> Result<Vec<DocsCatalogArtifact>, String> {
         .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
     let ok_flag: bool = Reflect::get(&resp, &JsValue::from_str(WEB_JS_OK))
         .ok()
-        .and_then(|v: JsValue| v.as_bool())
+        .and_then(|item_val: JsValue| item_val.as_bool())
         .unwrap_or(false);
     if !ok_flag {
         return Err(DOCS_CATALOG_ERR_SHAPE.to_string());
@@ -416,7 +420,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
     let state_body: DocsViewerState = state.clone();
     let build_catalog_children = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let p: ThemePalette = live_tok.get_palette();
+        let palette: ThemePalette = live_tok.get_palette();
         let is_loading: bool = state_body.get_catalog_loading().get();
         let is_error: bool = state_body.get_catalog_error().get();
         let items: Vec<DocsCatalogArtifact> = state_body.get_catalog_items().get();
@@ -440,22 +444,25 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                     let _: bool = retry_state.get_catalog_error().set_if_changed(false);
                 }
             };
-            return vec![view! {
-                column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
-                    EuvAlert {
-                        title: title_lbl.to_string()
-                        description: err_lbl.to_string()
-                        tone: EuvTone::Warning
-                        tokens: live_tok
-                    }
-                    EuvButton {
-                        label: retry_lbl.to_string()
-                        tokens: live_tok
-                        on_click: on_retry
+            return vec![{
+                let column_group_zeta_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Gap(SPACE_SM)
+                };
+                view! {
+                    column {
+                        style: column_group_zeta_style
+                        EuvAlert {
+                            title: title_lbl.to_string()
+                            description: err_lbl.to_string()
+                            tone: EuvTone::Warning
+                            tokens: live_tok
+                        }
+                        EuvButton {
+                            label: retry_lbl.to_string()
+                            tokens: live_tok
+                            on_click: on_retry
+                        }
                     }
                 }
             }];
@@ -505,20 +512,26 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 #[cfg(target_arch = "wasm32")]
                 open_browser_url(&open_href, true);
             };
+            let column_group_epsilon_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(SPACE_XS)
+            };
+            let text_eighth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(11.5)
+                FontFamily::Monospace
+                TextColor(palette.get_muted_foreground())
+                Selectable(true)
+            };
+            let text_ninth_style: Style = style! {
+                FontSize(11.0)
+                TextColor(palette.get_muted_foreground())
+            };
             let sha_body: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_XS
-                    }
+                    style: column_group_epsilon_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            font_family: FontFamily::Monospace
-                            color: p.get_muted_foreground()
-                            selectable: true
-                        }
+                        style: text_eighth_style
                         { sha_full }
                     }
                     EuvButton {
@@ -527,10 +540,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                         on_click: on_copy_sha
                     }
                     text {
-                        style: {
-                            font_size: 11.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_ninth_style
                         { copy_lbl_fn }
                     }
                 }
@@ -552,13 +562,24 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 } else {
                     COLOR_TRANSPARENT
                 };
-                Style::default()
-                    .column()
-                    .width(Length::Percent(100.0))
-                    .radius(lg.get_radius_lg())
-                    .border(lg.get_border_width(), border_c)
-                    .overflow(Overflow::Hidden)
-                    .cursor(CursorIcon::Pointer)
+                style! {
+                    FlexDirection::Column
+                    Width(Length::Percent(100.0))
+                    Radius(lg.get_radius_lg())
+                    Border::new(lg.get_border_width(), border_c)
+                    Overflow::Hidden
+                    CursorIcon::Pointer
+                }
+            };
+            let row_fifteenth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexWrap::Wrap
+                Gap(SPACE_XS)
+                AlignItems::Center
+            };
+            let column_group_delta_style: Style = style! {
+                Width(Length::Percent(100.0))
+                StopEventPropagation(true)
             };
             let card_node: NodeId = view! {
                 column {
@@ -573,12 +594,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                         subtitle: updated_tag
                         tokens: live_tok
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                flex_wrap: FlexWrap::Wrap
-                                gap: SPACE_XS
-                                align: AlignItems::Center
-                            }
+                            style: row_fifteenth_style
                             role: A11yRole::Group
                             a11y_label: DOCS_CATALOG_CARD_CLASS.to_string()
                             EuvTag {
@@ -591,10 +607,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                             }
                         }
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                stop_event_propagation: true
-                            }
+                            style: column_group_delta_style
                             EuvCollapsible {
                                 open: sha_open_sig
                                 title: "SHA-256".to_string()
@@ -609,12 +622,13 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
         }
         cards
     };
+    let column_group_gamma_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-            }
+            style: column_group_gamma_style
             role: A11yRole::Region
             a11y_label: DOCS_CATALOG_CARD_CLASS.to_string()
             EuvHeader {
@@ -623,10 +637,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 tokens: tokens
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_group_gamma_style
                 bind_children: build_catalog_children
             }
         }
@@ -726,8 +737,8 @@ pub fn build_locale_switch_url(
         format!("/{route_trim}")
     };
     let clean_anchor: Option<&str> = active_anchor
-        .map(|a: &str| a.trim().trim_start_matches('#').trim())
-        .filter(|a: &&str| !a.is_empty());
+        .map(|text_value: &str| text_value.trim().trim_start_matches('#').trim())
+        .filter(|alpha_val: &&str| !alpha_val.is_empty());
     match (norm_route.as_str(), clean_anchor) {
         ("/", None) => dir_url,
         ("/", Some(anchor)) => format!("{dir_url}#/#{anchor}"),
@@ -829,14 +840,14 @@ pub(crate) fn parse_docs_scroll_snapshot(
 ///
 /// - `(f32, f32, f32, f32)` - Tuple `(ox, oy, u, stroke_width)`.
 fn docs_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
-    let w: f32 = bounds.get_width().max(8.0);
-    let h: f32 = bounds.get_height().max(8.0);
-    let side: f32 = w.min(h);
-    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
-    let u: f32 = side / 24.0;
-    let sw: f32 = (1.75 * u).clamp(1.2, 2.0);
-    (ox, oy, u, sw)
+    let width_val: f32 = bounds.get_width().max(8.0);
+    let height_val: f32 = bounds.get_height().max(8.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let tex_u: f32 = side / 24.0;
+    let stroke_width: f32 = (1.75 * tex_u).clamp(1.2, 2.0);
+    (ox, oy, tex_u, stroke_width)
 }
 
 /// Emits a line segment with precision rounded endcaps into `dl`.
@@ -848,8 +859,14 @@ fn docs_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
 /// - `Point` - Segment end point.
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width in logical pixels.
-fn docs_rounded_stroke(dl: &mut DisplayList, from: Point, to: Point, color: Color, width: f32) {
-    dl.push(DrawCommand::Line {
+fn docs_rounded_stroke(
+    display_list: &mut DisplayList,
+    from: Point,
+    to: Point,
+    color: Color,
+    width: f32,
+) {
+    display_list.push(DrawCommand::Line {
         from,
         to,
         color,
@@ -896,21 +913,21 @@ pub fn docs_scheme_display_label(scheme: DesignScheme) -> &'static str {
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-fn draw_docs_search_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
-    let lens_d: f32 = 13.6 * u;
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(ox + 4.0 * u, oy + 4.0 * u, lens_d, lens_d),
+fn draw_docs_search_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+    let lens_d: f32 = 13.6 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(ox + 4.0 * tex_u, oy + 4.0 * tex_u, lens_d, lens_d),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
     docs_rounded_stroke(
-        dl,
-        Point::new(ox + 15.2 * u, oy + 15.2 * u),
-        Point::new(ox + 20.2 * u, oy + 20.2 * u),
+        display_list,
+        Point::new(ox + 15.2 * tex_u, oy + 15.2 * tex_u),
+        Point::new(ox + 20.2 * tex_u, oy + 20.2 * tex_u),
         color,
-        sw,
+        stroke_width,
     );
 }
 
@@ -921,38 +938,38 @@ fn draw_docs_search_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-fn draw_docs_globe_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 9.0 * u;
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+fn draw_docs_globe_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let red_val: f32 = 9.0 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - red_val, cy - red_val, red_val * 2.0, red_val * 2.0),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
-    dl.push(DrawCommand::Line {
-        from: Point::new(cx - r + sw * 0.4, cy),
-        to: Point::new(cx + r - sw * 0.4, cy),
+    display_list.push(DrawCommand::Line {
+        from: Point::new(cx - red_val + stroke_width * 0.4, cy),
+        to: Point::new(cx + red_val - stroke_width * 0.4, cy),
         color,
-        width: sw,
+        width: stroke_width,
     });
-    let rx: f32 = 4.2 * u;
+    let rx: f32 = 4.2 * tex_u;
     let steps: usize = 16;
     for sign in [-1.0_f32, 1.0_f32].into_iter() {
-        let mut prev: Point = Point::new(cx, cy - r);
-        for s in 1..=steps {
-            let t: f32 = (s as f32) / (steps as f32);
-            let ang: f32 = -FRAC_PI_2 + t * PI;
+        let mut prev: Point = Point::new(cx, cy - red_val);
+        for source_val in 1..=steps {
+            let blend_factor: f32 = (source_val as f32) / (steps as f32);
+            let ang: f32 = -FRAC_PI_2 + blend_factor * PI;
             let px: f32 = cx + sign * rx * ang.cos();
-            let py: f32 = cy + r * ang.sin();
+            let py: f32 = cy + red_val * ang.sin();
             let cur: Point = Point::new(px, py);
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: prev,
                 to: cur,
                 color,
-                width: sw,
+                width: stroke_width,
             });
             prev = cur;
         }
@@ -967,56 +984,67 @@ fn draw_docs_globe_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
 /// - `Color` - Active theme primary accent color rendered inside the swatch dot.
-fn draw_docs_palette_icon(bounds: Rect, dl: &mut DisplayList, color: Color, accent: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 8.8 * u;
+fn draw_docs_palette_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+    accent: Color,
+) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let red_val: f32 = 8.8 * tex_u;
     let start_ang: f32 = 0.56;
     let end_ang: f32 = TAU - 0.12;
-    let p_start: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let p_start: Point = Point::new(
+        cx + red_val * start_ang.cos(),
+        cy + red_val * start_ang.sin(),
+    );
     let arc_steps: usize = 22;
     let mut prev: Point = p_start;
-    for s in 1..=arc_steps {
-        let t: f32 = (s as f32) / (arc_steps as f32);
-        let a: f32 = start_ang + (end_ang - start_ang) * t;
-        let cur: Point = Point::new(cx + r * a.cos(), cy + r * a.sin());
-        dl.push(DrawCommand::Line {
+    for source_val in 1..=arc_steps {
+        let blend_factor: f32 = (source_val as f32) / (arc_steps as f32);
+        let alpha_val: f32 = start_ang + (end_ang - start_ang) * blend_factor;
+        let cur: Point = Point::new(
+            cx + red_val * alpha_val.cos(),
+            cy + red_val * alpha_val.sin(),
+        );
+        display_list.push(DrawCommand::Line {
             from: prev,
             to: cur,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev = cur;
     }
     let notch: [Point; 7] = [
         prev,
-        Point::new(ox + 17.6 * u, oy + 11.4 * u),
-        Point::new(ox + 15.6 * u, oy + 12.2 * u),
-        Point::new(ox + 14.8 * u, oy + 13.6 * u),
-        Point::new(ox + 15.6 * u, oy + 15.0 * u),
-        Point::new(ox + 17.4 * u, oy + 15.8 * u),
+        Point::new(ox + 17.6 * tex_u, oy + 11.4 * tex_u),
+        Point::new(ox + 15.6 * tex_u, oy + 12.2 * tex_u),
+        Point::new(ox + 14.8 * tex_u, oy + 13.6 * tex_u),
+        Point::new(ox + 15.6 * tex_u, oy + 15.0 * tex_u),
+        Point::new(ox + 17.4 * tex_u, oy + 15.8 * tex_u),
         p_start,
     ];
-    for i in 0..6usize {
-        dl.push(DrawCommand::Line {
-            from: notch[i],
-            to: notch[i + 1],
+    for item_index in 0..6usize {
+        display_list.push(DrawCommand::Line {
+            from: notch[item_index],
+            to: notch[item_index + 1],
             color,
-            width: sw,
+            width: stroke_width,
         });
     }
-    let dot_r: f32 = (1.35 * u).max(1.0);
+    let dot_r: f32 = (1.35 * tex_u).max(1.0);
     for &(dx, dy) in [(7.6_f32, 10.0_f32), (11.2, 6.8), (15.6, 8.6)].iter() {
-        dl.push(DrawCommand::Circle {
-            center: Point::new(ox + dx * u, oy + dy * u),
+        display_list.push(DrawCommand::Circle {
+            center: Point::new(ox + dx * tex_u, oy + dy * tex_u),
             radius: dot_r,
             color,
         });
     }
-    let swatch_r: f32 = (2.15 * u).max(1.5);
-    dl.push(DrawCommand::Circle {
-        center: Point::new(ox + 9.2 * u, oy + 15.2 * u),
+    let swatch_r: f32 = (2.15 * tex_u).max(1.5);
+    display_list.push(DrawCommand::Circle {
+        center: Point::new(ox + 9.2 * tex_u, oy + 15.2 * tex_u),
         radius: swatch_r,
         color: accent,
     });
@@ -1029,29 +1057,29 @@ fn draw_docs_palette_icon(bounds: Rect, dl: &mut DisplayList, color: Color, acce
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-fn draw_docs_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 4.2 * u;
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+fn draw_docs_sun_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let red_val: f32 = 4.2 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(cx - red_val, cy - red_val, red_val * 2.0, red_val * 2.0),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
-    let r_in: f32 = 7.0 * u;
-    let r_out: f32 = 9.4 * u;
-    for i in 0..8usize {
-        let angle: f32 = (i as f32) * (TAU / 8.0);
+    let r_in: f32 = 7.0 * tex_u;
+    let r_out: f32 = 9.4 * tex_u;
+    for item_index in 0..8usize {
+        let angle: f32 = (item_index as f32) * (TAU / 8.0);
         let cos_a: f32 = angle.cos();
         let sin_a: f32 = angle.sin();
         docs_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx + cos_a * r_in, cy + sin_a * r_in),
             Point::new(cx + cos_a * r_out, cy + sin_a * r_out),
             color,
-            sw,
+            stroke_width,
         );
     }
 }
@@ -1063,8 +1091,8 @@ fn draw_docs_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = docs_icon_basis(bounds);
+fn draw_docs_moon_star_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = docs_icon_basis(bounds);
     let c1x: f32 = 11.8;
     let c1y: f32 = 12.4;
     let r1: f32 = 8.2;
@@ -1084,26 +1112,26 @@ fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
     let p_top_y: f32 = c1y + r1 * theta1_top.sin();
     let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
     let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
-    let p_top: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
-    let p_bot: Point = Point::new(ox + p_bot_x * u, oy + p_bot_y * u);
+    let p_top: Point = Point::new(ox + p_top_x * tex_u, oy + p_top_y * tex_u);
+    let p_bot: Point = Point::new(ox + p_bot_x * tex_u, oy + p_bot_y * tex_u);
     let outer_steps: usize = 20;
     let mut prev_outer: Point = p_bot;
     for step in 1..=outer_steps {
         let next_pt: Point = if step == outer_steps {
             p_top
         } else {
-            let t: f32 = (step as f32) / (outer_steps as f32);
-            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+            let blend_factor: f32 = (step as f32) / (outer_steps as f32);
+            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * blend_factor;
             Point::new(
-                ox + (c1x + r1 * ang.cos()) * u,
-                oy + (c1y + r1 * ang.sin()) * u,
+                ox + (c1x + r1 * ang.cos()) * tex_u,
+                oy + (c1y + r1 * ang.sin()) * tex_u,
             )
         };
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: prev_outer,
             to: next_pt,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev_outer = next_pt;
     }
@@ -1118,34 +1146,34 @@ fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
         let next_pt: Point = if step == inner_steps {
             p_bot
         } else {
-            let t: f32 = (step as f32) / (inner_steps as f32);
-            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+            let time_step: f32 = (step as f32) / (inner_steps as f32);
+            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * time_step;
             Point::new(
-                ox + (c2x + r2 * ang.cos()) * u,
-                oy + (c2y + r2 * ang.sin()) * u,
+                ox + (c2x + r2 * ang.cos()) * tex_u,
+                oy + (c2y + r2 * ang.sin()) * tex_u,
             )
         };
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: prev_inner,
             to: next_pt,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev_inner = next_pt;
     }
-    let sx: f32 = ox + 17.8 * u;
-    let sy: f32 = oy + 6.4 * u;
-    let s_arm: f32 = 2.1 * u;
-    let s_sw: f32 = (1.45 * u).clamp(1.05, 1.75);
+    let sx: f32 = ox + 17.8 * tex_u;
+    let sy: f32 = oy + 6.4 * tex_u;
+    let s_arm: f32 = 2.1 * tex_u;
+    let s_sw: f32 = (1.45 * tex_u).clamp(1.05, 1.75);
     docs_rounded_stroke(
-        dl,
+        display_list,
         Point::new(sx - s_arm, sy),
         Point::new(sx + s_arm, sy),
         color,
         s_sw,
     );
     docs_rounded_stroke(
-        dl,
+        display_list,
         Point::new(sx, sy - s_arm),
         Point::new(sx, sy + s_arm),
         color,
@@ -1161,39 +1189,44 @@ fn draw_docs_moon_star_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Stroke color.
 /// - `bool` - `true` for expanded downward chevron, `false` for collapsed rightward chevron.
-fn draw_docs_tree_chevron(bounds: Rect, dl: &mut DisplayList, color: Color, expanded: bool) {
+fn draw_docs_tree_chevron(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+    expanded: bool,
+) {
     let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
     let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-    let sw: f32 = 1.5;
+    let stroke_width: f32 = 1.5;
     if expanded {
         docs_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx - 3.5, cy - 1.8),
             Point::new(cx, cy + 2.2),
             color,
-            sw,
+            stroke_width,
         );
         docs_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx, cy + 2.2),
             Point::new(cx + 3.5, cy - 1.8),
             color,
-            sw,
+            stroke_width,
         );
     } else {
         docs_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx - 1.8, cy - 3.5),
             Point::new(cx + 2.2, cy),
             color,
-            sw,
+            stroke_width,
         );
         docs_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx + 2.2, cy),
             Point::new(cx - 1.8, cy + 3.5),
             color,
-            sw,
+            stroke_width,
         );
     }
 }
@@ -1286,20 +1319,23 @@ fn mount_docs_footer_with_recorder(
     tokens: ThemeTokens,
     opened_url_sig: Option<Signal<String>>,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let asset_base: String = asset_base_for_locale_prefix(site.get_locale_prefix().as_str());
     let segments: Vec<(String, String, bool, String, String)> = build_docs_footer_segments(site);
     let mut row_children: Vec<NodeId> = Vec::with_capacity(segments.len().saturating_mul(2));
     for (idx, (label, target_url, _, icon_url, alt_txt)) in segments.into_iter().enumerate() {
         if idx > 0 {
-            row_children.push(view! {
-                text {
-                    style: {
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                        text_align: TextAlign::Center
+            row_children.push({
+                let text_seventh_style: Style = style! {
+                    FontSize(12.0)
+                    TextColor(palette.get_muted_foreground())
+                    TextAlign::Center
+                };
+                view! {
+                    text {
+                        style: text_seventh_style
+                        { DOCS_FOOTER_SEP }
                     }
-                    { DOCS_FOOTER_SEP }
                 }
             });
         }
@@ -1315,12 +1351,13 @@ fn mount_docs_footer_with_recorder(
                 let ctx: Context = current_context();
                 Some(ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        let mut st: Style = Style::default();
-                        st.get_mut_layout()
+                        let mut computed_style: Style = Style::default();
+                        computed_style
+                            .get_mut_layout()
                             .set_width(Length::Px(14.0))
                             .set_height(Length::Px(14.0))
                             .set_flex_shrink(0.0);
-                        tree.create_image(buf, st)
+                        tree.create_image(buf, computed_style)
                     },
                     NodeId::default(),
                 ))
@@ -1340,54 +1377,60 @@ fn mount_docs_footer_with_recorder(
                 open_browser_url(&click_url, true);
             }
         };
-        let text_color: Color = p.get_muted_foreground();
-        row_children.push(view! {
-            row {
-                style: {
-                    align: AlignItems::Center
-                    justify: JustifyContent::Center
-                    gap: SPACE_XS
-                    cursor: CursorIcon::Pointer
-                }
-                role: A11yRole::Link
-                a11y_label: a11y_txt
-                on_click: on_click_seg
-                if let Some(ic) = icon_node_opt {
-                    { ic }
-                }
-                text {
-                    style: {
-                        font_size: 12.0
-                        font_weight: FontWeight::Normal
-                        color: text_color
-                        text_align: TextAlign::Center
-                        selectable: true
+        let text_color: Color = palette.get_muted_foreground();
+        row_children.push({
+            let row_fourteenth_style: Style = style! {
+                AlignItems::Center
+                JustifyContent::Center
+                Gap(SPACE_XS)
+                CursorIcon::Pointer
+            };
+            let text_sixth_style: Style = style! {
+                FontSize(12.0)
+                FontWeight::Normal
+                TextColor(text_color)
+                TextAlign::Center
+                Selectable(true)
+            };
+            view! {
+                row {
+                    style: row_fourteenth_style
+                    role: A11yRole::Link
+                    a11y_label: a11y_txt
+                    on_click: on_click_seg
+                    if let Some(ic) = icon_node_opt {
+                        { ic }
                     }
-                    { label }
+                    text {
+                        style: text_sixth_style
+                        { label }
+                    }
                 }
             }
         });
     }
+    let column_group_beta_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Padding(Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD))
+    };
+    let row_thirteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        JustifyContent::Center
+        AlignItems::Center
+        Gap(DOCS_FOOTER_SEP_GAP)
+        Padding(Edges::symmetric(0.0, SPACE_SM))
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                gap: SPACE_SM
-                padding: Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD)
-            }
+            style: column_group_beta_style
             EuvDivider {
                 tokens: tokens
             }
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    flex_wrap: FlexWrap::Wrap
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    gap: DOCS_FOOTER_SEP_GAP
-                    padding: Edges::symmetric(0.0, SPACE_SM)
-                }
+                style: row_thirteenth_style
                 ..row_children
             }
         }
@@ -1406,11 +1449,11 @@ fn mount_docs_footer_with_recorder(
 ///
 /// - `NodeId` - Mounted landing page container node.
 fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let hero_title: String = page
         .try_get_hero_text()
         .clone()
-        .filter(|s: &String| !s.trim().is_empty())
+        .filter(|text_value: &String| !text_value.trim().is_empty())
         .unwrap_or_else(|| page.get_title().clone());
     let hero_sub: String = if !page.get_summary().trim().is_empty() {
         page.get_summary().clone()
@@ -1449,16 +1492,16 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     let stat_cards: Vec<NodeId> = page
         .get_stats()
         .iter()
-        .map(|st: &DocHomeStat| {
-            let label_str: String = if st.get_icon().is_empty() {
-                st.get_label().clone()
+        .map(|stat_item: &DocHomeStat| {
+            let label_str: String = if stat_item.get_icon().is_empty() {
+                stat_item.get_label().clone()
             } else {
-                format!("{} {}", st.get_icon(), st.get_label())
+                format!("{} {}", stat_item.get_icon(), stat_item.get_label())
             };
             view! {
                 EuvStatCard {
                     label: label_str
-                    value: st.get_value().clone()
+                    value: stat_item.get_value().clone()
                     caption: String::new()
                     tokens: tokens
                 }
@@ -1495,24 +1538,28 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let hovered: bool = has_link && card_hov.get();
-                Style::default()
-                    .column()
-                    .width(Length::Percent(100.0))
-                    .radius(lg.get_radius_lg())
-                    .border(
-                        lg.get_border_width(),
-                        if hovered {
-                            lp.get_primary()
+                style! {
+                    FlexDirection::Column
+                    Width(Length::Percent(100.0))
+                    Radius(lg.get_radius_lg())
+                    Border::new(lg.get_border_width(), if hovered {
+                        lp.get_primary()
                         } else {
                             COLOR_TRANSPARENT
-                        },
-                    )
-                    .overflow(Overflow::Hidden)
-                    .cursor(if has_link {
+                    })
+                    Overflow::Hidden
+                    if has_link {
                         CursorIcon::Pointer
                     } else {
                         CursorIcon::Default
-                    })
+                    }
+                }
+            };
+            let text_fifth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(13.0)
+                TextColor(palette.get_muted_foreground())
+                Selectable(true)
             };
             view! {
                 column {
@@ -1526,12 +1573,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                         title: feat_title
                         tokens: tokens
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
-                                selectable: true
-                            }
+                            style: text_fifth_style
                             { feat.get_details().clone() }
                         }
                     }
@@ -1546,7 +1588,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     let md_body: NodeId = if !page.get_markdown_body().trim().is_empty() {
         EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
             .style(style! {
-                text_select: TextSelectMode::SelectAndCopy
+                TextSelectMode::SelectAndCopy
             })
             .asset_base(asset_base)
             .on_link(move |url: &str| {
@@ -1554,11 +1596,12 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             })
             .mount()
     } else {
+        let column_group_alpha_style: Style = style! {
+            Width(Length::Percent(100.0))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_group_alpha_style
             }
         }
     };
@@ -1572,8 +1615,8 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         .mount();
     let footer_node: NodeId = mount_docs_footer(state.get_site(), tokens);
     let mut action_row: EuvActionRow = EuvActionRow::new();
-    for btn in action_buttons.into_iter() {
-        action_row = action_row.child(btn);
+    for button_node in action_buttons.into_iter() {
+        action_row = action_row.child(button_node);
     }
     let action_bar: NodeId = action_row.mount();
     let mut stat_grid_builder: EuvStatGrid = EuvStatGrid::new();
@@ -1582,66 +1625,82 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     }
     let stat_grid: NodeId = stat_grid_builder.mount();
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let column_eighteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_LG)
+    };
+    let row_eleventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_MD)
+    };
+    let row_twelfth_style: Style = style! {
+        Width(Length::Px(44.0))
+        Height(Length::Px(44.0))
+        FlexShrink(0.0)
+        Radius(geometry.get_radius_md())
+        Background(palette.get_background())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        JustifyContent::Center
+        AlignItems::Center
+        Overflow::Hidden
+    };
+    let image_style: Style = style! {
+        Width(Length::Px(40.0))
+        Height(Length::Px(40.0))
+    };
+    let column_nineteenth_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_XS)
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(20.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::Normal
+        TextColor(palette.get_muted_foreground())
+    };
+    let column_twentieth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let grid_style: Style = style! {
+        GridColumns(2)
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_LG
-            }
+            style: column_eighteenth_style
             EuvCard {
                 title: String::new()
                 tokens: tokens
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Center
-                        gap: SPACE_MD
-                    }
+                    style: row_eleventh_style
                     row {
-                        style: {
-                            width: Length::Px(44.0)
-                            height: Length::Px(44.0)
-                            flex_shrink: 0.0
-                            radius: g.get_radius_md()
-                            background: p.get_background()
-                            border: (g.get_border_width(), p.get_border())
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_twelfth_style
                         image {
                             source: hero_brand_logo
-                            style: {
-                                width: Length::Px(40.0)
-                                height: Length::Px(40.0)
-                            }
+                            style: image_style
                         }
                     }
                     column {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            gap: SPACE_XS
-                        }
+                        style: column_nineteenth_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 20.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_foreground()
-                            }
+                            style: text_tertiary_style
                             { hero_title }
                         }
                         if !hero_sub.trim().is_empty() {
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.5
-                                    font_weight: FontWeight::Normal
-                                    color: p.get_muted_foreground()
-                                }
+                                style: text_quaternary_style
                                 { hero_sub }
                             }
                         }
@@ -1656,21 +1715,14 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             }
             if !feature_cards.is_empty() {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: column_twentieth_style
                     EuvHeader {
                         title: DOCS_HOME_FEATURES_TITLE.to_string()
                         subtitle: String::new()
                         tokens: tokens
                     }
                     grid {
-                        style: {
-                            columns: 2
-                            width: Length::Percent(100.0)
-                            gap: SPACE_SM
-                        }
+                        style: grid_style
                         ..feature_cards
                     }
                 }
@@ -1696,11 +1748,11 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
 fn find_enclosing_scroll_view(tree: &SceneTree, node_id: NodeId) -> Option<NodeId> {
     let mut cur: Option<NodeId> = tree.get_node(node_id).and_then(SceneNode::parent_id);
     while let Some(pid) = cur {
-        if let Some(n) = tree.get_node(pid) {
-            if matches!(n.get_kind(), NodeKind::ScrollView) {
+        if let Some(item_count) = tree.get_node(pid) {
+            if matches!(item_count.get_kind(), NodeKind::ScrollView) {
                 return Some(pid);
             }
-            cur = n.parent_id();
+            cur = item_count.parent_id();
         } else {
             break;
         }
@@ -1800,7 +1852,13 @@ fn resolve_toc_heading_positions(
     }
     let cur_scroll_y: f32 = tree
         .get_node(scroll_id)
-        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y().max(0.0))
+        .map(|scene_node: &SceneNode| {
+            scene_node
+                .get_layout_box()
+                .get_scroll_offset()
+                .get_y()
+                .max(0.0)
+        })
         .unwrap_or(0.0);
     let mut rendered_headings: Vec<(String, f32)> = Vec::new();
     let mut stack: Vec<NodeId> = vec![body_root];
@@ -1896,16 +1954,24 @@ fn scroll_doc_to_toc_slug(
         .iter()
         .find(|(slug, _): &&(String, f32)| slug == target_slug)
         .map(|(_, cy): &(String, f32)| *cy)?;
-    let (cur_scroll, content_h): (Point, f32) = tree
+    let (cur_scroll, content_h, scroll_view_h): (Point, f32, f32) = tree
         .get_node(scroll_id)
-        .map(|n: &SceneNode| {
+        .map(|scene_node: &SceneNode| {
+            let layout_box: LayoutBox = scene_node.get_layout_box();
+            let inner_h: f32 = layout_box.get_content_bounds().get_height();
+            let resolved_h: f32 = if inner_h > 1.0 {
+                inner_h
+            } else {
+                scroll_bounds.get_height()
+            };
             (
-                n.get_layout_box().get_scroll_offset(),
-                n.get_layout_box().get_content_size().get_height(),
+                layout_box.get_scroll_offset(),
+                layout_box.get_content_size().get_height(),
+                resolved_h,
             )
         })
-        .unwrap_or((Point::default(), 0.0));
-    let max_scroll: f32 = (content_h - scroll_bounds.get_height()).max(0.0);
+        .unwrap_or((Point::default(), 0.0, scroll_bounds.get_height()));
+    let max_scroll: f32 = (content_h - scroll_view_h).max(0.0);
     let target_y: f32 = (content_y - 16.0).clamp(0.0, max_scroll);
     tree.set_scroll_offset(scroll_id, Point::new(cur_scroll.get_x(), target_y));
     tree.mark_dirty(scroll_id, DIRTY_PAINT);
@@ -1939,31 +2005,45 @@ fn scroll_node_into_scroll_view(
     let Some(target_rect) = tree.node_screen_bounds(target_id) else {
         return false;
     };
-    let view_h: f32 = scroll_rect.get_height();
     let item_h: f32 = target_rect.get_height();
+    let (cur_off, content_h, inner_top_pad, view_h): (Point, f32, f32, f32) =
+        match tree.get_node(scroll_id) {
+            Some(scroll_node) => {
+                let layout_box: LayoutBox = scroll_node.get_layout_box();
+                let outer_bounds: Rect = layout_box.get_bounds();
+                let inner_bounds: Rect = layout_box.get_content_bounds();
+                let top_pad: f32 = (inner_bounds.get_y() - outer_bounds.get_y()).max(0.0);
+                let resolved_h: f32 = if inner_bounds.get_height() > 1.0 {
+                    inner_bounds.get_height()
+                } else {
+                    scroll_rect.get_height()
+                };
+                (
+                    layout_box.get_scroll_offset(),
+                    layout_box.get_content_size().get_height(),
+                    top_pad,
+                    resolved_h,
+                )
+            }
+            None => return false,
+        };
     if view_h < 2.0 || item_h < 1.0 {
         return false;
     }
-    let (cur_off, content_h): (Point, f32) = match tree.get_node(scroll_id) {
-        Some(n) => (
-            n.get_layout_box().get_scroll_offset(),
-            n.get_layout_box().get_content_size().get_height(),
-        ),
-        None => return false,
-    };
     let max_scroll: f32 = (content_h - view_h).max(0.0);
     if max_scroll <= 0.5 {
         return true;
     }
+    let view_top: f32 = scroll_rect.get_y() + inner_top_pad;
     let eff_margin: f32 = margin.min((view_h - item_h).max(0.0) * 0.4);
-    let safe_top: f32 = scroll_rect.get_y() + eff_margin;
-    let safe_bottom: f32 = scroll_rect.get_y() + view_h - eff_margin;
+    let safe_top: f32 = view_top + eff_margin;
+    let safe_bottom: f32 = view_top + view_h - eff_margin;
     let item_top: f32 = target_rect.get_y();
     let item_bottom: f32 = item_top + item_h;
     if item_top >= safe_top && item_bottom <= safe_bottom {
         return true;
     }
-    let rel_top: f32 = cur_off.get_y() + (item_top - scroll_rect.get_y());
+    let rel_top: f32 = cur_off.get_y() + (item_top - view_top);
     let centered: f32 = (rel_top - (view_h - item_h) * 0.5).clamp(0.0, max_scroll);
     if (centered - cur_off.get_y()).abs() > 0.5 {
         tree.set_scroll_offset(scroll_id, Point::new(cur_off.get_x(), centered));
@@ -1999,16 +2079,24 @@ fn compute_active_toc_slug_for_scroll(
             .first()
             .map(|it: &DocTocItem| it.get_slug().clone());
     }
-    let (cur_y, content_h): (f32, f32) = tree
+    let (cur_y, content_h, scroll_view_h): (f32, f32, f32) = tree
         .get_node(scroll_id)
-        .map(|n: &SceneNode| {
+        .map(|scene_node: &SceneNode| {
+            let layout_box: LayoutBox = scene_node.get_layout_box();
+            let inner_h: f32 = layout_box.get_content_bounds().get_height();
+            let resolved_h: f32 = if inner_h > 1.0 {
+                inner_h
+            } else {
+                scroll_rect.get_height()
+            };
             (
-                n.get_layout_box().get_scroll_offset().get_y().max(0.0),
-                n.get_layout_box().get_content_size().get_height(),
+                layout_box.get_scroll_offset().get_y().max(0.0),
+                layout_box.get_content_size().get_height(),
+                resolved_h,
             )
         })
-        .unwrap_or((0.0, 0.0));
-    let max_scroll: f32 = (content_h - scroll_rect.get_height()).max(0.0);
+        .unwrap_or((0.0, 0.0, scroll_rect.get_height()));
+    let max_scroll: f32 = (content_h - scroll_view_h).max(0.0);
     if max_scroll > 8.0 && cur_y >= max_scroll - 4.0 {
         return toc_items
             .last()
@@ -2061,7 +2149,9 @@ fn hook_outlet_page_scrolls(
                 }
                 let is_scroll: bool = tree
                     .get_node(kid)
-                    .map(|n: &SceneNode| matches!(n.get_kind(), NodeKind::ScrollView))
+                    .map(|scene_node: &SceneNode| {
+                        matches!(scene_node.get_kind(), NodeKind::ScrollView)
+                    })
                     .unwrap_or(false);
                 if !is_scroll {
                     continue;
@@ -2070,14 +2160,25 @@ fn hook_outlet_page_scrolls(
                     let prev_handler: Option<UiEventHandler> = wn
                         .get_handlers()
                         .handler_for(&UiEventKind::Scroll(Point::default()));
-                    let wrapped: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
-                        if let Some(prev) = prev_handler.as_ref()
-                            && let Ok(mut f) = prev.try_borrow_mut()
-                        {
-                            f(ev);
-                        }
-                        let _: bool = scroll_tick.update(|v: &mut u64| *v = v.wrapping_add(1));
-                    }));
+                    let wrapped: UiEventHandler =
+                        Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+                            if let Some(prev) = prev_handler.as_ref()
+                                && let Ok(mut factor_val) = prev.try_borrow_mut()
+                            {
+                                factor_val(ui_event);
+                            }
+                            let _: bool = {
+                                if let Some(mut updated_value) = scroll_tick.try_get_untracked() {
+                                    {
+                                        let item_val: &mut u64 = &mut updated_value;
+                                        *item_val = item_val.wrapping_add(1);
+                                    }
+                                    scroll_tick.set(updated_value)
+                                } else {
+                                    false
+                                }
+                            };
+                        }));
                     wn.get_mut_handlers().set_on_scroll(Some(wrapped));
                     if let Ok(mut list) = hooked.try_borrow_mut() {
                         list.push(kid);
@@ -2125,9 +2226,17 @@ pub(crate) fn sync_docs_post_layout_positions(state: &DocsViewerState, scene: &S
             (),
         );
     }
-    let _: bool = state
-        .get_scroll_tick()
-        .update(|v: &mut u64| *v = v.wrapping_add(1));
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_scroll_tick()).try_get_untracked() {
+            {
+                let item_val: &mut u64 = &mut updated_value;
+                *item_val = item_val.wrapping_add(1);
+            }
+            (state.get_scroll_tick()).set(updated_value)
+        } else {
+            false
+        }
+    };
 }
 
 /// Recursively mounts one nested tree-structured TOC branch with vertical guide hairlines, collapsible sub-branches, and active heading accent.
@@ -2171,32 +2280,34 @@ fn mount_docs_toc_tree_branch(
         } else {
             COLOR_TRANSPARENT
         };
-        Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .min_height(Length::Px(28.0))
-            .align(AlignItems::Center)
-            .gap(SPACE_XS)
-            .padding(Edges::symmetric(4.0, SPACE_SM))
-            .background(bg)
-            .radius(lg.get_radius_sm())
-            .overflow(Overflow::Hidden)
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            MinHeight(Length::Px(28.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::symmetric(4.0, SPACE_SM))
+            Background(bg)
+            Radius(lg.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        }
     };
     let slug_for_bar: String = slug_owned.clone();
     let bar_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         let is_active: bool = active_slug.get() == slug_for_bar;
-        Style::default()
-            .width(Length::Px(2.0))
-            .height(Length::Px(14.0))
-            .flex_shrink(0.0)
-            .radius(RADIUS_PILL)
-            .background(if is_active {
+        style! {
+            Width(Length::Px(2.0))
+            Height(Length::Px(14.0))
+            FlexShrink(0.0)
+            Radius(RADIUS_PILL)
+            Background(if is_active {
                 lp.get_primary()
-            } else {
-                COLOR_TRANSPARENT
+                } else {
+                    COLOR_TRANSPARENT
             })
+        }
     };
     let slug_for_txt: String = slug_owned.clone();
     let txt_style = move || -> Style {
@@ -2209,21 +2320,22 @@ fn mount_docs_toc_tree_branch(
         } else {
             lp.get_muted_foreground()
         };
-        let mut st: Style = Style::default()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .min_width(Length::Px(0.0))
-            .font_size(if depth == 0 { 12.5 } else { 12.0 })
-            .font_weight(if is_active {
+        let mut computed_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(if depth == 0 { 12.5 } else { 12.0 })
+            if is_active {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
-            })
-            .color(fg)
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis);
-        st.get_mut_text().set_line_height(1.25);
-        st
+            }
+            TextColor(fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        computed_style.get_mut_text().set_line_height(1.25);
+        computed_style
     };
     let slug_for_click: String = slug_owned.clone();
     let title_for_click: String = title_owned.clone();
@@ -2239,13 +2351,13 @@ fn mount_docs_toc_tree_branch(
         let _: bool = hovered_sig.set_if_changed(false);
     };
     let on_toggle_branch = move |_: &UiEvent| {
-        let _: bool = expanded_sig.update(|v: &mut bool| *v = !*v);
+        let _: bool = expanded_sig.set(!expanded_sig.get_untracked());
     };
-    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
         let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
         draw_docs_tree_chevron(
             bounds,
-            dl,
+            display_list,
             lp.get_muted_foreground(),
             expanded_sig.get_untracked(),
         );
@@ -2268,31 +2380,53 @@ fn mount_docs_toc_tree_branch(
         .collect();
     let child_wrap_style = move || -> Style {
         let is_open: bool = expanded_sig.get();
-        Style::default()
-            .row()
-            .display(if is_open {
+        style! {
+            FlexDirection::Row
+            if is_open {
                 Display::Flex
             } else {
                 Display::None
-            })
-            .width(Length::Percent(100.0))
-            .padding(Edges::new(2.0, 0.0, 2.0, 8.0))
-            .gap(SPACE_SM)
-            .align(AlignItems::Stretch)
+            }
+            Width(Length::Percent(100.0))
+            Padding(Edges::new(2.0, 0.0, 2.0, 8.0))
+            Gap(SPACE_SM)
+            AlignItems::Stretch
+        }
     };
     let guide_line_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .width(Length::Px(1.0))
-            .flex_shrink(0.0)
-            .background(lp.get_border())
+        style! {
+            Width(Length::Px(1.0))
+            FlexShrink(0.0)
+            Background(lp.get_border())
+        }
+    };
+    let column_sixteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(1.0)
+    };
+    let row_tenth_style: Style = style! {
+        Width(Length::Px(18.0))
+        Height(Length::Px(18.0))
+        FlexShrink(0.0)
+        JustifyContent::Center
+        AlignItems::Center
+        CursorIcon::Pointer
+        StopEventPropagation(true)
+    };
+    let canvas_eighth_style: Style = style! {
+        Width(Length::Px(10.0))
+        Height(Length::Px(10.0))
+    };
+    let column_seventeenth_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(1.0)
     };
     let branch: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: 1.0
-            }
+            style: column_sixteenth_style
             row {
                 node_ref: row_node
                 bind_style: row_style
@@ -2310,22 +2444,11 @@ fn mount_docs_toc_tree_branch(
                 }
                 if has_children {
                     row {
-                        style: {
-                            width: Length::Px(18.0)
-                            height: Length::Px(18.0)
-                            flex_shrink: 0.0
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            cursor: CursorIcon::Pointer
-                            stop_event_propagation: true
-                        }
+                        style: row_tenth_style
                         on_click: on_toggle_branch
                         canvas {
                             node_ref: chev_canvas
-                            style: {
-                                width: Length::Px(10.0)
-                                height: Length::Px(10.0)
-                            }
+                            style: canvas_eighth_style
                             painter: paint_chev
                         }
                     }
@@ -2338,12 +2461,7 @@ fn mount_docs_toc_tree_branch(
                         bind_style: guide_line_style
                     }
                     column {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            gap: 1.0
-                        }
+                        style: column_seventeenth_style
                         ..child_nodes
                     }
                 }
@@ -2357,12 +2475,12 @@ fn mount_docs_toc_tree_branch(
     }
     if has_children {
         let ctx: Context = current_context();
-        let sc: SceneHandle = ctx.get_scene().clone();
+        let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (chev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let _: bool = expanded_sig.get();
                 let _: ThemeTokens = use_live_tokens(tokens);
-                sc.with_write(
+                scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(chev_canvas, DIRTY_PAINT);
                     },
@@ -2425,68 +2543,77 @@ fn mount_docs_tree_toc(
         let lp: ThemePalette = tok.get_palette();
         let lg: ThemeGeometry = tok.get_geometry();
         let card_s: SurfaceColors = lp.surface(SurfaceRole::Card);
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .padding(Edges::all(SPACE_MD))
-            .gap(SPACE_XS)
-            .background(card_s.get_bg())
-            .border(lg.get_border_width(), card_s.get_border())
-            .radius(lg.get_radius_md())
-            .overflow(Overflow::Hidden)
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_XS)
+            Background(card_s.get_bg())
+            Border::new(lg.get_border_width(), card_s.get_border())
+            Radius(lg.get_radius_md())
+            Overflow::Hidden
+        }
     };
     let header_txt_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .min_width(Length::Px(0.0))
-            .font_size(12.0)
-            .font_weight(FontWeight::Medium)
-            .color(lp.get_foreground())
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(lp.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
     };
     let body_style = move || -> Style {
         let is_open: bool = open_sig.get();
-        Style::default()
-            .column()
-            .display(if is_open {
+        style! {
+            FlexDirection::Column
+            if is_open {
                 Display::Flex
             } else {
                 Display::None
-            })
-            .width(Length::Percent(100.0))
-            .gap(2.0)
+            }
+            Width(Length::Percent(100.0))
+            Gap(2.0)
+        }
     };
     let on_toggle_card = move |_: &UiEvent| {
         if collapsible_card {
-            let _: bool = open_sig.update(|v: &mut bool| *v = !*v);
+            let _: bool = open_sig.set(!open_sig.get_untracked());
         }
     };
-    let paint_hdr_chev = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_hdr_chev = move |bounds: Rect, display_list: &mut DisplayList| {
         let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
         draw_docs_tree_chevron(
             bounds,
-            dl,
+            display_list,
             lp.get_muted_foreground(),
             open_sig.get_untracked(),
         );
     };
     let mut hdr_chev: NodeId = NodeId::default();
+    let row_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        JustifyContent::SpaceBetween
+        Gap(SPACE_XS)
+        if collapsible_card { CursorIcon::Pointer } else { CursorIcon::Default }
+    };
+    let canvas_seventh_style: Style = style! {
+        Width(Length::Px(12.0))
+        Height(Length::Px(12.0))
+        FlexShrink(0.0)
+    };
     let toc_node: NodeId = view! {
         column {
             bind_style: container_style
             role: A11yRole::Navigation
             a11y_label: title_owned.clone()
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Center
-                    justify: JustifyContent::SpaceBetween
-                    gap: SPACE_XS
-                    cursor: if collapsible_card { CursorIcon::Pointer } else { CursorIcon::Default }
-                }
+                style: row_ninth_style
                 on_click: on_toggle_card
                 text {
                     bind_style: header_txt_style
@@ -2495,11 +2622,7 @@ fn mount_docs_tree_toc(
                 if collapsible_card {
                     canvas {
                         node_ref: hdr_chev
-                        style: {
-                            width: Length::Px(12.0)
-                            height: Length::Px(12.0)
-                            flex_shrink: 0.0
-                        }
+                        style: canvas_seventh_style
                         painter: paint_hdr_chev
                     }
                 }
@@ -2512,12 +2635,12 @@ fn mount_docs_tree_toc(
     };
     if collapsible_card {
         let ctx: Context = current_context();
-        let sc: SceneHandle = ctx.get_scene().clone();
+        let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let _: bool = open_sig.get();
                 let _: ThemeTokens = use_live_tokens(tokens);
-                sc.with_write(
+                scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(hdr_chev, DIRTY_PAINT);
                     },
@@ -2601,28 +2724,31 @@ fn mount_docs_password_gate(
     };
     let err_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .display(if wrong_sig.get() {
+        style! {
+            if wrong_sig.get() {
                 Display::Flex
             } else {
                 Display::None
-            })
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(lp.get_destructive())
+            }
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(lp.get_destructive())
+        }
+    };
+    let column_fourteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Padding(Edges::symmetric(SPACE_2XL, SPACE_MD))
+    };
+    let column_fifteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(420.0))
     };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                padding: Edges::symmetric(SPACE_2XL, SPACE_MD)
-            }
+            style: column_fourteenth_style
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    max_width: Length::Px(420.0)
-                }
+                style: column_fifteenth_style
                 EuvCard {
                     title: title_str
                     subtitle: desc_str
@@ -2679,7 +2805,7 @@ pub fn mount_doc_page_with_context(
             let unlocked: bool = unlocked_sig
                 .get()
                 .iter()
-                .any(|s: &String| s.as_str() == secret_owned.as_str());
+                .any(|text_value: &String| text_value.as_str() == secret_owned.as_str());
             if unlocked {
                 vec![mount_unlocked_doc_article(
                     &page_owned,
@@ -2695,11 +2821,12 @@ pub fn mount_doc_page_with_context(
                 )]
             }
         };
+        let column_thirteenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+        };
         return view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_thirteenth_style
                 bind_children: build_gated
             }
         };
@@ -2755,7 +2882,7 @@ fn mount_unlocked_doc_article(
     let body_node: NodeId = if !page.get_markdown_body().trim().is_empty() {
         EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
             .style(style! {
-                text_select: TextSelectMode::SelectAndCopy
+                TextSelectMode::SelectAndCopy
             })
             .asset_base(asset_base.clone())
             .on_link(move |url: &str| {
@@ -2778,15 +2905,16 @@ fn mount_unlocked_doc_article(
         Some(state.get_last_opened_url()),
     );
     let has_toc: bool = !page.get_toc().is_empty();
+    let column_twelfth_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Width(if has_toc { Length::Auto } else { Length::Percent(100.0) })
+        Gap(SPACE_MD)
+    };
     let doc_main_col: NodeId = view! {
         column {
-            style: {
-                flex_grow: 1.0
-                flex_shrink: 1.0
-                min_width: Length::Px(0.0)
-                width: if has_toc { Length::Auto } else { Length::Percent(100.0) }
-                gap: SPACE_MD
-            }
+            style: column_twelfth_style
             EuvBreadcrumb {
                 segments: breadcrumb_segments
                 tokens: tokens
@@ -2851,7 +2979,17 @@ fn mount_unlocked_doc_article(
         let _: bool = toc_slug_sig.set_if_changed(slug.to_string());
         sync_docs_browser_hash(&route_for_click, Some(slug));
         persist_docs_scroll_state(&route_for_click, applied_y, slug);
-        let _: bool = scroll_tick_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = scroll_tick_sig.try_get_untracked() {
+                {
+                    let item_val: &mut u64 = &mut updated_value;
+                    *item_val = item_val.wrapping_add(1);
+                }
+                scroll_tick_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
         notify_frame_needed();
     });
     let right_toc_widget: NodeId = mount_docs_tree_toc(
@@ -2887,44 +3025,49 @@ fn mount_unlocked_doc_article(
     let mut inline_toc_host: NodeId = NodeId::default();
     let mut right_toc_host: NodeId = NodeId::default();
     let mut right_toc_scroll: NodeId = NodeId::default();
+    let column_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let column_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        if init_wide { Display::None } else { Display::Flex }
+    };
+    let row_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Start
+        Gap(SPACE_LG)
+    };
+    let column_eleventh_style: Style = style! {
+        Width(Length::Px(DOCS_RIGHT_TOC_WIDTH))
+        FlexShrink(0.0)
+        if init_wide { Display::Flex } else { Display::None }
+    };
+    let scroll_secondary_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(init_toc_max_h))
+        Overflow::Scroll
+        StopScrollPropagation(true)
+    };
     let layout_root: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_ninth_style
             column {
                 node_ref: inline_toc_host
-                style: {
-                    width: Length::Percent(100.0)
-                    display: if init_wide { Display::None } else { Display::Flex }
-                }
+                style: column_tenth_style
                 { inline_toc_widget }
             }
             row {
                 node_ref: wide_row_node
-                style: {
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Start
-                    gap: SPACE_LG
-                }
+                style: row_eighth_style
                 { doc_main_col }
                 column {
                     node_ref: right_toc_host
-                    style: {
-                        width: Length::Px(DOCS_RIGHT_TOC_WIDTH)
-                        flex_shrink: 0.0
-                        display: if init_wide { Display::Flex } else { Display::None }
-                    }
+                    style: column_eleventh_style
                     scroll {
                         node_ref: right_toc_scroll
-                        style: {
-                            Style::default().column()
-                            width: Length::Percent(100.0)
-                            max_height: Length::Px(init_toc_max_h)
-                            overflow: Overflow::Scroll
-                            stop_scroll_propagation: true
-                        }
+                        style: scroll_secondary_style
                         { right_toc_widget }
                     }
                 }
@@ -2938,10 +3081,10 @@ fn mount_unlocked_doc_article(
     let row_nodes_for_spy: Rc<RefCell<HashMap<String, NodeId>>> = Rc::clone(&toc_row_nodes);
     let (toc_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let vp: Size = vp_sig.get();
+            let box_size: Size = vp_sig.get();
             let safe: SafeAreaInsets = safe_sig.get();
-            let is_wide: bool = vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
-            let max_h: f32 = (vp.get_height()
+            let is_wide: bool = box_size.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
+            let max_h: f32 = (box_size.get_height()
                 - SHELL_DESKTOP_HEADER_HEIGHT
                 - safe.get_top().max(0.0)
                 - safe.get_bottom().max(0.0)
@@ -2951,31 +3094,39 @@ fn mount_unlocked_doc_article(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_mask: u16 = dirty_l | DIRTY_PAINT;
-                    if let Some(n) = tree.get_node_mut(right_toc_host) {
-                        n.get_mut_style().get_mut_layout().set_display(if is_wide {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        });
+                    if let Some(item_count) = tree.get_node_mut(right_toc_host) {
+                        item_count
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if is_wide {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
                         if !is_wide {
-                            n.get_mut_style()
+                            item_count
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_transform(Transform2D::default());
                         }
                         tree.mark_dirty(right_toc_host, dirty_mask);
                     }
-                    if let Some(n) = tree.get_node_mut(right_toc_scroll) {
-                        n.get_mut_style()
+                    if let Some(node_entry) = tree.get_node_mut(right_toc_scroll) {
+                        node_entry
+                            .get_mut_style()
                             .get_mut_layout()
                             .set_max_height(Length::Px(max_h));
                         tree.mark_dirty(right_toc_scroll, dirty_mask);
                     }
-                    if let Some(n) = tree.get_node_mut(inline_toc_host) {
-                        n.get_mut_style().get_mut_layout().set_display(if is_wide {
-                            Display::None
-                        } else {
-                            Display::Flex
-                        });
+                    if let Some(normal_vec) = tree.get_node_mut(inline_toc_host) {
+                        normal_vec
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if is_wide {
+                                Display::None
+                            } else {
+                                Display::Flex
+                            });
                         tree.mark_dirty(inline_toc_host, dirty_mask);
                     }
                     tree.mark_dirty(wide_row_node, dirty_mask);
@@ -3049,10 +3200,10 @@ fn mount_unlocked_doc_article(
                     } else if let Some((saved_y, saved_slug_opt)) = pending_restore.as_ref() {
                         let (cur_x, content_h): (f32, f32) = tree
                             .get_node(scroll_id)
-                            .map(|n: &SceneNode| {
+                            .map(|scene_node: &SceneNode| {
                                 (
-                                    n.get_layout_box().get_scroll_offset().get_x(),
-                                    n.get_layout_box().get_content_size().get_height(),
+                                    scene_node.get_layout_box().get_scroll_offset().get_x(),
+                                    scene_node.get_layout_box().get_content_size().get_height(),
                                 )
                             })
                             .unwrap_or((0.0, 0.0));
@@ -3061,10 +3212,10 @@ fn mount_unlocked_doc_article(
                         tree.set_scroll_offset(scroll_id, Point::new(cur_x, clamped_y));
                         tree.mark_dirty(scroll_id, DIRTY_PAINT);
                         let valid_saved: Option<String> =
-                            saved_slug_opt.clone().filter(|s: &String| {
+                            saved_slug_opt.clone().filter(|text_value: &String| {
                                 toc_items_owned
                                     .iter()
-                                    .any(|it: &DocTocItem| it.get_slug() == s)
+                                    .any(|it: &DocTocItem| it.get_slug() == text_value)
                             });
                         let resolved: Option<String> = valid_saved.or_else(|| {
                             compute_active_toc_slug_for_scroll(
@@ -3085,9 +3236,10 @@ fn mount_unlocked_doc_article(
                         consumed_restore = true;
                     }
                     let is_wide: bool =
-                        tree.get_node(right_toc_host).is_some_and(|n: &SceneNode| {
-                            n.style_ref().get_layout().get_display() != Display::None
-                        });
+                        tree.get_node(right_toc_host)
+                            .is_some_and(|target_node: &SceneNode| {
+                                target_node.style_ref().get_layout().get_display() != Display::None
+                            });
                     if is_wide {
                         let avail_h: f32 = (scroll_rect.get_height() - 32.0).max(200.0);
                         if let Some(sn) = tree.get_node_mut(right_toc_scroll) {
@@ -3107,20 +3259,28 @@ fn mount_unlocked_doc_article(
                         if let Some(wide_rect) = tree.node_screen_bounds(wide_row_node) {
                             let toc_h: f32 = tree
                                 .get_node(right_toc_host)
-                                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                                .map(|total_len: &SceneNode| {
+                                    total_len.get_layout_box().get_bounds().get_height()
+                                })
                                 .unwrap_or(0.0)
                                 .min(avail_h);
                             let pin_screen_y: f32 = scroll_rect.get_y() + 16.0;
                             let max_sticky: f32 = (wide_rect.get_height() - toc_h).max(0.0);
                             let sticky_y: f32 =
                                 (pin_screen_y - wide_rect.get_y()).clamp(0.0, max_sticky);
-                            if let Some(n) = tree.get_node_mut(right_toc_host) {
-                                let cur_ty: f32 =
-                                    n.style_ref().get_paint().get_transform().get_translate_y();
+                            if let Some(item_count_primary) = tree.get_node_mut(right_toc_host) {
+                                let cur_ty: f32 = item_count_primary
+                                    .style_ref()
+                                    .get_paint()
+                                    .get_transform()
+                                    .get_translate_y();
                                 if (cur_ty - sticky_y).abs() > 0.25 {
-                                    n.get_mut_style().get_mut_paint().set_transform(
-                                        Transform2D::new(0.0, sticky_y, 1.0, 1.0, 0.0),
-                                    );
+                                    item_count_primary
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_transform(Transform2D::new(
+                                            0.0, sticky_y, 1.0, 1.0, 0.0,
+                                        ));
                                     tree.mark_dirty(right_toc_host, DIRTY_PAINT);
                                 }
                             }
@@ -3129,8 +3289,12 @@ fn mount_unlocked_doc_article(
                     if next_slug.is_none() {
                         let cur_scroll_y: f32 = tree
                             .get_node(scroll_id)
-                            .map(|n: &SceneNode| {
-                                n.get_layout_box().get_scroll_offset().get_y().max(0.0)
+                            .map(|scene_node_primary: &SceneNode| {
+                                scene_node_primary
+                                    .get_layout_box()
+                                    .get_scroll_offset()
+                                    .get_y()
+                                    .max(0.0)
                             })
                             .unwrap_or(0.0);
                         let locked_match: Option<String> = click_lock_spy
@@ -3217,12 +3381,13 @@ fn mount_unlocked_doc_article(
 ///
 /// - `NodeId` - Mounted fallback block column handle.
 fn mount_fallback_doc_blocks(page: &DocPage, asset_base: &str, tokens: ThemeTokens) -> NodeId {
+    let column_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_eighth_style
             for block in page.get_blocks().iter() {
                 match block {
                     DocBlock::Heading { level, text, .. } => {
@@ -3328,19 +3493,20 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
     let body_node: NodeId = if !page.get_markdown_body().trim().is_empty() {
         EuvMarkdown::new(page.get_markdown_body().clone(), tokens)
             .style(style! {
-                text_select: TextSelectMode::SelectAndCopy
+                TextSelectMode::SelectAndCopy
             })
             .asset_base("./")
             .mount()
     } else {
         mount_fallback_doc_blocks(page, "./", tokens)
     };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_seventh_style
             { meta_node }
             EuvHeader {
                 title: page.get_title().clone()
@@ -3369,15 +3535,15 @@ fn ensure_docs_routes_registered(state: &DocsViewerState) {
         let route_pattern: String = page.get_route().clone();
         let route_path: String = route_pattern.clone();
         let route_title: String = page.get_title().clone();
-        let st: DocsViewerState = state.clone();
+        let node_style: DocsViewerState = state.clone();
         router = router.route_with_retention(
             &route_pattern,
             &route_title,
             PageRetention::Freeze,
             move |_: &EuvRouteMatch| {
-                let tok: ThemeTokens = untracked(|| st.get_theme().get_tokens().get());
-                match st.get_site().find_by_route(&route_path) {
-                    Some(p) => mount_doc_page_with_context(p, &st, tok),
+                let tok: ThemeTokens = untracked(|| node_style.get_theme().get_tokens().get());
+                match node_style.get_site().find_by_route(&route_path) {
+                    Some(point_val) => mount_doc_page_with_context(point_val, &node_style, tok),
                     None => view! {
                         EuvEmpty {
                             title: EMPTY_PAGE_TITLE.to_string()
@@ -3409,13 +3575,13 @@ fn ensure_docs_routes_registered(state: &DocsViewerState) {
 fn docs_dropdown_anchor_rect(
     scene: &SceneHandle,
     triggers: &[NodeId],
-    vp: Size,
+    box_size: Size,
     safe: SafeAreaInsets,
     desired_w: f32,
     desired_h: f32,
 ) -> (f32, f32, f32, f32) {
-    let vp_w: f32 = vp.get_width().max(320.0);
-    let vp_h: f32 = vp.get_height().max(320.0);
+    let vp_w: f32 = box_size.get_width().max(320.0);
+    let vp_h: f32 = box_size.get_height().max(320.0);
     let margin: f32 = DOCS_DROPDOWN_EDGE_MARGIN;
     let safe_l: f32 = safe.get_left().max(0.0);
     let safe_r: f32 = safe.get_right().max(0.0);
@@ -3427,11 +3593,11 @@ fn docs_dropdown_anchor_rect(
         |tree: &SceneTree| {
             for &tid in triggers.iter() {
                 if tree.is_node_visible(tid)
-                    && let Some(r) = tree.node_screen_bounds(tid)
-                    && r.get_width() > 4.0
-                    && r.get_height() > 4.0
+                    && let Some(red_val) = tree.node_screen_bounds(tid)
+                    && red_val.get_width() > 4.0
+                    && red_val.get_height() > 4.0
                 {
-                    return Some(r);
+                    return Some(red_val);
                 }
             }
             None
@@ -3439,9 +3605,9 @@ fn docs_dropdown_anchor_rect(
         None,
     );
     let (raw_left, raw_top): (f32, f32) = match anchor_opt {
-        Some(r) => (
-            r.get_x() + r.get_width() - menu_w,
-            r.get_y() + r.get_height() + 6.0,
+        Some(radius_val) => (
+            radius_val.get_x() + radius_val.get_width() - menu_w,
+            radius_val.get_y() + radius_val.get_height() + 6.0,
         ),
         None => (
             vp_w - safe_r - menu_w - margin,
@@ -3522,17 +3688,18 @@ fn mount_docs_catalog_branch(
         } else {
             COLOR_TRANSPARENT
         };
-        Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .min_height(Length::Px(32.0))
-            .align(AlignItems::Center)
-            .gap(SPACE_XS)
-            .padding(Edges::symmetric(4.0, SPACE_SM))
-            .background(bg)
-            .radius(lg.get_radius_sm())
-            .overflow(Overflow::Hidden)
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            MinHeight(Length::Px(32.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+            Padding(Edges::symmetric(4.0, SPACE_SM))
+            Background(bg)
+            Radius(lg.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        }
     };
     let route_for_txt: Option<String> = direct_route.clone();
     let txt_style = move || -> Style {
@@ -3549,21 +3716,22 @@ fn mount_docs_catalog_branch(
         } else {
             lp.get_muted_foreground()
         };
-        let mut st: Style = Style::default()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .min_width(Length::Px(0.0))
-            .font_size(if is_dir && depth == 0 { 13.0 } else { 12.5 })
-            .font_weight(if is_active {
+        let mut computed_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(if is_dir && depth == 0 { 13.0 } else { 12.5 })
+            if is_active {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
-            })
-            .color(fg)
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis);
-        st.get_mut_text().set_line_height(1.25);
-        st
+            }
+            TextColor(fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        computed_style.get_mut_text().set_line_height(1.25);
+        computed_style
     };
     let route_for_click: Option<String> = direct_route.clone();
     let first_for_click: Option<String> = first_child;
@@ -3600,7 +3768,7 @@ fn mount_docs_catalog_branch(
             let cur_route: String = active_route.get_untracked();
             let already_active: bool = route_for_click.as_deref() == Some(cur_route.as_str());
             if already_active && collapsible {
-                let _: bool = expanded_sig.update(|v: &mut bool| *v = !*v);
+                let _: bool = expanded_sig.set(!expanded_sig.get_untracked());
             } else {
                 let _: bool = expanded_sig.set_if_changed(true);
             }
@@ -3611,7 +3779,7 @@ fn mount_docs_catalog_branch(
     };
     let on_chev_click = move |_: &UiEvent| {
         if collapsible {
-            let _: bool = expanded_sig.update(|v: &mut bool| *v = !*v);
+            let _: bool = expanded_sig.set(!expanded_sig.get_untracked());
         }
     };
     let on_row_enter = move |_: &UiEvent| {
@@ -3621,7 +3789,7 @@ fn mount_docs_catalog_branch(
         let _: bool = hovered_sig.set_if_changed(false);
     };
     let route_for_chev: Option<String> = direct_route;
-    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
         let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
         let cur: String = active_route.get_untracked();
         let is_active: bool = route_for_chev.as_deref() == Some(cur.as_str());
@@ -3630,16 +3798,17 @@ fn mount_docs_catalog_branch(
         } else {
             lp.get_muted_foreground()
         };
-        draw_docs_tree_chevron(bounds, dl, col, expanded_sig.get_untracked());
+        draw_docs_tree_chevron(bounds, display_list, col, expanded_sig.get_untracked());
     };
     let lock_dot_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .width(Length::Px(6.0))
-            .height(Length::Px(6.0))
-            .flex_shrink(0.0)
-            .radius(RADIUS_PILL)
-            .background(lp.get_warning())
+        style! {
+            Width(Length::Px(6.0))
+            Height(Length::Px(6.0))
+            FlexShrink(0.0)
+            Radius(RADIUS_PILL)
+            Background(lp.get_warning())
+        }
     };
     let children_data: Vec<DocCatalogNode> = node.get_children().clone();
     let reg_for_children: Rc<RefCell<HashMap<String, NodeId>>> = Rc::clone(row_registry);
@@ -3664,33 +3833,55 @@ fn mount_docs_catalog_branch(
     };
     let child_row_style = move || -> Style {
         let is_open: bool = expanded_sig.get();
-        Style::default()
-            .row()
-            .display(if is_open {
+        style! {
+            FlexDirection::Row
+            if is_open {
                 Display::Flex
             } else {
                 Display::None
-            })
-            .width(Length::Percent(100.0))
-            .padding(Edges::new(2.0, 0.0, 2.0, 10.0))
-            .gap(SPACE_SM)
-            .align(AlignItems::Stretch)
+            }
+            Width(Length::Percent(100.0))
+            Padding(Edges::new(2.0, 0.0, 2.0, 10.0))
+            Gap(SPACE_SM)
+            AlignItems::Stretch
+        }
     };
     let tree_guide_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .width(Length::Px(1.0))
-            .flex_shrink(0.0)
-            .background(lp.get_border())
+        style! {
+            Width(Length::Px(1.0))
+            FlexShrink(0.0)
+            Background(lp.get_border())
+        }
     };
     let mut row_node: NodeId = NodeId::default();
     let mut chev_canvas: NodeId = NodeId::default();
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(2.0)
+    };
+    let row_seventh_style: Style = style! {
+        Width(Length::Px(16.0))
+        Height(Length::Px(16.0))
+        FlexShrink(0.0)
+        JustifyContent::Center
+        AlignItems::Center
+        CursorIcon::Pointer
+        StopEventPropagation(true)
+    };
+    let canvas_sixth_style: Style = style! {
+        Width(Length::Px(10.0))
+        Height(Length::Px(10.0))
+    };
+    let column_sixth_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(2.0)
+    };
     let branch_node: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: 2.0
-            }
+            style: column_fifth_style
             row {
                 node_ref: row_node
                 bind_style: row_style
@@ -3701,22 +3892,11 @@ fn mount_docs_catalog_branch(
                 on_pointer_leave: on_row_leave
                 if is_dir && has_children {
                     row {
-                        style: {
-                            width: Length::Px(16.0)
-                            height: Length::Px(16.0)
-                            flex_shrink: 0.0
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            cursor: CursorIcon::Pointer
-                            stop_event_propagation: true
-                        }
+                        style: row_seventh_style
                         on_click: on_chev_click
                         canvas {
                             node_ref: chev_canvas
-                            style: {
-                                width: Length::Px(10.0)
-                                height: Length::Px(10.0)
-                            }
+                            style: canvas_sixth_style
                             painter: paint_chev
                         }
                     }
@@ -3738,12 +3918,7 @@ fn mount_docs_catalog_branch(
                         bind_style: tree_guide_style
                     }
                     column {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            gap: 2.0
-                        }
+                        style: column_sixth_style
                         bind_children: build_children_lazy
                     }
                 }
@@ -3757,7 +3932,7 @@ fn mount_docs_catalog_branch(
     }
     if is_dir && has_children {
         let ctx: Context = current_context();
-        let sc: SceneHandle = ctx.get_scene().clone();
+        let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (branch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 let cur: String = active_route.get();
@@ -3769,7 +3944,7 @@ fn mount_docs_catalog_branch(
                 let _: bool = expanded_sig.get();
                 let _: String = active_route.get();
                 let _: ThemeTokens = use_live_tokens(tokens);
-                sc.with_write(
+                scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(chev_canvas, DIRTY_PAINT);
                     },
@@ -3819,13 +3994,14 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
             )
         })
         .collect();
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::new(0.0, 0.0, SPACE_LG, 0.0))
+        Gap(2.0)
+    };
     let root: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                padding: Edges::new(0.0, 0.0, SPACE_LG, 0.0)
-                gap: 2.0
-            }
+            style: column_quaternary_style
             role: A11yRole::Navigation
             ..nodes
         }
@@ -3858,10 +4034,10 @@ fn mount_docs_locale_dropdown_portal(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let p: ThemePalette = init_tok.get_palette();
-    let g: ThemeGeometry = init_tok.get_geometry();
-    let card_s: SurfaceColors = p.surface(SurfaceRole::Card);
-    let menu_r: f32 = g.get_radius_lg();
+    let palette: ThemePalette = init_tok.get_palette();
+    let geometry: ThemeGeometry = init_tok.get_geometry();
+    let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let menu_r: f32 = geometry.get_radius_lg();
     let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
     let active_prefix: String = state.get_site().get_locale_prefix().clone();
     let locales: Vec<DocLocaleConfig> = state.get_site().get_locales().clone();
@@ -3878,8 +4054,8 @@ fn mount_docs_locale_dropdown_portal(
         let active_prefix_pick: String = active_prefix.clone();
         let target_prefix_pick: String = loc.get_prefix().clone();
         let (init_bg, init_fg): (Color, Color) = if is_cur {
-            let s: SurfaceColors = p.surface(SurfaceRole::Primary);
-            (s.get_bg(), s.get_fg())
+            let color_value: SurfaceColors = palette.surface(SurfaceRole::Primary);
+            (color_value.get_bg(), color_value.get_fg())
         } else {
             (COLOR_TRANSPARENT, card_s.get_fg())
         };
@@ -3908,53 +4084,56 @@ fn mount_docs_locale_dropdown_portal(
                 open_browser_url(&target_href, false);
             }
         };
-        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if is_cur {
                 let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
+        let row_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(init_bg)
+            Radius(item_r)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            StopEventPropagation(true)
+        };
+        let text_secondary_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
+            TextColor(init_fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let canvas_fifth_style: Style = style! {
+            Width(Length::Px(13.0))
+            Height(Length::Px(13.0))
+            FlexShrink(0.0)
+        };
         let row_id: NodeId = view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT)
-                    padding: Edges::symmetric(0.0, SPACE_SM)
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: init_bg
-                    radius: item_r
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
-                    stop_event_propagation: true
-                }
+                style: row_sixth_style
                 role: A11yRole::MenuItem
                 a11y_label: display_lbl.clone()
                 on_click: on_pick_locale
                 text {
                     node_ref: txt_id
-                    style: {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 13.0
-                        font_weight: if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-                        color: init_fg
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_secondary_style
                     { display_lbl }
                 }
                 canvas {
                     node_ref: chk_id
-                    style: {
-                        width: Length::Px(13.0)
-                        height: Length::Px(13.0)
-                        flex_shrink: 0.0
-                    }
+                    style: canvas_fifth_style
                     painter: paint_check
                 }
             }
@@ -3973,49 +4152,56 @@ fn mount_docs_locale_dropdown_portal(
     let est_h: f32 =
         (locales.len() as f32) * (DOCS_DROPDOWN_ITEM_HEIGHT + CONTROL_INSET) + CONTROL_INSET * 2.0;
     let mut card: NodeId = NodeId::default();
+    let portal_secondary_style: Style = style! {
+        Display::None
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Background(COLOR_TRANSPARENT)
+        PointerEvents::None
+        StopScrollPropagation(true)
+        ZIndex(DOCS_DROPDOWN_Z_INDEX)
+    };
+    let column_tertiary_style: Style = style! {
+        Position::Absolute
+        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width(Length::Px(DOCS_LOCALE_MENU_WIDTH))
+        Padding(Edges::all(CONTROL_INSET))
+        Gap(CONTROL_INSET)
+        Background(card_s.get_bg())
+        Border::new(geometry.get_border_width(), card_s.get_border())
+        Radius(menu_r)
+        geometry.get_shadow_lg()
+        Overflow::Hidden
+        StopEventPropagation(true)
+    };
     let portal: NodeId = view! {
         portal {
-            style: {
-                display: Display::None
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                background: COLOR_TRANSPARENT
-                pointer_events: PointerEvents::None
-                stop_scroll_propagation: true
-                z_index: DOCS_DROPDOWN_Z_INDEX
-            }
+            style: portal_secondary_style
             column {
                 node_ref: card
-                style: {
-                    position: Position::Absolute
-                    inset: (Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-                    width: Length::Px(DOCS_LOCALE_MENU_WIDTH)
-                    padding: Edges::all(CONTROL_INSET)
-                    gap: CONTROL_INSET
-                    background: card_s.get_bg()
-                    border: (g.get_border_width(), card_s.get_border())
-                    radius: menu_r
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
-                    stop_event_propagation: true
-                }
+                style: column_tertiary_style
                 role: A11yRole::Menu
                 a11y_label: BTN_LOCALE_A11Y.to_string()
                 ..item_nodes
             }
         }
     };
-    ctx.on_click(portal, move |ev: &UiEvent| {
-        if ev.get_target() == portal {
+    ctx.on_click(portal, move |ui_event: &UiEvent| {
+        if ui_event.get_target() == portal {
             let _: bool = open_sig.set_if_changed(false);
         }
     });
     for key_target in [portal, card].into_iter() {
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
-                || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+        ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+            let is_esc: bool = matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Escape, _)
+            ) || matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Back, _)
+            );
             if is_esc && open_sig.get_untracked() {
                 let _: bool = open_sig.set_if_changed(false);
             }
@@ -4024,27 +4210,27 @@ fn mount_docs_locale_dropdown_portal(
     let sc_pos: SceneHandle = ctx.get_scene().clone();
     let sc_paint: SceneHandle = sc_pos.clone();
     let owned_nodes: Vec<NodeId> = {
-        let mut v: Vec<NodeId> = Vec::with_capacity(item_rows.len() * 3 + 2);
-        v.push(portal);
-        v.push(card);
+        let mut target_node_id: Vec<NodeId> = Vec::with_capacity(item_rows.len() * 3 + 2);
+        target_node_id.push(portal);
+        target_node_id.push(card);
         for &(rid, tid, cid, _) in item_rows.iter() {
-            v.push(rid);
-            v.push(tid);
-            v.push(cid);
+            target_node_id.push(rid);
+            target_node_id.push(tid);
+            target_node_id.push(cid);
         }
-        v
+        target_node_id
     };
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect =
             EuvOverlayStack::bind_signal(open_sig, DOCS_LOCALE_OVERLAY_NAME, DOCS_DROPDOWN_Z_INDEX);
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
-            let vp: Size = vp_sig.get();
+            let box_size: Size = vp_sig.get();
             let safe: SafeAreaInsets = safe_sig.get();
             let (left, top, width, _): (f32, f32, f32, f32) = docs_dropdown_anchor_rect(
                 &sc_pos,
                 &triggers,
-                vp,
+                box_size,
                 safe,
                 DOCS_LOCALE_MENU_WIDTH,
                 est_h.min(DOCS_DROPDOWN_MAX_HEIGHT),
@@ -4056,25 +4242,27 @@ fn mount_docs_locale_dropdown_portal(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
-                    if let Some(n) = tree.get_node_mut(card) {
-                        let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                    if let Some(item_count) = tree.get_node_mut(card) {
+                        let lay: &mut LayoutStyle = item_count.get_mut_style().get_mut_layout();
                         lay.set_left(Some(left))
                             .set_top(Some(top))
                             .set_width(Length::Px(width));
                         tree.mark_dirty(card, dirty_all);
                     }
-                    if let Some(n) = tree.get_node_mut(portal) {
-                        let st: &mut Style = n.get_mut_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(node_entry) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = node_entry.get_mut_style();
+                        computed_style.get_mut_layout().set_display(if is_open {
                             Display::Flex
                         } else {
                             Display::None
                         });
-                        st.get_mut_paint().set_pointer_events(if is_open {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        });
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(if is_open {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            });
                         tree.mark_dirty(portal, dirty_all);
                     }
                 },
@@ -4091,8 +4279,9 @@ fn mount_docs_locale_dropdown_portal(
             let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
             sc_paint.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(card) {
-                        n.get_mut_style()
+                    if let Some(normal_vec) = tree.get_node_mut(card) {
+                        normal_vec
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(cs.get_bg()))
                             .set_border(Border::new(lg.get_border_width(), cs.get_border()))
@@ -4108,12 +4297,18 @@ fn mount_docs_locale_dropdown_portal(
                         } else {
                             (COLOR_TRANSPARENT, cs.get_fg())
                         };
-                        if let Some(n) = tree.get_node_mut(rid) {
-                            n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                        if let Some(total_len) = tree.get_node_mut(rid) {
+                            total_len
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
                             tree.mark_dirty(rid, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(tid) {
-                            n.get_mut_style().get_mut_text().set_color(fg);
+                        if let Some(item_count_primary) = tree.get_node_mut(tid) {
+                            item_count_primary
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(fg);
                             tree.mark_dirty(tid, DIRTY_PAINT);
                         }
                         tree.mark_dirty(cid, DIRTY_PAINT);
@@ -4156,10 +4351,10 @@ fn mount_docs_scheme_dropdown_portal(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let p: ThemePalette = init_tok.get_palette();
-    let g: ThemeGeometry = init_tok.get_geometry();
-    let card_s: SurfaceColors = p.surface(SurfaceRole::Card);
-    let menu_r: f32 = g.get_radius_lg();
+    let palette: ThemePalette = init_tok.get_palette();
+    let geometry: ThemeGeometry = init_tok.get_geometry();
+    let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let menu_r: f32 = geometry.get_radius_lg();
     let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
     let init_scheme: DesignScheme = scheme_sig.get_untracked();
@@ -4171,7 +4366,7 @@ fn mount_docs_scheme_dropdown_portal(
     for (idx, scheme) in all_schemes.into_iter().enumerate() {
         let is_sel: bool = scheme == init_scheme;
         let (init_bg, init_fg): (Color, Color) = if is_sel {
-            let ps: SurfaceColors = p.surface(SurfaceRole::Primary);
+            let ps: SurfaceColors = palette.surface(SurfaceRole::Primary);
             (ps.get_bg(), ps.get_fg())
         } else {
             (COLOR_TRANSPARENT, card_s.get_fg())
@@ -4184,65 +4379,69 @@ fn mount_docs_scheme_dropdown_portal(
             let _: bool = scheme_sig.set_if_changed(scheme);
             let _: bool = open_sig.set_if_changed(false);
         };
-        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if scheme_sig.get_untracked() == scheme {
                 let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut dot_id: NodeId = NodeId::default();
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
+        let row_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(init_bg)
+            Radius(item_r)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            StopEventPropagation(true)
+        };
+        let view_style: Style = style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+            FlexShrink(0.0)
+            Background(init_swatch)
+            Border::new(1.0, palette.get_border())
+            Radius(RADIUS_PILL)
+        };
+        let text_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
+            TextColor(init_fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let canvas_quaternary_style: Style = style! {
+            Width(Length::Px(13.0))
+            Height(Length::Px(13.0))
+            FlexShrink(0.0)
+        };
         let row_id: NodeId = view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT)
-                    padding: Edges::symmetric(0.0, SPACE_SM)
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: init_bg
-                    radius: item_r
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
-                    stop_event_propagation: true
-                }
+                style: row_fifth_style
                 role: A11yRole::MenuItem
                 a11y_label: lbl_str.to_string()
                 on_click: on_pick_scheme
                 view {
                     node_ref: dot_id
-                    style: {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
-                        background: init_swatch
-                        border: (1.0, p.get_border())
-                        radius: RADIUS_PILL
-                    }
+                    style: view_style
                 }
                 text {
                     node_ref: txt_id
-                    style: {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 13.0
-                        font_weight: if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
-                        color: init_fg
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_style
                     { lbl_str }
                 }
                 canvas {
                     node_ref: chk_id
-                    style: {
-                        width: Length::Px(13.0)
-                        height: Length::Px(13.0)
-                        flex_shrink: 0.0
-                    }
+                    style: canvas_quaternary_style
                     painter: paint_check
                 }
             }
@@ -4260,57 +4459,65 @@ fn mount_docs_scheme_dropdown_portal(
     }
     let mut card: NodeId = NodeId::default();
     let mut scroll_list: NodeId = NodeId::default();
+    let portal_style: Style = style! {
+        Display::None
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Background(COLOR_TRANSPARENT)
+        PointerEvents::None
+        StopScrollPropagation(true)
+        ZIndex(DOCS_DROPDOWN_Z_INDEX)
+    };
+    let column_secondary_style: Style = style! {
+        Position::Absolute
+        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width(Length::Px(DOCS_SCHEME_MENU_WIDTH))
+        Padding(Edges::all(CONTROL_INSET))
+        Background(card_s.get_bg())
+        Border::new(geometry.get_border_width(), card_s.get_border())
+        Radius(menu_r)
+        geometry.get_shadow_lg()
+        Overflow::Hidden
+        StopEventPropagation(true)
+    };
+    let scroll_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(DOCS_DROPDOWN_MAX_HEIGHT))
+        Gap(CONTROL_INSET)
+    };
     let portal: NodeId = view! {
         portal {
-            style: {
-                display: Display::None
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                background: COLOR_TRANSPARENT
-                pointer_events: PointerEvents::None
-                stop_scroll_propagation: true
-                z_index: DOCS_DROPDOWN_Z_INDEX
-            }
+            style: portal_style
             column {
                 node_ref: card
-                style: {
-                    position: Position::Absolute
-                    inset: (Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-                    width: Length::Px(DOCS_SCHEME_MENU_WIDTH)
-                    padding: Edges::all(CONTROL_INSET)
-                    background: card_s.get_bg()
-                    border: (g.get_border_width(), card_s.get_border())
-                    radius: menu_r
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
-                    stop_event_propagation: true
-                }
+                style: column_secondary_style
                 role: A11yRole::Menu
                 a11y_label: BTN_SCHEME_A11Y.to_string()
                 scroll {
                     node_ref: scroll_list
-                    style: {
-                        Style::default().column()
-                        width: Length::Percent(100.0)
-                        max_height: Length::Px(DOCS_DROPDOWN_MAX_HEIGHT)
-                        gap: CONTROL_INSET
-                    }
+                    style: scroll_style
                     ..item_nodes
                 }
             }
         }
     };
-    ctx.on_click(portal, move |ev: &UiEvent| {
-        if ev.get_target() == portal {
+    ctx.on_click(portal, move |ui_event: &UiEvent| {
+        if ui_event.get_target() == portal {
             let _: bool = open_sig.set_if_changed(false);
         }
     });
     for key_target in [portal, card].into_iter() {
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
-                || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+        ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+            let is_esc: bool = matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Escape, _)
+            ) || matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Back, _)
+            );
             if is_esc && open_sig.get_untracked() {
                 let _: bool = open_sig.set_if_changed(false);
             }
@@ -4319,29 +4526,29 @@ fn mount_docs_scheme_dropdown_portal(
     let sc_pos: SceneHandle = ctx.get_scene().clone();
     let sc_paint: SceneHandle = sc_pos.clone();
     let owned_nodes: Vec<NodeId> = {
-        let mut v: Vec<NodeId> = Vec::with_capacity(item_handles.len() * 4 + 3);
-        v.push(portal);
-        v.push(card);
-        v.push(scroll_list);
+        let mut target_node_id: Vec<NodeId> = Vec::with_capacity(item_handles.len() * 4 + 3);
+        target_node_id.push(portal);
+        target_node_id.push(card);
+        target_node_id.push(scroll_list);
         for &(_, rid, did, tid, cid) in item_handles.iter() {
-            v.push(rid);
-            v.push(did);
-            v.push(tid);
-            v.push(cid);
+            target_node_id.push(rid);
+            target_node_id.push(did);
+            target_node_id.push(tid);
+            target_node_id.push(cid);
         }
-        v
+        target_node_id
     };
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect =
             EuvOverlayStack::bind_signal(open_sig, DOCS_SCHEME_OVERLAY_NAME, DOCS_DROPDOWN_Z_INDEX);
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
-            let vp: Size = vp_sig.get();
+            let box_size: Size = vp_sig.get();
             let safe: SafeAreaInsets = safe_sig.get();
             let (left, top, width, max_h): (f32, f32, f32, f32) = docs_dropdown_anchor_rect(
                 &sc_pos,
                 &triggers,
-                vp,
+                box_size,
                 safe,
                 DOCS_SCHEME_MENU_WIDTH,
                 DOCS_DROPDOWN_MAX_HEIGHT,
@@ -4354,31 +4561,34 @@ fn mount_docs_scheme_dropdown_portal(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
-                    if let Some(n) = tree.get_node_mut(scroll_list) {
-                        n.get_mut_style()
+                    if let Some(item_count) = tree.get_node_mut(scroll_list) {
+                        item_count
+                            .get_mut_style()
                             .get_mut_layout()
                             .set_max_height(Length::Px(inner_max_h));
                         tree.mark_dirty(scroll_list, dirty_all);
                     }
-                    if let Some(n) = tree.get_node_mut(card) {
-                        let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                    if let Some(node_entry) = tree.get_node_mut(card) {
+                        let lay: &mut LayoutStyle = node_entry.get_mut_style().get_mut_layout();
                         lay.set_left(Some(left))
                             .set_top(Some(top))
                             .set_width(Length::Px(width));
                         tree.mark_dirty(card, dirty_all);
                     }
-                    if let Some(n) = tree.get_node_mut(portal) {
-                        let st: &mut Style = n.get_mut_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(normal_vec) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                        computed_style.get_mut_layout().set_display(if is_open {
                             Display::Flex
                         } else {
                             Display::None
                         });
-                        st.get_mut_paint().set_pointer_events(if is_open {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        });
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(if is_open {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            });
                         tree.mark_dirty(portal, dirty_all);
                     }
                 },
@@ -4397,8 +4607,9 @@ fn mount_docs_scheme_dropdown_portal(
             let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
             sc_paint.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(card) {
-                        n.get_mut_style()
+                    if let Some(total_len) = tree.get_node_mut(card) {
+                        total_len
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(cs.get_bg()))
                             .set_border(Border::new(lg.get_border_width(), cs.get_border()))
@@ -4423,19 +4634,24 @@ fn mount_docs_scheme_dropdown_portal(
                         } else {
                             lp.get_border()
                         };
-                        if let Some(n) = tree.get_node_mut(rid) {
-                            n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                        if let Some(item_count_primary) = tree.get_node_mut(rid) {
+                            item_count_primary
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
                             tree.mark_dirty(rid, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(did) {
-                            n.get_mut_style()
+                        if let Some(item_count_secondary) = tree.get_node_mut(did) {
+                            item_count_secondary
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(sw_col))
                                 .set_border(Border::new(1.0, sw_border));
                             tree.mark_dirty(did, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(tid) {
-                            n.get_mut_style()
+                        if let Some(item_count_next) = tree.get_node_mut(tid) {
+                            item_count_next
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(fg)
                                 .set_weight(if is_sel {
@@ -4589,7 +4805,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 .find_by_route(matched.get_path())
                 .or_else(|| state_fallback.get_site().get_pages().first())
             {
-                Some(p) => mount_doc_page_with_context(p, &state_fallback, tok),
+                Some(point_val) => mount_doc_page_with_context(point_val, &state_fallback, tok),
                 None => view! {
                     EuvEmpty {
                         title: EMPTY_PAGE_TITLE.to_string()
@@ -4617,106 +4833,129 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            .height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            .flex_shrink(0.0)
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_md())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink(0.0)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_md())
+            CursorIcon::Pointer
+        }
     };
     let icon_btn_style_mob = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            .height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            .flex_shrink(0.0)
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_md())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink(0.0)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_md())
+            CursorIcon::Pointer
+        }
     };
     let search_pill_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        Style::default()
-            .row()
-            .min_width(Length::Px(136.0))
-            .height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            .flex_shrink(0.0)
-            .padding(Edges::symmetric(0.0, 10.0))
-            .justify(JustifyContent::SpaceBetween)
-            .align(AlignItems::Center)
-            .gap(SPACE_SM)
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_md())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            MinWidth(Length::Px(136.0))
+            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink(0.0)
+            Padding(Edges::symmetric(0.0, 10.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_md())
+            CursorIcon::Pointer
+        }
     };
     let search_lbl_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .font_size(12.5)
-            .color(live_p.get_muted_foreground())
+        style! {
+            FontSize(12.5)
+            TextColor(live_p.get_muted_foreground())
+        }
     };
     let kbd_badge_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        Style::default()
-            .padding(Edges::symmetric(1.0, 5.0))
-            .background(live_p.get_muted())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_sm())
-            .font_size(11.0)
-            .color(live_p.get_muted_foreground())
-    };
-    let paint_search_desk = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_search_icon(bounds, dl, live_p.get_muted_foreground());
-    };
-    let paint_search_mob = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_search_icon(bounds, dl, live_p.get_foreground());
-    };
-    let paint_globe_desk = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_globe_icon(bounds, dl, live_p.get_foreground());
-    };
-    let paint_globe_mob = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_globe_icon(bounds, dl, live_p.get_foreground());
-    };
-    let paint_scheme_desk = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_palette_icon(bounds, dl, live_p.get_foreground(), live_p.get_primary());
-    };
-    let paint_scheme_mob = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_docs_palette_icon(bounds, dl, live_p.get_foreground(), live_p.get_primary());
-    };
-    let paint_mode_desk = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        match theme_mode_sig.get_untracked() {
-            ThemeMode::Dark => draw_docs_sun_icon(bounds, dl, live_p.get_foreground()),
-            ThemeMode::Light => draw_docs_moon_star_icon(bounds, dl, live_p.get_foreground()),
+        style! {
+            Padding(Edges::symmetric(1.0, 5.0))
+            Background(live_p.get_muted())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_sm())
+            FontSize(11.0)
+            TextColor(live_p.get_muted_foreground())
         }
     };
-    let paint_mode_mob = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_search_desk = move |bounds: Rect, display_list: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_search_icon(bounds, display_list, live_p.get_muted_foreground());
+    };
+    let paint_search_mob = move |bounds: Rect, draw_commands: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_search_icon(bounds, draw_commands, live_p.get_foreground());
+    };
+    let paint_globe_desk = move |bounds: Rect, command_list: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_globe_icon(bounds, command_list, live_p.get_foreground());
+    };
+    let paint_globe_mob = move |bounds: Rect, display_list_primary: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_globe_icon(bounds, display_list_primary, live_p.get_foreground());
+    };
+    let paint_scheme_desk = move |bounds: Rect, display_list_secondary: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_palette_icon(
+            bounds,
+            display_list_secondary,
+            live_p.get_foreground(),
+            live_p.get_primary(),
+        );
+    };
+    let paint_scheme_mob = move |bounds: Rect, display_list_next: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        draw_docs_palette_icon(
+            bounds,
+            display_list_next,
+            live_p.get_foreground(),
+            live_p.get_primary(),
+        );
+    };
+    let paint_mode_desk = move |bounds: Rect, display_list_alt: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
         match theme_mode_sig.get_untracked() {
-            ThemeMode::Dark => draw_docs_sun_icon(bounds, dl, live_p.get_foreground()),
-            ThemeMode::Light => draw_docs_moon_star_icon(bounds, dl, live_p.get_foreground()),
+            ThemeMode::Dark => {
+                draw_docs_sun_icon(bounds, display_list_alt, live_p.get_foreground())
+            }
+            ThemeMode::Light => {
+                draw_docs_moon_star_icon(bounds, display_list_alt, live_p.get_foreground())
+            }
+        }
+    };
+    let paint_mode_mob = move |bounds: Rect, display_list_inner: &mut DisplayList| {
+        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        match theme_mode_sig.get_untracked() {
+            ThemeMode::Dark => {
+                draw_docs_sun_icon(bounds, display_list_inner, live_p.get_foreground())
+            }
+            ThemeMode::Light => {
+                draw_docs_moon_star_icon(bounds, display_list_inner, live_p.get_foreground())
+            }
         }
     };
     let st_mode_desk: DocsViewerState = state.clone();
@@ -4761,28 +5000,35 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let mut locale_btn_mob: NodeId = NodeId::default();
     let mut scheme_btn_desk: NodeId = NodeId::default();
     let mut scheme_btn_mob: NodeId = NodeId::default();
+    let row_tertiary_style: Style = style! {
+        Gap(SPACE_XS)
+        AlignItems::Center
+    };
+    let row_quaternary_style: Style = style! {
+        AlignItems::Center
+        Gap(6.0)
+    };
+    let canvas_secondary_style: Style = style! {
+        Width(Length::Px(15.0))
+        Height(Length::Px(15.0))
+        FlexShrink(0.0)
+    };
+    let canvas_tertiary_style: Style = style! {
+        Width(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Height(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+    };
     let top_actions: NodeId = view! {
         row {
-            style: {
-                gap: SPACE_XS
-                align: AlignItems::Center
-            }
+            style: row_tertiary_style
             row {
                 bind_style: search_pill_style
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
                 on_click: on_open_cmd_desk
                 row {
-                    style: {
-                        align: AlignItems::Center
-                        gap: 6.0
-                    }
+                    style: row_quaternary_style
                     canvas {
-                        style: {
-                            width: Length::Px(15.0)
-                            height: Length::Px(15.0)
-                            flex_shrink: 0.0
-                        }
+                        style: canvas_secondary_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_search_desk
                     }
@@ -4804,10 +5050,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                     a11y_label: BTN_LOCALE_A11Y.to_string()
                     on_click: on_toggle_locale_desk
                     canvas {
-                        style: {
-                            width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                            height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        }
+                        style: canvas_tertiary_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_globe_desk
                     }
@@ -4820,10 +5063,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 a11y_label: BTN_SCHEME_A11Y.to_string()
                 on_click: on_toggle_scheme_desk
                 canvas {
-                    style: {
-                        width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_tertiary_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_scheme_desk
                 }
@@ -4834,32 +5074,31 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 a11y_label: BTN_MODE_A11Y.to_string()
                 on_click: on_toggle_mode_desk
                 canvas {
-                    style: {
-                        width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_tertiary_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_mode_desk
                 }
             }
         }
     };
+    let row_secondary_style: Style = style! {
+        Gap(SPACE_XS)
+        AlignItems::Center
+    };
+    let canvas_style: Style = style! {
+        Width(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Height(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+    };
     let mobile_actions: NodeId = view! {
         row {
-            style: {
-                gap: SPACE_XS
-                align: AlignItems::Center
-            }
+            style: row_secondary_style
             row {
                 bind_style: icon_btn_style_mob
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
                 on_click: on_open_cmd_mob
                 canvas {
-                    style: {
-                        width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_search_mob
                 }
@@ -4872,10 +5111,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                     a11y_label: BTN_LOCALE_A11Y.to_string()
                     on_click: on_toggle_locale_mob
                     canvas {
-                        style: {
-                            width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                            height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        }
+                        style: canvas_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_globe_mob
                     }
@@ -4888,10 +5124,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 a11y_label: BTN_SCHEME_A11Y.to_string()
                 on_click: on_toggle_scheme_mob
                 canvas {
-                    style: {
-                        width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_scheme_mob
                 }
@@ -4902,10 +5135,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 a11y_label: BTN_MODE_A11Y.to_string()
                 on_click: on_toggle_mode_mob
                 canvas {
-                    style: {
-                        width: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                        height: Length::Px(DOCS_TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_mode_mob
                 }
@@ -4957,8 +5187,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
         });
         Effect::new(move || {
-            let vp: Size = vp_for_drawer.get();
-            if vp.get_width() >= DESKTOP_LAYOUT_BREAKPOINT {
+            let box_size: Size = vp_for_drawer.get();
+            if box_size.get_width() >= DESKTOP_LAYOUT_BREAKPOINT {
                 let _: bool = catalog_open.set_if_changed(false);
             }
         })
@@ -5053,12 +5283,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         },
         (),
     );
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    };
     let viewer_root: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-            }
+            style: column_style
             { shell_node }
             { cmd_modal }
             if let Some(lp) = locale_portal_opt {
@@ -5067,8 +5298,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             { scheme_portal }
         }
     };
-    rctx.on_key(viewer_root, move |ev: &UiEvent| {
-        if let UiEventKind::KeyDown(KeyCode::Character(ch), mods) = ev.get_kind()
+    rctx.on_key(viewer_root, move |ui_event: &UiEvent| {
+        if let UiEventKind::KeyDown(KeyCode::Character(ch), mods) = ui_event.get_kind()
             && (mods.get_meta() || mods.get_ctrl())
             && (*ch == 'k' || *ch == 'K')
         {
@@ -5152,7 +5383,7 @@ pub fn render_docs_app(
     let initial_route: String = site
         .get_pages()
         .first()
-        .map(|p: &DocPage| p.get_route().clone())
+        .map(|point_val: &DocPage| point_val.get_route().clone())
         .unwrap_or_else(|| "/".to_string());
     let active_route: Signal<String> = Signal::new(initial_route);
     let search_query: Signal<String> = Signal::new(String::new());
@@ -5261,7 +5492,7 @@ pub fn normalize_docs_history_target(
     let default_route: String = site
         .find_by_route("/")
         .or_else(|| site.get_pages().first())
-        .map(|p: &DocPage| p.get_route().clone())
+        .map(|point_val: &DocPage| point_val.get_route().clone())
         .unwrap_or_else(|| "/".to_string());
     let path_fallback: String =
         resolve_docs_candidate_path(site, raw_pathname).unwrap_or_else(|| default_route.clone());
@@ -5271,12 +5502,12 @@ pub fn normalize_docs_history_target(
     }
     if trimmed_hash.starts_with('/') {
         let (route_part, anchor_raw): (&str, Option<&str>) = match trimmed_hash.split_once('#') {
-            Some((r, a)) => (r, Some(a)),
+            Some((red_val, alpha_val)) => (red_val, Some(alpha_val)),
             None => (trimmed_hash, None),
         };
         let anchor: Option<String> = anchor_raw
             .map(str::trim)
-            .filter(|a: &&str| !a.is_empty())
+            .filter(|first_val: &&str| !first_val.is_empty())
             .map(str::to_string);
         if route_part.trim_matches('/').is_empty() {
             return (path_fallback, anchor);
@@ -5287,12 +5518,12 @@ pub fn normalize_docs_history_target(
         return (default_route, None);
     }
     let (head_part, anchor_raw): (&str, Option<&str>) = match trimmed_hash.split_once('#') {
-        Some((h, a)) => (h, Some(a)),
+        Some((height_val, area_val)) => (height_val, Some(area_val)),
         None => (trimmed_hash, None),
     };
     let tail_anchor: Option<String> = anchor_raw
         .map(str::trim)
-        .filter(|a: &&str| !a.is_empty())
+        .filter(|alpha_val_primary: &&str| !alpha_val_primary.is_empty())
         .map(str::to_string);
     if head_part.contains('/') {
         if let Some(found) = resolve_docs_candidate_path(site, head_part) {
@@ -5337,7 +5568,7 @@ pub fn apply_docs_history_navigation(
         state
             .get_site()
             .find_by_route(&target_route)
-            .and_then(|p: &DocPage| p.get_toc().first())
+            .and_then(|point_val: &DocPage| point_val.get_toc().first())
             .map(|it: &DocTocItem| it.get_slug().clone())
             .unwrap_or_default()
     });
@@ -5374,8 +5605,8 @@ pub(crate) fn sync_docs_browser_hash(route: &str, anchor: Option<&str>) {
             format!("/{route}")
         };
         let clean_anchor: Option<&str> = anchor
-            .map(|a: &str| a.trim().trim_start_matches('#').trim())
-            .filter(|a: &&str| !a.is_empty());
+            .map(|text_value: &str| text_value.trim().trim_start_matches('#').trim())
+            .filter(|alpha_val: &&str| !alpha_val.is_empty());
         let target_hash: String = match clean_anchor {
             Some(slug) => format!("#{norm_route}#{slug}"),
             None => format!("#{norm_route}"),
@@ -5515,9 +5746,12 @@ fn web_docs_sync_from_browser_history(win: &Window) {
 ///
 /// - `Option<String>` - Non-empty pasted text when available.
 #[cfg(target_arch = "wasm32")]
-fn web_docs_extract_paste_text(ev: &web_sys::Event) -> Option<String> {
-    let data: JsValue =
-        Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)).ok()?;
+fn web_docs_extract_paste_text(ui_event: &web_sys::Event) -> Option<String> {
+    let data: JsValue = Reflect::get(
+        ui_event.as_ref(),
+        &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
+    )
+    .ok()?;
     if data.is_null() || data.is_undefined() {
         return None;
     }
@@ -5526,7 +5760,9 @@ fn web_docs_extract_paste_text(ev: &web_sys::Event) -> Option<String> {
     let result: JsValue = get_fn
         .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
         .ok()?;
-    result.as_string().filter(|s: &String| !s.is_empty())
+    result
+        .as_string()
+        .filter(|text_value: &String| !text_value.is_empty())
 }
 
 /// Returns `true` when the browser document currently has a standard or WebKit fullscreen element active.
@@ -5548,7 +5784,7 @@ fn web_docs_doc_is_fullscreen(doc: &Document) -> bool {
         &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
     )
     .ok()
-    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .map(|item_val: JsValue| !item_val.is_null() && !item_val.is_undefined())
     .unwrap_or(false)
 }
 
@@ -5601,9 +5837,9 @@ fn web_docs_attach_browser_listeners(win: &Window) {
     ));
     on_cancel.forget();
     let on_paste: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(move |ev: web_sys::Event| {
-            if let Some(pasted) = web_docs_extract_paste_text(&ev) {
-                ev.prevent_default();
+        Closure::wrap(Box::new(move |ui_event: web_sys::Event| {
+            if let Some(pasted) = web_docs_extract_paste_text(&ui_event) {
+                ui_event.prevent_default();
                 WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
                     if let Ok(mut borrow) = slot.try_borrow_mut()
                         && let Some((app, _)) = borrow.as_mut()
@@ -5745,7 +5981,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = match App::new(app_cfg) {
-        Ok(a) => a,
+        Ok(alpha_val) => alpha_val,
         Err(_) => return 0,
     };
     let (initial_route, initial_anchor): (String, Option<String>) = if let Some(win) = window() {
@@ -5756,7 +5992,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         let fallback: String = site
             .get_pages()
             .first()
-            .map(|p: &DocPage| p.get_route().clone())
+            .map(|point_val: &DocPage| point_val.get_route().clone())
             .unwrap_or_else(|| "/".to_string());
         (fallback, None)
     };
@@ -5783,14 +6019,14 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         .get_site()
         .get_pages()
         .iter()
-        .any(|p: &DocPage| p.get_is_home());
+        .any(|palette_val: &DocPage| palette_val.get_is_home());
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let route_watch: Signal<String> = state.get_active_route();
     let site_watch: Rc<DocSite> = state.get_site().clone();
     let (hash_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let r: String = route_watch.get();
+            let text_value: String = route_watch.get();
             if WEB_DOCS_SYNCING_FROM_HISTORY.with(Cell::get) {
                 return;
             }
@@ -5799,8 +6035,8 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
                 let raw_pathname: String = win.location().pathname().unwrap_or_default();
                 let (cur_route, _): (String, Option<String>) =
                     normalize_docs_history_target(&site_watch, &raw_hash, &raw_pathname);
-                if cur_route != r {
-                    let target_hash: String = format!("#{r}");
+                if cur_route != text_value {
+                    let target_hash: String = format!("#{text_value}");
                     let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
                 }
             }
@@ -5889,7 +6125,7 @@ pub fn wasm_docs_render_route(route: &str) -> u64 {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_move(x: f32, y: f32) -> u64 {
+pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -5899,7 +6135,10 @@ pub fn wasm_docs_pointer_move(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -5917,7 +6156,7 @@ pub fn wasm_docs_pointer_move(x: f32, y: f32) -> u64 {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_down(x: f32, y: f32) -> u64 {
+pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -5927,7 +6166,10 @@ pub fn wasm_docs_pointer_down(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -5945,7 +6187,7 @@ pub fn wasm_docs_pointer_down(x: f32, y: f32) -> u64 {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_up(x: f32, y: f32) -> u64 {
+pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -5955,7 +6197,10 @@ pub fn wasm_docs_pointer_up(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -5981,8 +6226,8 @@ pub fn wasm_docs_pointer_event(
     kind: u8,
     pointer_id: u32,
     is_touch: bool,
-    x: f32,
-    y: f32,
+    pos_x: f32,
+    pos_y: f32,
     pressure: f32,
 ) -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
@@ -6003,7 +6248,7 @@ pub fn wasm_docs_pointer_event(
         let ptr: PointerEvent = PointerEvent::new(
             pid,
             device,
-            Point::new(x, y),
+            Point::new(pos_x, pos_y),
             PointerButton::Primary,
             pressure.clamp(0.0, 1.0),
             Modifiers::default(),
@@ -6061,7 +6306,7 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_scroll_at(x: f32, y: f32, dx: f32, dy: f32) -> u64 {
+pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -6071,7 +6316,10 @@ pub fn wasm_docs_scroll_at(x: f32, y: f32, dx: f32, dy: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
@@ -6240,7 +6488,9 @@ pub fn wasm_docs_has_focused_input() -> bool {
                 tree.get_focus()
                     .focused_node()
                     .and_then(|id: NodeId| tree.get_node(id))
-                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+                    .is_some_and(|scene_node: &SceneNode| {
+                        matches!(scene_node.get_kind(), NodeKind::Input(_))
+                    })
             },
             false,
         )
@@ -6312,15 +6562,19 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
-    let w: u32 = width.max(64);
-    let h: u32 = height.max(64);
+    let width_val: u32 = width.max(64);
+    let height_val: u32 = height.max(64);
     let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
         dpr.clamp(0.5, 6.0)
     } else {
         1.0
     };
-    let phys_w: u32 = ((w as f64) * (scale as f64)).round().clamp(64.0, 8192.0) as u32;
-    let phys_h: u32 = ((h as f64) * (scale as f64)).round().clamp(64.0, 8192.0) as u32;
+    let phys_w: u32 = ((width_val as f64) * (scale as f64))
+        .round()
+        .clamp(64.0, 8192.0) as u32;
+    let phys_h: u32 = ((height_val as f64) * (scale as f64))
+        .round()
+        .clamp(64.0, 8192.0) as u32;
     wasm_docs_resize_physical(phys_w, phys_h, scale)
 }
 

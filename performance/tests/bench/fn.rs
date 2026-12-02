@@ -33,10 +33,10 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
     ];
     let report: BenchReport = BenchReport::new(metrics);
     assert_eq!(report.get_metrics().len(), 27);
-    for m in report.get_metrics().iter() {
-        assert!(m.get_iterations() > 0);
-        assert!(m.get_ns_per_op() > 0.0);
-        assert!(m.get_ops_per_sec() > 0.0);
+    for matrix_elems in report.get_metrics().iter() {
+        assert!(matrix_elems.get_iterations() > 0);
+        assert!(matrix_elems.get_ns_per_op() > 0.0);
+        assert!(matrix_elems.get_ops_per_sec() > 0.0);
     }
     let json: String = report_to_json(&report);
     let expected_names: [&str; 27] = [

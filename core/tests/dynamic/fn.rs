@@ -11,11 +11,11 @@ fn find_label_center(app: &App, label: &str) -> Point {
                 if let NodeKind::Text(text) = node.get_kind()
                     && text.as_str() == label
                 {
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    if b.get_width() > 0.0 && b.get_height() > 0.0 {
+                    let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                    if rect_bounds.get_width() > 0.0 && rect_bounds.get_height() > 0.0 {
                         return Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                            rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
                         );
                     }
                 }
@@ -27,25 +27,26 @@ fn find_label_center(app: &App, label: &str) -> Point {
 }
 
 fn click_text(app: &mut App, label: &str) -> FrameStats {
-    let pt: Point = find_label_center(app, label);
+    let point_coords: Point = find_label_center(app, label);
     assert!(
-        pt.get_x() >= 0.0 && pt.get_y() >= 0.0,
+        point_coords.get_x() >= 0.0 && point_coords.get_y() >= 0.0,
         "expected visible dynamic label `{label}`"
     );
     let wid: WindowId = app.get_window_state().get_id();
-    let ev: PointerEvent = PointerEvent::mouse(pt.get_x(), pt.get_y());
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let cursor_point: PointerEvent =
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, cursor_point));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, cursor_point));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, cursor_point));
     app.step_frame().unwrap()
 }
 
 fn make_headless_app() -> App {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 400).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).unwrap()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).unwrap()
 }
 
 #[test]
@@ -60,9 +61,9 @@ fn component_level_dynamic_update_is_surgical_preserves_siblings_and_rolls_back(
     let mounts_b_fb: Rc<Cell<u32>> = mounts_b.clone();
     let captured_actions: Rc<RefCell<Vec<DynamicActionEvent>>> = Rc::new(RefCell::new(Vec::new()));
     let captured_c: Rc<RefCell<Vec<DynamicActionEvent>>> = captured_actions.clone();
-    hub.on_action(move |ev: &DynamicActionEvent| {
+    hub.on_action(move |ui_event: &DynamicActionEvent| {
         if let Ok(mut list) = captured_c.try_borrow_mut() {
-            list.push(ev.clone());
+            list.push(ui_event.clone());
         }
     });
     let _: NodeId = app.mount(move || {
@@ -78,8 +79,8 @@ fn component_level_dynamic_update_is_surgical_preserves_siblings_and_rolls_back(
             "slot_a".to_string(),
             Rc::new(move || {
                 mounts_a_fb.set(mounts_a_fb.get() + 1);
-                let mut c: Context = current_context();
-                c.text("Fallback A".to_string(), Style::default().font_size(14.0))
+                let mut ui_context: Context = current_context();
+                ui_context.text("Fallback A".to_string(), Style::default().font_size(14.0))
             }),
         )
         .mount();
@@ -87,8 +88,8 @@ fn component_level_dynamic_update_is_surgical_preserves_siblings_and_rolls_back(
             "slot_b".to_string(),
             Rc::new(move || {
                 mounts_b_fb.set(mounts_b_fb.get() + 1);
-                let mut c: Context = current_context();
-                c.text("Fallback B".to_string(), Style::default().font_size(14.0))
+                let mut active_context: Context = current_context();
+                active_context.text("Fallback B".to_string(), Style::default().font_size(14.0))
             }),
         )
         .mount();
@@ -123,7 +124,7 @@ fn component_level_dynamic_update_is_surgical_preserves_siblings_and_rolls_back(
     let _: FrameStats = click_text(&mut app, "Upgrade Pro");
     let count_actions: usize = captured_actions
         .try_borrow()
-        .map(|l: Ref<'_, Vec<DynamicActionEvent>>| l.len())
+        .map(|line_item: Ref<'_, Vec<DynamicActionEvent>>| line_item.len())
         .unwrap_or(0);
     assert_eq!(count_actions, 1);
     let last: DynamicActionEvent = hub.last_action().get_untracked().unwrap();
@@ -132,8 +133,8 @@ fn component_level_dynamic_update_is_surgical_preserves_siblings_and_rolls_back(
     assert_eq!(last.get_payload().as_str(), "tier-1");
     let applied_v2: u64 = hub
         .swap_component_builder("slot_a".to_string(), 2, || {
-            let mut c: Context = current_context();
-            c.text(
+            let mut char_item: Context = current_context();
+            char_item.text(
                 "Native Hot-Swap v2".to_string(),
                 Style::default().font_size(16.0).color(Color::hex(0x059669)),
             )
@@ -170,8 +171,8 @@ fn page_level_dynamic_update_swaps_active_page_and_injects_new_runtime_routes() 
         DynamicPageOutlet::new(
             route_sig,
             Rc::new(|path: &str| {
-                let mut c: Context = current_context();
-                c.text(
+                let mut ui_context: Context = current_context();
+                ui_context.text(
                     format!("Compiled Fallback Route: {path}"),
                     Style::default().font_size(15.0),
                 )
@@ -226,8 +227,8 @@ fn page_level_dynamic_update_swaps_active_page_and_injects_new_runtime_routes() 
             "Autumn Campaign v2".to_string(),
             2,
             || {
-                let mut c: Context = current_context();
-                c.text(
+                let mut color_item: Context = current_context();
+                color_item.text(
                     "Native Campaign v2".to_string(),
                     Style::default().font_size(18.0).color(Color::hex(0xDC2626)),
                 )
@@ -319,8 +320,8 @@ fn dynamic_slot_disposes_previous_reactive_scope_and_cleanups_on_swap() {
                 on_cleanup(move || {
                     c_flag.set(c_flag.get() + 1);
                 });
-                let mut c: Context = current_context();
-                c.text("Scoped Fallback".to_string(), Style::default())
+                let mut ui_context: Context = current_context();
+                ui_context.text("Scoped Fallback".to_string(), Style::default())
             }),
         )
         .mount()
@@ -334,8 +335,8 @@ fn dynamic_slot_disposes_previous_reactive_scope_and_cleanups_on_swap() {
             on_cleanup(move || {
                 c_flag.set(c_flag.get() + 1);
             });
-            let mut c: Context = current_context();
-            c.text("Scoped v1".to_string(), Style::default())
+            let mut color_item: Context = current_context();
+            color_item.text("Scoped v1".to_string(), Style::default())
         })
         .unwrap(),
         1
@@ -350,11 +351,12 @@ fn dynamic_slot_disposes_previous_reactive_scope_and_cleanups_on_swap() {
 #[test]
 fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
     reset_reactive_runtime();
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.get_mut_window()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec
+        .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::headless(config_spec).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
     let signing_key: &str = "test-prod-key";
@@ -450,8 +452,8 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
         let mut partial_cfg: DynamicComponentSlot = DynamicComponentSlot::new(
             "slot_a".to_string(),
             Rc::new(|| {
-                let mut c: Context = current_context();
-                c.text("Native Fallback A".to_string(), Style::default())
+                let mut ui_context: Context = current_context();
+                ui_context.text("Native Fallback A".to_string(), Style::default())
             }),
         );
         partial_cfg.set_hub(Some(hub_mount.clone()));
@@ -673,11 +675,12 @@ fn http_wasm_fetcher_downloads_real_wasm_over_local_tcp_and_renders_natively() {
             let _: Result<(), io::Error> = Write::write_all(&mut stream, &body_clone);
         }
     });
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.get_mut_window()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec
+        .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::headless(config_spec).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let mgr: WasmDynamicManager = WasmDynamicManager::new(
         hub.clone(),
@@ -876,9 +879,9 @@ fn route_a_hot_swaps_card_v1_to_v2_while_route_b_stays_pinned_and_gc_reclaims_ol
         let slot_a: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
             SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
             ProductCardProps::new("sku-42".to_string(), 3),
-            move |ev: ProductCardEvent| {
+            move |ui_event: ProductCardEvent| {
                 if let Ok(mut list) = events_a.try_borrow_mut() {
-                    list.push(ev);
+                    list.push(ui_event);
                 }
             },
         );
@@ -1219,7 +1222,9 @@ fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_rec
     assert_eq!(
         runtime
             .restored_ui_state(&addr.canonical())
-            .and_then(|s: &ComponentUiStateSnapshot| s.get_form_draft().get("street_line_1"))
+            .and_then(|source_val: &ComponentUiStateSnapshot| source_val
+                .get_form_draft()
+                .get("street_line_1"))
             .map(String::as_str),
         Some("123 Main St")
     );
@@ -1386,4 +1391,37 @@ fn hot_update_proxy_env_resolution_auth_and_client_config_work() {
     assert_eq!(client_cfg.get_channel(), "canary");
     assert_eq!(client_cfg.proxy_url_str(), Some("http://127.0.0.1:7890"));
     assert_eq!(client_cfg.proxy_auth_str(), Some("dev:secret"));
+    let all_platforms: [PlatformKind; 13] = [
+        PlatformKind::Web,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Wearable,
+        PlatformKind::MiniApp,
+        PlatformKind::QuickApp,
+        PlatformKind::Terminal,
+        PlatformKind::TerminalCli,
+    ];
+    for platform in all_platforms.iter().copied() {
+        let plat_cfg: UpdateClientConfig =
+            with_auth.to_platform_client_config(platform, "demo".to_string(), b"key-1".to_vec());
+        assert_eq!(plat_cfg.proxy_url_str(), Some("http://127.0.0.1:7890"));
+        assert_eq!(plat_cfg.proxy_auth_str(), Some("dev:secret"));
+        let transport: HttpReleaseTransport = HttpReleaseTransport::from_client_config(&plat_cfg);
+        assert_eq!(transport.proxy_url_str(), Some("http://127.0.0.1:7890"));
+        assert_eq!(transport.proxy_auth_str(), Some("dev:secret"));
+        let expected_mode: DeliveryChannelMode = match platform {
+            PlatformKind::Ios
+            | PlatformKind::IpadOs
+            | PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp => DeliveryChannelMode::DeclarativeData,
+            _ => DeliveryChannelMode::WasmComponent,
+        };
+        assert_eq!(plat_cfg.get_delivery_mode(), expected_mode);
+    }
 }

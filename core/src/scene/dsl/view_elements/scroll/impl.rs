@@ -5,7 +5,7 @@ impl ScrollElement {
     /// Schema anchor for built-in `view!` element `scroll` — Scrollable viewport container (`Overflow::Scroll`).
     pub const fn element() {}
 
-    /// Applies a `Style` expression or inline `style: { ... }` block to this element.
+    /// Applies a pre-bound `Style` variable or named `style!` function call to this element.
     pub const fn style() {}
 
     /// Binds a reactive `move || -> Style` closure that updates this node's style.

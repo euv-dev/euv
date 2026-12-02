@@ -2,19 +2,19 @@
 pub(crate) const ECHART_FULLSCREEN_OVERLAY_NAME: &str = "EuvEChartFullscreen";
 
 /// Accessible label for the Toolbox restore icon button.
-pub(crate) const ECHART_BTN_RESTORE: &str = "Restore";
+pub(crate) const ECHART_BUTTON_RESTORE: &str = "Restore";
 
 /// Accessible label for the Toolbox magic-type switcher icon button.
-pub(crate) const ECHART_BTN_MAGIC_TYPE: &str = "Magic Type";
+pub(crate) const ECHART_BUTTON_MAGIC_TYPE: &str = "Magic Type";
 
 /// Accessible label for the Toolbox data-view toggle icon button.
-pub(crate) const ECHART_BTN_DATA_VIEW: &str = "Data View";
+pub(crate) const ECHART_BUTTON_DATA_VIEW: &str = "Data View";
 
 /// Accessible label for the Toolbox fullscreen toggle icon button.
-pub(crate) const ECHART_BTN_FULLSCREEN: &str = "Fullscreen";
+pub(crate) const ECHART_BUTTON_FULLSCREEN: &str = "Fullscreen";
 
 /// Accessible label for the fullscreen overlay close icon button.
-pub(crate) const ECHART_BTN_CLOSE: &str = "Close";
+pub(crate) const ECHART_BUTTON_CLOSE: &str = "Close";
 
 /// Default chart fullscreen header title when no `EuvChartTitle` is configured.
 pub(crate) const ECHART_DEFAULT_MODAL_TITLE: &str = "Chart Inspector";
@@ -23,13 +23,13 @@ pub(crate) const ECHART_DEFAULT_MODAL_TITLE: &str = "Chart Inspector";
 pub(crate) const ECHART_DATA_VIEW_TITLE: &str = "Data View";
 
 /// Accessible label for the fullscreen chart zoom-out button.
-pub(crate) const ECHART_BTN_ZOOM_OUT: &str = "Zoom Out";
+pub(crate) const ECHART_BUTTON_ZOOM_OUT: &str = "Zoom Out";
 
 /// Accessible label for the fullscreen chart zoom-reset button.
-pub(crate) const ECHART_BTN_ZOOM_RESET: &str = "Reset Zoom";
+pub(crate) const ECHART_BUTTON_ZOOM_RESET: &str = "Reset Zoom";
 
 /// Accessible label for the fullscreen chart zoom-in button.
-pub(crate) const ECHART_BTN_ZOOM_IN: &str = "Zoom In";
+pub(crate) const ECHART_BUTTON_ZOOM_IN: &str = "Zoom In";
 
 /// Symbol displayed on the fullscreen chart zoom-out button.
 pub(crate) const ECHART_ZOOM_MINUS: &str = "-";

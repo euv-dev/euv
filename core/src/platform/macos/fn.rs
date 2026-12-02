@@ -268,19 +268,21 @@ unsafe extern "C" {
 ///
 /// # Arguments
 ///
-/// - `F` - Closure executing Objective-C runtime calls.
+/// - `CallbackFn` - Closure executing Objective-C runtime calls.
 ///
 /// # Returns
 ///
-/// - `R` - Return value produced by `f`.
-pub(crate) fn macos_with_autorelease_pool<R, F>(f: F) -> R
+/// - `ReturnValue` - Return value produced by `f`.
+pub(crate) fn macos_with_autorelease_pool<ReturnValue, CallbackFn>(
+    factor_val: CallbackFn,
+) -> ReturnValue
 where
-    F: FnOnce() -> R,
+    CallbackFn: FnOnce() -> ReturnValue,
 {
     // SAFETY: `objc_autoreleasePoolPush` returns an opaque token popped by `MacOsAutoreleasePoolGuard::drop`.
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
     let _guard: MacOsAutoreleasePoolGuard = MacOsAutoreleasePoolGuard { pool };
-    f()
+    factor_val()
 }
 
 /// Drains an Objective-C autorelease pool token obtained from `objc_autoreleasePoolPush`.
@@ -322,9 +324,10 @@ unsafe extern "C" fn macos_cv_display_link_callback(
     let _: u64 = MACOS_CV_DISPLAY_LINK_TICKS.fetch_add(1, Ordering::Relaxed);
     if !in_output_time.is_null() {
         // SAFETY: CoreVideo passes a valid `CVTimeStamp` pointer for the duration of the callback.
-        let ts: CvTimeStamp = unsafe { *in_output_time };
-        if ts.video_refresh_period > 0 && ts.video_time_scale > 0 {
-            let hz: f32 = ((ts.video_time_scale as f64) / (ts.video_refresh_period as f64)) as f32;
+        let timestamp_val: CvTimeStamp = unsafe { *in_output_time };
+        if timestamp_val.video_refresh_period > 0 && timestamp_val.video_time_scale > 0 {
+            let hz: f32 = ((timestamp_val.video_time_scale as f64)
+                / (timestamp_val.video_refresh_period as f64)) as f32;
             let clamped: f32 = hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
             MACOS_CV_DISPLAY_LINK_HZ_BITS.store(u64::from(clamped.to_bits()), Ordering::Relaxed);
         }
@@ -1069,8 +1072,10 @@ fn macos_dispatch_single_event(
                     KeyEvent::new(key_code, mods, false),
                 ));
                 if !mods.get_meta() && !mods.get_ctrl() {
-                    let printable: String =
-                        text.chars().filter(|c: &char| !c.is_control()).collect();
+                    let printable: String = text
+                        .chars()
+                        .filter(|char_value: &char| !char_value.is_control())
+                        .collect();
                     if !printable.is_empty() {
                         out_events.push(WindowEvent::TextInput(wid, printable));
                     }
@@ -1496,7 +1501,7 @@ pub(crate) fn macos_create_native_window(
     }
     let (pos_x, pos_y): (f64, f64) = config
         .position_value()
-        .map(|(x, y): (i32, i32)| (x as f64, y as f64))
+        .map(|(coord_x, coord_y): (i32, i32)| (coord_x as f64, coord_y as f64))
         .unwrap_or((120.0, 120.0));
     let rect: CgRect = CgRect {
         origin: CgPoint { x: pos_x, y: pos_y },
@@ -1535,7 +1540,7 @@ pub(crate) fn macos_create_native_window(
             Some(ThemeMode::Light) => false,
             None => macos_system_theme() == ThemeMode::Dark,
         };
-        let (r, g, b): (f64, f64, f64) = if is_dark {
+        let (red_val, green_val, blue_val): (f64, f64, f64) = if is_dark {
             (9.0 / 255.0, 9.0 / 255.0, 11.0 / 255.0)
         } else {
             (250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0)
@@ -1550,7 +1555,14 @@ pub(crate) fn macos_create_native_window(
                 f64,
                 f64,
             ) -> *mut c_void = transmute(objc_msgSend as *const ());
-            func(color_cls, objc_sel(OBJC_SEL_COLOR_WITH_SRGB), r, g, b, 1.0)
+            func(
+                color_cls,
+                objc_sel(OBJC_SEL_COLOR_WITH_SRGB),
+                red_val,
+                green_val,
+                blue_val,
+                1.0,
+            )
         };
         if !bg_color.is_null() {
             let _: *mut c_void =

@@ -504,14 +504,14 @@ impl Mp4Demuxer {
     ///
     /// # Arguments
     ///
-    /// - `B` - Complete MP4 container bytes convertible into shared `Arc<[u8]>`.
+    /// - `LabelValue` - Complete MP4 container bytes convertible into shared `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Result<Self, String>` - Parsed demuxer with indexed video/audio sample tables or descriptive error.
-    pub fn parse<B>(bytes: B) -> Result<Self, String>
+    pub fn parse<LabelValue>(bytes: LabelValue) -> Result<Self, String>
     where
-        B: Into<Arc<[u8]>>,
+        LabelValue: Into<Arc<[u8]>>,
     {
         let shared_bytes: Arc<[u8]> = bytes.into();
         let raw: &[u8] = shared_bytes.as_ref();
@@ -825,7 +825,7 @@ impl Mp4Demuxer {
     /// - `String` - UTF-8 FourCC label.
     fn fourcc_to_string(slice: &[u8]) -> String {
         from_utf8(slice)
-            .map(|s: &str| s.to_string())
+            .map(|text_value: &str| text_value.to_string())
             .unwrap_or_else(|_| VIDEO_DEFAULT_BRAND_STR.to_string())
     }
 
@@ -1292,8 +1292,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 8;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 8;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 8;
             let sample_count: u32 = u32::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1325,8 +1325,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 8;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 8;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 8;
             let sample_count: u32 = u32::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1366,8 +1366,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 4;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 4;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 4;
             let sample_num: u32 = u32::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1392,8 +1392,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 12;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 12;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 12;
             let first_chunk: u32 = u32::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1431,8 +1431,8 @@ impl Mp4Demuxer {
         if default_size == 0 {
             let max_entries: usize = (payload.len() - 12) / 4;
             let entries: usize = (sample_count as usize).min(max_entries);
-            for i in 0..entries {
-                let off: usize = 12 + i * 4;
+            for item_index in 0..entries {
+                let off: usize = 12 + item_index * 4;
                 let size: u32 = u32::from_be_bytes([
                     payload[off],
                     payload[off + 1],
@@ -1458,8 +1458,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 4;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 4;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 4;
             let chunk_off: u32 = u32::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1484,8 +1484,8 @@ impl Mp4Demuxer {
             u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
         let max_entries: usize = (payload.len() - 8) / 8;
         let entries: usize = count.min(max_entries);
-        for i in 0..entries {
-            let off: usize = 8 + i * 8;
+        for item_index in 0..entries {
+            let off: usize = 8 + item_index * 8;
             let chunk_off: u64 = u64::from_be_bytes([
                 payload[off],
                 payload[off + 1],
@@ -1552,7 +1552,7 @@ impl Mp4Demuxer {
             }
             let spc: usize = stsc
                 .get(stsc_idx)
-                .map(|e: &(u32, u32)| e.1 as usize)
+                .map(|event_ref: &(u32, u32)| event_ref.1 as usize)
                 .unwrap_or(1);
             let mut offset_in_chunk: u64 = chunk_base_offset;
             for _ in 0..spc {
@@ -1824,7 +1824,7 @@ impl Mp4ContainerBuilder {
         let stts_box: Vec<u8> = Self::wrap_box(MP4_BOX_STTS, &stts_payload);
         let has_ctts: bool = samples
             .iter()
-            .any(|s: &Mp4BuilderSample| s.get_composition_offset_ticks() != 0);
+            .any(|source_val: &Mp4BuilderSample| source_val.get_composition_offset_ticks() != 0);
         let mut stbl_payload: Vec<u8> = Vec::new();
         stbl_payload.extend_from_slice(&stsd_box);
         stbl_payload.extend_from_slice(&stts_box);
@@ -1843,8 +1843,8 @@ impl Mp4ContainerBuilder {
         let keyframes: Vec<u32> = samples
             .iter()
             .enumerate()
-            .filter_map(|(idx, s): (usize, &Mp4BuilderSample)| {
-                if s.get_is_keyframe() {
+            .filter_map(|(idx, scale_val): (usize, &Mp4BuilderSample)| {
+                if scale_val.get_is_keyframe() {
                     Some((idx + 1) as u32)
                 } else {
                     None
@@ -1980,21 +1980,21 @@ impl EncodedVideoPacket {
     /// - `u64` - Seek/pipeline generation tag.
     /// - `(i64, i64, u64)` - Timing tuple `(dts_us, pts_us, duration_us)`.
     /// - `bool` - Whether this packet is an intra keyframe.
-    /// - `B` - Encoded payload bytes convertible into `Arc<[u8]>`.
+    /// - `LabelValue` - Encoded payload bytes convertible into `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized `EncodedVideoPacket`.
     #[must_use]
-    pub fn from_bytes<B>(
+    pub fn from_bytes<LabelValue>(
         sample_index: usize,
         generation: u64,
         timing: (i64, i64, u64),
         is_keyframe: bool,
-        data: B,
+        data: LabelValue,
     ) -> Self
     where
-        B: Into<Arc<[u8]>>,
+        LabelValue: Into<Arc<[u8]>>,
     {
         let (dts_us, pts_us, duration_us): (i64, i64, u64) = timing;
         let shared: Arc<[u8]> = data.into();
@@ -2196,8 +2196,8 @@ impl SoftwareVideoDecoder {
         out.push(VIDEO_SW_PACKET_DELTA_XOR);
         out.extend_from_slice(&width.to_le_bytes());
         out.extend_from_slice(&height.to_le_bytes());
-        for i in 0..len {
-            out.push(prev_rgba[i] ^ target_rgba[i]);
+        for item_index in 0..len {
+            out.push(prev_rgba[item_index] ^ target_rgba[item_index]);
         }
         out
     }
@@ -2245,12 +2245,12 @@ impl SoftwareVideoDecoder {
     #[inline(always)]
     fn write_yuv_q16_pixel(y_scaled: i32, chroma_rgb: (i32, i32, i32), dst: &mut [u8]) {
         let (r_uv, g_uv, b_uv): (i32, i32, i32) = chroma_rgb;
-        let r: u8 = ((y_scaled + r_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
-        let g: u8 = ((y_scaled + g_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
-        let b: u8 = ((y_scaled + b_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
-        dst[0] = r;
-        dst[1] = g;
-        dst[2] = b;
+        let red_val: u8 = ((y_scaled + r_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        let green_val: u8 = ((y_scaled + g_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        let blue_val: u8 = ((y_scaled + b_uv) >> YUV_Q16_SHIFT).clamp(0, 255) as u8;
+        dst[0] = red_val;
+        dst[1] = green_val;
+        dst[2] = blue_val;
         dst[3] = 255;
     }
 
@@ -2270,14 +2270,14 @@ impl SoftwareVideoDecoder {
         color_info: VideoColorInfo,
         dst_rgba: &mut [u8],
     ) {
-        let w: usize = width as usize;
-        let h: usize = height as usize;
-        if w == 0 || h == 0 {
+        let width_val: usize = width as usize;
+        let height_val: usize = height as usize;
+        if width_val == 0 || height_val == 0 {
             return;
         }
-        let cw: usize = w.div_ceil(2);
-        let ch: usize = h.div_ceil(2);
-        let y_len: usize = w * h;
+        let cw: usize = width_val.div_ceil(2);
+        let ch: usize = height_val.div_ceil(2);
+        let y_len: usize = width_val * height_val;
         let uv_len: usize = cw * ch;
         let y_plane: &[u8] = &yuv[0..y_len];
         let u_plane: &[u8] = &yuv[y_len..(y_len + uv_len)];
@@ -2299,15 +2299,15 @@ impl SoftwareVideoDecoder {
             };
             *slot = y_eff * cy;
         }
-        let pairs_x: usize = w / 2;
-        let pairs_y: usize = h / 2;
-        let has_odd_x: bool = (w & 1) != 0;
-        let row_rgba_bytes: usize = w * 4;
+        let pairs_x: usize = width_val / 2;
+        let pairs_y: usize = height_val / 2;
+        let has_odd_x: bool = (width_val & 1) != 0;
+        let row_rgba_bytes: usize = width_val * 4;
         for py in 0..pairs_y {
             let row0: usize = py * 2;
             let row1: usize = row0 + 1;
-            let y_row0: &[u8] = &y_plane[(row0 * w)..((row0 + 1) * w)];
-            let y_row1: &[u8] = &y_plane[(row1 * w)..((row1 + 1) * w)];
+            let y_row0: &[u8] = &y_plane[(row0 * width_val)..((row0 + 1) * width_val)];
+            let y_row1: &[u8] = &y_plane[(row1 * width_val)..((row1 + 1) * width_val)];
             let u_row: &[u8] = &u_plane[(py * cw)..((py + 1) * cw)];
             let v_row: &[u8] = &v_plane[(py * cw)..((py + 1) * cw)];
             let dst_pair: &mut [u8] =
@@ -2346,7 +2346,7 @@ impl SoftwareVideoDecoder {
                 );
             }
             if has_odd_x {
-                let last_col: usize = w - 1;
+                let last_col: usize = width_val - 1;
                 let du: i32 = (u_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
                 let dv: i32 = (v_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
                 let chroma: (i32, i32, i32) = (
@@ -2367,10 +2367,10 @@ impl SoftwareVideoDecoder {
                 );
             }
         }
-        if (h & 1) != 0 {
-            let last_row: usize = h - 1;
+        if (height_val & 1) != 0 {
+            let last_row: usize = height_val - 1;
             let crow: usize = pairs_y;
-            let y_row: &[u8] = &y_plane[(last_row * w)..((last_row + 1) * w)];
+            let y_row: &[u8] = &y_plane[(last_row * width_val)..((last_row + 1) * width_val)];
             let u_row: &[u8] = &u_plane[(crow * cw)..((crow + 1) * cw)];
             let v_row: &[u8] = &v_plane[(crow * cw)..((crow + 1) * cw)];
             let dst_row: &mut [u8] =
@@ -2397,7 +2397,7 @@ impl SoftwareVideoDecoder {
                 );
             }
             if has_odd_x {
-                let last_col: usize = w - 1;
+                let last_col: usize = width_val - 1;
                 let du: i32 = (u_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
                 let dv: i32 = (v_row[pairs_x] as i32) - YUV_CHROMA_BIAS;
                 let chroma: (i32, i32, i32) = (
@@ -2484,9 +2484,9 @@ impl VideoDecoderBackend for SoftwareVideoDecoder {
         let (width, height, kind, payload): (u32, u32, u8, &[u8]) =
             if data.len() >= 13 && &data[0..4] == VIDEO_SW_FRAME_MAGIC {
                 let pkt_kind: u8 = data[4];
-                let w: u32 = u32::from_le_bytes([data[5], data[6], data[7], data[8]]);
-                let h: u32 = u32::from_le_bytes([data[9], data[10], data[11], data[12]]);
-                (w, h, pkt_kind, &data[13..])
+                let width_val: u32 = u32::from_le_bytes([data[5], data[6], data[7], data[8]]);
+                let height_val: u32 = u32::from_le_bytes([data[9], data[10], data[11], data[12]]);
+                (width_val, height_val, pkt_kind, &data[13..])
             } else if config.get_codec() == VideoCodec::RawFrames {
                 (
                     config.get_width(),
@@ -2502,7 +2502,7 @@ impl VideoDecoderBackend for SoftwareVideoDecoder {
         }
         let rgba_len: usize = (width as usize)
             .checked_mul(height as usize)
-            .and_then(|v: usize| v.checked_mul(4))
+            .and_then(|item_val: usize| item_val.checked_mul(4))
             .ok_or_else(|| VIDEO_ERR_UNSUPPORTED_DIMENSIONS.to_string())?;
         let mut pooled: PooledVideoFrame = pool
             .acquire(width, height)
@@ -2542,8 +2542,8 @@ impl VideoDecoderBackend for SoftwareVideoDecoder {
                     return Err(VIDEO_ERR_SW_PACKET_SIZE.to_string());
                 }
                 let dst: &mut [u8] = pooled.get_mut_pixels().as_mut_slice();
-                for i in 0..rgba_len {
-                    dst[i] = reference_rgba[i] ^ payload[i];
+                for item_index in 0..rgba_len {
+                    dst[item_index] = reference_rgba[item_index] ^ payload[item_index];
                 }
             }
             _ => {
@@ -2831,7 +2831,7 @@ impl PtsFrameQueue {
     pub fn peek_front_pts_us(&self) -> Option<i64> {
         self.get_frames()
             .front()
-            .map(|f: &DecodedVideoFrame| f.get_pts_us())
+            .map(|factor_val: &DecodedVideoFrame| factor_val.get_pts_us())
     }
 
     /// Returns `true` when at least one buffered frame has a generation different from `active_generation`.
@@ -3074,14 +3074,14 @@ impl VideoPlaybackPipeline {
     ///
     /// # Arguments
     ///
-    /// - `B` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
+    /// - `LabelValue` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Result<Self, String>` - Initialized video playback pipeline or parse/config error.
-    pub fn from_mp4_bytes<B>(bytes: B) -> Result<Self, String>
+    pub fn from_mp4_bytes<LabelValue>(bytes: LabelValue) -> Result<Self, String>
     where
-        B: Into<Arc<[u8]>>,
+        LabelValue: Into<Arc<[u8]>>,
     {
         Self::from_mp4_with_backend(
             bytes,
@@ -3095,7 +3095,7 @@ impl VideoPlaybackPipeline {
     ///
     /// # Arguments
     ///
-    /// - `B` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
+    /// - `LabelValue` - Complete MP4 container bytes convertible into `Arc<[u8]>`.
     /// - `Box<dyn VideoDecoderBackend>` - Hardware zero-copy or software decoder backend.
     /// - `usize` - Bounded PTS frame queue capacity.
     /// - `usize` - Bounded CPU RGBA8 frame pool capacity.
@@ -3103,14 +3103,14 @@ impl VideoPlaybackPipeline {
     /// # Returns
     ///
     /// - `Result<Self, String>` - Initialized video playback pipeline or error.
-    pub fn from_mp4_with_backend<B>(
-        bytes: B,
+    pub fn from_mp4_with_backend<LabelValue>(
+        bytes: LabelValue,
         mut decoder: Box<dyn VideoDecoderBackend>,
         queue_capacity: usize,
         pool_capacity: usize,
     ) -> Result<Self, String>
     where
-        B: Into<Arc<[u8]>>,
+        LabelValue: Into<Arc<[u8]>>,
     {
         let demuxer: Arc<Mp4Demuxer> = Arc::new(Mp4Demuxer::parse(bytes)?);
         let config: VideoDecoderConfig = demuxer.video_decoder_config();

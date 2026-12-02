@@ -23,6 +23,6 @@ pub struct TextLayoutResult {
     pub(crate) line_height_px: f32,
 }
 
-/// Deterministic zero-dependency text measurer guaranteeing identical wrapping across all 7 platforms.
+/// Deterministic zero-dependency text measurer guaranteeing identical wrapping across all target platforms.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct DeterministicTextMeasurer;

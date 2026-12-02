@@ -50,9 +50,9 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(TTFF_VIEWPORT_W, TTFF_VIEWPORT_H)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         drop(guard);
         return ColdStartTtffStages::default();
     };
@@ -66,65 +66,71 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     }
     let t2: Instant = Instant::now();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(|| {
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Background(palette.get_background())
+        };
+        let grid_style: Style = style! {
+            GridColumns(3)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_md())
+            geometry.get_shadow_sm()
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+        };
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                    background: p.get_background()
-                }
+                style: column_style
                 EuvHeader {
                     title: TTFF_HEADER_TITLE.to_string()
                     subtitle: TTFF_HEADER_SUBTITLE.to_string()
                     tokens: tokens
                 }
                 grid {
-                    style: {
-                        columns: 3
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_style
                     for idx in 0..TTFF_CARD_COUNT {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                                overflow: Overflow::Hidden
-                                background: p.get_card()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
-                                shadow: g.get_shadow_sm()
-                            }
+                            style: column_secondary_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.0
-                                    font_weight: FontWeight::SemiBold
-                                    color: p.get_card_foreground()
-                                }
+                                style: text_style
                                 { format!("{BENCH_TITLE} #{idx}") }
                             }
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 11.0
-                                    color: p.get_muted_foreground()
-                                }
+                                style: text_secondary_style
                                 { BENCH_CARD_WRAP_COPY }
                             }
                             row {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    justify: JustifyContent::SpaceBetween
-                                    align: AlignItems::Center
-                                }
+                                style: row_style
                                 EuvBadge {
                                     label: BENCH_BADGE.to_string()
                                     tone: EuvTone::Primary
@@ -213,43 +219,45 @@ pub fn run_cold_start_ttff_report(iterations: usize) -> ColdStartTtffReport {
     }
     let init_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_app_renderer_init_ms())
+        .map(|source_val: &ColdStartTtffStages| source_val.get_app_renderer_init_ms())
         .collect();
     let font_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_font_ready_ms())
+        .map(|scale_val: &ColdStartTtffStages| scale_val.get_font_ready_ms())
         .collect();
     let mount_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_initial_mount_ms())
+        .map(|series_item: &ColdStartTtffStages| series_item.get_initial_mount_ms())
         .collect();
     let layout_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_first_layout_ms())
+        .map(|text_slice: &ColdStartTtffStages| text_slice.get_first_layout_ms())
         .collect();
     let paint_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_first_paint_ms())
+        .map(|source_val_primary: &ColdStartTtffStages| source_val_primary.get_first_paint_ms())
         .collect();
     let present_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_first_present_ms())
+        .map(|source_val_secondary: &ColdStartTtffStages| {
+            source_val_secondary.get_first_present_ms()
+        })
         .collect();
     let ready_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_ready_ms())
+        .map(|source_val_next: &ColdStartTtffStages| source_val_next.get_ready_ms())
         .collect();
     let total_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_total_ttff_ms())
+        .map(|source_val_alt: &ColdStartTtffStages| source_val_alt.get_total_ttff_ms())
         .collect();
     let alloc_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_alloc_count() as f64)
+        .map(|source_val_inner: &ColdStartTtffStages| source_val_inner.get_alloc_count() as f64)
         .collect();
     let byte_vals: Vec<f64> = runs
         .iter()
-        .map(|s: &ColdStartTtffStages| s.get_bytes_allocated() as f64)
+        .map(|source_val_local: &ColdStartTtffStages| source_val_local.get_bytes_allocated() as f64)
         .collect();
     let rep: ColdStartTtffStages = runs.last().copied().unwrap_or_default();
     let median: ColdStartTtffStages = ColdStartTtffStages {

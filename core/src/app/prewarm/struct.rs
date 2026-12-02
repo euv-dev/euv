@@ -129,10 +129,10 @@ pub struct RoutePrewarmer {
 
 /// Non-blocking cross-platform background worker handle committing computed payloads onto the UI thread without stalling frames.
 #[derive(CustomDebug)]
-pub struct BackgroundTask<T> {
+pub struct BackgroundTask<ValueType> {
     /// Lock-free readiness flag flipped to `true` once the background worker stores its payload.
     pub(crate) ready: Arc<AtomicBool>,
     /// Shared payload slot populated by the background worker (or synchronously on `wasm32`).
     #[debug(skip)]
-    pub(crate) slot: Arc<Mutex<Option<T>>>,
+    pub(crate) slot: Arc<Mutex<Option<ValueType>>>,
 }

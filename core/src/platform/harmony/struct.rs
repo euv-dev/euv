@@ -158,13 +158,13 @@ pub struct OhBufferHandle {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OhRegionRect {
     /// Left pixel coordinate.
-    pub(crate) x: i32,
+    pub(crate) origin_x: i32,
     /// Top pixel coordinate.
-    pub(crate) y: i32,
+    pub(crate) origin_y: i32,
     /// Rectangle width in pixels.
-    pub(crate) w: u32,
+    pub(crate) width: u32,
     /// Rectangle height in pixels.
-    pub(crate) h: u32,
+    pub(crate) height: u32,
 }
 
 /// OpenHarmony `Region` damage descriptor passed to `OH_NativeWindow_NativeWindowFlushBuffer`.
@@ -231,6 +231,37 @@ pub struct OhNativeXComponentTouchEvent {
     pub(crate) touch_points: [OhNativeXComponentTouchPoint; 10],
     /// Count of valid entries in `touch_points`.
     pub(crate) num_points: u32,
+}
+
+/// ABI-compatible OpenHarmony `OH_NativeXComponent_MouseEvent` structure for HarmonyOS PC / Tablet pointer input.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OhNativeXComponentMouseEvent {
+    /// Component-local X coordinate in physical pixels.
+    pub(crate) x: f32,
+    /// Component-local Y coordinate in physical pixels.
+    pub(crate) y: f32,
+    /// Screen-space X coordinate in vp.
+    pub(crate) screen_x: f32,
+    /// Screen-space Y coordinate in vp.
+    pub(crate) screen_y: f32,
+    /// Monotonic timestamp in nanoseconds.
+    pub(crate) timestamp: i64,
+    /// Mouse action (`HARMONY_MOUSE_PRESS`..`HARMONY_MOUSE_CANCEL`).
+    pub(crate) action: i32,
+    /// Active button bitmask (`HARMONY_MOUSE_BUTTON_*`).
+    pub(crate) button: i32,
+}
+
+/// ABI-compatible OpenHarmony `OH_NativeXComponent_MouseEvent_Callback` table for PC hover and mouse events.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OhNativeXComponentMouseCallback {
+    /// Callback fired when a mouse press, release, or drag occurs on the XComponent.
+    pub(crate) dispatch_mouse_event:
+        Option<unsafe extern "C" fn(*mut OhNativeXComponent, *mut OhNativeWindow)>,
+    /// Callback fired when the pointer enters or exits the XComponent hover region.
+    pub(crate) dispatch_hover_event: Option<unsafe extern "C" fn(*mut OhNativeXComponent, bool)>,
 }
 
 /// ABI-compatible OpenHarmony `OH_NativeXComponent_Callback` table registered with `libace_ndk.z.so`.
@@ -335,6 +366,17 @@ pub struct HarmonyPlatform {
     /// Active foldable hinge posture (relevant when `device_type == HarmonyDeviceType::Foldable`).
     #[get(type(copy))]
     pub(crate) fold_state: HarmonyFoldState,
+    /// Active Stage-Model window mode (`Floating` / `Maximized` / `Fullscreen` / `Split*` on HarmonyOS PC & Tablet).
+    #[get(type(copy))]
+    pub(crate) window_mode: HarmonyWindowMode,
+    /// Tracked physical keyboard modifiers (`Shift` / `Ctrl` / `Alt` / `Meta`) for HarmonyOS PC shortcuts.
+    #[get(type(copy))]
+    pub(crate) active_modifiers: Modifiers,
+    /// Last applied desktop cursor icon hint for HarmonyOS PC pointer synchronization.
+    #[get(type(copy))]
+    pub(crate) last_cursor: CursorIcon,
+    /// Outbound ArkTS / N-API host bridge commands drained after frame and window updates.
+    pub(crate) outbound_commands: Vec<HarmonyHostCommand>,
     /// Active `OHNativeWindow*` pointer attached by ArkUI XComponent.
     #[get(type(copy))]
     pub(crate) attached_native_window: usize,

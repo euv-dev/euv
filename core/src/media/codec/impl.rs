@@ -245,16 +245,16 @@ impl MediaCodecRegistry {
         let dst_row_bytes: usize = w_usize * 4;
         if bytes_per_pixel == 4 {
             let src_row_bytes: usize = w_usize * 4;
-            for y in 0..h_usize {
-                let src_y: usize = if top_down { y } else { h_usize - 1 - y };
+            for pos_y in 0..h_usize {
+                let src_y: usize = if top_down { pos_y } else { h_usize - 1 - pos_y };
                 let src_off: usize = data_offset + src_y * row_stride;
                 let src_slice: &[u8] = &bytes[src_off..(src_off + src_row_bytes)];
-                let dst_row_off: usize = y * dst_row_bytes;
-                for (x, px) in src_slice.as_chunks::<4>().0.iter().enumerate() {
+                let dst_row_off: usize = pos_y * dst_row_bytes;
+                for (pos_x, px) in src_slice.as_chunks::<4>().0.iter().enumerate() {
                     // SAFETY: `dst_row_off + x * 4 + 4 <= total_bytes <= rgba.capacity()`, `[u8; 4]` align is 1.
                     unsafe {
                         dst_ptr
-                            .add(dst_row_off + x * 4)
+                            .add(dst_row_off + pos_x * 4)
                             .cast::<[u8; 4]>()
                             .write([px[2], px[1], px[0], px[3]]);
                     }
@@ -262,16 +262,20 @@ impl MediaCodecRegistry {
             }
         } else {
             let src_row_bytes: usize = w_usize * 3;
-            for y in 0..h_usize {
-                let src_y: usize = if top_down { y } else { h_usize - 1 - y };
+            for coord_y in 0..h_usize {
+                let src_y: usize = if top_down {
+                    coord_y
+                } else {
+                    h_usize - 1 - coord_y
+                };
                 let src_off: usize = data_offset + src_y * row_stride;
                 let src_slice: &[u8] = &bytes[src_off..(src_off + src_row_bytes)];
-                let dst_row_off: usize = y * dst_row_bytes;
-                for (x, px) in src_slice.as_chunks::<3>().0.iter().enumerate() {
+                let dst_row_off: usize = coord_y * dst_row_bytes;
+                for (coord_x, px) in src_slice.as_chunks::<3>().0.iter().enumerate() {
                     // SAFETY: `dst_row_off + x * 4 + 4 <= total_bytes <= rgba.capacity()`, `[u8; 4]` align is 1.
                     unsafe {
                         dst_ptr
-                            .add(dst_row_off + x * 4)
+                            .add(dst_row_off + coord_x * 4)
                             .cast::<[u8; 4]>()
                             .write([px[2], px[1], px[0], 255]);
                     }
@@ -391,15 +395,15 @@ impl MediaCodecRegistry {
             let chunks: &[[u8; 2]] = pcm_bytes.as_chunks::<2>().0;
             let mut out: Vec<f32> = Vec::with_capacity(chunks.len());
             for pair in chunks.iter() {
-                let s: i16 = i16::from_le_bytes(*pair);
-                out.push((s as f32) * inv_scale);
+                let source_val: i16 = i16::from_le_bytes(*pair);
+                out.push((source_val as f32) * inv_scale);
             }
             out
         } else if bits_per_sample == 8 {
             let inv_scale: f32 = 1.0 / 128.0;
             let mut out: Vec<f32> = Vec::with_capacity(pcm_bytes.len());
-            for b in pcm_bytes.iter().copied() {
-                out.push(((b as f32) - 128.0) * inv_scale);
+            for blue_val in pcm_bytes.iter().copied() {
+                out.push(((blue_val as f32) - 128.0) * inv_scale);
             }
             out
         } else {
@@ -454,8 +458,8 @@ impl MediaCodecRegistry {
             .lines()
             .next()
             .and_then(|line: &str| line.strip_prefix(PREFIX_PDF))
-            .map(|v: &str| v.trim().to_string())
-            .filter(|v: &String| !v.is_empty())
+            .map(|text_value: &str| text_value.trim().to_string())
+            .filter(|label_str: &String| !label_str.is_empty())
             .unwrap_or_else(|| "1.7".to_string());
         let title: String = Self::extract_pdf_dict_string(&text, "/Title")
             .unwrap_or_else(|| "Untitled PDF Document".to_string());
@@ -463,31 +467,31 @@ impl MediaCodecRegistry {
             Self::extract_pdf_dict_string(&text, "/Author").unwrap_or_else(|| "euv".to_string());
         let mut extracted_runs: Vec<String> = Vec::new();
         let raw_bytes: &[u8] = text.as_bytes();
-        let mut i: usize = 0;
-        while i < raw_bytes.len() {
-            if raw_bytes[i] == BYTE_PAREN_OPEN {
-                let start: usize = i + 1;
-                let mut j: usize = start;
+        let mut item_index: usize = 0;
+        while item_index < raw_bytes.len() {
+            if raw_bytes[item_index] == BYTE_PAREN_OPEN {
+                let start: usize = item_index + 1;
+                let mut inner_index: usize = start;
                 let mut depth: i32 = 1;
-                while j < raw_bytes.len() && depth > 0 {
-                    if raw_bytes[j] == b'\\' && j + 1 < raw_bytes.len() {
-                        j += 2;
+                while inner_index < raw_bytes.len() && depth > 0 {
+                    if raw_bytes[inner_index] == b'\\' && inner_index + 1 < raw_bytes.len() {
+                        inner_index += 2;
                         continue;
                     }
-                    if raw_bytes[j] == BYTE_PAREN_OPEN {
+                    if raw_bytes[inner_index] == BYTE_PAREN_OPEN {
                         depth += 1;
-                    } else if raw_bytes[j] == BYTE_PAREN_CLOSE {
+                    } else if raw_bytes[inner_index] == BYTE_PAREN_CLOSE {
                         depth -= 1;
                         if depth == 0 {
                             break;
                         }
                     }
-                    j += 1;
+                    inner_index += 1;
                 }
-                let tail: &str = text.get(j..).unwrap_or("");
+                let tail: &str = text.get(inner_index..).unwrap_or("");
                 let trimmed_tail: &str = tail.trim_start_matches(')').trim_start();
                 if trimmed_tail.starts_with("Tj") || trimmed_tail.starts_with("] TJ") {
-                    let run: String = text[start..j]
+                    let run: String = text[start..inner_index]
                         .replace("\\(", "(")
                         .replace("\\)", ")")
                         .replace("\\\\", "\\")
@@ -497,9 +501,9 @@ impl MediaCodecRegistry {
                         extracted_runs.push(run);
                     }
                 }
-                i = j.saturating_add(1);
+                item_index = inner_index.saturating_add(1);
             } else {
-                i += 1;
+                item_index += 1;
             }
         }
         let declared_pages: usize = text
@@ -561,14 +565,14 @@ impl MediaCodecRegistry {
         let mut blocks: Vec<HtmlBlock> = Vec::new();
         let mut links_count: usize = 0;
         let bytes: &[u8] = raw.as_bytes();
-        let mut i: usize = 0;
+        let mut item_index: usize = 0;
         let mut current_kind: Option<HtmlNodeKind> = None;
         let mut current_href: Option<String> = None;
         let mut in_title: bool = false;
         let mut in_script_or_style: bool = false;
         let mut buf: String = String::new();
-        while i < bytes.len() {
-            if bytes[i] == BYTE_ANGLE_OPEN {
+        while item_index < bytes.len() {
+            if bytes[item_index] == BYTE_ANGLE_OPEN {
                 let text_chunk: String = Self::decode_html_entities(buf.trim());
                 buf.clear();
                 if !text_chunk.is_empty() && !in_script_or_style {
@@ -587,10 +591,10 @@ impl MediaCodecRegistry {
                         });
                     }
                 }
-                let Some(close_rel) = raw[i..].find('>') else {
+                let Some(close_rel) = raw[item_index..].find('>') else {
                     break;
                 };
-                let tag_inner: &str = raw[i + 1..i + close_rel].trim();
+                let tag_inner: &str = raw[item_index + 1..item_index + close_rel].trim();
                 let tag_b: &[u8] = tag_inner.as_bytes();
                 if Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_SCRIPT)
                     || Self::starts_with_ignore_ascii_case(tag_b, HTML_TAG_STYLE)
@@ -648,11 +652,11 @@ impl MediaCodecRegistry {
                     current_kind = None;
                     current_href = None;
                 }
-                i += close_rel + 1;
+                item_index += close_rel + 1;
             } else {
-                let ch: char = raw[i..].chars().next().unwrap_or(' ');
+                let ch: char = raw[item_index..].chars().next().unwrap_or(' ');
                 buf.push(ch);
-                i += ch.len_utf8();
+                item_index += ch.len_utf8();
             }
         }
         let trailing: String = Self::decode_html_entities(buf.trim());
@@ -667,8 +671,10 @@ impl MediaCodecRegistry {
         if title.is_empty() {
             title = blocks
                 .iter()
-                .find(|b: &&HtmlBlock| matches!(b.get_kind(), HtmlNodeKind::Heading(_)))
-                .map(|b: &HtmlBlock| b.get_text().clone())
+                .find(|blue_val: &&HtmlBlock| {
+                    matches!(blue_val.get_kind(), HtmlNodeKind::Heading(_))
+                })
+                .map(|byte_val: &HtmlBlock| byte_val.get_text().clone())
                 .unwrap_or_else(|| "HTML Document".to_string());
         }
         HtmlDocument {
@@ -686,6 +692,34 @@ impl MediaCodecRegistry {
     /// - `&str` - Raw SVG XML source.
     /// - `u32` - Target rasterization width in pixels.
     /// - `u32` - Target rasterization height in pixels.
+    /// - `f32` - Display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SvgDocument, String>` - Parsed and rasterized `SvgDocument` or error.
+    pub fn parse_and_rasterize_svg_scaled(
+        raw_svg: &str,
+        logical_width: u32,
+        logical_height: u32,
+        scale_factor: f32,
+    ) -> Result<SvgDocument, String> {
+        let clamped_scale: f32 = if scale_factor.is_finite() {
+            scale_factor.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        let scaled_width: u32 = ((logical_width.max(1) as f32) * clamped_scale).round() as u32;
+        let scaled_height: u32 = ((logical_height.max(1) as f32) * clamped_scale).round() as u32;
+        Self::parse_and_rasterize_svg(raw_svg, scaled_width, scaled_height)
+    }
+
+    /// Parses and rasterizes a subset of vector SVG tags into an RGBA `SvgDocument` up to `2048x2048` physical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw SVG XML string.
+    /// - `u32` - Target raster width in physical pixels.
+    /// - `u32` - Target raster height in physical pixels.
     ///
     /// # Returns
     ///
@@ -698,23 +732,23 @@ impl MediaCodecRegistry {
         if !raw_svg.contains(TAG_SVG_OPEN) {
             return Err("invalid SVG document (missing <svg> root)".to_string());
         }
-        let w: u32 = out_w.clamp(16, 512);
-        let h: u32 = out_h.clamp(16, 512);
-        let mut vb_w: f32 = w as f32;
-        let mut vb_h: f32 = h as f32;
+        let width_val: u32 = out_w.clamp(16, 2048);
+        let height_val: u32 = out_h.clamp(16, 2048);
+        let mut vb_w: f32 = width_val as f32;
+        let mut vb_h: f32 = height_val as f32;
         if let Some(vb_str) = Self::extract_html_attr(raw_svg, "viewBox") {
             let nums: Vec<f32> = vb_str
                 .split_whitespace()
-                .filter_map(|s: &str| s.parse::<f32>().ok())
+                .filter_map(|text_value: &str| text_value.parse::<f32>().ok())
                 .collect();
             if nums.len() >= 4 {
                 vb_w = nums[2].max(1.0);
                 vb_h = nums[3].max(1.0);
             }
         }
-        let scale_x: f32 = (w as f32) / vb_w;
-        let scale_y: f32 = (h as f32) / vb_h;
-        let mut pixels: Vec<u8> = vec![0; (w as usize) * (h as usize) * 4];
+        let scale_x: f32 = (width_val as f32) / vb_w;
+        let scale_y: f32 = (height_val as f32) / vb_h;
+        let mut pixels: Vec<u8> = vec![0; (width_val as usize) * (height_val as usize) * 4];
         let mut primitive_count: usize = 0;
         let mut cursor: usize = 0;
         while let Some(open_rel) = raw_svg[cursor..].find('<') {
@@ -725,8 +759,8 @@ impl MediaCodecRegistry {
             let tag: &str = raw_svg[start + 1..start + close_rel].trim();
             cursor = start + close_rel + 1;
             if tag.starts_with("rect") {
-                let x: f32 = Self::attr_f32(tag, "x", 0.0) * scale_x;
-                let y: f32 = Self::attr_f32(tag, "y", 0.0) * scale_y;
+                let pos_x: f32 = Self::attr_f32(tag, "x", 0.0) * scale_x;
+                let pos_y: f32 = Self::attr_f32(tag, "y", 0.0) * scale_y;
                 let rw: f32 = Self::attr_f32(tag, "width", vb_w) * scale_x;
                 let rh: f32 = Self::attr_f32(tag, "height", vb_h) * scale_y;
                 let col: Color = Self::parse_hex_color(
@@ -734,35 +768,44 @@ impl MediaCodecRegistry {
                         .as_deref()
                         .unwrap_or("#0F172A"),
                 );
-                Self::fill_rect_rgba(&mut pixels, w, h, Rect::new(x, y, rw, rh), col);
+                Self::fill_rect_rgba(
+                    &mut pixels,
+                    width_val,
+                    height_val,
+                    Rect::new(pos_x, pos_y, rw, rh),
+                    col,
+                );
                 primitive_count += 1;
             } else if tag.starts_with("circle") {
                 let cx: f32 = Self::attr_f32(tag, "cx", vb_w * 0.5) * scale_x;
                 let cy: f32 = Self::attr_f32(tag, "cy", vb_h * 0.5) * scale_y;
-                let r: f32 = Self::attr_f32(tag, "r", 16.0) * scale_x.min(scale_y);
+                let red_val: f32 = Self::attr_f32(tag, "r", 16.0) * scale_x.min(scale_y);
                 let col: Color = Self::parse_hex_color(
                     Self::extract_html_attr(tag, "fill")
                         .as_deref()
                         .unwrap_or("#38BDF8"),
                 );
-                Self::fill_circle_rgba(&mut pixels, w, h, cx, cy, r, col);
+                Self::fill_circle_rgba(&mut pixels, width_val, height_val, cx, cy, red_val, col);
                 primitive_count += 1;
             } else if tag.starts_with("line") {
                 let x1: f32 = Self::attr_f32(tag, "x1", 0.0) * scale_x;
                 let y1: f32 = Self::attr_f32(tag, "y1", 0.0) * scale_y;
                 let x2: f32 = Self::attr_f32(tag, "x2", vb_w) * scale_x;
                 let y2: f32 = Self::attr_f32(tag, "y2", vb_h) * scale_y;
+                let stroke_width_px: f32 =
+                    (Self::attr_f32(tag, "stroke-width", 1.0) * scale_x.min(scale_y)).max(1.0);
                 let col: Color = Self::parse_hex_color(
                     Self::extract_html_attr(tag, "stroke")
                         .as_deref()
                         .unwrap_or("#FFFFFF"),
                 );
-                Self::draw_line_rgba(
+                Self::draw_line_thick_rgba(
                     &mut pixels,
-                    w,
-                    h,
+                    width_val,
+                    height_val,
                     Point::new(x1, y1),
                     Point::new(x2, y2),
+                    stroke_width_px,
                     col,
                 );
                 primitive_count += 1;
@@ -772,7 +815,7 @@ impl MediaCodecRegistry {
             view_box_width: vb_w,
             view_box_height: vb_h,
             raw_svg: raw_svg.to_string(),
-            rasterized: ImageBuffer::new(w, h, pixels),
+            rasterized: ImageBuffer::new(width_val, height_val, pixels),
             primitive_count,
         })
     }
@@ -795,13 +838,13 @@ impl MediaCodecRegistry {
         }
         let step: usize = (samples.len() / count).max(1);
         let mut peaks: Vec<f32> = Vec::with_capacity(count);
-        for i in 0..count {
-            let start: usize = (i * step).min(samples.len());
+        for item_index in 0..count {
+            let start: usize = (item_index * step).min(samples.len());
             let end: usize = (start + step).min(samples.len());
             let mut sum_sq: f32 = 0.0;
             let len: usize = end.saturating_sub(start).max(1);
-            for s in &samples[start..end] {
-                sum_sq += (*s) * (*s);
+            for source_val in &samples[start..end] {
+                sum_sq += (*source_val) * (*source_val);
             }
             let rms: f32 = (sum_sq / (len as f32)).sqrt();
             peaks.push((rms * 1.45).clamp(0.10, 1.0));
@@ -830,41 +873,45 @@ impl MediaCodecRegistry {
         accent: Color,
         frame_idx: usize,
     ) -> ImageBuffer {
-        let w: u32 = width.max(16);
-        let h: u32 = height.max(16);
-        let mut pixels: Vec<u8> = vec![0; (w as usize) * (h as usize) * 4];
+        let width_val: u32 = width.max(16);
+        let height_val: u32 = height.max(16);
+        let mut pixels: Vec<u8> = vec![0; (width_val as usize) * (height_val as usize) * 4];
         let phase: f32 = (frame_idx as f32) * 0.55;
-        let orb_x: f32 = (w as f32) * (0.5 + 0.28 * phase.cos());
-        let orb_y: f32 = (h as f32) * (0.48 + 0.18 * (phase * 1.3).sin());
-        let orb_r: f32 = (w.min(h) as f32) * 0.22;
-        let bg_r: f32 = bg.get_r() as f32;
-        let bg_g: f32 = bg.get_g() as f32;
-        let bg_b: f32 = bg.get_b() as f32;
-        let ac_r: f32 = accent.get_r() as f32;
-        let ac_g: f32 = accent.get_g() as f32;
-        let ac_b: f32 = accent.get_b() as f32;
-        for y in 0..h {
-            let fy: f32 = y as f32;
-            let v: f32 = fy / (h as f32);
-            let row: usize = (y as usize) * (w as usize) * 4;
-            for x in 0..w {
-                let fx: f32 = x as f32;
-                let u: f32 = fx / (w as f32);
+        let orb_x: f32 = (width_val as f32) * (0.5 + 0.28 * phase.cos());
+        let orb_y: f32 = (height_val as f32) * (0.48 + 0.18 * (phase * 1.3).sin());
+        let orb_r: f32 = (width_val.min(height_val) as f32) * 0.22;
+        let bg_r: f32 = bg.get_red() as f32;
+        let bg_g: f32 = bg.get_green() as f32;
+        let bg_b: f32 = bg.get_blue() as f32;
+        let ac_r: f32 = accent.get_red() as f32;
+        let ac_g: f32 = accent.get_green() as f32;
+        let ac_b: f32 = accent.get_blue() as f32;
+        for pos_y in 0..height_val {
+            let fy: f32 = pos_y as f32;
+            let item_val: f32 = fy / (height_val as f32);
+            let row: usize = (pos_y as usize) * (width_val as usize) * 4;
+            for pos_x in 0..width_val {
+                let fx: f32 = pos_x as f32;
+                let tex_u: f32 = fx / (width_val as f32);
                 let dx: f32 = fx - orb_x;
                 let dy: f32 = fy - orb_y;
                 let dist: f32 = (dx * dx + dy * dy).sqrt();
                 let glow: f32 = (1.0 - (dist / (orb_r * 2.2)).clamp(0.0, 1.0)).powf(2.0);
-                let horizon: f32 = if v > 0.68 { (v - 0.68) * 1.4 } else { 0.0 };
-                let wave: f32 = ((u * 8.0 + phase).sin() * 0.5 + 0.5) * horizon;
-                let mix: f32 = (glow * 0.85 + wave * 0.45 + v * 0.18).clamp(0.0, 1.0);
-                let idx: usize = row + (x as usize) * 4;
+                let horizon: f32 = if item_val > 0.68 {
+                    (item_val - 0.68) * 1.4
+                } else {
+                    0.0
+                };
+                let wave: f32 = ((tex_u * 8.0 + phase).sin() * 0.5 + 0.5) * horizon;
+                let mix: f32 = (glow * 0.85 + wave * 0.45 + item_val * 0.18).clamp(0.0, 1.0);
+                let idx: usize = row + (pos_x as usize) * 4;
                 pixels[idx] = (bg_r + (ac_r - bg_r) * mix).clamp(0.0, 255.0) as u8;
                 pixels[idx + 1] = (bg_g + (ac_g - bg_g) * mix).clamp(0.0, 255.0) as u8;
                 pixels[idx + 2] = (bg_b + (ac_b - bg_b) * mix).clamp(0.0, 255.0) as u8;
                 pixels[idx + 3] = 255;
             }
         }
-        ImageBuffer::new(w, h, pixels)
+        ImageBuffer::new(width_val, height_val, pixels)
     }
 
     /// Extracts a PDF Info dictionary parenthesized value such as `/Title (Hello)`.
@@ -928,7 +975,7 @@ impl MediaCodecRegistry {
     #[must_use]
     fn attr_f32(tag: &str, attr: &str, default: f32) -> f32 {
         Self::extract_html_attr(tag, attr)
-            .and_then(|s: String| s.trim_end_matches("px").parse::<f32>().ok())
+            .and_then(|text_value: String| text_value.trim_end_matches("px").parse::<f32>().ok())
             .unwrap_or(default)
     }
 
@@ -942,8 +989,9 @@ impl MediaCodecRegistry {
     ///
     /// - `String` - Decoded string.
     #[must_use]
-    fn decode_html_entities(s: &str) -> String {
-        s.replace("&amp;", "&")
+    fn decode_html_entities(text_value: &str) -> String {
+        text_value
+            .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
@@ -980,14 +1028,20 @@ impl MediaCodecRegistry {
     /// - `u32` - Buffer height.
     /// - `Rect` - Rectangle bounds in pixel coordinates.
     /// - `Color` - Fill color.
-    fn fill_rect_rgba(pixels: &mut [u8], w: u32, h: u32, rect: Rect, color: Color) {
-        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(w);
-        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(h);
-        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(w);
-        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(h);
+    fn fill_rect_rgba(
+        pixels: &mut [u8],
+        width_val: u32,
+        height_val: u32,
+        rect: Rect,
+        color: Color,
+    ) {
+        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(width_val);
+        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(height_val);
+        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(width_val);
+        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(height_val);
         let rgba: [u8; 4] = color.to_rgba_bytes();
         for py in y0..y1 {
-            let row: usize = (py as usize) * (w as usize) * 4;
+            let row: usize = (py as usize) * (width_val as usize) * 4;
             for px in x0..x1 {
                 let idx: usize = row + (px as usize) * 4;
                 pixels[idx..idx + 4].copy_from_slice(&rgba);
@@ -1006,21 +1060,29 @@ impl MediaCodecRegistry {
     /// - `f32` - Center Y coordinate.
     /// - `f32` - Circle radius.
     /// - `Color` - Fill color.
-    fn fill_circle_rgba(pixels: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, r: f32, color: Color) {
-        let pad: f32 = r + 1.5;
-        let x0: u32 = ((cx - pad).floor().max(0.0) as u32).min(w);
-        let y0: u32 = ((cy - pad).floor().max(0.0) as u32).min(h);
-        let x1: u32 = ((cx + pad).ceil().max(0.0) as u32).min(w);
-        let y1: u32 = ((cy + pad).ceil().max(0.0) as u32).min(h);
+    fn fill_circle_rgba(
+        pixels: &mut [u8],
+        width_val: u32,
+        height_val: u32,
+        cx: f32,
+        cy: f32,
+        red_val: f32,
+        color: Color,
+    ) {
+        let pad: f32 = red_val + 1.5;
+        let x0: u32 = ((cx - pad).floor().max(0.0) as u32).min(width_val);
+        let y0: u32 = ((cy - pad).floor().max(0.0) as u32).min(height_val);
+        let x1: u32 = ((cx + pad).ceil().max(0.0) as u32).min(width_val);
+        let y1: u32 = ((cy + pad).ceil().max(0.0) as u32).min(height_val);
         let rgba: [u8; 4] = color.to_rgba_bytes();
         let src_a: f32 = (rgba[3] as f32) / 255.0;
         for py in y0..y1 {
             let dy: f32 = (py as f32) + 0.5 - cy;
-            let row: usize = (py as usize) * (w as usize) * 4;
+            let row: usize = (py as usize) * (width_val as usize) * 4;
             for px in x0..x1 {
                 let dx: f32 = (px as f32) + 0.5 - cx;
                 let dist: f32 = (dx * dx + dy * dy).sqrt();
-                let cov: f32 = (r + 0.5 - dist).clamp(0.0, 1.0) * src_a;
+                let cov: f32 = (red_val + 0.5 - dist).clamp(0.0, 1.0) * src_a;
                 if cov <= 0.0 {
                     continue;
                 }
@@ -1050,19 +1112,40 @@ impl MediaCodecRegistry {
     /// - `u32` - Buffer height.
     /// - `Point` - Segment start point.
     /// - `Point` - Segment end point.
+    /// - `f32` - Stroke width in physical pixels.
     /// - `Color` - Stroke color.
-    fn draw_line_rgba(pixels: &mut [u8], w: u32, h: u32, from: Point, to: Point, color: Color) {
-        let dx: f32 = to.get_x() - from.get_x();
-        let dy: f32 = to.get_y() - from.get_y();
-        let steps: usize = (dx.abs().max(dy.abs()).ceil() as usize).max(1);
-        let rgba: [u8; 4] = color.to_rgba_bytes();
-        for i in 0..=steps {
-            let t: f32 = (i as f32) / (steps as f32);
-            let px: i32 = (from.get_x() + dx * t).round() as i32;
-            let py: i32 = (from.get_y() + dy * t).round() as i32;
-            if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
-                let idx: usize = ((py as usize) * (w as usize) + (px as usize)) * 4;
-                pixels[idx..idx + 4].copy_from_slice(&rgba);
+    fn draw_line_thick_rgba(
+        pixels: &mut [u8],
+        width_px: u32,
+        height_px: u32,
+        from_point: Point,
+        to_point: Point,
+        stroke_width_px: f32,
+        color: Color,
+    ) {
+        let delta_x: f32 = to_point.get_x() - from_point.get_x();
+        let delta_y: f32 = to_point.get_y() - from_point.get_y();
+        let step_count: usize = (delta_x.abs().max(delta_y.abs()).ceil() as usize).max(1);
+        let rgba_bytes: [u8; 4] = color.to_rgba_bytes();
+        let half_radius: i32 = ((stroke_width_px * 0.5).floor() as i32).max(0);
+        for step_index in 0..=step_count {
+            let ratio: f32 = (step_index as f32) / (step_count as f32);
+            let center_x: i32 = (from_point.get_x() + delta_x * ratio).round() as i32;
+            let center_y: i32 = (from_point.get_y() + delta_y * ratio).round() as i32;
+            for offset_y in -half_radius..=half_radius {
+                for offset_x in -half_radius..=half_radius {
+                    let pixel_x: i32 = center_x + offset_x;
+                    let pixel_y: i32 = center_y + offset_y;
+                    if pixel_x >= 0
+                        && pixel_y >= 0
+                        && (pixel_x as u32) < width_px
+                        && (pixel_y as u32) < height_px
+                    {
+                        let byte_index: usize =
+                            ((pixel_y as usize) * (width_px as usize) + (pixel_x as usize)) * 4;
+                        pixels[byte_index..byte_index + 4].copy_from_slice(&rgba_bytes);
+                    }
+                }
             }
         }
     }

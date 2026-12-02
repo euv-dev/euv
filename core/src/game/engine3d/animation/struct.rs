@@ -49,6 +49,17 @@ pub struct AnimationClip3D {
     pub(crate) tracks: Vec<JointTrack3D>,
 }
 
+/// Per-vertex 4-bone linear-blend skeletal skinning weights.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct SkinWeight3D {
+    /// Four influencing joint indices into `SkeletonRig3D::joints`.
+    #[get(type(copy))]
+    pub(crate) joint_indices: [u16; 4],
+    /// Normalized blend weights corresponding to `joint_indices`.
+    #[get(type(copy))]
+    pub(crate) weights: [f32; 4],
+}
+
 /// Hierarchical 3D skeletal rig evaluating forward kinematics across bone chains.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct SkeletonRig3D {

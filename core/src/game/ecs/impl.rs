@@ -31,7 +31,7 @@ impl EntityTransform {
     /// - `Self` - Interpolated 2D transform.
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         let p0: Point = self.get_position();
         let p1: Point = other.get_position();
         let s0: Size = self.get_scale();
@@ -44,13 +44,13 @@ impl EntityTransform {
         };
         Self {
             position: Point::new(
-                p0.get_x() + (p1.get_x() - p0.get_x()) * k,
-                p0.get_y() + (p1.get_y() - p0.get_y()) * k,
+                p0.get_x() + (p1.get_x() - p0.get_x()) * entry_index,
+                p0.get_y() + (p1.get_y() - p0.get_y()) * entry_index,
             ),
-            rotation_rad: self.get_rotation_rad() + shortest_delta * k,
+            rotation_rad: self.get_rotation_rad() + shortest_delta * entry_index,
             scale: Size::new(
-                s0.get_width() + (s1.get_width() - s0.get_width()) * k,
-                s0.get_height() + (s1.get_height() - s0.get_height()) * k,
+                s0.get_width() + (s1.get_width() - s0.get_width()) * entry_index,
+                s0.get_height() + (s1.get_height() - s0.get_height()) * entry_index,
             ),
         }
     }
@@ -155,11 +155,17 @@ impl Collider2D {
     ///
     /// # Returns
     ///
-    /// - `Self` - Configured AABB collider.
+    /// - `Self` - Configured axis-aligned bounding box collider.
     #[must_use]
-    pub fn aabb(width: f32, height: f32, layer: u32, mask: u32, is_trigger: bool) -> Self {
+    pub fn axis_aligned_box(
+        width: f32,
+        height: f32,
+        layer: u32,
+        mask: u32,
+        is_trigger: bool,
+    ) -> Self {
         Self {
-            shape: ColliderShape::Aabb {
+            shape: ColliderShape::AxisAlignedBox {
                 width: width.max(1.0),
                 height: height.max(1.0),
             },
@@ -178,11 +184,11 @@ impl Collider2D {
     ///
     /// # Returns
     ///
-    /// - `Rect` - World-space AABB rectangle.
+    /// - `Rect` - World-space axis-aligned bounding box rectangle.
     #[must_use]
-    pub fn world_aabb(&self, center: Point) -> Rect {
+    pub fn world_bounds(&self, center: Point) -> Rect {
         match self.get_shape() {
-            ColliderShape::Aabb { width, height } => Rect::new(
+            ColliderShape::AxisAlignedBox { width, height } => Rect::new(
                 center.get_x() - width * 0.5,
                 center.get_y() - height * 0.5,
                 width,
@@ -273,11 +279,18 @@ impl EntityRecord {
     pub fn world_bounds(&self) -> Rect {
         let pos: Point = self.get_transform().get_position();
         if let Some(sp) = self.sprite_component() {
-            let w: f32 = sp.get_size().get_width() * self.get_transform().get_scale().get_width();
-            let h: f32 = sp.get_size().get_height() * self.get_transform().get_scale().get_height();
-            Rect::new(pos.get_x() - w * 0.5, pos.get_y() - h * 0.5, w, h)
+            let width_val: f32 =
+                sp.get_size().get_width() * self.get_transform().get_scale().get_width();
+            let height_val: f32 =
+                sp.get_size().get_height() * self.get_transform().get_scale().get_height();
+            Rect::new(
+                pos.get_x() - width_val * 0.5,
+                pos.get_y() - height_val * 0.5,
+                width_val,
+                height_val,
+            )
         } else if let Some(col) = self.collider_component() {
-            col.world_aabb(pos)
+            col.world_bounds(pos)
         } else {
             Rect::new(pos.get_x(), pos.get_y(), 1.0, 1.0)
         }
@@ -485,13 +498,13 @@ impl GameWorld {
         let Some(ent) = self.get_entity_mut(id) else {
             return false;
         };
-        let mut tr: EntityTransform = ent.get_transform();
-        tr.set_position(position);
-        ent.set_transform(tr);
+        let mut transform_val: EntityTransform = ent.get_transform();
+        transform_val.set_position(position);
+        ent.set_transform(transform_val);
         let next_epoch: u32 = ent.get_teleport_epoch().wrapping_add(1);
         ent.set_teleport_epoch(next_epoch);
         if idx < self.get_transforms().len() {
-            self.get_mut_transforms()[idx] = tr;
+            self.get_mut_transforms()[idx] = transform_val;
             self.get_mut_cold_meta()[idx].set_teleport_epoch(next_epoch);
         }
         true
@@ -656,12 +669,16 @@ impl GameWorld {
         if self.get_cold_meta().len() == self.get_entities().len() {
             self.get_cold_meta()
                 .iter()
-                .filter(|m: &&EntityColdMeta| m.get_alive() && m.get_tag() == tag)
+                .filter(|matrix_elems: &&EntityColdMeta| {
+                    matrix_elems.get_alive() && matrix_elems.get_tag() == tag
+                })
                 .count()
         } else {
             self.get_entities()
                 .iter()
-                .filter(|e: &&EntityRecord| e.get_alive() && e.get_tag() == tag)
+                .filter(|event_ref: &&EntityRecord| {
+                    event_ref.get_alive() && event_ref.get_tag() == tag
+                })
                 .count()
         }
     }

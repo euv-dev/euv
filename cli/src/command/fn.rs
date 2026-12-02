@@ -77,8 +77,9 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             if *watch {
                 let dev_target: DevTargetArg = dev_target_for_run(*target);
                 let src_dir: PathBuf = env::current_dir()?;
-                let mut cfg: DevServerConfig = DevServerConfig::default();
-                cfg.set_target(dev_target)
+                let mut config_spec: DevServerConfig = DevServerConfig::default();
+                config_spec
+                    .set_target(dev_target)
                     .set_render(*render)
                     .set_release(*release)
                     .set_src_dir(src_dir)
@@ -87,9 +88,9 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                     .set_port(*port)
                     .set_enable_ota(true);
                 if *plan {
-                    return serialize_json(&cfg);
+                    return serialize_json(&config_spec);
                 }
-                let report: DevServerReport = run_dev_blocking(cfg)?;
+                let report: DevServerReport = run_dev_blocking(config_spec)?;
                 return serialize_json(&report);
             }
             let step: BuildStep = resolve_run_step_with_form_factor(
@@ -118,15 +119,16 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             plan,
         } => {
             let src_dir: PathBuf = match path {
-                Some(p) => p.clone(),
+                Some(point_val) => point_val.clone(),
                 None => env::current_dir()?,
             };
             let out_dir: PathBuf = match out {
-                Some(o) => o.clone(),
+                Some(output_val) => output_val.clone(),
                 None => default_out_dir_for_dev(*target),
             };
-            let mut cfg: DevServerConfig = DevServerConfig::default();
-            cfg.set_target(*target)
+            let mut active_config: DevServerConfig = DevServerConfig::default();
+            active_config
+                .set_target(*target)
                 .set_render(*render)
                 .set_release(*release)
                 .set_src_dir(src_dir)
@@ -138,9 +140,9 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_enable_ota(*ota)
                 .set_once(server.get_once());
             if *plan {
-                serialize_json(&cfg)
+                serialize_json(&active_config)
             } else {
-                let report: DevServerReport = run_dev_blocking(cfg)?;
+                let report: DevServerReport = run_dev_blocking(active_config)?;
                 serialize_json(&report)
             }
         }
@@ -170,7 +172,7 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             macros_only,
         } => {
             let target_root: PathBuf = match path {
-                Some(p) => p.clone(),
+                Some(palette_val) => palette_val.clone(),
                 None => env::current_dir()?,
             };
             let mut text_report: UnifiedFmtReport = UnifiedFmtReport::default();
@@ -205,7 +207,7 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
         }
         Commands::New { name, path } => {
             let base: PathBuf = match path {
-                Some(p) => p.clone(),
+                Some(pixel_slice) => pixel_slice.clone(),
                 None => env::current_dir()?,
             };
             let report: ScaffoldReport = scaffold_project(&base, name)?;
@@ -235,8 +237,9 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             once,
             plan,
         } => {
-            let mut cfg: UpdateServerConfig = UpdateServerConfig::default();
-            cfg.set_store_root(store.clone())
+            let mut config_spec: UpdateServerConfig = UpdateServerConfig::default();
+            config_spec
+                .set_store_root(store.clone())
                 .set_host(host.clone())
                 .set_port(*port)
                 .set_proxy_base(proxy_base.clone().unwrap_or_default())
@@ -244,9 +247,9 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_watch_poll_ms(*poll_ms)
                 .set_once(*once);
             if *plan {
-                return serialize_json(&cfg);
+                return serialize_json(&config_spec);
             }
-            let report: UpdateServerReport = run_update_server_blocking(cfg)?;
+            let report: UpdateServerReport = run_update_server_blocking(config_spec)?;
             serialize_json(&report)
         }
         UpdateAction::Stage {
@@ -351,7 +354,7 @@ fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
         TargetArg::Web => DevTargetArg::Web,
         TargetArg::Tui => DevTargetArg::Tui,
         TargetArg::Cli => DevTargetArg::Cli,
-        TargetArg::Harmony => DevTargetArg::Harmony,
+        TargetArg::Harmony | TargetArg::HarmonyPc => DevTargetArg::Harmony,
         TargetArg::Wearos
         | TargetArg::Watchos
         | TargetArg::HarmonyWearable
@@ -367,8 +370,16 @@ fn dev_target_for_run(target: TargetArg) -> DevTargetArg {
         | TargetArg::Baidu
         | TargetArg::Qq
         | TargetArg::Kuaishou
+        | TargetArg::Jd
+        | TargetArg::Xhs
+        | TargetArg::Dingtalk
+        | TargetArg::Feishu
+        | TargetArg::Taobao
+        | TargetArg::Meituan
         | TargetArg::HarmonyAtomic => DevTargetArg::Miniapp,
-        TargetArg::Quickapp => DevTargetArg::Quickapp,
+        TargetArg::Quickapp | TargetArg::QuickappAlliance | TargetArg::QuickappHuawei => {
+            DevTargetArg::Quickapp
+        }
         _ => DevTargetArg::Native,
     }
 }
@@ -407,7 +418,7 @@ fn default_out_dir_for_dev(target: DevTargetArg) -> PathBuf {
 /// - `io::Result<String>` - JSON-serialized `GeneratedSiteReport` or I/O error.
 fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
     let root: PathBuf = match args.try_get_src() {
-        Some(p) => p.clone(),
+        Some(point_val) => point_val.clone(),
         None => env::current_dir()?,
     };
     let mut opts: DocsBuildOptions = DocsBuildOptions::default();
@@ -430,11 +441,12 @@ fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
 /// - `io::Result<String>` - JSON-serialized `DevServerReport` or I/O error.
 fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Result<String> {
     let root: PathBuf = match build.try_get_src() {
-        Some(p) => p.clone(),
+        Some(point_val) => point_val.clone(),
         None => env::current_dir()?,
     };
-    let mut cfg: DevServerConfig = DevServerConfig::default();
-    cfg.set_target(DevTargetArg::Docs)
+    let mut config_spec: DevServerConfig = DevServerConfig::default();
+    config_spec
+        .set_target(DevTargetArg::Docs)
         .set_src_dir(root)
         .set_out_dir(build.get_out().clone())
         .set_title(build.try_get_title().clone())
@@ -444,7 +456,7 @@ fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Resu
         .set_poll_ms(server.get_poll_ms())
         .set_enable_ota(true)
         .set_once(server.get_once());
-    let report: DevServerReport = run_dev_blocking(cfg)?;
+    let report: DevServerReport = run_dev_blocking(config_spec)?;
     serialize_json(&report)
 }
 
@@ -587,6 +599,7 @@ pub fn resolve_run_step_with_form_factor(
     let spec: TargetSpec = spec_for_platform(target);
     let name: &str = spec.get_name().as_str();
     if name == NAME_HARMONY
+        || name == NAME_HARMONY_PC
         || name == NAME_WEAROS
         || name == NAME_WATCHOS
         || name == NAME_HARMONY_WEARABLE
@@ -602,15 +615,23 @@ pub fn resolve_run_step_with_form_factor(
         || name == NAME_BAIDU
         || name == NAME_QQ
         || name == NAME_KUAISHOU
+        || name == NAME_JD
+        || name == NAME_XHS
+        || name == NAME_DINGTALK
+        || name == NAME_FEISHU
+        || name == NAME_TAOBAO
+        || name == NAME_MEITUAN
         || name == NAME_HARMONY_ATOMIC
         || name == NAME_QUICKAPP
+        || name == NAME_QUICKAPP_ALLIANCE
+        || name == NAME_QUICKAPP_HUAWEI
     {
         let plans: Vec<BuildPlan> =
             resolve_build_plans_with_form_factor(target, form_factor, render, release);
         if let Some(step) = plans
             .into_iter()
             .next()
-            .and_then(|p: BuildPlan| p.get_steps().first().cloned())
+            .and_then(|point_val: BuildPlan| point_val.get_steps().first().cloned())
         {
             return step;
         }
@@ -778,16 +799,16 @@ pub fn format_doctor_report(report: &DoctorReport) -> String {
         report.get_harmony_sdk_path(),
         report.get_node_version()
     );
-    for t in report.get_targets().iter() {
-        let mark: &str = if t.get_installed() {
+    for blend_factor in report.get_targets().iter() {
+        let mark: &str = if blend_factor.get_installed() {
             STATUS_OK
         } else {
             STATUS_MISSING
         };
         out.push_str(&format!(
             "  - {:16} {:28} [{}]\n",
-            t.get_name(),
-            t.get_triple(),
+            blend_factor.get_name(),
+            blend_factor.get_triple(),
             mark
         ));
     }
@@ -858,14 +879,14 @@ fn probe_command(program: &str, args: &[&str]) -> String {
 ///
 /// # Arguments
 ///
-/// - `&T` - Serializable report or plan.
+/// - `&ValueType` - Serializable report or plan.
 ///
 /// # Returns
 ///
 /// - `io::Result<String>` - Formatted JSON string.
-fn serialize_json<T>(value: &T) -> io::Result<String>
+fn serialize_json<ValueType>(value: &ValueType) -> io::Result<String>
 where
-    T: Serialize,
+    ValueType: Serialize,
 {
     match to_string_pretty(value) {
         Ok(text) => Ok(text),

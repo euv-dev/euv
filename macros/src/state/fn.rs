@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `proc_macro2::TokenStream` - Original struct plus global state methods.
 pub(crate) fn expand_store_attr(item: ItemStruct) -> proc_macro2::TokenStream {
-    let ident: &Ident = &item.ident;
+    let struct_ident: &Ident = &item.ident;
     let (impl_generics, ty_generics, where_clause): (
         ImplGenerics<'_>,
         TypeGenerics<'_>,
@@ -25,90 +25,68 @@ pub(crate) fn expand_store_attr(item: ItemStruct) -> proc_macro2::TokenStream {
     quote! {
             #extra_derive
             #item
-
-    /// Implements `impl #impl_generics #ident #ty_generics #where_clause`.
-            impl #impl_generics #ident #ty_generics #where_clause {
-                /// Registers or replaces this value in `GlobalState`.
-                ///
-                /// # Returns
-                ///
-                /// - `::euv::Signal<Self>` - Root-lifetime reactive signal bound to `Self`.
+    /// Implements `impl #impl_generics #struct_ident #ty_generics #where_clause`.
+            impl #impl_generics #struct_ident #ty_generics #where_clause {
+    /// Implements the `provide` operation on [`Self`].
+    ///
+    /// # Returns
+    ///
+    /// - `::euv::Signal<Self>` - A `::euv::Signal<Self>` value.
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 pub fn provide(self) -> ::euv::Signal<Self> {
                     ::euv::GlobalState::provide(self)
                 }
-
-                /// Looks up the registered global `Signal<Self>` if present.
-                ///
-                /// # Returns
-                ///
-                /// - `::core::option::Option<::euv::Signal<Self>>` - Registered global signal if present.
+    /// Implements the `use_global` operation on [`Self`].
+    ///
+    /// # Returns
+    ///
+    /// - `::core::option::Option<::euv::Signal<Self>>` - A `::core::option::Option<::euv::Signal<Self>>` value.
                 #[must_use]
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 pub fn use_global() -> ::core::option::Option<::euv::Signal<Self>> {
                     ::euv::GlobalState::use_state::<Self>()
                 }
-
-                /// Reactively reads a clone of this global state if registered.
-                ///
-                /// # Returns
-                ///
-                /// - `::core::option::Option<Self>` - Current global state value if registered.
+    /// Implements the `get_global` operation on [`Self`].
+    ///
+    /// # Returns
+    ///
+    /// - `::core::option::Option<Self>` - A `::core::option::Option<Self>` value.
                 #[must_use]
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 pub fn get_global() -> ::core::option::Option<Self> {
                     ::euv::GlobalState::get::<Self>()
                 }
-
-                /// Replaces the registered global state value and notifies active subscribers.
-                ///
-                /// # Arguments
-                ///
-                /// - `Self` - Replacement global state value.
-                ///
-                /// # Returns
-                ///
-                /// - `bool` - `true` when updated.
+    /// Implements the `set_global` operation on [`Self`].
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - A `Self` parameter.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - A boolean.
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 pub fn set_global(value: Self) -> bool {
                     ::euv::GlobalState::set(value)
                 }
-
-                /// Mutates the registered global state value in place via `updater`.
-                ///
-                /// # Arguments
-                ///
-                /// - `__EuvStF` - In-place mutation closure.
-                ///
-                /// # Returns
-                ///
-                /// - `bool` - `true` when updated.
-                #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                pub fn update_global<__EuvStF>(updater: __EuvStF) -> bool
-                where
-                    __EuvStF: ::core::ops::FnOnce(&mut Self),
-                {
-                    ::euv::GlobalState::update::<Self, __EuvStF>(updater)
-                }
-
-                /// Subscribes a scope-owned watcher receiving `(&prev, &next)` whenever this global state changes.
-                ///
-                /// # Arguments
-                ///
-                /// - `__EuvStW` - Change observer callback.
-                ///
-                /// # Returns
-                ///
-                /// - `::core::option::Option<::euv::Effect>` - Watcher effect handle if registered.
+    /// Implements the `watch_global` operation on [`Self`].
+    ///
+    /// # Arguments
+    ///
+    /// - `StoreWatcherFn` - A `StoreWatcherFn` parameter.
+    ///
+    /// # Returns
+    ///
+    /// - `::core::option::Option<::euv::Effect>` - A `::core::option::Option<::euv::Effect>` value.
                 #[must_use]
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                pub fn watch_global<__EuvStW>(
-                    handler: __EuvStW,
+                pub fn watch_global<StoreWatcherFn>(
+                    handler: StoreWatcherFn,
                 ) -> ::core::option::Option<::euv::Effect>
                 where
-                    __EuvStW: ::core::ops::FnMut(&Self, &Self) + 'static,
+                    StoreWatcherFn: ::core::ops::FnMut(&Self, &Self) + 'static,
                 {
-                    ::euv::GlobalState::watch::<Self, __EuvStW>(handler)
+                    ::euv::GlobalState::watch::<Self, StoreWatcherFn>(handler)
                 }
             }
         }
@@ -125,30 +103,33 @@ pub(crate) fn expand_store_attr(item: ItemStruct) -> proc_macro2::TokenStream {
 /// - `proc_macro2::TokenStream` - Expanded reactive state expression.
 pub(crate) fn expand_state(input: StateInput) -> proc_macro2::TokenStream {
     match input {
-        StateInput::Local(expr) => {
-            let span: Span = expr.span();
-            quote_spanned! {span=>
-                ::euv::LocalState::new(#expr)
+        StateInput::Local(init_expr) => {
+            let expr_span: Span = init_expr.span();
+            quote_spanned! {expr_span=>
+                ::euv::LocalState::new(#init_expr)
             }
         }
-        StateInput::GlobalLookup(ty) => {
-            let span: Span = ty.span();
-            quote_spanned! {span=>
-                ::euv::GlobalState::use_state::<#ty>()
+        StateInput::GlobalLookup(store_type) => {
+            let type_span: Span = store_type.span();
+            quote_spanned! {type_span=>
+                ::euv::GlobalState::use_state::<#store_type>()
             }
         }
-        StateInput::GlobalInit { ty, init } => {
-            if let Expr::Call(call) = init.as_ref()
-                && call.attrs.is_empty()
-                && call.args.is_empty()
+        StateInput::GlobalInit {
+            ty: store_type,
+            init: init_expr,
+        } => {
+            if let Expr::Call(call_expr) = init_expr.as_ref()
+                && call_expr.attrs.is_empty()
+                && call_expr.args.is_empty()
             {
-                let func: &Expr = call.func.as_ref();
+                let constructor_fn: &Expr = call_expr.func.as_ref();
                 quote! {
-                    ::euv::GlobalState::use_or_init::<#ty, _>(#func)
+                    ::euv::GlobalState::use_or_init::<#store_type, _>(#constructor_fn)
                 }
             } else {
                 quote! {
-                    ::euv::GlobalState::use_or_init::<#ty, _>(|| #init)
+                    ::euv::GlobalState::use_or_init::<#store_type, _>(|| #init_expr)
                 }
             }
         }

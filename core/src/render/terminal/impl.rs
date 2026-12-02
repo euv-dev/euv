@@ -683,7 +683,7 @@ impl TerminalCellGrid {
         if text.is_ascii()
             && raw_bytes[..check_len]
                 .iter()
-                .all(|b: &u8| (0x20..=0x7E).contains(b))
+                .all(|blue_val: &u8| (0x20..=0x7E).contains(blue_val))
         {
             return self.write_printable_ascii_run(col, row, &raw_bytes[..check_len], style_cell);
         }
@@ -739,29 +739,36 @@ impl TerminalCellGrid {
     /// - `u16` - Box width in columns.
     /// - `u16` - Box height in rows.
     /// - `TerminalCell` - Style template supplying foreground, background, bold, and reverse flags.
-    pub fn draw_box(&mut self, x: u16, y: u16, w: u16, h: u16, style_cell: TerminalCell) {
-        if w < 2 || h < 2 {
+    pub fn draw_box(
+        &mut self,
+        pos_x: u16,
+        pos_y: u16,
+        width_val: u16,
+        height_val: u16,
+        style_cell: TerminalCell,
+    ) {
+        if width_val < 2 || height_val < 2 {
             return;
         }
-        let right: u16 = x.saturating_add(w - 1);
-        let bottom: u16 = y.saturating_add(h - 1);
+        let right: u16 = pos_x.saturating_add(width_val - 1);
+        let bottom: u16 = pos_y.saturating_add(height_val - 1);
         let fg: Option<Color> = style_cell.fg_color();
         let bg: Option<Color> = style_cell.bg_color();
         let bold: bool = style_cell.get_bold();
         let rev: bool = style_cell.get_reverse();
         let ul: bool = style_cell.get_underline();
         let _: u16 = self.put_cell(
-            x,
-            y,
+            pos_x,
+            pos_y,
             TerminalCell::styled(TERMINAL_BOX_TOP_LEFT, 1, fg, bg, bold, rev, ul),
         );
         let _: u16 = self.put_cell(
             right,
-            y,
+            pos_y,
             TerminalCell::styled(TERMINAL_BOX_TOP_RIGHT, 1, fg, bg, bold, rev, ul),
         );
         let _: u16 = self.put_cell(
-            x,
+            pos_x,
             bottom,
             TerminalCell::styled(TERMINAL_BOX_BOTTOM_LEFT, 1, fg, bg, bold, rev, ul),
         );
@@ -772,17 +779,17 @@ impl TerminalCellGrid {
         );
         let horiz: TerminalCell =
             TerminalCell::styled(TERMINAL_BOX_HORIZONTAL, 1, fg, bg, bold, rev, ul);
-        let mut cx: u16 = x + 1;
+        let mut cx: u16 = pos_x + 1;
         while cx < right {
-            let _: u16 = self.put_cell(cx, y, horiz);
+            let _: u16 = self.put_cell(cx, pos_y, horiz);
             let _: u16 = self.put_cell(cx, bottom, horiz);
             cx += 1;
         }
         let vert: TerminalCell =
             TerminalCell::styled(TERMINAL_BOX_VERTICAL, 1, fg, bg, bold, rev, ul);
-        let mut cy: u16 = y + 1;
+        let mut cy: u16 = pos_y + 1;
         while cy < bottom {
-            let _: u16 = self.put_cell(x, cy, vert);
+            let _: u16 = self.put_cell(pos_x, cy, vert);
             let _: u16 = self.put_cell(right, cy, vert);
             cy += 1;
         }
@@ -1080,7 +1087,7 @@ impl TerminalRenderer {
         let focused_caret_offset: usize = focused
             .and_then(|id: NodeId| tree.get_node(id))
             .map(|node: &SceneNode| match node.get_kind() {
-                NodeKind::Input(inp) => inp.get_caret(),
+                NodeKind::Input(input_state) => input_state.get_caret(),
                 _ => 0,
             })
             .unwrap_or(0);
@@ -1203,22 +1210,22 @@ impl TerminalRenderer {
     /// - `u16` - Terminal viewport width in columns.
     /// - `u16` - Terminal viewport height in rows.
     /// - `TerminalRenderMode` - Interactive TUI diff mode or static plain-text CLI mode.
-    /// - `&mut W` - Output writer receiving the single batched write.
+    /// - `&mut WriterType` - Output writer receiving the single batched write.
     ///
     /// # Returns
     ///
     /// - `TerminalWriteResult` - Write status, diff stats, and whether double-buffer ownership was swapped.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn render_tree_to_writer<W>(
+    pub fn render_tree_to_writer<WriterType>(
         &mut self,
         tree: &SceneTree,
         cols: u16,
         rows: u16,
         mode: TerminalRenderMode,
-        writer: &mut W,
+        writer: &mut WriterType,
     ) -> TerminalWriteResult
     where
-        W: Write,
+        WriterType: Write,
     {
         let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
         let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
@@ -1495,9 +1502,9 @@ impl TerminalRenderer {
                 }
             };
             let callbacks: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(next_target));
-            for (handler, ev) in callbacks.into_iter() {
-                if let Ok(mut cb) = handler.try_borrow_mut() {
-                    cb(&ev);
+            for (handler, ui_event) in callbacks.into_iter() {
+                if let Ok(mut callback_fn) = handler.try_borrow_mut() {
+                    callback_fn(&ui_event);
                 }
             }
             return TerminalNavAction::FocusMoved(next_target);
@@ -1507,7 +1514,9 @@ impl TerminalRenderer {
             if let Some(scroll_id) = Self::find_first_scroll_view(tree) {
                 let current_y: f32 = tree
                     .get_node(scroll_id)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .map(|scene_node: &SceneNode| {
+                        scene_node.get_layout_box().get_scroll_offset().get_y()
+                    })
                     .unwrap_or(0.0);
                 let next_y: f32 =
                     (current_y + (delta_rows as f32) * TERMINAL_SCROLL_STEP_PX).max(0.0);
@@ -1523,10 +1532,10 @@ impl TerminalRenderer {
                     .get_node(target)
                     .and_then(|node: &SceneNode| node.get_handlers().handler_for(&click_kind));
                 if let Some(handler) = handler_opt
-                    && let Ok(mut cb) = handler.try_borrow_mut()
+                    && let Ok(mut handler_cb) = handler.try_borrow_mut()
                 {
                     let click_ev: UiEvent = UiEvent::new(target, click_kind);
-                    cb(&click_ev);
+                    handler_cb(&click_ev);
                 }
                 return TerminalNavAction::Activated(target);
             }
@@ -1629,7 +1638,7 @@ impl TerminalRenderer {
             || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer
             || node
                 .a11y_props()
-                .is_some_and(|a: A11yProps| a.get_role() == A11yRole::Button)
+                .is_some_and(|alpha_val: A11yProps| alpha_val.get_role() == A11yRole::Button)
     }
 
     /// Returns `true` when a child node is visible for terminal projection.
@@ -1644,10 +1653,11 @@ impl TerminalRenderer {
     /// - `bool` - `true` iff node exists, `display != None`, and `opacity > 0.0`.
     #[must_use]
     fn is_node_visible(tree: &SceneTree, node_id: NodeId) -> bool {
-        tree.get_node(node_id).is_some_and(|c: &SceneNode| {
-            c.style_ref().get_layout().get_display() != Display::None
-                && c.style_ref().get_paint().get_opacity() > 0.0
-        })
+        tree.get_node(node_id)
+            .is_some_and(|scene_node: &SceneNode| {
+                scene_node.style_ref().get_layout().get_display() != Display::None
+                    && scene_node.style_ref().get_paint().get_opacity() > 0.0
+            })
     }
 
     /// Collects direct/descendant display label text for a clickable container button.
@@ -1688,7 +1698,7 @@ impl TerminalRenderer {
             return parts.join(" ");
         }
         node.a11y_props()
-            .map(|a: A11yProps| a.get_label().clone())
+            .map(|alpha_val: A11yProps| alpha_val.get_label().clone())
             .unwrap_or_default()
     }
 
@@ -1706,13 +1716,13 @@ impl TerminalRenderer {
         tree: &SceneTree,
         node_id: NodeId,
         region: TerminalRegion,
-        y: &mut u16,
+        pos_y: &mut u16,
     ) {
-        let x: u16 = region.get_x();
+        let pos_x: u16 = region.get_x();
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
         let focused: Option<NodeId> = region.get_focused();
-        if *y >= max_y || avail_w == 0 {
+        if *pos_y >= max_y || avail_w == 0 {
             return;
         }
         let Some(node) = tree.get_node(node_id) else {
@@ -1749,19 +1759,19 @@ impl TerminalRenderer {
                     } else {
                         format!("[ {content} ]")
                     };
-                    self.write_wrapped_text(region, y, &display_str, template);
+                    self.write_wrapped_text(region, pos_y, &display_str, template);
                 } else {
-                    self.write_wrapped_text(region, y, content.as_str(), template);
+                    self.write_wrapped_text(region, pos_y, content.as_str(), template);
                 }
             }
-            NodeKind::Input(inp) => {
-                let inner: String = if inp.get_value().is_empty() {
-                    inp.get_placeholder().clone()
-                } else if inp.get_password() {
-                    let count: usize = inp.get_value().chars().count();
+            NodeKind::Input(input_state) => {
+                let inner: String = if input_state.get_value().is_empty() {
+                    input_state.get_placeholder().clone()
+                } else if input_state.get_password() {
+                    let count: usize = input_state.get_value().chars().count();
                     "*".repeat(count)
                 } else {
-                    inp.get_value().clone()
+                    input_state.get_value().clone()
                 };
                 let formatted: String = if is_focused {
                     if tree.get_caret_visible() {
@@ -1774,15 +1784,17 @@ impl TerminalRenderer {
                 };
                 let _: u16 = self
                     .get_mut_current()
-                    .write_styled_text(x, *y, avail_w, &formatted, template);
-                *y = y.saturating_add(1);
+                    .write_styled_text(pos_x, *pos_y, avail_w, &formatted, template);
+                *pos_y = pos_y.saturating_add(1);
             }
             NodeKind::Image(img) => {
                 let alt: String = node
                     .a11y_props()
-                    .map(|a: A11yProps| a.get_label().clone())
-                    .filter(|s: &String| !s.is_empty())
-                    .map(|lbl: String| format!("{TERMINAL_IMAGE_FALLBACK_PREFIX}{lbl}]"))
+                    .map(|alpha_val: A11yProps| alpha_val.get_label().clone())
+                    .filter(|text_value: &String| !text_value.is_empty())
+                    .map(|label_str: String| {
+                        format!("{TERMINAL_IMAGE_FALLBACK_PREFIX}{label_str}]")
+                    })
                     .unwrap_or_else(|| {
                         format!(
                             "{TERMINAL_IMAGE_DIM_PREFIX}{}x{}]",
@@ -1792,31 +1804,33 @@ impl TerminalRenderer {
                     });
                 let _: u16 = self
                     .get_mut_current()
-                    .write_styled_text(x, *y, avail_w, &alt, template);
-                *y = y.saturating_add(1);
+                    .write_styled_text(pos_x, *pos_y, avail_w, &alt, template);
+                *pos_y = pos_y.saturating_add(1);
             }
             NodeKind::Canvas(_) => {
                 let alt: String = node
                     .a11y_props()
-                    .map(|a: A11yProps| a.get_label().clone())
-                    .filter(|s: &String| !s.is_empty())
-                    .map(|lbl: String| format!("{TERMINAL_CANVAS_FALLBACK_PREFIX}{lbl}]"))
+                    .map(|first_val: A11yProps| first_val.get_label().clone())
+                    .filter(|content_text: &String| !content_text.is_empty())
+                    .map(|label_text: String| {
+                        format!("{TERMINAL_CANVAS_FALLBACK_PREFIX}{label_text}]")
+                    })
                     .unwrap_or_else(|| TERMINAL_CANVAS_FALLBACK.to_string());
                 let _: u16 = self
                     .get_mut_current()
-                    .write_styled_text(x, *y, avail_w, &alt, template);
-                *y = y.saturating_add(1);
+                    .write_styled_text(pos_x, *pos_y, avail_w, &alt, template);
+                *pos_y = pos_y.saturating_add(1);
             }
             NodeKind::Fragment => {
                 for child_id in tree.children_iter(node_id) {
-                    if *y >= max_y {
+                    if *pos_y >= max_y {
                         break;
                     }
-                    self.project_node(tree, child_id, region, y);
+                    self.project_node(tree, child_id, region, pos_y);
                 }
             }
             NodeKind::ScrollView => {
-                self.project_scroll_view(tree, node_id, region, y);
+                self.project_scroll_view(tree, node_id, region, pos_y);
             }
             NodeKind::View | NodeKind::Portal => {
                 let is_root: bool = node_id == tree.get_root();
@@ -1830,8 +1844,8 @@ impl TerminalRenderer {
                         };
                         let _: u16 = self
                             .get_mut_current()
-                            .write_styled_text(x, *y, avail_w, &formatted, template);
-                        *y = y.saturating_add(1);
+                            .write_styled_text(pos_x, *pos_y, avail_w, &formatted, template);
+                        *pos_y = pos_y.saturating_add(1);
                         return;
                     }
                 }
@@ -1839,11 +1853,11 @@ impl TerminalRenderer {
                     && (paint.get_border().get_width() > 0.0
                         || matches!(node.get_kind(), NodeKind::Portal))
                     && avail_w >= 4
-                    && max_y.saturating_sub(*y) >= 3;
+                    && max_y.saturating_sub(*pos_y) >= 3;
                 if has_border {
-                    let top_y: u16 = *y;
+                    let top_y: u16 = *pos_y;
                     let inner_region: TerminalRegion = TerminalRegion::new(
-                        x.saturating_add(1),
+                        pos_x.saturating_add(1),
                         avail_w.saturating_sub(2),
                         max_y.saturating_sub(1),
                         focused,
@@ -1865,10 +1879,10 @@ impl TerminalRenderer {
                         false,
                     );
                     self.get_mut_current()
-                        .draw_box(x, top_y, avail_w, box_h, border_cell);
-                    *y = top_y.saturating_add(box_h);
+                        .draw_box(pos_x, top_y, avail_w, box_h, border_cell);
+                    *pos_y = top_y.saturating_add(box_h);
                 } else {
-                    self.project_children_flow(tree, node_id, node, region, y);
+                    self.project_children_flow(tree, node_id, node, region, pos_y);
                 }
             }
         }
@@ -1890,9 +1904,9 @@ impl TerminalRenderer {
         node_id: NodeId,
         node: &SceneNode,
         region: TerminalRegion,
-        y: &mut u16,
+        pos_y: &mut u16,
     ) {
-        let x: u16 = region.get_x();
+        let pos_x: u16 = region.get_x();
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
         let focused: Option<NodeId> = region.get_focused();
@@ -1911,7 +1925,7 @@ impl TerminalRenderer {
                 let total_gaps: u16 = count.saturating_sub(1).saturating_mul(TERMINAL_ROW_GAP);
                 let slot_w: u16 = avail_w.saturating_sub(total_gaps) / count;
                 if slot_w >= 2 {
-                    let row_start_y: u16 = *y;
+                    let row_start_y: u16 = *pos_y;
                     let mut max_child_end: u16 = row_start_y;
                     let mut visible_idx: usize = 0;
                     for child_id in tree.children_iter(node_id) {
@@ -1919,8 +1933,8 @@ impl TerminalRenderer {
                             continue;
                         }
                         let cx: u16 =
-                            x.saturating_add((visible_idx as u16).saturating_mul(slot_w + 1));
-                        let rem_w: u16 = avail_w.saturating_sub(cx.saturating_sub(x));
+                            pos_x.saturating_add((visible_idx as u16).saturating_mul(slot_w + 1));
+                        let rem_w: u16 = avail_w.saturating_sub(cx.saturating_sub(pos_x));
                         let col_w: u16 = if visible_idx + 1 == visible_count {
                             rem_w
                         } else {
@@ -1935,17 +1949,17 @@ impl TerminalRenderer {
                         }
                         visible_idx += 1;
                     }
-                    *y = max_child_end;
+                    *pos_y = max_child_end;
                     return;
                 }
             }
         }
         for child_id in tree.children_iter(node_id) {
-            if *y >= max_y {
+            if *pos_y >= max_y {
                 break;
             }
             if Self::is_node_visible(tree, child_id) {
-                self.project_node(tree, child_id, region, y);
+                self.project_node(tree, child_id, region, pos_y);
             }
         }
     }
@@ -1964,10 +1978,10 @@ impl TerminalRenderer {
         tree: &SceneTree,
         node_id: NodeId,
         region: TerminalRegion,
-        y: &mut u16,
+        pos_y: &mut u16,
     ) {
         self.get_mut_tracked_scroll_nodes().push(node_id);
-        let x: u16 = region.get_x();
+        let pos_x: u16 = region.get_x();
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
         let focused: Option<NodeId> = region.get_focused();
@@ -1978,7 +1992,7 @@ impl TerminalRenderer {
             .children_iter(node_id)
             .filter(|cid: &NodeId| Self::is_node_visible(tree, *cid))
             .count();
-        let avail_h: u16 = max_y.saturating_sub(*y);
+        let avail_h: u16 = max_y.saturating_sub(*pos_y);
         if avail_h == 0 || total_visible == 0 {
             return;
         }
@@ -1991,8 +2005,8 @@ impl TerminalRenderer {
         } else {
             avail_w
         };
-        let child_region: TerminalRegion = TerminalRegion::new(x, inner_w, max_y, focused);
-        let start_y: u16 = *y;
+        let child_region: TerminalRegion = TerminalRegion::new(pos_x, inner_w, max_y, focused);
+        let start_y: u16 = *pos_y;
         let mut seen_visible: usize = 0;
         for child_id in tree.children_iter(node_id) {
             if !Self::is_node_visible(tree, child_id) {
@@ -2002,14 +2016,14 @@ impl TerminalRenderer {
                 seen_visible += 1;
                 continue;
             }
-            if *y >= max_y {
+            if *pos_y >= max_y {
                 break;
             }
-            self.project_node(tree, child_id, child_region, y);
+            self.project_node(tree, child_id, child_region, pos_y);
             seen_visible += 1;
         }
         if needs_rail {
-            let rail_x: u16 = x.saturating_add(inner_w);
+            let rail_x: u16 = pos_x.saturating_add(inner_w);
             let total_items: usize = total_visible.max(1);
             let thumb_offset: u16 = ((skip_items * (avail_h as usize)) / total_items)
                 .min((avail_h - 1) as usize) as u16;
@@ -2040,47 +2054,51 @@ impl TerminalRenderer {
     fn write_wrapped_text(
         &mut self,
         region: TerminalRegion,
-        y: &mut u16,
+        pos_y: &mut u16,
         text: &str,
         template: TerminalCell,
     ) {
-        let x: u16 = region.get_x();
+        let pos_x: u16 = region.get_x();
         let avail_w: u16 = region.get_width();
         let max_y: u16 = region.get_max_y();
-        if *y >= max_y || avail_w == 0 {
+        if *pos_y >= max_y || avail_w == 0 {
             return;
         }
         let mut wrote_any_line: bool = false;
         for raw_line in text.split('\n') {
-            if *y >= max_y {
+            if *pos_y >= max_y {
                 break;
             }
             if raw_line.is_empty() {
-                *y = y.saturating_add(1);
+                *pos_y = pos_y.saturating_add(1);
                 wrote_any_line = true;
                 continue;
             }
             let raw_bytes: &[u8] = raw_line.as_bytes();
-            if raw_line.is_ascii() && raw_bytes.iter().all(|b: &u8| (0x20..=0x7E).contains(b)) {
+            if raw_line.is_ascii()
+                && raw_bytes
+                    .iter()
+                    .all(|blue_val: &u8| (0x20..=0x7E).contains(blue_val))
+            {
                 let chunk_len: usize = avail_w as usize;
                 let mut offset: usize = 0;
                 while offset < raw_bytes.len() {
-                    if *y >= max_y {
+                    if *pos_y >= max_y {
                         return;
                     }
                     let end: usize = (offset + chunk_len).min(raw_bytes.len());
                     let _: u16 = self.get_mut_current().write_printable_ascii_run(
-                        x,
-                        *y,
+                        pos_x,
+                        *pos_y,
                         &raw_bytes[offset..end],
                         template,
                     );
                     offset = end;
                     if offset < raw_bytes.len() {
-                        *y = y.saturating_add(1);
+                        *pos_y = pos_y.saturating_add(1);
                     }
                 }
-                *y = y.saturating_add(1);
+                *pos_y = pos_y.saturating_add(1);
                 wrote_any_line = true;
                 continue;
             }
@@ -2100,21 +2118,23 @@ impl TerminalRenderer {
                     continue;
                 }
                 if cur_col.saturating_add(w_u16) > avail_w {
-                    *y = y.saturating_add(1);
-                    if *y >= max_y {
+                    *pos_y = pos_y.saturating_add(1);
+                    if *pos_y >= max_y {
                         return;
                     }
                     cur_col = 0;
                 }
                 let cell: TerminalCell = TerminalCell::from_grapheme(cluster, width, template);
-                let consumed: u16 = self.get_mut_current().put_cell(x + cur_col, *y, cell);
+                let consumed: u16 = self
+                    .get_mut_current()
+                    .put_cell(pos_x + cur_col, *pos_y, cell);
                 cur_col = cur_col.saturating_add(consumed);
             }
-            *y = y.saturating_add(1);
+            *pos_y = pos_y.saturating_add(1);
             wrote_any_line = true;
         }
         if !wrote_any_line {
-            *y = y.saturating_add(1);
+            *pos_y = pos_y.saturating_add(1);
         }
     }
 
@@ -2334,9 +2354,10 @@ impl TerminalRenderer {
             .saturating_add(TERMINAL_COALESCE_GAP_MAX)
             .min(cols.saturating_sub(1));
         while probe <= max_probe {
-            if let (Some(c), Some(p)) = (current.cell(probe, row), previous.cell(probe, row))
-                && !c.is_continuation()
-                && Self::is_cell_dirty(current, previous, probe, row, c, p)
+            if let (Some(char_item), Some(point_val)) =
+                (current.cell(probe, row), previous.cell(probe, row))
+                && !char_item.is_continuation()
+                && Self::is_cell_dirty(current, previous, probe, row, char_item, point_val)
             {
                 return true;
             }
@@ -2372,7 +2393,7 @@ impl TerminalRenderer {
         let Self { last_input_at, .. } = self;
         last_input_at
             .take()
-            .map(|ts: Instant| ts.elapsed().as_secs_f64() * 1000.0)
+            .map(|timestamp_val: Instant| timestamp_val.elapsed().as_secs_f64() * 1000.0)
     }
 
     /// Returns the most recent non-GPU, non-Hz TUI/CLI telemetry snapshot.

@@ -446,7 +446,7 @@ impl RenderBufferPool {
         let in_flight: usize = guard
             .get_slots()
             .iter()
-            .filter(|s: &&PooledRenderBufferSlot| s.get_in_flight())
+            .filter(|source_val: &&PooledRenderBufferSlot| source_val.get_in_flight())
             .count();
         RenderBufferPoolStats::new(
             capacity,
@@ -547,9 +547,13 @@ impl PooledFrameRef {
     /// - `bool` - `true` when both references point to the same underlying allocation.
     #[must_use]
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        let Self { pixels: a, .. } = self;
-        let Self { pixels: b, .. } = other;
-        Arc::ptr_eq(a, b)
+        let Self {
+            pixels: alpha_val, ..
+        } = self;
+        let Self {
+            pixels: blue_val, ..
+        } = other;
+        Arc::ptr_eq(alpha_val, blue_val)
     }
 }
 

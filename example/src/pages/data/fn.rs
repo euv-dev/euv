@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let scroll_y: Signal<f32> = state.get_list_scroll_y();
     let vlist: EuvVirtualList =
         EuvVirtualList::new(DATA_VLIST_ROWS, DATA_VLIST_ROW_H, scroll_y, tokens)
@@ -22,21 +22,23 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let row_label: String = format!("{DATA_ROW_PREFIX}{idx}");
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(DATA_VLIST_ROW_H))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            AlignItems::Center
+            Border::new(live_g.get_border_width(), live_p.get_border())
+        };
+        let text_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(live_p.get_foreground())
+        };
         view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(DATA_VLIST_ROW_H)
-                    padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                    align: AlignItems::Center
-                    border: (live_g.get_border_width(), live_p.get_border())
-                }
+                style: row_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        color: live_p.get_foreground()
-                    }
+                    style: text_fifth_style
                     { row_label }
                 }
             }
@@ -49,9 +51,18 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
         let _: bool = scroll_y.set_if_changed(0.0);
     };
     let scroll_readout = move || -> String {
-        let y: f32 = scroll_y.get();
-        let top_row: usize = (y / DATA_VLIST_ROW_H).floor() as usize;
-        format!("scroll_y={y:.0}px | top_row=#{top_row} / {DATA_VLIST_ROWS}")
+        let pos_y: f32 = scroll_y.get();
+        let top_row: usize = (pos_y / DATA_VLIST_ROW_H).floor() as usize;
+        format!("scroll_y={pos_y:.0}px | top_row=#{top_row} / {DATA_VLIST_ROWS}")
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -59,31 +70,24 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
             tokens: tokens
             subtitle: DATA_VLIST_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_quaternary_style
                 EuvActionRow {
                     EuvButton {
                         label: DATA_BTN_SCROLL_DOWN.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_scroll_down
                     }
                     EuvButton {
                         label: DATA_BTN_SCROLL_TOP.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_scroll_top
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_quaternary_style
                     { scroll_readout }
                 }
                 { list_node }
@@ -103,7 +107,7 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_data_datatable_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let sort_asc: Signal<bool> = state.get_lab_table_sort_asc();
     let selected_row: Signal<Option<usize>> = state.get_lab_table_selected();
     let headers: Vec<String> = vec![
@@ -141,16 +145,22 @@ pub(crate) fn mount_data_datatable_card(state: &ShowcaseState, tokens: ThemeToke
             .unwrap_or_else(|| DATA_TREE_NONE.to_string());
         format!("Sort: {dir} | Selected: {sel}")
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: DATA_DTABLE_TITLE.to_string()
             tokens: tokens
             subtitle: DATA_DTABLE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_tertiary_style
                 EuvDataTable {
                     headers: headers
                     rows: rows
@@ -160,11 +170,7 @@ pub(crate) fn mount_data_datatable_card(state: &ShowcaseState, tokens: ThemeToke
                     selected_row: selected_row
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_tertiary_style
                     { table_readout }
                 }
             }
@@ -229,7 +235,7 @@ pub(crate) fn mount_data_table_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let tree_sel: Signal<Option<String>> = state.get_tree_selected();
     let roots: Vec<EuvTreeNode> = vec![EuvTreeNode::new(
         DATA_TREE_WORKSPACE.to_string(),
@@ -256,21 +262,23 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
     ];
     let progress_rows: Vec<NodeId> = progress_specs
         .iter()
-        .map(|(lbl, val): &(&str, f32)| {
-            let caption: String = (*lbl).to_string();
+        .map(|(label_text, val): &(&str, f32)| {
+            let caption: String = (*label_text).to_string();
             let pct: f32 = *val;
+            let column_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(SPACE_XS)
+            };
+            let text_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.0)
+                TextColor(palette.get_muted_foreground())
+            };
             view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_XS
-                    }
+                    style: column_secondary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_secondary_style
                         { caption }
                     }
                     EuvProgress {
@@ -281,27 +289,29 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
             }
         })
         .collect();
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: DATA_TREE_TITLE.to_string()
             tokens: tokens
             subtitle: DATA_TREE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 EuvTree {
                     roots: roots
                     tokens: tokens
                     selected: tree_sel
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { tree_readout }
                 }
                 ..progress_rows

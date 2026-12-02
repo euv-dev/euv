@@ -262,7 +262,17 @@ impl GameScene for OrderAsyncTickerScene {
         }
         if completed_save {
             let _: bool = status_sig.set_if_changed(ORDER_STATUS_SAVED.to_string());
-            let _: bool = revision_sig.update(|v: &mut u64| *v = v.saturating_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = revision_sig.try_get_untracked() {
+                    {
+                        let item_val: &mut u64 = &mut updated_value;
+                        *item_val = item_val.saturating_add(1);
+                    }
+                    revision_sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         if became_loaded || completed_save {
             flush_effects();
@@ -374,22 +384,20 @@ impl OrderWorkspaceFixture {
         let cfg_mount: OrderFixtureConfig = config;
         let _: NodeId = app.mount(move || {
             let mut ctx: Context = current_context();
-            let root: NodeId = ctx.view(
-                Style::default()
-                    .column()
-                    .width(Length::Percent(100.0))
-                    .height(Length::Percent(100.0))
-                    .padding(Edges::all(16.0))
-                    .gap(10.0)
-                    .background(COLOR_WHITE),
-            );
-            let route_host: NodeId = ctx.view(
-                Style::default()
-                    .column()
-                    .width(Length::Percent(100.0))
-                    .flex_grow(1.0)
-                    .gap(10.0),
-            );
+            let root: NodeId = ctx.view(style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Padding(Edges::all(16.0))
+                Gap(10.0)
+                Background(COLOR_WHITE)
+            });
+            let route_host: NodeId = ctx.view(style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                FlexGrow(1.0)
+                Gap(10.0)
+            });
             let store_builder: Rc<RefCell<OrderStoreState>> = Rc::clone(&store_mount);
             let cfg_builder: OrderFixtureConfig = cfg_mount.clone();
             ctx.bind_children(route_host, move || {
@@ -402,11 +410,10 @@ impl OrderWorkspaceFixture {
                     Self::build_list_route(&store_builder, &cfg_builder, is_loaded, signals)
                 }
             });
-            let pulse: NodeId = ticker_host.mount_viewport(
-                Style::default()
-                    .width(Length::Px(2.0))
-                    .height(Length::Px(2.0)),
-            );
+            let pulse: NodeId = ticker_host.mount_viewport(style! {
+                Width(Length::Px(2.0))
+                Height(Length::Px(2.0))
+            });
             ctx.append(root, route_host);
             ctx.append(root, pulse);
             root
@@ -441,10 +448,11 @@ impl OrderWorkspaceFixture {
         };
         let heading: NodeId = ctx.text(
             heading_label,
-            Style::default()
-                .height(Length::Px(28.0))
-                .font_size(18.0)
-                .color(Color::hex(0x18181B)),
+            style! {
+                Height(Length::Px(28.0))
+                FontSize(18.0)
+                TextColor(Color::hex(0x18181B))
+            },
         );
         let mut head_a11y: A11yProps =
             A11yProps::new(A11yRole::Heading, ORDER_A11Y_HEADING.to_string());
@@ -467,11 +475,12 @@ impl OrderWorkspaceFixture {
                 false,
                 false,
             ),
-            Style::default()
-                .width(Length::Px(260.0))
-                .height(Length::Px(32.0))
-                .padding(Edges::symmetric(4.0, 8.0))
-                .border(1.0, Color::hex(0xD4D4D8)),
+            style! {
+                Width(Length::Px(260.0))
+                Height(Length::Px(32.0))
+                Padding(Edges::symmetric(4.0, 8.0))
+                Border::new(1.0, Color::hex(0xD4D4D8))
+            },
         );
         let mut token_a11y: A11yProps =
             A11yProps::new(A11yRole::TextInput, ORDER_A11Y_API_TOKEN.to_string());
@@ -490,15 +499,14 @@ impl OrderWorkspaceFixture {
             },
             (),
         );
-        let list: NodeId = ctx.scroll_view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Px(340.0))
-                .gap(8.0)
-                .padding(Edges::all(8.0))
-                .border(1.0, Color::hex(0xE4E4E7)),
-        );
+        let list: NodeId = ctx.scroll_view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(340.0))
+            Gap(8.0)
+            Padding(Edges::all(8.0))
+            Border::new(1.0, Color::hex(0xE4E4E7))
+        });
         let mut list_a11y: A11yProps = A11yProps::new(A11yRole::List, ORDER_A11Y_LIST.to_string());
         let _: &mut A11yProps = list_a11y.set_hint(Self::format_hint(
             ORDER_TEST_ID_LIST,
@@ -520,7 +528,9 @@ impl OrderWorkspaceFixture {
             );
             ctx.append(list, row);
         }
-        let unmounted_row: NodeId = ctx.view(Style::default().display(Display::None));
+        let unmounted_row: NodeId = ctx.view(style! {
+            Display::None
+        });
         let mut unmounted_a11y: A11yProps =
             A11yProps::new(A11yRole::ListItem, ORDER_LABEL_UNMOUNTED.to_string());
         let _: &mut A11yProps = unmounted_a11y.set_hint(Self::format_hint(
@@ -559,15 +569,14 @@ impl OrderWorkspaceFixture {
         let title_test_id: String = format!("orders.row.{row_id}.title");
         let qty_test_id: String = format!("orders.row.{row_id}.qty");
         let open_test_id: String = format!("orders.row.{row_id}.open");
-        let row: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .width(Length::Percent(100.0))
-                .height(Length::Px(40.0))
-                .padding(Edges::symmetric(6.0, 10.0))
-                .gap(12.0)
-                .background(Color::hex(0xF4F4F5)),
-        );
+        let row: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            Height(Length::Px(40.0))
+            Padding(Edges::symmetric(6.0, 10.0))
+            Gap(12.0)
+            Background(Color::hex(0xF4F4F5))
+        });
         let mut row_a11y: A11yProps = A11yProps::new(A11yRole::ListItem, row_test_id.clone());
         let _: &mut A11yProps = row_a11y.set_hint(Self::format_hint(
             &row_test_id,
@@ -578,7 +587,10 @@ impl OrderWorkspaceFixture {
         ctx.set_a11y(row, row_a11y);
         let title_node: NodeId = ctx.text(
             format!("{} — {}", rec.get_id(), rec.get_title()),
-            Style::default().font_size(14.0).color(Color::hex(0x18181B)),
+            style! {
+                FontSize(14.0)
+                TextColor(Color::hex(0x18181B))
+            },
         );
         let mut title_a11y: A11yProps = A11yProps::new(A11yRole::Text, title_test_id.clone());
         let _: &mut A11yProps = title_a11y.set_hint(Self::format_hint(
@@ -590,7 +602,10 @@ impl OrderWorkspaceFixture {
         ctx.set_a11y(title_node, title_a11y);
         let qty_node: NodeId = ctx.text(
             format!("Qty: {}", rec.get_quantity()),
-            Style::default().font_size(14.0).color(Color::hex(0x27272A)),
+            style! {
+                FontSize(14.0)
+                TextColor(Color::hex(0x27272A))
+            },
         );
         let mut qty_a11y: A11yProps = A11yProps::new(A11yRole::Text, qty_test_id.clone());
         let _: &mut A11yProps = qty_a11y.set_hint(Self::format_hint(
@@ -600,16 +615,18 @@ impl OrderWorkspaceFixture {
             false,
         ));
         ctx.set_a11y(qty_node, qty_a11y);
-        let open_btn: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .padding(Edges::symmetric(4.0, 12.0))
-                .background(Color::hex(0x18181B))
-                .cursor(CursorIcon::Pointer),
-        );
+        let open_btn: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(4.0, 12.0))
+            Background(Color::hex(0x18181B))
+            CursorIcon::Pointer
+        });
         let open_lbl: NodeId = ctx.text(
             ORDER_LABEL_EDIT.to_string(),
-            Style::default().font_size(13.0).color(COLOR_WHITE),
+            style! {
+                FontSize(13.0)
+                TextColor(COLOR_WHITE)
+            },
         );
         ctx.append(open_btn, open_lbl);
         let mut open_a11y: A11yProps =
@@ -628,7 +645,7 @@ impl OrderWorkspaceFixture {
                 .borrow()
                 .records
                 .iter()
-                .find(|r: &&OrderRecord| r.get_id().as_str() == click_id.as_str())
+                .find(|red_val: &&OrderRecord| red_val.get_id().as_str() == click_id.as_str())
                 .map(OrderRecord::get_quantity)
                 .unwrap_or(1);
             store_click.borrow_mut().active_route = ORDER_ROUTE_EDIT.to_string();
@@ -641,16 +658,18 @@ impl OrderWorkspaceFixture {
         ctx.append(row, qty_node);
         ctx.append(row, open_btn);
         if duplicate_first_btn && row_id == ORDER_DEMO_KEY_001 {
-            let dup_btn: NodeId = ctx.view(
-                Style::default()
-                    .row()
-                    .padding(Edges::symmetric(4.0, 12.0))
-                    .background(Color::hex(0x3F3F46))
-                    .cursor(CursorIcon::Pointer),
-            );
+            let dup_btn: NodeId = ctx.view(style! {
+                FlexDirection::Row
+                Padding(Edges::symmetric(4.0, 12.0))
+                Background(Color::hex(0x3F3F46))
+                CursorIcon::Pointer
+            });
             let dup_lbl: NodeId = ctx.text(
                 ORDER_LABEL_EDIT.to_string(),
-                Style::default().font_size(13.0).color(COLOR_WHITE),
+                style! {
+                    FontSize(13.0)
+                    TextColor(COLOR_WHITE)
+                },
             );
             ctx.append(dup_btn, dup_lbl);
             let mut dup_a11y: A11yProps =
@@ -688,10 +707,11 @@ impl OrderWorkspaceFixture {
         let initial_draft: String = signals.draft_qty.get_untracked();
         let heading: NodeId = ctx.text(
             format!("Edit Order {active_id}"),
-            Style::default()
-                .height(Length::Px(32.0))
-                .font_size(18.0)
-                .color(Color::hex(0x18181B)),
+            style! {
+                Height(Length::Px(32.0))
+                FontSize(18.0)
+                TextColor(Color::hex(0x18181B))
+            },
         );
         let mut head_a11y: A11yProps =
             A11yProps::new(A11yRole::Heading, ORDER_A11Y_HEADING.to_string());
@@ -711,11 +731,12 @@ impl OrderWorkspaceFixture {
                 false,
                 false,
             ),
-            Style::default()
-                .width(Length::Px(240.0))
-                .height(Length::Px(36.0))
-                .padding(Edges::symmetric(6.0, 10.0))
-                .border(1.0, Color::hex(0xD4D4D8)),
+            style! {
+                Width(Length::Px(240.0))
+                Height(Length::Px(36.0))
+                Padding(Edges::symmetric(6.0, 10.0))
+                Border::new(1.0, Color::hex(0xD4D4D8))
+            },
         );
         let mut qty_a11y: A11yProps =
             A11yProps::new(A11yRole::TextInput, ORDER_A11Y_QTY_INPUT.to_string());
@@ -726,23 +747,25 @@ impl OrderWorkspaceFixture {
             false,
         ));
         ctx.set_a11y(qty_input, qty_a11y);
-        ctx.on_change(qty_input, move |ev: &UiEvent| {
-            if let UiEventKind::Change(val) = ev.get_kind() {
+        ctx.on_change(qty_input, move |ui_event: &UiEvent| {
+            if let UiEventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = signals.draft_qty.set_if_changed(val.clone());
             }
         });
-        let save_btn: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .width(Length::Px(180.0))
-                .height(Length::Px(40.0))
-                .padding(Edges::symmetric(8.0, 14.0))
-                .background(Color::hex(0x18181B))
-                .cursor(CursorIcon::Pointer),
-        );
+        let save_btn: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Width(Length::Px(180.0))
+            Height(Length::Px(40.0))
+            Padding(Edges::symmetric(8.0, 14.0))
+            Background(Color::hex(0x18181B))
+            CursorIcon::Pointer
+        });
         let save_lbl: NodeId = ctx.text(
             ORDER_LABEL_SAVE.to_string(),
-            Style::default().font_size(14.0).color(COLOR_WHITE),
+            style! {
+                FontSize(14.0)
+                TextColor(COLOR_WHITE)
+            },
         );
         ctx.append(save_btn, save_lbl);
         let mut save_a11y: A11yProps =
@@ -776,20 +799,29 @@ impl OrderWorkspaceFixture {
                 return;
             }
             if save_delay == 0 {
-                let mut guard: RefMut<'_, OrderStoreState> = store_save.borrow_mut();
-                for rec in guard.records.iter_mut() {
-                    if rec.get_id().as_str() == target_id.as_str() {
-                        let _: &mut OrderRecord = rec.set_quantity(new_qty);
+                {
+                    let mut guard: RefMut<'_, OrderStoreState> = store_save.borrow_mut();
+                    for rec in guard.records.iter_mut() {
+                        if rec.get_id().as_str() == target_id.as_str() {
+                            let _: &mut OrderRecord = rec.set_quantity(new_qty);
+                        }
                     }
+                    guard.save_count = guard.save_count.saturating_add(1);
                 }
-                guard.save_count = guard.save_count.saturating_add(1);
-                drop(guard);
                 let _: bool = signals
                     .status
                     .set_if_changed(ORDER_STATUS_SAVED.to_string());
-                let _: bool = signals
-                    .revision
-                    .update(|v: &mut u64| *v = v.saturating_add(1));
+                let _: bool = {
+                    if let Some(mut updated_value) = (signals.revision).try_get_untracked() {
+                        {
+                            let item_val: &mut u64 = &mut updated_value;
+                            *item_val = item_val.saturating_add(1);
+                        }
+                        (signals.revision).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             } else {
                 store_save.borrow_mut().pending_save = Some(OrderPendingSave {
                     order_id: target_id,
@@ -801,18 +833,20 @@ impl OrderWorkspaceFixture {
                     .set_if_changed(ORDER_STATUS_SAVING.to_string());
             }
         });
-        let back_btn: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .width(Length::Px(180.0))
-                .height(Length::Px(36.0))
-                .padding(Edges::symmetric(6.0, 12.0))
-                .background(Color::hex(0x52525B))
-                .cursor(CursorIcon::Pointer),
-        );
+        let back_btn: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Width(Length::Px(180.0))
+            Height(Length::Px(36.0))
+            Padding(Edges::symmetric(6.0, 12.0))
+            Background(Color::hex(0x52525B))
+            CursorIcon::Pointer
+        });
         let back_lbl: NodeId = ctx.text(
             ORDER_LABEL_BACK.to_string(),
-            Style::default().font_size(14.0).color(COLOR_WHITE),
+            style! {
+                FontSize(14.0)
+                TextColor(COLOR_WHITE)
+            },
         );
         ctx.append(back_btn, back_lbl);
         let mut back_a11y: A11yProps =
@@ -831,7 +865,10 @@ impl OrderWorkspaceFixture {
         });
         let status_node: NodeId = ctx.text(
             signals.status.get_untracked(),
-            Style::default().font_size(14.0).color(Color::hex(0x0F766E)),
+            style! {
+                FontSize(14.0)
+                TextColor(Color::hex(0x0F766E))
+            },
         );
         let mut status_a11y: A11yProps =
             A11yProps::new(A11yRole::Text, ORDER_A11Y_STATUS.to_string());
@@ -854,18 +891,20 @@ impl OrderWorkspaceFixture {
         );
         let mut out: Vec<NodeId> = vec![heading, qty_input, save_btn, back_btn, status_node];
         if config.get_occlude_save_button() {
-            let blocker: NodeId = ctx.portal(
-                Style::default()
-                    .position(Position::Absolute)
-                    .inset(Some(96.0), None, None, Some(0.0))
-                    .width(Length::Percent(100.0))
-                    .height(Length::Px(56.0))
-                    .z_index(100)
-                    .background(Color::rgba(15, 23, 42, 180)),
-            );
+            let blocker: NodeId = ctx.portal(style! {
+                Position::Absolute
+                Inset(Some(96.0), None, None, Some(0.0))
+                Width(Length::Percent(100.0))
+                Height(Length::Px(56.0))
+                ZIndex(100)
+                Background(Color::rgba(15, 23, 42, 180))
+            });
             let blocker_lbl: NodeId = ctx.text(
                 ORDER_LABEL_BLOCKER.to_string(),
-                Style::default().font_size(13.0).color(COLOR_WHITE),
+                style! {
+                    FontSize(13.0)
+                    TextColor(COLOR_WHITE)
+                },
             );
             ctx.append(blocker, blocker_lbl);
             let mut blk_a11y: A11yProps =

@@ -132,11 +132,11 @@ impl Hash for GlyphKey {
     /// # Arguments
     ///
     /// - `&Self` - Quantized glyph lookup key.
-    /// - `&mut H` - Target hasher state.
+    /// - `&mut HasherType` - Target hasher state.
     #[inline(always)]
-    fn hash<H>(&self, state: &mut H)
+    fn hash<HasherType>(&self, state: &mut HasherType)
     where
-        H: Hasher,
+        HasherType: Hasher,
     {
         state.write_u64(self.pack_u64());
     }

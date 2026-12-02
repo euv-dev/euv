@@ -40,13 +40,13 @@ fn collect_horizontal_overflows(app: &App, vw: f32) -> Vec<(f32, f32, String)> {
                 if clipped_by_scroll {
                     continue;
                 }
-                let b: Rect = node.get_layout_box().get_bounds();
-                if b.get_width() > 0.0 && b.right() > vw + 1.5 {
+                let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                if rect_bounds.get_width() > 0.0 && rect_bounds.right() > vw + 1.5 {
                     let tag: String = match node.get_kind() {
-                        NodeKind::Text(t) => format!("Text({t})"),
+                        NodeKind::Text(blend_factor) => format!("Text({blend_factor})"),
                         other => format!("{other:?}"),
                     };
-                    out.push((b.get_x(), b.right(), tag));
+                    out.push((rect_bounds.get_x(), rect_bounds.right(), tag));
                 }
             }
             out
@@ -106,11 +106,11 @@ fn forms_page_interactions_toggle_switch_pin_and_validation() {
     let _: FrameStats = scroll_and_click_label(&mut app, FORMS_BTN_FIX_EMAIL);
     let has_valid: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                n.get_alive()
+            tree.get_nodes().iter().enumerate().any(|(idx, scene_node): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, scene_node.get_generation());
+                scene_node.get_alive()
                     && tree.is_node_visible(nid)
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains(FORMS_STATUS_VALID))
+                    && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step.contains(FORMS_STATUS_VALID))
             })
         },
         false,
@@ -129,11 +129,11 @@ fn controls_page_interactions_switch_tabs_loading_and_steps() {
     let _: FrameStats = scroll_and_click_label(&mut app, CONTROLS_BTN_LOADING_TOGGLE);
     let shows_loading: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                n.get_alive()
+            tree.get_nodes().iter().enumerate().any(|(idx, scene_node): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, scene_node.get_generation());
+                scene_node.get_alive()
                     && tree.is_node_visible(nid)
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains(CONTROLS_LOADING_ACTIVE))
+                    && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step.contains(CONTROLS_LOADING_ACTIVE))
             })
         },
         false,
@@ -184,9 +184,9 @@ fn overlays_page_lazy_mounts_portals_on_open_and_launches_command_palette() {
     navigate_and_settle(&mut app, &state, ROUTE_OVERLAYS);
     let has_eager_modal: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t == OVERLAYS_MODAL_TITLE || t == OVERLAYS_DRAWER_TITLE || t == OVERLAYS_SHEET_TITLE)
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
+                    && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step == OVERLAYS_MODAL_TITLE || time_step == OVERLAYS_DRAWER_TITLE || time_step == OVERLAYS_SHEET_TITLE)
             })
         },
         false,
@@ -231,11 +231,11 @@ fn lab_page_omits_ai_bridge_and_persists_architecture_rtl_and_counter() {
     navigate_and_settle(&mut app, &state, ROUTE_LAB);
     let has_ai_bridge_text: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().enumerate().any(|(idx, n): (usize, &SceneNode)| {
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                n.get_alive()
+            tree.get_nodes().iter().enumerate().any(|(idx, scene_node): (usize, &SceneNode)| {
+                let nid: NodeId = NodeId::new(idx as u32, scene_node.get_generation());
+                scene_node.get_alive()
                     && tree.is_node_visible(nid)
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t.contains("AI Schema") || t.contains("Refresh AI Telemetry"))
+                    && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step.contains("AI Schema") || time_step.contains("Refresh AI Telemetry"))
             })
         },
         false,
@@ -264,28 +264,46 @@ fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
     let _: FrameStats = app.step_frame().unwrap();
     let active_tok: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
     let expected_fg: Color = active_tok.get_palette().get_foreground();
-    let _: bool = state
-        .get_lab_block_scroll_chain()
-        .update(|v: &mut bool| *v = !*v);
-    let _: bool = state.get_lab_rtl_mode().update(|v: &mut bool| *v = !*v);
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_lab_block_scroll_chain()).try_get_untracked() {
+            {
+                let item_val: &mut bool = &mut updated_value;
+                *item_val = !*item_val;
+            }
+            (state.get_lab_block_scroll_chain()).set(updated_value)
+        } else {
+            false
+        }
+    };
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_lab_rtl_mode()).try_get_untracked() {
+            {
+                let tex_v: &mut bool = &mut updated_value;
+                *tex_v = !*tex_v;
+            }
+            (state.get_lab_rtl_mode()).set(updated_value)
+        } else {
+            false
+        }
+    };
     let _: FrameStats = app.step_frame().unwrap();
     let (nested_fg, dir_fg): (Option<Color>, Option<Color>) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut found_nested: Option<Color> = None;
             let mut found_dir: Option<Color> = None;
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if let NodeKind::Text(t) = n.get_kind() {
-                    if t.starts_with("Nested Scroll Row #1") {
-                        found_nested = Some(n.style_ref().get_text().get_color());
-                    } else if t.starts_with("Direction preview (") {
-                        found_dir = Some(n.style_ref().get_text().get_color());
+                if let NodeKind::Text(blend_factor) = item_count.get_kind() {
+                    if blend_factor.starts_with("Nested Scroll Row #1") {
+                        found_nested = Some(item_count.style_ref().get_text().get_color());
+                    } else if blend_factor.starts_with("Direction preview (") {
+                        found_dir = Some(item_count.style_ref().get_text().get_color());
                     }
                 }
             }

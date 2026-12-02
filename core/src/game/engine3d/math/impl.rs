@@ -26,8 +26,12 @@ impl Vec3 {
     ///
     /// - `Self` - Splat vector.
     #[must_use]
-    pub const fn splat(v: f32) -> Self {
-        Self { x: v, y: v, z: v }
+    pub const fn splat(item_val: f32) -> Self {
+        Self {
+            x: item_val,
+            y: item_val,
+            z: item_val,
+        }
     }
 
     /// Scales `self` by scalar `s`.
@@ -42,11 +46,11 @@ impl Vec3 {
     /// - `Self` - Scaled vector.
     #[inline(always)]
     #[must_use]
-    pub fn scale(self, s: f32) -> Self {
+    pub fn scale(self, source_val: f32) -> Self {
         Self {
-            x: self.get_x() * s,
-            y: self.get_y() * s,
-            z: self.get_z() * s,
+            x: self.get_x() * source_val,
+            y: self.get_y() * source_val,
+            z: self.get_z() * source_val,
         }
     }
 
@@ -153,11 +157,11 @@ impl Vec3 {
     /// - `Self` - Interpolated vector.
     #[inline(always)]
     #[must_use]
-    pub fn lerp(self, other: Self, t: f32) -> Self {
+    pub fn lerp(self, other: Self, blend_factor: f32) -> Self {
         Self {
-            x: (other.get_x() - self.get_x()).mul_add(t, self.get_x()),
-            y: (other.get_y() - self.get_y()).mul_add(t, self.get_y()),
-            z: (other.get_z() - self.get_z()).mul_add(t, self.get_z()),
+            x: (other.get_x() - self.get_x()).mul_add(blend_factor, self.get_x()),
+            y: (other.get_y() - self.get_y()).mul_add(blend_factor, self.get_y()),
+            z: (other.get_z() - self.get_z()).mul_add(blend_factor, self.get_z()),
         }
     }
 
@@ -225,11 +229,11 @@ impl Vec3 {
     ///
     /// - `Self` - Normalized linear RGB vector.
     #[must_use]
-    pub fn from_color(c: Color) -> Self {
+    pub fn from_color(color_value: Color) -> Self {
         Self {
-            x: (c.get_r() as f32) / 255.0,
-            y: (c.get_g() as f32) / 255.0,
-            z: (c.get_b() as f32) / 255.0,
+            x: (color_value.get_red() as f32) / 255.0,
+            y: (color_value.get_green() as f32) / 255.0,
+            z: (color_value.get_blue() as f32) / 255.0,
         }
     }
 
@@ -244,10 +248,10 @@ impl Vec3 {
     /// - `u8` - Gamma-encoded sRGB byte.
     #[inline(always)]
     #[must_use]
-    fn aces_channel(v: f32) -> u8 {
-        let x: f32 = v.max(0.0);
-        let num: f32 = x * x.mul_add(2.51, 0.03);
-        let den: f32 = x.mul_add(x.mul_add(2.43, 0.59), 0.14);
+    fn aces_channel(item_val: f32) -> u8 {
+        let pos_x: f32 = item_val.max(0.0);
+        let num: f32 = pos_x * pos_x.mul_add(2.51, 0.03);
+        let den: f32 = pos_x.mul_add(pos_x.mul_add(2.43, 0.59), 0.14);
         let mapped: f32 = num / den;
         let idx: usize = mapped.clamp(0.0, 1.0).mul_add(1024.0, 0.5) as usize;
         LINEAR_TO_SRGB_LUT[idx.min(1024)]
@@ -292,26 +296,26 @@ impl Vec3 {
             unsafe {
                 let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
                 let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
-                let x: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
+                let pos_x: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
                     core::arch::aarch64::vld1q_f32(vals.as_ptr()),
                     zero,
                 );
                 let num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
-                    x,
+                    pos_x,
                     core::arch::aarch64::vfmaq_f32(
                         core::arch::aarch64::vdupq_n_f32(0.03),
-                        x,
+                        pos_x,
                         core::arch::aarch64::vdupq_n_f32(2.51),
                     ),
                 );
                 let den_inner: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
                     core::arch::aarch64::vdupq_n_f32(0.59),
-                    x,
+                    pos_x,
                     core::arch::aarch64::vdupq_n_f32(2.43),
                 );
                 let den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
                     core::arch::aarch64::vdupq_n_f32(0.14),
-                    x,
+                    pos_x,
                     den_inner,
                 );
                 let den_est: core::arch::aarch64::float32x4_t =
@@ -352,23 +356,26 @@ impl Vec3 {
             unsafe {
                 let zero: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.0);
                 let one: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(1.0);
-                let x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
+                let coord_x: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_max_ps(
                     core::arch::x86_64::_mm_loadu_ps(vals.as_ptr()),
                     zero,
                 );
                 let num: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
-                    x,
+                    coord_x,
                     core::arch::x86_64::_mm_add_ps(
-                        core::arch::x86_64::_mm_mul_ps(x, core::arch::x86_64::_mm_set1_ps(2.51)),
+                        core::arch::x86_64::_mm_mul_ps(
+                            coord_x,
+                            core::arch::x86_64::_mm_set1_ps(2.51),
+                        ),
                         core::arch::x86_64::_mm_set1_ps(0.03),
                     ),
                 );
                 let den: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
                     core::arch::x86_64::_mm_mul_ps(
-                        x,
+                        coord_x,
                         core::arch::x86_64::_mm_add_ps(
                             core::arch::x86_64::_mm_mul_ps(
-                                x,
+                                coord_x,
                                 core::arch::x86_64::_mm_set1_ps(2.43),
                             ),
                             core::arch::x86_64::_mm_set1_ps(0.59),
@@ -403,22 +410,28 @@ impl Vec3 {
             unsafe {
                 let zero: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(0.0);
                 let one: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_splat(1.0);
-                let x: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
+                let sample_x: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_pmax(
                     core::arch::wasm32::v128_load(vals.as_ptr().cast()),
                     zero,
                 );
                 let num: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_mul(
-                    x,
+                    sample_x,
                     core::arch::wasm32::f32x4_add(
-                        core::arch::wasm32::f32x4_mul(x, core::arch::wasm32::f32x4_splat(2.51)),
+                        core::arch::wasm32::f32x4_mul(
+                            sample_x,
+                            core::arch::wasm32::f32x4_splat(2.51),
+                        ),
                         core::arch::wasm32::f32x4_splat(0.03),
                     ),
                 );
                 let den: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
                     core::arch::wasm32::f32x4_mul(
-                        x,
+                        sample_x,
                         core::arch::wasm32::f32x4_add(
-                            core::arch::wasm32::f32x4_mul(x, core::arch::wasm32::f32x4_splat(2.43)),
+                            core::arch::wasm32::f32x4_mul(
+                                sample_x,
+                                core::arch::wasm32::f32x4_splat(2.43),
+                            ),
                             core::arch::wasm32::f32x4_splat(0.59),
                         ),
                     ),
@@ -449,12 +462,12 @@ impl Vec3 {
         #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         {
             let mut out: [u32; 4] = [0; 4];
-            for i in 0..4 {
-                let x: f32 = vals[i].max(0.0);
-                let num: f32 = x * x.mul_add(2.51, 0.03);
-                let den: f32 = x.mul_add(x.mul_add(2.43, 0.59), 0.14);
+            for item_index in 0..4 {
+                let value_x: f32 = vals[item_index].max(0.0);
+                let num: f32 = value_x * value_x.mul_add(2.51, 0.03);
+                let den: f32 = value_x.mul_add(value_x.mul_add(2.43, 0.59), 0.14);
                 let idx: u32 = ((num / den).clamp(0.0, 1.0).mul_add(1024.0, 0.5)) as u32;
-                out[i] = idx.min(1024);
+                out[item_index] = idx.min(1024);
             }
             out
         }
@@ -473,18 +486,23 @@ impl Vec3 {
     /// - `([[u8; 4]; 4], [u8; 4])` - Tone-mapped RGBA8 pixels and corresponding Rec.601 luma values.
     #[inline(always)]
     #[must_use]
-    pub fn aces_rgba8_luma_4x(r: [f32; 4], g: [f32; 4], b: [f32; 4]) -> ([[u8; 4]; 4], [u8; 4]) {
-        let ir: [u32; 4] = Self::aces_indices_4x(r);
-        let ig: [u32; 4] = Self::aces_indices_4x(g);
-        let ib: [u32; 4] = Self::aces_indices_4x(b);
+    pub fn aces_rgba8_luma_4x(
+        red_val: [f32; 4],
+        green_val: [f32; 4],
+        blue_val: [f32; 4],
+    ) -> ([[u8; 4]; 4], [u8; 4]) {
+        let ir: [u32; 4] = Self::aces_indices_4x(red_val);
+        let ig: [u32; 4] = Self::aces_indices_4x(green_val);
+        let ib: [u32; 4] = Self::aces_indices_4x(blue_val);
         let mut rgba: [[u8; 4]; 4] = [[0, 0, 0, 255]; 4];
         let mut luma: [u8; 4] = [0; 4];
-        for i in 0..4 {
-            let rv: u8 = LINEAR_TO_SRGB_LUT[ir[i] as usize];
-            let gv: u8 = LINEAR_TO_SRGB_LUT[ig[i] as usize];
-            let bv: u8 = LINEAR_TO_SRGB_LUT[ib[i] as usize];
-            rgba[i] = [rv, gv, bv, 255];
-            luma[i] = (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+        for item_index in 0..4 {
+            let rv: u8 = LINEAR_TO_SRGB_LUT[ir[item_index] as usize];
+            let gv: u8 = LINEAR_TO_SRGB_LUT[ig[item_index] as usize];
+            let bv: u8 = LINEAR_TO_SRGB_LUT[ib[item_index] as usize];
+            rgba[item_index] = [rv, gv, bv, 255];
+            luma[item_index] =
+                (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
         }
         (rgba, luma)
     }
@@ -577,18 +595,18 @@ impl Mul for Mat4 {
     ///
     /// - `Self` - Product matrix.
     fn mul(self, rhs: Self) -> Self {
-        let a: [f32; 16] = self.get_m();
-        let b: [f32; 16] = rhs.get_m();
+        let alpha_val: [f32; 16] = self.get_elements();
+        let blue_val: [f32; 16] = rhs.get_elements();
         let mut out: [f32; 16] = [0.0; 16];
         for col in 0..4 {
             for row in 0..4 {
-                out[col * 4 + row] = a[row] * b[col * 4]
-                    + a[4 + row] * b[col * 4 + 1]
-                    + a[8 + row] * b[col * 4 + 2]
-                    + a[12 + row] * b[col * 4 + 3];
+                out[col * 4 + row] = alpha_val[row] * blue_val[col * 4]
+                    + alpha_val[4 + row] * blue_val[col * 4 + 1]
+                    + alpha_val[8 + row] * blue_val[col * 4 + 2]
+                    + alpha_val[12 + row] * blue_val[col * 4 + 3];
             }
         }
-        Self { m: out }
+        Self { elements: out }
     }
 }
 
@@ -602,7 +620,7 @@ impl Mat4 {
     #[must_use]
     pub const fn identity() -> Self {
         Self {
-            m: [
+            elements: [
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ],
         }
@@ -622,16 +640,16 @@ impl Mat4 {
     /// - `Self` - Perspective projection matrix.
     #[must_use]
     pub fn perspective(fov_rad: f32, aspect: f32, near: f32, far: f32) -> Self {
-        let f: f32 = 1.0 / (fov_rad * 0.5).tan().max(1e-4);
+        let factor_val: f32 = 1.0 / (fov_rad * 0.5).tan().max(1e-4);
         let nf: f32 = 1.0 / (near - far);
         Self {
-            m: [
-                f / aspect.max(0.01),
+            elements: [
+                factor_val / aspect.max(0.01),
                 0.0,
                 0.0,
                 0.0,
                 0.0,
-                f,
+                factor_val,
                 0.0,
                 0.0,
                 0.0,
@@ -659,26 +677,26 @@ impl Mat4 {
     /// - `Self` - View transformation matrix.
     #[must_use]
     pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Self {
-        let f: Vec3 = target.sub(eye).normalize();
-        let s: Vec3 = f.cross(up).normalize();
-        let u: Vec3 = s.cross(f);
+        let vec_value: Vec3 = target.sub(eye).normalize();
+        let direction_vec: Vec3 = vec_value.cross(up).normalize();
+        let position_vec: Vec3 = direction_vec.cross(vec_value);
         Self {
-            m: [
-                s.get_x(),
-                u.get_x(),
-                -f.get_x(),
+            elements: [
+                direction_vec.get_x(),
+                position_vec.get_x(),
+                -vec_value.get_x(),
                 0.0,
-                s.get_y(),
-                u.get_y(),
-                -f.get_y(),
+                direction_vec.get_y(),
+                position_vec.get_y(),
+                -vec_value.get_y(),
                 0.0,
-                s.get_z(),
-                u.get_z(),
-                -f.get_z(),
+                direction_vec.get_z(),
+                position_vec.get_z(),
+                -vec_value.get_z(),
                 0.0,
-                -s.dot(eye),
-                -u.dot(eye),
-                f.dot(eye),
+                -direction_vec.dot(eye),
+                -position_vec.dot(eye),
+                vec_value.dot(eye),
                 1.0,
             ],
         }
@@ -697,21 +715,21 @@ impl Mat4 {
     /// - `Self` - Composed model transform matrix.
     #[must_use]
     pub fn from_trs(position: Vec3, yaw_rad: f32, scale: Vec3) -> Self {
-        let c: f32 = yaw_rad.cos();
-        let s: f32 = yaw_rad.sin();
+        let char_item: f32 = yaw_rad.cos();
+        let source_val: f32 = yaw_rad.sin();
         Self {
-            m: [
-                c * scale.get_x(),
+            elements: [
+                char_item * scale.get_x(),
                 0.0,
-                -s * scale.get_x(),
+                -source_val * scale.get_x(),
                 0.0,
                 0.0,
                 scale.get_y(),
                 0.0,
                 0.0,
-                s * scale.get_z(),
+                source_val * scale.get_z(),
                 0.0,
-                c * scale.get_z(),
+                char_item * scale.get_z(),
                 0.0,
                 position.get_x(),
                 position.get_y(),
@@ -761,7 +779,7 @@ impl Mat4 {
         let sy_sc: f32 = scale.get_y();
         let sz: f32 = scale.get_z();
         Self {
-            m: [
+            elements: [
                 r00 * sx,
                 r10 * sx,
                 r20 * sx,
@@ -794,16 +812,40 @@ impl Mat4 {
     /// - `[f32; 4]` - Homogeneous clip-space coordinates.
     #[inline(always)]
     #[must_use]
-    pub fn mul_point4(&self, p: Vec3) -> [f32; 4] {
-        let m: [f32; 16] = self.get_m();
-        let px: f32 = p.get_x();
-        let py: f32 = p.get_y();
-        let pz: f32 = p.get_z();
+    pub fn mul_point4(&self, vec_value: Vec3) -> [f32; 4] {
+        let matrix_elems: [f32; 16] = self.get_elements();
+        let px: f32 = vec_value.get_x();
+        let py: f32 = vec_value.get_y();
+        let pz: f32 = vec_value.get_z();
         [
-            px.mul_add(m[0], py.mul_add(m[4], pz.mul_add(m[8], m[12]))),
-            px.mul_add(m[1], py.mul_add(m[5], pz.mul_add(m[9], m[13]))),
-            px.mul_add(m[2], py.mul_add(m[6], pz.mul_add(m[10], m[14]))),
-            px.mul_add(m[3], py.mul_add(m[7], pz.mul_add(m[11], m[15]))),
+            px.mul_add(
+                matrix_elems[0],
+                py.mul_add(
+                    matrix_elems[4],
+                    pz.mul_add(matrix_elems[8], matrix_elems[12]),
+                ),
+            ),
+            px.mul_add(
+                matrix_elems[1],
+                py.mul_add(
+                    matrix_elems[5],
+                    pz.mul_add(matrix_elems[9], matrix_elems[13]),
+                ),
+            ),
+            px.mul_add(
+                matrix_elems[2],
+                py.mul_add(
+                    matrix_elems[6],
+                    pz.mul_add(matrix_elems[10], matrix_elems[14]),
+                ),
+            ),
+            px.mul_add(
+                matrix_elems[3],
+                py.mul_add(
+                    matrix_elems[7],
+                    pz.mul_add(matrix_elems[11], matrix_elems[15]),
+                ),
+            ),
         ]
     }
 
@@ -819,15 +861,33 @@ impl Mat4 {
     /// - `Vec3` - Transformed 3D position.
     #[inline(always)]
     #[must_use]
-    pub fn mul_point3(&self, p: Vec3) -> Vec3 {
-        let m: [f32; 16] = self.get_m();
-        let px: f32 = p.get_x();
-        let py: f32 = p.get_y();
-        let pz: f32 = p.get_z();
+    pub fn mul_point3(&self, vec_value: Vec3) -> Vec3 {
+        let matrix_elems: [f32; 16] = self.get_elements();
+        let px: f32 = vec_value.get_x();
+        let py: f32 = vec_value.get_y();
+        let pz: f32 = vec_value.get_z();
         Vec3::new(
-            px.mul_add(m[0], py.mul_add(m[4], pz.mul_add(m[8], m[12]))),
-            px.mul_add(m[1], py.mul_add(m[5], pz.mul_add(m[9], m[13]))),
-            px.mul_add(m[2], py.mul_add(m[6], pz.mul_add(m[10], m[14]))),
+            px.mul_add(
+                matrix_elems[0],
+                py.mul_add(
+                    matrix_elems[4],
+                    pz.mul_add(matrix_elems[8], matrix_elems[12]),
+                ),
+            ),
+            px.mul_add(
+                matrix_elems[1],
+                py.mul_add(
+                    matrix_elems[5],
+                    pz.mul_add(matrix_elems[9], matrix_elems[13]),
+                ),
+            ),
+            px.mul_add(
+                matrix_elems[2],
+                py.mul_add(
+                    matrix_elems[6],
+                    pz.mul_add(matrix_elems[10], matrix_elems[14]),
+                ),
+            ),
         )
     }
 
@@ -843,32 +903,41 @@ impl Mat4 {
     /// - `Vec3` - Linearly transformed 3D vector.
     #[inline(always)]
     #[must_use]
-    pub fn mul_vec3(&self, v: Vec3) -> Vec3 {
-        let m: [f32; 16] = self.get_m();
-        let vx: f32 = v.get_x();
-        let vy: f32 = v.get_y();
-        let vz: f32 = v.get_z();
+    pub fn mul_vec3(&self, vec_value: Vec3) -> Vec3 {
+        let matrix_elems: [f32; 16] = self.get_elements();
+        let vx: f32 = vec_value.get_x();
+        let vy: f32 = vec_value.get_y();
+        let vz: f32 = vec_value.get_z();
         Vec3::new(
-            vx.mul_add(m[0], vy.mul_add(m[4], vz * m[8])),
-            vx.mul_add(m[1], vy.mul_add(m[5], vz * m[9])),
-            vx.mul_add(m[2], vy.mul_add(m[6], vz * m[10])),
+            vx.mul_add(
+                matrix_elems[0],
+                vy.mul_add(matrix_elems[4], vz * matrix_elems[8]),
+            ),
+            vx.mul_add(
+                matrix_elems[1],
+                vy.mul_add(matrix_elems[5], vz * matrix_elems[9]),
+            ),
+            vx.mul_add(
+                matrix_elems[2],
+                vy.mul_add(matrix_elems[6], vz * matrix_elems[10]),
+            ),
         )
     }
 
-    /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D` via Arvo's 18-multiply method (zero corner loop, zero trigonometry).
+    /// Transforms a local `AxisAlignedBox3D` into an enclosing world-space `AxisAlignedBox3D` via Arvo's 18-multiply method (zero corner loop, zero trigonometry).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Affine model transformation matrix.
-    /// - `Aabb3D` - Local-space bounding box.
+    /// - `AxisAlignedBox3D` - Local-space bounding box.
     ///
     /// # Returns
     ///
-    /// - `Aabb3D` - Tight world-space enclosing AABB.
+    /// - `AxisAlignedBox3D` - Tight world-space enclosing axis-aligned bounding box.
     #[inline(always)]
     #[must_use]
-    pub fn transform_aabb(&self, local: Aabb3D) -> Aabb3D {
-        let m: [f32; 16] = self.get_m();
+    pub fn transform_bounds(&self, local: AxisAlignedBox3D) -> AxisAlignedBox3D {
+        let matrix_elems: [f32; 16] = self.get_elements();
         let lmin: Vec3 = local.get_min();
         let lmax: Vec3 = local.get_max();
         let lx0: f32 = lmin.get_x();
@@ -877,31 +946,31 @@ impl Mat4 {
         let lx1: f32 = lmax.get_x();
         let ly1: f32 = lmax.get_y();
         let lz1: f32 = lmax.get_z();
-        let ax0: f32 = m[0] * lx0;
-        let ax1: f32 = m[0] * lx1;
-        let ay0: f32 = m[4] * ly0;
-        let ay1: f32 = m[4] * ly1;
-        let az0: f32 = m[8] * lz0;
-        let az1: f32 = m[8] * lz1;
-        let out_min_x: f32 = m[12] + ax0.min(ax1) + ay0.min(ay1) + az0.min(az1);
-        let out_max_x: f32 = m[12] + ax0.max(ax1) + ay0.max(ay1) + az0.max(az1);
-        let bx0: f32 = m[1] * lx0;
-        let bx1: f32 = m[1] * lx1;
-        let by0: f32 = m[5] * ly0;
-        let by1: f32 = m[5] * ly1;
-        let bz0: f32 = m[9] * lz0;
-        let bz1: f32 = m[9] * lz1;
-        let out_min_y: f32 = m[13] + bx0.min(bx1) + by0.min(by1) + bz0.min(bz1);
-        let out_max_y: f32 = m[13] + bx0.max(bx1) + by0.max(by1) + bz0.max(bz1);
-        let cx0: f32 = m[2] * lx0;
-        let cx1: f32 = m[2] * lx1;
-        let cy0: f32 = m[6] * ly0;
-        let cy1: f32 = m[6] * ly1;
-        let cz0: f32 = m[10] * lz0;
-        let cz1: f32 = m[10] * lz1;
-        let out_min_z: f32 = m[14] + cx0.min(cx1) + cy0.min(cy1) + cz0.min(cz1);
-        let out_max_z: f32 = m[14] + cx0.max(cx1) + cy0.max(cy1) + cz0.max(cz1);
-        Aabb3D::new(
+        let ax0: f32 = matrix_elems[0] * lx0;
+        let ax1: f32 = matrix_elems[0] * lx1;
+        let ay0: f32 = matrix_elems[4] * ly0;
+        let ay1: f32 = matrix_elems[4] * ly1;
+        let az0: f32 = matrix_elems[8] * lz0;
+        let az1: f32 = matrix_elems[8] * lz1;
+        let out_min_x: f32 = matrix_elems[12] + ax0.min(ax1) + ay0.min(ay1) + az0.min(az1);
+        let out_max_x: f32 = matrix_elems[12] + ax0.max(ax1) + ay0.max(ay1) + az0.max(az1);
+        let bx0: f32 = matrix_elems[1] * lx0;
+        let bx1: f32 = matrix_elems[1] * lx1;
+        let by0: f32 = matrix_elems[5] * ly0;
+        let by1: f32 = matrix_elems[5] * ly1;
+        let bz0: f32 = matrix_elems[9] * lz0;
+        let bz1: f32 = matrix_elems[9] * lz1;
+        let out_min_y: f32 = matrix_elems[13] + bx0.min(bx1) + by0.min(by1) + bz0.min(bz1);
+        let out_max_y: f32 = matrix_elems[13] + bx0.max(bx1) + by0.max(by1) + bz0.max(bz1);
+        let cx0: f32 = matrix_elems[2] * lx0;
+        let cx1: f32 = matrix_elems[2] * lx1;
+        let cy0: f32 = matrix_elems[6] * ly0;
+        let cy1: f32 = matrix_elems[6] * ly1;
+        let cz0: f32 = matrix_elems[10] * lz0;
+        let cz1: f32 = matrix_elems[10] * lz1;
+        let out_min_z: f32 = matrix_elems[14] + cx0.min(cx1) + cy0.min(cy1) + cz0.min(cz1);
+        let out_max_z: f32 = matrix_elems[14] + cx0.max(cx1) + cy0.max(cy1) + cz0.max(cz1);
+        AxisAlignedBox3D::new(
             Vec3::new(out_min_x, out_min_y, out_min_z),
             Vec3::new(out_max_x, out_max_y, out_max_z),
         )
@@ -988,7 +1057,7 @@ impl Mat4 {
         let ty: f32 = -(m10 * px + m11 * py + m12 * pz);
         let tz: f32 = -(m20 * px + m21 * py + m22 * pz);
         Self {
-            m: [
+            elements: [
                 m00, m10, m20, 0.0, m01, m11, m21, 0.0, m02, m12, m22, 0.0, tx, ty, tz, 1.0,
             ],
         }
@@ -1066,10 +1135,10 @@ impl Mat4 {
     /// - `Vec3` - Normalized world-space surface normal.
     #[inline(always)]
     #[must_use]
-    pub fn transform_normal_with_basis(n: Vec3, basis: [Vec3; 3]) -> Vec3 {
-        let nx: f32 = n.get_x();
-        let ny: f32 = n.get_y();
-        let nz: f32 = n.get_z();
+    pub fn transform_normal_with_basis(vec_value: Vec3, basis: [Vec3; 3]) -> Vec3 {
+        let nx: f32 = vec_value.get_x();
+        let ny: f32 = vec_value.get_y();
+        let nz: f32 = vec_value.get_z();
         Vec3::new(
             nx.mul_add(
                 basis[0].get_x(),
@@ -1088,13 +1157,13 @@ impl Mat4 {
     }
 }
 
-/// Bounding-box union, centroid, surface area, and ray-slab intersection for `Aabb3D`.
-impl Aabb3D {
-    /// Creates an inverted empty AABB ready to accumulate points via `expand_point`.
+/// Bounding-box union, centroid, surface area, and ray-slab intersection for `AxisAlignedBox3D`.
+impl AxisAlignedBox3D {
+    /// Creates an inverted empty axis-aligned bounding box ready to accumulate points via `expand_point`.
     ///
     /// # Returns
     ///
-    /// - `Self` - Empty AABB.
+    /// - `Self` - Empty axis-aligned bounding box.
     #[must_use]
     pub const fn empty() -> Self {
         Self {
@@ -1107,7 +1176,7 @@ impl Aabb3D {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable AABB.
+    /// - `&Self` - Mutable axis-aligned bounding box.
     /// - `Vec3` - Point to enclose.
     pub fn expand_point(&mut self, point: Vec3) {
         let mn: Vec3 = self.get_min().min(point);
@@ -1120,7 +1189,7 @@ impl Aabb3D {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable AABB.
+    /// - `&Self` - Mutable axis-aligned bounding box.
     /// - `Self` - Other bounding box.
     pub fn expand_box(&mut self, other: Self) {
         let mn: Vec3 = self.get_min().min(other.get_min());
@@ -1129,11 +1198,11 @@ impl Aabb3D {
         self.set_max(mx);
     }
 
-    /// Returns the geometric center of the AABB.
+    /// Returns the geometric center of the axis-aligned bounding box.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - AABB reference.
+    /// - `&Self` - axis-aligned bounding box reference.
     ///
     /// # Returns
     ///
@@ -1147,7 +1216,7 @@ impl Aabb3D {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - AABB reference.
+    /// - `&Self` - axis-aligned bounding box reference.
     ///
     /// # Returns
     ///
@@ -1161,25 +1230,25 @@ impl Aabb3D {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - AABB reference.
+    /// - `&Self` - axis-aligned bounding box reference.
     ///
     /// # Returns
     ///
     /// - `f32` - Non-negative half surface area.
     #[must_use]
     pub fn surface_area(&self) -> f32 {
-        let d: Vec3 = self.get_max().sub(self.get_min());
-        let dx: f32 = d.get_x().max(0.0);
-        let dy: f32 = d.get_y().max(0.0);
-        let dz: f32 = d.get_z().max(0.0);
+        let vec_value: Vec3 = self.get_max().sub(self.get_min());
+        let dx: f32 = vec_value.get_x().max(0.0);
+        let dy: f32 = vec_value.get_y().max(0.0);
+        let dz: f32 = vec_value.get_z().max(0.0);
         dx * dy + dy * dz + dz * dx
     }
 
-    /// Branchless slab Ray-AABB intersection returning entry distance `tmin` or `f32::INFINITY` on miss.
+    /// Branchless slab Ray-axis-aligned bounding box intersection returning entry distance `tmin` or `f32::INFINITY` on miss.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - AABB reference.
+    /// - `&Self` - axis-aligned bounding box reference.
     /// - `Vec3` - Ray origin.
     /// - `Vec3` - Precomputed safe reciprocal ray direction.
     /// - `f32` - Minimum valid distance.
@@ -1211,11 +1280,11 @@ impl Aabb3D {
         }
     }
 
-    /// Branchless slab Ray-AABB intersection returning `true` when `ray` hits within `[t_min, t_max]`.
+    /// Branchless slab Ray-axis-aligned bounding box intersection returning `true` when `ray` hits within `[t_min, t_max]`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - AABB reference.
+    /// - `&Self` - axis-aligned bounding box reference.
     /// - `&Ray3D` - Ray with precomputed inverse direction.
     /// - `f32` - Minimum valid distance.
     /// - `f32` - Maximum valid distance.
@@ -1242,11 +1311,11 @@ impl Ray3D {
     ///
     /// - `f32` - Clamped reciprocal value.
     #[must_use]
-    fn safe_inv(v: f32) -> f32 {
-        if v.abs() < 1e-7 {
-            if v < 0.0 { -1e7 } else { 1e7 }
+    fn safe_inv(item_val: f32) -> f32 {
+        if item_val.abs() < 1e-7 {
+            if item_val < 0.0 { -1e7 } else { 1e7 }
         } else {
-            1.0 / v
+            1.0 / item_val
         }
     }
 
@@ -1258,7 +1327,7 @@ impl Ray3D {
     ///
     /// # Returns
     ///
-    /// - `Vec3` - Reciprocal direction safe for slab ray-AABB intersection.
+    /// - `Vec3` - Reciprocal direction safe for slab ray-axis-aligned bounding box intersection.
     #[must_use]
     pub fn safe_inv_vec(dir: Vec3) -> Vec3 {
         Vec3::new(
@@ -1293,7 +1362,7 @@ impl Ray3D {
     }
 }
 
-/// Gribb-Hartmann 6-plane frustum extraction and AABB visibility testing for `Frustum3D`.
+/// Gribb-Hartmann 6-plane frustum extraction and axis-aligned bounding box visibility testing for `Frustum3D`.
 impl Frustum3D {
     /// Normalizes a 4-component plane equation `(a, b, c, d)`.
     ///
@@ -1305,9 +1374,18 @@ impl Frustum3D {
     ///
     /// - `[f32; 4]` - Unit-normal plane coefficients.
     #[must_use]
-    fn normalize_plane(p: [f32; 4]) -> [f32; 4] {
-        let len: f32 = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt().max(1e-6);
-        [p[0] / len, p[1] / len, p[2] / len, p[3] / len]
+    fn normalize_plane(point_val: [f32; 4]) -> [f32; 4] {
+        let len: f32 = (point_val[0] * point_val[0]
+            + point_val[1] * point_val[1]
+            + point_val[2] * point_val[2])
+            .sqrt()
+            .max(1e-6);
+        [
+            point_val[0] / len,
+            point_val[1] / len,
+            point_val[2] / len,
+            point_val[3] / len,
+        ]
     }
 
     /// Extracts the 6 normalized view-frustum planes from a column-major view-projection matrix.
@@ -1320,12 +1398,32 @@ impl Frustum3D {
     ///
     /// - `Self` - Normalized 6-plane frustum.
     #[must_use]
-    pub fn from_view_proj(vp: &Mat4) -> Self {
-        let m: [f32; 16] = vp.get_m();
-        let r0: [f32; 4] = [m[0], m[4], m[8], m[12]];
-        let r1: [f32; 4] = [m[1], m[5], m[9], m[13]];
-        let r2: [f32; 4] = [m[2], m[6], m[10], m[14]];
-        let r3: [f32; 4] = [m[3], m[7], m[11], m[15]];
+    pub fn from_view_proj(matrix_value: &Mat4) -> Self {
+        let matrix_elems: [f32; 16] = matrix_value.get_elements();
+        let r0: [f32; 4] = [
+            matrix_elems[0],
+            matrix_elems[4],
+            matrix_elems[8],
+            matrix_elems[12],
+        ];
+        let r1: [f32; 4] = [
+            matrix_elems[1],
+            matrix_elems[5],
+            matrix_elems[9],
+            matrix_elems[13],
+        ];
+        let r2: [f32; 4] = [
+            matrix_elems[2],
+            matrix_elems[6],
+            matrix_elems[10],
+            matrix_elems[14],
+        ];
+        let r3: [f32; 4] = [
+            matrix_elems[3],
+            matrix_elems[7],
+            matrix_elems[11],
+            matrix_elems[15],
+        ];
         Self {
             planes: [
                 Self::normalize_plane([r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3]]),
@@ -1338,25 +1436,37 @@ impl Frustum3D {
         }
     }
 
-    /// Returns `true` when `aabb` is at least partially inside the view frustum.
+    /// Returns `true` when `bounds_rect` is at least partially inside the view frustum.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Frustum reference.
-    /// - `&Aabb3D` - World-space AABB to test.
+    /// - `&AxisAlignedBox3D` - World-space axis-aligned bounding box to test.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` if potentially visible, `false` if completely culled.
     #[must_use]
-    pub fn intersects_aabb(&self, aabb: &Aabb3D) -> bool {
-        let mn: Vec3 = aabb.get_min();
-        let mx: Vec3 = aabb.get_max();
-        for p in self.get_planes().iter() {
-            let px: f32 = if p[0] >= 0.0 { mx.get_x() } else { mn.get_x() };
-            let py: f32 = if p[1] >= 0.0 { mx.get_y() } else { mn.get_y() };
-            let pz: f32 = if p[2] >= 0.0 { mx.get_z() } else { mn.get_z() };
-            if p[0] * px + p[1] * py + p[2] * pz + p[3] < 0.0 {
+    pub fn intersects_bounds(&self, bounds_rect: &AxisAlignedBox3D) -> bool {
+        let mn: Vec3 = bounds_rect.get_min();
+        let mx: Vec3 = bounds_rect.get_max();
+        for point_val in self.get_planes().iter() {
+            let px: f32 = if point_val[0] >= 0.0 {
+                mx.get_x()
+            } else {
+                mn.get_x()
+            };
+            let py: f32 = if point_val[1] >= 0.0 {
+                mx.get_y()
+            } else {
+                mn.get_y()
+            };
+            let pz: f32 = if point_val[2] >= 0.0 {
+                mx.get_z()
+            } else {
+                mn.get_z()
+            };
+            if point_val[0] * px + point_val[1] * py + point_val[2] * pz + point_val[3] < 0.0 {
                 return false;
             }
         }
@@ -1470,10 +1580,10 @@ impl Camera3D {
     /// - `f32` - Physical exposure value `EV100`.
     #[must_use]
     pub fn ev100(aperture_fstop: f32, shutter_seconds: f32, iso: f32) -> f32 {
-        let n: f32 = aperture_fstop.max(0.7);
-        let t: f32 = shutter_seconds.max(1e-5);
-        let s: f32 = iso.max(25.0);
-        ((n * n) / t * (100.0 / s)).log2()
+        let item_count: f32 = aperture_fstop.max(0.7);
+        let blend_factor: f32 = shutter_seconds.max(1e-5);
+        let source_val: f32 = iso.max(25.0);
+        ((item_count * item_count) / blend_factor * (100.0 / source_val)).log2()
     }
 
     /// Converts an `EV100` exposure value into a linear HDR scene exposure multiplier.
@@ -1516,7 +1626,7 @@ impl Camera3D {
     /// - `Self` - Interpolated 3D camera.
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
-        let k: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = alpha.clamp(0.0, 1.0);
         let diff: f32 = other.get_yaw() - self.get_yaw();
         let raw_yaw_delta: f32 = diff - (diff / TAU).floor() * TAU;
         let shortest_yaw: f32 = if raw_yaw_delta > PI {
@@ -1525,12 +1635,13 @@ impl Camera3D {
             raw_yaw_delta
         };
         Self {
-            position: self.get_position().lerp(other.get_position(), k),
-            yaw: self.get_yaw() + shortest_yaw * k,
-            pitch: (self.get_pitch() + (other.get_pitch() - self.get_pitch()) * k).clamp(-1.4, 1.4),
-            fov_deg: self.get_fov_deg() + (other.get_fov_deg() - self.get_fov_deg()) * k,
-            near: self.get_near() + (other.get_near() - self.get_near()) * k,
-            far: self.get_far() + (other.get_far() - self.get_far()) * k,
+            position: self.get_position().lerp(other.get_position(), entry_index),
+            yaw: self.get_yaw() + shortest_yaw * entry_index,
+            pitch: (self.get_pitch() + (other.get_pitch() - self.get_pitch()) * entry_index)
+                .clamp(-1.4, 1.4),
+            fov_deg: self.get_fov_deg() + (other.get_fov_deg() - self.get_fov_deg()) * entry_index,
+            near: self.get_near() + (other.get_near() - self.get_near()) * entry_index,
+            far: self.get_far() + (other.get_far() - self.get_far()) * entry_index,
         }
     }
 

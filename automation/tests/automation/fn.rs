@@ -6,46 +6,50 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     let typed: Signal<String> = Signal::new(String::new());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let c_click: Signal<i32> = count;
     let c_text: Signal<i32> = count;
     let t_in: Signal<String> = typed;
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.scroll_view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(20.0))
-                .gap(12.0)
-                .background(COLOR_WHITE),
-        );
-        let btn: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .padding(Edges::symmetric(8.0, 14.0))
-                .background(Color::hex(0x18181B))
-                .radius(6.0)
-                .cursor(CursorIcon::Pointer),
-        );
+        let root: NodeId = ctx.scroll_view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(20.0))
+            Gap(12.0)
+            Background(COLOR_WHITE)
+        });
+        let node_id: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(8.0, 14.0))
+            Background(Color::hex(0x18181B))
+            Radius(6.0)
+            CursorIcon::Pointer
+        });
         let btn_lbl: NodeId = ctx.text(
             "Increment Counter".to_string(),
-            Style::default().font_size(14.0).color(COLOR_WHITE),
+            style! {
+                FontSize(14.0)
+                TextColor(COLOR_WHITE)
+            },
         );
-        ctx.append(btn, btn_lbl);
+        ctx.append(node_id, btn_lbl);
         ctx.set_a11y(
-            btn,
+            node_id,
             A11yProps::new(A11yRole::Button, "Increment Action".to_string()),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
-            let _: bool = c_click.update(|v: &mut i32| *v += 1);
+        ctx.on_click(node_id, move |_: &UiEvent| {
+            let _: bool = c_click.set(c_click.get_untracked() + 1);
         });
         let status: NodeId = ctx.text(
             "Count=0".to_string(),
-            Style::default().font_size(14.0).color(Color::hex(0x18181B)),
+            style! {
+                FontSize(14.0)
+                TextColor(Color::hex(0x18181B))
+            },
         );
         let scene_h: SceneHandle = ctx.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -57,7 +61,7 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
             },
             (),
         );
-        let inp: NodeId = ctx.input(
+        let target_node_id: NodeId = ctx.input(
             InputNodeState::new(
                 String::new(),
                 "Enter handle".to_string(),
@@ -66,20 +70,21 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
                 false,
                 false,
             ),
-            Style::default()
-                .width(Length::Px(260.0))
-                .height(Length::Px(36.0))
-                .padding(Edges::symmetric(6.0, 10.0))
-                .border(1.0, Color::hex(0xD4D4D8)),
+            style! {
+                Width(Length::Px(260.0))
+                Height(Length::Px(36.0))
+                Padding(Edges::symmetric(6.0, 10.0))
+                Border::new(1.0, Color::hex(0xD4D4D8))
+            },
         );
-        ctx.on_change(inp, move |ev: &UiEvent| {
-            if let UiEventKind::Change(val) = ev.get_kind() {
+        ctx.on_change(target_node_id, move |ui_event: &UiEvent| {
+            if let UiEventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = t_in.set_if_changed(val.clone());
             }
         });
-        ctx.append(root, btn);
+        ctx.append(root, node_id);
         ctx.append(root, status);
-        ctx.append(root, inp);
+        ctx.append(root, target_node_id);
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
@@ -330,24 +335,25 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let status_holder: Rc<RefCell<Option<NodeId>>> = Rc::new(RefCell::new(None));
     let status_holder_mount: Rc<RefCell<Option<NodeId>>> = Rc::clone(&status_holder);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(16.0))
-                .gap(8.0),
-        );
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(16.0))
+            Gap(8.0)
+        });
         let title: NodeId = ctx.text(
             "Account Settings".to_string(),
-            Style::default().font_size(16.0),
+            style! {
+                FontSize(16.0)
+            },
         );
         let mut title_a11y: A11yProps =
             A11yProps::new(A11yRole::Heading, "Settings Title".to_string());
@@ -362,12 +368,15 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
                 false,
                 false,
             ),
-            Style::default()
-                .width(Length::Px(220.0))
-                .height(Length::Px(32.0)),
+            style! {
+                Width(Length::Px(220.0))
+                Height(Length::Px(32.0))
+            },
         );
         let token_text: NodeId = ctx.text("ghp_live_token_abc".to_string(), Style::default());
-        let hidden_panel: NodeId = ctx.view(Style::default().display(Display::None));
+        let hidden_panel: NodeId = ctx.view(style! {
+            Display::None
+        });
         let hidden_text: NodeId = ctx.text("Hidden Detail".to_string(), Style::default());
         ctx.append(hidden_panel, hidden_text);
         ctx.get_scene().with_write(
@@ -483,8 +492,8 @@ fn ai_schema_hooks_gestures_clear_input_a11y_and_reactive_telemetry_work() {
             Ok(())
         })
         .on_set_theme(move |scheme: Option<&str>, _mode: Option<&str>| {
-            if let Some(s) = scheme {
-                let _: bool = active_scheme.set(s.to_string());
+            if let Some(source_val) = scheme {
+                let _: bool = active_scheme.set(source_val.to_string());
             }
             Ok(())
         })
@@ -762,31 +771,31 @@ fn test_unified_config_batch_and_uri_protocol() {
     let rtl_sig: Signal<bool> = Signal::new(false);
     let hooks: AiAppHooks = AiAppHooks::new()
         .on_route(move || route_sig.get_untracked())
-        .on_navigate(move |r: &str| {
-            let _: bool = route_sig.set_if_changed(r.to_string());
+        .on_navigate(move |text_value: &str| {
+            let _: bool = route_sig.set_if_changed(text_value.to_string());
             Ok(())
         })
         .on_set_config(move |key: &str, value: &Value| match key {
             "route" => {
-                let s: &str = value
+                let label_str: &str = value
                     .as_str()
                     .ok_or_else(|| "route expects string".to_string())?;
-                let _: bool = route_sig.set_if_changed(s.to_string());
-                Ok(Value::String(s.to_string()))
+                let _: bool = route_sig.set_if_changed(label_str.to_string());
+                Ok(Value::String(label_str.to_string()))
             }
             "theme.mode" => {
-                let s: &str = value
+                let content_text: &str = value
                     .as_str()
                     .ok_or_else(|| "theme.mode expects string".to_string())?;
-                let _: bool = mode_sig.set_if_changed(s.to_string());
-                Ok(Value::String(s.to_string()))
+                let _: bool = mode_sig.set_if_changed(content_text.to_string());
+                Ok(Value::String(content_text.to_string()))
             }
             "lab.rtl" => {
-                let b: bool = value
+                let flag_value: bool = value
                     .as_bool()
                     .ok_or_else(|| "lab.rtl expects bool".to_string())?;
-                let _: bool = rtl_sig.set_if_changed(b);
-                Ok(Value::Bool(b))
+                let _: bool = rtl_sig.set_if_changed(flag_value);
+                Ok(Value::Bool(flag_value))
             }
             other => Err(format!("Unknown config key: {other}")),
         })
@@ -861,18 +870,20 @@ fn test_unified_config_batch_and_uri_protocol() {
 /// Verifies `DevAutomationBridge` HTTP `GET/POST /ai/config` and `POST /ai/batch` routes enforce read-only vs `ReadAndAct` capability gating.
 #[test]
 fn test_dev_bridge_config_and_batch_http_endpoints() {
-    let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
+    #[cfg(not(all(debug_assertions, not(target_arch = "wasm32"))))]
+    drop(mount_test_app());
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     {
+        let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
         let route_sig: Signal<String> = Signal::new("/".to_string());
         let hooks: AiAppHooks = AiAppHooks::new()
             .on_route(move || route_sig.get_untracked())
             .on_set_config(move |key: &str, value: &Value| {
                 if key == "route"
-                    && let Some(r) = value.as_str()
+                    && let Some(red_val) = value.as_str()
                 {
-                    let _: bool = route_sig.set_if_changed(r.to_string());
-                    return Ok(Value::String(r.to_string()));
+                    let _: bool = route_sig.set_if_changed(red_val.to_string());
+                    return Ok(Value::String(red_val.to_string()));
                 }
                 Err(format!("Unknown key: {key}"))
             })

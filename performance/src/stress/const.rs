@@ -21,6 +21,7 @@ pub(crate) const STRESS_GAME2D_480HZ_PACING_NAME: &str = "stress_game2d_480hz_pa
 pub(crate) const STRESS_GAME3D_240HZ_CPU_NAME: &str = "stress_game3d_240hz_stability";
 pub(crate) const STRESS_GAME3D_240HZ_GPU_NAME: &str = "stress_game3d_240hz_stability_gpu";
 pub(crate) const STRESS_GAME3D_480HZ_CITY_HUD_NAME: &str = "stress_game3d_480hz_city_hud_pacing";
+pub(crate) const STRESS_GAME3D_UE5_DENSE_HIZ_NAME: &str = "stress_game3d_ue5_dense_city_240hz";
 pub(crate) const STRESS_COLD_START_TTFF_NAME: &str = "stress_cold_start_ttff";
 
 pub(crate) const BUDGET_144HZ_US: f64 = 6_944.444_444_444_444;
@@ -38,6 +39,7 @@ pub(crate) const STRESS_GAME2D_480HZ_PACING_DEFAULT_ITERS: usize = 240;
 pub(crate) const STRESS_GAME3D_240HZ_CPU_DEFAULT_ITERS: usize = 120;
 pub(crate) const STRESS_GAME3D_240HZ_GPU_DEFAULT_ITERS: usize = 240;
 pub(crate) const STRESS_GAME3D_480HZ_CITY_HUD_DEFAULT_ITERS: usize = 120;
+pub(crate) const STRESS_GAME3D_UE5_DENSE_DEFAULT_ITERS: usize = 96;
 pub(crate) const STRESS_TTFF_DEFAULT_ITERS: usize = 8;
 pub(crate) const STRESS_SCROLL_CARD_TITLE: &str = "High-Refresh Telemetry Card";
 pub(crate) const STRESS_SCROLL_CARD_COPY: &str =

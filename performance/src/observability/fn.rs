@@ -1070,7 +1070,7 @@ pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(
     let evidence_ids: HashSet<&str> = report
         .get_evidence()
         .iter()
-        .map(|ev: &ObservabilityEvidence| ev.get_id().as_str())
+        .map(|ui_event: &ObservabilityEvidence| ui_event.get_id().as_str())
         .collect();
     let mut coverage_status: HashMap<&str, ObservabilityCoverageStatus> = HashMap::new();
     let mut missing_required: bool = false;
@@ -1102,7 +1102,7 @@ pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(
         if metric.get_status() == ObservabilityMetricStatus::Unobservable
             && metric
                 .reason_value()
-                .is_none_or(|r: &str| r.trim().is_empty())
+                .is_none_or(|text_value: &str| text_value.trim().is_empty())
         {
             errors.push(format!(
                 "{}: {}",

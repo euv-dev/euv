@@ -586,8 +586,8 @@ impl ShowcaseState {
     fn default_adaptive_render_profile(
         platform: PlatformKind,
     ) -> (&'static str, &'static str, bool, &'static str, &'static str) {
-        let cfg: RenderConfig = RenderConfig::default();
-        let direct_gpu: bool = cfg.get_direct_gpu_present();
+        let config_spec: RenderConfig = RenderConfig::default();
+        let direct_gpu: bool = config_spec.get_direct_gpu_present();
         match platform {
             PlatformKind::MacOs | PlatformKind::Ios | PlatformKind::IpadOs => {
                 if direct_gpu {
@@ -2762,19 +2762,19 @@ impl ShowcaseState {
             let accent_idx: u8 = (2 + (frame_idx % 4)) as u8;
             let bar_x: usize = (frame_idx * 24) % (width as usize);
             let mut indices: Vec<u8> = vec![0u8; pixel_count];
-            for y in 0..(height as usize) {
-                let row_off: usize = y * (width as usize);
-                let is_band: bool = (42..82).contains(&y);
-                for x in 0..(width as usize) {
-                    let dist: usize = x.abs_diff(bar_x);
+            for pos_y in 0..(height as usize) {
+                let row_off: usize = pos_y * (width as usize);
+                let is_band: bool = (42..82).contains(&pos_y);
+                for pos_x in 0..(width as usize) {
+                    let dist: usize = pos_x.abs_diff(bar_x);
                     let color_idx: u8 = if is_band && dist < 18 {
                         accent_idx
-                    } else if (x / 16 + y / 16 + frame_idx) % 2 == 0 {
+                    } else if (pos_x / 16 + pos_y / 16 + frame_idx) % 2 == 0 {
                         1
                     } else {
                         7
                     };
-                    indices[row_off + x] = color_idx;
+                    indices[row_off + pos_x] = color_idx;
                 }
             }
             let mut frame: GifEncodeFrameInput = GifEncodeFrameInput::default();
@@ -3092,23 +3092,23 @@ impl ShowcaseState {
         let owner_scope: Scope = self.get_state_scope();
         let mgr_act: WasmDynamicManager = self.get_wasm_manager().clone();
         self.get_dynamic_hub()
-            .on_action(move |ev: &DynamicActionEvent| {
+            .on_action(move |ui_event: &DynamicActionEvent| {
                 let dyn_group: DynamicSignals =
                     DynamicSignals::get_or_init(dyn_cell.as_ref(), owner_scope);
                 let action_log: Signal<String> = dyn_group.get_dynamic_action_log();
                 let wasm_status: Signal<String> = dyn_group.get_wasm_fault_status();
                 let summary: String = format!(
                     "{} from {} ({})",
-                    ev.get_action(),
-                    ev.get_source_id(),
-                    ev.get_payload()
+                    ui_event.get_action(),
+                    ui_event.get_source_id(),
+                    ui_event.get_payload()
                 );
                 let _: bool = action_log.set_if_changed(summary);
-                if let Some(target_route) = ev.get_action().strip_prefix("navigate:") {
+                if let Some(target_route) = ui_event.get_action().strip_prefix("navigate:") {
                     let _: bool = route_sig.set_if_changed(target_route.to_string());
-                } else if ev.get_action().as_str() == "return_dynamic" {
+                } else if ui_event.get_action().as_str() == "return_dynamic" {
                     let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
-                } else if ev.get_action().as_str() == "wasm_interact" {
+                } else if ui_event.get_action().as_str() == "wasm_interact" {
                     let scope: WasmDynamicScope = WasmDynamicScope::Partial {
                         slot_id: SLOT_WASM_WIDGET.to_string(),
                     };
@@ -3122,7 +3122,7 @@ impl ShowcaseState {
                             let _: bool = wasm_status.set(format!("WASM event error: {err}"));
                         }
                     }
-                } else if ev.get_action().as_str() == "global_wasm_action" {
+                } else if ui_event.get_action().as_str() == "global_wasm_action" {
                     match mgr_act.dispatch_wasm_event(&WasmDynamicScope::Global, 1) {
                         Ok(next_st) => {
                             let _: bool = wasm_status.set(format!(
@@ -3134,7 +3134,7 @@ impl ShowcaseState {
                                 wasm_status.set(format!("Global WASM event error: {err}"));
                         }
                     }
-                } else if ev.get_action().as_str() == "global_wasm_rollback" {
+                } else if ui_event.get_action().as_str() == "global_wasm_rollback" {
                     match mgr_act.rollback_global("user rollback") {
                         Ok(ver) => {
                             let _: bool = wasm_status.set(format!(
@@ -3147,7 +3147,7 @@ impl ShowcaseState {
                                 wasm_status.set(STATUS_RESTORED_NATIVE_SHELL.to_string());
                         }
                     }
-                } else if ev.get_action().as_str() == "global_wasm_restore" {
+                } else if ui_event.get_action().as_str() == "global_wasm_restore" {
                     mgr_act.restore_native_global();
                     let _: bool = wasm_status.set(STATUS_RESTORED_NATIVE_SHELL.to_string());
                 }
@@ -3201,16 +3201,16 @@ impl ShowcaseState {
             .on_route(move || route_get.get_untracked())
             .on_scheme(move || theme_get.get_scheme().get_untracked().as_str().to_string())
             .on_game_stats(move || {
-                let g: Engine3dSignals =
+                let green_val: Engine3dSignals =
                     Engine3dSignals::get_or_init(e3d_stats_cell.as_ref(), owner_scope);
                 let raw: String = format!(
                     "{{\"preset_idx\":{},\"rt_idx\":{},\"resolution_scale_pct\":{:.1},\"time_of_day\":{:.2},\"camera_mode\":{},\"import_status\":{:?}}}",
-                    g.get_engine3d_preset_idx().get_untracked(),
-                    g.get_engine3d_rt_idx().get_untracked(),
-                    g.get_engine3d_res_scale().get_untracked(),
-                    g.get_engine3d_time_of_day().get_untracked(),
-                    g.get_engine3d_camera_mode().get_untracked(),
-                    g.get_engine3d_import_status().get_untracked()
+                    green_val.get_engine3d_preset_idx().get_untracked(),
+                    green_val.get_engine3d_rt_idx().get_untracked(),
+                    green_val.get_engine3d_res_scale().get_untracked(),
+                    green_val.get_engine3d_time_of_day().get_untracked(),
+                    green_val.get_engine3d_camera_mode().get_untracked(),
+                    green_val.get_engine3d_import_status().get_untracked()
                 );
                 AiSchemaProtocol::parse_json_value(&raw)
             })
@@ -3241,54 +3241,54 @@ impl ShowcaseState {
                 Ok(())
             })
             .on_game_control(move |cmd: &str, payload: &Value| {
-                let g: Engine3dSignals =
+                let geometry_val: Engine3dSignals =
                     Engine3dSignals::get_or_init(e3d_ctrl_cell.as_ref(), owner_scope);
                 let num_val: f64 = payload
                     .as_f64()
-                    .or_else(|| payload.get("value").and_then(|v: &Value| v.as_f64()))
+                    .or_else(|| payload.get("value").and_then(|item_val: &Value| item_val.as_f64()))
                     .unwrap_or(0.0);
                 match cmd {
                     "camera_mode" => {
                         let next_cam: u8 = (num_val.round() as u8).min(3);
-                        let _: bool = g.get_engine3d_camera_mode().set_if_changed(next_cam);
+                        let _: bool = geometry_val.get_engine3d_camera_mode().set_if_changed(next_cam);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"camera_mode\":{next_cam}}}"
                         )))
                     }
                     "preset" => {
                         let next_p: usize = (num_val.round() as usize).min(4);
-                        let _: bool = g.get_engine3d_preset_idx().set_if_changed(next_p);
+                        let _: bool = geometry_val.get_engine3d_preset_idx().set_if_changed(next_p);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"preset_idx\":{next_p}}}"
                         )))
                     }
                     "ray_tracing" => {
                         let next_rt: usize = (num_val.round() as usize).min(3);
-                        let _: bool = g.get_engine3d_rt_idx().set_if_changed(next_rt);
+                        let _: bool = geometry_val.get_engine3d_rt_idx().set_if_changed(next_rt);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"rt_idx\":{next_rt}}}"
                         )))
                     }
                     "resolution_scale" => {
                         let next_s: f32 = (num_val as f32).clamp(40.0, 125.0);
-                        let _: bool = g.get_engine3d_res_scale().set_if_changed(next_s);
+                        let _: bool = geometry_val.get_engine3d_res_scale().set_if_changed(next_s);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"resolution_scale_pct\":{next_s:.1}}}"
                         )))
                     }
                     "time_of_day" => {
                         let next_t: f32 = (num_val as f32).clamp(6.0, 23.0);
-                        let _: bool = g.get_engine3d_time_of_day().set_if_changed(next_t);
+                        let _: bool = geometry_val.get_engine3d_time_of_day().set_if_changed(next_t);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"time_of_day\":{next_t:.2}}}"
                         )))
                     }
                     "import_model" => {
-                        let next_q: u64 = g
+                        let next_q: u64 = geometry_val
                             .get_engine3d_import_queue()
                             .get_untracked()
                             .saturating_add(1);
-                        let _: bool = g.get_engine3d_import_queue().set_if_changed(next_q);
+                        let _: bool = geometry_val.get_engine3d_import_queue().set_if_changed(next_q);
                         Ok(AiSchemaProtocol::parse_json_value(&format!(
                             "{{\"import_queue\":{next_q}}}"
                         )))
@@ -3297,20 +3297,20 @@ impl ShowcaseState {
                 }
             })
             .on_set_config({
-                let st: ShowcaseState = self.clone();
+                let node_style: ShowcaseState = self.clone();
                 move |key: &str, value: &Value| {
-                    let as_bool = |v: &Value| -> Result<bool, String> {
-                        v.as_bool()
+                    let as_bool = |tex_v: &Value| -> Result<bool, String> {
+                        tex_v.as_bool()
                             .ok_or_else(|| format!("Config key '{key}' expects a boolean value"))
                     };
-                    let as_usize = |v: &Value| -> Result<usize, String> {
-                        v.as_u64()
-                            .map(|n: u64| n as usize)
+                    let as_usize = |bary_v: &Value| -> Result<usize, String> {
+                        bary_v.as_u64()
+                            .map(|item_count: u64| item_count as usize)
                             .ok_or_else(|| format!("Config key '{key}' expects an unsigned integer"))
                     };
-                    let as_f32 = |v: &Value| -> Result<f32, String> {
-                        v.as_f64()
-                            .map(|n: f64| n as f32)
+                    let as_f32 = |sample_val: &Value| -> Result<f32, String> {
+                        sample_val.as_f64()
+                            .map(|node_entry: f64| node_entry as f32)
                             .ok_or_else(|| format!("Config key '{key}' expects a numeric value"))
                     };
                     match key {
@@ -3318,7 +3318,7 @@ impl ShowcaseState {
                             let target: &str = value.as_str().ok_or_else(|| {
                                 "Config key 'route' expects a string path".to_string()
                             })?;
-                            let _: bool = st.get_route().set_if_changed(target.to_string());
+                            let _: bool = node_style.get_route().set_if_changed(target.to_string());
                             Ok(Value::String(target.to_string()))
                         }
                         "theme.scheme" => {
@@ -3330,7 +3330,7 @@ impl ShowcaseState {
                                 .find(|ds: &DesignScheme| ds.as_str().eq_ignore_ascii_case(s_name));
                             match matched {
                                 Some(ds) => {
-                                    st.get_theme().select_scheme(ds);
+                                    node_style.get_theme().select_scheme(ds);
                                     Ok(Value::String(ds.as_str().to_string()))
                                 }
                                 None => Err(format!("Unknown design scheme: {s_name}")),
@@ -3347,7 +3347,7 @@ impl ShowcaseState {
                             } else {
                                 return Err(format!("Unknown theme mode: {m_name}"));
                             };
-                            let _: bool = st.get_theme().get_mode().set_if_changed(next_mode);
+                            let _: bool = node_style.get_theme().get_mode().set_if_changed(next_mode);
                             Ok(Value::String(
                                 if next_mode == ThemeMode::Dark {
                                     "Dark"
@@ -3358,42 +3358,42 @@ impl ShowcaseState {
                             ))
                         }
                         "shell.auto_hide_chrome" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_auto_hide_chrome().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value: bool = as_bool(value)?;
+                            let _: bool = node_style.get_auto_hide_chrome().set_if_changed(flag_value);
+                            Ok(Value::Bool(flag_value))
                         }
                         "shell.show_fps_hud" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_show_fps_hud().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let is_matched: bool = as_bool(value)?;
+                            let _: bool = node_style.get_show_fps_hud().set_if_changed(is_matched);
+                            Ok(Value::Bool(is_matched))
                         }
                         "shell.swipe_routing" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_swipe_routing().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let blue_val: bool = as_bool(value)?;
+                            let _: bool = node_style.get_swipe_routing().set_if_changed(blue_val);
+                            Ok(Value::Bool(blue_val))
                         }
                         "shell.reduced_motion" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_reduced_motion().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let byte_val: bool = as_bool(value)?;
+                            let _: bool = node_style.get_reduced_motion().set_if_changed(byte_val);
+                            Ok(Value::Bool(byte_val))
                         }
                         "shell.cmd_palette_open" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_cmd_palette_open().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let bounds_val: bool = as_bool(value)?;
+                            let _: bool = node_style.get_cmd_palette_open().set_if_changed(bounds_val);
+                            Ok(Value::Bool(bounds_val))
                         }
                         "render.adaptive_auto_switch" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_adaptive_auto_switch().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let second_val: bool = as_bool(value)?;
+                            let _: bool = node_style.get_adaptive_auto_switch().set_if_changed(second_val);
+                            Ok(Value::Bool(second_val))
                         }
                         "render.mode_index" => {
-                            let idx: usize = if let Some(s) = value.as_str() {
-                                if s.eq_ignore_ascii_case("Software") {
+                            let idx: usize = if let Some(source_val) = value.as_str() {
+                                if source_val.eq_ignore_ascii_case("Software") {
                                     1
-                                } else if s.eq_ignore_ascii_case("Hardware") {
+                                } else if source_val.eq_ignore_ascii_case("Hardware") {
                                     2
-                                } else if s.eq_ignore_ascii_case("Hybrid") {
+                                } else if source_val.eq_ignore_ascii_case("Hybrid") {
                                     3
                                 } else {
                                     0
@@ -3401,134 +3401,134 @@ impl ShowcaseState {
                             } else {
                                 as_usize(value)?.min(3)
                             };
-                            let _: bool = st.get_render_mode_index().set_if_changed(idx);
+                            let _: bool = node_style.get_render_mode_index().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "window.fullscreen" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_fullscreen().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_primary: bool = as_bool(value)?;
+                            let _: bool = node_style.get_fullscreen().set_if_changed(flag_value_primary);
+                            Ok(Value::Bool(flag_value_primary))
                         }
                         "window.demo_fps_cap_index" => {
                             let idx: usize = as_usize(value)?.min(6);
-                            let _: bool = st.get_demo_fps_cap_index().set_if_changed(idx);
+                            let _: bool = node_style.get_demo_fps_cap_index().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "markdown.selectable" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_markdown_selectable().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_secondary: bool = as_bool(value)?;
+                            let _: bool = node_style.get_markdown_selectable().set_if_changed(flag_value_secondary);
+                            Ok(Value::Bool(flag_value_secondary))
                         }
                         "markdown.lang_tab" => {
                             let idx: usize = as_usize(value)?.min(3);
-                            let _: bool = st.get_markdown_lang_tab().set_if_changed(idx);
+                            let _: bool = node_style.get_markdown_lang_tab().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "charts.category_idx" => {
                             let idx: usize = as_usize(value)?.min(5);
-                            let _: bool = st.get_charts_category_idx().set_if_changed(idx);
+                            let _: bool = node_style.get_charts_category_idx().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "lab.rtl" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_lab_rtl_mode().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_next: bool = as_bool(value)?;
+                            let _: bool = node_style.get_lab_rtl_mode().set_if_changed(flag_value_next);
+                            Ok(Value::Bool(flag_value_next))
                         }
                         "lab.block_scroll_chain" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_lab_block_scroll_chain().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_alt: bool = as_bool(value)?;
+                            let _: bool = node_style.get_lab_block_scroll_chain().set_if_changed(flag_value_alt);
+                            Ok(Value::Bool(flag_value_alt))
                         }
                         "lab.stop_click_bubble" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_lab_stop_click_bubble().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_inner: bool = as_bool(value)?;
+                            let _: bool = node_style.get_lab_stop_click_bubble().set_if_changed(flag_value_inner);
+                            Ok(Value::Bool(flag_value_inner))
                         }
                         "overlays.modal_open" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_modal_open().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_local: bool = as_bool(value)?;
+                            let _: bool = node_style.get_modal_open().set_if_changed(flag_value_local);
+                            Ok(Value::Bool(flag_value_local))
                         }
                         "overlays.drawer_open" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_drawer_open().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_cur: bool = as_bool(value)?;
+                            let _: bool = node_style.get_drawer_open().set_if_changed(flag_value_cur);
+                            Ok(Value::Bool(flag_value_cur))
                         }
                         "overlays.sheet_open" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_sheet_open().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_slot: bool = as_bool(value)?;
+                            let _: bool = node_style.get_sheet_open().set_if_changed(flag_value_slot);
+                            Ok(Value::Bool(flag_value_slot))
                         }
                         "overlays.popover_open" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_popover_open().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_2: bool = as_bool(value)?;
+                            let _: bool = node_style.get_popover_open().set_if_changed(flag_value_2);
+                            Ok(Value::Bool(flag_value_2))
                         }
                         "overlays.toast_visible" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_toast_visible().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_3: bool = as_bool(value)?;
+                            let _: bool = node_style.get_toast_visible().set_if_changed(flag_value_3);
+                            Ok(Value::Bool(flag_value_3))
                         }
                         "overlays.loading_active" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_loading_active().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_4: bool = as_bool(value)?;
+                            let _: bool = node_style.get_loading_active().set_if_changed(flag_value_4);
+                            Ok(Value::Bool(flag_value_4))
                         }
                         "water.fill_pct" => {
                             let pct: f32 = as_f32(value)?.clamp(25.0, 80.0);
-                            let _: bool = st.get_water_fill_pct().set_if_changed(pct);
+                            let _: bool = node_style.get_water_fill_pct().set_if_changed(pct);
                             Ok(Value::from(pct))
                         }
                         "water.viscosity_idx" => {
                             let idx: usize = as_usize(value)?.min(2);
-                            let _: bool = st.get_water_viscosity_idx().set_if_changed(idx);
+                            let _: bool = node_style.get_water_viscosity_idx().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "water.buoyant_enabled" => {
-                            let b: bool = as_bool(value)?;
-                            let _: bool = st.get_water_buoyant_enabled().set_if_changed(b);
-                            Ok(Value::Bool(b))
+                            let flag_value_5: bool = as_bool(value)?;
+                            let _: bool = node_style.get_water_buoyant_enabled().set_if_changed(flag_value_5);
+                            Ok(Value::Bool(flag_value_5))
                         }
                         "engine3d.preset_idx" => {
                             let idx: usize = as_usize(value)?.min(4);
-                            let _: bool = st.get_engine3d_preset_idx().set_if_changed(idx);
+                            let _: bool = node_style.get_engine3d_preset_idx().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "engine3d.rt_idx" => {
                             let idx: usize = as_usize(value)?.min(3);
-                            let _: bool = st.get_engine3d_rt_idx().set_if_changed(idx);
+                            let _: bool = node_style.get_engine3d_rt_idx().set_if_changed(idx);
                             Ok(Value::from(idx as u64))
                         }
                         "engine3d.res_scale" => {
                             let scale: f32 = as_f32(value)?.clamp(40.0, 125.0);
-                            let _: bool = st.get_engine3d_res_scale().set_if_changed(scale);
+                            let _: bool = node_style.get_engine3d_res_scale().set_if_changed(scale);
                             Ok(Value::from(scale))
                         }
                         "engine3d.time_of_day" => {
                             let tod: f32 = as_f32(value)?.clamp(6.0, 23.0);
-                            let _: bool = st.get_engine3d_time_of_day().set_if_changed(tod);
+                            let _: bool = node_style.get_engine3d_time_of_day().set_if_changed(tod);
                             Ok(Value::from(tod))
                         }
                         "engine3d.camera_mode" => {
                             let mode: u8 = (as_usize(value)? as u8).min(3);
-                            let _: bool = st.get_engine3d_camera_mode().set_if_changed(mode);
+                            let _: bool = node_style.get_engine3d_camera_mode().set_if_changed(mode);
                             Ok(Value::from(mode))
                         }
                         "reset_defaults" => {
-                            let b: bool = as_bool(value)?;
-                            if b {
-                                st.reset_preferences_to_defaults();
+                            let flag_value_6: bool = as_bool(value)?;
+                            if flag_value_6 {
+                                node_style.reset_preferences_to_defaults();
                             }
-                            Ok(Value::Bool(b))
+                            Ok(Value::Bool(flag_value_6))
                         }
                         other => Err(format!("Unknown showcase config key: {other}")),
                     }
                 }
             })
             .on_get_config({
-                let st: ShowcaseState = self.clone();
+                let active_style: ShowcaseState = self.clone();
                 move |_keys: &[String]| {
-                    let mode_str: &str = if st.get_theme().get_mode().get_untracked()
+                    let mode_str: &str = if active_style.get_theme().get_mode().get_untracked()
                         == ThemeMode::Dark
                     {
                         "Dark"
@@ -3536,38 +3536,38 @@ impl ShowcaseState {
                         "Light"
                     };
                     let mut parts: Vec<String> = vec![
-                        format!("\"route\":{:?}", st.get_route().get_untracked()),
+                        format!("\"route\":{:?}", active_style.get_route().get_untracked()),
                         format!(
                             "\"theme.scheme\":{:?}",
-                            st.get_theme().get_scheme().get_untracked().as_str()
+                            active_style.get_theme().get_scheme().get_untracked().as_str()
                         ),
                         format!("\"theme.mode\":{:?}", mode_str),
                         format!(
                             "\"shell.auto_hide_chrome\":{}",
-                            st.get_auto_hide_chrome().get_untracked()
+                            active_style.get_auto_hide_chrome().get_untracked()
                         ),
                         format!(
                             "\"shell.show_fps_hud\":{}",
-                            st.get_show_fps_hud().get_untracked()
+                            active_style.get_show_fps_hud().get_untracked()
                         ),
                         format!(
                             "\"shell.swipe_routing\":{}",
-                            st.get_swipe_routing().get_untracked()
+                            active_style.get_swipe_routing().get_untracked()
                         ),
                         format!(
                             "\"shell.reduced_motion\":{}",
-                            st.get_reduced_motion().get_untracked()
+                            active_style.get_reduced_motion().get_untracked()
                         ),
                         format!(
                             "\"shell.cmd_palette_open\":{}",
-                            st.get_cmd_palette_open().get_untracked()
+                            active_style.get_cmd_palette_open().get_untracked()
                         ),
                         format!(
                             "\"render.adaptive_auto_switch\":{}",
-                            st.get_adaptive_auto_switch().get_untracked()
+                            active_style.get_adaptive_auto_switch().get_untracked()
                         ),
                     ];
-                    if let Some(rw) = st.get_render_window_signals().get() {
+                    if let Some(rw) = active_style.get_render_window_signals().get() {
                         parts.push(format!(
                             "\"render.mode_index\":{}",
                             rw.get_render_mode_index().get_untracked()
@@ -3581,7 +3581,7 @@ impl ShowcaseState {
                             rw.get_demo_fps_cap_index().get_untracked()
                         ));
                     }
-                    if let Some(md) = st.get_markdown_signals().get() {
+                    if let Some(md) = active_style.get_markdown_signals().get() {
                         parts.push(format!(
                             "\"markdown.selectable\":{}",
                             md.get_markdown_selectable().get_untracked()
@@ -3591,13 +3591,13 @@ impl ShowcaseState {
                             md.get_markdown_lang_tab().get_untracked()
                         ));
                     }
-                    if let Some(ch) = st.get_charts_signals().get() {
+                    if let Some(ch) = active_style.get_charts_signals().get() {
                         parts.push(format!(
                             "\"charts.category_idx\":{}",
                             ch.get_charts_category_idx().get_untracked()
                         ));
                     }
-                    if let Some(lab) = st.get_lab_signals().get() {
+                    if let Some(lab) = active_style.get_lab_signals().get() {
                         parts.push(format!(
                             "\"lab.rtl\":{}",
                             lab.get_lab_rtl_mode().get_untracked()
@@ -3611,35 +3611,35 @@ impl ShowcaseState {
                             lab.get_lab_stop_click_bubble().get_untracked()
                         ));
                     }
-                    if let Some(ov) = st.get_overlays_signals().get() {
+                    if let Some(overflow_mode) = active_style.get_overlays_signals().get() {
                         parts.push(format!(
                             "\"overlays.modal_open\":{}",
-                            ov.get_modal_open().get_untracked()
+                            overflow_mode.get_modal_open().get_untracked()
                         ));
                         parts.push(format!(
                             "\"overlays.drawer_open\":{}",
-                            ov.get_drawer_open().get_untracked()
+                            overflow_mode.get_drawer_open().get_untracked()
                         ));
                         parts.push(format!(
                             "\"overlays.sheet_open\":{}",
-                            ov.get_sheet_open().get_untracked()
+                            overflow_mode.get_sheet_open().get_untracked()
                         ));
                     }
-                    if let Some(w) = st.get_water_signals().get() {
+                    if let Some(width_val) = active_style.get_water_signals().get() {
                         parts.push(format!(
                             "\"water.fill_pct\":{:.1}",
-                            w.get_fill_pct().get_untracked()
+                            width_val.get_fill_pct().get_untracked()
                         ));
                         parts.push(format!(
                             "\"water.viscosity_idx\":{}",
-                            w.get_viscosity_idx().get_untracked()
+                            width_val.get_viscosity_idx().get_untracked()
                         ));
                         parts.push(format!(
                             "\"water.buoyant_enabled\":{}",
-                            w.get_buoyant_enabled().get_untracked()
+                            width_val.get_buoyant_enabled().get_untracked()
                         ));
                     }
-                    if let Some(e3d) = st.get_engine3d_signals().get() {
+                    if let Some(e3d) = active_style.get_engine3d_signals().get() {
                         parts.push(format!(
                             "\"engine3d.preset_idx\":{}",
                             e3d.get_engine3d_preset_idx().get_untracked()
@@ -3733,7 +3733,7 @@ impl ShowcaseState {
         let current: DesignScheme = self.get_theme().get_scheme().get_untracked();
         let pos: usize = all
             .iter()
-            .position(|s: &DesignScheme| *s == current)
+            .position(|source_val: &DesignScheme| *source_val == current)
             .unwrap_or(0);
         let next: DesignScheme = all[(pos + 1) % all.len()];
         let _: bool = self.get_theme().get_scheme().set_if_changed(next);
@@ -3775,38 +3775,78 @@ impl ShowcaseState {
             let gif_playing: bool = self.get_media_gif().get_untracked().get_playing();
             self.get_bg_snap_gif_playing().set(gif_playing);
             if gif_playing {
-                let _: bool = self.get_media_gif().update(|gif: &mut GifAnimation| {
-                    gif.set_playing(false);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = (self.get_media_gif()).try_get_untracked() {
+                        {
+                            let gif: &mut GifAnimation = &mut updated_value;
+                            gif.set_playing(false);
+                        }
+                        (self.get_media_gif()).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
             let live_playing: bool = self.get_media_live().get_untracked().get_active_motion();
             self.get_bg_snap_live_playing().set(live_playing);
             if live_playing {
-                let _: bool = self.get_media_live().update(|live: &mut LivePhotoAsset| {
-                    live.set_motion_playing(false);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = (self.get_media_live()).try_get_untracked() {
+                        {
+                            let live: &mut LivePhotoAsset = &mut updated_value;
+                            live.set_motion_playing(false);
+                        }
+                        (self.get_media_live()).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
             let video_playing: bool =
                 self.get_media_video().get_untracked().get_state() == PlaybackState::Playing;
             self.get_bg_snap_video_playing().set(video_playing);
             if video_playing {
-                let _: bool = self.get_media_video().update(|video: &mut VideoTrack| {
-                    video.set_state(PlaybackState::Paused);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = (self.get_media_video()).try_get_untracked() {
+                        {
+                            let video: &mut VideoTrack = &mut updated_value;
+                            video.set_state(PlaybackState::Paused);
+                        }
+                        (self.get_media_video()).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
             let audio_playing: bool =
                 self.get_media_audio().get_untracked().get_state() == PlaybackState::Playing;
             self.get_bg_snap_audio_playing().set(audio_playing);
             if audio_playing {
-                let _: bool = self.get_media_audio().update(|audio: &mut AudioTrack| {
-                    audio.set_state(PlaybackState::Paused);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = (self.get_media_audio()).try_get_untracked() {
+                        {
+                            let audio: &mut AudioTrack = &mut updated_value;
+                            audio.set_state(PlaybackState::Paused);
+                        }
+                        (self.get_media_audio()).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
         }
         let _: bool = self.get_bg_frozen().set_if_changed(true);
-        let _: bool = self
-            .get_bg_freeze_count()
-            .update(|count: &mut u32| *count = count.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = (self.get_bg_freeze_count()).try_get_untracked() {
+                {
+                    let count: &mut u32 = &mut updated_value;
+                    *count = count.saturating_add(1);
+                }
+                (self.get_bg_freeze_count()).set(updated_value)
+            } else {
+                false
+            }
+        };
     }
 
     /// Restores the exact pre-background running/playing flags across all showcase game hosts and media players on foreground return.
@@ -3829,29 +3869,69 @@ impl ShowcaseState {
             self.get_water_host().set_paused(false);
         }
         if self.get_bg_snap_gif_playing().replace(false) {
-            let _: bool = self.get_media_gif().update(|gif: &mut GifAnimation| {
-                gif.set_playing(true);
-            });
+            let _: bool = {
+                if let Some(mut updated_value) = (self.get_media_gif()).try_get_untracked() {
+                    {
+                        let gif: &mut GifAnimation = &mut updated_value;
+                        gif.set_playing(true);
+                    }
+                    (self.get_media_gif()).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         if self.get_bg_snap_live_playing().replace(false) {
-            let _: bool = self.get_media_live().update(|live: &mut LivePhotoAsset| {
-                live.set_motion_playing(true);
-            });
+            let _: bool = {
+                if let Some(mut updated_value) = (self.get_media_live()).try_get_untracked() {
+                    {
+                        let live: &mut LivePhotoAsset = &mut updated_value;
+                        live.set_motion_playing(true);
+                    }
+                    (self.get_media_live()).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         if self.get_bg_snap_video_playing().replace(false) {
-            let _: bool = self.get_media_video().update(|video: &mut VideoTrack| {
-                video.set_state(PlaybackState::Playing);
-            });
+            let _: bool = {
+                if let Some(mut updated_value) = (self.get_media_video()).try_get_untracked() {
+                    {
+                        let video: &mut VideoTrack = &mut updated_value;
+                        video.set_state(PlaybackState::Playing);
+                    }
+                    (self.get_media_video()).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         if self.get_bg_snap_audio_playing().replace(false) {
-            let _: bool = self.get_media_audio().update(|audio: &mut AudioTrack| {
-                audio.set_state(PlaybackState::Playing);
-            });
+            let _: bool = {
+                if let Some(mut updated_value) = (self.get_media_audio()).try_get_untracked() {
+                    {
+                        let audio: &mut AudioTrack = &mut updated_value;
+                        audio.set_state(PlaybackState::Playing);
+                    }
+                    (self.get_media_audio()).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         let _: bool = self.get_bg_frozen().set_if_changed(false);
-        let _: bool = self
-            .get_bg_restore_count()
-            .update(|count: &mut u32| *count = count.saturating_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = (self.get_bg_restore_count()).try_get_untracked() {
+                {
+                    let count: &mut u32 = &mut updated_value;
+                    *count = count.saturating_add(1);
+                }
+                (self.get_bg_restore_count()).set(updated_value)
+            } else {
+                false
+            }
+        };
     }
 }
 
@@ -3991,7 +4071,7 @@ impl DemoPhysicsScene {
             let pid: EntityId = world.spawn(EntityTag::Obstacle, Point::new(px, py));
             if let Some(obs) = world.get_entity_mut(pid) {
                 obs.set_body(Some(RigidBody2D::static_body(0.85)));
-                obs.set_collider(Some(Collider2D::aabb(
+                obs.set_collider(Some(Collider2D::axis_aligned_box(
                     52.0,
                     52.0,
                     COLLISION_LAYER_WORLD,
@@ -4228,39 +4308,39 @@ impl GameScene for DemoPhysicsScene {
                 ..
             } = self;
             to_despawn_scratch.clear();
-            for ev in collisions.into_iter() {
+            for ui_event in collisions.into_iter() {
                 let tag_a: Option<EntityTag> = world
-                    .get_entity(ev.get_entity_a())
+                    .get_entity(ui_event.get_entity_a())
                     .map(EntityRecord::get_tag);
                 let tag_b: Option<EntityTag> = world
-                    .get_entity(ev.get_entity_b())
+                    .get_entity(ui_event.get_entity_b())
                     .map(EntityRecord::get_tag);
                 match (tag_a, tag_b) {
                     (Some(EntityTag::Projectile), Some(EntityTag::Enemy)) => {
-                        if let Some(e) = world.get_entity(ev.get_entity_b()) {
+                        if let Some(event_ref) = world.get_entity(ui_event.get_entity_b()) {
                             to_despawn_scratch.push((
-                                ev.get_entity_b(),
-                                e.get_transform().get_position(),
+                                ui_event.get_entity_b(),
+                                event_ref.get_transform().get_position(),
                                 true,
                             ));
                         }
-                        to_despawn_scratch.push((ev.get_entity_a(), Point::default(), false));
+                        to_despawn_scratch.push((ui_event.get_entity_a(), Point::default(), false));
                     }
                     (Some(EntityTag::Enemy), Some(EntityTag::Projectile)) => {
-                        if let Some(e) = world.get_entity(ev.get_entity_a()) {
+                        if let Some(error_val) = world.get_entity(ui_event.get_entity_a()) {
                             to_despawn_scratch.push((
-                                ev.get_entity_a(),
-                                e.get_transform().get_position(),
+                                ui_event.get_entity_a(),
+                                error_val.get_transform().get_position(),
                                 true,
                             ));
                         }
-                        to_despawn_scratch.push((ev.get_entity_b(), Point::default(), false));
+                        to_despawn_scratch.push((ui_event.get_entity_b(), Point::default(), false));
                     }
                     (Some(EntityTag::Projectile), Some(EntityTag::Obstacle)) => {
-                        to_despawn_scratch.push((ev.get_entity_a(), Point::default(), false));
+                        to_despawn_scratch.push((ui_event.get_entity_a(), Point::default(), false));
                     }
                     (Some(EntityTag::Obstacle), Some(EntityTag::Projectile)) => {
-                        to_despawn_scratch.push((ev.get_entity_b(), Point::default(), false));
+                        to_despawn_scratch.push((ui_event.get_entity_b(), Point::default(), false));
                     }
                     (Some(EntityTag::Player), Some(EntityTag::Enemy))
                     | (Some(EntityTag::Enemy), Some(EntityTag::Player)) => {
@@ -4306,9 +4386,10 @@ impl GameScene for DemoPhysicsScene {
         let _: usize = self.get_mut_particles().update(dt);
         let _: Vec<AudioCommand> = self.get_mut_audio().drain();
         if let Some(player) = self.get_world().get_entity(player_id) {
-            let p: Point = player.get_transform().get_position();
-            let vp: Size = self.get_viewport_size();
-            self.get_mut_camera().follow(p, 7.5, dt, vp);
+            let point_coords: Point = player.get_transform().get_position();
+            let box_size: Size = self.get_viewport_size();
+            self.get_mut_camera()
+                .follow(point_coords, 7.5, dt, box_size);
         }
         self.set_ticks(self.get_ticks().saturating_add(1));
         self.set_last_sampled_tick(u64::MAX);
@@ -4399,13 +4480,13 @@ impl GameScene for DemoPhysicsScene {
             } = self;
             match cached_interp.as_ref() {
                 Some(snap) => {
-                    let tr: Option<EntityTransform> = snap
+                    let transform_val: Option<EntityTransform> = snap
                         .get_entities()
                         .iter()
                         .find(|pose: &&EntityPose2D| pose.get_alive() && pose.get_id() == player_id)
                         .map(EntityPose2D::get_transform)
                         .or_else(|| world.get_entity(player_id).map(EntityRecord::get_transform));
-                    (snap.get_camera(), tr)
+                    (snap.get_camera(), transform_val)
                 }
                 None => (
                     *camera,
@@ -4532,6 +4613,7 @@ impl DemoOpenWorld3DScene {
             cached_alpha_milli: i32::MIN,
             cached_dims: (0, 0),
             cached_quality: RenderQualityConfig::default(),
+            last_render_ms: 0.0,
         }
     }
 
@@ -4671,6 +4753,7 @@ impl GameScene for DemoOpenWorld3DScene {
         if !self.ensure_initialized() {
             return;
         }
+        let prev_world_rev: u64 = self.get_world().get_world_revision();
         let signals: Engine3dSignals = self.active_signals();
         let req_seq: u64 = signals.get_engine3d_import_queue().get_untracked();
         if req_seq != self.get_last_import_seq() {
@@ -4721,14 +4804,26 @@ impl GameScene for DemoOpenWorld3DScene {
         world.step_simulation(dt, input, actions);
         let next_tick: u64 = self.get_ticks().saturating_add(1);
         self.set_ticks(next_tick);
-        let next_snap: World3DSnapshot =
-            World3DSnapshot::capture(self.get_world(), next_tick, cam_cut, Vec::new(), Vec::new());
+        let world_changed: bool =
+            cam_cut || self.get_world().get_world_revision() != prev_world_rev;
         if cam_cut {
-            self.get_mut_snapshots().commit_discontinuous(next_snap);
+            let Self {
+                world, snapshots, ..
+            } = self;
+            snapshots.capture_discontinuous_into(|dst: &mut World3DSnapshot| {
+                dst.capture_dynamic_into(world, next_tick, true, &[], &[]);
+            });
         } else {
-            self.get_mut_snapshots().commit(next_snap);
+            let Self {
+                world, snapshots, ..
+            } = self;
+            snapshots.capture_into(|dst: &mut World3DSnapshot| {
+                dst.capture_dynamic_into(world, next_tick, false, &[], &[]);
+            });
         }
-        self.get_mut_gpu_target().mark_world_dirty();
+        if world_changed {
+            self.get_mut_gpu_target().mark_world_dirty();
+        }
     }
 
     /// Updates smoothed FPS telemetry for the 3D HUD overlay without dirtying the 3D world render target.
@@ -4782,7 +4877,13 @@ impl GameScene for DemoOpenWorld3DScene {
             return;
         }
         let signals: Engine3dSignals = self.active_signals();
-        let quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
+        let mut quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
+        let prev_render_ms: f32 = self.get_last_render_ms();
+        if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
+            let _: FramePacingTelemetry3D = self
+                .get_mut_renderer()
+                .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
+        }
         let dpr: f32 = ctx.scale_factor().clamp(1.0, 2.5);
         let preset_boost: f32 = match quality.get_preset() {
             QualityPreset::Low => 1.05,
@@ -4819,14 +4920,14 @@ impl GameScene for DemoOpenWorld3DScene {
                 .record_composite_present(next_fence);
             blitted_pooled = true;
         } else if can_reuse_world {
-            let reused_img: Option<ImageBuffer> = {
+            let reused_ref: Option<PooledFrameRef> = {
                 let Self {
                     cached_world_frame, ..
                 } = self;
                 cached_world_frame.clone()
             };
-            if let Some(cached_img) = reused_img {
-                ctx.draw_image(dst_rect, cached_img);
+            if let Some(cached_ref) = reused_ref {
+                ctx.blit_pooled_frame_ref(dst_rect, &cached_ref);
                 let hud_rev: u64 = self.get_gpu_target().get_hud_revision();
                 let next_reuse: u64 = self
                     .get_gpu_target()
@@ -4839,6 +4940,9 @@ impl GameScene for DemoOpenWorld3DScene {
             }
         }
         if !blitted_pooled {
+            self.set_cached_world_frame(None);
+            #[cfg(not(target_arch = "wasm32"))]
+            let render_started: Instant = Instant::now();
             let pooled_lease: Option<PooledFrameLease> = {
                 let Self {
                     world,
@@ -4858,10 +4962,10 @@ impl GameScene for DemoOpenWorld3DScene {
             };
             if let Some(lease) = pooled_lease {
                 ctx.blit_pooled_frame(dst_rect, &lease);
-                let cached_copy: ImageBuffer = lease.to_image_buffer_copy();
+                let cached_ref: PooledFrameRef = lease.to_frame_ref();
                 lease.submit_in_flight();
                 let _: usize = self.get_frame_pool().retire_fence(next_fence);
-                self.set_cached_world_frame(Some(cached_copy));
+                self.set_cached_world_frame(Some(cached_ref));
                 blitted_pooled = true;
             }
             if !blitted_pooled {
@@ -4871,9 +4975,17 @@ impl GameScene for DemoOpenWorld3DScene {
                     } = self;
                     renderer.render_world(world, vw, vh, &quality)
                 };
-                self.set_cached_world_frame(Some(frame_img.clone()));
                 ctx.draw_image(dst_rect, frame_img);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
+            #[cfg(target_arch = "wasm32")]
+            let measured_ms: f32 = if self.get_smoothed_fps() > 1.0 {
+                1000.0 / self.get_smoothed_fps()
+            } else {
+                16.67
+            };
+            self.set_last_render_ms(measured_ms);
             self.set_cached_world_rev(world_rev);
             self.set_cached_dims((vw, vh));
             self.set_cached_quality(quality);
@@ -4896,14 +5008,15 @@ impl GameScene for DemoOpenWorld3DScene {
             )
         } else {
             format!(
-                "{fps:.0} FPS | 3D {:?} | RT {:?} | {}x{} | Tris {} | Rays {} | BVH {}",
+                "{fps:.0} FPS | 3D {:?} | RT {:?} | {}x{} | Tris {} | Rays {} | Reproj {} | Lights {}",
                 quality.get_preset(),
                 quality.get_ray_tracing(),
                 stats.get_render_width(),
                 stats.get_render_height(),
                 stats.get_triangles_drawn(),
                 stats.get_rays_traced(),
-                stats.get_bvh_nodes()
+                stats.get_probe_reproj_hits(),
+                stats.get_active_local_lights()
             )
         };
         ctx.fill_rounded_rect(

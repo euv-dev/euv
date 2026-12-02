@@ -21,7 +21,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
     assert!(json.contains(target_triple_for_host(TargetArg::Windows)));
     assert!(json.contains(target_triple_for_host(TargetArg::Linux)));
     let plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::All, RenderArg::Hybrid, true);
-    assert_eq!(plans.len(), 27);
+    assert_eq!(plans.len(), 36);
     let check_steps: Vec<BuildStep> = resolve_check_steps(TargetArg::All, Some("euv-core"));
     assert_eq!(check_steps.len(), 9);
     let run_step: BuildStep = resolve_run_step(
@@ -34,14 +34,14 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
         run_step
             .get_args()
             .iter()
-            .any(|a: &String| a == "--software")
+            .any(|text_value: &String| text_value == "--software")
     );
 }
 
 #[test]
 fn cli_doctor_and_project_scaffolding_work_end_to_end() {
     let report: DoctorReport = collect_doctor_report();
-    assert_eq!(report.get_targets().len(), 27);
+    assert_eq!(report.get_targets().len(), 36);
     assert!(report.get_rustc_version().contains("rustc"));
     let formatted: String = format_doctor_report(&report);
     assert!(formatted.contains("macos"));
@@ -108,7 +108,8 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(
         files
             .iter()
-            .all(|f: &String| !f.ends_with(".js") && !f.ends_with(".d.ts"))
+            .all(|text_value: &String| !text_value.ends_with(".js")
+                && !text_value.ends_with(".d.ts"))
     );
     assert!(files.contains(&"index.html".to_string()));
     assert!(files.contains(&"app_bg.wasm".to_string()));
@@ -226,8 +227,9 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     let run_watch_json: String = execute_cli(&run_watch_cli).unwrap();
     assert!(run_watch_json.contains("\"port\": 9091"));
     assert!(run_watch_json.contains("\"release\": true"));
-    let mut cfg: DevServerConfig = DevServerConfig::default();
-    cfg.set_target(DevTargetArg::Docs)
+    let mut config_spec: DevServerConfig = DevServerConfig::default();
+    config_spec
+        .set_target(DevTargetArg::Docs)
         .set_src_dir(src.clone())
         .set_out_dir(out.clone())
         .set_title(Some("Hot Reload Docs".to_string()))
@@ -235,7 +237,7 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
         .set_port(0)
         .set_poll_ms(60)
         .set_enable_ota(true);
-    let mut handle: DevServerHandle = start_dev_server(cfg).unwrap();
+    let mut handle: DevServerHandle = start_dev_server(config_spec).unwrap();
     let addr: SocketAddr = handle.address();
     let options_resp: String = http_request_string(addr, "OPTIONS", "/docs/guide/hot/");
     assert!(options_resp.contains("204 No Content"));
@@ -251,7 +253,7 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     let ota_wasm_resp: Vec<u8> = http_get_bytes(addr, OTA_MODULE_ENDPOINT);
     let body_pos: usize = ota_wasm_resp
         .windows(4)
-        .position(|w: &[u8]| w == b"\r\n\r\n")
+        .position(|width_val: &[u8]| width_val == b"\r\n\r\n")
         .unwrap()
         + 4;
     let wasm_payload: &[u8] = &ota_wasm_resp[body_pos..];
@@ -269,8 +271,8 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     assert!(header_line.contains("200 OK"));
     loop {
         let mut line: String = String::new();
-        let n: usize = sse_reader.read_line(&mut line).unwrap();
-        if n == 0 || line.starts_with(": connected") {
+        let item_count: usize = sse_reader.read_line(&mut line).unwrap();
+        if item_count == 0 || line.starts_with(": connected") {
             break;
         }
     }
@@ -501,9 +503,19 @@ fn cli_parses_and_plans_all_extended_multi_platform_targets() {
         assert!(dev_json.contains("\"enable_ota\": true"));
     }
     let tui_run: BuildStep = resolve_run_step(TargetArg::Tui, RenderArg::Auto, false, None);
-    assert!(tui_run.get_args().iter().any(|a: &String| a == "--tui"));
+    assert!(
+        tui_run
+            .get_args()
+            .iter()
+            .any(|text_value: &String| text_value == "--tui")
+    );
     let cli_run: BuildStep = resolve_run_step(TargetArg::Cli, RenderArg::Auto, false, None);
-    assert!(cli_run.get_args().iter().any(|a: &String| a == "--cli"));
+    assert!(
+        cli_run
+            .get_args()
+            .iter()
+            .any(|label_str: &String| label_str == "--cli")
+    );
 }
 
 #[cfg(feature = "update-server")]
@@ -979,7 +991,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     let _: usize = io::Read::read_to_end(&mut range_stream, &mut range_buf).unwrap();
     let range_head_pos: usize = range_buf
         .windows(4)
-        .position(|w: &[u8]| w == b"\r\n\r\n")
+        .position(|width_val: &[u8]| width_val == b"\r\n\r\n")
         .unwrap();
     let range_head: String = String::from_utf8_lossy(&range_buf[..range_head_pos]).into_owned();
     let range_body: &[u8] = &range_buf[range_head_pos + 4..];
@@ -1065,9 +1077,12 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
                         loop {
                             match io::Read::read(&mut client, &mut tmp) {
                                 Ok(0) => return,
-                                Ok(n) => {
-                                    req_buf.extend_from_slice(&tmp[..n]);
-                                    if req_buf.windows(4).any(|w: &[u8]| w == b"\r\n\r\n") {
+                                Ok(item_count) => {
+                                    req_buf.extend_from_slice(&tmp[..item_count]);
+                                    if req_buf
+                                        .windows(4)
+                                        .any(|width_val: &[u8]| width_val == b"\r\n\r\n")
+                                    {
                                         break;
                                     }
                                 }
@@ -1075,16 +1090,16 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
                             }
                         }
                         let req_str: String = String::from_utf8_lossy(&req_buf).into_owned();
-                        let mut lines = req_str.lines();
+                        let mut lines: Lines<'_> = req_str.lines();
                         let first: &str = lines.next().unwrap_or("");
-                        let mut parts = first.split_whitespace();
+                        let mut parts: SplitWhitespace<'_> = first.split_whitespace();
                         let method: &str = parts.next().unwrap_or("GET");
                         let raw_target: &str = parts.next().unwrap_or("/");
                         let version: &str = parts.next().unwrap_or("HTTP/1.1");
                         let target_path: String =
                             if let Some(rest) = raw_target.strip_prefix("http://") {
-                                if let Some((_, p)) = rest.split_once('/') {
-                                    format!("/{p}")
+                                if let Some((_, point_val)) = rest.split_once('/') {
+                                    format!("/{point_val}")
                                 } else {
                                     "/".to_string()
                                 }
@@ -1133,8 +1148,10 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
                         while p_run_c.load(Ordering::Acquire) {
                             match io::Read::read(&mut upstream, &mut chunk) {
                                 Ok(0) => break,
-                                Ok(n) => {
-                                    if io::Write::write_all(&mut client, &chunk[..n]).is_err() {
+                                Ok(node_entry) => {
+                                    if io::Write::write_all(&mut client, &chunk[..node_entry])
+                                        .is_err()
+                                    {
                                         break;
                                     }
                                     let _: io::Result<()> = io::Write::flush(&mut client);
@@ -1159,62 +1176,6 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
             }
         }
     });
-
-    let build_decl_release =
-        |seq: u64, title: &str| -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
-            let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(title.to_string());
-            let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
-            let page_sha: String = sha256_hex(&page_bytes);
-            let banner_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Banner {title}"));
-            let banner_bytes: Vec<u8> = serde_json::to_vec(&banner_spec).unwrap();
-            let banner_sha: String = sha256_hex(&banner_bytes);
-            let page_key: String = format!("page-live@{seq}.0.0");
-            let banner_key: String = format!("banner@{seq}.0.0");
-            let mut page_art: BlobArtifact = BlobArtifact::new(
-                "page-live".to_string(),
-                format!("{seq}.0.0"),
-                page_sha.clone(),
-                page_bytes.len() as u64,
-                ArtifactKind::DeclarativeSpec,
-            );
-            page_art
-                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-                .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
-                .set_dependencies(vec![banner_key.clone()]);
-            let mut banner_art: BlobArtifact = BlobArtifact::new(
-                "banner".to_string(),
-                format!("{seq}.0.0"),
-                banner_sha.clone(),
-                banner_bytes.len() as u64,
-                ArtifactKind::DeclarativeSpec,
-            );
-            banner_art
-                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
-            let mut slots: BTreeMap<String, String> = BTreeMap::new();
-            let _: Option<String> = slots.insert("proxy_banner".to_string(), banner_key.clone());
-            let mut route: RouteManifest =
-                RouteManifest::new("/live-proxy".to_string(), page_key.clone());
-            route.set_slot_bindings(slots);
-            let mut manifest: ReleaseManifest = ReleaseManifest::new(
-                DYNAMIC_MANIFEST_SCHEMA_V1,
-                "showcase".to_string(),
-                "prod".to_string(),
-                default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
-                seq,
-                DeliveryChannelMode::DeclarativeData,
-            );
-            manifest
-                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
-            manifest.insert_artifact(page_art);
-            manifest.insert_artifact(banner_art);
-            manifest.insert_route(route).unwrap();
-            let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-            let _: Option<Vec<u8>> = blobs.insert(page_sha, page_bytes);
-            let _: Option<Vec<u8>> = blobs.insert(banner_sha, banner_bytes);
-            (manifest, blobs)
-        };
 
     let (m1, b1): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
         build_decl_release(1, "Live Proxy v1");
@@ -1344,7 +1305,760 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
 
     worker.stop();
     proxy_running.store(false, Ordering::Release);
-    let _ = proxy_thread.join();
+    drop(proxy_thread.join());
     server.shutdown();
     drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
+    for target in [
+        "harmony-pc",
+        "harmony-2in1",
+        "jd",
+        "xhs",
+        "dingtalk",
+        "feishu",
+        "lark",
+        "taobao",
+        "meituan",
+        "quickapp-alliance",
+        "quickapp-huawei",
+    ] {
+        let cli: Cli =
+            Cli::try_parse_from(["euv", "build", "--target", target, "--release", "--plan"])
+                .unwrap();
+        let out: String = execute_cli(&cli).unwrap();
+        assert!(out.contains("--release"));
+    }
+    let pc_plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::HarmonyPc, RenderArg::Auto, true);
+    assert_eq!(pc_plans.len(), 1);
+    assert!(
+        pc_plans[0].get_steps()[0]
+            .get_args()
+            .iter()
+            .any(|text_value: &String| text_value == "pc")
+    );
+    let qa_hw: Vec<BuildPlan> =
+        resolve_build_plans(TargetArg::QuickappHuawei, RenderArg::Auto, true);
+    assert!(
+        qa_hw[0].get_steps()[0]
+            .get_args()
+            .iter()
+            .any(|label_str: &String| label_str == "huawei")
+    );
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passes() {
+    reset_reactive_runtime();
+    let scheme_http: &str = "http";
+    let base_dir: PathBuf =
+        env::temp_dir().join(format!("euv_multi_platform_proxy_ota_{}", process::id()));
+    drop(fs::remove_dir_all(&base_dir));
+    fs::create_dir_all(&base_dir).unwrap();
+    let store_dir: PathBuf = base_dir.join("store");
+    let signing_key: &[u8] = b"euv-all-platforms-proxy-ota-key";
+    let mut server_config: UpdateServerConfig = UpdateServerConfig::default();
+    server_config
+        .set_store_root(store_dir)
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_proxy_base("/euv-edge".to_string())
+        .set_heartbeat_ms(200)
+        .set_watch_poll_ms(20);
+    let mut server: UpdateServerHandle = start_update_server(server_config).unwrap();
+    let upstream_addr: SocketAddr = server.address();
+    let expected_auth_header: String = encode_proxy_basic_auth("edge-user:edge-pass");
+    let forward_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let forward_addr: SocketAddr = forward_listener.local_addr().unwrap();
+    forward_listener.set_nonblocking(true).unwrap();
+    let web_gateway_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let web_gateway_addr: SocketAddr = web_gateway_listener.local_addr().unwrap();
+    web_gateway_listener.set_nonblocking(true).unwrap();
+    let proxy_running: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+    let authed_requests: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let rejected_requests: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let gateway_requests: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let forward_run_flag: Arc<AtomicBool> = Arc::clone(&proxy_running);
+    let forward_authed: Arc<AtomicUsize> = Arc::clone(&authed_requests);
+    let forward_rejected: Arc<AtomicUsize> = Arc::clone(&rejected_requests);
+    let expected_auth_clone: String = expected_auth_header.clone();
+    let forward_thread: JoinHandle<()> = thread::spawn(move || {
+        while forward_run_flag.load(Ordering::Acquire) {
+            match forward_listener.accept() {
+                Ok((mut client_stream, _)) => {
+                    let authed_counter: Arc<AtomicUsize> = Arc::clone(&forward_authed);
+                    let rejected_counter: Arc<AtomicUsize> = Arc::clone(&forward_rejected);
+                    let run_inner: Arc<AtomicBool> = Arc::clone(&forward_run_flag);
+                    let auth_token: String = expected_auth_clone.clone();
+                    let _: JoinHandle<()> = thread::spawn(move || {
+                        let _: io::Result<()> =
+                            client_stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut request_bytes: Vec<u8> = Vec::with_capacity(1024);
+                        let mut read_chunk: [u8; 512] = [0; 512];
+                        loop {
+                            match io::Read::read(&mut client_stream, &mut read_chunk) {
+                                Ok(0) => return,
+                                Ok(count) => {
+                                    request_bytes.extend_from_slice(&read_chunk[..count]);
+                                    if request_bytes
+                                        .windows(4)
+                                        .any(|window: &[u8]| window == b"\r\n\r\n")
+                                    {
+                                        break;
+                                    }
+                                }
+                                Err(_) => return,
+                            }
+                        }
+                        let request_text: String =
+                            String::from_utf8_lossy(&request_bytes).into_owned();
+                        let mut line_iter: Lines<'_> = request_text.lines();
+                        let request_line: &str = line_iter.next().unwrap_or("");
+                        let mut token_iter: SplitWhitespace<'_> = request_line.split_whitespace();
+                        let method: &str = token_iter.next().unwrap_or("GET");
+                        let raw_uri: &str = token_iter.next().unwrap_or("/");
+                        let http_version: &str = token_iter.next().unwrap_or("HTTP/1.1");
+                        let scheme_prefix: String = format!("{scheme_http}://");
+                        let raw_path: String =
+                            if let Some(after_scheme) = raw_uri.strip_prefix(&scheme_prefix) {
+                                if let Some((_, path_tail)) = after_scheme.split_once('/') {
+                                    format!("/{path_tail}")
+                                } else {
+                                    "/".to_string()
+                                }
+                            } else {
+                                raw_uri.to_string()
+                            };
+                        let stripped_path: String =
+                            if let Some(after_edge) = raw_path.strip_prefix("/euv-edge") {
+                                if after_edge.is_empty() {
+                                    "/".to_string()
+                                } else {
+                                    after_edge.to_string()
+                                }
+                            } else {
+                                raw_path
+                            };
+                        let mut has_valid_auth: bool = false;
+                        let mut outbound_req: String =
+                            format!("{method} {stripped_path} {http_version}\r\n");
+                        for header_line in line_iter {
+                            if header_line.is_empty() {
+                                break;
+                            }
+                            let lower_line: String = header_line.to_ascii_lowercase();
+                            if lower_line.starts_with("proxy-authorization:") {
+                                if header_line.contains(auth_token.as_str()) {
+                                    has_valid_auth = true;
+                                }
+                                continue;
+                            }
+                            if lower_line.starts_with("proxy-connection:") {
+                                continue;
+                            }
+                            outbound_req.push_str(header_line);
+                            outbound_req.push_str("\r\n");
+                        }
+                        outbound_req.push_str("\r\n");
+                        if !has_valid_auth {
+                            let _: usize = rejected_counter.fetch_add(1, Ordering::AcqRel);
+                            let deny_resp: &[u8] = b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"euv-ota\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                            let _: io::Result<()> =
+                                io::Write::write_all(&mut client_stream, deny_resp);
+                            return;
+                        }
+                        let _: usize = authed_counter.fetch_add(1, Ordering::AcqRel);
+                        let is_event_stream: bool = stripped_path.contains("/events");
+                        let Ok(mut upstream_stream) = TcpStream::connect(upstream_addr) else {
+                            return;
+                        };
+                        let _: io::Result<()> =
+                            upstream_stream.set_read_timeout(Some(Duration::from_millis(250)));
+                        if io::Write::write_all(&mut upstream_stream, outbound_req.as_bytes())
+                            .is_err()
+                        {
+                            return;
+                        }
+                        let _: io::Result<()> = io::Write::flush(&mut upstream_stream);
+                        let mut relay_buf: [u8; 4096] = [0; 4096];
+                        while run_inner.load(Ordering::Acquire) {
+                            match io::Read::read(&mut upstream_stream, &mut relay_buf) {
+                                Ok(0) => break,
+                                Ok(bytes_read) => {
+                                    if io::Write::write_all(
+                                        &mut client_stream,
+                                        &relay_buf[..bytes_read],
+                                    )
+                                    .is_err()
+                                    {
+                                        break;
+                                    }
+                                    let _: io::Result<()> = io::Write::flush(&mut client_stream);
+                                }
+                                Err(err)
+                                    if err.kind() == ErrorKind::WouldBlock
+                                        || err.kind() == ErrorKind::TimedOut =>
+                                {
+                                    if !is_event_stream {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    });
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(8));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let gateway_run_flag: Arc<AtomicBool> = Arc::clone(&proxy_running);
+    let gateway_counter: Arc<AtomicUsize> = Arc::clone(&gateway_requests);
+    let gateway_thread: JoinHandle<()> = thread::spawn(move || {
+        while gateway_run_flag.load(Ordering::Acquire) {
+            match web_gateway_listener.accept() {
+                Ok((mut browser_stream, _)) => {
+                    let gw_count: Arc<AtomicUsize> = Arc::clone(&gateway_counter);
+                    let _: JoinHandle<()> = thread::spawn(move || {
+                        let _: io::Result<()> =
+                            browser_stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut req_data: Vec<u8> = Vec::with_capacity(1024);
+                        let mut chunk_buf: [u8; 512] = [0; 512];
+                        loop {
+                            match io::Read::read(&mut browser_stream, &mut chunk_buf) {
+                                Ok(0) => return,
+                                Ok(read_len) => {
+                                    req_data.extend_from_slice(&chunk_buf[..read_len]);
+                                    if req_data
+                                        .windows(4)
+                                        .any(|window: &[u8]| window == b"\r\n\r\n")
+                                    {
+                                        break;
+                                    }
+                                }
+                                Err(_) => return,
+                            }
+                        }
+                        let _: usize = gw_count.fetch_add(1, Ordering::AcqRel);
+                        let req_str: String = String::from_utf8_lossy(&req_data).into_owned();
+                        let first_line: &str = req_str.lines().next().unwrap_or("");
+                        let path_part: &str = first_line.split_whitespace().nth(1).unwrap_or("/");
+                        if path_part == "/" || path_part.starts_with("/index.html") {
+                            let html_doc: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Euv Web Proxy OTA</title></head><body><div id=\"ota-root\">booting</div><script>(async()=>{try{const mResp=await fetch('/euv-edge/v1/projects/multi-app/channels/prod-wasm/manifest?protocol=1&abi=1&mode=wasm_component');const mJson=await mResp.json();const entryKey=mJson.routes['/multi-ota'].entry_module;const sha=mJson.artifacts[entryKey].sha256;const bResp=await fetch('/euv-edge/v1/blobs/'+sha);const buf=new Uint8Array(await bResp.arrayBuffer());const magicOk=buf.length>8&&buf[0]===0&&buf[1]===97&&buf[2]===115&&buf[3]===109;document.getElementById('ota-root').textContent=magicOk?('OTA_CHROME_VERIFIED_SEQ_'+mJson.release_seq):'BAD_WASM_MAGIC';}catch(e){document.getElementById('ota-root').textContent='ERR:'+String(e);}})();</script></body></html>";
+                            let resp_head: String = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html_doc}",
+                                html_doc.len()
+                            );
+                            let _: io::Result<()> =
+                                io::Write::write_all(&mut browser_stream, resp_head.as_bytes());
+                            return;
+                        }
+                        let upstream_path: String =
+                            if let Some(stripped) = path_part.strip_prefix("/euv-edge") {
+                                if stripped.is_empty() {
+                                    "/".to_string()
+                                } else {
+                                    stripped.to_string()
+                                }
+                            } else {
+                                path_part.to_string()
+                            };
+                        let Ok(mut up_conn) = TcpStream::connect(upstream_addr) else {
+                            return;
+                        };
+                        let _: io::Result<()> =
+                            up_conn.set_read_timeout(Some(Duration::from_secs(2)));
+                        let up_req: String = format!(
+                            "GET {upstream_path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                        );
+                        if io::Write::write_all(&mut up_conn, up_req.as_bytes()).is_err() {
+                            return;
+                        }
+                        let mut up_resp: Vec<u8> = Vec::new();
+                        let _: io::Result<usize> =
+                            io::Read::read_to_end(&mut up_conn, &mut up_resp);
+                        let _: io::Result<()> = io::Write::write_all(&mut browser_stream, &up_resp);
+                    });
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(8));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let (wasm_m1, wasm_b1): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_wasm_track_release(1, "Multi OTA v1");
+    let _: PublishReport = server
+        .store()
+        .publish_direct(wasm_m1, &wasm_b1, signing_key)
+        .unwrap();
+    let (decl_m1, decl_b1): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_decl_track_release(1, "Multi OTA v1");
+    let _: PublishReport = server
+        .store()
+        .publish_direct(decl_m1, &decl_b1, signing_key)
+        .unwrap();
+    let edge_server_url: String = format!("{scheme_http}://{upstream_addr}/euv-edge");
+    let forward_proxy_url: String = format!("{scheme_http}://{forward_addr}");
+    let unauth_proxy_cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+        edge_server_url.clone(),
+        Some(forward_proxy_url.clone()),
+        None,
+        "prod-wasm".to_string(),
+        true,
+        10,
+    );
+    let mut unauth_client_cfg: UpdateClientConfig = unauth_proxy_cfg.to_platform_client_config(
+        PlatformKind::MacOs,
+        "multi-app".to_string(),
+        signing_key.to_vec(),
+    );
+    unauth_client_cfg.set_http_timeout_ms(1_500);
+    let mut unauth_worker: UpdateWorkerHandle = start_updates(
+        unauth_client_cfg,
+        Arc::new(DefaultStateMigrator::default()),
+        None,
+    )
+    .unwrap();
+    let unauth_err: String = unauth_worker
+        .check_update("multi-app", "prod-wasm")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        unauth_err.contains("407"),
+        "expected unauthenticated forward proxy request to fail with HTTP 407, got: {unauth_err}"
+    );
+    unauth_worker.stop();
+    assert!(rejected_requests.load(Ordering::Acquire) >= 1);
+    struct PlatformHostSlot {
+        platform: PlatformKind,
+        app: App,
+        hub: DynamicUpdateHub,
+        worker: UpdateWorkerHandle,
+        frame_v1: u64,
+        text_v1: String,
+    }
+    let all_targets: [PlatformKind; 13] = PlatformKind::all_supported_targets();
+    let mut host_slots: Vec<PlatformHostSlot> = Vec::with_capacity(all_targets.len());
+    for target_kind in all_targets.into_iter() {
+        let mode: DeliveryChannelMode =
+            HotUpdateProxyConfig::recommended_delivery_mode(target_kind);
+        let channel_name: &str = match mode {
+            DeliveryChannelMode::WasmComponent => "prod-wasm",
+            DeliveryChannelMode::DeclarativeData => "prod-decl",
+        };
+        let proxy_cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            edge_server_url.clone(),
+            Some(forward_proxy_url.clone()),
+            Some("edge-user:edge-pass".to_string()),
+            channel_name.to_string(),
+            true,
+            10,
+        );
+        let mut client_cfg: UpdateClientConfig = proxy_cfg.to_platform_client_config(
+            target_kind,
+            "multi-app".to_string(),
+            signing_key.to_vec(),
+        );
+        client_cfg
+            .set_reconnect_backoff_ms(25)
+            .set_http_timeout_ms(2_000);
+        let worker: UpdateWorkerHandle =
+            start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None).unwrap();
+        let backend: Box<dyn PlatformBackend> = match target_kind {
+            PlatformKind::HarmonyOs => {
+                let mut harmony_host: HarmonyPlatform = HarmonyPlatform::default();
+                harmony_host.set_capture_last_frame(true);
+                Box::new(harmony_host)
+            }
+            PlatformKind::Wearable => {
+                let mut wearable_host: WearablePlatform = WearablePlatform::default();
+                wearable_host.set_capture_last_frame(true);
+                Box::new(wearable_host)
+            }
+            PlatformKind::MiniApp => Box::new(MiniAppPlatform::default()),
+            PlatformKind::QuickApp => Box::new(QuickAppPlatform::default()),
+            PlatformKind::Terminal => {
+                let mut tui_host: TerminalPlatform =
+                    TerminalPlatform::with_mode(TerminalHostMode::InteractiveTui);
+                tui_host.set_emit_os_streams(false);
+                Box::new(tui_host)
+            }
+            PlatformKind::TerminalCli => {
+                let mut cli_host: TerminalPlatform =
+                    TerminalPlatform::with_mode(TerminalHostMode::StaticCli);
+                cli_host.set_emit_os_streams(false);
+                Box::new(cli_host)
+            }
+            other_kind => Box::new(
+                HeadlessPlatform::emulating(other_kind, 2.0, SafeAreaInsets::default())
+                    .with_capture_last_frame(true),
+            ),
+        };
+        let mut win_cfg: WindowConfig = WindowConfig::default();
+        win_cfg
+            .set_size(480, 320)
+            .set_render(RenderConfig::software());
+        let mut app_cfg: AppConfig = AppConfig::default();
+        app_cfg.set_window(win_cfg);
+        let mut app: App = App::with_platform(app_cfg, backend).unwrap();
+        let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+        let mount_hub: DynamicUpdateHub = hub.clone();
+        let _: NodeId = app.mount(move || {
+            let mut cx: Context = current_context();
+            let root: NodeId = cx.view(Style::default().column().width(Length::Percent(100.0)));
+            let dyn_page: NodeId = mount_dynamic_page_slot(
+                "/multi-ota".to_string(),
+                Style::default(),
+                Some(mount_hub.clone()),
+                Rc::new(|| mount_plain_text_str("Fallback v0")),
+            );
+            let dyn_badge: NodeId = mount_dynamic_slot(
+                "ota_badge".to_string(),
+                Style::default(),
+                Some(mount_hub.clone()),
+                Rc::new(|| mount_plain_text_str("Badge v0")),
+            );
+            cx.append(root, dyn_page);
+            cx.append(root, dyn_badge);
+            root
+        });
+        let mut synced_v1: bool = false;
+        for _ in 0..80 {
+            if let Ok(Some(cand)) = hub.sync_from_worker(&worker)
+                && cand.get_manifest().get_release_seq() == 1
+            {
+                synced_v1 = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            synced_v1,
+            "platform {target_kind:?} failed to pull v1 over forward proxy"
+        );
+        let stats_v1: FrameStats = app.step_frame().unwrap();
+        let text_v1: String = app.get_scene().with_read(
+            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            String::new(),
+        );
+        assert!(
+            text_v1.contains("Multi OTA v1"),
+            "platform {target_kind:?} scene did not render v1 payload, got: {text_v1:?}"
+        );
+        host_slots.push(PlatformHostSlot {
+            platform: target_kind,
+            app,
+            hub,
+            worker,
+            frame_v1: stats_v1.get_frame_hash(),
+            text_v1,
+        });
+    }
+    let (wasm_m2, wasm_b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_wasm_track_release(2, "Multi OTA v2");
+    let _: PublishReport = server
+        .store()
+        .publish_direct(wasm_m2, &wasm_b2, signing_key)
+        .unwrap();
+    let (decl_m2, decl_b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_decl_track_release(2, "Multi OTA v2");
+    let _: PublishReport = server
+        .store()
+        .publish_direct(decl_m2, &decl_b2, signing_key)
+        .unwrap();
+    for slot in host_slots.iter_mut() {
+        let mut synced_v2: bool = false;
+        for _ in 0..100 {
+            if let Ok(Some(cand)) = slot.hub.sync_from_worker(&slot.worker)
+                && cand.get_manifest().get_release_seq() == 2
+            {
+                synced_v2 = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            synced_v2,
+            "platform {:?} failed to live hot-update to v2 over SSE proxy",
+            slot.platform
+        );
+        let stats_v2: FrameStats = slot.app.step_frame().unwrap();
+        let text_v2: String = slot.app.get_scene().with_read(
+            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            String::new(),
+        );
+        assert!(
+            text_v2.contains("Multi OTA v2"),
+            "platform {:?} did not render v2 after live hot-swap: {text_v2:?}",
+            slot.platform
+        );
+        assert_ne!(text_v2, slot.text_v1);
+        if !slot.platform.is_terminal() {
+            assert_ne!(stats_v2.get_frame_hash(), slot.frame_v1);
+        }
+    }
+    let rb_wasm: PublishReport = server
+        .store()
+        .rollback_release("multi-app", "prod-wasm", 1, signing_key)
+        .unwrap();
+    assert_eq!(rb_wasm.get_to_release(), 3);
+    let rb_decl: PublishReport = server
+        .store()
+        .rollback_release("multi-app", "prod-decl", 1, signing_key)
+        .unwrap();
+    assert_eq!(rb_decl.get_to_release(), 3);
+    for slot in host_slots.iter_mut() {
+        let mut synced_v3: bool = false;
+        for _ in 0..100 {
+            if let Ok(Some(cand)) = slot.hub.sync_from_worker(&slot.worker)
+                && cand.get_manifest().get_release_seq() == 3
+            {
+                assert_eq!(cand.get_manifest().rollback_of_seq(), Some(1));
+                synced_v3 = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            synced_v3,
+            "platform {:?} failed to apply rollback v3 over proxy",
+            slot.platform
+        );
+        let _: FrameStats = slot.app.step_frame().unwrap();
+        let text_v3: String = slot.app.get_scene().with_read(
+            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            String::new(),
+        );
+        assert!(
+            text_v3.contains("Multi OTA v1"),
+            "platform {:?} rollback v3 did not restore v1 content: {text_v3:?}",
+            slot.platform
+        );
+    }
+    let chrome_bin_opt: Option<PathBuf> = env::var("EUV_CHROME_BIN")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|candidate: &PathBuf| candidate.exists())
+        .or_else(|| {
+            let mac_chrome: PathBuf =
+                PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+            mac_chrome.exists().then_some(mac_chrome)
+        });
+    if let Some(chrome_bin) = chrome_bin_opt {
+        let chrome_profile: PathBuf = base_dir.join("chrome_profile");
+        fs::create_dir_all(&chrome_profile).unwrap();
+        let target_url: String = format!("{scheme_http}://{web_gateway_addr}/index.html");
+        let chrome_out: Output = Command::new(&chrome_bin)
+            .arg("--headless=new")
+            .arg("--disable-gpu")
+            .arg("--no-first-run")
+            .arg("--no-default-browser-check")
+            .arg(format!("--user-data-dir={}", chrome_profile.display()))
+            .arg("--virtual-time-budget=3000")
+            .arg("--dump-dom")
+            .arg(&target_url)
+            .output()
+            .unwrap();
+        let dom_stdout: String = String::from_utf8_lossy(&chrome_out.stdout).into_owned();
+        assert!(
+            dom_stdout.contains("OTA_CHROME_VERIFIED_SEQ_3"),
+            "headless Chrome failed to fetch & verify WASM hot-update through gateway proxy; dom={dom_stdout}"
+        );
+        assert!(gateway_requests.load(Ordering::Acquire) >= 3);
+    }
+    assert!(authed_requests.load(Ordering::Acquire) >= 26);
+    for mut slot in host_slots.into_iter() {
+        slot.worker.stop();
+    }
+    proxy_running.store(false, Ordering::Release);
+    drop(forward_thread.join());
+    drop(gateway_thread.join());
+    server.shutdown();
+    drop(fs::remove_dir_all(&base_dir));
+}
+
+#[cfg(feature = "update-server")]
+fn build_decl_release(seq: u64, title: &str) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+    let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(title.to_string());
+    let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
+    let page_sha: String = sha256_hex(&page_bytes);
+    let banner_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Banner {title}"));
+    let banner_bytes: Vec<u8> = serde_json::to_vec(&banner_spec).unwrap();
+    let banner_sha: String = sha256_hex(&banner_bytes);
+    let page_key: String = format!("page-live@{seq}.0.0");
+    let banner_key: String = format!("banner@{seq}.0.0");
+    let mut page_art: BlobArtifact = BlobArtifact::new(
+        "page-live".to_string(),
+        format!("{seq}.0.0"),
+        page_sha.clone(),
+        page_bytes.len() as u64,
+        ArtifactKind::DeclarativeSpec,
+    );
+    page_art
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_dependencies(vec![banner_key.clone()]);
+    let mut banner_art: BlobArtifact = BlobArtifact::new(
+        "banner".to_string(),
+        format!("{seq}.0.0"),
+        banner_sha.clone(),
+        banner_bytes.len() as u64,
+        ArtifactKind::DeclarativeSpec,
+    );
+    banner_art
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let mut slots: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = slots.insert("proxy_banner".to_string(), banner_key);
+    let mut route: RouteManifest = RouteManifest::new("/live-proxy".to_string(), page_key);
+    route.set_slot_bindings(slots);
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+        seq,
+        DeliveryChannelMode::DeclarativeData,
+    );
+    manifest
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    manifest.insert_artifact(page_art);
+    manifest.insert_artifact(banner_art);
+    manifest.insert_route(route).unwrap();
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blobs.insert(page_sha, page_bytes);
+    let _: Option<Vec<u8>> = blobs.insert(banner_sha, banner_bytes);
+    (manifest, blobs)
+}
+
+#[cfg(feature = "update-server")]
+fn build_wasm_track_release(
+    release_seq: u64,
+    label: &str,
+) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+    let page_wasm: Vec<u8> = build_partial_widget_wasm(label, release_seq, 0x1D4ED8);
+    let page_sha: String = sha256_hex(&page_wasm);
+    let badge_wasm: Vec<u8> =
+        build_partial_widget_wasm(&format!("Badge {label}"), release_seq, 0x0F766E);
+    let badge_sha: String = sha256_hex(&badge_wasm);
+    let page_key: String = format!("multi-page@{release_seq}.0.0");
+    let badge_key: String = format!("multi-badge@{release_seq}.0.0");
+    let page_artifact: BlobArtifact = BlobArtifact::new(
+        "multi-page".to_string(),
+        format!("{release_seq}.0.0"),
+        page_sha.clone(),
+        page_wasm.len() as u64,
+        ArtifactKind::WasmComponent,
+    )
+    .with_contract(
+        "euv:multi-page/v1",
+        1,
+        1,
+        DYNAMIC_HOST_ABI_V1,
+        DYNAMIC_HOST_ABI_V1,
+    );
+    let badge_artifact: BlobArtifact = BlobArtifact::new(
+        "multi-badge".to_string(),
+        format!("{release_seq}.0.0"),
+        badge_sha.clone(),
+        badge_wasm.len() as u64,
+        ArtifactKind::WasmComponent,
+    )
+    .with_contract(
+        "euv:multi-badge/v1",
+        1,
+        1,
+        DYNAMIC_HOST_ABI_V1,
+        DYNAMIC_HOST_ABI_V1,
+    );
+    let route_entry: RouteManifest = RouteManifest::new("/multi-ota".to_string(), page_key)
+        .with_slot("ota_badge".to_string(), badge_key);
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "multi-app".to_string(),
+        "prod-wasm".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent),
+        release_seq,
+        DeliveryChannelMode::WasmComponent,
+    );
+    manifest
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let _: &mut ReleaseManifest = manifest
+        .insert_artifact(page_artifact)
+        .insert_artifact(badge_artifact)
+        .insert_route(route_entry)
+        .unwrap();
+    let mut blob_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blob_map.insert(page_sha, page_wasm);
+    let _: Option<Vec<u8>> = blob_map.insert(badge_sha, badge_wasm);
+    (manifest, blob_map)
+}
+
+#[cfg(feature = "update-server")]
+fn build_decl_track_release(
+    release_seq: u64,
+    label: &str,
+) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
+    let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(label.to_string());
+    let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
+    let page_sha: String = sha256_hex(&page_bytes);
+    let badge_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Badge {label}"));
+    let badge_bytes: Vec<u8> = serde_json::to_vec(&badge_spec).unwrap();
+    let badge_sha: String = sha256_hex(&badge_bytes);
+    let page_key: String = format!("multi-page@{release_seq}.0.0");
+    let badge_key: String = format!("multi-badge@{release_seq}.0.0");
+    let mut page_artifact: BlobArtifact = BlobArtifact::new(
+        "multi-page".to_string(),
+        format!("{release_seq}.0.0"),
+        page_sha.clone(),
+        page_bytes.len() as u64,
+        ArtifactKind::DeclarativeSpec,
+    );
+    page_artifact
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_dependencies(vec![badge_key.clone()]);
+    let mut badge_artifact: BlobArtifact = BlobArtifact::new(
+        "multi-badge".to_string(),
+        format!("{release_seq}.0.0"),
+        badge_sha.clone(),
+        badge_bytes.len() as u64,
+        ArtifactKind::DeclarativeSpec,
+    );
+    badge_artifact
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let route_entry: RouteManifest = RouteManifest::new("/multi-ota".to_string(), page_key)
+        .with_slot("ota_badge".to_string(), badge_key);
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "multi-app".to_string(),
+        "prod-decl".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+        release_seq,
+        DeliveryChannelMode::DeclarativeData,
+    );
+    manifest
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let _: &mut ReleaseManifest = manifest
+        .insert_artifact(page_artifact)
+        .insert_artifact(badge_artifact)
+        .insert_route(route_entry)
+        .unwrap();
+    let mut blob_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blob_map.insert(page_sha, page_bytes);
+    let _: Option<Vec<u8>> = blob_map.insert(badge_sha, badge_bytes);
+    (manifest, blob_map)
 }

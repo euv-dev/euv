@@ -40,46 +40,7 @@ pub(crate) const TAG_SLOT: &str = "slot";
 /// Tag keyword for a surgically updatable page-level dynamic slot.
 pub(crate) const TAG_PAGE_SLOT: &str = "page_slot";
 
-/// Go-to-Definition schema struct name for `view`.
-pub(crate) const SCHEMA_VIEW: &str = "ViewElement";
-
-/// Go-to-Definition schema struct name for `row`.
-pub(crate) const SCHEMA_ROW: &str = "RowElement";
-
-/// Go-to-Definition schema struct name for `column`.
-pub(crate) const SCHEMA_COLUMN: &str = "ColumnElement";
-
-/// Go-to-Definition schema struct name for `grid`.
-pub(crate) const SCHEMA_GRID: &str = "GridElement";
-
-/// Go-to-Definition schema struct name for `scroll`.
-pub(crate) const SCHEMA_SCROLL: &str = "ScrollElement";
-
-/// Go-to-Definition schema struct name for `portal`.
-pub(crate) const SCHEMA_PORTAL: &str = "PortalElement";
-
-/// Go-to-Definition schema struct name for `fragment`.
-pub(crate) const SCHEMA_FRAGMENT: &str = "FragmentElement";
-
-/// Go-to-Definition schema struct name for `text`.
-pub(crate) const SCHEMA_TEXT: &str = "TextElement";
-
-/// Go-to-Definition schema struct name for `input`.
-pub(crate) const SCHEMA_INPUT: &str = "InputElement";
-
-/// Go-to-Definition schema struct name for `image`.
-pub(crate) const SCHEMA_IMAGE: &str = "ImageElement";
-
-/// Go-to-Definition schema struct name for `canvas`.
-pub(crate) const SCHEMA_CANVAS: &str = "CanvasElement";
-
-/// Go-to-Definition schema struct name for `slot`.
-pub(crate) const SCHEMA_SLOT: &str = "SlotElement";
-
-/// Go-to-Definition schema struct name for `page_slot`.
-pub(crate) const SCHEMA_PAGE_SLOT: &str = "PageSlotElement";
-
-/// Property keyword for element `Style` expression or inline `style: { ... }` block.
+/// Property keyword for element `Style` reference (`style: card_style(tokens)`).
 pub(crate) const PROP_STYLE: &str = "style";
 
 /// Property keyword for reactive style binding closure `move || -> Style`.
@@ -259,7 +220,7 @@ pub(crate) const KNOWN_VIEW_PROPS: &[&str] = &[
 ];
 
 /// Error message when a caller passes a legacy explicit context argument to `view!(ctx, ...)` or `view!(in ctx, ...)`.
-pub(crate) const ERR_LEGACY_VIEW_CTX: &str = "view! manages Context automatically; remove explicit `ctx` / `in ctx,` and wrap external scenes in `with_context(ctx, || view! { ... })`";
+pub(crate) const ERR_LEGACY_VIEW_CONTEXT: &str = "view! manages Context automatically; remove explicit `ctx` / `in ctx,` and wrap external scenes in `with_context(ctx, || view! { ... })`";
 
 /// Error message when a semicolon appears inside `view!` where newline-separated entries are expected.
 pub(crate) const ERR_VIEW_UNEXPECTED_SEMI: &str = "unexpected `;` in `view!` — separate properties and child nodes with newlines without semicolons";
@@ -268,26 +229,32 @@ pub(crate) const ERR_VIEW_UNEXPECTED_SEMI: &str = "unexpected `;` in `view!` —
 pub(crate) const ERR_TAG_COL_REMOVED: &str =
     "tag `col` is removed in `view!` — use `column { ... }` instead";
 
-/// Error message prefix when a style property is written loosely on a `view!` element instead of inside `style: { ... }`.
+/// Error message when inline style blocks or inline `Style::default()` builders are written inside `view!`.
+pub(crate) const ERR_INLINE_STYLE_FORBIDDEN: &str =
+    "inline style definitions (`style: { ... }`, `style: style! {
+        ...
+    }`, or `style: Style::...`) are forbidden inside `view!` — extract a keyless `style!` function or variable and pass `style: my_style`";
+
+/// Error message prefix when a style property is written loosely on a `view!` element instead of inside a `style!` definition.
 pub(crate) const ERR_LOOSE_STYLE_PROP_PREFIX: &str = "style property";
 
-/// Common non-canonical CSS/style alias keys rejected with explicit `style: { ... }` migration guidance when written directly on a `view!` element.
+/// Common non-canonical CSS/style alias keys rejected when written directly on a `view!` element.
 pub(crate) const LOOSE_STYLE_ALIAS_PROPS: &[(&str, &str)] = &[
-    ("bg", "background"),
-    ("text_color", "color"),
-    ("border_radius", "radius"),
-    ("border_width", "border"),
-    ("border_color", "border"),
-    ("align_items", "align"),
-    ("justify_content", "justify"),
-    ("flex", "flex_grow"),
-    ("top", "inset"),
-    ("right", "inset"),
-    ("bottom", "inset"),
-    ("left", "inset"),
-    ("box_shadow", "shadow"),
-    ("height_px", "height"),
-    ("backdrop_blur", "shadow"),
+    ("bg", "Background(...)"),
+    ("text_color", "TextColor(...)"),
+    ("border_radius", "Radius(...)"),
+    ("border_width", "Border::new(...)"),
+    ("border_color", "Border::new(...)"),
+    ("align_items", "AlignItems::..."),
+    ("justify_content", "JustifyContent::..."),
+    ("flex", "FlexGrow(...)"),
+    ("top", "Inset(...)"),
+    ("right", "Inset(...)"),
+    ("bottom", "Inset(...)"),
+    ("left", "Inset(...)"),
+    ("box_shadow", "Shadow::new(...)"),
+    ("height_px", "Height(...)"),
+    ("backdrop_blur", "Shadow::new(...)"),
 ];
 
 /// Error message when an unsupported property is placed on a transparent `fragment` element.

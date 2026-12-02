@@ -51,9 +51,9 @@ pub fn compute_wasm_signature(bytes: &[u8], version: u64, signing_key: &str) -> 
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325 ^ version.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4 ^ (bytes.len() as u64);
     for byte in signing_key.as_bytes().iter().copied() {
-        let b: u64 = byte as u64;
-        h1 = (h1 ^ b).wrapping_mul(FNV_PRIME);
-        h2 = h2.rotate_left(7) ^ b;
+        let blue_val: u64 = byte as u64;
+        h1 = (h1 ^ blue_val).wrapping_mul(FNV_PRIME);
+        h2 = h2.rotate_left(7) ^ blue_val;
     }
     let mut slice: &[u8] = bytes;
     while let Some((chunk, rest)) = slice.split_first_chunk::<4>() {
@@ -72,9 +72,9 @@ pub fn compute_wasm_signature(bytes: &[u8], version: u64, signing_key: &str) -> 
         slice = rest;
     }
     for byte in slice.iter().copied() {
-        let b: u64 = byte as u64;
-        h1 = (h1 ^ b).wrapping_mul(FNV_PRIME);
-        h2 = (h2 ^ b.wrapping_mul(SIG_MIX)).rotate_left(13);
+        let byte_val: u64 = byte as u64;
+        h1 = (h1 ^ byte_val).wrapping_mul(FNV_PRIME);
+        h2 = (h2 ^ byte_val.wrapping_mul(SIG_MIX)).rotate_left(13);
     }
     format!("{WASM_SIGNATURE_PREFIX}{h1:016x}{h2:016x}")
 }
@@ -245,30 +245,30 @@ pub fn parse_wasm_binary(
         }
         let sec_slice: &[u8] = &bytes[cursor..sec_end];
         cursor = sec_end;
-        let mut sc: usize = 0;
+        let mut scale_factor: usize = 0;
         match sec_id {
             WASM_SEC_CUSTOM => {
-                let sec_name: String = read_wasm_name(sec_slice, &mut sc)?;
-                let payload: Vec<u8> = sec_slice[sc..].to_vec();
+                let sec_name: String = read_wasm_name(sec_slice, &mut scale_factor)?;
+                let payload: Vec<u8> = sec_slice[scale_factor..].to_vec();
                 let _: Option<Vec<u8>> = module.get_mut_custom_sections().insert(sec_name, payload);
             }
             WASM_SEC_TYPE => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 for _ in 0..count {
-                    let tag: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let tag: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("truncated type entry".to_string())
                     })?;
-                    sc += 1;
+                    scale_factor += 1;
                     if tag != WASM_FUNCTYPE_TAG {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "unsupported wasm type tag".to_string(),
                         ));
                     }
-                    let params: usize = read_uleb128(sec_slice, &mut sc)? as usize;
-                    sc = sc.saturating_add(params);
-                    let results: usize = read_uleb128(sec_slice, &mut sc)? as usize;
-                    sc = sc.saturating_add(results);
-                    if sc > sec_slice.len() {
+                    let params: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
+                    scale_factor = scale_factor.saturating_add(params);
+                    let results: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
+                    scale_factor = scale_factor.saturating_add(results);
+                    if scale_factor > sec_slice.len() {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "truncated type signature".to_string(),
                         ));
@@ -279,16 +279,16 @@ pub fn parse_wasm_binary(
                 }
             }
             WASM_SEC_IMPORT => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 for _ in 0..count {
-                    let mod_name: String = read_wasm_name(sec_slice, &mut sc)?;
-                    let field_name: String = read_wasm_name(sec_slice, &mut sc)?;
-                    let kind: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let mod_name: String = read_wasm_name(sec_slice, &mut scale_factor)?;
+                    let field_name: String = read_wasm_name(sec_slice, &mut scale_factor)?;
+                    let kind: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("truncated import kind".to_string())
                     })?;
-                    sc += 1;
+                    scale_factor += 1;
                     if kind == 0x00 {
-                        let type_idx: u32 = read_uleb128(sec_slice, &mut sc)?;
+                        let type_idx: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                         module
                             .get_mut_imports()
                             .push(WasmImportEntry::new(mod_name, field_name, type_idx));
@@ -300,21 +300,21 @@ pub fn parse_wasm_binary(
                 }
             }
             WASM_SEC_FUNCTION => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 for _ in 0..count {
-                    func_type_indices.push(read_uleb128(sec_slice, &mut sc)?);
+                    func_type_indices.push(read_uleb128(sec_slice, &mut scale_factor)?);
                 }
             }
             WASM_SEC_MEMORY => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 if count > 0 {
-                    let flags: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let flags: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("truncated memory limits".to_string())
                     })?;
-                    sc += 1;
-                    let min_pages: u32 = read_uleb128(sec_slice, &mut sc)?;
+                    scale_factor += 1;
+                    let min_pages: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                     if (flags & 0x01) != 0 {
-                        let _: u32 = read_uleb128(sec_slice, &mut sc)?;
+                        let _: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                     }
                     let req_bytes: usize = (min_pages as usize).saturating_mul(WASM_PAGE_BYTES);
                     if req_bytes > config.get_max_memory_bytes() {
@@ -327,49 +327,49 @@ pub fn parse_wasm_binary(
                 }
             }
             WASM_SEC_EXPORT => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 for _ in 0..count {
-                    let exp_name: String = read_wasm_name(sec_slice, &mut sc)?;
-                    let kind: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let exp_name: String = read_wasm_name(sec_slice, &mut scale_factor)?;
+                    let kind: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("truncated export kind".to_string())
                     })?;
-                    sc += 1;
-                    let idx: u32 = read_uleb128(sec_slice, &mut sc)?;
+                    scale_factor += 1;
+                    let idx: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                     if kind == 0x00 {
                         let _: Option<u32> = module.get_mut_exports().insert(exp_name, idx);
                     }
                 }
             }
             WASM_SEC_CODE => {
-                let count: usize = read_uleb128(sec_slice, &mut sc)? as usize;
+                let count: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
                 if count != func_type_indices.len() {
                     return Err(WasmDynamicError::InvalidWasmBinary(
                         "function/code count mismatch".to_string(),
                     ));
                 }
                 for type_idx in func_type_indices.iter().copied() {
-                    let body_len: usize = read_uleb128(sec_slice, &mut sc)? as usize;
-                    let body_end: usize = sc.saturating_add(body_len);
+                    let body_len: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
+                    let body_end: usize = scale_factor.saturating_add(body_len);
                     if body_end > sec_slice.len() {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "truncated code body".to_string(),
                         ));
                     }
-                    let local_decl_groups: u32 = read_uleb128(sec_slice, &mut sc)?;
+                    let local_decl_groups: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                     let mut extra_locals: usize = 0;
                     for _ in 0..local_decl_groups {
-                        let lcount: usize = read_uleb128(sec_slice, &mut sc)? as usize;
-                        sc = sc.saturating_add(1);
+                        let lcount: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
+                        scale_factor = scale_factor.saturating_add(1);
                         extra_locals = extra_locals.saturating_add(lcount);
                     }
-                    if sc > body_end {
+                    if scale_factor > body_end {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "invalid local declarations".to_string(),
                         ));
                     }
-                    let code: Vec<u8> = sec_slice[sc..body_end].to_vec();
+                    let code: Vec<u8> = sec_slice[scale_factor..body_end].to_vec();
                     let is_pure_no_mem: bool = wasm_body_is_pure_no_memory(code.as_slice());
-                    sc = body_end;
+                    scale_factor = body_end;
                     let mut parsed_fn: WasmParsedFunction =
                         WasmParsedFunction::new(type_idx, extra_locals, code);
                     parsed_fn.set_pure_no_memory(is_pure_no_mem);
@@ -377,44 +377,44 @@ pub fn parse_wasm_binary(
                 }
             }
             WASM_SEC_DATA => {
-                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                let count: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                 for _ in 0..count {
-                    let flags: u32 = read_uleb128(sec_slice, &mut sc)?;
+                    let flags: u32 = read_uleb128(sec_slice, &mut scale_factor)?;
                     if flags != 0 {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "unsupported passive data segment".to_string(),
                         ));
                     }
-                    let op: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let op: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("truncated data offset".to_string())
                     })?;
-                    sc += 1;
+                    scale_factor += 1;
                     if op != OP_I32_CONST {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "expected i32.const in data offset".to_string(),
                         ));
                     }
-                    let offset: u32 = read_sleb128(sec_slice, &mut sc)?.max(0) as u32;
-                    let end_op: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                    let offset: u32 = read_sleb128(sec_slice, &mut scale_factor)?.max(0) as u32;
+                    let end_op: u8 = *sec_slice.get(scale_factor).ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary(
                             "missing end in data offset".to_string(),
                         )
                     })?;
-                    sc += 1;
+                    scale_factor += 1;
                     if end_op != OP_END {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "malformed data offset expr".to_string(),
                         ));
                     }
-                    let data_len: usize = read_uleb128(sec_slice, &mut sc)? as usize;
-                    let data_end: usize = sc.saturating_add(data_len);
+                    let data_len: usize = read_uleb128(sec_slice, &mut scale_factor)? as usize;
+                    let data_end: usize = scale_factor.saturating_add(data_len);
                     if data_end > sec_slice.len() {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "truncated data segment bytes".to_string(),
                         ));
                     }
-                    let seg_bytes: Vec<u8> = sec_slice[sc..data_end].to_vec();
-                    sc = data_end;
+                    let seg_bytes: Vec<u8> = sec_slice[scale_factor..data_end].to_vec();
+                    scale_factor = data_end;
                     module
                         .get_mut_data_segments()
                         .push(WasmDataSegment::new(offset, seg_bytes));
@@ -698,27 +698,27 @@ fn eval_i32_binop(op: u8, stack: &mut Vec<i32>) -> Result<Option<i32>, WasmDynam
     if !is_binop {
         return Ok(None);
     }
-    let b: i32 = stack
+    let blue_val: i32 = stack
         .pop()
         .ok_or_else(|| WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_BINOP.to_string()))?;
-    let a: i32 = stack
+    let alpha_val: i32 = stack
         .pop()
         .ok_or_else(|| WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_BINOP.to_string()))?;
     let res: i32 = match op {
-        OP_I32_EQ => i32::from(a == b),
-        OP_I32_NE => i32::from(a != b),
-        OP_I32_LT_S => i32::from(a < b),
-        OP_I32_GT_S => i32::from(a > b),
-        OP_I32_ADD => a.wrapping_add(b),
-        OP_I32_SUB => a.wrapping_sub(b),
-        OP_I32_MUL => a.wrapping_mul(b),
+        OP_I32_EQ => i32::from(alpha_val == blue_val),
+        OP_I32_NE => i32::from(alpha_val != blue_val),
+        OP_I32_LT_S => i32::from(alpha_val < blue_val),
+        OP_I32_GT_S => i32::from(alpha_val > blue_val),
+        OP_I32_ADD => alpha_val.wrapping_add(blue_val),
+        OP_I32_SUB => alpha_val.wrapping_sub(blue_val),
+        OP_I32_MUL => alpha_val.wrapping_mul(blue_val),
         OP_I32_DIV_S => {
-            if b == 0 {
+            if blue_val == 0 {
                 return Err(WasmDynamicError::ExecutionTrap(
                     "integer divide by zero".to_string(),
                 ));
             }
-            a.wrapping_div(b)
+            alpha_val.wrapping_div(blue_val)
         }
         _ => 0,
     };
@@ -1048,8 +1048,8 @@ fn execute_wasm_func_index(
                 stack.push(val);
             }
             OP_I32_EQZ => {
-                let a: i32 = stack.pop().unwrap_or(0);
-                stack.push(if a == 0 { 1 } else { 0 });
+                let alpha_val: i32 = stack.pop().unwrap_or(0);
+                stack.push(if alpha_val == 0 { 1 } else { 0 });
             }
             other => {
                 if let Some(res) = eval_i32_binop(other, &mut stack)? {

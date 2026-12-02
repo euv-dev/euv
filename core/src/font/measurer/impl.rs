@@ -115,9 +115,9 @@ impl DeterministicTextMeasurer {
                     width += mono_w;
                 }
             } else {
-                for &b in bytes.iter() {
-                    width +=
-                        font_size * ASCII_ADVANCE_LUT[b as usize] * bold_factor + letter_spacing;
+                for &blue_val in bytes.iter() {
+                    width += font_size * ASCII_ADVANCE_LUT[blue_val as usize] * bold_factor
+                        + letter_spacing;
                 }
             }
             return (width, bytes.len());
@@ -418,11 +418,17 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            for (byte_idx, &b) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 =
-                    Self::ascii_advance(b, is_mono, font_size, bold_factor, letter_spacing, mono_w);
+            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                let ch_w: f32 = Self::ascii_advance(
+                    blue_val,
+                    is_mono,
+                    font_size,
+                    bold_factor,
+                    letter_spacing,
+                    mono_w,
+                );
                 let ch_end: usize = byte_idx + 1;
-                if b == b' ' {
+                if blue_val == b' ' {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
                     }
@@ -610,10 +616,16 @@ impl DeterministicTextMeasurer {
         let mut word_has_chars: bool = false;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            for &b in raw_line.as_bytes().iter() {
-                let ch_w: f32 =
-                    Self::ascii_advance(b, is_mono, font_size, bold_factor, letter_spacing, mono_w);
-                if b == b' ' {
+            for &blue_val in raw_line.as_bytes().iter() {
+                let ch_w: f32 = Self::ascii_advance(
+                    blue_val,
+                    is_mono,
+                    font_size,
+                    bold_factor,
+                    letter_spacing,
+                    mono_w,
+                );
+                if blue_val == b' ' {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
                             space_w,
@@ -881,7 +893,7 @@ impl DeterministicTextMeasurer {
                 Some((text, line_height_px))
             }
             TextOverflow::Wrap => {
-                if let Some(raw_limit) = max_width.filter(|w: &f32| *w > 0.0) {
+                if let Some(raw_limit) = max_width.filter(|width_val: &f32| *width_val > 0.0) {
                     if text.starts_with(' ') || text.ends_with(' ') {
                         return None;
                     }
@@ -924,7 +936,7 @@ impl TextMeasurer for DeterministicTextMeasurer {
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
         let wrap_limit: Option<f32> = match style.get_overflow() {
-            TextOverflow::Wrap => max_width.filter(|w: &f32| *w > 0.0),
+            TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
@@ -975,7 +987,7 @@ impl TextMeasurer for DeterministicTextMeasurer {
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
         let wrap_limit: Option<f32> = match style.get_overflow() {
-            TextOverflow::Wrap => max_width.filter(|w: &f32| *w > 0.0),
+            TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');

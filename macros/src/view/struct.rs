@@ -4,8 +4,8 @@ use super::*;
 pub(crate) struct ViewProp {
     /// Property identifier.
     pub(crate) name: Ident,
-    /// Property value expression or inline `style: { ... }` block.
-    pub(crate) value: ViewPropValue,
+    /// Property value expression (`style:` accepts only named style calls or bindings, never inline blocks).
+    pub(crate) value: Box<Expr>,
 }
 
 /// Fluent builder method call `flag()` or `method(args...)` inside a component block.

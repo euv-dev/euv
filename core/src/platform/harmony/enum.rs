@@ -106,4 +106,61 @@ pub enum HarmonyLifecycleHook {
     OnBackPress,
     /// Warm-launch `UIAbility.onNewWant(want)` delivering a new deep-link URI.
     OnNewWant(String),
+    /// Window status or layout mode change (`window.WindowStatusType` on HarmonyOS PC/Tablet/Foldable).
+    OnWindowModeChanged(HarmonyWindowMode),
+    /// Host network reachability update (`@ohos.net.connection`).
+    OnNetworkStatusChanged(NetworkStatus),
+}
+
+/// HarmonyOS Stage-Model window presentation modes spanning Phone fullscreen, Tablet split-screen, and PC freeform desktop windows.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum HarmonyWindowMode {
+    /// Standard single-surface fullscreen application window (Phone / Watch / TV / Car).
+    #[default]
+    Fullscreen,
+    /// Freeform resizable desktop window on HarmonyOS PC (`2in1`) or Tablet desktop mode.
+    Floating,
+    /// Maximized desktop window on HarmonyOS PC (`2in1`).
+    Maximized,
+    /// Minimized desktop window on HarmonyOS PC (`2in1`).
+    Minimized,
+    /// Split-screen primary pane on HarmonyOS Tablet, Foldable, or PC.
+    SplitPrimary,
+    /// Split-screen secondary pane on HarmonyOS Tablet, Foldable, or PC.
+    SplitSecondary,
+}
+
+/// Outbound ArkTS / N-API host command emitted by `HarmonyPlatform` for PC desktop windowing, cursor, IME, and OS bridges.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HarmonyHostCommand {
+    /// Updates the HarmonyOS PC/Tablet window title (`win.setWindowTitle`).
+    SetWindowTitle(String),
+    /// Transitions the HarmonyOS PC/Tablet window mode (`maximize` / `minimize` / `recover` / `setWindowLayoutFullScreen`).
+    SetWindowMode(HarmonyWindowMode),
+    /// Requests a freeform window resize on HarmonyOS PC (`win.resize`).
+    SetWindowSize {
+        /// Target logical width in vp.
+        width: u32,
+        /// Target logical height in vp.
+        height: u32,
+    },
+    /// Shows or hides native HarmonyOS PC window titlebar decorations (`win.setWindowDecorVisible`).
+    SetDecorations(bool),
+    /// Pins or unpins a HarmonyOS PC window above sibling windows (`win.setWindowTopmost`).
+    SetAlwaysOnTop(bool),
+    /// Updates the desktop pointer cursor style (`pointer.setPointerStyle`).
+    SetCursor(CursorIcon),
+    /// Shows or hides the HarmonyOS soft keyboard / IME (`@ohos.inputMethod`).
+    SetIme {
+        /// Whether text input is active.
+        enabled: bool,
+        /// Logical anchor rectangle for candidate bar placement.
+        rect: Rect,
+    },
+    /// Writes UTF-8 text to `@ohos.pasteboard`.
+    SetClipboard(String),
+    /// Triggers short haptic feedback via `@ohos.vibrator`.
+    VibrateShort,
+    /// Requests closing a HarmonyOS window (`win.destroyWindow`).
+    CloseWindow(WindowId),
 }

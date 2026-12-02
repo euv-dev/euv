@@ -2,12 +2,12 @@ use super::*;
 
 /// Zero-overhead `Copy` handle to a lazy, glitch-free memoized reactive computation.
 #[derive(Debug)]
-pub struct Memo<T>
+pub struct Memo<ValueType>
 where
-    T: 'static,
+    ValueType: 'static,
 {
     /// Backing arena identifier for this memo.
     pub(crate) id: MemoId,
     /// Type marker preserving static type safety.
-    pub(crate) marker: PhantomData<fn() -> T>,
+    pub(crate) marker: PhantomData<fn() -> ValueType>,
 }

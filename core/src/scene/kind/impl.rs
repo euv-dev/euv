@@ -35,15 +35,15 @@ impl ImageBuffer {
     ///
     /// - `u32` - Width in pixels.
     /// - `u32` - Height in pixels.
-    /// - `P` - Packed RGBA8 pixel storage convertible into `Arc<[u8]>`.
+    /// - `ParamValue` - Packed RGBA8 pixel storage convertible into `Arc<[u8]>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Populated zero-copy `ImageBuffer`.
     #[must_use]
-    pub fn new<P>(width: u32, height: u32, pixels: P) -> Self
+    pub fn new<ParamValue>(width: u32, height: u32, pixels: ParamValue) -> Self
     where
-        P: Into<Arc<[u8]>>,
+        ParamValue: Into<Arc<[u8]>>,
     {
         let id: u64 = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
         let shared: Arc<[u8]> = pixels.into();
@@ -191,9 +191,9 @@ impl InputNodeState {
     ///
     /// - `usize` - Valid UTF-8 char boundary `<= s.len()`.
     #[must_use]
-    fn snap_utf8_boundary(s: &str, idx: usize) -> usize {
-        let mut pos: usize = idx.min(s.len());
-        while pos > 0 && !s.is_char_boundary(pos) {
+    fn snap_utf8_boundary(text_value: &str, idx: usize) -> usize {
+        let mut pos: usize = idx.min(text_value.len());
+        while pos > 0 && !text_value.is_char_boundary(pos) {
             pos -= 1;
         }
         pos
@@ -224,9 +224,9 @@ impl InputNodeState {
     ///
     /// - `usize` - Preceding UTF-8 char boundary byte offset.
     #[must_use]
-    fn prev_char_boundary(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
-        s[..safe_pos]
+    fn prev_char_boundary(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        text_value[..safe_pos]
             .char_indices()
             .next_back()
             .map(|(idx, _): (usize, char)| idx)
@@ -244,16 +244,16 @@ impl InputNodeState {
     ///
     /// - `usize` - Following UTF-8 char boundary byte offset.
     #[must_use]
-    fn next_char_boundary(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
-        if safe_pos >= s.len() {
-            return s.len();
+    fn next_char_boundary(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        if safe_pos >= text_value.len() {
+            return text_value.len();
         }
-        s[safe_pos..]
+        text_value[safe_pos..]
             .chars()
             .next()
             .map(|ch: char| safe_pos + ch.len_utf8())
-            .unwrap_or(s.len())
+            .unwrap_or(text_value.len())
     }
 
     /// Returns the byte offset of the previous word boundary before `pos`.
@@ -267,12 +267,12 @@ impl InputNodeState {
     ///
     /// - `usize` - Target UTF-8 char boundary byte offset.
     #[must_use]
-    fn prev_word_boundary(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
+    fn prev_word_boundary(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
         let mut seen_non_ws: bool = false;
         let mut target_is_word: bool = false;
         let mut out: usize = 0;
-        for (idx, ch) in s[..safe_pos].char_indices().rev() {
+        for (idx, ch) in text_value[..safe_pos].char_indices().rev() {
             if !seen_non_ws {
                 if ch.is_whitespace() {
                     continue;
@@ -301,9 +301,9 @@ impl InputNodeState {
     ///
     /// - `usize` - Target UTF-8 char boundary byte offset.
     #[must_use]
-    fn next_word_boundary(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
-        let tail: &str = &s[safe_pos..];
+    fn next_word_boundary(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        let tail: &str = &text_value[safe_pos..];
         let mut seen_non_ws: bool = false;
         let mut target_is_word: bool = false;
         for (rel_idx, ch) in tail.char_indices() {
@@ -319,7 +319,7 @@ impl InputNodeState {
                 return safe_pos + rel_idx;
             }
         }
-        s.len()
+        text_value.len()
     }
 
     /// Returns the byte offset of the start of the line containing `pos`.
@@ -333,9 +333,9 @@ impl InputNodeState {
     ///
     /// - `usize` - Byte offset immediately after the preceding `'\n'`, or `0`.
     #[must_use]
-    fn line_start_offset(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
-        s[..safe_pos]
+    fn line_start_offset(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        text_value[..safe_pos]
             .rfind('\n')
             .map(|idx: usize| idx + 1)
             .unwrap_or(0)
@@ -352,12 +352,12 @@ impl InputNodeState {
     ///
     /// - `usize` - Byte offset of the next `'\n'`, or `s.len()`.
     #[must_use]
-    fn line_end_offset(s: &str, pos: usize) -> usize {
-        let safe_pos: usize = Self::snap_utf8_boundary(s, pos);
-        s[safe_pos..]
+    fn line_end_offset(text_value: &str, pos: usize) -> usize {
+        let safe_pos: usize = Self::snap_utf8_boundary(text_value, pos);
+        text_value[safe_pos..]
             .find('\n')
             .map(|rel: usize| safe_pos + rel)
-            .unwrap_or(s.len())
+            .unwrap_or(text_value.len())
     }
 
     /// Converts a Unicode scalar index `char_idx` inside `s` into its UTF-8 byte offset.
@@ -371,30 +371,31 @@ impl InputNodeState {
     ///
     /// - `usize` - Corresponding UTF-8 byte offset in `0..=s.len()`.
     #[must_use]
-    fn byte_offset_for_char_index(s: &str, char_idx: usize) -> usize {
-        s.char_indices()
+    fn byte_offset_for_char_index(text_value: &str, char_idx: usize) -> usize {
+        text_value
+            .char_indices()
             .nth(char_idx)
             .map(|(idx, _): (usize, char)| idx)
-            .unwrap_or(s.len())
+            .unwrap_or(text_value.len())
     }
 
     /// Creates an enabled single-line `InputNodeState` initialized with `value` and caret at the end.
     ///
     /// # Arguments
     ///
-    /// - `S` - Initial input text value.
+    /// - `TextValue` - Initial input text value.
     ///
     /// # Returns
     ///
     /// - `Self` - Ready `InputNodeState`.
     #[must_use]
-    pub fn text<S>(value: S) -> Self
+    pub fn text<TextValue>(value: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
-        let s: String = value.into();
-        let caret: usize = s.len();
-        Self::new(s, String::new(), caret, false, false, false)
+        let text_value: String = value.into();
+        let caret: usize = text_value.len();
+        Self::new(text_value, String::new(), caret, false, false, false)
     }
 
     /// Sets placeholder text displayed when the input value is empty.
@@ -402,15 +403,15 @@ impl InputNodeState {
     /// # Arguments
     ///
     /// - `Self` - Source input state.
-    /// - `S` - Placeholder text.
+    /// - `TextValue` - Placeholder text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated input state.
     #[must_use]
-    pub fn with_placeholder<S>(mut self, placeholder: S) -> Self
+    pub fn with_placeholder<TextValue>(mut self, placeholder: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_placeholder(placeholder.into());
         self
@@ -546,9 +547,9 @@ impl InputNodeState {
     #[must_use]
     pub fn selection_char_range(&self) -> Option<(usize, usize)> {
         let (start_b, end_b): (usize, usize) = self.selection_byte_range()?;
-        let s: &str = self.get_value().as_str();
-        let start_c: usize = s[..start_b].chars().count();
-        let end_c: usize = s[..end_b].chars().count();
+        let text_value: &str = self.get_value().as_str();
+        let start_c: usize = text_value[..start_b].chars().count();
+        let end_c: usize = text_value[..end_b].chars().count();
         if start_c < end_c {
             Some((start_c, end_c))
         } else {
@@ -685,7 +686,7 @@ impl InputNodeState {
         if extend_selection {
             let anchor: usize = self
                 .get_selection_anchor()
-                .map(|a: usize| Self::snap_utf8_boundary(self.get_value(), a))
+                .map(|alpha_val: usize| Self::snap_utf8_boundary(self.get_value(), alpha_val))
                 .unwrap_or(cur);
             if anchor == next {
                 self.set_selection_anchor(None);
@@ -813,17 +814,17 @@ impl InputNodeState {
             self.move_caret_to(0, extend_selection);
             return;
         }
-        let s: &str = self.get_value().as_str();
+        let text_value: &str = self.get_value().as_str();
         let cur: usize = self.clamped_caret_byte();
-        let line_start: usize = Self::line_start_offset(s, cur);
+        let line_start: usize = Self::line_start_offset(text_value, cur);
         if line_start == 0 {
             self.move_caret_to(0, extend_selection);
             return;
         }
-        let col_chars: usize = s[line_start..cur].chars().count();
+        let col_chars: usize = text_value[line_start..cur].chars().count();
         let prev_line_end: usize = line_start - 1;
-        let prev_line_start: usize = Self::line_start_offset(s, prev_line_end);
-        let prev_line: &str = &s[prev_line_start..prev_line_end];
+        let prev_line_start: usize = Self::line_start_offset(text_value, prev_line_end);
+        let prev_line: &str = &text_value[prev_line_start..prev_line_end];
         let rel: usize = Self::byte_offset_for_char_index(prev_line, col_chars);
         self.move_caret_to(prev_line_start + rel, extend_selection);
     }
@@ -840,18 +841,18 @@ impl InputNodeState {
             self.move_caret_to(end_b, extend_selection);
             return;
         }
-        let s: &str = self.get_value().as_str();
+        let text_value: &str = self.get_value().as_str();
         let cur: usize = self.clamped_caret_byte();
-        let line_start: usize = Self::line_start_offset(s, cur);
-        let line_end: usize = Self::line_end_offset(s, cur);
-        if line_end >= s.len() {
-            self.move_caret_to(s.len(), extend_selection);
+        let line_start: usize = Self::line_start_offset(text_value, cur);
+        let line_end: usize = Self::line_end_offset(text_value, cur);
+        if line_end >= text_value.len() {
+            self.move_caret_to(text_value.len(), extend_selection);
             return;
         }
-        let col_chars: usize = s[line_start..cur].chars().count();
+        let col_chars: usize = text_value[line_start..cur].chars().count();
         let next_line_start: usize = line_end + 1;
-        let next_line_end: usize = Self::line_end_offset(s, next_line_start);
-        let next_line: &str = &s[next_line_start..next_line_end];
+        let next_line_end: usize = Self::line_end_offset(text_value, next_line_start);
+        let next_line: &str = &text_value[next_line_start..next_line_end];
         let rel: usize = Self::byte_offset_for_char_index(next_line, col_chars);
         self.move_caret_to(next_line_start + rel, extend_selection);
     }

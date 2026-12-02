@@ -36,37 +36,32 @@ pub(crate) fn poly6_2d(r2: f32, h2: f32, poly6_coeff: f32) -> f32 {
 /// - `f32` - Radial gradient scalar in `m⁻⁴`.
 #[inline(always)]
 #[must_use]
-pub(crate) fn spiky_grad_factor_2d(r: f32, h: f32, spiky_grad_coeff: f32) -> f32 {
-    if r <= 1.0e-7 || r >= h {
+pub(crate) fn spiky_grad_factor_2d(red_val: f32, height_val: f32, spiky_grad_coeff: f32) -> f32 {
+    if red_val <= 1.0e-7 || red_val >= height_val {
         return 0.0;
     }
-    let diff: f32 = h - r;
-    spiky_grad_coeff * diff * diff / r
+    let diff: f32 = height_val - red_val;
+    spiky_grad_coeff * diff * diff / red_val
 }
 
-/// Evaluates the Akinci-style smooth 2D cohesion-repulsion radial profile used for liquid surface tension.
-///
-/// Attractive for mid-range `0.5 h < r < h` and gently repulsive for very close `r < 0.5 h`.
+/// Applies a symmetric smooth deadzone `dz` to a hardware sensor scalar so stationary MEMS noise maps cleanly to `0.0`.
 ///
 /// # Arguments
 ///
-/// - `f32` - Normalized distance `q = r / h` in `(0.0, 1.0)`.
+/// - `f32` - Finite input sensor scalar.
+/// - `f32` - Non-negative deadzone half-width.
 ///
 /// # Returns
 ///
-/// - `f32` - Dimensionless cohesion weight (negative = attractive, positive = repulsive).
+/// - `f32` - Deadzone-filtered value with continuous ramp above `dz`.
 #[inline(always)]
 #[must_use]
-pub(crate) fn surface_cohesion_weight(q: f32) -> f32 {
-    if q <= 0.0 || q >= 1.0 {
-        return 0.0;
-    }
-    let omt: f32 = 1.0 - q;
-    let profile: f32 = omt * omt * q;
-    if q < 0.5 {
-        profile * (0.5 - q) * 1.6
+pub(crate) fn fluid_sensor_deadzone(value: f32, dz: f32) -> f32 {
+    let abs_v: f32 = value.abs();
+    if abs_v <= dz {
+        0.0
     } else {
-        -profile * (q - 0.5) * 2.4
+        value.signum() * (abs_v - dz)
     }
 }
 
@@ -87,19 +82,19 @@ pub(crate) fn surface_cohesion_weight(q: f32) -> f32 {
 #[inline(always)]
 #[must_use]
 pub(crate) fn clamp_to_rounded_vessel(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    pos_x: f32,
+    pos_y: f32,
+    width_val: f32,
+    height_val: f32,
     pad: f32,
     corner_r: f32,
 ) -> (f32, f32, f32, f32, bool) {
     let min_x: f32 = pad;
-    let max_x: f32 = (w - pad).max(pad + 1.0e-4);
+    let max_x: f32 = (width_val - pad).max(pad + 1.0e-4);
     let min_y: f32 = pad;
-    let max_y: f32 = (h - pad).max(pad + 1.0e-4);
-    let mut cx: f32 = x;
-    let mut cy: f32 = y;
+    let max_y: f32 = (height_val - pad).max(pad + 1.0e-4);
+    let mut cx: f32 = pos_x;
+    let mut cy: f32 = pos_y;
     let mut nx: f32 = 0.0;
     let mut ny: f32 = 0.0;
     let mut hit: bool = false;
@@ -174,14 +169,14 @@ pub(crate) fn clamp_to_rounded_vessel(
 #[inline(always)]
 #[must_use]
 pub(crate) fn fluid_next_rand_f32(state: &mut u64) -> f32 {
-    let mut x: u64 = *state;
-    if x == 0 {
-        x = FLUID_RNG_SEED;
+    let mut pos_x: u64 = *state;
+    if pos_x == 0 {
+        pos_x = FLUID_RNG_SEED;
     }
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    *state = x;
-    let bits: u32 = ((x.wrapping_mul(0x2545_F491_4F6C_DD1D)) >> 40) as u32;
+    pos_x ^= pos_x >> 12;
+    pos_x ^= pos_x << 25;
+    pos_x ^= pos_x >> 27;
+    *state = pos_x;
+    let bits: u32 = ((pos_x.wrapping_mul(0x2545_F491_4F6C_DD1D)) >> 40) as u32;
     (bits as f32) * (1.0 / 16_777_216.0)
 }

@@ -212,20 +212,20 @@ impl EuvEChart {
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let user_style: Option<Style> = self.get_style();
         let width: Length = user_style
-            .map(|s: Style| s.get_layout().get_width())
-            .filter(|w: &Length| *w != Length::Auto)
+            .map(|computed_style: Style| computed_style.get_layout().get_width())
+            .filter(|width_val: &Length| *width_val != Length::Auto)
             .unwrap_or(Length::Percent(100.0));
         let height: Length = user_style
-            .map(|s: Style| s.get_layout().get_height())
-            .filter(|h: &Length| *h != Length::Auto)
+            .map(|element_style: Style| element_style.get_layout().get_height())
+            .filter(|height_val: &Length| *height_val != Length::Auto)
             .unwrap_or(Length::Px(ECHART_DEFAULT_HEIGHT));
-        let outer_overrides: Option<Style> = user_style.map(|mut s: Style| {
-            let _: &mut LayoutStyle = s.get_mut_layout().set_height(Length::Auto);
-            s
+        let outer_overrides: Option<Style> = user_style.map(|mut resolved_style: Style| {
+            let _: &mut LayoutStyle = resolved_style.get_mut_layout().set_height(Length::Auto);
+            resolved_style
         });
         let interactive: bool = self.get_interactive();
         let Self {
@@ -267,7 +267,7 @@ impl EuvEChart {
         let paint_bounds: Rc<RefCell<Rect>> = Rc::clone(&last_bounds);
         let paint_opt_rev: Rc<Cell<u64>> = Rc::clone(&opt_rev);
         let inline_cache: RefCell<Option<ChartPaintCache>> = RefCell::new(None);
-        let paint_inline = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_inline = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_state: EuvChartState = state_sig.get_untracked();
             let cur_rev: u64 = paint_opt_rev.get();
@@ -277,12 +277,12 @@ impl EuvEChart {
             } else {
                 scene_inline_paint.with_read(
                     |tree: &SceneTree| {
-                        tree.get_node(sc_node).map(|n: &SceneNode| {
-                            let lb: LayoutBox = n.get_layout_box();
-                            let cb: Rect = lb.get_content_bounds();
+                        tree.get_node(sc_node).map(|scene_node: &SceneNode| {
+                            let lb: LayoutBox = scene_node.get_layout_box();
+                            let rect_bounds: Rect = lb.get_content_bounds();
                             (
                                 lb.get_scroll_offset(),
-                                Size::new(cb.get_width(), cb.get_height()),
+                                Size::new(rect_bounds.get_width(), rect_bounds.get_height()),
                             )
                         })
                     },
@@ -293,6 +293,8 @@ impl EuvEChart {
             if let Ok(mut b_guard) = paint_bounds.try_borrow_mut() {
                 *b_guard = bounds;
             }
+            let scale_factor: f32 = display_list.get_scale_factor().max(0.5);
+            let scale_bits: u32 = scale_factor.to_bits();
             let base_state: EuvChartState = cur_state.without_hover();
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
@@ -301,9 +303,9 @@ impl EuvEChart {
                 && cached.get_tokens() == live_tok
                 && cached.get_base_state() == &base_state
                 && cached.get_rev() == cur_rev
+                && cached.get_scale_bits() == scale_bits
             {
-                dl.get_mut_commands()
-                    .extend_from_slice(cached.get_base_commands().as_slice());
+                display_list.extend_commands(cached.get_base_commands().as_slice());
                 let matched: Vec<EuvChartDatumHit> = if cur_state.hover_pos_opt().is_some() {
                     match opt_sig_opt {
                         Some(sig) => {
@@ -314,7 +316,7 @@ impl EuvEChart {
                                 cached.get_base_result(),
                                 vis_vp,
                                 live_tok,
-                                dl,
+                                display_list,
                             )
                         }
                         None => render_echart_hover_overlay(
@@ -323,7 +325,7 @@ impl EuvEChart {
                             cached.get_base_result(),
                             vis_vp,
                             live_tok,
-                            dl,
+                            display_list,
                         ),
                     }
                 } else {
@@ -340,6 +342,7 @@ impl EuvEChart {
             };
             let canvas_opt: EuvChartOption = opt_snapshot.without_title();
             let mut scratch: DisplayList = DisplayList::default();
+            scratch.reset(display_list.get_viewport(), scale_factor);
             let base_res: EuvChartRenderResult = render_echart_in_viewport(
                 &canvas_opt,
                 &base_state,
@@ -349,15 +352,14 @@ impl EuvEChart {
                 &mut scratch,
             );
             let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-            dl.get_mut_commands()
-                .extend_from_slice(base_cmds.as_slice());
+            display_list.extend_commands(base_cmds.as_slice());
             let matched: Vec<EuvChartDatumHit> = render_echart_hover_overlay(
                 &canvas_opt,
                 &cur_state,
                 &base_res,
                 vis_vp,
                 live_tok,
-                dl,
+                display_list,
             );
             let mut full_res: EuvChartRenderResult = base_res.clone();
             if !matched.is_empty() {
@@ -367,17 +369,24 @@ impl EuvEChart {
                 *r_guard = full_res;
             }
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
-                *guard = Some(ChartPaintCache::new(
-                    bounds, vis_vp, live_tok, base_state, cur_rev, base_cmds, base_res,
-                ));
+                *guard = Some(ChartPaintCache {
+                    bounds,
+                    visible_viewport: vis_vp,
+                    tokens: live_tok,
+                    base_state,
+                    rev: cur_rev,
+                    scale_bits,
+                    base_commands: base_cmds,
+                    base_result: base_res,
+                });
             }
         };
         let dv_opt_rc: Rc<EuvChartOption> = Rc::clone(&static_opt_rc);
         let dv_ctx: Context = ctx.clone();
         let build_data_view = move || -> Vec<NodeId> {
             let mut local_ctx: Context = dv_ctx.clone();
-            let st: EuvChartState = state_sig.get();
-            if !st.get_data_view_open() {
+            let node_style: EuvChartState = state_sig.get();
+            if !node_style.get_data_view_open() {
                 return Vec::new();
             }
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -387,7 +396,7 @@ impl EuvEChart {
                 Some(sig) => sig.get(),
                 None => (*dv_opt_rc).clone(),
             };
-            let table: EuvChartDataViewTable = extract_data_view_table(&opt_snapshot, &st);
+            let table: EuvChartDataViewTable = extract_data_view_table(&opt_snapshot, &node_style);
             let (col_widths, total_w): (Vec<f32>, f32) = compute_data_view_col_widths(&table);
             let mut dv_scroll_st: Style = Style::default();
             dv_scroll_st
@@ -396,71 +405,80 @@ impl EuvEChart {
                 .set_align_items(AlignItems::Start);
             let mut header_row: NodeId = NodeId::default();
             let mut body_col: NodeId = NodeId::default();
+            let column_quaternary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_MD, SPACE_MD))
+            };
+            let column_fifth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Background(live_p.get_muted().multiply_alpha(0.32))
+                Border::new(1.0, live_p.get_border())
+                Radius(live_g.get_radius_md())
+                Overflow::Hidden
+            };
+            let row_eleventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::symmetric(SPACE_XS + 2.0, SPACE_MD))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Background(live_p.get_card())
+            };
+            let text_eighth_style: Style = style! {
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(11.5)
+                FontWeight::SemiBold
+                TextColor(live_p.get_foreground())
+            };
+            let view_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(1.0))
+                Background(live_p.get_border())
+            };
+            let scroll_tertiary_style: Style = style! {
+                dv_scroll_st
+                Width(Length::Percent(100.0))
+                MaxHeight(Length::Px(ECHART_DATA_VIEW_MAX_HEIGHT))
+            };
+            let column_sixth_style: Style = style! {
+                MinWidth(Length::Px(total_w))
+                Width(Length::Percent(100.0))
+                FlexShrink(0.0)
+            };
+            let row_twelfth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Background(live_p.get_muted().multiply_alpha(0.55))
+                AlignItems::Stretch
+            };
+            let column_seventh_style: Style = style! {
+                Width(Length::Percent(100.0))
+            };
             let wrapper: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::new(SPACE_SM, SPACE_MD, SPACE_MD, SPACE_MD)
-                    }
+                    style: column_quaternary_style
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            background: live_p.get_muted().multiply_alpha(0.32)
-                            border: (1.0, live_p.get_border())
-                            radius: live_g.get_radius_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_fifth_style
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::symmetric(SPACE_XS + 2.0, SPACE_MD)
-                                justify: JustifyContent::SpaceBetween
-                                align: AlignItems::Center
-                                background: live_p.get_card()
-                            }
+                            style: row_eleventh_style
                             text {
-                                style: {
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    font_size: 11.5
-                                    font_weight: FontWeight::SemiBold
-                                    color: live_p.get_foreground()
-                                }
+                                style: text_eighth_style
                                 { ECHART_DATA_VIEW_TITLE }
                             }
                         }
                         view {
-                            style: {
-                                width: Length::Percent(100.0)
-                                height: Length::Px(1.0)
-                                background: live_p.get_border()
-                            }
+                            style: view_tertiary_style
                         }
                         scroll {
-                            style: {
-                                dv_scroll_st
-                                width: Length::Percent(100.0)
-                                max_height: Length::Px(ECHART_DATA_VIEW_MAX_HEIGHT)
-                            }
+                            style: scroll_tertiary_style
                             column {
-                                style: {
-                                    min_width: Length::Px(total_w)
-                                    width: Length::Percent(100.0)
-                                    flex_shrink: 0.0
-                                }
+                                style: column_sixth_style
                                 row {
                                     node_ref: header_row
-                                    style: {
-                                        width: Length::Percent(100.0)
-                                        background: live_p.get_muted().multiply_alpha(0.55)
-                                        align: AlignItems::Stretch
-                                    }
+                                    style: row_twelfth_style
                                 }
                                 column {
                                     node_ref: body_col
-                                    style: {
-                                        width: Length::Percent(100.0)
-                                    }
+                                    style: column_seventh_style
                                 }
                             }
                         }
@@ -468,31 +486,33 @@ impl EuvEChart {
                 }
             };
             let safe_total_w: f32 = total_w.max(1.0);
-            for (ci, h) in table.get_headers().iter().enumerate() {
+            for (ci, span_height) in table.get_headers().iter().enumerate() {
                 let cw: f32 = col_widths
                     .get(ci)
                     .copied()
                     .unwrap_or(ECHART_DATA_VIEW_MIN_COL_W);
                 let pct: f32 = (cw / safe_total_w) * 100.0;
-                let h_txt: String = h.clone();
+                let h_txt: String = span_height.clone();
+                let row_tenth_style: Style = style! {
+                    Width(Length::Percent(pct))
+                    MinWidth(Length::Px(cw))
+                    FlexShrink(0.0)
+                    Padding(Edges::symmetric(6.0, SPACE_SM))
+                    AlignItems::Center
+                    Overflow::Hidden
+                };
+                let text_seventh_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(11.0)
+                    FontWeight::SemiBold
+                    TextColor(live_p.get_foreground())
+                    TextOverflow::Wrap
+                };
                 let cell: NodeId = view! {
                     row {
-                        style: {
-                            width: Length::Percent(pct)
-                            min_width: Length::Px(cw)
-                            flex_shrink: 0.0
-                            padding: Edges::symmetric(6.0, SPACE_SM)
-                            align: AlignItems::Center
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_tenth_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 11.0
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_foreground()
-                                text_overflow: TextOverflow::Wrap
-                            }
+                            style: text_seventh_style
                             { h_txt }
                         }
                     }
@@ -505,49 +525,53 @@ impl EuvEChart {
                 } else {
                     live_p.get_card()
                 };
+                let view_secondary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(1.0))
+                    Background(live_p.get_border().multiply_alpha(0.5))
+                };
                 let div_node: NodeId = view! {
                     view {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(1.0)
-                            background: live_p.get_border().multiply_alpha(0.5)
-                        }
+                        style: view_secondary_style
                     }
                 };
                 local_ctx.append(body_col, div_node);
+                let row_ninth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Background(row_bg)
+                    AlignItems::Stretch
+                };
                 let row_node: NodeId = view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            background: row_bg
-                            align: AlignItems::Stretch
-                        }
+                        style: row_ninth_style
                     }
                 };
-                for (ci, c) in row.iter().enumerate() {
+                for (ci, char_item) in row.iter().enumerate() {
                     let cw: f32 = col_widths
                         .get(ci)
                         .copied()
                         .unwrap_or(ECHART_DATA_VIEW_MIN_COL_W);
                     let pct: f32 = (cw / safe_total_w) * 100.0;
-                    let c_txt: String = c.clone();
+                    let c_txt: String = char_item.clone();
+                    let row_eighth_style: Style = style! {
+                        Width(Length::Percent(pct))
+                        MinWidth(Length::Px(cw))
+                        FlexShrink(0.0)
+                        Padding(Edges::symmetric(6.0, SPACE_SM))
+                        AlignItems::Center
+                        Overflow::Hidden
+                    };
+                    let text_sixth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontSize(11.0)
+                        TextColor(live_p.get_muted_foreground())
+                        TextOverflow::Wrap
+                    };
                     let cell: NodeId = view! {
                         row {
-                            style: {
-                                width: Length::Percent(pct)
-                                min_width: Length::Px(cw)
-                                flex_shrink: 0.0
-                                padding: Edges::symmetric(6.0, SPACE_SM)
-                                align: AlignItems::Center
-                                overflow: Overflow::Hidden
-                            }
+                            style: row_eighth_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 11.0
-                                    color: live_p.get_muted_foreground()
-                                    text_overflow: TextOverflow::Wrap
-                                }
+                                style: text_sixth_style
                                 { c_txt }
                             }
                         }
@@ -572,40 +596,56 @@ impl EuvEChart {
                     let s_pct: f32 = restored.get_zoom_start_pct();
                     let e_pct: f32 = restored.get_zoom_end_pct();
                     let _: bool = state_sig.set(restored);
-                    if let Some(cb) = z_cb.as_ref() {
-                        cb(s_pct, e_pct);
+                    if let Some(callback_fn) = z_cb.as_ref() {
+                        callback_fn(s_pct, e_pct);
                     }
                 };
-                toolbox_nodes.push(build_toolbox_icon_btn(
+                toolbox_nodes.push(build_toolbox_icon_button(
                     base_tokens,
                     ChartToolboxIcon::Restore,
-                    ECHART_BTN_RESTORE,
+                    ECHART_BUTTON_RESTORE,
                     on_restore,
                 ));
             }
             if tb.get_magic_type() {
                 let on_magic = move |_: &UiEvent| {
-                    let _: bool = state_sig.update(|st: &mut EuvChartState| {
-                        let _: EuvChartMagicType = st.cycle_magic_type();
-                    });
+                    let _: bool = {
+                        if let Some(mut updated_value) = state_sig.try_get_untracked() {
+                            {
+                                let active_style: &mut EuvChartState = &mut updated_value;
+                                let _: EuvChartMagicType = active_style.cycle_magic_type();
+                            }
+                            state_sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                 };
-                toolbox_nodes.push(build_toolbox_icon_btn(
+                toolbox_nodes.push(build_toolbox_icon_button(
                     base_tokens,
                     ChartToolboxIcon::MagicType,
-                    ECHART_BTN_MAGIC_TYPE,
+                    ECHART_BUTTON_MAGIC_TYPE,
                     on_magic,
                 ));
             }
             if tb.get_data_view() {
                 let on_dv = move |_: &UiEvent| {
-                    let _: bool = state_sig.update(|st: &mut EuvChartState| {
-                        let _: bool = st.toggle_data_view();
-                    });
+                    let _: bool = {
+                        if let Some(mut updated_value) = state_sig.try_get_untracked() {
+                            {
+                                let state_val: &mut EuvChartState = &mut updated_value;
+                                let _: bool = state_val.toggle_data_view();
+                            }
+                            state_sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                 };
-                toolbox_nodes.push(build_toolbox_icon_btn(
+                toolbox_nodes.push(build_toolbox_icon_button(
                     base_tokens,
                     ChartToolboxIcon::DataView,
-                    ECHART_BTN_DATA_VIEW,
+                    ECHART_BUTTON_DATA_VIEW,
                     on_dv,
                 ));
             }
@@ -613,10 +653,10 @@ impl EuvEChart {
                 let on_fs = move |_: &UiEvent| {
                     let _: bool = fs_open.set_if_changed(true);
                 };
-                toolbox_nodes.push(build_toolbox_icon_btn(
+                toolbox_nodes.push(build_toolbox_icon_button(
                     base_tokens,
                     ChartToolboxIcon::Fullscreen,
-                    ECHART_BTN_FULLSCREEN,
+                    ECHART_BUTTON_FULLSCREEN,
                     on_fs,
                 ));
             }
@@ -640,8 +680,8 @@ impl EuvEChart {
             };
             let modal_title: String = cur_opt
                 .title_opt()
-                .map(|t: &EuvChartTitle| t.get_text().clone())
-                .filter(|t: &String| !t.is_empty())
+                .map(|blend_factor: &EuvChartTitle| blend_factor.get_text().clone())
+                .filter(|text_value: &String| !text_value.is_empty())
                 .unwrap_or_else(|| ECHART_DEFAULT_MODAL_TITLE.to_string());
             let modal_opt_rc: Rc<EuvChartOption> = Rc::new(cur_opt);
             let modal_opt_wire: Rc<EuvChartOption> = Rc::clone(&modal_opt_rc);
@@ -658,7 +698,7 @@ impl EuvEChart {
             let body_scroll_paint: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
             let scene_modal_paint: SceneHandle = local_fs_ctx.get_scene().clone();
             let modal_cache: RefCell<Option<ChartPaintCache>> = RefCell::new(None);
-            let paint_modal = move |bounds: Rect, dl: &mut DisplayList| {
+            let paint_modal = move |bounds: Rect, draw_commands: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_st: EuvChartState = state_sig.get_untracked();
                 let cur_rev: u64 = modal_rev_paint.get();
@@ -668,12 +708,12 @@ impl EuvEChart {
                 } else {
                     scene_modal_paint.with_read(
                         |tree: &SceneTree| {
-                            tree.get_node(sc_node).map(|n: &SceneNode| {
-                                let lb: LayoutBox = n.get_layout_box();
-                                let cb: Rect = lb.get_content_bounds();
+                            tree.get_node(sc_node).map(|target_node: &SceneNode| {
+                                let lb: LayoutBox = target_node.get_layout_box();
+                                let clip_bounds: Rect = lb.get_content_bounds();
                                 (
                                     lb.get_scroll_offset(),
-                                    Size::new(cb.get_width(), cb.get_height()),
+                                    Size::new(clip_bounds.get_width(), clip_bounds.get_height()),
                                 )
                             })
                         },
@@ -684,6 +724,8 @@ impl EuvEChart {
                 if let Ok(mut b_guard) = modal_bounds_paint.try_borrow_mut() {
                     *b_guard = bounds;
                 }
+                let scale_factor: f32 = draw_commands.get_scale_factor().max(0.5);
+                let scale_bits: u32 = scale_factor.to_bits();
                 let base_state: EuvChartState = cur_st.without_hover();
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
@@ -692,9 +734,9 @@ impl EuvEChart {
                     && cached.get_tokens() == cur_tok
                     && cached.get_base_state() == &base_state
                     && cached.get_rev() == cur_rev
+                    && cached.get_scale_bits() == scale_bits
                 {
-                    dl.get_mut_commands()
-                        .extend_from_slice(cached.get_base_commands().as_slice());
+                    draw_commands.extend_commands(cached.get_base_commands().as_slice());
                     let matched: Vec<EuvChartDatumHit> = if cur_st.hover_pos_opt().is_some() {
                         match opt_sig_opt {
                             Some(sig) => {
@@ -705,7 +747,7 @@ impl EuvEChart {
                                     cached.get_base_result(),
                                     vis_vp,
                                     cur_tok,
-                                    dl,
+                                    draw_commands,
                                 )
                             }
                             None => render_echart_hover_overlay(
@@ -714,7 +756,7 @@ impl EuvEChart {
                                 cached.get_base_result(),
                                 vis_vp,
                                 cur_tok,
-                                dl,
+                                draw_commands,
                             ),
                         }
                     } else {
@@ -731,6 +773,7 @@ impl EuvEChart {
                 };
                 let modal_canvas_opt: EuvChartOption = live_opt.without_title();
                 let mut scratch: DisplayList = DisplayList::default();
+                scratch.reset(draw_commands.get_viewport(), scale_factor);
                 let base_res: EuvChartRenderResult = render_echart_in_viewport(
                     &modal_canvas_opt,
                     &base_state,
@@ -740,15 +783,14 @@ impl EuvEChart {
                     &mut scratch,
                 );
                 let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-                dl.get_mut_commands()
-                    .extend_from_slice(base_cmds.as_slice());
+                draw_commands.extend_commands(base_cmds.as_slice());
                 let matched: Vec<EuvChartDatumHit> = render_echart_hover_overlay(
                     &modal_canvas_opt,
                     &cur_st,
                     &base_res,
                     vis_vp,
                     cur_tok,
-                    dl,
+                    draw_commands,
                 );
                 let mut full_res: EuvChartRenderResult = base_res.clone();
                 if !matched.is_empty() {
@@ -758,38 +800,68 @@ impl EuvEChart {
                     *r_guard = full_res;
                 }
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
-                    *guard = Some(ChartPaintCache::new(
-                        bounds, vis_vp, cur_tok, base_state, cur_rev, base_cmds, base_res,
-                    ));
+                    *guard = Some(ChartPaintCache {
+                        bounds,
+                        visible_viewport: vis_vp,
+                        tokens: cur_tok,
+                        base_state,
+                        rev: cur_rev,
+                        scale_bits,
+                        base_commands: base_cmds,
+                        base_result: base_res,
+                    });
                 }
             };
-            let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let paint_close_icon = move |bounds: Rect, command_list: &mut DisplayList| {
                 let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                 let close_fg: Color = cur_p.surface(SurfaceRole::Primary).get_fg();
-                draw_chart_toolbox_icon(ChartToolboxIcon::ExitFullscreen, bounds, dl, close_fg);
+                draw_chart_toolbox_icon(
+                    ChartToolboxIcon::ExitFullscreen,
+                    bounds,
+                    command_list,
+                    close_fg,
+                );
             };
             let on_close_fs = move |_: &UiEvent| {
                 let _: bool = fs_open.set_if_changed(false);
             };
             let zoom_sig: Signal<f32> = Signal::new(1.0);
             let on_zoom_out = move |_: &UiEvent| {
-                let _: bool = zoom_sig.update(|z: &mut f32| {
-                    *z = (*z - ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = zoom_sig.try_get_untracked() {
+                        {
+                            let pos_z: &mut f32 = &mut updated_value;
+                            *pos_z =
+                                (*pos_z - ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                        }
+                        zoom_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             };
             let on_zoom_in = move |_: &UiEvent| {
-                let _: bool = zoom_sig.update(|z: &mut f32| {
-                    *z = (*z + ECHART_ZOOM_STEP).clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = zoom_sig.try_get_untracked() {
+                        {
+                            let coord_z: &mut f32 = &mut updated_value;
+                            *coord_z = (*coord_z + ECHART_ZOOM_STEP)
+                                .clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                        }
+                        zoom_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             };
             let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
             let scene_reset: SceneHandle = local_fs_ctx.get_scene().clone();
             let on_zoom_reset = move |_: &UiEvent| {
                 let _: bool = zoom_sig.set_if_changed(1.0);
-                let sc: NodeId = body_scroll_reset.get();
+                let node_id: NodeId = body_scroll_reset.get();
                 scene_reset.with_write(
                     |tree: &mut SceneTree| {
-                        tree.set_scroll_offset(sc, Point::default());
+                        tree.set_scroll_offset(node_id, Point::default());
                     },
                     (),
                 );
@@ -798,13 +870,16 @@ impl EuvEChart {
             let vp_sig: Signal<Size> = local_fs_ctx.get_viewport_size();
             let init_safe: SafeAreaInsets = safe_sig.get_untracked();
             let init_vp: Size = vp_sig.get_untracked();
+            let init_fs: FullscreenSafeLayout = resolve_fullscreen_safe_layout(init_vp, init_safe);
+            let init_body: Edges = init_fs.get_body_padding();
+            let init_head: Edges = init_fs.get_header_padding();
             let modal_base_min_w: f32 = ECHART_MODAL_MIN_WIDTH.max(modal_min_sz.get_width());
             let modal_base_min_h: f32 = ECHART_MODAL_MIN_HEIGHT.max(modal_min_sz.get_height());
             let init_canvas_w: f32 =
-                (init_vp.get_width() - init_safe.get_left() - init_safe.get_right())
+                (init_vp.get_width() - init_body.get_left() - init_body.get_right())
                     .max(modal_base_min_w);
             let init_canvas_h: f32 =
-                (init_vp.get_height() - 64.0 - init_safe.get_top() - init_safe.get_bottom())
+                (init_vp.get_height() - 56.0 - init_head.get_top() - init_body.get_bottom())
                     .max(modal_base_min_h);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
@@ -815,189 +890,182 @@ impl EuvEChart {
             let mut body_host_node: NodeId = NodeId::default();
             let mut modal_canvas: NodeId = NodeId::default();
             let mut zoom_reset_txt: NodeId = NodeId::default();
+            let column_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                FlexGrow(1.0)
+                Padding(Edges::all(0.0))
+                Margin(Edges::all(0.0))
+                Background(live_p.get_card())
+                Border::new(0.0, COLOR_TRANSPARENT)
+                Radius(0.0)
+                Overflow::Hidden
+                StopEventPropagation(true)
+            };
+            let row_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexShrink(0.0)
+                Padding(init_head)
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+                Overflow::Hidden
+                Background(live_p.get_muted().multiply_alpha(0.4))
+            };
+            let text_tertiary_style: Style = style! {
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+                FontSize(13.5)
+                FontWeight::SemiBold
+                TextColor(live_p.get_foreground())
+            };
+            let row_quaternary_style: Style = style! {
+                FlexShrink(0.0)
+                AlignItems::Center
+                Gap(SPACE_XS)
+            };
+            let row_fifth_style: Style = style! {
+                Width(Length::Px(modal_ctrl_h))
+                Height(Length::Px(modal_ctrl_h))
+                JustifyContent::Center
+                AlignItems::Center
+                Radius(live_g.get_radius_sm())
+                Overflow::Hidden
+                CursorIcon::Pointer
+                Background(live_p.get_card())
+                Border::new(1.0, live_p.get_border())
+            };
+            let text_quaternary_style: Style = style! {
+                FontSize(14.0)
+                FontWeight::Bold
+                TextColor(live_p.get_foreground())
+                TextOverflow::Clip
+            };
+            let row_sixth_style: Style = style! {
+                Height(Length::Px(modal_ctrl_h))
+                Padding(Edges::symmetric(0.0, SPACE_SM))
+                JustifyContent::Center
+                AlignItems::Center
+                Radius(live_g.get_radius_sm())
+                Overflow::Hidden
+                CursorIcon::Pointer
+                Background(live_p.get_card())
+                Border::new(1.0, live_p.get_border())
+            };
+            let text_fifth_style: Style = style! {
+                FontSize(11.0)
+                FontFamily::Monospace
+                FontWeight::SemiBold
+                TextColor(live_p.get_foreground())
+                TextOverflow::Clip
+            };
+            let row_seventh_style: Style = style! {
+                Width(Length::Px(modal_ctrl_h))
+                Height(Length::Px(modal_ctrl_h))
+                JustifyContent::Center
+                AlignItems::Center
+                Radius(live_g.get_radius_sm())
+                Overflow::Hidden
+                CursorIcon::Pointer
+                Background(close_surface.get_bg())
+            };
+            let canvas_secondary_style: Style = style! {
+                Width(Length::Px(16.0))
+                Height(Length::Px(16.0))
+                FlexShrink(0.0)
+            };
+            let view_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(1.0))
+                Background(live_p.get_border())
+            };
+            let scroll_secondary_style: Style = style! {
+                modal_scroll_st
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinHeight(Length::Px(0.0))
+                Width(Length::Percent(100.0))
+                Padding(Edges::new(
+                    SPACE_XS,
+                    init_body.get_right(),
+                    init_body.get_bottom(),
+                    init_body.get_left()
+                ))
+                StopScrollPropagation(true)
+            };
+            let canvas_tertiary_style: Style = style! {
+                Width(Length::Px(init_canvas_w))
+                Height(Length::Px(init_canvas_h))
+                FlexShrink(0.0)
+                if has_data_zoom { CursorIcon::Pointer } else { CursorIcon::Grab }
+            };
             let panel: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        flex_grow: 1.0
-                        padding: Edges::all(0.0)
-                        margin: Edges::all(0.0)
-                        background: live_p.get_card()
-                        border: (0.0, COLOR_TRANSPARENT)
-                        radius: 0.0
-                        overflow: Overflow::Hidden
-                        stop_event_propagation: true
-                    }
+                    style: column_tertiary_style
                     row {
                         node_ref: top_bar_node
-                        style: {
-                            width: Length::Percent(100.0)
-                            flex_shrink: 0.0
-                            padding: Edges::new(
-                                SPACE_SM + init_safe.get_top(),
-                                SPACE_MD + init_safe.get_right(),
-                                SPACE_SM,
-                                SPACE_MD + init_safe.get_left()
-                            )
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            overflow: Overflow::Hidden
-                            background: live_p.get_muted().multiply_alpha(0.4)
-                        }
+                        style: row_tertiary_style
                         text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                                font_size: 13.5
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_foreground()
-                            }
+                            style: text_tertiary_style
                             { modal_title }
                         }
                         row {
-                            style: {
-                                flex_shrink: 0.0
-                                align: AlignItems::Center
-                                gap: SPACE_XS
-                            }
+                            style: row_quaternary_style
                             row {
-                                style: {
-                                    width: Length::Px(modal_ctrl_h)
-                                    height: Length::Px(modal_ctrl_h)
-                                    justify: JustifyContent::Center
-                                    align: AlignItems::Center
-                                    radius: live_g.get_radius_sm()
-                                    overflow: Overflow::Hidden
-                                    cursor: CursorIcon::Pointer
-                                    background: live_p.get_card()
-                                    border: (1.0, live_p.get_border())
-                                }
+                                style: row_fifth_style
                                 role: A11yRole::Button
-                                a11y_label: ECHART_BTN_ZOOM_OUT.to_string()
+                                a11y_label: ECHART_BUTTON_ZOOM_OUT.to_string()
                                 on_click: on_zoom_out
                                 text {
-                                    style: {
-                                        font_size: 14.0
-                                        font_weight: FontWeight::Bold
-                                        color: live_p.get_foreground()
-                                        text_overflow: TextOverflow::Clip
-                                    }
+                                    style: text_quaternary_style
                                     { ECHART_ZOOM_MINUS }
                                 }
                             }
                             row {
-                                style: {
-                                    height: Length::Px(modal_ctrl_h)
-                                    padding: Edges::symmetric(0.0, SPACE_SM)
-                                    justify: JustifyContent::Center
-                                    align: AlignItems::Center
-                                    radius: live_g.get_radius_sm()
-                                    overflow: Overflow::Hidden
-                                    cursor: CursorIcon::Pointer
-                                    background: live_p.get_card()
-                                    border: (1.0, live_p.get_border())
-                                }
+                                style: row_sixth_style
                                 role: A11yRole::Button
-                                a11y_label: ECHART_BTN_ZOOM_RESET.to_string()
+                                a11y_label: ECHART_BUTTON_ZOOM_RESET.to_string()
                                 on_click: on_zoom_reset
                                 text {
                                     node_ref: zoom_reset_txt
-                                    style: {
-                                        font_size: 11.0
-                                        font_family: FontFamily::Monospace
-                                        font_weight: FontWeight::SemiBold
-                                        color: live_p.get_foreground()
-                                        text_overflow: TextOverflow::Clip
-                                    }
+                                    style: text_fifth_style
                                     { ECHART_ZOOM_INIT_LABEL }
                                 }
                             }
                             row {
-                                style: {
-                                    width: Length::Px(modal_ctrl_h)
-                                    height: Length::Px(modal_ctrl_h)
-                                    justify: JustifyContent::Center
-                                    align: AlignItems::Center
-                                    radius: live_g.get_radius_sm()
-                                    overflow: Overflow::Hidden
-                                    cursor: CursorIcon::Pointer
-                                    background: live_p.get_card()
-                                    border: (1.0, live_p.get_border())
-                                }
+                                style: row_fifth_style
                                 role: A11yRole::Button
-                                a11y_label: ECHART_BTN_ZOOM_IN.to_string()
+                                a11y_label: ECHART_BUTTON_ZOOM_IN.to_string()
                                 on_click: on_zoom_in
                                 text {
-                                    style: {
-                                        font_size: 14.0
-                                        font_weight: FontWeight::Bold
-                                        color: live_p.get_foreground()
-                                        text_overflow: TextOverflow::Clip
-                                    }
+                                    style: text_quaternary_style
                                     { ECHART_ZOOM_PLUS }
                                 }
                             }
                             row {
-                                style: {
-                                    width: Length::Px(modal_ctrl_h)
-                                    height: Length::Px(modal_ctrl_h)
-                                    justify: JustifyContent::Center
-                                    align: AlignItems::Center
-                                    radius: live_g.get_radius_sm()
-                                    overflow: Overflow::Hidden
-                                    cursor: CursorIcon::Pointer
-                                    background: close_surface.get_bg()
-                                }
+                                style: row_seventh_style
                                 role: A11yRole::Button
-                                a11y_label: ECHART_BTN_CLOSE.to_string()
+                                a11y_label: ECHART_BUTTON_CLOSE.to_string()
                                 on_click: on_close_fs
                                 canvas {
                                     caching: CanvasCaching::RetainedStatic
-                                    style: {
-                                        width: Length::Px(16.0)
-                                        height: Length::Px(16.0)
-                                        flex_shrink: 0.0
-                                    }
+                                    style: canvas_secondary_style
                                     painter: paint_close_icon
                                 }
                             }
                         }
                     }
                     view {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(1.0)
-                            background: live_p.get_border()
-                        }
+                        style: view_style
                     }
                     scroll {
                         node_ref: body_host_node
-                        style: {
-                            modal_scroll_st
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_height: Length::Px(0.0)
-                            width: Length::Percent(100.0)
-                            padding: Edges::new(
-                                0.0,
-                                init_safe.get_right(),
-                                init_safe.get_bottom(),
-                                init_safe.get_left()
-                            )
-                            stop_scroll_propagation: true
-                        }
+                        style: scroll_secondary_style
                         canvas {
                             node_ref: modal_canvas
-                            style: {
-                                width: Length::Px(init_canvas_w)
-                                height: Length::Px(init_canvas_h)
-                                flex_shrink: 0.0
-                                cursor: if has_data_zoom { CursorIcon::Pointer } else { CursorIcon::Grab }
-                            }
+                            style: canvas_tertiary_style
                             painter: paint_modal
                         }
                     }
@@ -1047,41 +1115,48 @@ impl EuvEChart {
                 }
                 Effect::new(move || {
                     let safe: SafeAreaInsets = safe_sig.get();
-                    let vp: Size = vp_sig.get();
-                    let z: f32 = zoom_sig.get();
+                    let box_size: Size = vp_sig.get();
+                    let depth_z: f32 = zoom_sig.get();
                     if !fs_open.get_untracked() {
                         return;
                     }
-                    let next_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right())
-                        .max(modal_base_min_w)
-                        * z;
-                    let next_h: f32 = (vp.get_height() - 56.0 - safe.get_top() - safe.get_bottom())
-                        .max(modal_base_min_h)
-                        * z;
-                    let pct_label: String = format!("{}%", (z * 100.0).round() as u32);
+                    let fs_lay: FullscreenSafeLayout =
+                        resolve_fullscreen_safe_layout(box_size, safe);
+                    let fs_head: Edges = fs_lay.get_header_padding();
+                    let fs_body: Edges = fs_lay.get_body_padding();
+                    let next_w: f32 =
+                        (box_size.get_width() - fs_body.get_left() - fs_body.get_right())
+                            .max(modal_base_min_w)
+                            * depth_z;
+                    let next_h: f32 =
+                        (box_size.get_height() - 56.0 - fs_head.get_top() - fs_body.get_bottom())
+                            .max(modal_base_min_h)
+                            * depth_z;
+                    let pct_label: String = format!("{}%", (depth_z * 100.0).round() as u32);
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            if let Some(n) = tree.get_node_mut(top_bar_node) {
-                                n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                    SPACE_SM + safe.get_top(),
-                                    SPACE_MD + safe.get_right(),
-                                    SPACE_SM,
-                                    SPACE_MD + safe.get_left(),
-                                ));
+                            if let Some(item_count) = tree.get_node_mut(top_bar_node) {
+                                item_count
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_padding(fs_head);
                                 tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(body_host_node) {
-                                n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                    SPACE_XS,
-                                    safe.get_right(),
-                                    safe.get_bottom(),
-                                    safe.get_left(),
-                                ));
+                            if let Some(node_entry) = tree.get_node_mut(body_host_node) {
+                                node_entry.get_mut_style().get_mut_layout().set_padding(
+                                    Edges::new(
+                                        SPACE_XS,
+                                        fs_body.get_right(),
+                                        fs_body.get_bottom(),
+                                        fs_body.get_left(),
+                                    ),
+                                );
                                 tree.mark_dirty(body_host_node, dirty_l | DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(modal_canvas) {
-                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                            if let Some(normal_vec) = tree.get_node_mut(modal_canvas) {
+                                let lay: &mut LayoutStyle =
+                                    normal_vec.get_mut_style().get_mut_layout();
                                 lay.set_width(Length::Px(next_w))
                                     .set_height(Length::Px(next_h));
                                 tree.mark_dirty(modal_canvas, dirty_l | DIRTY_PAINT);
@@ -1129,123 +1204,132 @@ impl EuvEChart {
             JustifyContent::End
         };
         let outer_style: Style = style! {
-            width: width
-            background: p.get_card()
-            border: (g.get_border_width(), p.get_border())
-            radius: g.get_radius_lg()
-            overflow: Overflow::Hidden
+            Width(width)
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
         }
         .with_overrides(outer_overrides);
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            if has_header { Display::Flex } else { Display::None }
+            init_header_justify
+            AlignItems::Center
+            Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_XS, SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+        };
+        let column_style: Style = style! {
+            if init_has_title { Display::Flex } else { Display::None }
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            JustifyContent::Center
+            Gap(2.0)
+            Overflow::Hidden
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            init_title_vis
+            FontSize(13.5)
+            FontWeight::SemiBold
+            TextColor(palette.get_foreground())
+            init_title_align
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            init_subtext_vis
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+            init_title_align
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let row_secondary_style: Style = style! {
+            if show_toolbox { Display::Flex } else { Display::None }
+            FlexShrink(0.0)
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let scroll_style: Style = style! {
+            inline_scroll_st
+            Width(Length::Percent(100.0))
+        };
+        let canvas_style: Style = style! {
+            Width(Length::Percent(100.0))
+            MinWidth(Length::Px(min_content_sz.get_width()))
+            Height(height)
+            MinHeight(Length::Px(min_content_sz.get_height()))
+            FlexShrink(0.0)
+            if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+        };
+        let portal_style: Style = style! {
+            FlexDirection::Column
+            Display::None
+            Position::Fixed
+            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(0.0))
+            Margin(Edges::all(0.0))
+            JustifyContent::Start
+            AlignItems::Stretch
+            Background(palette.get_card())
+            Border::new(0.0, COLOR_TRANSPARENT)
+            Radius(0.0)
+            Overflow::Hidden
+            PointerEvents::None
+            StopScrollPropagation(true)
+            StopEventPropagation(true)
+            ZIndex(Z_INDEX_FULLSCREEN)
+        };
         let root: NodeId = view! {
             column {
                 style: outer_style
                 row {
                     node_ref: header_row
-                    style: {
-                        width: Length::Percent(100.0)
-                        display: if has_header { Display::Flex } else { Display::None }
-                        justify: init_header_justify
-                        align: AlignItems::Center
-                        padding: Edges::new(SPACE_SM, SPACE_MD, SPACE_XS, SPACE_MD)
-                        gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                    }
+                    style: row_style
                     column {
                         node_ref: title_col
-                        style: {
-                            display: if init_has_title { Display::Flex } else { Display::None }
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            justify: JustifyContent::Center
-                            gap: 2.0
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_style
                         text {
                             node_ref: title_txt_node
-                            style: {
-                                width: Length::Percent(100.0)
-                                display: init_title_vis
-                                font_size: 13.5
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_foreground()
-                                text_align: init_title_align
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                            }
+                            style: text_style
                             { init_title_text }
                         }
                         text {
                             node_ref: subtext_txt_node
-                            style: {
-                                width: Length::Percent(100.0)
-                                display: init_subtext_vis
-                                font_size: 11.0
-                                color: p.get_muted_foreground()
-                                text_align: init_title_align
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                            }
+                            style: text_secondary_style
                             { init_subtext }
                         }
                     }
                     row {
                         node_ref: toolbox_row
-                        style: {
-                            display: if show_toolbox { Display::Flex } else { Display::None }
-                            flex_shrink: 0.0
-                            align: AlignItems::Center
-                            gap: SPACE_XS
-                        }
+                        style: row_secondary_style
                     }
                 }
                 scroll {
                     node_ref: chart_scroll
-                    style: {
-                        inline_scroll_st
-                        width: Length::Percent(100.0)
-                    }
+                    style: scroll_style
                     canvas {
                         node_ref: chart_canvas
-                        style: {
-                            width: Length::Percent(100.0)
-                            min_width: Length::Px(min_content_sz.get_width())
-                            height: height
-                            min_height: Length::Px(min_content_sz.get_height())
-                            flex_shrink: 0.0
-                            cursor: if interactive { CursorIcon::Pointer } else { CursorIcon::Default }
-                        }
+                        style: canvas_style
                         painter: paint_inline
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_secondary_style
                     bind_children: build_data_view
                 }
                 portal {
                     node_ref: fs_portal
-                    style: {
-                        Style::default().column()
-                        display: Display::None
-                        position: Position::Fixed
-                        inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                        width: Length::Percent(100.0)
-                        height: Length::Percent(100.0)
-                        padding: Edges::all(0.0)
-                        margin: Edges::all(0.0)
-                        justify: JustifyContent::Start
-                        align: AlignItems::Stretch
-                        background: p.get_card()
-                        border: (0.0, COLOR_TRANSPARENT)
-                        radius: 0.0
-                        overflow: Overflow::Hidden
-                        pointer_events: PointerEvents::None
-                        stop_scroll_propagation: true
-                        stop_event_propagation: true
-                        z_index: Z_INDEX_FULLSCREEN
-                    }
+                    style: portal_style
                 }
             }
         };
@@ -1257,11 +1341,11 @@ impl EuvEChart {
         if has_data_zoom {
             let portal_zoom_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
             let portal_scene: SceneHandle = ctx.get_scene().clone();
-            ctx.on_scroll(fs_portal, move |ev: &UiEvent| {
+            ctx.on_scroll(fs_portal, move |ui_event: &UiEvent| {
                 if !fs_open.get_untracked() {
                     return;
                 }
-                let UiEventKind::Scroll(delta) = ev.get_kind() else {
+                let UiEventKind::Scroll(delta) = ui_event.get_kind() else {
                     return;
                 };
                 if delta.get_x().abs() <= delta.get_y().abs() || delta.get_x().abs() < 1e-4 {
@@ -1270,26 +1354,38 @@ impl EuvEChart {
                 let vp_w: f32 = portal_scene.with_read(
                     |tree: &SceneTree| {
                         tree.node_screen_bounds(fs_portal)
-                            .map(|r: Rect| r.get_width())
-                            .filter(|w: &f32| *w > 32.0)
+                            .map(|region_bounds: Rect| region_bounds.get_width())
+                            .filter(|span_width: &f32| *span_width > 32.0)
                             .unwrap_or(480.0)
                     },
                     480.0,
                 );
                 let mut out_range: Option<(f32, f32)> = None;
-                let _: bool = state_sig.update(|st: &mut EuvChartState| {
-                    let span: f32 = st.get_zoom_end_pct() - st.get_zoom_start_pct();
-                    if span < 99.9 {
-                        let delta_pct: f32 = (delta.get_x() / vp_w) * span;
-                        if st.pan_by_pct(delta_pct) {
-                            out_range = Some((st.get_zoom_start_pct(), st.get_zoom_end_pct()));
+                let _: bool = {
+                    if let Some(mut updated_value) = state_sig.try_get_untracked() {
+                        {
+                            let node_style_primary: &mut EuvChartState = &mut updated_value;
+                            let span: f32 = node_style_primary.get_zoom_end_pct()
+                                - node_style_primary.get_zoom_start_pct();
+                            if span < 99.9 {
+                                let delta_pct: f32 = (delta.get_x() / vp_w) * span;
+                                if node_style_primary.pan_by_pct(delta_pct) {
+                                    out_range = Some((
+                                        node_style_primary.get_zoom_start_pct(),
+                                        node_style_primary.get_zoom_end_pct(),
+                                    ));
+                                }
+                            }
                         }
+                        state_sig.set(updated_value)
+                    } else {
+                        false
                     }
-                });
+                };
                 if let Some((lo, hi)) = out_range
-                    && let Some(cb) = portal_zoom_cb.as_ref()
+                    && let Some(handler_cb) = portal_zoom_cb.as_ref()
                 {
-                    cb(lo, hi);
+                    handler_cb(lo, hi);
                 }
             });
         }
@@ -1351,8 +1447,11 @@ impl EuvEChart {
                     };
                     scene_st.with_write(
                         |tree: &mut SceneTree| {
-                            if let Some(n) = tree.get_node_mut(chart_scroll) {
-                                n.get_mut_style().get_mut_layout().set_display(next_disp);
+                            if let Some(total_len) = tree.get_node_mut(chart_scroll) {
+                                total_len
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(next_disp);
                             }
                             let mut dirty_root: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             dirty_root |= DIRTY_PAINT;
@@ -1374,14 +1473,16 @@ impl EuvEChart {
                 let live_p: ThemePalette = live_tok.get_palette();
                 scene_theme.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(title_txt_node) {
-                            n.get_mut_style()
+                        if let Some(item_count_primary) = tree.get_node_mut(title_txt_node) {
+                            item_count_primary
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_p.get_foreground());
                             tree.mark_dirty(title_txt_node, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(subtext_txt_node) {
-                            n.get_mut_style()
+                        if let Some(item_count_secondary) = tree.get_node_mut(subtext_txt_node) {
+                            item_count_secondary
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_p.get_muted_foreground());
                             tree.mark_dirty(subtext_txt_node, DIRTY_PAINT);
@@ -1409,8 +1510,9 @@ impl EuvEChart {
                     scene_opt.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            if let Some(n) = tree.get_node_mut(header_row) {
-                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                            if let Some(item_count_next) = tree.get_node_mut(header_row) {
+                                let lay: &mut LayoutStyle =
+                                    item_count_next.get_mut_style().get_mut_layout();
                                 lay.set_display(if next_has_header {
                                     Display::Flex
                                 } else {
@@ -1425,38 +1527,47 @@ impl EuvEChart {
                                 );
                                 tree.mark_dirty(header_row, dirty_l | DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(title_col) {
-                                n.get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(if next_has_title {
+                            if let Some(item_count_alt) = tree.get_node_mut(title_col) {
+                                item_count_alt.get_mut_style().get_mut_layout().set_display(
+                                    if next_has_title {
                                         Display::Flex
                                     } else {
                                         Display::None
-                                    });
+                                    },
+                                );
                                 tree.mark_dirty(title_col, dirty_l | DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(title_txt_node) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(if next_title.is_empty() {
-                                    Display::None
-                                } else {
-                                    Display::Flex
-                                });
-                                st.get_mut_text().set_align(next_align);
+                            if let Some(item_count_inner) = tree.get_node_mut(title_txt_node) {
+                                let computed_style_primary: &mut Style =
+                                    item_count_inner.get_mut_style();
+                                computed_style_primary.get_mut_layout().set_display(
+                                    if next_title.is_empty() {
+                                        Display::None
+                                    } else {
+                                        Display::Flex
+                                    },
+                                );
+                                computed_style_primary.get_mut_text().set_align(next_align);
                             }
                             tree.set_text(title_txt_node, next_title);
-                            if let Some(n) = tree.get_node_mut(subtext_txt_node) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(if next_sub.is_empty() {
-                                    Display::None
-                                } else {
-                                    Display::Flex
-                                });
-                                st.get_mut_text().set_align(next_align);
+                            if let Some(item_count_local) = tree.get_node_mut(subtext_txt_node) {
+                                let computed_style_secondary: &mut Style =
+                                    item_count_local.get_mut_style();
+                                computed_style_secondary.get_mut_layout().set_display(
+                                    if next_sub.is_empty() {
+                                        Display::None
+                                    } else {
+                                        Display::Flex
+                                    },
+                                );
+                                computed_style_secondary
+                                    .get_mut_text()
+                                    .set_align(next_align);
                             }
                             tree.set_text(subtext_txt_node, next_sub);
-                            if let Some(n) = tree.get_node_mut(chart_canvas) {
-                                n.get_mut_style()
+                            if let Some(item_count_cur) = tree.get_node_mut(chart_canvas) {
+                                item_count_cur
+                                    .get_mut_style()
                                     .get_mut_layout()
                                     .set_min_width(Length::Px(next_min.get_width()))
                                     .set_min_height(Length::Px(next_min.get_height()));
@@ -1470,21 +1581,22 @@ impl EuvEChart {
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
             let scene_vp: SceneHandle = scene_fs.clone();
             let _: Effect = Effect::new(move || {
-                let vp: Size = vp_sig.get();
+                let viewport_size: Size = vp_sig.get();
                 if !fs_open.get() {
                     return;
                 }
-                let vw: f32 = vp.get_width().max(1.0);
-                let vh: f32 = vp.get_height().max(1.0);
+                let vw: f32 = viewport_size.get_width().max(1.0);
+                let vh: f32 = viewport_size.get_height().max(1.0);
                 scene_vp.with_write(
-                    |t: &mut SceneTree| {
-                        if let Some(n) = t.get_node_mut(fs_portal) {
-                            n.get_mut_style()
+                    |scene_tree: &mut SceneTree| {
+                        if let Some(item_count_slot) = scene_tree.get_node_mut(fs_portal) {
+                            item_count_slot
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_width(Length::Px(vw))
                                 .set_height(Length::Px(vh));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                             notify_frame_needed();
                         }
                     },
@@ -1554,13 +1666,16 @@ impl EuvEChart {
                                 }
                                 tree.cancel_subtree_transitions(fs_portal);
                                 tree.replace_children(fs_portal, vec![panel]);
-                                if let Some(n) = tree.get_node_mut(fs_portal) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
+                                if let Some(item_count_2) = tree.get_node_mut(fs_portal) {
+                                    let computed_style_next: &mut Style =
+                                        item_count_2.get_mut_style();
+                                    computed_style_next
+                                        .get_mut_layout()
                                         .set_display(Display::Flex)
                                         .set_width(Length::Px(vw))
                                         .set_height(Length::Px(vh));
-                                    st.get_mut_paint()
+                                    computed_style_next
+                                        .get_mut_paint()
                                         .set_background(Some(live_bg))
                                         .set_pointer_events(PointerEvents::Auto)
                                         .set_opacity(1.0)

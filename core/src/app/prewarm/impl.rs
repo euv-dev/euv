@@ -16,12 +16,12 @@ impl PrewarmContextKey {
         if locale.is_empty() {
             return 0;
         }
-        let mut h: u64 = FNV1A_OFFSET_BASIS;
-        for &b in locale.as_bytes().iter() {
-            h ^= b as u64;
-            h = h.wrapping_mul(FNV1A_PRIME);
+        let mut height_val: u64 = FNV1A_OFFSET_BASIS;
+        for &blue_val in locale.as_bytes().iter() {
+            height_val ^= blue_val as u64;
+            height_val = height_val.wrapping_mul(FNV1A_PRIME);
         }
-        if h == 0 { 1 } else { h }
+        if height_val == 0 { 1 } else { height_val }
     }
 
     /// Creates a normalized `PrewarmContextKey` binding `resource_version`, `theme_mode`, and display `dpr`.
@@ -320,7 +320,7 @@ impl RoutePrewarmer {
             ..
         } = self;
         pending.push(task);
-        pending.sort_by_key(|t: &RoutePrewarmTask| t.get_priority());
+        pending.sort_by_key(|blend_factor: &RoutePrewarmTask| blend_factor.get_priority());
         *enqueued_count = enqueued_count.saturating_add(1);
         true
     }
@@ -379,7 +379,9 @@ impl RoutePrewarmer {
             ..
         } = self;
         let before_pending: usize = pending.len();
-        pending.retain(|t: &RoutePrewarmTask| t.get_route_key().as_str() != route_key);
+        pending.retain(|blend_factor: &RoutePrewarmTask| {
+            blend_factor.get_route_key().as_str() != route_key
+        });
         let removed_pending: usize = before_pending.saturating_sub(pending.len());
         let mut removed_ready: usize = 0;
         let mut freed_bytes: usize = 0;
@@ -582,7 +584,7 @@ impl RoutePrewarmer {
 }
 
 /// Cheap `Arc`-backed cloning for `BackgroundTask<T>` regardless of whether `T: Clone`.
-impl<T> Clone for BackgroundTask<T> {
+impl<ValueType> Clone for BackgroundTask<ValueType> {
     /// Clones the shared task handle referencing the same completion flag and result slot.
     ///
     /// # Arguments
@@ -602,18 +604,18 @@ impl<T> Clone for BackgroundTask<T> {
 }
 
 /// Non-blocking task spawning and lock-free completion polling for `BackgroundTask<T>`.
-impl<T> BackgroundTask<T> {
+impl<ValueType> BackgroundTask<ValueType> {
     /// Wraps an already-computed value in an immediately ready `BackgroundTask<T>` with zero thread spawn.
     ///
     /// # Arguments
     ///
-    /// - `T` - Precomputed payload ready for immediate consumption.
+    /// - `ValueType` - Precomputed payload ready for immediate consumption.
     ///
     /// # Returns
     ///
     /// - `Self` - Immediately ready task handle.
     #[must_use]
-    pub fn ready(value: T) -> Self {
+    pub fn ready(value: ValueType) -> Self {
         Self {
             ready: Arc::new(AtomicBool::new(true)),
             slot: Arc::new(Mutex::new(Some(value))),
@@ -624,27 +626,27 @@ impl<T> BackgroundTask<T> {
     ///
     /// # Arguments
     ///
-    /// - `F` - Closure producing the background payload.
+    /// - `CallbackFn` - Closure producing the background payload.
     ///
     /// # Returns
     ///
     /// - `Self` - Non-blocking handle polled via `is_ready` / `try_take`.
     #[must_use]
-    pub fn spawn<F>(work: F) -> Self
+    pub fn spawn<CallbackFn>(work: CallbackFn) -> Self
     where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
+        CallbackFn: FnOnce() -> ValueType + Send + 'static,
+        ValueType: Send + 'static,
     {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let ready: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let slot: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
+            let slot: Arc<Mutex<Option<ValueType>>> = Arc::new(Mutex::new(None));
             let ready_bg: Arc<AtomicBool> = Arc::clone(&ready);
-            let slot_bg: Arc<Mutex<Option<T>>> = Arc::clone(&slot);
+            let slot_bg: Arc<Mutex<Option<ValueType>>> = Arc::clone(&slot);
             let spawn_res: io::Result<JoinHandle<()>> = Builder::new()
                 .name(PREWARM_BG_THREAD_NAME.to_string())
                 .spawn(move || {
-                    let value: T = work();
+                    let value: ValueType = work();
                     if let Ok(mut guard) = slot_bg.lock() {
                         *guard = Some(value);
                     }
@@ -657,7 +659,7 @@ impl<T> BackgroundTask<T> {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let value: T = work();
+            let value: ValueType = work();
             Self::ready(value)
         }
     }
@@ -685,9 +687,9 @@ impl<T> BackgroundTask<T> {
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Completed payload once ready, or `None` if still running or already consumed.
+    /// - `Option<ValueType>` - Completed payload once ready, or `None` if still running or already consumed.
     #[must_use]
-    pub fn try_take(&self) -> Option<T> {
+    pub fn try_take(&self) -> Option<ValueType> {
         if !self.is_ready() {
             return None;
         }
@@ -706,9 +708,9 @@ impl<T> BackgroundTask<T> {
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Completed payload, or `None` if already consumed.
+    /// - `Option<ValueType>` - Completed payload, or `None` if already consumed.
     #[must_use]
-    pub fn take_blocking(&self) -> Option<T> {
+    pub fn take_blocking(&self) -> Option<ValueType> {
         #[cfg(not(target_arch = "wasm32"))]
         while !self.is_ready() {
             sleep(Duration::from_micros(250));

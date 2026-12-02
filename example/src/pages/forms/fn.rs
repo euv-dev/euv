@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let username: Signal<String> = state.get_username();
     let bio: Signal<String> = state.get_bio();
     let domain_val: Signal<String> = state.get_lab_input_group_val();
@@ -78,16 +78,25 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
             domain_val.get()
         )
     };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let euv_textarea_style: Style = style! {
+        Height(Length::Px(54.0))
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: FORMS_TEXT_TITLE.to_string()
             tokens: tokens
             subtitle: FORMS_TEXT_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_fifth_style
                 EuvField {
                     label: FORMS_FIELD_USERNAME.to_string()
                     control: handle_input
@@ -97,9 +106,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                     value: bio
                     placeholder: FORMS_BIO_PLACEHOLDER.to_string()
                     tokens: tokens
-                    style: {
-                        height: Length::Px(54.0)
-                    }
+                    style: euv_textarea_style
                 }
                 EuvField {
                     label: FORMS_FIELD_DOMAIN.to_string()
@@ -123,25 +130,21 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifth_style
                     { validation_status }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: FORMS_BTN_FIX_EMAIL.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_fix_email
                     }
                     EuvButton {
                         label: FORMS_BTN_RESET_HANDLE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_reset_handle
                     }
                 }
@@ -161,7 +164,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_forms_toggles_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let slider_val: Signal<f32> = state.get_slider_value();
     let pin_sig: Signal<bool> = state.get_pin_toggled();
     let hw_sig: Signal<bool> = state.get_hardware_accel();
@@ -189,16 +192,22 @@ pub(crate) fn mount_forms_toggles_card(state: &ShowcaseState, tokens: ThemeToken
             density_sig.get()
         )
     };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: FORMS_TOGGLES_TITLE.to_string()
             tokens: tokens
             subtitle: FORMS_TOGGLES_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_quaternary_style
                 EuvSlider {
                     value: slider_val
                     min: 0.0
@@ -234,11 +243,7 @@ pub(crate) fn mount_forms_toggles_card(state: &ShowcaseState, tokens: ThemeToken
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_quaternary_style
                     { toggles_summary }
                 }
             }
@@ -257,7 +262,7 @@ pub(crate) fn mount_forms_toggles_card(state: &ShowcaseState, tokens: ThemeToken
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_forms_selectors_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let select_idx: Signal<usize> = state.get_select_index();
     let combo_idx: Signal<usize> = state.get_lab_combobox_selected();
     let date_day: Signal<u32> = state.get_lab_date_day();
@@ -290,16 +295,22 @@ pub(crate) fn mount_forms_selectors_card(state: &ShowcaseState, tokens: ThemeTok
             native_idx.get()
         )
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: FORMS_SELECTORS_TITLE.to_string()
             tokens: tokens
             subtitle: FORMS_SELECTORS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_tertiary_style
                 EuvSelect {
                     options: select_options
                     selected: select_idx
@@ -326,11 +337,7 @@ pub(crate) fn mount_forms_selectors_card(state: &ShowcaseState, tokens: ThemeTok
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_tertiary_style
                     { selector_summary }
                 }
             }
@@ -349,7 +356,7 @@ pub(crate) fn mount_forms_selectors_card(state: &ShowcaseState, tokens: ThemeTok
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_forms_structured_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let stepper: Signal<i64> = state.get_stepper_value();
     let rating: Signal<usize> = state.get_rating_value();
     let otp_code: Signal<String> = state.get_otp_code();
@@ -363,16 +370,22 @@ pub(crate) fn mount_forms_structured_card(state: &ShowcaseState, tokens: ThemeTo
             tag_items.get().len()
         )
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: FORMS_STRUCTURED_TITLE.to_string()
             tokens: tokens
             subtitle: FORMS_STRUCTURED_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 row {
                     style: c_action_row()
                     EuvNumberInput {
@@ -398,11 +411,7 @@ pub(crate) fn mount_forms_structured_card(state: &ShowcaseState, tokens: ThemeTo
                     placeholder: FORMS_TAG_PLACEHOLDER
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_secondary_style
                     { structured_summary }
                 }
             }
@@ -421,20 +430,29 @@ pub(crate) fn mount_forms_structured_card(state: &ShowcaseState, tokens: ThemeTo
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_forms_pickers_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let picker_color: Signal<Color> = state.get_picker_color();
     let picker_time: Signal<(u8, u8)> = state.get_picker_time();
     let picker_summary = move || -> String {
-        let c: Color = picker_color.get();
+        let color_value: Color = picker_color.get();
         let (hh, mm): (u8, u8) = picker_time.get();
         format!(
             "Color: #{:02X}{:02X}{:02X} | Time: {:02}:{:02}",
-            c.get_r(),
-            c.get_g(),
-            c.get_b(),
+            color_value.get_red(),
+            color_value.get_green(),
+            color_value.get_blue(),
             hh,
             mm
         )
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -442,10 +460,7 @@ pub(crate) fn mount_forms_pickers_card(state: &ShowcaseState, tokens: ThemeToken
             tokens: tokens
             subtitle: FORMS_PICKERS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 EuvColorPicker {
                     value: picker_color
                     tokens: tokens
@@ -455,11 +470,7 @@ pub(crate) fn mount_forms_pickers_card(state: &ShowcaseState, tokens: ThemeToken
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { picker_summary }
                 }
             }

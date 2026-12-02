@@ -42,9 +42,9 @@ fn reactive_ui_theme_state_and_i18n_and_gesture_work() {
     let mut i18n: I18nCatalog = I18nCatalog::new("en".to_string());
     i18n.insert("en".to_string(), "hello".to_string(), "Hello".to_string());
     i18n.insert("zh".to_string(), "hello".to_string(), "你好".to_string());
-    assert_eq!(i18n.t("hello"), "Hello");
+    assert_eq!(i18n.translate("hello"), "Hello");
     let _: bool = i18n.get_locale().set("zh".to_string());
-    assert_eq!(i18n.t("hello"), "你好");
+    assert_eq!(i18n.translate("hello"), "你好");
     let mut rec: GestureRecognizer = GestureRecognizer::default();
     rec.begin(Point::new(10.0, 10.0));
     rec.update(Point::new(80.0, 10.0));
@@ -71,36 +71,104 @@ fn all_thirty_four_palettes_pass_wcag_contrast_and_share_canonical_geometry() {
     for scheme in schemes.into_iter() {
         for mode in modes.into_iter() {
             let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tok.get_palette();
-            let g: ThemeGeometry = tok.get_geometry();
-            assert_eq!(g.get_radius_sm(), 4.0, "{scheme:?} {mode:?} radius_sm");
-            assert_eq!(g.get_radius_md(), 6.0, "{scheme:?} {mode:?} radius_md");
-            assert_eq!(g.get_radius_lg(), 8.0, "{scheme:?} {mode:?} radius_lg");
-            assert_eq!(g.get_radius_xl(), 12.0, "{scheme:?} {mode:?} radius_xl");
-            assert_eq!(g.get_control_sm(), 30.0, "{scheme:?} {mode:?} control_sm");
-            assert_eq!(g.get_control_md(), 36.0, "{scheme:?} {mode:?} control_md");
-            assert_eq!(g.get_control_lg(), 44.0, "{scheme:?} {mode:?} control_lg");
-            assert_eq!(g.get_border_width(), 1.0, "{scheme:?} {mode:?} border_w");
+            let theme_palette: ThemePalette = tok.get_palette();
+            let geometry: ThemeGeometry = tok.get_geometry();
+            assert_eq!(
+                geometry.get_radius_sm(),
+                4.0,
+                "{scheme:?} {mode:?} radius_sm"
+            );
+            assert_eq!(
+                geometry.get_radius_md(),
+                6.0,
+                "{scheme:?} {mode:?} radius_md"
+            );
+            assert_eq!(
+                geometry.get_radius_lg(),
+                8.0,
+                "{scheme:?} {mode:?} radius_lg"
+            );
+            assert_eq!(
+                geometry.get_radius_xl(),
+                12.0,
+                "{scheme:?} {mode:?} radius_xl"
+            );
+            assert_eq!(
+                geometry.get_control_sm(),
+                30.0,
+                "{scheme:?} {mode:?} control_sm"
+            );
+            assert_eq!(
+                geometry.get_control_md(),
+                36.0,
+                "{scheme:?} {mode:?} control_md"
+            );
+            assert_eq!(
+                geometry.get_control_lg(),
+                44.0,
+                "{scheme:?} {mode:?} control_lg"
+            );
+            assert_eq!(
+                geometry.get_border_width(),
+                1.0,
+                "{scheme:?} {mode:?} border_w"
+            );
             let strict_pairs: [(&str, Color, Color); 11] = [
-                ("bg/fg", p.get_foreground(), p.get_background()),
-                ("card/fg", p.get_card_foreground(), p.get_card()),
-                ("primary/fg", p.get_primary_foreground(), p.get_primary()),
-                ("primary_on_bg", p.get_primary(), p.get_background()),
-                ("primary_on_card", p.get_primary(), p.get_card()),
+                (
+                    "bg/fg",
+                    theme_palette.get_foreground(),
+                    theme_palette.get_background(),
+                ),
+                (
+                    "card/fg",
+                    theme_palette.get_card_foreground(),
+                    theme_palette.get_card(),
+                ),
+                (
+                    "primary/fg",
+                    theme_palette.get_primary_foreground(),
+                    theme_palette.get_primary(),
+                ),
+                (
+                    "primary_on_bg",
+                    theme_palette.get_primary(),
+                    theme_palette.get_background(),
+                ),
+                (
+                    "primary_on_card",
+                    theme_palette.get_primary(),
+                    theme_palette.get_card(),
+                ),
                 (
                     "secondary/fg",
-                    p.get_secondary_foreground(),
-                    p.get_secondary(),
+                    theme_palette.get_secondary_foreground(),
+                    theme_palette.get_secondary(),
                 ),
-                ("muted/fg", p.get_foreground(), p.get_muted()),
-                ("accent/fg", p.get_foreground(), p.get_accent()),
+                (
+                    "muted/fg",
+                    theme_palette.get_foreground(),
+                    theme_palette.get_muted(),
+                ),
+                (
+                    "accent/fg",
+                    theme_palette.get_foreground(),
+                    theme_palette.get_accent(),
+                ),
                 (
                     "destructive/fg",
-                    p.get_destructive_foreground(),
-                    p.get_destructive(),
+                    theme_palette.get_destructive_foreground(),
+                    theme_palette.get_destructive(),
                 ),
-                ("success/fg", p.get_success_foreground(), p.get_success()),
-                ("warning/fg", p.get_warning_foreground(), p.get_warning()),
+                (
+                    "success/fg",
+                    theme_palette.get_success_foreground(),
+                    theme_palette.get_success(),
+                ),
+                (
+                    "warning/fg",
+                    theme_palette.get_warning_foreground(),
+                    theme_palette.get_warning(),
+                ),
             ];
             for (label, fg, bg) in strict_pairs.into_iter() {
                 let ratio: f32 = contrast_ratio(fg, bg);
@@ -110,13 +178,25 @@ fn all_thirty_four_palettes_pass_wcag_contrast_and_share_canonical_geometry() {
                 );
             }
             let muted_pairs: [(&str, Color, Color); 4] = [
-                ("bg/muted_fg", p.get_muted_foreground(), p.get_background()),
-                ("card/muted_fg", p.get_muted_foreground(), p.get_card()),
-                ("muted/muted_fg", p.get_muted_foreground(), p.get_muted()),
+                (
+                    "bg/muted_fg",
+                    theme_palette.get_muted_foreground(),
+                    theme_palette.get_background(),
+                ),
+                (
+                    "card/muted_fg",
+                    theme_palette.get_muted_foreground(),
+                    theme_palette.get_card(),
+                ),
+                (
+                    "muted/muted_fg",
+                    theme_palette.get_muted_foreground(),
+                    theme_palette.get_muted(),
+                ),
                 (
                     "switch_off/thumb",
-                    p.get_switch_thumb(),
-                    p.get_switch_track_off(),
+                    theme_palette.get_switch_thumb(),
+                    theme_palette.get_switch_track_off(),
                 ),
             ];
             for (label, fg, bg) in muted_pairs.into_iter() {
@@ -127,8 +207,8 @@ fn all_thirty_four_palettes_pass_wcag_contrast_and_share_canonical_geometry() {
                 );
             }
             for role in roles.into_iter() {
-                let surf: SurfaceColors = p.surface(role);
-                let eff_bg: Color = blend_over(surf.get_bg(), p.get_background());
+                let surf: SurfaceColors = theme_palette.surface(role);
+                let eff_bg: Color = blend_over(surf.get_bg(), theme_palette.get_background());
                 let ratio: f32 = contrast_ratio(surf.get_fg(), eff_bg);
                 assert!(
                     ratio >= CONTRAST_MIN_TEXT,
@@ -171,16 +251,18 @@ fn assert_subtree_text_contrast(tree: &SceneTree, root: NodeId, canvas_bg: Color
         }
         let bg: Option<Color> = node.style_ref().get_paint().background_color();
         let eff_bg: Color = match bg {
-            Some(fill) if fill.get_a() > 0 => blend_over(fill, parent_bg),
+            Some(fill) if fill.get_alpha() > 0 => blend_over(fill, parent_bg),
             _ => parent_bg,
         };
         if matches!(node.get_kind(), NodeKind::Text(_) | NodeKind::Input(_)) {
             let fg: Color = node.style_ref().get_text().get_color();
-            if fg.get_a() > 0 {
+            if fg.get_alpha() > 0 {
                 let ratio: f32 = contrast_ratio(fg, eff_bg);
                 let txt: String = match node.get_kind() {
-                    NodeKind::Text(t) => t.clone(),
-                    NodeKind::Input(i) => format!("input({})", i.get_placeholder()),
+                    NodeKind::Text(blend_factor) => blend_factor.clone(),
+                    NodeKind::Input(item_index) => {
+                        format!("input({})", item_index.get_placeholder())
+                    }
                     _ => String::new(),
                 };
                 assert!(
@@ -208,9 +290,9 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
     let inp_sig: Signal<String> = Signal::new("hello".to_string());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut primary_btn: NodeId = NodeId::default();
     let mut primary_btn_txt: NodeId = NodeId::default();
     let mut switch_root: NodeId = NodeId::default();
@@ -218,16 +300,16 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
     let mut seg_root: NodeId = NodeId::default();
     let mut inp_node: NodeId = NodeId::default();
     let root: NodeId = app.mount(|| {
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
-        let sw: NodeId = view! {
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
+        let node_id: NodeId = view! {
             EuvSwitch {
                 label: "Live Switch".to_string()
                 checked: sw_sig
                 tokens: init_tok
             }
         };
-        let cb: NodeId = view! {
+        let target_node_id: NodeId = view! {
             EuvCheckbox {
                 label: "Live Checkbox".to_string()
                 checked: cb_sig
@@ -241,45 +323,48 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
                 tokens: init_tok
             }
         };
-        let inp: NodeId = view! {
+        let element_id: NodeId = view! {
             EuvInput {
                 value: inp_sig
                 placeholder: "Type...".to_string()
                 tokens: init_tok
             }
         };
-        switch_root = sw;
-        checkbox_root = cb;
+        switch_root = node_id;
+        checkbox_root = target_node_id;
         seg_root = seg;
-        inp_node = inp;
+        inp_node = element_id;
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_MD)
+            Background(theme_palette.get_background())
+        };
+        let row_tertiary_style: Style = style! {
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background(theme_palette.get_primary())
+            Radius(geometry.get_radius_md())
+        };
+        let text_fifth_style: Style = style! {
+            TextColor(theme_palette.get_primary_foreground())
+            FontSize(13.0)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_MD
-                    background: p.get_background()
-                }
+                style: column_tertiary_style
                 row {
                     node_ref: primary_btn
-                    style: {
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        background: p.get_primary()
-                        radius: g.get_radius_md()
-                    }
+                    style: row_tertiary_style
                     text {
                         node_ref: primary_btn_txt
-                        style: {
-                            color: p.get_primary_foreground()
-                            font_size: 13.0
-                        }
+                        style: text_fifth_style
                         "Primary Action"
                     }
                 }
-                { sw }
-                { cb }
+                { node_id }
+                { target_node_id }
                 { seg }
-                { inp }
+                { element_id }
             }
         }
     });
@@ -517,28 +602,28 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
     let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut bad_text: NodeId = NodeId::default();
     let mut bad_hover_box: NodeId = NodeId::default();
     let root: NodeId = app.mount(|| {
         let lp: ThemePalette = light.get_palette();
+        let column_secondary_style: Style = style! {
+            Background(lp.get_card())
+        };
+        let text_quaternary_style: Style = style! {
+            TextColor(Color::hex(0x121212))
+        };
         view! {
             column {
-                style: {
-                    background: lp.get_card()
-                }
+                style: column_secondary_style
                 row {
                     node_ref: bad_hover_box
-                    style: {
-                        background: lp.get_card()
-                    }
+                    style: column_secondary_style
                     text {
                         node_ref: bad_text
-                        style: {
-                            color: Color::hex(0x121212)
-                        }
+                        style: text_quaternary_style
                         "Unmapped dark literal"
                     }
                 }
@@ -549,8 +634,8 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
         |tree: &mut SceneTree| {
             let mut hover: PaintStyle = PaintStyle::default();
             hover.set_background(Some(light.get_palette().get_primary()));
-            if let Some(n) = tree.get_node_mut(bad_hover_box) {
-                n.set_hover_style(Some(hover));
+            if let Some(item_count) = tree.get_node_mut(bad_hover_box) {
+                item_count.set_hover_style(Some(hover));
             }
             remap_subtree_theme_in_place(tree, root, light, dark);
         },
@@ -611,25 +696,47 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
     let sheet_open: Signal<bool> = Signal::new(false);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 900).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut icon_node: NodeId = NodeId::default();
     let root: NodeId = app.mount(|| {
-        let p: ThemePalette = init_tok.get_palette();
-        let m_body: NodeId =
-            view! { text { style: { color: p.get_card_foreground() } "Modal body" } };
-        let d_body: NodeId =
-            view! { text { style: { color: p.get_card_foreground() } "Drawer body" } };
-        let s_body: NodeId =
-            view! { text { style: { color: p.get_card_foreground() } "Sheet body" } };
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let m_body: NodeId = {
+            let text_tertiary_style: Style = style! {
+                TextColor(theme_palette.get_card_foreground())
+            };
+            view! {
+                text { style: text_tertiary_style
+                "Modal body" }
+            }
+        };
+        let d_body: NodeId = {
+            let text_secondary_style: Style = style! {
+                TextColor(theme_palette.get_card_foreground())
+            };
+            view! {
+                text { style: text_secondary_style
+                "Drawer body" }
+            }
+        };
+        let s_body: NodeId = {
+            let text_style: Style = style! {
+                TextColor(theme_palette.get_card_foreground())
+            };
+            view! {
+                text { style: text_style
+                "Sheet body" }
+            }
+        };
+        let euv_icon_style: Style = style! {
+            TextColor(theme_palette.get_foreground())
+        };
         let ic: NodeId = view! {
             EuvIcon {
                 icon: Some(EuvIconName::Search)
                 size: 16.0
-                style: {
-                    color: p.get_foreground()
-                }
+                style: euv_icon_style
             }
         };
         icon_node = ic;
@@ -648,17 +755,22 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
         let btn_ghost: NodeId = EuvButton::new("Ghost".to_string(), init_tok)
             .variant(EuvButtonVariant::Ghost)
             .mount();
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
+        let row_style: Style = style! {
+            Gap(SPACE_SM)
+            FlexWrap::Wrap
+        };
+        let row_secondary_style: Style = style! {
+            Gap(SPACE_SM)
+        };
         let content: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 row {
-                    style: {
-                        gap: SPACE_SM
-                        flex_wrap: FlexWrap::Wrap
-                    }
+                    style: row_style
                     { btn_primary }
                     { btn_secondary }
                     { btn_destructive }
@@ -761,7 +873,7 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
                     tokens: init_tok
                 }
                 row {
-                    style: { gap: SPACE_SM }
+                    style: row_secondary_style
                     EuvBadge {
                         label: "Primary".to_string()
                         tone: EuvTone::Primary
@@ -883,22 +995,25 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
                     live_p.get_background(),
                     &format!("kitchen-sink {scheme:?}/{mode:?}"),
                 );
-                let mut dl: DisplayList = DisplayList::default();
-                if let Some(cb) = tree
+                let mut display_list: DisplayList = DisplayList::default();
+                if let Some(callback_fn) = tree
                     .get_node(icon_node)
                     .and_then(SceneNode::canvas_callback)
                 {
-                    (cb.borrow_mut())(Rect::new(0.0, 0.0, 16.0, 16.0), &mut dl);
+                    (callback_fn.borrow_mut())(Rect::new(0.0, 0.0, 16.0, 16.0), &mut display_list);
                 }
                 let icon_colored: bool =
-                    dl.get_commands().iter().any(|cmd: &DrawCommand| match cmd {
-                        DrawCommand::Line { color, .. }
-                        | DrawCommand::Circle { color, .. }
-                        | DrawCommand::FillRoundedRect { color, .. } => {
-                            *color == live_p.get_foreground()
-                        }
-                        _ => false,
-                    });
+                    display_list
+                        .get_commands()
+                        .iter()
+                        .any(|cmd: &DrawCommand| match cmd {
+                            DrawCommand::Line { color, .. }
+                            | DrawCommand::Circle { color, .. }
+                            | DrawCommand::FillRoundedRect { color, .. } => {
+                                *color == live_p.get_foreground()
+                            }
+                            _ => false,
+                        });
                 assert!(
                     icon_colored,
                     "EuvIcon should live-remap color on {scheme:?} {mode:?}"
@@ -952,4 +1067,80 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     clear_provided_theme();
+}
+
+#[test]
+fn interaction_roles_unify_hover_press_active_across_all_34_themes_without_border_mutation() {
+    let roles: [InteractionRole; 9] = [
+        InteractionRole::SolidPrimary,
+        InteractionRole::SolidDestructive,
+        InteractionRole::SecondarySurface,
+        InteractionRole::OutlineSurface,
+        InteractionRole::GhostSurface,
+        InteractionRole::LinkSurface,
+        InteractionRole::SegmentedPill,
+        InteractionRole::NavItem,
+        InteractionRole::OptionItem,
+    ];
+    for scheme in DesignScheme::all() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            assert_ne!(
+                palette.get_accent(),
+                palette.get_muted(),
+                "accent must stay distinct from muted in {scheme:?}/{mode:?}"
+            );
+            let outline_idle: SurfaceColors =
+                palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
+            let outline_hover: SurfaceColors =
+                palette.interaction_colors(InteractionRole::OutlineSurface, false, true, false);
+            let outline_press: SurfaceColors =
+                palette.interaction_colors(InteractionRole::OutlineSurface, false, true, true);
+            assert_eq!(outline_idle.get_border(), outline_hover.get_border());
+            assert_eq!(outline_idle.get_border(), outline_press.get_border());
+            assert_ne!(outline_idle.get_bg(), outline_hover.get_bg());
+            let pager_idle: (Color, Color, Color, Color) = EuvDocPager::card_colors(palette, false);
+            let pager_hover: (Color, Color, Color, Color) = EuvDocPager::card_colors(palette, true);
+            assert_eq!(pager_idle.1, pager_hover.1);
+            let nav_idle: SurfaceColors =
+                palette.interaction_colors(InteractionRole::NavItem, false, false, false);
+            let nav_hover: SurfaceColors =
+                palette.interaction_colors(InteractionRole::NavItem, false, true, false);
+            assert_ne!(nav_idle.get_bg(), nav_hover.get_bg());
+            assert_ne!(nav_idle.get_fg(), nav_hover.get_fg());
+            let pill_idle: SurfaceColors =
+                palette.interaction_colors(InteractionRole::SegmentedPill, false, false, false);
+            let pill_hover: SurfaceColors =
+                palette.interaction_colors(InteractionRole::SegmentedPill, false, true, false);
+            assert_ne!(pill_idle.get_bg(), pill_hover.get_bg());
+            assert_ne!(pill_idle.get_fg(), pill_hover.get_fg());
+            for role in roles {
+                for active in [false, true] {
+                    for hovered in [false, true] {
+                        for pressed in [false, true] {
+                            let resolved: SurfaceColors =
+                                palette.interaction_colors(role, active, hovered, pressed);
+                            let effective_bg: Color = if resolved.get_bg().get_alpha() == 0 {
+                                match role {
+                                    InteractionRole::SegmentedPill => palette.get_muted(),
+                                    InteractionRole::NavItem | InteractionRole::OptionItem => {
+                                        palette.get_card()
+                                    }
+                                    _ => palette.get_background(),
+                                }
+                            } else {
+                                blend_over(resolved.get_bg(), palette.get_card())
+                            };
+                            let ratio: f32 = contrast_ratio(resolved.get_fg(), effective_bg);
+                            assert!(
+                                ratio >= CONTRAST_MIN_TEXT,
+                                "contrast {ratio:.2} < 4.5 for {role:?} active={active} hov={hovered} press={pressed} in {scheme:?}/{mode:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

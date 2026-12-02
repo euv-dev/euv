@@ -9,9 +9,9 @@ fn cross_platform_pixel_parity_across_all_seven_platforms_and_render_modes() {
             HeadlessPlatform::emulating(platform, 1.0, SafeAreaInsets::default());
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(240, 140).set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
-        let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
         let _: NodeId = app.mount(|| {
             let mut ctx: Context = current_context();
             let root: NodeId = ctx.view(
@@ -118,9 +118,9 @@ fn app_run_frames_steps_multiple_frames_and_exits_on_close_event() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(200, 120).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         ctx.text("Multi-frame loop".to_string(), Style::default())
@@ -197,9 +197,9 @@ fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(240, 120).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -214,8 +214,8 @@ fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer
                 .width(Length::Px(180.0))
                 .height(Length::Px(32.0))
                 .cursor(CursorIcon::Pointer),
-            |bounds: Rect, dl: &mut DisplayList| {
-                dl.push(DrawCommand::FillRoundedRect {
+            |bounds: Rect, display_list: &mut DisplayList| {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(
                         bounds.get_x(),
                         bounds.get_y() + 14.0,
@@ -263,9 +263,9 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(411, 914).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -299,9 +299,9 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
         app.set_exact_physical_viewport(phys_w, phys_h, scale);
         let stats: FrameStats = app.step_frame().unwrap();
         assert_ne!(stats.get_frame_hash(), 0);
-        let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
-        assert_eq!(fb.get_width(), phys_w);
-        assert_eq!(fb.get_height(), phys_h);
+        let target_framebuffer: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        assert_eq!(target_framebuffer.get_width(), phys_w);
+        assert_eq!(target_framebuffer.get_height(), phys_h);
     }
     let f_neg: f32 = gaussian_shadow_falloff(-12.0, 4.0);
     let f_zero: f32 = gaussian_shadow_falloff(0.0, 4.0);
@@ -347,37 +347,44 @@ fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
     reset_reactive_runtime();
     let mut renderer: SoftwareRenderer =
         SoftwareRenderer::with_config(240, 120, RenderConfig::software());
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(240.0, 120.0), 1.0);
-    dl.push(DrawCommand::Clear(COLOR_WHITE));
-    dl.push(DrawCommand::FillRoundedRect {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(240.0, 120.0), 1.0);
+    display_list.push(DrawCommand::Clear(COLOR_WHITE));
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(20.0, 20.0, 200.0, 44.0),
         color: Color::rgba(113, 113, 122, 42),
         radius: CornerRadius::all(8.0),
         border: Border::default(),
     });
-    let _: (usize, usize) = renderer.render(&dl, DamageRegion::full());
+    let _: (usize, usize) = renderer.render(&display_list, DamageRegion::full());
     let read_px: fn(&Framebuffer, u32, u32) -> Color =
-        |fb: &Framebuffer, x: u32, y: u32| -> Color {
-            let idx: usize = ((y as usize) * (fb.get_width() as usize) + (x as usize)) * 4;
-            let p: &[u8] = fb.get_pixels().as_slice();
-            Color::new(p[idx], p[idx + 1], p[idx + 2], p[idx + 3])
+        |target_framebuffer: &Framebuffer, pos_x: u32, pos_y: u32| -> Color {
+            let idx: usize = ((pos_y as usize) * (target_framebuffer.get_width() as usize)
+                + (pos_x as usize))
+                * 4;
+            let point_val: &[u8] = target_framebuffer.get_pixels().as_slice();
+            Color::new(
+                point_val[idx],
+                point_val[idx + 1],
+                point_val[idx + 2],
+                point_val[idx + 3],
+            )
         };
-    let fb: &Framebuffer = renderer.get_framebuffer();
-    let px_top: Color = read_px(fb, 120, 23);
-    let px_mid: Color = read_px(fb, 120, 42);
-    let px_bot: Color = read_px(fb, 120, 60);
-    assert_eq!(px_top.get_r(), px_mid.get_r());
-    assert_eq!(px_top.get_g(), px_mid.get_g());
-    assert_eq!(px_top.get_b(), px_mid.get_b());
-    assert_eq!(px_bot.get_r(), px_mid.get_r());
-    assert_eq!(px_bot.get_g(), px_mid.get_g());
-    assert_eq!(px_bot.get_b(), px_mid.get_b());
+    let frame_pixels: &Framebuffer = renderer.get_framebuffer();
+    let px_top: Color = read_px(frame_pixels, 120, 23);
+    let px_mid: Color = read_px(frame_pixels, 120, 42);
+    let px_bot: Color = read_px(frame_pixels, 120, 60);
+    assert_eq!(px_top.get_red(), px_mid.get_red());
+    assert_eq!(px_top.get_green(), px_mid.get_green());
+    assert_eq!(px_top.get_blue(), px_mid.get_blue());
+    assert_eq!(px_bot.get_red(), px_mid.get_red());
+    assert_eq!(px_bot.get_green(), px_mid.get_green());
+    assert_eq!(px_bot.get_blue(), px_mid.get_blue());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut ids: (NodeId, NodeId, NodeId) =
         (NodeId::default(), NodeId::default(), NodeId::default());
     let _: NodeId = app.mount(|| {
@@ -442,13 +449,13 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.scroll_view(
+        let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
@@ -463,10 +470,10 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
                     .height(Length::Px(56.0))
                     .background(Color::hex(0xF1F5F9)),
             );
-            ctx.append(sc, item);
+            ctx.append(node_id, item);
         }
-        scroll_id = sc;
-        sc
+        scroll_id = node_id;
+        node_id
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -474,28 +481,30 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
         wid,
         PointerEvent::touch(1, 180.0, 500.0),
     ));
-    let mut y: f32 = 500.0;
+    let mut pos_y: f32 = 500.0;
     for _ in 0..8 {
-        y -= 28.0;
+        pos_y -= 28.0;
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
-            PointerEvent::touch(1, 180.0, y),
+            PointerEvent::touch(1, 180.0, pos_y),
         ));
         let _: FrameStats = app.step_game_frame(1.0 / 120.0).unwrap();
     }
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::touch(1, 180.0, y + 3.5),
+        PointerEvent::touch(1, 180.0, pos_y + 3.5),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::touch(1, 180.0, y + 3.5),
+        PointerEvent::touch(1, 180.0, pos_y + 3.5),
     ));
     assert!(app.get_scroll_velocity().get_y() > 0.0);
     let before_inertia: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|scene_node: &SceneNode| {
+                    scene_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(0.0)
         },
         0.0,
@@ -504,7 +513,9 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
     let after_inertia: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(0.0)
         },
         0.0,
@@ -520,12 +531,12 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
     let mut scroll_id: NodeId = NodeId::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.scroll_view(
+        let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
@@ -540,7 +551,7 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
                 .cursor(CursorIcon::Pointer),
         );
         ctx.on_click(btn_a, move |_: &UiEvent| {
-            let _: bool = clicks_a.update(|v: &mut u32| *v += 1);
+            let _: bool = clicks_a.set(clicks_a.get_untracked() + 1);
         });
         let btn_b: NodeId = ctx.view(
             Style::default()
@@ -549,20 +560,20 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
                 .cursor(CursorIcon::Pointer),
         );
         ctx.on_click(btn_b, move |_: &UiEvent| {
-            let _: bool = clicks_b.update(|v: &mut u32| *v += 1);
+            let _: bool = clicks_b.set(clicks_b.get_untracked() + 1);
         });
-        ctx.append(sc, btn_a);
-        ctx.append(sc, btn_b);
+        ctx.append(node_id, btn_a);
+        ctx.append(node_id, btn_b);
         for _ in 0..20 {
             let filler: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
                     .height(Length::Px(48.0)),
             );
-            ctx.append(sc, filler);
+            ctx.append(node_id, filler);
         }
-        scroll_id = sc;
-        sc
+        scroll_id = node_id;
+        node_id
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
@@ -592,7 +603,9 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
     let scrolled_y: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|scene_node: &SceneNode| {
+                    scene_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(0.0)
         },
         0.0,
@@ -752,12 +765,12 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     let mut inp_id: NodeId = NodeId::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.scroll_view(
+        let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
@@ -766,7 +779,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
                 .gap(12.0)
                 .background(COLOR_WHITE),
         );
-        let inp: NodeId = ctx.input(
+        let target_node_id: NodeId = ctx.input(
             InputNodeState::new(
                 String::new(),
                 "Enter text...".to_string(),
@@ -779,18 +792,18 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
                 .width(Length::Percent(100.0))
                 .height(Length::Px(40.0)),
         );
-        let btn: NodeId = ctx.view(
+        let element_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
                 .height(Length::Px(44.0))
                 .cursor(CursorIcon::Pointer)
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
-            let _: bool = clicks.update(|c: &mut u32| *c += 1);
+        ctx.on_click(element_id, move |_: &UiEvent| {
+            let _: bool = clicks.set(clicks.get_untracked() + 1);
         });
-        ctx.append(sc, inp);
-        ctx.append(sc, btn);
+        ctx.append(node_id, target_node_id);
+        ctx.append(node_id, element_id);
         for _ in 0..25 {
             let row: NodeId = ctx.view(
                 Style::default()
@@ -798,19 +811,19 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
                     .height(Length::Px(56.0))
                     .background(Color::hex(0xF1F5F9)),
             );
-            ctx.append(sc, row);
+            ctx.append(node_id, row);
         }
-        scroll_id = sc;
-        btn_id = btn;
-        inp_id = inp;
-        sc
+        scroll_id = node_id;
+        btn_id = element_id;
+        inp_id = target_node_id;
+        node_id
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
     let btn_rect: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(btn_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_bounds())
                 .unwrap_or_default()
         },
         Rect::default(),
@@ -833,7 +846,9 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     let scroll_after_tap: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(-1.0)
         },
         -1.0,
@@ -855,7 +870,9 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     let scroll_after_edge_tap: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|node_entry: &SceneNode| {
+                    node_entry.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(-1.0)
         },
         -1.0,
@@ -867,7 +884,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     let inp_rect: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(inp_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .map(|item_count: &SceneNode| item_count.get_layout_box().get_bounds())
                 .unwrap_or_default()
         },
         Rect::default(),
@@ -922,9 +939,9 @@ fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut panel_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1043,12 +1060,12 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
     let mut inp_id: NodeId = NodeId::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.scroll_view(
+        let node_id: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
@@ -1057,7 +1074,7 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
                 .gap(12.0)
                 .background(COLOR_WHITE),
         );
-        let inp: NodeId = ctx.input(
+        let target_node_id: NodeId = ctx.input(
             InputNodeState::new(
                 "hello".to_string(),
                 "Type here".to_string(),
@@ -1070,24 +1087,24 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
                 .width(Length::Percent(100.0))
                 .height(Length::Px(42.0)),
         );
-        ctx.append(sc, inp);
+        ctx.append(node_id, target_node_id);
         for _ in 0..20 {
             let filler: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
                     .height(Length::Px(48.0)),
             );
-            ctx.append(sc, filler);
+            ctx.append(node_id, filler);
         }
-        inp_id = inp;
-        sc
+        inp_id = target_node_id;
+        node_id
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
     let rect: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(inp_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_bounds())
                 .unwrap_or_default()
         },
         Rect::default(),
@@ -1144,10 +1161,10 @@ fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
     let child_red: Color = Color::hex(0xFF0000);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(200, 120).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    cfg.set_clear_color(bg_blue);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    config_spec.set_clear_color(bg_blue);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -1179,26 +1196,32 @@ fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, Size::new(200.0, 120.0), 1.0, bg_blue, &mut dl);
+            PaintPass::build(
+                tree,
+                Size::new(200.0, 120.0),
+                1.0,
+                bg_blue,
+                &mut display_list,
+            );
         },
         (),
     );
-    let has_rounded_clip: bool = dl
+    let has_rounded_clip: bool = display_list
         .get_commands()
         .iter()
-        .any(|c: &DrawCommand| matches!(c, DrawCommand::PushRoundedClip { .. }));
+        .any(|char_item: &DrawCommand| matches!(char_item, DrawCommand::PushRoundedClip { .. }));
     assert!(has_rounded_clip);
-    let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
-    let outer_corner: Color = fb.get_pixel(21, 21).unwrap();
+    let target_framebuffer: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+    let outer_corner: Color = target_framebuffer.get_pixel(21, 21).unwrap();
     assert_eq!(outer_corner, bg_blue);
-    let inner_center: Color = fb.get_pixel(100, 60).unwrap();
+    let inner_center: Color = target_framebuffer.get_pixel(100, 60).unwrap();
     assert_eq!(inner_center, child_red);
-    let border_arc: Color = fb.get_pixel(26, 26).unwrap();
+    let border_arc: Color = target_framebuffer.get_pixel(26, 26).unwrap();
     assert!(
-        border_arc.get_r() < 80,
+        border_arc.get_red() < 80,
         "child fill must not bleed over parent rounded border arc: got {border_arc:?}"
     );
 }
@@ -1208,9 +1231,9 @@ fn native_display_refresh_rate_updates_context_and_telemetry_above_60hz() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     assert!(app.display_refresh_rate_hz() >= 60.0);
     app.update_display_refresh_rate_hz(180.0);
     assert_eq!(app.display_refresh_rate_hz(), 180.0);
@@ -1233,7 +1256,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
     reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
-    let sc: NodeId = ctx.scroll_view(
+    let node_id: NodeId = ctx.scroll_view(
         Style::default()
             .column()
             .width(Length::Px(360.0))
@@ -1258,7 +1281,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
         Style::default().font_size(14.5).color(COLOR_BLACK),
     );
     ctx.append(card_a, title_a);
-    ctx.append(sc, card_a);
+    ctx.append(node_id, card_a);
     for idx in 0..16u32 {
         let row: NodeId = ctx.view(
             Style::default()
@@ -1266,28 +1289,28 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
                 .height(Length::Px(54.0))
                 .background(Color::hex(0xF8FAFC)),
         );
-        let lbl: NodeId = ctx.text(
+        let target_node_id: NodeId = ctx.text(
             format!("Row #{idx}"),
             Style::default().font_size(13.0).color(COLOR_BLACK),
         );
-        ctx.append(row, lbl);
-        ctx.append(sc, row);
+        ctx.append(row, target_node_id);
+        ctx.append(node_id, row);
     }
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![sc]);
+            tree.replace_children(root, vec![node_id]);
         },
         (),
     );
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(360.0, 420.0);
+    let box_size: Size = Size::new(360.0, 420.0);
     let _: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| engine.compute(tree, vp),
+        |tree: &mut SceneTree| engine.compute(tree, box_size),
         LayoutStats::default(),
     );
     let scales: [f32; 6] = [1.0, 1.25, 1.5, 2.0, 2.625, 3.0];
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     for scale in scales.into_iter() {
         let mut expected_card_h: Option<i32> = None;
         let mut expected_text_rel_y: Option<i32> = None;
@@ -1296,19 +1319,19 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
             let sy: f32 = (step as f32) * 0.73;
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    tree.set_scroll_offset(sc, Point::new(0.0, sy));
+                    tree.set_scroll_offset(node_id, Point::new(0.0, sy));
                 },
                 (),
             );
             scene.with_read(
                 |tree: &SceneTree| {
-                    PaintPass::build(tree, vp, scale, COLOR_WHITE, &mut dl);
+                    PaintPass::build(tree, box_size, scale, COLOR_WHITE, &mut display_list);
                 },
                 (),
             );
             let mut card_rect: Option<Rect> = None;
             let mut text_rect: Option<Rect> = None;
-            for cmd in dl.get_commands().iter() {
+            for cmd in display_list.get_commands().iter() {
                 match cmd {
                     DrawCommand::FillRoundedRect { rect, color, .. } if *color == card_bg => {
                         card_rect = Some(snap_physical_rect(*rect, scale));
@@ -1320,7 +1343,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
                 }
             }
             let cr: Rect = card_rect.expect("expected card draw command");
-            let tr: Rect = text_rect.expect("expected text draw command");
+            let rect_bounds: Rect = text_rect.expect("expected text draw command");
             let orig_text_b: Rect = scene.with_read(
                 |tree: &SceneTree| {
                     tree.get_node(title_a)
@@ -1330,11 +1353,11 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
                 },
                 Rect::default(),
             );
-            assert!((tr.get_width() - orig_text_b.get_width()).abs() < 1e-4);
-            assert!((tr.get_height() - orig_text_b.get_height()).abs() < 1e-4);
+            assert!((rect_bounds.get_width() - orig_text_b.get_width()).abs() < 1e-4);
+            assert!((rect_bounds.get_height() - orig_text_b.get_height()).abs() < 1e-4);
             let card_y: i32 = cr.get_y().round() as i32;
             let card_h: i32 = cr.get_height().round() as i32;
-            let text_y: i32 = (tr.get_y() * scale).round() as i32;
+            let text_y: i32 = (rect_bounds.get_y() * scale).round() as i32;
             if let Some(exp_h) = expected_card_h {
                 assert_eq!(
                     card_h, exp_h,
@@ -1378,7 +1401,7 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
             .padding(Edges::all(16.0))
             .background(panel_bg),
     );
-    let btn: NodeId = ctx.view(
+    let node_id: NodeId = ctx.view(
         Style::default()
             .width(Length::Px(120.0))
             .height(Length::Px(40.0))
@@ -1388,8 +1411,8 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
         "Slide Action".to_string(),
         Style::default().font_size(14.0).color(COLOR_WHITE),
     );
-    ctx.append(btn, btn_txt);
-    ctx.append(panel, btn);
+    ctx.append(node_id, btn_txt);
+    ctx.append(panel, node_id);
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -1398,25 +1421,25 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
         (),
     );
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(600.0, 400.0);
+    let box_size: Size = Size::new(600.0, 400.0);
     let _: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| engine.compute(tree, vp),
+        |tree: &mut SceneTree| engine.compute(tree, box_size),
         LayoutStats::default(),
     );
     let scale: f32 = 2.0;
     let mut dl_base: DisplayList = DisplayList::default();
     scene.with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, vp, scale, COLOR_WHITE, &mut dl_base);
+            PaintPass::build(tree, box_size, scale, COLOR_WHITE, &mut dl_base);
         },
         (),
     );
     let extract_positions: &dyn Fn(&DisplayList) -> (i32, i32, i32) =
-        &|dl: &DisplayList| -> (i32, i32, i32) {
+        &|display_list: &DisplayList| -> (i32, i32, i32) {
             let mut px: i32 = 0;
             let mut bx: i32 = 0;
             let mut tx: i32 = 0;
-            for cmd in dl.get_commands().iter() {
+            for cmd in display_list.get_commands().iter() {
                 match cmd {
                     DrawCommand::FillRoundedRect { rect, color, .. } if *color == panel_bg => {
                         px = snap_physical_rect(*rect, scale).get_x().round() as i32;
@@ -1436,11 +1459,12 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
     let shift_dp: f32 = 143.7;
     scene.with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(panel) {
-                let mut st: Style = n.get_style();
-                st.get_mut_paint()
+            if let Some(item_count) = tree.get_node_mut(panel) {
+                let mut computed_style: Style = item_count.get_style();
+                computed_style
+                    .get_mut_paint()
                     .set_transform(Transform2D::new(shift_dp, 18.2, 1.0, 1.0, 0.0));
-                n.set_style(st);
+                item_count.set_style(computed_style);
             }
             tree.mark_dirty(panel, DIRTY_PAINT);
         },
@@ -1449,7 +1473,7 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
     let mut dl_shifted: DisplayList = DisplayList::default();
     scene.with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, vp, scale, COLOR_WHITE, &mut dl_shifted);
+            PaintPass::build(tree, box_size, scale, COLOR_WHITE, &mut dl_shifted);
         },
         (),
     );
@@ -1460,23 +1484,23 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
     assert_eq!(t1 - t0, expected_dx);
     let hit_shifted: Option<NodeId> = scene.with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(btn).unwrap();
+            let rect_bounds: Rect = tree.node_screen_bounds(node_id).unwrap();
             hit_test(
                 tree,
                 Point::new(
-                    b.get_x() + b.get_width() * 0.5,
-                    b.get_y() + b.get_height() * 0.5,
+                    rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                    rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
                 ),
             )
         },
         None,
     );
-    assert!(hit_shifted == Some(btn) || hit_shifted == Some(btn_txt));
+    assert!(hit_shifted == Some(node_id) || hit_shifted == Some(btn_txt));
     let hit_old: Option<NodeId> = scene.with_read(
         |tree: &SceneTree| hit_test(tree, Point::new(40.0, 30.0)),
         None,
     );
-    assert_ne!(hit_old, Some(btn));
+    assert_ne!(hit_old, Some(node_id));
     assert_ne!(hit_old, Some(btn_txt));
 }
 
@@ -1499,7 +1523,7 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
             .height(Length::Px(14.0))
             .font_size(11.0),
     );
-    let sc: NodeId = ctx.scroll_view(
+    let node_id: NodeId = ctx.scroll_view(
         Style::default()
             .column()
             .width(Length::Percent(100.0))
@@ -1511,10 +1535,10 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
                 .width(Length::Percent(100.0))
                 .height(Length::Px(48.0)),
         );
-        ctx.append(sc, item);
+        ctx.append(node_id, item);
     }
     ctx.append(root_col, fps_txt);
-    ctx.append(root_col, sc);
+    ctx.append(root_col, node_id);
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -1523,17 +1547,17 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
         (),
     );
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(400.0, 400.0);
+    let box_size: Size = Size::new(400.0, 400.0);
     let init: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| engine.compute(tree, vp),
+        |tree: &mut SceneTree| engine.compute(tree, box_size),
         LayoutStats::default(),
     );
     assert!(init.get_nodes_computed() > 0);
     scene.with_write(
         |tree: &mut SceneTree| {
-            tree.set_scroll_offset(sc, Point::new(0.0, 84.5));
+            tree.set_scroll_offset(node_id, Point::new(0.0, 84.5));
             tree.set_text(fps_txt, "180 FPS".to_string());
-            tree.start_transition(NodeTransition::route_slide_enter(sc, 160.0));
+            tree.start_transition(NodeTransition::route_slide_enter(node_id, 160.0));
         },
         (),
     );
@@ -1541,7 +1565,7 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
         let step_layout: LayoutStats = scene.with_write(
             |tree: &mut SceneTree| {
                 let _: bool = tree.tick_transitions(1.0 / 120.0);
-                engine.compute(tree, vp)
+                engine.compute(tree, box_size)
             },
             LayoutStats::default(),
         );
@@ -1576,9 +1600,9 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
         NodeId::default(),
     );
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(320.0, 120.0);
+    let box_size: Size = Size::new(320.0, 120.0);
     let _: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| engine.compute(tree, vp),
+        |tree: &mut SceneTree| engine.compute(tree, box_size),
         LayoutStats::default(),
     );
     let content_rect: Rect = scene.with_read(
@@ -1593,7 +1617,7 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
     let mut dl_unfocused: DisplayList = DisplayList::default();
     scene.with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl_unfocused);
+            PaintPass::build(tree, box_size, 1.0, COLOR_WHITE, &mut dl_unfocused);
         },
         (),
     );
@@ -1622,16 +1646,16 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
     );
     let scales: [f32; 3] = [1.0, 2.0, 3.0];
     for scale in scales.into_iter() {
-        let mut dl: DisplayList = DisplayList::default();
+        let mut display_list: DisplayList = DisplayList::default();
         scene.with_read(
             |tree: &SceneTree| {
-                PaintPass::build(tree, vp, scale, COLOR_WHITE, &mut dl);
+                PaintPass::build(tree, box_size, scale, COLOR_WHITE, &mut display_list);
             },
             (),
         );
         let mut caret_cmd: Option<(Rect, String)> = None;
         let mut run_rect_opt: Option<Rect> = None;
-        for cmd in dl.get_commands().iter() {
+        for cmd in display_list.get_commands().iter() {
             match cmd {
                 DrawCommand::TextCaret {
                     text_rect, text, ..
@@ -1656,10 +1680,10 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
             caret_text_rect.get_x()
         );
         let mut color_dl: DisplayList = DisplayList::default();
-        color_dl.set_viewport(vp);
+        color_dl.set_viewport(box_size);
         color_dl.set_scale_factor(scale);
         color_dl.push(DrawCommand::Clear(COLOR_WHITE));
-        for cmd in dl.get_commands().iter() {
+        for cmd in display_list.get_commands().iter() {
             match cmd {
                 DrawCommand::TextCaret {
                     text_rect,
@@ -1685,22 +1709,29 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
                 }
             }
         }
-        let pw: u32 = (vp.get_width() * scale).round() as u32;
-        let ph: u32 = (vp.get_height() * scale).round() as u32;
-        let mut sw: SoftwareRenderer =
+        let pw: u32 = (box_size.get_width() * scale).round() as u32;
+        let ph: u32 = (box_size.get_height() * scale).round() as u32;
+        let mut stroke_width: SoftwareRenderer =
             SoftwareRenderer::with_config(pw, ph, RenderConfig::software());
-        let _: (usize, usize) = sw.render(&color_dl, DamageRegion::full());
-        let fb: &Framebuffer = sw.get_framebuffer();
+        let _: (usize, usize) = stroke_width.render(&color_dl, DamageRegion::full());
+        let target_framebuffer: &Framebuffer = stroke_width.get_framebuffer();
         let mut caret_min_x: u32 = u32::MAX;
         let mut caret_max_x: u32 = 0;
         let mut glyph_min_x: u32 = u32::MAX;
         for py in 0..ph {
             for px in 0..pw {
-                let c: Color = fb.get_pixel(px, py).unwrap_or(COLOR_WHITE);
-                if c.get_r() > 210 && c.get_g() < 120 && c.get_b() < 120 {
+                let color_value: Color =
+                    target_framebuffer.get_pixel(px, py).unwrap_or(COLOR_WHITE);
+                if color_value.get_red() > 210
+                    && color_value.get_green() < 120
+                    && color_value.get_blue() < 120
+                {
                     caret_min_x = caret_min_x.min(px);
                     caret_max_x = caret_max_x.max(px);
-                } else if c != COLOR_WHITE && c.get_r() < 235 && c.get_g() < 235 && c.get_b() < 235
+                } else if color_value != COLOR_WHITE
+                    && color_value.get_red() < 235
+                    && color_value.get_green() < 235
+                    && color_value.get_blue() < 235
                 {
                     glyph_min_x = glyph_min_x.min(px);
                 }
@@ -1727,9 +1758,9 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
     scene.with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(input_id)
-                && let NodeKind::Input(st) = node.get_mut_kind()
+                && let NodeKind::Input(node_style) = node.get_mut_kind()
             {
-                st.set_value("Hi".to_string());
+                node_style.set_value("Hi".to_string());
             }
         },
         (),
@@ -1737,7 +1768,7 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
     let mut dl_non_empty: DisplayList = DisplayList::default();
     scene.with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, vp, 2.0, COLOR_WHITE, &mut dl_non_empty);
+            PaintPass::build(tree, box_size, 2.0, COLOR_WHITE, &mut dl_non_empty);
         },
         (),
     );
@@ -1763,9 +1794,9 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 300).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let sel_tint: Color = Color::rgba(37, 99, 235, 96);
     let (locked_txt, sel_txt, opt_out_txt): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -1956,16 +1987,22 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
     assert!(!dragged.is_empty());
     assert!(dragged.len() < "Hello Rust World".len());
     assert!("Hello Rust World".starts_with(dragged.as_str()));
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, Size::new(480.0, 300.0), 1.0, COLOR_WHITE, &mut dl);
+            PaintPass::build(
+                tree,
+                Size::new(480.0, 300.0),
+                1.0,
+                COLOR_WHITE,
+                &mut display_list,
+            );
         },
         (),
     );
     let mut highlight_idx: Option<usize> = None;
     let mut text_run_idx: Option<usize> = None;
-    for (idx, cmd) in dl.get_commands().iter().enumerate() {
+    for (idx, cmd) in display_list.get_commands().iter().enumerate() {
         match cmd {
             DrawCommand::FillRoundedRect { color, .. } if *color == sel_tint => {
                 highlight_idx = Some(idx);
@@ -2204,10 +2241,10 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
         },
         (),
     );
-    let vp: Size = Size::new(360.0, 640.0);
+    let box_size: Size = Size::new(360.0, 640.0);
     let mut layout_engine: LayoutEngine = LayoutEngine::default();
     let _: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| layout_engine.compute(tree, vp),
+        |tree: &mut SceneTree| layout_engine.compute(tree, box_size),
         LayoutStats::default(),
     );
     for scale in [1.0_f32, 2.0_f32].into_iter() {
@@ -2215,7 +2252,7 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
         let mut dl_full: DisplayList = DisplayList::default();
         scene.with_read(
             |tree: &SceneTree| {
-                PaintPass::build(tree, vp, scale, Color::hex(0xF8FAFC), &mut dl_culled);
+                PaintPass::build(tree, box_size, scale, Color::hex(0xF8FAFC), &mut dl_culled);
                 PaintPass::build(
                     tree,
                     Size::new(360.0, 4800.0),
@@ -2253,9 +2290,9 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
         assert!(has_portal_escaped);
         assert!(has_transformed_card);
         assert!(has_bleeding_shadow);
-        dl_full.set_viewport(vp);
-        let pw: u32 = (vp.get_width() * scale).round() as u32;
-        let ph: u32 = (vp.get_height() * scale).round() as u32;
+        dl_full.set_viewport(box_size);
+        let pw: u32 = (box_size.get_width() * scale).round() as u32;
+        let ph: u32 = (box_size.get_height() * scale).round() as u32;
         let mut sw_culled: SoftwareRenderer =
             SoftwareRenderer::with_config(pw, ph, RenderConfig::software());
         let mut sw_full: SoftwareRenderer =
@@ -2270,9 +2307,11 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
     scene.with_write(
         |tree: &mut SceneTree| {
             if let Some(sc_node) = tree.get_node_mut(scroll) {
-                let mut st: Style = sc_node.get_style();
-                st.get_mut_layout().set_overflow(Overflow::Visible);
-                sc_node.set_style(st);
+                let mut computed_style: Style = sc_node.get_style();
+                computed_style
+                    .get_mut_layout()
+                    .set_overflow(Overflow::Visible);
+                sc_node.set_style(computed_style);
             }
         },
         (),
@@ -2281,7 +2320,7 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
     let mut dl_vp_full: DisplayList = DisplayList::default();
     scene.with_read(
         |tree: &SceneTree| {
-            PaintPass::build(tree, vp, 1.0, Color::hex(0xF8FAFC), &mut dl_vp_culled);
+            PaintPass::build(tree, box_size, 1.0, Color::hex(0xF8FAFC), &mut dl_vp_culled);
             PaintPass::build(
                 tree,
                 Size::new(360.0, 4800.0),
@@ -2293,7 +2332,7 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
         (),
     );
     assert!(dl_vp_culled.len() < dl_vp_full.len() / 2);
-    dl_vp_full.set_viewport(vp);
+    dl_vp_full.set_viewport(box_size);
     let mut sw_vp_culled: SoftwareRenderer =
         SoftwareRenderer::with_config(360, 640, RenderConfig::software());
     let mut sw_vp_full: SoftwareRenderer =
@@ -2319,7 +2358,12 @@ fn lazy_native_font_fallback_skips_cjk_on_cold_ascii_and_renders_cjk_on_demand()
             let key: GlyphKey = GlyphKey::new(ch, 160, false);
             let glyph: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &font);
             if ch != ' ' {
-                assert!(glyph.get_coverage().iter().any(|&a: &u8| a > 0));
+                assert!(
+                    glyph
+                        .get_coverage()
+                        .iter()
+                        .any(|&first_val: &u8| first_val > 0)
+                );
             }
         }
         let after_ascii: usize = NativeSystemFont::thread_fallback_font_loads();
@@ -2328,7 +2372,12 @@ fn lazy_native_font_fallback_skips_cjk_on_cold_ascii_and_renders_cjk_on_demand()
         for ch in ['中', '国', '启', '动'].into_iter() {
             let key: GlyphKey = GlyphKey::new(ch, 160, false);
             let glyph: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &font);
-            assert!(glyph.get_coverage().iter().any(|&a: &u8| a > 0));
+            assert!(
+                glyph
+                    .get_coverage()
+                    .iter()
+                    .any(|&area_val: &u8| area_val > 0)
+            );
             cjk_bitmaps.push(glyph.get_coverage().clone());
         }
         assert_ne!(cjk_bitmaps[0], cjk_bitmaps[1]);
@@ -2340,7 +2389,12 @@ fn lazy_native_font_fallback_skips_cjk_on_cold_ascii_and_renders_cjk_on_demand()
             for ch in ['框', '架'].into_iter() {
                 let key: GlyphKey = GlyphKey::new(ch, 160, false);
                 let glyph: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &font);
-                assert!(glyph.get_coverage().iter().any(|&a: &u8| a > 0));
+                assert!(
+                    glyph
+                        .get_coverage()
+                        .iter()
+                        .any(|&alpha_val_primary: &u8| alpha_val_primary > 0)
+                );
             }
             assert_eq!(NativeSystemFont::thread_fallback_font_loads(), after_cjk);
         }
@@ -2359,9 +2413,9 @@ fn lazy_game_cold_start_constructors_allocate_on_first_active_step_and_render() 
     assert_eq!(particles.update(0.016), 12);
     let mut physics: PhysicsWorld2D = PhysicsWorld2D::default();
     let mut world: GameWorld = GameWorld::default();
-    let a: EntityId = world.spawn(EntityTag::Player, Point::new(0.0, 0.0));
-    let b: EntityId = world.spawn(EntityTag::Enemy, Point::new(6.0, 0.0));
-    if let Some(ent) = world.get_entity_mut(a) {
+    let alpha_val: EntityId = world.spawn(EntityTag::Player, Point::new(0.0, 0.0));
+    let blue_val: EntityId = world.spawn(EntityTag::Enemy, Point::new(6.0, 0.0));
+    if let Some(ent) = world.get_entity_mut(alpha_val) {
         ent.set_body(Some(RigidBody2D::dynamic(1.0, 0.5, 0.0)));
         ent.set_collider(Some(Collider2D::circle(
             8.0,
@@ -2370,7 +2424,7 @@ fn lazy_game_cold_start_constructors_allocate_on_first_active_step_and_render() 
             false,
         )));
     }
-    if let Some(ent) = world.get_entity_mut(b) {
+    if let Some(ent) = world.get_entity_mut(blue_val) {
         ent.set_body(Some(RigidBody2D::dynamic(1.0, 0.5, 0.0)));
         ent.set_collider(Some(Collider2D::circle(
             8.0,
@@ -2413,20 +2467,20 @@ fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
     );
     let mut buttons: Vec<NodeId> = Vec::new();
     for idx in 0..5usize {
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .flex_grow(1.0)
                 .min_width(Length::Px(110.0))
                 .height(Length::Px(36.0))
                 .background(COLOR_WHITE),
         );
-        let lbl: NodeId = ctx.text(
+        let target_node_id: NodeId = ctx.text(
             format!("Btn {idx}"),
             Style::default().font_size(13.0).color(COLOR_BLACK),
         );
-        ctx.append(btn, lbl);
-        ctx.append(wrap_row, btn);
-        buttons.push(btn);
+        ctx.append(node_id, target_node_id);
+        ctx.append(wrap_row, node_id);
+        buttons.push(node_id);
     }
     scene.with_write(
         |tree: &mut SceneTree| {
@@ -2509,9 +2563,9 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
         (),
     );
     let mut layout: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(320.0, 200.0);
+    let box_size: Size = Size::new(320.0, 200.0);
     let lstats: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| layout.compute(tree, vp),
+        |tree: &mut SceneTree| layout.compute(tree, box_size),
         LayoutStats::default(),
     );
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(PlatformKind::MacOs);
@@ -2537,7 +2591,7 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
                 |tree: &SceneTree| {
                     direct_renderer.render_frame(
                         tree,
-                        vp,
+                        box_size,
                         1.0,
                         COLOR_WHITE,
                         lstats,
@@ -2568,7 +2622,14 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
     let sw_stats: FrameStats = scene
         .with_read(
             |tree: &SceneTree| {
-                sw_renderer.render_frame(tree, vp, 1.0, COLOR_WHITE, lstats, DamageRegion::full())
+                sw_renderer.render_frame(
+                    tree,
+                    box_size,
+                    1.0,
+                    COLOR_WHITE,
+                    lstats,
+                    DamageRegion::full(),
+                )
             },
             Err(PlatformError::Unsupported("missing".to_string())),
         )
@@ -2588,8 +2649,9 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
 
 #[test]
 fn fallback_policy_never_degrades_visual_quality_and_prevents_cadence_oscillation() {
-    let cfg: RenderConfig = RenderConfig::hardware_direct();
-    let baseline: RenderSemanticsContract = RenderSemanticsContract::from_render_config(cfg, 2.0);
+    let config_spec: RenderConfig = RenderConfig::hardware_direct();
+    let baseline: RenderSemanticsContract =
+        RenderSemanticsContract::from_render_config(config_spec, 2.0);
     let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(144.0, baseline);
     let warn_act: FallbackAction = policy.evaluate_trigger(
         FallbackTrigger::MemoryPressure(MemoryPressure::Warning),
@@ -2602,8 +2664,8 @@ fn fallback_policy_never_degrades_visual_quality_and_prevents_cadence_oscillatio
     assert!(!policy.get_prefetch_enabled());
     assert!(policy.verify_no_visual_degradation(&baseline));
     let mut step_down_hz: Option<f32> = None;
-    for i in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
-        let act: FallbackAction = policy.record_frame_duration_ms(12.0, 200 + i * 10);
+    for item_index in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
+        let act: FallbackAction = policy.record_frame_duration_ms(12.0, 200 + item_index * 10);
         if let FallbackAction::AdjustPresentCadence { target_hz } = act {
             step_down_hz = Some(target_hz);
         }
@@ -2621,8 +2683,8 @@ fn fallback_policy_never_degrades_visual_quality_and_prevents_cadence_oscillatio
         FallbackAction::AdjustPresentCadence { target_hz: 90.0 }
     );
     let mut recovered_hz: Option<f32> = None;
-    for i in 0..u64::from(FALLBACK_DEFAULT_RECOVERY_STREAK) + 5 {
-        let act: FallbackAction = policy.record_frame_duration_ms(3.0, 8_000 + i * 20);
+    for outer_index in 0..u64::from(FALLBACK_DEFAULT_RECOVERY_STREAK) + 5 {
+        let act: FallbackAction = policy.record_frame_duration_ms(3.0, 8_000 + outer_index * 20);
         if let FallbackAction::AdjustPresentCadence { target_hz } = act {
             recovered_hz = Some(target_hz);
         }
@@ -2728,11 +2790,11 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
     tree.append_children(root, &[bg_node, blur_node, far_node]);
     tree.set_backdrop_blur(blur_node, 12.0);
     let mut engine: LayoutEngine = LayoutEngine::default();
-    let vp: Size = Size::new(420.0, 200.0);
-    let lstats: LayoutStats = engine.compute(&mut tree, vp);
+    let box_size: Size = Size::new(420.0, 200.0);
+    let lstats: LayoutStats = engine.compute(&mut tree, box_size);
     let _: DamageRegion = tree.collect_paint_damage(1.0);
-    let _: bool = tree.mutate_style(bg_node, |st: &mut Style| {
-        let _: &mut PaintStyle = st
+    let _: bool = tree.mutate_style(bg_node, |computed_style: &mut Style| {
+        let _: &mut PaintStyle = computed_style
             .get_mut_paint()
             .set_background(Some(Color::rgb(59, 130, 246)));
     });
@@ -2742,8 +2804,8 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
     let dmg_bounds: Rect = dmg.bounds_rect().unwrap();
     assert!(dmg_bounds.right() >= 180.0);
     assert!(dmg_bounds.bottom() >= 120.0);
-    let _: bool = tree.mutate_style(far_node, |st: &mut Style| {
-        let _: &mut PaintStyle = st
+    let _: bool = tree.mutate_style(far_node, |element_style: &mut Style| {
+        let _: &mut PaintStyle = element_style
             .get_mut_paint()
             .set_background(Some(Color::rgb(16, 185, 129)));
     });
@@ -2757,7 +2819,14 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
         RenderConfig::hardware_direct(),
     );
     let fallback_stats: FrameStats = hw_renderer
-        .render_frame(&tree, vp, 1.0, COLOR_WHITE, lstats, DamageRegion::full())
+        .render_frame(
+            &tree,
+            box_size,
+            1.0,
+            COLOR_WHITE,
+            lstats,
+            DamageRegion::full(),
+        )
         .unwrap();
     assert_eq!(fallback_stats.get_active_mode(), RenderMode::Software);
     assert_eq!(hw_renderer.get_cpu_fallback_frames(), 1);
@@ -2775,33 +2844,33 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
     big.add_rect(Rect::new(0.0, 0.0, 360.0, 180.0));
     assert!(big.optimize_for_viewport(400, 200, 0.70));
     assert!(big.get_full_damage());
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(200.0, 200.0), 1.0);
-    dl.push(DrawCommand::Clear(COLOR_WHITE));
-    dl.push(DrawCommand::FillRoundedRect {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(200.0, 200.0), 1.0);
+    display_list.push(DrawCommand::Clear(COLOR_WHITE));
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(30.0, 30.0, 40.0, 40.0),
         color: Color::rgb(255, 0, 0),
         radius: CornerRadius::default(),
         border: Border::default(),
     });
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(20.0, 20.0, 100.0, 100.0),
         color: Color::rgb(0, 128, 255),
         radius: CornerRadius::default(),
         border: Border::default(),
     });
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(40.0, 40.0, 60.0, 60.0),
         color: Color::rgba(255, 255, 0, 128),
         radius: CornerRadius::default(),
         border: Border::default(),
     });
-    let mut sw: SoftwareRenderer =
+    let mut stroke_width: SoftwareRenderer =
         SoftwareRenderer::with_config(200, 200, RenderConfig::software());
-    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
-    assert!(sw.get_culled_occluded_commands() >= 1);
-    let blended: Color = sw.get_framebuffer().get_pixel(50, 50).unwrap();
-    assert!(blended.get_r() > 100 && blended.get_b() > 100);
+    let _: (usize, usize) = stroke_width.render(&display_list, DamageRegion::full());
+    assert!(stroke_width.get_culled_occluded_commands() >= 1);
+    let blended: Color = stroke_width.get_framebuffer().get_pixel(50, 50).unwrap();
+    assert!(blended.get_red() > 100 && blended.get_blue() > 100);
 }
 
 #[test]
@@ -2851,13 +2920,13 @@ fn split_text_shaping_cache_and_glyph_atlas_fence_deferred_reclamation() {
 
 #[test]
 fn adaptive_stripe_scheduler_keeps_small_dirty_rects_serial() {
-    let mut sw: SoftwareRenderer =
+    let mut stroke_width: SoftwareRenderer =
         SoftwareRenderer::with_config(800, 600, RenderConfig::software());
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(800.0, 600.0), 1.0);
-    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(800.0, 600.0), 1.0);
+    display_list.push(DrawCommand::Clear(COLOR_WHITE));
     for idx in 0..12u32 {
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new((idx * 4) as f32, (idx * 4) as f32, 32.0, 32.0),
             color: Color::rgb(59, 130, 246),
             radius: CornerRadius::all(4.0),
@@ -2866,14 +2935,14 @@ fn adaptive_stripe_scheduler_keeps_small_dirty_rects_serial() {
     }
     let mut small_dmg: DamageRegion = DamageRegion::default();
     small_dmg.add_rect(Rect::new(0.0, 0.0, 64.0, 64.0));
-    let _: (usize, usize) = sw.render(&dl, small_dmg);
-    assert_eq!(sw.get_serial_dispatches(), 1);
-    assert_eq!(sw.get_parallel_dispatches(), 0);
-    assert!(sw.adaptive_parallel_threshold() >= 32_768);
-    sw.set_adaptive_parallel_threshold(Some(65_536));
-    assert_eq!(sw.adaptive_parallel_threshold(), 65_536);
-    sw.set_adaptive_parallel_threshold(None);
-    assert_eq!(sw.adaptive_parallel_threshold(), 49_152);
+    let _: (usize, usize) = stroke_width.render(&display_list, small_dmg);
+    assert_eq!(stroke_width.get_serial_dispatches(), 1);
+    assert_eq!(stroke_width.get_parallel_dispatches(), 0);
+    assert!(stroke_width.adaptive_parallel_threshold() >= 32_768);
+    stroke_width.set_adaptive_parallel_threshold(Some(65_536));
+    assert_eq!(stroke_width.adaptive_parallel_threshold(), 65_536);
+    stroke_width.set_adaptive_parallel_threshold(None);
+    assert_eq!(stroke_width.adaptive_parallel_threshold(), 49_152);
 }
 
 #[test]
@@ -2961,9 +3030,9 @@ fn fallback_policy_1000hz_nine_tiers_and_four_step_hysteresis_ladder() {
     let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(540.0, baseline);
     assert!((policy.get_active_cadence_hz() - 540.0).abs() < 0.01);
     assert_eq!(policy.get_active_ladder_step(), FallbackLadderStep::Normal);
-    for i in 0..29u64 {
-        let act: FallbackAction = policy.record_frame_duration_ms(3.0, 100 + i * 3);
-        if i == 0 {
+    for item_index in 0..29u64 {
+        let act: FallbackAction = policy.record_frame_duration_ms(3.0, 100 + item_index * 3);
+        if item_index == 0 {
             assert!(matches!(
                 act,
                 FallbackAction::TrimPrefetchAndColdCache { .. }
@@ -2986,8 +3055,8 @@ fn fallback_policy_1000hz_nine_tiers_and_four_step_hysteresis_ladder() {
         policy.get_active_ladder_step(),
         FallbackLadderStep::Tier2CadenceStepDown
     );
-    for i in 0..119u64 {
-        let act: FallbackAction = policy.record_frame_duration_ms(0.8, 5_000 + i * 3);
+    for outer_index in 0..119u64 {
+        let act: FallbackAction = policy.record_frame_duration_ms(0.8, 5_000 + outer_index * 3);
         assert_eq!(act, FallbackAction::None);
     }
     let recover_act: FallbackAction = policy.record_frame_duration_ms(0.8, 5_500);
@@ -3107,13 +3176,13 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         assert!(align_of::<BandPoolShared>() >= 128);
         assert!(align_of::<BandJob>() >= 128);
     }
-    let w: u32 = 320;
-    let h: u32 = 240;
+    let width_val: u32 = 320;
+    let height_val: u32 = 240;
     let blur_rect: Rect = Rect::new(40.0, 32.0, 240.0, 176.0);
     let blur_radius_logical: f32 = 16.0;
     let corner_radius: CornerRadius = CornerRadius::all(18.0);
     let mut base_dl: DisplayList = DisplayList::default();
-    base_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    base_dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     base_dl.push(DrawCommand::Clear(Color::rgb(24, 30, 48)));
     for gy in 0..8u32 {
         for gx in 0..10u32 {
@@ -3131,7 +3200,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         }
     }
     let mut ref_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let _: (usize, usize) = ref_sw.render(&base_dl, DamageRegion::full());
     let mut expected_pixels: Vec<u8> = ref_sw.get_framebuffer().get_pixels().clone();
     let rad: u32 = (blur_radius_logical * 0.5).round().clamp(1.0, 24.0) as u32;
@@ -3140,9 +3209,9 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
     let y0: u32 = 32;
     let y1: u32 = 208;
     let sx0: u32 = x0.saturating_sub(rad);
-    let sx1: u32 = (x1 + rad).min(w);
+    let sx1: u32 = (x1 + rad).min(width_val);
     let sy0: u32 = y0.saturating_sub(rad);
-    let sy1: u32 = (y1 + rad).min(h);
+    let sy1: u32 = (y1 + rad).min(height_val);
     let sw_i: isize = (sx1 - sx0) as isize;
     let sh_i: isize = (sy1 - sy0) as isize;
     let r_i: isize = rad as isize;
@@ -3159,7 +3228,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
             let mut cnt: u32 = 0;
             for dx in -r_i..=r_i {
                 let nx: usize = ((lx as isize) + dx).clamp(0, sw_i - 1) as usize;
-                let off: usize = (fy * (w as usize) + (sx0 as usize) + nx) * 4;
+                let off: usize = (fy * (width_val as usize) + (sx0 as usize) + nx) * 4;
                 ar += expected_pixels[off] as u32;
                 ag += expected_pixels[off + 1] as u32;
                 ab += expected_pixels[off + 2] as u32;
@@ -3178,11 +3247,11 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
     let cy: f32 = blur_rect.get_y() + blur_rect.get_height() * 0.5;
     let hx: f32 = blur_rect.get_width() * 0.5;
     let hy: f32 = blur_rect.get_height() * 0.5;
-    for y in y0..y1 {
-        let ly: isize = (y - sy0) as isize;
-        for x in x0..x1 {
-            let px_f: f32 = (x as f32) + 0.5 - cx;
-            let py_f: f32 = (y as f32) + 0.5 - cy;
+    for pos_y in y0..y1 {
+        let ly: isize = (pos_y - sy0) as isize;
+        for pos_x in x0..x1 {
+            let px_f: f32 = (pos_x as f32) + 0.5 - cx;
+            let py_f: f32 = (pos_y as f32) + 0.5 - cy;
             let cr: f32 = 18.0_f32.min(hx).min(hy);
             let qx: f32 = px_f.abs() - (hx - cr);
             let qy: f32 = py_f.abs() - (hy - cr);
@@ -3190,7 +3259,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
             if dist > 0.5 {
                 continue;
             }
-            let lx: usize = (x - sx0) as usize;
+            let lx: usize = (pos_x - sx0) as usize;
             let mut ar: u32 = 0;
             let mut ag: u32 = 0;
             let mut ab: u32 = 0;
@@ -3205,7 +3274,7 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
                 aa += px[3] as u32;
                 cnt += 1;
             }
-            let off: usize = ((y as usize) * (w as usize) + (x as usize)) * 4;
+            let off: usize = ((pos_y as usize) * (width_val as usize) + (pos_x as usize)) * 4;
             expected_pixels[off] = (ar / cnt) as u8;
             expected_pixels[off + 1] = (ag / cnt) as u8;
             expected_pixels[off + 2] = (ab / cnt) as u8;
@@ -3218,16 +3287,16 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         radius: corner_radius,
         blur_radius: blur_radius_logical,
     });
-    let mut sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
-    let _: (usize, usize) = sw.render(&blur_dl, DamageRegion::full());
-    assert_eq!(sw.get_rendered_frames(), 1);
-    assert_eq!(sw.get_parallel_dispatches(), 0);
+    let mut stroke_width: SoftwareRenderer =
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+    let _: (usize, usize) = stroke_width.render(&blur_dl, DamageRegion::full());
+    assert_eq!(stroke_width.get_rendered_frames(), 1);
+    assert_eq!(stroke_width.get_parallel_dispatches(), 0);
     assert_eq!(
-        sw.get_framebuffer().get_pixels().as_slice(),
+        stroke_width.get_framebuffer().get_pixels().as_slice(),
         expected_pixels.as_slice()
     );
-    let cap_after_f1: usize = sw.blur_scratch_capacity();
+    let cap_after_f1: usize = stroke_width.blur_scratch_capacity();
     assert!(cap_after_f1 >= sw_u * sh_u);
     for _ in 0..500u32 {
         if is_band_worker_pool_ready() {
@@ -3236,24 +3305,24 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         thread::sleep(Duration::from_millis(1));
     }
     assert!(is_band_worker_pool_ready());
-    sw.set_high_frequency_active(true);
+    stroke_width.set_high_frequency_active(true);
     assert_eq!(
         band_worker_active_spin_limit(),
         BAND_WORKER_SPIN_LIMIT_ACTIVE
     );
-    sw.set_high_frequency_active(false);
+    stroke_width.set_high_frequency_active(false);
     assert_eq!(band_worker_active_spin_limit(), 0);
-    let _: (usize, usize) = sw.render(&blur_dl, DamageRegion::full());
+    let _: (usize, usize) = stroke_width.render(&blur_dl, DamageRegion::full());
     assert_eq!(
-        sw.get_framebuffer().get_pixels().as_slice(),
+        stroke_width.get_framebuffer().get_pixels().as_slice(),
         expected_pixels.as_slice()
     );
-    let cap_after_f2: usize = sw.blur_scratch_capacity();
+    let cap_after_f2: usize = stroke_width.blur_scratch_capacity();
     assert_eq!(cap_after_f2, cap_after_f1);
-    let _: (usize, usize) = sw.render(&blur_dl, DamageRegion::full());
-    assert_eq!(sw.blur_scratch_capacity(), cap_after_f2);
+    let _: (usize, usize) = stroke_width.render(&blur_dl, DamageRegion::full());
+    assert_eq!(stroke_width.blur_scratch_capacity(), cap_after_f2);
     assert_eq!(
-        sw.get_framebuffer().get_pixels().as_slice(),
+        stroke_width.get_framebuffer().get_pixels().as_slice(),
         expected_pixels.as_slice()
     );
     if thread::available_parallelism()
@@ -3261,16 +3330,16 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         .unwrap_or(1)
         > 1
     {
-        assert!(sw.get_parallel_dispatches() >= 1);
+        assert!(stroke_width.get_parallel_dispatches() >= 1);
     }
 }
 
 #[test]
 fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache() {
-    let w: u32 = 400;
-    let h: u32 = 300;
+    let width_val: u32 = 400;
+    let height_val: u32 = 300;
     let mut culled_dl: DisplayList = DisplayList::default();
-    culled_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    culled_dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     culled_dl.push(DrawCommand::Clear(COLOR_WHITE));
     culled_dl.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(130.0, 80.0, 140.0, 100.0),
@@ -3291,7 +3360,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         border: Border::default(),
     });
     let mut ref_dl: DisplayList = DisplayList::default();
-    ref_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    ref_dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     ref_dl.push(DrawCommand::Clear(COLOR_WHITE));
     ref_dl.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(102.0, 52.0, 24.0, 24.0),
@@ -3305,15 +3374,15 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         radius: CornerRadius::all(20.0),
         border: Border::default(),
     });
-    let mut sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+    let mut stroke_width: SoftwareRenderer =
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let mut sw_ref: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
-    let _: (usize, usize) = sw.render(&culled_dl, DamageRegion::full());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
+    let _: (usize, usize) = stroke_width.render(&culled_dl, DamageRegion::full());
     let _: (usize, usize) = sw_ref.render(&ref_dl, DamageRegion::full());
-    assert!(sw.get_culled_occluded_commands() >= 1);
+    assert!(stroke_width.get_culled_occluded_commands() >= 1);
     assert_eq!(
-        sw.get_framebuffer().fnv1a_hash(),
+        stroke_width.get_framebuffer().fnv1a_hash(),
         sw_ref.get_framebuffer().fnv1a_hash()
     );
     let labels: [&str; 5] = [
@@ -3328,7 +3397,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         .set_font_size(16.0)
         .set_color(Color::rgb(15, 23, 42));
     let mut scroll_f1: DisplayList = DisplayList::default();
-    scroll_f1.reset(Size::new(w as f32, h as f32), 1.0);
+    scroll_f1.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     scroll_f1.push(DrawCommand::Clear(COLOR_WHITE));
     for (idx, label) in labels.iter().enumerate() {
         scroll_f1.push(DrawCommand::TextRun {
@@ -3338,7 +3407,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         });
     }
     let mut scroll_f2: DisplayList = DisplayList::default();
-    scroll_f2.reset(Size::new(w as f32, h as f32), 1.0);
+    scroll_f2.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     scroll_f2.push(DrawCommand::Clear(COLOR_WHITE));
     for (idx, label) in labels.iter().enumerate() {
         scroll_f2.push(DrawCommand::TextRun {
@@ -3348,7 +3417,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
         });
     }
     let mut text_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let _: (usize, usize) = text_sw.render(&scroll_f1, DamageRegion::full());
     let (hits_f1, misses_f1, entries_f1): (u64, u64, usize) =
         text_sw.positioned_glyph_run_cache_stats();
@@ -3364,7 +3433,7 @@ fn rounded_card_inner_inscribed_occlusion_and_positioned_glyph_run_scroll_cache(
     assert_eq!(entries_f2, 5);
     assert_eq!(text_sw.get_glyph_atlas().get_cache_hits(), atlas_hits_f1);
     let mut fresh_sw: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let _: (usize, usize) = fresh_sw.render(&scroll_f2, DamageRegion::full());
     assert_eq!(
         text_sw.get_framebuffer().fnv1a_hash(),
@@ -3380,15 +3449,15 @@ fn decode_f16_bits(bits: u16) -> f32 {
         if mant == 0 {
             return f32::from_bits(sign);
         }
-        let mut m: u32 = mant;
-        let mut e: i32 = -14;
-        while (m & 0x0400) == 0 {
-            m <<= 1;
-            e -= 1;
+        let mut matrix_elems: u32 = mant;
+        let mut event_ref: i32 = -14;
+        while (matrix_elems & 0x0400) == 0 {
+            matrix_elems <<= 1;
+            event_ref -= 1;
         }
-        m &= 0x03FF;
-        let f_exp: u32 = ((e + 127) as u32) << 23;
-        return f32::from_bits((sign | f_exp) + (m << 13));
+        matrix_elems &= 0x03FF;
+        let f_exp: u32 = ((event_ref + 127) as u32) << 23;
+        return f32::from_bits((sign | f_exp) + (matrix_elems << 13));
     }
     if exp == 31 {
         return f32::from_bits((sign | 0x7F80_0000) + (mant << 13));
@@ -3397,8 +3466,8 @@ fn decode_f16_bits(bits: u16) -> f32 {
     f32::from_bits((sign | f_exp) + (mant << 13))
 }
 
-fn eval_wgsl_sdf_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
-    let cr: f32 = r.min(hx.min(hy));
+fn eval_wgsl_sdf_box(px: f32, py: f32, hx: f32, hy: f32, red_val: f32) -> f32 {
+    let cr: f32 = red_val.min(hx.min(hy));
     let qx: f32 = px.abs() - hx + cr;
     let qy: f32 = py.abs() - hy + cr;
     let ox: f32 = qx.max(0.0);
@@ -3407,15 +3476,19 @@ fn eval_wgsl_sdf_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
 }
 
 fn eval_wgsl_gaussian_falloff(dist: f32, sigma: f32) -> f32 {
-    let s: f32 = sigma.max(0.5);
-    let x: f32 = dist / (s * core::f32::consts::SQRT_2);
-    let ax: f32 = x.abs();
-    let t: f32 = 1.0 / (1.0 + 0.327_591_1 * ax);
-    let poly: f32 = t
+    let source_val: f32 = sigma.max(0.5);
+    let pos_x: f32 = dist / (source_val * core::f32::consts::SQRT_2);
+    let ax: f32 = pos_x.abs();
+    let blend_factor: f32 = 1.0 / (1.0 + 0.327_591_1 * ax);
+    let poly: f32 = blend_factor
         * (0.254_829_6
-            + t * (-0.284_496_72 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+            + blend_factor
+                * (-0.284_496_72
+                    + blend_factor
+                        * (1.421_413_7
+                            + blend_factor * (-1.453_152 + blend_factor * 1.061_405_4))));
     let erfc_abs: f32 = poly * (-ax * ax).exp();
-    if x >= 0.0 {
+    if pos_x >= 0.0 {
         (0.5 * erfc_abs).clamp(0.0, 1.0)
     } else {
         (1.0 - 0.5 * erfc_abs).clamp(0.0, 1.0)
@@ -3432,19 +3505,19 @@ fn unpack_rgba8_f32(word: u32) -> [f32; 4] {
 }
 
 fn rasterize_gpu_primitives_wgsl_reference(
-    w: u32,
-    h: u32,
+    width_val: u32,
+    height_val: u32,
     clear: Color,
     batches: &[GpuBatch],
 ) -> Vec<u8> {
-    let total_px: usize = (w as usize) * (h as usize);
-    let mut fb: Vec<u8> = vec![0u8; total_px * 4];
+    let total_px: usize = (width_val as usize) * (height_val as usize);
+    let mut frame_pixels: Vec<u8> = vec![0u8; total_px * 4];
     for idx in 0..total_px {
         let off: usize = idx * 4;
-        fb[off] = clear.get_r();
-        fb[off + 1] = clear.get_g();
-        fb[off + 2] = clear.get_b();
-        fb[off + 3] = clear.get_a();
+        frame_pixels[off] = clear.get_red();
+        frame_pixels[off + 1] = clear.get_green();
+        frame_pixels[off + 2] = clear.get_blue();
+        frame_pixels[off + 3] = clear.get_alpha();
     }
     for batch in batches.iter() {
         let scissor: Rect = batch.get_scissor();
@@ -3458,15 +3531,21 @@ fn rasterize_gpu_primitives_wgsl_reference(
             let clip: [f32; 4] = prim.get_clip_rect();
             let cx0: f32 = rect[0].max(clip[0]).max(sc_x0).max(0.0);
             let cy0: f32 = rect[1].max(clip[1]).max(sc_y0).max(0.0);
-            let cx1: f32 = (rect[0] + rect[2]).min(clip[2]).min(sc_x1).min(w as f32);
-            let cy1: f32 = (rect[1] + rect[3]).min(clip[3]).min(sc_y1).min(h as f32);
+            let cx1: f32 = (rect[0] + rect[2])
+                .min(clip[2])
+                .min(sc_x1)
+                .min(width_val as f32);
+            let cy1: f32 = (rect[1] + rect[3])
+                .min(clip[3])
+                .min(sc_y1)
+                .min(height_val as f32);
             if cx1 <= cx0 || cy1 <= cy0 {
                 continue;
             }
             let x_start: u32 = cx0.floor() as u32;
             let y_start: u32 = cy0.floor() as u32;
-            let x_end: u32 = (cx1.ceil() as u32).min(w);
-            let y_end: u32 = (cy1.ceil() as u32).min(h);
+            let x_end: u32 = (cx1.ceil() as u32).min(width_val);
+            let y_end: u32 = (cy1.ceil() as u32).min(height_val);
             let half_x: f32 = rect[2] * 0.5;
             let half_y: f32 = rect[3] * 0.5;
             let center_x: f32 = rect[0] + half_x;
@@ -3498,26 +3577,31 @@ fn rasterize_gpu_primitives_wgsl_reference(
                     let r_top: f32 = if lx < 0.0 { radii[0] } else { radii[1] };
                     let r_bot: f32 = if lx < 0.0 { radii[3] } else { radii[2] };
                     let r_quad: f32 = if ly < 0.0 { r_top } else { r_bot };
-                    let r: f32 = r_quad.min(half_x.min(half_y));
+                    let red_val: f32 = r_quad.min(half_x.min(half_y));
                     let cov_box: f32 =
-                        (0.5 - eval_wgsl_sdf_box(lx, ly, half_x, half_y, r)).clamp(0.0, 1.0);
+                        (0.5 - eval_wgsl_sdf_box(lx, ly, half_x, half_y, red_val)).clamp(0.0, 1.0);
                     let out_rgba: [f32; 4] = match kind {
                         PrimKind::LinearGradientRect => {
                             let dx: f32 = param_hi.sin();
                             let dy: f32 = param_hi.cos();
                             let nx: f32 = lx / half_x.max(1.0);
                             let ny: f32 = ly / half_y.max(1.0);
-                            let t: f32 = ((nx * dx + ny * dy) * 0.5 + 0.5).clamp(0.0, 1.0);
-                            let gr: f32 = (col[0] * col[0] * (1.0 - t) + aux[0] * aux[0] * t)
+                            let blend_factor: f32 =
+                                ((nx * dx + ny * dy) * 0.5 + 0.5).clamp(0.0, 1.0);
+                            let gr: f32 = (col[0] * col[0] * (1.0 - blend_factor)
+                                + aux[0] * aux[0] * blend_factor)
                                 .clamp(0.0, 1.0)
                                 .sqrt();
-                            let gg: f32 = (col[1] * col[1] * (1.0 - t) + aux[1] * aux[1] * t)
+                            let gg: f32 = (col[1] * col[1] * (1.0 - blend_factor)
+                                + aux[1] * aux[1] * blend_factor)
                                 .clamp(0.0, 1.0)
                                 .sqrt();
-                            let gb: f32 = (col[2] * col[2] * (1.0 - t) + aux[2] * aux[2] * t)
+                            let gb: f32 = (col[2] * col[2] * (1.0 - blend_factor)
+                                + aux[2] * aux[2] * blend_factor)
                                 .clamp(0.0, 1.0)
                                 .sqrt();
-                            let ga: f32 = (col[3] * (1.0 - t) + aux[3] * t) * cov_box;
+                            let ga: f32 =
+                                (col[3] * (1.0 - blend_factor) + aux[3] * blend_factor) * cov_box;
                             [gr, gg, gb, ga]
                         }
                         PrimKind::Shadow => {
@@ -3528,11 +3612,11 @@ fn rasterize_gpu_primitives_wgsl_reference(
                             [col[0], col[1], col[2], sa.clamp(0.0, 1.0)]
                         }
                         PrimKind::RoundedRect => {
-                            let bw: f32 = param_lo;
-                            let ihx: f32 = (half_x - bw).max(0.0);
-                            let ihy: f32 = (half_y - bw).max(0.0);
-                            let ir: f32 = (r - bw).max(0.0);
-                            let inner_cov: f32 = if bw > 0.0 {
+                            let border_width: f32 = param_lo;
+                            let ihx: f32 = (half_x - border_width).max(0.0);
+                            let ihy: f32 = (half_y - border_width).max(0.0);
+                            let ir: f32 = (red_val - border_width).max(0.0);
+                            let inner_cov: f32 = if border_width > 0.0 {
                                 if ihx > 0.0 && ihy > 0.0 {
                                     (0.5 - eval_wgsl_sdf_box(lx, ly, ihx, ihy, ir)).clamp(0.0, 1.0)
                                 } else {
@@ -3571,10 +3655,10 @@ fn rasterize_gpu_primitives_wgsl_reference(
                     if sa <= 0.0 {
                         continue;
                     }
-                    let off: usize = ((py as usize) * (w as usize) + (px as usize)) * 4;
-                    let dr: f32 = (fb[off] as f32) * (1.0 / 255.0);
-                    let dg: f32 = (fb[off + 1] as f32) * (1.0 / 255.0);
-                    let db: f32 = (fb[off + 2] as f32) * (1.0 / 255.0);
+                    let off: usize = ((py as usize) * (width_val as usize) + (px as usize)) * 4;
+                    let dr: f32 = (frame_pixels[off] as f32) * (1.0 / 255.0);
+                    let dg: f32 = (frame_pixels[off + 1] as f32) * (1.0 / 255.0);
+                    let db: f32 = (frame_pixels[off + 2] as f32) * (1.0 / 255.0);
                     let inv: f32 = 1.0 - sa;
                     let nr: f32 = (out_rgba[0] * out_rgba[0] * sa + dr * dr * inv)
                         .clamp(0.0, 1.0)
@@ -3585,29 +3669,29 @@ fn rasterize_gpu_primitives_wgsl_reference(
                     let nb: f32 = (out_rgba[2] * out_rgba[2] * sa + db * db * inv)
                         .clamp(0.0, 1.0)
                         .sqrt();
-                    fb[off] = (nr * 255.0).round().clamp(0.0, 255.0) as u8;
-                    fb[off + 1] = (ng * 255.0).round().clamp(0.0, 255.0) as u8;
-                    fb[off + 2] = (nb * 255.0).round().clamp(0.0, 255.0) as u8;
-                    fb[off + 3] = 255;
+                    frame_pixels[off] = (nr * 255.0).round().clamp(0.0, 255.0) as u8;
+                    frame_pixels[off + 1] = (ng * 255.0).round().clamp(0.0, 255.0) as u8;
+                    frame_pixels[off + 2] = (nb * 255.0).round().clamp(0.0, 255.0) as u8;
+                    frame_pixels[off + 3] = 255;
                 }
             }
         }
     }
-    fb
+    frame_pixels
 }
 
-fn compute_rgba_ssim(a: &[u8], b: &[u8], w: u32, h: u32) -> f64 {
-    assert_eq!(a.len(), b.len());
-    let ww: usize = w as usize;
-    let hh: usize = h as usize;
+fn compute_rgba_ssim(alpha_val: &[u8], blue_val: &[u8], width_val: u32, height_val: u32) -> f64 {
+    assert_eq!(alpha_val.len(), blue_val.len());
+    let ww: usize = width_val as usize;
+    let hh: usize = height_val as usize;
     let c1: f64 = 6.5025;
     let c2: f64 = 58.5225;
     let mut ssim_sum: f64 = 0.0;
     let mut win_count: usize = 0;
-    let mut y: usize = 0;
-    while y + 8 <= hh {
-        let mut x: usize = 0;
-        while x + 8 <= ww {
+    let mut pos_y: usize = 0;
+    while pos_y + 8 <= hh {
+        let mut pos_x: usize = 0;
+        while pos_x + 8 <= ww {
             let mut sum_a: f64 = 0.0;
             let mut sum_b: f64 = 0.0;
             let mut sum_aa: f64 = 0.0;
@@ -3615,13 +3699,13 @@ fn compute_rgba_ssim(a: &[u8], b: &[u8], w: u32, h: u32) -> f64 {
             let mut sum_ab: f64 = 0.0;
             for dy in 0..8usize {
                 for dx in 0..8usize {
-                    let off: usize = ((y + dy) * ww + (x + dx)) * 4;
-                    let la: f64 = 0.2126 * (a[off] as f64)
-                        + 0.7152 * (a[off + 1] as f64)
-                        + 0.0722 * (a[off + 2] as f64);
-                    let lb: f64 = 0.2126 * (b[off] as f64)
-                        + 0.7152 * (b[off + 1] as f64)
-                        + 0.0722 * (b[off + 2] as f64);
+                    let off: usize = ((pos_y + dy) * ww + (pos_x + dx)) * 4;
+                    let la: f64 = 0.2126 * (alpha_val[off] as f64)
+                        + 0.7152 * (alpha_val[off + 1] as f64)
+                        + 0.0722 * (alpha_val[off + 2] as f64);
+                    let lb: f64 = 0.2126 * (blue_val[off] as f64)
+                        + 0.7152 * (blue_val[off + 1] as f64)
+                        + 0.0722 * (blue_val[off + 2] as f64);
                     sum_a += la;
                     sum_b += lb;
                     sum_aa += la * la;
@@ -3629,30 +3713,30 @@ fn compute_rgba_ssim(a: &[u8], b: &[u8], w: u32, h: u32) -> f64 {
                     sum_ab += la * lb;
                 }
             }
-            let n: f64 = 64.0;
-            let mu_a: f64 = sum_a / n;
-            let mu_b: f64 = sum_b / n;
-            let var_a: f64 = (sum_aa / n - mu_a * mu_a).max(0.0);
-            let var_b: f64 = (sum_bb / n - mu_b * mu_b).max(0.0);
-            let cov_ab: f64 = sum_ab / n - mu_a * mu_b;
+            let item_count: f64 = 64.0;
+            let mu_a: f64 = sum_a / item_count;
+            let mu_b: f64 = sum_b / item_count;
+            let var_a: f64 = (sum_aa / item_count - mu_a * mu_a).max(0.0);
+            let var_b: f64 = (sum_bb / item_count - mu_b * mu_b).max(0.0);
+            let cov_ab: f64 = sum_ab / item_count - mu_a * mu_b;
             let num: f64 = (2.0 * mu_a * mu_b + c1) * (2.0 * cov_ab + c2);
             let den: f64 = (mu_a * mu_a + mu_b * mu_b + c1) * (var_a + var_b + c2);
             ssim_sum += num / den;
             win_count += 1;
-            x += 4;
+            pos_x += 4;
         }
-        y += 4;
+        pos_y += 4;
     }
     ssim_sum / (win_count.max(1) as f64)
 }
 
 #[test]
 fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
-    let w: u32 = 320;
-    let h: u32 = 240;
+    let width_val: u32 = 320;
+    let height_val: u32 = 240;
     let clear_color: Color = Color::rgb(241, 245, 249);
     let mut full_dl: DisplayList = DisplayList::default();
-    full_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    full_dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     full_dl.push(DrawCommand::Clear(clear_color));
     full_dl.push(DrawCommand::BoxShadow {
         rect: Rect::new(20.0, 18.0, 132.0, 96.0),
@@ -3716,12 +3800,12 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         border: Border::new(1.0, Color::rgba(255, 255, 255, 190)),
     });
     let mut sw_full: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let _: (usize, usize) = sw_full.render(&full_dl, DamageRegion::full());
     let mut hw_metal: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::Metal,
-        w,
-        h,
+        width_val,
+        height_val,
         RenderConfig::hardware(),
         true,
     );
@@ -3729,16 +3813,16 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         hw_metal.render(&full_dl, DamageRegion::full()).unwrap();
     let mut hw_webgpu: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::WebGpu,
-        w,
-        h,
+        width_val,
+        height_val,
         RenderConfig::hardware(),
         false,
     );
     let _: (usize, usize) = hw_webgpu.render(&full_dl, DamageRegion::full()).unwrap();
     let mut hw_vulkan: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::Vulkan,
-        w,
-        h,
+        width_val,
+        height_val,
         RenderConfig::hardware(),
         false,
     );
@@ -3786,8 +3870,8 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
     let ssim_readback: f64 = compute_rgba_ssim(
         sw_full.get_framebuffer().get_pixels(),
         hw_metal.get_readback().get_framebuffer().get_pixels(),
-        w,
-        h,
+        width_val,
+        height_val,
     );
     assert!(
         ssim_readback >= 0.998,
@@ -3798,7 +3882,7 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
         hw_metal.get_readback().get_framebuffer().fnv1a_hash()
     );
     let mut shader_dl: DisplayList = DisplayList::default();
-    shader_dl.reset(Size::new(w as f32, h as f32), 1.0);
+    shader_dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
     shader_dl.push(DrawCommand::Clear(clear_color));
     shader_dl.push(DrawCommand::BoxShadow {
         rect: Rect::new(22.0, 20.0, 128.0, 92.0),
@@ -3831,24 +3915,28 @@ fn deterministic_gpu_vs_software_visual_parity_ssim_and_primitive_fidelity() {
     });
     shader_dl.push(DrawCommand::PopClip);
     let mut sw_shader: SoftwareRenderer =
-        SoftwareRenderer::with_config(w, h, RenderConfig::software_reference());
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software_reference());
     let _: (usize, usize) = sw_shader.render(&shader_dl, DamageRegion::full());
     let mut hw_shader: HardwareRenderer = HardwareRenderer::with_backend(
         GraphicsBackend::WebGpu,
-        w,
-        h,
+        width_val,
+        height_val,
         RenderConfig::hardware(),
         false,
     );
     let _: (usize, usize) = hw_shader.render(&shader_dl, DamageRegion::full()).unwrap();
     let wgsl_pixels: Vec<u8> = rasterize_gpu_primitives_wgsl_reference(
-        w,
-        h,
+        width_val,
+        height_val,
         clear_color,
         hw_shader.active_batches_slice(),
     );
-    let ssim_wgsl: f64 =
-        compute_rgba_ssim(sw_shader.get_framebuffer().get_pixels(), &wgsl_pixels, w, h);
+    let ssim_wgsl: f64 = compute_rgba_ssim(
+        sw_shader.get_framebuffer().get_pixels(),
+        &wgsl_pixels,
+        width_val,
+        height_val,
+    );
     assert!(
         ssim_wgsl >= 0.998,
         "WGSL GPU primitive shader vs Software SSIM below 0.998: {ssim_wgsl}"
@@ -4222,9 +4310,9 @@ fn handoff_coordinator_frame_boundary_commit_aborts_deferred_release_and_state_i
         PlatformKind::MacOs,
         PlatformCapabilities::for_platform(PlatformKind::MacOs),
     );
-    let mut cfg: AdaptiveRouterConfig = AdaptiveRouterConfig::default();
-    cfg.set_switch_mode(AdaptiveSwitchMode::AutoSwitch);
-    let mut router: AdaptiveRenderRouter = AdaptiveRenderRouter::new(cfg, profile, 144.0);
+    let mut config_spec: AdaptiveRouterConfig = AdaptiveRouterConfig::default();
+    config_spec.set_switch_mode(AdaptiveSwitchMode::AutoSwitch);
+    let mut router: AdaptiveRenderRouter = AdaptiveRenderRouter::new(config_spec, profile, 144.0);
     let _: AdaptiveDecision = router.select_startup_candidate(SceneProfile::SmoothScroll);
     let state_before: RuntimeStateSnapshot =
         RuntimeStateSnapshot::new(0.0, 420.5, 99, 17, 5, 12_345_678, 144.0);
@@ -4705,29 +4793,29 @@ fn premultiplied_bilinear_image_filter_avoids_dark_edge_halo() {
     assert!(diag[1] >= 216, "g={}", diag[1]);
     assert!(diag[2] >= 116, "b={}", diag[2]);
     let img: ImageBuffer = ImageBuffer::new(2, 2, src_bytes);
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(20.0, 20.0), 2.0);
-    dl.push(DrawCommand::Clear(Color::rgb(255, 255, 255)));
-    dl.push(DrawCommand::Image {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(20.0, 20.0), 2.0);
+    display_list.push(DrawCommand::Clear(Color::rgb(255, 255, 255)));
+    display_list.push(DrawCommand::Image {
         rect: Rect::new(2.0, 2.0, 16.0, 16.0),
         buffer: img,
         radius: CornerRadius::default(),
     });
     let mut renderer: SoftwareRenderer =
         SoftwareRenderer::with_config(40, 40, RenderConfig::software());
-    let _: (usize, usize) = renderer.render(&dl, DamageRegion::full());
-    let fb: &Framebuffer = renderer.get_framebuffer();
-    let pixels: &[u8] = fb.get_pixels().as_slice();
-    let fb_w: usize = fb.get_width() as usize;
-    for y in 6_u32..34_u32 {
-        for x in 6_u32..34_u32 {
-            let idx: usize = ((y as usize) * fb_w + (x as usize)) * 4;
-            let r: u8 = pixels[idx];
-            let g: u8 = pixels[idx + 1];
-            let b: u8 = pixels[idx + 2];
+    let _: (usize, usize) = renderer.render(&display_list, DamageRegion::full());
+    let target_framebuffer: &Framebuffer = renderer.get_framebuffer();
+    let pixels: &[u8] = target_framebuffer.get_pixels().as_slice();
+    let fb_w: usize = target_framebuffer.get_width() as usize;
+    for pos_y in 6_u32..34_u32 {
+        for pos_x in 6_u32..34_u32 {
+            let idx: usize = ((pos_y as usize) * fb_w + (pos_x as usize)) * 4;
+            let red_val: u8 = pixels[idx];
+            let green_val: u8 = pixels[idx + 1];
+            let blue_val: u8 = pixels[idx + 2];
             assert!(
-                r >= 250 && g >= 215 && b >= 115,
-                "dark fringe pixel at ({x},{y}): rgba=({r},{g},{b},{})",
+                red_val >= 250 && green_val >= 215 && blue_val >= 115,
+                "dark fringe pixel at ({pos_x},{pos_y}): rgba=({red_val},{green_val},{blue_val},{})",
                 pixels[idx + 3]
             );
         }
@@ -4759,9 +4847,9 @@ fn exact_physical_viewport_preserves_fractional_and_high_dpr_without_truncation(
         assert_eq!(ws.get_physical_height(), phys_h);
         assert!((ws.get_scale_factor() - dpr).abs() < 0.001);
         let _: FrameStats = app.step_frame().unwrap();
-        let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
-        assert_eq!(fb.get_width(), phys_w);
-        assert_eq!(fb.get_height(), phys_h);
+        let target_framebuffer: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        assert_eq!(target_framebuffer.get_width(), phys_w);
+        assert_eq!(target_framebuffer.get_height(), phys_h);
     }
 }
 
@@ -4773,15 +4861,15 @@ fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_ali
     assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("precision highp sampler2D;"));
     assert!(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER.contains("precision highp int;"));
     assert!(GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER.contains("precision highp sampler2D;"));
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(360.0, 200.0), 4.0);
-    dl.push(DrawCommand::FillRoundedRect {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(360.0, 200.0), 4.0);
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(0.0, 0.0, 360.0, 200.0),
         color: Color::rgb(250, 250, 250),
         radius: CornerRadius::default(),
         border: Border::default(),
     });
-    dl.push(DrawCommand::BackdropBlur {
+    display_list.push(DrawCommand::BackdropBlur {
         rect: Rect::new(0.0, 0.0, 360.0, 56.0),
         radius: CornerRadius::default(),
         blur_radius: 12.0,
@@ -4791,14 +4879,14 @@ fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_ali
         .set_font_size(16.0)
         .set_align(TextAlign::Center)
         .set_color(Color::rgb(17, 24, 39));
-    dl.push(DrawCommand::TextRun {
+    display_list.push(DrawCommand::TextRun {
         rect: Rect::new(20.0, 16.0, 320.0, 28.0),
         text: "Hi".to_string(),
         style: centered_style,
     });
     let mut atlas: GlyphAtlas = GlyphAtlas::default();
     let batch: DirectGpuFrameBatch =
-        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), None, 0);
+        compile_display_list_direct_gpu_batch(&display_list, Some(&mut atlas), None, 0);
     assert_eq!(batch.get_backdrop_blurs().len(), 1);
     assert_eq!(batch.get_backdrop_blurs()[0].get_layer_id(), 0);
     assert!(batch.get_draw_ranges().len() >= 2);
@@ -4807,8 +4895,8 @@ fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_ali
     let glyph_prims: Vec<&GpuPrimitiveInstance> = batch
         .get_primitives()
         .iter()
-        .filter(|p: &&GpuPrimitiveInstance| {
-            (p.get_kind_flags() & 0xF) == (PrimKind::GlyphAlpha8 as u32)
+        .filter(|point_val: &&GpuPrimitiveInstance| {
+            (point_val.get_kind_flags() & 0xF) == (PrimKind::GlyphAlpha8 as u32)
         })
         .collect();
     assert_eq!(glyph_prims.len(), 2);
@@ -4821,15 +4909,16 @@ fn gles3_ui_shaders_declare_highp_int_and_sampler_and_direct_gpu_honors_text_ali
 
 #[test]
 fn gpu_line_primitive_pads_quad_symmetrically_and_canvas_attenuates_ancestor_opacity() {
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(64.0, 64.0), 2.0);
-    dl.push(DrawCommand::Line {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(64.0, 64.0), 2.0);
+    display_list.push(DrawCommand::Line {
         from: Point::new(10.0, 20.0),
         to: Point::new(26.0, 20.0),
         color: Color::rgb(39, 39, 42),
         width: 2.0,
     });
-    let batch: DirectGpuFrameBatch = compile_display_list_direct_gpu_batch(&dl, None, None, 0);
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&display_list, None, None, 0);
     assert_eq!(batch.get_primitives().len(), 1);
     let prim: GpuPrimitiveInstance = batch.get_primitives()[0];
     assert_eq!(prim.prim_kind(), PrimKind::VectorShape);
@@ -4891,13 +4980,17 @@ fn gpu_line_primitive_pads_quad_symmetrically_and_canvas_attenuates_ancestor_opa
         COLOR_TRANSPARENT,
         &mut out_dl,
     );
-    let fill_alpha: Option<u8> = out_dl.get_commands().iter().find_map(|c: &DrawCommand| {
-        if let DrawCommand::FillRoundedRect { color, .. } = c {
-            Some(color.get_a())
-        } else {
-            None
-        }
-    });
+    let fill_alpha: Option<u8> =
+        out_dl
+            .get_commands()
+            .iter()
+            .find_map(|char_item: &DrawCommand| {
+                if let DrawCommand::FillRoundedRect { color, .. } = char_item {
+                    Some(color.get_alpha())
+                } else {
+                    None
+                }
+            });
     assert_eq!(fill_alpha, Some(64));
 }
 
@@ -4957,20 +5050,20 @@ fn flex_row_min_height_and_boxed_text_and_direct_gpu_tight_line_height_verticall
         (row_cy - lbl_cy).abs() <= 0.5,
         "min_height flex row must vertically center text child: row_cy={row_cy}, lbl_cy={lbl_cy}"
     );
-    let mut dl: DisplayList = DisplayList::default();
+    let mut display_list: DisplayList = DisplayList::default();
     PaintPass::build(
         &tree,
         Size::new(320.0, 240.0),
         2.0,
         COLOR_TRANSPARENT,
-        &mut dl,
+        &mut display_list,
     );
     let boxed_b: Rect = tree.node_screen_bounds(boxed_txt_id).unwrap();
     let boxed_cy: f32 = boxed_b.get_y() + boxed_b.get_height() * 0.5;
-    let pill_run_rect: Rect = dl
+    let pill_run_rect: Rect = display_list
         .get_commands()
         .iter()
-        .find_map(|c: &DrawCommand| match c {
+        .find_map(|char_item: &DrawCommand| match char_item {
             DrawCommand::TextRun { rect, text, .. } if text == "Direct Pill" => Some(*rect),
             _ => None,
         })
@@ -5045,15 +5138,15 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
     let _: LayoutStats = engine.compute(&mut tree, Size::new(220.0, 240.0));
     tree.set_text_selection(Some(SelectionState::new(para_id, 0, para_id, para_len)));
     for scale in [1.0_f32, 1.5, 2.0] {
-        let mut dl: DisplayList = DisplayList::default();
+        let mut display_list: DisplayList = DisplayList::default();
         PaintPass::build(
             &tree,
             Size::new(220.0, 240.0),
             scale,
             COLOR_TRANSPARENT,
-            &mut dl,
+            &mut display_list,
         );
-        let sel_rects: Vec<(Rect, CornerRadius)> = dl
+        let sel_rects: Vec<(Rect, CornerRadius)> = display_list
             .get_commands()
             .iter()
             .filter_map(|cmd: &DrawCommand| match cmd {
@@ -5071,11 +5164,11 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
             "expected multi-line selection rects at scale {scale}, got {}",
             sel_rects.len()
         );
-        for &(r, rad) in sel_rects.iter() {
+        for &(red_val, rad) in sel_rects.iter() {
             assert_eq!(
                 rad,
                 CornerRadius::default(),
-                "selection highlight rect {r:?} must have 0 corner radius to avoid wavy notches"
+                "selection highlight rect {red_val:?} must have 0 corner radius to avoid wavy notches"
             );
         }
         for pair in sel_rects.windows(2) {
@@ -5111,9 +5204,9 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
         })
         .collect();
     assert_eq!(span_rects.len(), 3);
-    for &(r, rad) in span_rects.iter() {
+    for &(radius_val, rad) in span_rects.iter() {
         assert_eq!(rad, CornerRadius::default());
-        assert!(r.get_width() > 0.0);
+        assert!(radius_val.get_width() > 0.0);
     }
     for pair in span_rects.windows(2) {
         let h_gap: f32 = (pair[1].0.get_x() - pair[0].0.right()).abs();

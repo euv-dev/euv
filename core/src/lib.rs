@@ -28,16 +28,11 @@ pub use {
     scene::*, style::*, system::*, window::*,
 };
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "android"
-))]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CStr;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CString;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::c_char;
 #[cfg(any(unix, windows))]
 use std::ffi::c_void;
@@ -49,7 +44,7 @@ use std::mem::zeroed;
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
+#[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -72,7 +67,7 @@ use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     error::Error,
-    f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
+    f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, SQRT_2, TAU},
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -99,7 +94,7 @@ use {
 
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array},
+    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,

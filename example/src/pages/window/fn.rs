@@ -16,7 +16,7 @@ pub(crate) fn mount_window_viewport_card(
     dpr_sig: Signal<f32>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let ctx_win: Context = current_context();
     let vp_sig: Signal<Size> = use_viewport_size();
     let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -28,11 +28,11 @@ pub(crate) fn mount_window_viewport_card(
     let clip_draft: Signal<String> = Signal::new(WINDOW_CLIPBOARD_DEFAULT.to_string());
     let clip_status: Signal<String> = Signal::new(WINDOW_CLIPBOARD_READY.to_string());
     let viewport_line = move || -> String {
-        let vp: Size = vp_sig.get();
+        let box_size: Size = vp_sig.get();
         format!(
             "Live Viewport: {:.0}x{:.0} @ {:.2}x DPR | Breakpoint: {:?}",
-            vp.get_width(),
-            vp.get_height(),
+            box_size.get_width(),
+            box_size.get_height(),
             dpr_sig.get(),
             bp_sig.get()
         )
@@ -67,40 +67,50 @@ pub(crate) fn mount_window_viewport_card(
         };
         let _: bool = clip_status.set(format!("Clipboard ({tag}): {} bytes", payload.len()));
     };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_eleventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_twelfth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_foreground())
+    };
+    let text_thirteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_fourteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_card_foreground())
+    };
     view! {
         EuvCard {
             title: WINDOW_VIEWPORT_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: WINDOW_VIEWPORT_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_eleventh_style
                     { viewport_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_family: FontFamily::Monospace
-                        color: p.get_foreground()
-                    }
+                    style: text_twelfth_style
                     { safe_area_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_thirteenth_style
                     { locale_line }
                 }
                 EuvSwitch {
@@ -117,17 +127,12 @@ pub(crate) fn mount_window_viewport_card(
                     EuvButton {
                         label: WINDOW_BTN_COPY_CLIPBOARD.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_copy
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_card_foreground()
-                    }
+                    style: text_fourteenth_style
                     { clip_status_text }
                 }
             }
@@ -145,7 +150,7 @@ pub(crate) fn mount_window_viewport_card(
 ///
 /// - `NodeId` - Mounted hardware probe card node.
 pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let (font_info, gpu_info): (SystemFontInfo, GpuAdapterInfo) = cached_window_hardware_probe();
     let platform: PlatformKind = current_platform();
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
@@ -162,32 +167,35 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
         caps.get_haptics(),
         caps.get_accessibility_bridge()
     );
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: WINDOW_HARDWARE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: WINDOW_HARDWARE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_ninth_style
                     { summary }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_tenth_style
                     { gpu_line }
                 }
                 EuvCodeBlock {
@@ -210,7 +218,7 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted FPS pacing preview card node.
 pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let ctx_win: Context = current_context();
     let fps_limit_sig: Signal<Option<u32>> = ctx_win.get_fps_limit();
     let live_fps_sig: Signal<f32> = ctx_win.get_live_fps();
@@ -234,7 +242,7 @@ pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) 
         let native_hz: f32 = native_hz_sig.get();
         let cap_txt: String = match fps_limit_sig.get() {
             None => format!("{FPS_OPT_NATIVE} ({native_hz:.0} Hz)"),
-            Some(v) => format!("Capped at {v} FPS"),
+            Some(item_val) => format!("Capped at {item_val} FPS"),
         };
         let live_fps: f32 = live_fps_sig.get();
         if !live_fps.is_finite() || live_fps <= 0.05 {
@@ -243,16 +251,29 @@ pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) 
             format!("Global App Policy (Read-Only): {cap_txt} | Live Measured: {live_fps:.1} FPS")
         }
     };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: FPS_DEMO_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: FPS_DEMO_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 EuvSegmented {
                     options: vec![
                         FPS_OPT_NATIVE.to_string(),
@@ -267,21 +288,11 @@ pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) 
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_seventh_style
                     { demo_fps_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_eighth_style
                     { global_fps_line }
                 }
             }
@@ -305,7 +316,7 @@ pub(crate) fn mount_window_services_card(
     native_feedback: Signal<String>,
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let platform: PlatformKind = current_platform();
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
     let hub: PlatformServiceHub = PlatformServiceHub::new(platform);
@@ -408,14 +419,34 @@ pub(crate) fn mount_window_services_card(
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(platform);
         let fired: bool = svc.trigger_haptic(HapticStyle::Medium);
         svc.announce_a11y(WINDOW_A11Y_PULSE_MSG.to_string(), A11yLiveRegion::Polite);
-        let _: bool = a11y_count.update(|v: &mut u32| *v += 1);
-        let _: bool = haptic_count.update(|v: &mut u32| *v += 1);
+        let _: bool = a11y_count.set(a11y_count.get_untracked() + 1);
+        let _: bool = haptic_count.set(haptic_count.get_untracked() + 1);
         let _: bool = native_feedback.set(format!(
             "Dispatched Haptic pulse (ok={fired}) + A11y announcement #{}",
             a11y_count.get_untracked()
         ));
     };
     let mut body_id: NodeId = NodeId::default();
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_card_foreground())
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_primary())
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_muted_foreground())
+    };
     let card: NodeId = view! {
         EuvCard {
             title: WINDOW_CARD_TITLE.to_string()
@@ -425,41 +456,21 @@ pub(crate) fn mount_window_services_card(
                 node_ref: body_id
                 role: A11yRole::Region
                 a11y_label: WINDOW_A11Y_TELEMETRY
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_quaternary_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_card_foreground()
-                    }
+                    style: text_quaternary_style
                     { feedback_text }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        color: p.get_primary()
-                    }
+                    style: text_fifth_style
                     { island_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_sixth_style
                     { proto_cam_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_sixth_style
                     { a11y_haptic_line }
                 }
                 EuvActionRow {
@@ -527,35 +538,81 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
     let on_alert_notif = move |_: &UiEvent| {
         let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get_untracked() % 7];
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(tp);
-        let n: SystemNotification = SystemNotification::new(
+        let item_count: SystemNotification = SystemNotification::new(
             WINDOW_NOTIF_ALERT_ID.to_string(),
             format!("{tp:?} Alert Notification"),
             WINDOW_NOTIF_ALERT_BODY.to_string(),
         );
-        svc.send_notification(n.clone());
-        let _: bool = sys_notifs.update(|v: &mut Vec<(String, String)>| {
-            v.insert(0, (n.get_title().clone(), n.get_body().clone()));
-            v.truncate(5);
-        });
+        svc.send_notification(item_count.clone());
+        let _: bool = {
+            if let Some(mut updated_value) = sys_notifs.try_get_untracked() {
+                {
+                    let text_value: &mut Vec<(String, String)> = &mut updated_value;
+                    text_value.insert(
+                        0,
+                        (
+                            item_count.get_title().clone(),
+                            item_count.get_body().clone(),
+                        ),
+                    );
+                    text_value.truncate(5);
+                }
+                sys_notifs.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_silent_notif = move |_: &UiEvent| {
         let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get_untracked() % 7];
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(tp);
-        let mut n: SystemNotification = SystemNotification::new(
+        let mut node_entry: SystemNotification = SystemNotification::new(
             WINDOW_NOTIF_SYNC_ID.to_string(),
             format!("{tp:?} Silent Sync (Badge 3)"),
             WINDOW_NOTIF_SYNC_BODY.to_string(),
         );
-        n.set_silent(true);
-        n.set_badge_count(Some(3));
-        svc.send_notification(n.clone());
-        let _: bool = sys_notifs.update(|v: &mut Vec<(String, String)>| {
-            v.insert(0, (n.get_title().clone(), n.get_body().clone()));
-            v.truncate(5);
-        });
+        node_entry.set_silent(true);
+        node_entry.set_badge_count(Some(3));
+        svc.send_notification(node_entry.clone());
+        let _: bool = {
+            if let Some(mut updated_value) = sys_notifs.try_get_untracked() {
+                {
+                    let label_str: &mut Vec<(String, String)> = &mut updated_value;
+                    label_str.insert(
+                        0,
+                        (
+                            node_entry.get_title().clone(),
+                            node_entry.get_body().clone(),
+                        ),
+                    );
+                    label_str.truncate(5);
+                }
+                sys_notifs.set(updated_value)
+            } else {
+                false
+            }
+        };
     };
     let on_clear_notifs = move |_: &UiEvent| {
         let _: bool = sys_notifs.set_if_changed(Vec::new());
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Gap(SPACE_XS)
+        Background(Color::hex(0x09090B))
+        Radius(20.0)
+        Overflow::Hidden
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontWeight::SemiBold
+        TextColor(Color::hex(0xF8FAFC))
     };
     view! {
         EuvCard {
@@ -563,10 +620,7 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
             tokens: tokens
             subtitle: WINDOW_ISLAND_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_secondary_style
                 EuvSegmented {
                     options: vec![
                         WINDOW_PLAT_IOS.to_string(),
@@ -593,21 +647,9 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
                     tokens: tokens
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_XS
-                        background: Color::hex(0x09090B)
-                        radius: 20.0
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_weight: FontWeight::SemiBold
-                            color: Color::hex(0xF8FAFC)
-                        }
+                        style: text_tertiary_style
                         { pill_text }
                     }
                 }
@@ -615,21 +657,21 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
                     EuvButton {
                         label: WINDOW_BTN_ALERT_NOTIF.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_alert_notif
                     }
                     EuvButton {
                         label: WINDOW_BTN_SILENT_NOTIF.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_silent_notif
                     }
                     EuvButton {
                         label: WINDOW_BTN_CLEAR_NOTIFS.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_clear_notifs
                     }
                 }
@@ -664,10 +706,11 @@ pub(crate) fn mount_window_permissions_card(
     let vp_sig: Signal<Size> = use_viewport_size();
     let matrix_grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), 2);
-        Style::default()
-            .grid(cols)
-            .width(Length::Percent(100.0))
-            .gap(SPACE_SM)
+        style! {
+            GridColumns(cols)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        }
     };
     let build_perm_cards = move || -> Vec<NodeId> {
         let live: ThemeTokens = live_tokens_untracked(tokens);
@@ -680,22 +723,30 @@ pub(crate) fn mount_window_permissions_card(
             .copied()
             .enumerate()
             .map(|(idx, perm): (usize, SystemPermission)| {
-                let st: PermissionStatus = statuses
+                let node_style: PermissionStatus = statuses
                     .get(idx)
                     .copied()
                     .unwrap_or(PermissionStatus::NotDetermined);
                 let native_key: &'static str = perm.native_key(tp);
-                let row_title: String = format!("{perm:?} [{st:?}]");
+                let row_title: String = format!("{perm:?} [{node_style:?}]");
                 let key_line: String = native_key.to_string();
                 let on_req = move |_: &UiEvent| {
                     let mut mgr: PermissionManager = PermissionManager::new();
                     let desc: PermissionDescriptor =
                         mgr.request(perm, format!("Test {perm:?} access"), platform);
-                    let _: bool = perm_statuses.update(|vec: &mut Vec<PermissionStatus>| {
-                        if let Some(slot) = vec.get_mut(idx) {
-                            *slot = desc.get_status();
+                    let _: bool = {
+                        if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
+                            {
+                                let vec: &mut Vec<PermissionStatus> = &mut updated_value;
+                                if let Some(slot) = vec.get_mut(idx) {
+                                    *slot = desc.get_status();
+                                }
+                            }
+                            perm_statuses.set(updated_value)
+                        } else {
+                            false
                         }
-                    });
+                    };
                     let _: bool = native_feedback.set(format!(
                         "Requested {perm:?} ({}) -> {:?}",
                         perm.native_key(platform),
@@ -703,40 +754,51 @@ pub(crate) fn mount_window_permissions_card(
                     ));
                 };
                 let on_deny = move |_: &UiEvent| {
-                    let _: bool = perm_statuses.update(|vec: &mut Vec<PermissionStatus>| {
-                        if let Some(slot) = vec.get_mut(idx) {
-                            *slot = PermissionStatus::Denied;
+                    let _: bool = {
+                        if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
+                            {
+                                let vec: &mut Vec<PermissionStatus> = &mut updated_value;
+                                if let Some(slot) = vec.get_mut(idx) {
+                                    *slot = PermissionStatus::Denied;
+                                }
+                            }
+                            perm_statuses.set(updated_value)
+                        } else {
+                            false
                         }
-                    });
+                    };
                     let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
+                };
+                let column_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_XS)
+                    Background(live_p.get_card())
+                    Border::new(live_g.get_border_width(), live_p.get_border())
+                    Radius(live_g.get_radius_sm())
+                    Overflow::Hidden
+                };
+                let text_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.5)
+                    FontWeight::SemiBold
+                    TextColor(live_p.get_card_foreground())
+                };
+                let text_secondary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(11.5)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
                 };
                 view! {
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            gap: SPACE_XS
-                            background: live_p.get_card()
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            radius: live_g.get_radius_sm()
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 12.5
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
-                            }
+                            style: text_style
                             { row_title }
                         }
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 11.5
-                                font_family: FontFamily::Monospace
-                                color: live_p.get_muted_foreground()
-                            }
+                            style: text_secondary_style
                             { key_line }
                         }
                         EuvActionRow {
@@ -744,14 +806,14 @@ pub(crate) fn mount_window_permissions_card(
                                 label: WINDOW_BTN_PERM_REQUEST.to_string()
                                 tokens: live
                                 outline()
-                                sm()
+                                small()
                                 on_click: on_req
                             }
                             EuvButton {
                                 label: WINDOW_BTN_PERM_DENY.to_string()
                                 tokens: live
                                 destructive()
-                                sm()
+                                small()
                                 on_click: on_deny
                             }
                         }
@@ -790,8 +852,8 @@ pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let fs_sig: Signal<bool> = state.get_fullscreen();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(fs_sig.get_untracked()));
     let (win_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: SystemEventSubscription = on_system_event(move |ev: &SystemEvent| {
-            if let SystemEvent::Resize { scale_factor, .. } = ev {
+        let _: SystemEventSubscription = on_system_event(move |system_event: &SystemEvent| {
+            if let SystemEvent::Resize { scale_factor, .. } = system_event {
                 let _: bool = dpr_sig.set_if_changed(*scale_factor);
             }
         });

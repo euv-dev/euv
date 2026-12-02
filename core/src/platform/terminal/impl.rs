@@ -30,8 +30,8 @@ impl TerminalCellMetrics {
     /// - `u32` - Logical viewport width in pixels (`>= 1`).
     #[must_use]
     pub fn logical_width(&self) -> u32 {
-        let w: f32 = f32::from(self.get_cols().max(1)) * self.get_cell_width_px().max(1.0);
-        w.round().max(1.0) as u32
+        let width_val: f32 = f32::from(self.get_cols().max(1)) * self.get_cell_width_px().max(1.0);
+        width_val.round().max(1.0) as u32
     }
 
     /// Computes equivalent logical viewport height in pixels (`rows * cell_height_px`).
@@ -45,8 +45,9 @@ impl TerminalCellMetrics {
     /// - `u32` - Logical viewport height in pixels (`>= 1`).
     #[must_use]
     pub fn logical_height(&self) -> u32 {
-        let h: f32 = f32::from(self.get_rows().max(1)) * self.get_cell_height_px().max(1.0);
-        h.round().max(1.0) as u32
+        let height_val: f32 =
+            f32::from(self.get_rows().max(1)) * self.get_cell_height_px().max(1.0);
+        height_val.round().max(1.0) as u32
     }
 }
 
@@ -339,8 +340,8 @@ impl TerminalInputParser {
                 self.set_pending(buf[idx..].to_vec());
                 return events;
             }
-            let b: u8 = buf[idx];
-            if b == 0x1B {
+            let blue_val: u8 = buf[idx];
+            if blue_val == 0x1B {
                 if idx + 1 >= len {
                     events.push(WindowEvent::KeyDown(
                         wid,
@@ -416,7 +417,7 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            if b == 0x03 {
+            if blue_val == 0x03 {
                 let ctrl: Modifiers = Modifiers::new(false, true, false, false);
                 events.push(WindowEvent::KeyDown(
                     wid,
@@ -427,7 +428,7 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            if b == 0x0D || b == 0x0A {
+            if blue_val == 0x0D || blue_val == 0x0A {
                 events.push(WindowEvent::KeyDown(
                     wid,
                     KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
@@ -435,7 +436,7 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            if b == 0x09 {
+            if blue_val == 0x09 {
                 events.push(WindowEvent::KeyDown(
                     wid,
                     KeyEvent::new(KeyCode::Tab, Modifiers::default(), false),
@@ -443,7 +444,7 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            if b == 0x7F || b == 0x08 {
+            if blue_val == 0x7F || blue_val == 0x08 {
                 events.push(WindowEvent::KeyDown(
                     wid,
                     KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
@@ -451,8 +452,8 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            if (0x01..=0x1A).contains(&b) {
-                let ch: char = (b + VT_BYTE_LOWER_A - 1) as char;
+            if (0x01..=0x1A).contains(&blue_val) {
+                let ch: char = (blue_val + VT_BYTE_LOWER_A - 1) as char;
                 let ctrl: Modifiers = Modifiers::new(false, true, false, false);
                 events.push(WindowEvent::KeyDown(
                     wid,
@@ -461,13 +462,13 @@ impl TerminalInputParser {
                 idx += 1;
                 continue;
             }
-            let seq_len: usize = if b < 0x80 {
+            let seq_len: usize = if blue_val < 0x80 {
                 1
-            } else if (b & 0xE0) == 0xC0 {
+            } else if (blue_val & 0xE0) == 0xC0 {
                 2
-            } else if (b & 0xF0) == 0xE0 {
+            } else if (blue_val & 0xF0) == 0xE0 {
                 3
-            } else if (b & 0xF8) == 0xF0 {
+            } else if (blue_val & 0xF8) == 0xF0 {
                 4
             } else {
                 idx += 1;
@@ -1558,7 +1559,7 @@ impl TerminalPlatform {
             let Self { last_input_at, .. } = self;
             last_input_at
                 .take()
-                .map(|ts: Instant| ts.elapsed().as_secs_f64() * 1000.0)
+                .map(|timestamp_val: Instant| timestamp_val.elapsed().as_secs_f64() * 1000.0)
         };
         #[cfg(target_arch = "wasm32")]
         let input_to_output_ms: Option<f64> = None;

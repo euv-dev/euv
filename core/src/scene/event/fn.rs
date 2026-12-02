@@ -30,18 +30,18 @@ pub(crate) fn node_scroll_metrics(node: &SceneNode) -> ScrollAxisMetrics {
     if !is_scroll_box {
         return ScrollAxisMetrics::default();
     }
-    let lbox: LayoutBox = node.get_layout_box();
-    let view_w: f32 = lbox.get_content_bounds().get_width().max(0.0);
-    let view_h: f32 = lbox.get_content_bounds().get_height().max(0.0);
-    let max_x: f32 = (lbox.get_content_size().get_width() - view_w).max(0.0);
-    let cur_x: f32 = lbox.get_scroll_offset().get_x().clamp(0.0, max_x);
+    let layout_box: LayoutBox = node.get_layout_box();
+    let view_w: f32 = layout_box.get_content_bounds().get_width().max(0.0);
+    let view_h: f32 = layout_box.get_content_bounds().get_height().max(0.0);
+    let max_x: f32 = (layout_box.get_content_size().get_width() - view_w).max(0.0);
+    let cur_x: f32 = layout_box.get_scroll_offset().get_x().clamp(0.0, max_x);
     if let Some((vy, total_h)) = node.virtual_scroll_metrics() {
         let max_y: f32 = (total_h - view_h).max(0.0);
         let cur_y: f32 = vy.clamp(0.0, max_y);
         ScrollAxisMetrics::new(true, true, cur_x, max_x, cur_y, max_y, total_h)
     } else {
-        let max_y: f32 = (lbox.get_content_size().get_height() - view_h).max(0.0);
-        let cur_y: f32 = lbox.get_scroll_offset().get_y().clamp(0.0, max_y);
+        let max_y: f32 = (layout_box.get_content_size().get_height() - view_h).max(0.0);
+        let cur_y: f32 = layout_box.get_scroll_offset().get_y().clamp(0.0, max_y);
         ScrollAxisMetrics::new(true, false, cur_x, max_x, cur_y, max_y, 0.0)
     }
 }
@@ -172,12 +172,14 @@ pub(crate) fn find_scroll_chain_target(
     }
     if let Some(container_id) = first_scroll_box.or(start) {
         let allow_descendant_fallback: bool = tree.child_count(container_id) <= 1
-            || tree.get_node(container_id).is_some_and(|n: &SceneNode| {
-                matches!(
-                    n.style_ref().get_layout().get_flex_direction(),
-                    FlexDirection::Row | FlexDirection::RowReverse
-                )
-            });
+            || tree
+                .get_node(container_id)
+                .is_some_and(|scene_node: &SceneNode| {
+                    matches!(
+                        scene_node.style_ref().get_layout().get_flex_direction(),
+                        FlexDirection::Row | FlexDirection::RowReverse
+                    )
+                });
         if !allow_descendant_fallback {
             return None;
         }
@@ -185,9 +187,9 @@ pub(crate) fn find_scroll_chain_target(
             .and_then(|id: NodeId| tree.get_node(id))
             .map(node_scroll_metrics)
         {
-            Some(m) => (
-                dx.abs() > SCROLL_DELTA_EPS && m.get_max_x() <= SCROLL_OVERFLOW_EPS,
-                dy.abs() > SCROLL_DELTA_EPS && m.get_max_y() <= SCROLL_OVERFLOW_EPS,
+            Some(matrix_elems) => (
+                dx.abs() > SCROLL_DELTA_EPS && matrix_elems.get_max_x() <= SCROLL_OVERFLOW_EPS,
+                dy.abs() > SCROLL_DELTA_EPS && matrix_elems.get_max_y() <= SCROLL_OVERFLOW_EPS,
             ),
             None => (dx.abs() > SCROLL_DELTA_EPS, dy.abs() > SCROLL_DELTA_EPS),
         };
@@ -260,15 +262,15 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) {
             {
                 return None;
             }
-            let lbox: &LayoutBox = node.layout_box_ref();
-            let view_w: f32 = lbox.get_content_bounds().get_width();
-            let view_h: f32 = lbox.get_content_bounds().get_height();
+            let layout_box: &LayoutBox = node.layout_box_ref();
+            let view_w: f32 = layout_box.get_content_bounds().get_width();
+            let view_h: f32 = layout_box.get_content_bounds().get_height();
             if view_w <= 0.0 && view_h <= 0.0 {
                 return None;
             }
-            let max_x: f32 = (lbox.get_content_size().get_width() - view_w).max(0.0);
-            let max_y: f32 = (lbox.get_content_size().get_height() - view_h).max(0.0);
-            let cur: Point = lbox.get_scroll_offset();
+            let max_x: f32 = (layout_box.get_content_size().get_width() - view_w).max(0.0);
+            let max_y: f32 = (layout_box.get_content_size().get_height() - view_h).max(0.0);
+            let cur: Point = layout_box.get_scroll_offset();
             let clamped: Point =
                 Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));
             if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS

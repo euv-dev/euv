@@ -32,18 +32,20 @@ pub fn snapshot_raw_alloc_counters() -> RawAllocCounters {
 ///
 /// # Arguments
 ///
-/// - `F` - Closure representing the measured steady-state frame or workload.
+/// - `CallbackFn` - Closure representing the measured steady-state frame or workload.
 ///
 /// # Returns
 ///
-/// - `(T, AllocationSnapshot)` - Closure output paired with exact allocation counts and bytes.
+/// - `(ValueType, AllocationSnapshot)` - Closure output paired with exact allocation counts and bytes.
 #[must_use]
-pub fn measure_allocations<T, F>(operation: F) -> (T, AllocationSnapshot)
+pub fn measure_allocations<ValueType, CallbackFn>(
+    operation: CallbackFn,
+) -> (ValueType, AllocationSnapshot)
 where
-    F: FnOnce() -> T,
+    CallbackFn: FnOnce() -> ValueType,
 {
     let guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let result: T = operation();
+    let result: ValueType = operation();
     let snapshot: AllocationSnapshot = guard.elapsed_snapshot();
     drop(guard);
     (result, snapshot)
@@ -61,8 +63,8 @@ fn run_native_heap_probe_cycle(
     engine: &mut LayoutEngine,
     tokens: ThemeTokens,
 ) {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let (scope, root_node): (Scope, NodeId) = with_context(ctx, || {
         Scope::run(|_: Scope| {
@@ -70,23 +72,25 @@ fn run_native_heap_probe_cycle(
             let derived: Memo<u32> = Memo::new(move || tick.get().wrapping_mul(3));
             let caption_fn: Box<dyn Fn() -> String> =
                 Box::new(move || format!("{BENCH_BADGE} {}", derived.get()));
+            let column_style: Style = style! {
+                Width(Length::Px(640.0))
+                Padding(Edges::all(SPACE_SM))
+                Gap(SPACE_XS)
+                Background(palette.get_card())
+                Border::new(geometry.get_border_width(), palette.get_border())
+                Radius(geometry.get_radius_md())
+                Overflow::Hidden
+            };
+            let text_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(13.0)
+                TextColor(palette.get_foreground())
+            };
             view! {
                 column {
-                    style: {
-                        width: Length::Px(640.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_foreground()
-                        }
+                        style: text_style
                         { caption_fn }
                     }
                     EuvProgress {

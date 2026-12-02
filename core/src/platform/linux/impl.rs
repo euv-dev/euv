@@ -121,20 +121,20 @@ impl WaylandShmBufferSlot {
     /// - `u32` - Required physical pixel width.
     /// - `u32` - Required physical pixel height.
     /// - `u32` - Required Wayland shm pixel format.
-    /// - `&mut T` - Wayland pool/buffer transport.
+    /// - `&mut ValueType` - Wayland pool/buffer transport.
     ///
     /// # Returns
     ///
     /// - `Result<(), PlatformError>` - `Ok(())` when mapped and ready to write.
-    fn ensure_allocated<T>(
+    fn ensure_allocated<ValueType>(
         &mut self,
         req_width: u32,
         req_height: u32,
         req_format: u32,
-        ops: &mut T,
+        ops: &mut ValueType,
     ) -> Result<(), PlatformError>
     where
-        T: WaylandShmCommitOps,
+        ValueType: WaylandShmCommitOps,
     {
         let Self {
             fd,
@@ -300,19 +300,19 @@ impl WaylandShmSwapchain {
     ///
     /// - `&Framebuffer` - Source RGBA8 framebuffer.
     /// - `DamageRegion` - Frame damage region.
-    /// - `&mut T` - Wayland shm/surface commit transport.
+    /// - `&mut ValueType` - Wayland shm/surface commit transport.
     ///
     /// # Returns
     ///
     /// - `Result<LinuxPresentTelemetry, PlatformError>` - Presentation telemetry on `Submitted` or `SkippedUnchanged`, or `Err` on `Failed`.
-    pub fn present_framebuffer<T>(
+    pub fn present_framebuffer<ValueType>(
         &mut self,
         framebuffer: &Framebuffer,
         damage: DamageRegion,
-        ops: &mut T,
+        ops: &mut ValueType,
     ) -> Result<LinuxPresentTelemetry, PlatformError>
     where
-        T: WaylandShmCommitOps,
+        ValueType: WaylandShmCommitOps,
     {
         let Self {
             slots,
@@ -402,7 +402,16 @@ impl WaylandShmSwapchain {
         };
         let wl_damage: Vec<(i32, i32, i32, i32)> = dirty_rects
             .iter()
-            .map(|&(x, y, w, h): &(u32, u32, u32, u32)| (x as i32, y as i32, w as i32, h as i32))
+            .map(
+                |&(pos_x, pos_y, width_val, height_val): &(u32, u32, u32, u32)| {
+                    (
+                        pos_x as i32,
+                        pos_y as i32,
+                        width_val as i32,
+                        height_val as i32,
+                    )
+                },
+            )
             .collect();
         if let Err(err) = ops.attach_damage_commit_flush(buffer_handle, &wl_damage) {
             *failed_frames = failed_frames.saturating_add(1);
@@ -597,17 +606,17 @@ impl WaylandShmCommitOps for NativeWaylandShmTransport {
                 i32,
                 i32,
             ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
-            for &(x, y, w, h) in damage_rects.iter() {
+            for &(pos_x, pos_y, width_val, height_val) in damage_rects.iter() {
                 let _: *mut c_void = marshal_damage(
                     surface_ptr,
                     damage_opcode,
                     null(),
                     surface_ver,
                     0,
-                    x,
-                    y,
-                    w,
-                    h,
+                    pos_x,
+                    pos_y,
+                    width_val,
+                    height_val,
                 );
             }
             let marshal_commit: unsafe extern "C" fn(
@@ -986,20 +995,20 @@ impl WindowController for LinuxPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let w: u32 = width.max(1);
-                let h: u32 = height.max(1);
+                let width_val: u32 = width.max(1);
+                let height_val: u32 = height.max(1);
                 if !rec.get_is_wayland() {
-                    linux_x11_resize(rec.get_display(), rec.get_window(), w, h);
+                    linux_x11_resize(rec.get_display(), rec.get_window(), width_val, height_val);
                 }
                 let scale: f32 = rec.get_state().get_scale_factor();
-                rec.get_mut_config().set_width(w);
-                rec.get_mut_config().set_height(h);
-                rec.get_mut_state().set_logical_width(w as f32);
-                rec.get_mut_state().set_logical_height(h as f32);
+                rec.get_mut_config().set_width(width_val);
+                rec.get_mut_config().set_height(height_val);
+                rec.get_mut_state().set_logical_width(width_val as f32);
+                rec.get_mut_state().set_logical_height(height_val as f32);
                 rec.get_mut_state()
-                    .set_physical_width(((w as f32) * scale).round() as u32);
+                    .set_physical_width(((width_val as f32) * scale).round() as u32);
                 rec.get_mut_state()
-                    .set_physical_height(((h as f32) * scale).round() as u32);
+                    .set_physical_height(((height_val as f32) * scale).round() as u32);
                 Ok(())
             }
             WindowCommand::Close(id) => {

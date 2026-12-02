@@ -63,6 +63,12 @@ void main() {\n\
     }\n\
 }\n";
 
+/// Lowercase device-name token identifying Apple Metal simulator drivers where `MTLBinaryArchive` serialization aborts.
+pub(crate) const MTL_SIMULATOR_TOKEN: &str = "simulator";
+
+/// Lowercase device-name token identifying virtualized GPUs where `MTLBinaryArchive` serialization is unsafe.
+pub(crate) const MTL_VIRTUAL_TOKEN: &str = "virtual";
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_CLS_NS_STRING: &str = "NSString\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]

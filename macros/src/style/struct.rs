@@ -6,10 +6,10 @@ pub(crate) struct StyleDef {
     pub(crate) vis: Visibility,
     /// Generated function name.
     pub(crate) name: Ident,
-    /// Optional function parameters (`c_pill(bg: Color, fg: Color) { ... }`).
+    /// Optional function parameters (`pill_style(background: Color, radius: f32) { ... }`).
     pub(crate) params: Vec<FnArg>,
-    /// Ordered newline-separated style statements.
-    pub(crate) stmts: Vec<StyleStmt>,
+    /// Ordered newline-separated typed style expressions.
+    pub(crate) stmts: Vec<Expr>,
 }
 
 /// Single `vis [const] NAME: Type = expr;` design token definition.

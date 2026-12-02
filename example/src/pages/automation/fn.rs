@@ -57,8 +57,8 @@ pub(crate) fn automation_bridge_label() -> &'static str {
 /// - `String` - Pretty-formatted JSON tree preview.
 pub(crate) fn build_automation_schema_json(ctx: &Context, state: &ShowcaseState) -> String {
     let rs: ReactiveStats = reactive_stats();
-    let vp: Size = ctx.get_viewport_size().get_untracked();
-    let bp: Breakpoint = ctx.get_breakpoint().get_untracked();
+    let box_size: Size = ctx.get_viewport_size().get_untracked();
+    let breakpoint_tier: Breakpoint = ctx.get_breakpoint().get_untracked();
     let route: String = state.get_route().get_untracked();
     let scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
     let mode: ThemeMode = state.get_theme().get_mode().get_untracked();
@@ -85,15 +85,15 @@ pub(crate) fn build_automation_schema_json(ctx: &Context, state: &ShowcaseState)
                     if let Some(a11y) = node.a11y_props_ref() {
                         a11y_total += 1;
                         if samples.len() < AUTOMATION_PREVIEW_NODE_LIMIT {
-                            let b: Rect = node.get_layout_box().get_bounds();
+                            let rect_bounds: Rect = node.get_layout_box().get_bounds();
                             let escaped: String = a11y.get_label().replace('"', "'");
                             samples.push(format!(
                                 "    {{\"id\": {idx}, \"role\": \"{:?}\", \"label\": \"{escaped}\", \"bounds\": [{:.0}, {:.0}, {:.0}, {:.0}]}}",
                                 a11y.get_role(),
-                                b.get_x(),
-                                b.get_y(),
-                                b.get_width(),
-                                b.get_height()
+                                rect_bounds.get_x(),
+                                rect_bounds.get_y(),
+                                rect_bounds.get_width(),
+                                rect_bounds.get_height()
                             ));
                         }
                     }
@@ -104,11 +104,11 @@ pub(crate) fn build_automation_schema_json(ctx: &Context, state: &ShowcaseState)
         );
     let nodes_block: String = sample_nodes.join(",\n");
     format!(
-        "{{\n  \"protocol\": \"{}\",\n  \"bridge\": \"{}\",\n  \"window\": {{\"route\": \"{route}\", \"viewport\": [{:.0}, {:.0}], \"breakpoint\": \"{bp:?}\", \"refresh_hz\": {:.0}, \"live_fps\": {:.1}}},\n  \"theme\": {{\"scheme\": \"{}\", \"mode\": \"{mode:?}\"}},\n  \"reactive\": {{\"signals\": {}, \"memos\": {}, \"effects\": {}, \"scopes\": {}, \"clock\": {}}},\n  \"scene\": {{\"alive_nodes\": {alive_count}, \"a11y_nodes\": {a11y_count}}},\n  \"a11y_preview\": [\n{nodes_block}\n  ]\n}}",
+        "{{\n  \"protocol\": \"{}\",\n  \"bridge\": \"{}\",\n  \"window\": {{\"route\": \"{route}\", \"viewport\": [{:.0}, {:.0}], \"breakpoint\": \"{breakpoint_tier:?}\", \"refresh_hz\": {:.0}, \"live_fps\": {:.1}}},\n  \"theme\": {{\"scheme\": \"{}\", \"mode\": \"{mode:?}\"}},\n  \"reactive\": {{\"signals\": {}, \"memos\": {}, \"effects\": {}, \"scopes\": {}, \"clock\": {}}},\n  \"scene\": {{\"alive_nodes\": {alive_count}, \"a11y_nodes\": {a11y_count}}},\n  \"a11y_preview\": [\n{nodes_block}\n  ]\n}}",
         automation_protocol_label(),
         automation_bridge_label(),
-        vp.get_width(),
-        vp.get_height(),
+        box_size.get_width(),
+        box_size.get_height(),
         hz,
         if live_fps.is_finite() && live_fps > 0.05 {
             live_fps
@@ -134,8 +134,8 @@ pub(crate) fn build_automation_schema_json(ctx: &Context, state: &ShowcaseState)
 ///
 /// - `(usize, Vec<String>)` - Total visible nodes checked and list of anomaly descriptions.
 pub(crate) fn scan_automation_layout_anomalies(ctx: &Context) -> (usize, Vec<String>) {
-    let vp: Size = ctx.get_viewport_size().get_untracked();
-    let vw: f32 = vp.get_width().max(1.0);
+    let box_size: Size = ctx.get_viewport_size().get_untracked();
+    let vw: f32 = box_size.get_width().max(1.0);
     ctx.get_scene().with_read(
         |tree: &SceneTree| {
             let mut checked: usize = 0;
@@ -166,23 +166,26 @@ pub(crate) fn scan_automation_layout_anomalies(ctx: &Context) -> (usize, Vec<Str
                         break;
                     }
                 }
-                let b: Rect = node.get_layout_box().get_bounds();
-                if !clipped_by_scroll && b.get_width() > 0.0 && b.right() > vw + 1.5 {
+                let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                if !clipped_by_scroll
+                    && rect_bounds.get_width() > 0.0
+                    && rect_bounds.right() > vw + 1.5
+                {
                     findings.push(format!(
                         "HorizontalOverflow node#{idx}: right={:.1} > vw={:.1}",
-                        b.right(),
+                        rect_bounds.right(),
                         vw
                     ));
                 }
                 if let Some(a11y) = node.a11y_props_ref()
                     && a11y.get_role() == A11yRole::Button
-                    && (b.get_width() <= 0.0 || b.get_height() <= 0.0)
+                    && (rect_bounds.get_width() <= 0.0 || rect_bounds.get_height() <= 0.0)
                 {
                     findings.push(format!(
                         "ZeroSizedInteractive node#{idx} ({}): {:.0}x{:.0}",
                         a11y.get_label(),
-                        b.get_width(),
-                        b.get_height()
+                        rect_bounds.get_width(),
+                        rect_bounds.get_height()
                     ));
                 }
             }
@@ -220,27 +223,34 @@ pub(crate) fn query_automation_scene_nodes(ctx: &Context, needle: &str) -> Strin
                     continue;
                 }
                 let text_hit: Option<String> = match node.get_kind() {
-                    NodeKind::Text(t) if t.to_lowercase().contains(trimmed.as_str()) => {
-                        Some(t.clone())
+                    NodeKind::Text(blend_factor)
+                        if blend_factor.to_lowercase().contains(trimmed.as_str()) =>
+                    {
+                        Some(blend_factor.clone())
                     }
                     _ => None,
                 };
                 let a11y_hit: Option<String> = node
                     .a11y_props_ref()
-                    .filter(|a: &&A11yProps| {
-                        a.get_label().to_lowercase().contains(trimmed.as_str())
+                    .filter(|alpha_val: &&A11yProps| {
+                        alpha_val
+                            .get_label()
+                            .to_lowercase()
+                            .contains(trimmed.as_str())
                     })
-                    .map(|a: &A11yProps| format!("{:?}:{}", a.get_role(), a.get_label()));
+                    .map(|first_val: &A11yProps| {
+                        format!("{:?}:{}", first_val.get_role(), first_val.get_label())
+                    });
                 if let Some(hit_label) = a11y_hit.or(text_hit) {
                     count += 1;
                     if first_desc.is_none() {
-                        let b: Rect = node.get_layout_box().get_bounds();
+                        let rect_bounds: Rect = node.get_layout_box().get_bounds();
                         first_desc = Some(format!(
                             "node#{idx} `{hit_label}` @ ({:.0},{:.0} {:.0}x{:.0})",
-                            b.get_x(),
-                            b.get_y(),
-                            b.get_width(),
-                            b.get_height()
+                            rect_bounds.get_x(),
+                            rect_bounds.get_y(),
+                            rect_bounds.get_width(),
+                            rect_bounds.get_height()
                         ));
                     }
                 }
@@ -270,8 +280,8 @@ pub(crate) fn mount_automation_schema_card(
     ai_tick: Signal<u32>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = current_context();
     let ai_fps_sig: Signal<f32> = ctx.get_live_fps();
     let ai_hz_sig: Signal<f32> = ctx.get_display_refresh_rate();
@@ -307,54 +317,69 @@ pub(crate) fn mount_automation_schema_card(
         build_automation_schema_json(&json_ctx, &json_state)
     };
     let on_refresh = move |_: &UiEvent| {
-        let _: bool = ai_tick.update(|v: &mut u32| *v = v.wrapping_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = ai_tick.try_get_untracked() {
+                {
+                    let item_val: &mut u32 = &mut updated_value;
+                    *item_val = item_val.wrapping_add(1);
+                }
+                ai_tick.set(updated_value)
+            } else {
+                false
+            }
+        };
+    };
+    let euv_card_style: Style = style! {
+        TextSelectMode::SelectAndCopy
+    };
+    let column_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let column_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontFamily::Monospace
+        TextColor(palette.get_foreground())
     };
     view! {
         EuvCard {
             title: AUTOMATION_SCHEMA_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: AUTOMATION_SCHEMA_CARD_SUB
-            style: {
-                text_select: TextSelectMode::SelectAndCopy
-            }
+            style: euv_card_style
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_ninth_style
                     { telemetry_line }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: AUTOMATION_BTN_REFRESH_SCHEMA.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_refresh
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_ninth_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            font_family: FontFamily::Monospace
-                            color: p.get_foreground()
-                        }
+                        style: text_tenth_style
                         { schema_json_text }
                     }
                 }
@@ -373,8 +398,8 @@ pub(crate) fn mount_automation_schema_card(
 ///
 /// - `NodeId` - Mounted layout anomaly checker card node.
 pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = current_context();
     let anomaly_summary: Signal<String> = Signal::new(AUTOMATION_ANOMALY_READY.to_string());
     let anomaly_findings: Signal<Vec<String>> = Signal::new(Vec::new());
@@ -385,19 +410,19 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
         let (checked, findings): (usize, Vec<String>) = scan_automation_layout_anomalies(&ctx_scan);
         let run_no: u32 = anomaly_runs.get_untracked().saturating_add(1);
         let _: bool = anomaly_runs.set(run_no);
-        let vp: Size = ctx_scan.get_viewport_size().get_untracked();
+        let box_size: Size = ctx_scan.get_viewport_size().get_untracked();
         let status: String = if findings.is_empty() {
             format!(
                 "Run #{run_no}: {AUTOMATION_ANOMALY_CLEAN} ({checked} nodes @ {:.0}x{:.0})",
-                vp.get_width(),
-                vp.get_height()
+                box_size.get_width(),
+                box_size.get_height()
             )
         } else {
             format!(
                 "Run #{run_no}: {} anomaly(s) across {checked} nodes @ {:.0}x{:.0}",
                 findings.len(),
-                vp.get_width(),
-                vp.get_height()
+                box_size.get_width(),
+                box_size.get_height()
             )
         };
         let _: bool = anomaly_summary.set(status);
@@ -413,34 +438,57 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             } else {
                 AUTOMATION_ANOMALY_CLEAN.to_string()
             };
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_foreground()
+            return vec![{
+                let text_eighth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
+                view! {
+                    text {
+                        style: text_eighth_style
+                        { label }
                     }
-                    { label }
                 }
             }];
         }
         items
             .into_iter()
             .map(|item: String| {
+                let text_seventh_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_family: FontFamily::Monospace
-                            color: live_p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { item }
                     }
                 }
             })
             .collect()
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_card_foreground())
+    };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -448,37 +496,21 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
             tokens: tokens
             subtitle: AUTOMATION_ANOMALY_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_card_foreground()
-                    }
+                    style: text_sixth_style
                     { summary_text }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: AUTOMATION_BTN_RUN_ANOMALY.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_run_check
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_seventh_style
                     bind_children: build_findings_rows
                 }
             }
@@ -496,7 +528,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted DevBridge status card node.
 pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let bridge_enabled: bool = DevAutomationBridge::is_enabled();
     let badge_tone: EuvTone = if bridge_enabled {
         EuvTone::Success
@@ -508,23 +540,31 @@ pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
         automation_protocol_label(),
         automation_compat_protocol_label()
     );
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: AUTOMATION_BRIDGE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: AUTOMATION_BRIDGE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     EuvBadge {
                         label: automation_bridge_label().to_string()
                         tone: badge_tone
@@ -537,12 +577,7 @@ pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifth_style
                     { meta_line }
                 }
                 EuvCodeBlock {
@@ -570,20 +605,28 @@ pub(crate) fn mount_automation_runner_card(
     ai_tick: Signal<u32>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = current_context();
     let query_sig: Signal<String> = Signal::new(AUTOMATION_QUERY_DEFAULT.to_string());
     let query_result: Signal<String> = Signal::new(AUTOMATION_QUERY_IDLE.to_string());
     let sandbox_clicks: Signal<u32> = Signal::new(0);
     let action_log: Signal<Vec<String>> = Signal::new(Vec::new());
     let push_trace = move |entry: String| {
-        let _: bool = action_log.update(|items: &mut Vec<String>| {
-            items.insert(0, entry);
-            if items.len() > AUTOMATION_LOG_LIMIT {
-                items.truncate(AUTOMATION_LOG_LIMIT);
+        let _: bool = {
+            if let Some(mut updated_value) = action_log.try_get_untracked() {
+                {
+                    let items: &mut Vec<String> = &mut updated_value;
+                    items.insert(0, entry);
+                    if items.len() > AUTOMATION_LOG_LIMIT {
+                        items.truncate(AUTOMATION_LOG_LIMIT);
+                    }
+                }
+                action_log.set(updated_value)
+            } else {
+                false
             }
-        });
+        };
     };
     let query_result_text = move || -> String { query_result.get() };
     let sandbox_status_text = move || -> String {
@@ -595,22 +638,42 @@ pub(crate) fn mount_automation_runner_card(
     };
     let ctx_query: Context = ctx.clone();
     let on_query = move |_: &UiEvent| {
-        let q: String = query_sig.get_untracked();
-        let res: String = query_automation_scene_nodes(&ctx_query, &q);
+        let text_value: String = query_sig.get_untracked();
+        let res: String = query_automation_scene_nodes(&ctx_query, &text_value);
         let _: bool = query_result.set(res.clone());
-        push_trace(format!("Query(`{q}`) -> {res}"));
+        push_trace(format!("Query(`{text_value}`) -> {res}"));
     };
     let on_sandbox_click = move |_: &UiEvent| {
         let next: u32 = sandbox_clicks.get_untracked().saturating_add(1);
         let _: bool = sandbox_clicks.set(next);
-        let _: bool = ai_tick.update(|v: &mut u32| *v = v.wrapping_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = ai_tick.try_get_untracked() {
+                {
+                    let item_val: &mut u32 = &mut updated_value;
+                    *item_val = item_val.wrapping_add(1);
+                }
+                ai_tick.set(updated_value)
+            } else {
+                false
+            }
+        };
         push_trace(format!("Action::Click(sandbox) -> OK (hits={next})"));
     };
     let state_theme: ShowcaseState = state.clone();
     let on_toggle_theme = move |_: &UiEvent| {
         state_theme.toggle_theme_mode();
         let mode: ThemeMode = state_theme.get_theme().get_mode().get_untracked();
-        let _: bool = ai_tick.update(|v: &mut u32| *v = v.wrapping_add(1));
+        let _: bool = {
+            if let Some(mut updated_value) = ai_tick.try_get_untracked() {
+                {
+                    let tex_v: &mut u32 = &mut updated_value;
+                    *tex_v = tex_v.wrapping_add(1);
+                }
+                ai_tick.set(updated_value)
+            } else {
+                false
+            }
+        };
         push_trace(format!("Action::SetTheme(mode={mode:?}) -> OK"));
     };
     let on_clear_log = move |_: &UiEvent| {
@@ -621,34 +684,63 @@ pub(crate) fn mount_automation_runner_card(
         let live_p: ThemePalette = live.get_palette();
         let items: Vec<String> = action_log.get();
         if items.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_quaternary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_quaternary_style
+                        { AUTOMATION_LOG_EMPTY }
                     }
-                    { AUTOMATION_LOG_EMPTY }
                 }
             }];
         }
         items
             .into_iter()
             .map(|entry: String| {
+                let text_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(11.5)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            font_family: FontFamily::Monospace
-                            color: live_p.get_foreground()
-                        }
+                        style: text_tertiary_style
                         { entry }
                     }
                 }
             })
             .collect()
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontWeight::Medium
+        TextColor(palette.get_primary())
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -656,10 +748,7 @@ pub(crate) fn mount_automation_runner_card(
             tokens: tokens
             subtitle: AUTOMATION_RUNNER_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_tertiary_style
                 EuvInput {
                     value: query_sig
                     placeholder: AUTOMATION_QUERY_PLACEHOLDER.to_string()
@@ -669,59 +758,41 @@ pub(crate) fn mount_automation_runner_card(
                     EuvButton {
                         label: AUTOMATION_BTN_QUERY_NODES.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_query
                     }
                     EuvButton {
                         label: AUTOMATION_BTN_SANDBOX_CLICK.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sandbox_click
                     }
                     EuvButton {
                         label: AUTOMATION_BTN_THEME_ACTION.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_theme
                     }
                     EuvButton {
                         label: AUTOMATION_BTN_CLEAR_LOG.to_string()
                         tokens: tokens
                         ghost()
-                        sm()
+                        small()
                         on_click: on_clear_log
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
-                    }
+                    style: text_style
                     { query_result_text }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_secondary_style
                     { sandbox_status_text }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     bind_children: build_trace_rows
                 }
             }
@@ -745,22 +816,24 @@ pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> Node
     let anomaly_card: NodeId = mount_automation_anomaly_card(tokens);
     let bridge_card: NodeId = mount_automation_bridge_card(tokens);
     let runner_card: NodeId = mount_automation_runner_card(state, ai_tick, tokens);
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let main: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_secondary_style
             { anomaly_card }
             { schema_card }
         }
     };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let rail: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_style
             { bridge_card }
             { runner_card }
         }

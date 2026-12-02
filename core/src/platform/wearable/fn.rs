@@ -22,32 +22,32 @@ pub fn compute_wearable_safe_area(
     logical_height: f32,
     chin_height_dp: f32,
 ) -> SafeAreaInsets {
-    let w: f32 = if logical_width.is_finite() {
+    let width_val: f32 = if logical_width.is_finite() {
         logical_width.max(1.0)
     } else {
         WEARABLE_REF_DIAL_DP
     };
-    let h: f32 = if logical_height.is_finite() {
+    let height_val: f32 = if logical_height.is_finite() {
         logical_height.max(1.0)
     } else {
         WEARABLE_REF_DIAL_DP
     };
     let chin: f32 = if chin_height_dp.is_finite() && chin_height_dp > 0.0 {
-        chin_height_dp.min(h * 0.35)
+        chin_height_dp.min(height_val * 0.35)
     } else {
         0.0
     };
     match shape {
         WearableShape::Round => {
-            let diameter: f32 = w.min(h);
+            let diameter: f32 = width_val.min(height_val);
             let inscribed_side: f32 = diameter / SQRT_2;
-            let horiz: f32 = ((w - inscribed_side) * 0.5).max(0.0);
-            let vert: f32 = ((h - inscribed_side) * 0.5).max(0.0);
+            let horiz: f32 = ((width_val - inscribed_side) * 0.5).max(0.0);
+            let vert: f32 = ((height_val - inscribed_side) * 0.5).max(0.0);
             let bottom: f32 = vert.max(chin);
             SafeAreaInsets::new(vert, horiz, bottom, horiz)
         }
         WearableShape::Squircle => {
-            let short_edge: f32 = w.min(h);
+            let short_edge: f32 = width_val.min(height_val);
             let corner_radius: f32 = short_edge * WEARABLE_SQUIRCLE_RADIUS_RATIO;
             let corner_inset: f32 = (corner_radius * (1.0 - (1.0 / SQRT_2))).max(0.0);
             let top: f32 = corner_inset.max(WEARABLE_RECT_TOP_INSET_DP);
