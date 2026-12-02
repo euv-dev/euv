@@ -534,6 +534,33 @@ impl EuvTabs {
 
 /// Theme-aware contrast-safe paint helpers for `EuvBottomNav`.
 impl EuvBottomNav {
+    /// Resolves `(slot_padding, pill_radius)` tailored to either a borderless vertical safe-area rail (harmonious squircle tiles) or a framed horizontal floating capsule.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeGeometry` - Live theme geometry tokens.
+    /// - `bool` - `true` when rendering inside a vertical left/right safe-area rail.
+    /// - `f32` - Horizontal slot inset padding for floating horizontal docks.
+    ///
+    /// # Returns
+    ///
+    /// - `(Edges, f32)` - Paired `(slot_padding, tile_corner_radius)`.
+    #[must_use]
+    pub(crate) fn dock_tile_metrics(
+        g: ThemeGeometry,
+        is_vert: bool,
+        slot_h_pad: f32,
+    ) -> (Edges, f32) {
+        if is_vert {
+            (Edges::symmetric(3.5, 2.0), g.get_radius_lg().max(14.0))
+        } else {
+            (
+                Edges::symmetric(0.0, slot_h_pad),
+                concentric_radius(g.get_radius_lg(), CONTROL_INSET),
+            )
+        }
+    }
+
     /// Resolves `(tab_bg, content_fg)` for a bottom navigation tab given active and hover state.
     ///
     /// # Arguments
@@ -606,7 +633,8 @@ impl EuvBottomNav {
         let orientation_cell: Rc<Cell<NavDockOrientation>> =
             Rc::new(Cell::new(init_pres.get_orientation()));
         let slot_h_pad: f32 = CONTROL_INSET * 0.5;
-        let pill_radius: f32 = concentric_radius(init_g.get_radius_lg(), CONTROL_INSET);
+        let (init_slot_edges, pill_radius): (Edges, f32) =
+            Self::dock_tile_metrics(init_g, init_vertical, slot_h_pad);
         let init_primary: SurfaceColors = init_p.surface(SurfaceRole::Primary);
         let initial_display: Display = if initial_idx.is_some() {
             Display::Flex
@@ -629,7 +657,7 @@ impl EuvBottomNav {
                     inset: (Some(0.0), None, None, Some(0.0))
                     width: Length::Percent(100.0)
                     height: Length::Percent(100.0)
-                    padding: if init_vertical { Edges::symmetric(slot_h_pad, 0.0) } else { Edges::symmetric(0.0, slot_h_pad) }
+                    padding: init_slot_edges
                     z_index: 0
                     pointer_events: PointerEvents::None
                 }
@@ -700,6 +728,7 @@ impl EuvBottomNav {
             let (init_tab_bg, init_fg): (Color, Color) =
                 Self::tab_colors(init_p, init_under, false);
             let on_tab_click = move |_: &UiEvent| {
+                let _: usize = EuvOverlayStack::dismiss_all();
                 let _: bool = active_route.set_if_changed(click_path.clone());
             };
             let on_tab_enter = move |_: &UiEvent| {
@@ -736,7 +765,7 @@ impl EuvBottomNav {
                         min_height: Length::Px(0.0)
                         width: if init_vertical { Length::Percent(100.0) } else { Length::Auto }
                         height: if init_vertical { Length::Auto } else { Length::Percent(100.0) }
-                        padding: if init_vertical { Edges::symmetric(slot_h_pad, 0.0) } else { Edges::symmetric(0.0, slot_h_pad) }
+                        padding: init_slot_edges
                         z_index: 1
                     }
                     column {
@@ -788,6 +817,13 @@ impl EuvBottomNav {
             tab_slots.push(tab_slot);
         }
         let tab_slots_rc: Rc<[NodeId]> = Rc::from(tab_slots.as_slice());
+        let tab_cols_rc: Rc<[NodeId]> = Rc::from(
+            bound_tabs
+                .iter()
+                .map(|entry: &BottomNavTabEntry| entry.tab_col)
+                .collect::<Vec<NodeId>>()
+                .as_slice(),
+        );
         let bar_node: NodeId = view! {
             row {
                 style: {
@@ -1107,6 +1143,7 @@ impl EuvBottomNav {
         let last_idx_resize: Rc<Cell<Option<usize>>> = Rc::clone(&last_idx);
         let orient_resize: Rc<Cell<NavDockOrientation>> = Rc::clone(&orientation_cell);
         let tab_slots_resize: Rc<[NodeId]> = Rc::clone(&tab_slots_rc);
+        let tab_cols_resize: Rc<[NodeId]> = Rc::clone(&tab_cols_rc);
         let (resize_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut prev_vp: Size = vp_sig.get_untracked();
             let mut prev_safe: SafeAreaInsets = safe_sig.get_untracked();
@@ -1128,11 +1165,9 @@ impl EuvBottomNav {
                 } else {
                     FlexDirection::Row
                 };
-                let slot_edges: Edges = if is_vert {
-                    Edges::symmetric(slot_h_pad, 0.0)
-                } else {
-                    Edges::symmetric(0.0, slot_h_pad)
-                };
+                let live_g: ThemeGeometry = live_tokens_untracked(base_tokens).get_geometry();
+                let (slot_edges, next_radius): (Edges, f32) =
+                    Self::dock_tile_metrics(live_g, is_vert, slot_h_pad);
                 let cur_idx: usize = last_idx_resize.get().unwrap_or(0);
                 let spacer_pct: f32 = (cur_idx as f32) * slot_pct;
                 let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1174,6 +1209,20 @@ impl EuvBottomNav {
                             let st: &mut Style = node.get_mut_style();
                             st.get_mut_layout().set_padding(slot_edges);
                             st.get_mut_paint().set_transform(Transform2D::default());
+                        }
+                        if let Some(node) = tree.get_node_mut(pill_node) {
+                            node.get_mut_style()
+                                .get_mut_paint()
+                                .set_radius(CornerRadius::all(next_radius));
+                            tree.mark_dirty(pill_node, DIRTY_PAINT);
+                        }
+                        for &col_id in tab_cols_resize.iter() {
+                            if let Some(node) = tree.get_node_mut(col_id) {
+                                node.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_radius(CornerRadius::all(next_radius));
+                                tree.mark_dirty(col_id, DIRTY_PAINT);
+                            }
                         }
                         for &slot_id in tab_slots_resize.iter() {
                             if let Some(node) = tree.get_node_mut(slot_id) {

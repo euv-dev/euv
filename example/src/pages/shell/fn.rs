@@ -51,6 +51,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
             tokens: tokens
             query: cmd_query
             placeholder: CMD_PLACEHOLDER
+            frameless: true
         }
     };
     let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -140,6 +141,24 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 reset_fullscreen_state();
             } else if matches!(ev, SystemEvent::Foreground) {
                 sys_state.restore_from_foreground();
+            } else if let SystemEvent::DeepLink(raw_uri) = ev {
+                let stripped: &str = raw_uri
+                    .trim()
+                    .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+                    .unwrap_or(raw_uri.trim());
+                let path_part: &str = stripped.split(['?', '#']).next().unwrap_or("");
+                let trimmed: &str = path_part.trim_matches('/');
+                let candidate: String = if trimmed.is_empty() {
+                    ROUTE_OVERVIEW.to_string()
+                } else {
+                    format!("/{trimmed}")
+                };
+                if SHOWCASE_ROUTES
+                    .iter()
+                    .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
+                {
+                    let _: bool = sys_state.get_route().set_if_changed(candidate);
+                }
             }
             let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
             let _: bool = sys_count_sig.set(next_seq);

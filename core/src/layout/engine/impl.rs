@@ -1576,10 +1576,16 @@ impl LayoutEngine {
                 if height_auto {
                     f |= FLEX_ITEM_HEIGHT_AUTO;
                 }
-                if matches!(width_len, Length::Percent(_)) {
+                if matches!(width_len, Length::Percent(_))
+                    || matches!(child_layout.get_min_width(), Length::Percent(_))
+                    || matches!(child_layout.get_max_width(), Length::Percent(_))
+                {
                     f |= FLEX_ITEM_WIDTH_PERCENT;
                 }
-                if matches!(height_len, Length::Percent(_)) {
+                if matches!(height_len, Length::Percent(_))
+                    || matches!(child_layout.get_min_height(), Length::Percent(_))
+                    || matches!(child_layout.get_max_height(), Length::Percent(_))
+                {
                     f |= FLEX_ITEM_HEIGHT_PERCENT;
                 }
                 let zero_basis: bool =
@@ -2133,26 +2139,28 @@ impl LayoutEngine {
                     content_origin.get_y() + main_cursor + margin.get_top(),
                 )
             };
-            let space_w: f32 = if (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
-                inner_avail.get_width()
-            } else if auto_cross_grow && !is_row {
-                cross_avail
-            } else {
-                target_w
-            };
-            let space_h: f32 = if (rec.get_flags() & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
-                inner_avail.get_height()
-            } else if auto_cross_grow && is_row {
-                cross_avail
-            } else {
-                target_h
-            };
             let stretch_child_w: bool = !(auto_cross_grow && !is_row)
                 && ((!is_row && align == AlignItems::Stretch && width_auto)
                     || (is_row && main_resized_item && width_auto));
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
                     || (!is_row && main_resized_item && height_auto));
+            let space_w: f32 =
+                if !stretch_child_w && (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
+                    inner_avail.get_width()
+                } else if auto_cross_grow && !is_row {
+                    cross_avail
+                } else {
+                    target_w
+                };
+            let space_h: f32 =
+                if !stretch_child_h && (rec.get_flags() & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
+                    inner_avail.get_height()
+                } else if auto_cross_grow && is_row {
+                    cross_avail
+                } else {
+                    target_h
+                };
             let final_space: AvailableSpace = AvailableSpace::new(space_w, space_h, viewport, x, y)
                 .with_stretch(stretch_child_w, stretch_child_h);
             let (placed, _, _): (Size, u8, f32) = self.layout_node_mode(

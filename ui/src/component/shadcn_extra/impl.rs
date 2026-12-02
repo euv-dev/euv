@@ -766,6 +766,22 @@ impl EuvCommand {
         self.set_placeholder(placeholder.into());
         self
     }
+
+    /// Configures whether the command palette omits its outer card border, shadow, background, and inset padding when already hosted inside a modal or popover container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source command palette.
+    /// - `bool` - `true` to render frameless inside a parent surface; `false` for standalone card framing.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated command palette.
+    #[must_use]
+    pub fn frameless(mut self, frameless: bool) -> Self {
+        self.set_frameless(frameless);
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvCommand`.
@@ -787,6 +803,7 @@ impl EuvCommand {
         let p: ThemePalette = init_tok.get_palette();
         let g: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<Option<usize>> = self.get_selected();
+        let is_frameless: bool = self.get_frameless();
         let Self {
             query: query_opt,
             placeholder,
@@ -846,6 +863,7 @@ impl EuvCommand {
                         style: {
                             width: Length::Percent(100.0)
                             height: Length::Px(live_g.get_control_sm())
+                            flex_shrink: 0.0
                             align: AlignItems::Center
                             padding: Edges::symmetric(0.0, SPACE_MD)
                             radius: item_radius
@@ -887,18 +905,41 @@ impl EuvCommand {
             }
             nodes
         };
+        let mut cmd_root_style: Style = Style::default().column();
+        cmd_root_style
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_flex_shrink(1.0)
+            .set_min_height(Length::Px(0.0))
+            .set_overflow(Overflow::Hidden);
+        if is_frameless {
+            cmd_root_style
+                .get_mut_layout()
+                .set_padding(Edges::all(0.0))
+                .set_row_gap(SPACE_SM)
+                .set_column_gap(SPACE_SM);
+            cmd_root_style
+                .get_mut_paint()
+                .set_background(None)
+                .set_border(Border::new(0.0, COLOR_TRANSPARENT))
+                .set_radius(CornerRadius::all(0.0))
+                .set_shadow(None);
+        } else {
+            cmd_root_style
+                .get_mut_layout()
+                .set_padding(Edges::all(CONTROL_INSET))
+                .set_row_gap(CONTROL_INSET)
+                .set_column_gap(CONTROL_INSET);
+            cmd_root_style
+                .get_mut_paint()
+                .set_background(Some(p.get_card()))
+                .set_border(Border::new(g.get_border_width(), p.get_border()))
+                .set_radius(CornerRadius::all(g.get_radius_lg()))
+                .set_shadow(Some(g.get_shadow_md()));
+        }
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(CONTROL_INSET)
-                    gap: CONTROL_INSET
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                    shadow: g.get_shadow_md()
-                }
+                style: cmd_root_style
                 EuvInput {
                     value: query
                     placeholder: resolved_ph
@@ -907,7 +948,9 @@ impl EuvCommand {
                 scroll {
                     style: {
                         width: Length::Percent(100.0)
-                        max_height: Length::Px(360.0)
+                        flex_shrink: 1.0
+                        min_height: Length::Px(0.0)
+                        max_height: Length::Px(COMMAND_LIST_MAX_HEIGHT)
                         gap: CONTROL_INSET
                         stop_scroll_propagation: true
                     }

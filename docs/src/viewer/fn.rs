@@ -1944,14 +1944,15 @@ fn scroll_node_into_scroll_view(
     if view_h < 2.0 || item_h < 1.0 {
         return false;
     }
-    let (cur_off, content_h): (Point, f32) = match tree.get_node(scroll_id) {
+    let (cur_off, content_h, content_view_h): (Point, f32, f32) = match tree.get_node(scroll_id) {
         Some(n) => (
             n.get_layout_box().get_scroll_offset(),
             n.get_layout_box().get_content_size().get_height(),
+            n.get_layout_box().get_content_bounds().get_height(),
         ),
         None => return false,
     };
-    let max_scroll: f32 = (content_h - view_h).max(0.0);
+    let max_scroll: f32 = (content_h - content_view_h).max(0.0);
     if max_scroll <= 0.5 {
         return true;
     }
@@ -4502,6 +4503,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             tokens: tokens
             query: cmd_query
             placeholder: CMD_PLACEHOLDER
+            frameless: true
         }
     };
     let cmd_state: DocsViewerState = state.clone();

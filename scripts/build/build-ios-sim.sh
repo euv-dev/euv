@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.48.7"
+version = "0.48.9"
 edition = "2024"
 
 [lib]
@@ -1191,6 +1191,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) CGFloat lastScale;
 @property (nonatomic, assign) float targetRefreshHz;
 @property (nonatomic, assign) UIEdgeInsets lastDispatchedSafeArea;
+@property (nonatomic, assign) UIEdgeInsets cachedHardwareSafeArea;
+@property (nonatomic, assign) CGSize cachedHardwareSafeSize;
 @property (nonatomic, assign) uint64_t renderedFrames;
 @property (nonatomic, assign) double accumRenderMs;
 @property (nonatomic, assign) double maxRenderMs;
@@ -1458,13 +1460,42 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         }
     }
     BOOL isIpad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+    CGSize curSize = self.bounds.size;
+    if (curSize.width < 1.0 && self.window) {
+        curSize = self.window.bounds.size;
+    }
+    if (!_immersiveFullscreen) {
+        if (insets.top >= 20.0 || insets.right >= 20.0 || insets.left >= 20.0) {
+            _cachedHardwareSafeArea = insets;
+            _cachedHardwareSafeSize = curSize;
+        }
+    } else if (_cachedHardwareSafeSize.width > 1.0 && _cachedHardwareSafeSize.height > 1.0) {
+        BOOL sameSize = fabs(curSize.width - _cachedHardwareSafeSize.width) <= 2.0
+            && fabs(curSize.height - _cachedHardwareSafeSize.height) <= 2.0;
+        if (sameSize) {
+            if (_cachedHardwareSafeArea.top > insets.top) insets.top = _cachedHardwareSafeArea.top;
+            if (_cachedHardwareSafeArea.right > insets.right) insets.right = _cachedHardwareSafeArea.right;
+            if (_cachedHardwareSafeArea.bottom > insets.bottom) insets.bottom = _cachedHardwareSafeArea.bottom;
+            if (_cachedHardwareSafeArea.left > insets.left) insets.left = _cachedHardwareSafeArea.left;
+        } else if (insets.top < 20.0 && insets.right < 20.0 && insets.left < 20.0) {
+            CGFloat maxCutout = fmax(_cachedHardwareSafeArea.top, fmax(_cachedHardwareSafeArea.right, _cachedHardwareSafeArea.left));
+            if (maxCutout >= 72.0) {
+                if (curSize.width > curSize.height) {
+                    insets.right = maxCutout;
+                } else {
+                    insets.top = maxCutout;
+                }
+            }
+        }
+    }
     BOOL hasSideOrBottomRail = (insets.left >= 20.0 || insets.right >= 20.0 || insets.bottom >= 44.0);
     if (isIpad) {
         if (insets.top < 1.0 && !hasSideOrBottomRail) {
             insets.top = 24.0;
         }
     } else if (insets.top < 20.0 && !hasSideOrBottomRail) {
-        CGFloat screenH = fmax(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
+        CGSize refBounds = (curSize.width > 1.0 && curSize.height > 1.0) ? curSize : UIScreen.mainScreen.bounds.size;
+        CGFloat screenH = fmax(refBounds.width, refBounds.height);
         insets.top = (screenH >= 812.0) ? 47.0 : 20.0;
         if (insets.bottom < 1.0 && screenH >= 812.0) {
             insets.bottom = 34.0;
@@ -1483,6 +1514,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         _keyboardVisible = NO;
         _immersiveFullscreen = NO;
         _lastDispatchedSafeArea = UIEdgeInsetsMake(-1, -1, -1, -1);
+        _cachedHardwareSafeArea = UIEdgeInsetsZero;
+        _cachedHardwareSafeSize = CGSizeZero;
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onKeyboardWillShow:)
                                                      name:UIKeyboardWillShowNotification
@@ -1692,7 +1725,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (!_handle) return;
     if (self.window) {
         CGRect wb = self.window.bounds;
-        if (wb.size.width > 0 && wb.size.height > 0 && !CGRectEqualToRect(self.bounds, wb)) {
+        if (wb.size.width > 0 && wb.size.height > 0 && !CGRectEqualToRect(self.frame, wb)) {
             [super setFrame:wb];
         }
     }
@@ -2163,7 +2196,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
-- (void)syncLiveTouchesFromEvent:(UIEvent *)event {
+- (void)syncLiveTouchesFromEvent:(UIEvent *)event forceInclude:(NSSet<UITouch *> *)forced {
     if (!_handle) return;
     uint64_t liveIds[32];
     size_t count = 0;
@@ -2172,6 +2205,21 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             UITouchPhase phase = t.phase;
             if ((phase == UITouchPhaseBegan || phase == UITouchPhaseMoved || phase == UITouchPhaseStationary) && count < 32) {
                 liveIds[count++] = (uint64_t)(uintptr_t)t;
+            }
+        }
+    }
+    if (forced) {
+        for (UITouch *t in forced) {
+            uint64_t tid = (uint64_t)(uintptr_t)t;
+            BOOL present = NO;
+            for (size_t i = 0; i < count; i++) {
+                if (liveIds[i] == tid) {
+                    present = YES;
+                    break;
+                }
+            }
+            if (!present && count < 32) {
+                liveIds[count++] = tid;
             }
         }
     }
@@ -2184,7 +2232,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         CGPoint p = [t locationInView:self];
         euv_ios_touch_down(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
-    [self syncLiveTouchesFromEvent:event];
+    [self syncLiveTouchesFromEvent:event forceInclude:touches];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -2193,7 +2241,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         CGPoint p = [t locationInView:self];
         euv_ios_touch_move(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
-    [self syncLiveTouchesFromEvent:event];
+    [self syncLiveTouchesFromEvent:event forceInclude:touches];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -2202,7 +2250,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         CGPoint p = [t locationInView:self];
         euv_ios_touch_up(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
-    [self syncLiveTouchesFromEvent:event];
+    [self syncLiveTouchesFromEvent:event forceInclude:nil];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -2210,7 +2258,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     for (UITouch *t in touches) {
         euv_ios_touch_cancel(_handle, (uint64_t)(uintptr_t)t);
     }
-    [self syncLiveTouchesFromEvent:event];
+    [self syncLiveTouchesFromEvent:event forceInclude:nil];
     BOOL anyLive = NO;
     if (event) {
         for (UITouch *t in event.allTouches) {
@@ -2268,6 +2316,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     self.canvasView.immersiveFullscreen = enabled;
     [self setNeedsStatusBarAppearanceUpdate];
     [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     [self.canvasView syncSafeArea];
     [self.canvasView presentFrameWithDt:(1.0f / (self.canvasView.targetRefreshHz > 0.0f ? self.canvasView.targetRefreshHz : 60.0f)) force:YES];
 }
@@ -2278,6 +2327,10 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 
 - (BOOL)prefersHomeIndicatorAutoHidden {
     return self.immersiveFullscreen;
+}
+
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
+    return UIRectEdgeAll;
 }
 
 - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
@@ -2291,6 +2344,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     [self.canvasView syncViewportScaleAndBounds];
 }
 
@@ -2304,6 +2358,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
         [self.canvasView syncViewportScaleAndBounds];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
         [self.canvasView syncViewportScaleAndBounds];
     }];
 }
@@ -2322,6 +2377,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     [self.window layoutIfNeeded];
     if ([self.window.rootViewController isKindOfClass:[EuvViewController class]]) {
         EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
+        [vc setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
         [vc.canvasView syncViewportScaleAndBounds];
     }
 }
@@ -2330,7 +2386,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && windowScene.sizeRestrictions != nil) {
-        windowScene.sizeRestrictions.minimumSize = CGSizeMake(820.0, 680.0);
+        windowScene.sizeRestrictions.minimumSize = CGSizeMake(320.0, 320.0);
         windowScene.sizeRestrictions.maximumSize = CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX);
     }
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
@@ -2497,8 +2553,18 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.48.7</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleShortVersionString</key><string>0.48.9</string>
+    <key>CFBundleVersion</key><string>10</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>vip.ltpp.euv.showcase</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>euv</string>
+            </array>
+        </dict>
+    </array>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UIApplicationSceneManifest</key>

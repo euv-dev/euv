@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn chrome_policy_iphone_duo_folded_right_signal_rail_docks_vertically_below_signal_icons() {
-    let safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 80.0, 0.0, 0.0);
+fn chrome_policy_iphone_duo_folded_right_rail_is_frameless_persistent_and_below_signal() {
+    let safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0);
     let metrics: ShellViewportMetrics =
         ShellViewportMetrics::new(466.0, 678.0, safe, true, false, false, true);
     let layout: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&metrics);
@@ -10,119 +10,185 @@ fn chrome_policy_iphone_duo_folded_right_signal_rail_docks_vertically_below_sign
     assert_eq!(layout.get_dock_placement(), NavDockPlacement::RightSafeRail);
     assert_eq!(layout.get_dock_orientation(), NavDockOrientation::Vertical);
     assert!(layout.get_show_dock());
-    assert!(layout.get_dock_left() >= 386.0);
+    assert!(layout.get_dock_frameless());
+    assert!(!layout.get_dock_allow_auto_hide());
+    assert!(!layout.get_top_bar_in_safe_area());
+    assert!(layout.get_top_bar_allow_auto_hide());
+    assert!(layout.get_dock_left() >= 382.0);
     assert!(layout.get_dock_left() + layout.get_dock_width() <= 466.0);
     let dock_top: f32 = layout.get_dock_top().expect("vertical rail sets dock_top");
+    let dock_center_x: f32 = layout.get_dock_left() + layout.get_dock_width() * 0.5;
+    assert!((dock_center_x - 418.0).abs() <= 1.0);
     assert!(dock_top >= CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT);
+    let top_gap: f32 = dock_top - CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT;
+    let bot_gap: f32 = 678.0 - (dock_top + layout.get_dock_height());
+    assert!(
+        (top_gap - bot_gap).abs() <= 2.0,
+        "folded portrait rail must be vertically centered in remaining space below signal cluster: top_gap={top_gap}, bot_gap={bot_gap}"
+    );
     assert!(
         dock_top + layout.get_dock_height() <= 678.0 - CHROME_SIDE_RAIL_BOTTOM_CORNER_GAP + 0.5
     );
-    assert!((layout.get_route_stage_insets().get_right() - 80.0).abs() < 0.01);
-    assert!((layout.get_top_divider_right_inset() - 80.0).abs() < 0.01);
-    assert!(layout.get_dock_hide_dx() > 0.0);
+    assert!((layout.get_route_stage_insets().get_right() - 84.0).abs() < 0.01);
+    assert!((layout.get_top_divider_right_inset() - 84.0).abs() < 0.01);
+    assert_eq!(layout.get_dock_hide_dx(), 0.0);
     assert_eq!(layout.get_dock_hide_dy(), 0.0);
+    let scrolled: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(466.0, 678.0, safe, true, false, true, true),
+    );
+    assert!(scrolled.get_show_dock());
+    assert!(!scrolled.get_dock_allow_auto_hide());
+    assert!(scrolled.get_dock_frameless());
 }
 
 #[test]
-fn chrome_policy_iphone_duo_folded_rotated_180_left_signal_rail() {
-    let safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 0.0, 80.0);
-    let metrics: ShellViewportMetrics =
-        ShellViewportMetrics::new(466.0, 678.0, safe, true, false, false, true);
-    let layout: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&metrics);
-    assert_eq!(layout.get_posture(), ChromePosture::SideSafeRailLeft);
-    assert_eq!(layout.get_dock_placement(), NavDockPlacement::LeftSafeRail);
-    assert_eq!(layout.get_dock_orientation(), NavDockOrientation::Vertical);
-    assert!(layout.get_dock_left() >= 0.0);
-    assert!(layout.get_dock_left() + layout.get_dock_width() <= 80.0);
-    let dock_top: f32 = layout.get_dock_top().expect("left rail sets dock_top");
-    assert!(dock_top >= CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT);
-    assert!((layout.get_route_stage_insets().get_left() - 80.0).abs() < 0.01);
-    assert!(layout.get_dock_hide_dx() < 0.0);
-}
-
-#[test]
-fn chrome_policy_iphone_duo_landscape_top_and_bottom_signal_strips() {
-    let top_safe: SafeAreaInsets = SafeAreaInsets::new(80.0, 0.0, 0.0, 0.0);
-    let top_metrics: ShellViewportMetrics =
-        ShellViewportMetrics::new(678.0, 466.0, top_safe, true, false, false, false);
-    let top_layout: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&top_metrics);
-    assert_eq!(top_layout.get_posture(), ChromePosture::TopSafeRail);
+fn chrome_policy_iphone_duo_left_safe_area_docks_rail_on_left_and_fallback_places_nav_at_bottom() {
+    let left_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 34.0, 84.0);
+    let left_land: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(678.0, 466.0, left_safe, true, false, false, false),
+    );
+    assert_eq!(left_land.get_posture(), ChromePosture::SideSafeRailLeft);
     assert_eq!(
-        top_layout.get_dock_placement(),
-        NavDockPlacement::TopSafeStrip
+        left_land.get_dock_placement(),
+        NavDockPlacement::LeftSafeRail
     );
     assert_eq!(
-        top_layout.get_dock_orientation(),
-        NavDockOrientation::Horizontal
-    );
-    assert!(top_layout.get_dock_left() >= CHROME_HORIZONTAL_SIGNAL_CLEARANCE);
-    let dock_top: f32 = top_layout.get_dock_top().expect("top strip sets dock_top");
-    assert!(dock_top + top_layout.get_dock_height() <= 80.0);
-    let top_hidden_metrics: ShellViewportMetrics =
-        ShellViewportMetrics::new(678.0, 466.0, top_safe, true, false, true, false);
-    let top_hidden: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&top_hidden_metrics);
-    assert!((top_hidden.get_route_stage_insets().get_top() - 80.0).abs() < 0.01);
-    let bottom_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 80.0, 0.0);
-    let bottom_metrics: ShellViewportMetrics =
-        ShellViewportMetrics::new(678.0, 466.0, bottom_safe, true, false, false, false);
-    let bottom_layout: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&bottom_metrics);
-    assert_eq!(bottom_layout.get_posture(), ChromePosture::BottomSafeRail);
-    assert_eq!(
-        bottom_layout.get_dock_placement(),
-        NavDockPlacement::BottomSafeStrip
-    );
-    assert_eq!(
-        bottom_layout.get_dock_orientation(),
-        NavDockOrientation::Horizontal
-    );
-    assert!(bottom_layout.get_dock_left() >= CHROME_HORIZONTAL_SIGNAL_CLEARANCE);
-    assert!((bottom_layout.get_route_stage_insets().get_bottom() - 80.0).abs() < 0.01);
-}
-
-#[test]
-fn chrome_policy_unfolded_and_split_screen_postures() {
-    let side_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 80.0, 0.0, 0.0);
-    let unfolded_side: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
-        &ShellViewportMetrics::new(669.0, 951.0, side_safe, true, false, false, false),
-    );
-    assert_eq!(
-        unfolded_side.get_posture(),
-        ChromePosture::SideSafeRailRight
-    );
-    assert_eq!(
-        unfolded_side.get_dock_orientation(),
+        left_land.get_dock_orientation(),
         NavDockOrientation::Vertical
     );
-    assert!(unfolded_side.get_dock_left() >= 589.0);
-    let split_side: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
-        &ShellViewportMetrics::new(334.0, 951.0, side_safe, true, false, false, true),
+    assert!(left_land.get_dock_frameless());
+    assert!(!left_land.get_dock_allow_auto_hide());
+    assert!(left_land.get_dock_left() >= 4.0);
+    assert!(left_land.get_dock_left() + left_land.get_dock_width() <= 84.0);
+    let left_center_x: f32 = left_land.get_dock_left() + left_land.get_dock_width() * 0.5;
+    assert!((left_center_x - 48.0).abs() <= 1.0);
+    let left_top: f32 = left_land.get_dock_top().expect("left rail sets dock_top");
+    assert!(
+        left_top >= CHROME_SIDE_RAIL_CAMERA_CLEARANCE,
+        "folded landscape left rail must clear top-left camera hole, got {left_top}"
     );
-    assert_eq!(split_side.get_posture(), ChromePosture::SideSafeRailRight);
+    assert!((left_land.get_route_stage_insets().get_left() - 84.0).abs() < 0.01);
+    assert!((left_land.get_top_divider_left_inset() - 84.0).abs() < 0.01);
+    let sym_iphone_land: SafeAreaInsets = SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0);
+    let sym_layout: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(852.0, 393.0, sym_iphone_land, true, false, false, false),
+    );
+    assert_eq!(sym_layout.get_posture(), ChromePosture::StandardMobile);
     assert_eq!(
-        split_side.get_dock_orientation(),
-        NavDockOrientation::Vertical
+        sym_layout.get_dock_placement(),
+        NavDockPlacement::BottomHorizontal
     );
-    assert!(split_side.get_dock_left() >= 254.0);
-    let top_bottom_safe: SafeAreaInsets = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    assert!(!sym_layout.get_dock_frameless());
+}
+
+#[test]
+fn chrome_policy_iphone_duo_top_safe_area_hosts_topbar_avoiding_top_right_and_docks_nav_at_bottom()
+{
+    let top_safe: SafeAreaInsets = SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0);
     let unfolded_portrait: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
-        &ShellViewportMetrics::new(669.0, 951.0, top_bottom_safe, true, false, false, false),
+        &ShellViewportMetrics::new(669.0, 951.0, top_safe, true, false, false, false),
     );
     assert_eq!(
         unfolded_portrait.get_posture(),
-        ChromePosture::StandardMobile
+        ChromePosture::TopSafeHeader
     );
+    assert!(unfolded_portrait.get_top_bar_in_safe_area());
+    assert!(!unfolded_portrait.get_top_bar_allow_auto_hide());
+    assert!((unfolded_portrait.get_mobile_header_height() - 82.0).abs() < 0.01);
+    let hdr_pad: Edges = unfolded_portrait.get_mobile_header_padding();
+    assert!(hdr_pad.get_right() >= CHROME_TOP_SAFE_MIN_RIGHT_AVOIDANCE);
+    assert!(
+        hdr_pad.get_right() <= CHROME_TOP_SAFE_RIGHT_AVOIDANCE + 0.5,
+        "unfolded top-safe header right padding must tightly match safe area, got {}",
+        hdr_pad.get_right()
+    );
+    assert!(hdr_pad.get_left() >= CHROME_TOP_SAFE_LEFT_CORNER_PAD);
+    assert!(hdr_pad.get_top() + SHELL_TOPBAR_CONTROL_HEIGHT + hdr_pad.get_bottom() <= 82.5);
     assert_eq!(
         unfolded_portrait.get_dock_placement(),
         NavDockPlacement::BottomHorizontal
     );
-    let split_clean: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
-        &ShellViewportMetrics::new(334.0, 951.0, top_bottom_safe, true, false, false, true),
-    );
-    assert_eq!(split_clean.get_posture(), ChromePosture::StandardMobile);
     assert_eq!(
-        split_clean.get_dock_placement(),
+        unfolded_portrait.get_dock_orientation(),
+        NavDockOrientation::Horizontal
+    );
+    assert!(!unfolded_portrait.get_dock_frameless());
+    assert!(unfolded_portrait.get_dock_allow_auto_hide());
+    assert!(unfolded_portrait.get_dock_bottom().is_some());
+    let folded_top: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(466.0, 678.0, top_safe, true, false, false, true),
+    );
+    assert_eq!(folded_top.get_posture(), ChromePosture::TopSafeHeader);
+    assert!(folded_top.get_top_bar_in_safe_area());
+    assert!(
+        folded_top.get_mobile_header_padding().get_right() >= CHROME_TOP_SAFE_MIN_RIGHT_AVOIDANCE
+    );
+    assert!(
+        folded_top.get_mobile_header_padding().get_right() <= CHROME_TOP_SAFE_RIGHT_AVOIDANCE + 0.5
+    );
+    assert_eq!(
+        folded_top.get_dock_placement(),
         NavDockPlacement::BottomHorizontal
     );
+}
+
+#[test]
+fn chrome_policy_unfolded_landscape_and_split_screen_postures() {
+    let side_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0);
+    let unfolded_land: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(951.0, 669.0, side_safe, true, false, false, false),
+    );
+    assert_eq!(
+        unfolded_land.get_posture(),
+        ChromePosture::SideSafeRailRight
+    );
+    assert_eq!(
+        unfolded_land.get_dock_orientation(),
+        NavDockOrientation::Vertical
+    );
+    assert!(unfolded_land.get_dock_frameless());
+    assert!(!unfolded_land.get_dock_allow_auto_hide());
+    assert!(unfolded_land.get_dock_left() >= 867.0);
+    assert!(
+        unfolded_land.get_mobile_header_padding().get_left() >= CHROME_LANDSCAPE_CORNER_H_PAD,
+        "unfolded landscape top-bar left logo must clear 55dp rounded corner, got {}",
+        unfolded_land.get_mobile_header_padding().get_left()
+    );
+    assert!(
+        unfolded_land.get_mobile_header_padding().get_top() >= CHROME_LANDSCAPE_CORNER_TOP_PAD,
+        "unfolded landscape top-bar must clear top corner curve, got {}",
+        unfolded_land.get_mobile_header_padding().get_top()
+    );
+    let land_top: f32 = unfolded_land.get_dock_top().expect("dock_top set");
+    assert!(land_top >= CHROME_SIDE_RAIL_SIGNAL_CLEARANCE_PORTRAIT);
+    let folded_land: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(678.0, 466.0, side_safe, true, false, false, false),
+    );
+    assert_eq!(folded_land.get_posture(), ChromePosture::SideSafeRailRight);
+    let fl_top: f32 = folded_land.get_dock_top().expect("dock_top set");
+    assert!(fl_top >= CHROME_SIDE_RAIL_EDGE_INSET);
+    assert!(
+        fl_top + folded_land.get_dock_height() <= 466.0 - CHROME_SIDE_RAIL_CAMERA_CLEARANCE + 0.5,
+        "folded landscape right rail must stay clear above bottom-right camera hole, bottom={}",
+        fl_top + folded_land.get_dock_height()
+    );
+    let split_right: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(334.0, 951.0, side_safe, true, false, false, true),
+    );
+    assert_eq!(split_right.get_posture(), ChromePosture::SideSafeRailRight);
+    assert!(split_right.get_dock_frameless());
+    assert!(!split_right.get_dock_allow_auto_hide());
+    assert!(split_right.get_dock_left() >= 250.0);
+    let split_left_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0);
+    let split_left: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+        &ShellViewportMetrics::new(334.0, 951.0, split_left_safe, true, false, false, true),
+    );
+    assert_eq!(split_left.get_posture(), ChromePosture::StandardMobile);
+    assert_eq!(
+        split_left.get_dock_placement(),
+        NavDockPlacement::BottomHorizontal
+    );
+    assert!(!split_left.get_dock_frameless());
 }
 
 #[test]
@@ -143,6 +209,8 @@ fn chrome_policy_preserves_standard_mobile_miniapp_quickapp_watch_and_desktop() 
         NavDockPlacement::BottomHorizontal
     );
     assert!(!iphone.get_dock_icon_only());
+    assert!(!iphone.get_top_bar_in_safe_area());
+    assert!(!iphone.get_dock_frameless());
     let miniapp_safe: SafeAreaInsets = SafeAreaInsets::new(86.0, 0.0, 24.0, 0.0);
     let miniapp: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
         390.0,
@@ -158,6 +226,7 @@ fn chrome_policy_preserves_standard_mobile_miniapp_quickapp_watch_and_desktop() 
         miniapp.get_dock_placement(),
         NavDockPlacement::BottomHorizontal
     );
+    assert!(!miniapp.get_top_bar_in_safe_area());
     let quickapp_safe: SafeAreaInsets = SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0);
     let quickapp: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
         &ShellViewportMetrics::new(360.0, 800.0, quickapp_safe, true, false, false, true),
@@ -202,15 +271,21 @@ fn fullscreen_safe_layout_protects_large_display_corners_and_preserves_desktop()
         desktop.get_header_padding(),
         Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD)
     );
-    let duo: FullscreenSafeLayout = resolve_fullscreen_safe_layout(
+    let duo_right: FullscreenSafeLayout = resolve_fullscreen_safe_layout(
         Size::new(466.0, 678.0),
-        SafeAreaInsets::new(0.0, 80.0, 0.0, 0.0),
+        SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
     );
-    assert!(duo.get_corner_clearance() >= CHROME_FULLSCREEN_CORNER_H_MIN);
-    assert!(duo.get_header_padding().get_top() >= CHROME_FULLSCREEN_CORNER_V_MIN + SPACE_SM);
-    assert!(duo.get_header_padding().get_left() >= CHROME_FULLSCREEN_CORNER_H_MIN + SPACE_SM);
-    assert!(duo.get_header_padding().get_right() >= 80.0 + SPACE_SM);
-    assert!(duo.get_footer_padding().get_bottom() >= CHROME_FULLSCREEN_CORNER_V_MIN + SPACE_SM);
+    assert!(duo_right.get_corner_clearance() >= CHROME_FULLSCREEN_CORNER_H_MIN);
+    assert!(duo_right.get_header_padding().get_top() >= CHROME_FULLSCREEN_CORNER_V_MIN + SPACE_SM);
+    assert!(duo_right.get_header_padding().get_left() >= CHROME_FULLSCREEN_CORNER_H_MIN + SPACE_SM);
+    assert!(duo_right.get_header_padding().get_right() >= 84.0 + SPACE_SM);
+    assert!(duo_right.get_footer_padding().get_bottom() >= 34.0 + SPACE_SM);
+    let duo_top: FullscreenSafeLayout = resolve_fullscreen_safe_layout(
+        Size::new(669.0, 951.0),
+        SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0),
+    );
+    assert!(duo_top.get_header_padding().get_top() >= 82.0 + SPACE_SM);
+    assert!(duo_top.get_header_padding().get_right() >= CHROME_FULLSCREEN_CORNER_H_MIN + SPACE_SM);
     let iphone: FullscreenSafeLayout = resolve_fullscreen_safe_layout(
         Size::new(393.0, 852.0),
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
@@ -227,8 +302,9 @@ fn fullscreen_safe_layout_protects_large_display_corners_and_preserves_desktop()
 }
 
 #[test]
-fn shell_and_router_outlet_clip_route_transitions_outside_safe_area_and_dock_nav_vertically() {
+fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clipped_routes() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let router: EuvRouter = EuvRouter::new("/home")
         .route("/home", "Home", |_: &EuvRouteMatch| {
             let page_st: Style = style! {
@@ -256,6 +332,7 @@ fn shell_and_router_outlet_clip_route_transitions_outside_safe_area_and_dock_nav
         });
     let route_sig: Signal<String> = router.get_current_path();
     let router_mount: EuvRouter = router.clone();
+    let theme_mount: UiThemeState = theme_state.clone();
     let outlet_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let nav_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let outlet_writer: Rc<Cell<NodeId>> = Rc::clone(&outlet_slot);
@@ -294,44 +371,68 @@ fn shell_and_router_outlet_clip_route_transitions_outside_safe_area_and_dock_nav
         .mount();
         nav_writer.set(nav);
         EuvAppShell::new("Euv".to_string(), sidebar, outlet, tokens)
+            .theme(theme_mount)
             .bottom_nav(nav)
             .route_signal(Some(route_sig))
+            .auto_hide_chrome_on_scroll(true)
             .mount()
     });
     let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
-    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 80.0, 0.0, 0.0));
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0));
     let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    theme_state.toggle_mode();
     let _: FrameStats = app.step_frame().unwrap();
     router.push("/explore");
     let _: FrameStats = app.step_frame().unwrap();
-    let (outlet_bounds, outlet_overflow, nav_bounds): (Rect, Overflow, Rect) =
-        app.get_scene().with_read(
-            |tree: &SceneTree| {
-                let (ob, ov): (Rect, Overflow) = tree
-                    .get_node(outlet_slot.get())
-                    .map(|n: &SceneNode| {
-                        (
-                            n.get_layout_box().get_bounds(),
-                            n.style_ref().get_layout().get_overflow(),
-                        )
-                    })
-                    .unwrap_or((Rect::default(), Overflow::Visible));
-                let nb: Rect = tree
-                    .get_node(nav_slot.get())
-                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
-                    .unwrap_or_default();
-                (ob, ov, nb)
-            },
-            (Rect::default(), Overflow::Visible, Rect::default()),
-        );
+    let (outlet_bounds, outlet_overflow, nav_bounds, host_border_w, host_has_shadow, host_has_bg): (
+        Rect,
+        Overflow,
+        Rect,
+        f32,
+        bool,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let (ob, ov): (Rect, Overflow) = tree
+                .get_node(outlet_slot.get())
+                .map(|n: &SceneNode| {
+                    (
+                        n.get_layout_box().get_bounds(),
+                        n.style_ref().get_layout().get_overflow(),
+                    )
+                })
+                .unwrap_or((Rect::default(), Overflow::Visible));
+            let nb: Rect = tree
+                .get_node(nav_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let host_id: Option<NodeId> = tree
+                .get_node(nav_slot.get())
+                .and_then(SceneNode::parent_id);
+            let (bw, sh, bg): (f32, bool, bool) = host_id
+                .and_then(|id: NodeId| tree.get_node(id))
+                .map(|n: &SceneNode| {
+                    let pt: PaintStyle = n.style_ref().get_paint();
+                    (
+                        pt.get_border().get_width(),
+                        pt.box_shadow().is_some(),
+                        pt.background_color().is_some(),
+                    )
+                })
+                .unwrap_or((1.0, true, true));
+            (ob, ov, nb, bw, sh, bg)
+        },
+        (Rect::default(), Overflow::Visible, Rect::default(), 1.0, true, true),
+    );
     assert_eq!(outlet_overflow, Overflow::Hidden);
     assert!(
-        outlet_bounds.get_x() + outlet_bounds.get_width() <= 386.5,
-        "route transition stage must stop before right 80dp safe rail, got {:?}",
+        outlet_bounds.get_x() + outlet_bounds.get_width() <= 382.5,
+        "route stage must stop before right 84dp safe rail, got {:?}",
         outlet_bounds
     );
     assert!(
-        nav_bounds.get_x() >= 386.0 && nav_bounds.get_x() + nav_bounds.get_width() <= 466.5,
+        nav_bounds.get_x() >= 382.0 && nav_bounds.get_x() + nav_bounds.get_width() <= 466.5,
         "vertical nav rail must stay inside right safe rail, got {:?}",
         nav_bounds
     );
@@ -345,7 +446,126 @@ fn shell_and_router_outlet_clip_route_transitions_outside_safe_area_and_dock_nav
         "vertical nav rail must orient vertically, got {:?}",
         nav_bounds
     );
+    assert_eq!(
+        host_border_w, 0.0,
+        "right safe rail must be borderless even after theme toggle"
+    );
+    assert!(
+        !host_has_shadow,
+        "right safe rail must have no card drop shadow"
+    );
+    assert!(
+        !host_has_bg,
+        "right safe rail must have no opaque card background"
+    );
     let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 669, 951, 1.0));
+    let _: bool = safe_sig.set(SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (top_safe_outlet, top_safe_nav, top_safe_host_bw): (Rect, Rect, f32) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let ob: Rect = tree
+                    .get_node(outlet_slot.get())
+                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                    .unwrap_or_default();
+                let nb: Rect = tree
+                    .get_node(nav_slot.get())
+                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                    .unwrap_or_default();
+                let bw: f32 = tree
+                    .get_node(nav_slot.get())
+                    .and_then(SceneNode::parent_id)
+                    .and_then(|id: NodeId| tree.get_node(id))
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_border().get_width())
+                    .unwrap_or(0.0);
+                (ob, nb, bw)
+            },
+            (Rect::default(), Rect::default(), 0.0),
+        );
+    assert!(
+        top_safe_outlet.get_y() >= 82.0 && top_safe_outlet.get_y() <= 86.0,
+        "top-safe header must fit inside the 82dp top safe strip without extra header height, got outlet {:?}",
+        top_safe_outlet
+    );
+    assert!(
+        top_safe_nav.get_width() > top_safe_nav.get_height(),
+        "unfolded portrait without right safe area must dock nav horizontally at bottom, got {:?}",
+        top_safe_nav
+    );
+    assert!(
+        top_safe_nav.get_y() > 800.0,
+        "unfolded portrait nav must be positioned at the bottom, got {:?}",
+        top_safe_nav
+    );
+    assert!(
+        top_safe_host_bw > 0.0,
+        "bottom floating capsule must restore its framed border when leaving right safe rail"
+    );
+    app.dispatch_window_event(WindowEvent::Resized(wid, 678, 466, 1.0));
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 0.0, 34.0, 84.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (left_outlet, left_nav, left_host_bw): (Rect, Rect, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let ob: Rect = tree
+                .get_node(outlet_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let nb: Rect = tree
+                .get_node(nav_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let bw: f32 = tree
+                .get_node(nav_slot.get())
+                .and_then(SceneNode::parent_id)
+                .and_then(|id: NodeId| tree.get_node(id))
+                .map(|n: &SceneNode| n.style_ref().get_paint().get_border().get_width())
+                .unwrap_or(1.0);
+            (ob, nb, bw)
+        },
+        (Rect::default(), Rect::default(), 1.0),
+    );
+    assert!(
+        left_outlet.get_x() >= 83.5,
+        "route stage must start after left 84dp safe rail, got {:?}",
+        left_outlet
+    );
+    assert!(
+        left_nav.get_x() >= 4.0 && left_nav.get_x() + left_nav.get_width() <= 84.5,
+        "left safe-area rail must sit inside left 84dp safe strip, got {:?}",
+        left_nav
+    );
+    assert!(
+        left_nav.get_y() >= CHROME_SIDE_RAIL_CAMERA_CLEARANCE - 0.5,
+        "folded landscape left rail must clear top-left camera hole, got {:?}",
+        left_nav
+    );
+    assert_eq!(left_host_bw, 0.0, "left safe rail must be borderless");
+    app.dispatch_window_event(WindowEvent::Resized(wid, 678, 466, 1.0));
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let right_land_nav: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(nav_slot.get())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default()
+        },
+        Rect::default(),
+    );
+    assert!(
+        right_land_nav.get_x() >= 594.0,
+        "folded landscape right rail must sit inside right 84dp safe strip, got {:?}",
+        right_land_nav
+    );
+    assert!(
+        right_land_nav.get_y() + right_land_nav.get_height()
+            <= 466.0 - CHROME_SIDE_RAIL_CAMERA_CLEARANCE + 0.5,
+        "folded landscape right rail must stay clear above bottom-right camera hole, got {:?}",
+        right_land_nav
+    );
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: bool = safe_sig.set(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
     let _: FrameStats = app.step_frame().unwrap();
@@ -363,4 +583,833 @@ fn shell_and_router_outlet_clip_route_transitions_outside_safe_area_and_dock_nav
         "standard mobile portrait must keep horizontal bottom nav, got {:?}",
         portrait_nav_bounds
     );
+}
+
+#[test]
+fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/home".to_string());
+    let nav_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let nav_writer: Rc<Cell<NodeId>> = Rc::clone(&nav_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(466, 678).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let sidebar: NodeId = view! {
+            column {
+                text { "Nav" }
+            }
+        };
+        let mut tall_rows: Vec<NodeId> = Vec::with_capacity(40);
+        for idx in 0..40 {
+            let lbl: String = format!("Row {idx}");
+            let r_st: Style = style! {
+                width: Length::Percent(100.0)
+                height: Length::Px(64.0)
+            };
+            tall_rows.push(view! {
+                row {
+                    style: r_st
+                    text { { lbl } }
+                }
+            });
+        }
+        let body_st: Style = style! {
+            width: Length::Percent(100.0)
+            gap: 8.0
+        };
+        let content: NodeId = view! {
+            column {
+                style: body_st
+                ..tall_rows
+            }
+        };
+        let nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            ],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        nav_writer.set(nav);
+        EuvAppShell::new("Euv".to_string(), sidebar, content, tokens)
+            .bottom_nav(nav)
+            .route_signal(Some(route_sig))
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(180.0, 320.0),
+    ));
+    for _ in 0..6 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 48.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let (host_disp, host_pe, host_op): (Display, PointerEvents, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(nav_slot.get())
+                .and_then(SceneNode::parent_id)
+                .and_then(|id: NodeId| tree.get_node(id))
+                .map(|n: &SceneNode| {
+                    (
+                        n.style_ref().get_layout().get_display(),
+                        n.style_ref().get_paint().get_pointer_events(),
+                        n.style_ref().get_paint().get_opacity(),
+                    )
+                })
+                .unwrap_or((Display::None, PointerEvents::None, 0.0))
+        },
+        (Display::None, PointerEvents::None, 0.0),
+    );
+    assert_eq!(
+        host_disp,
+        Display::Flex,
+        "right safe-area rail must stay Flex after scrolling down"
+    );
+    assert_eq!(
+        host_pe,
+        PointerEvents::Auto,
+        "right safe-area rail must stay clickable after scrolling down"
+    );
+    assert!(
+        host_op > 0.95,
+        "right safe-area rail must remain opaque after scrolling down, got {host_op}"
+    );
+}
+
+#[test]
+fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/home".to_string());
+    let anchor_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let anchor_writer: Rc<Cell<NodeId>> = Rc::clone(&anchor_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let sidebar: NodeId = view! {
+            column {
+                text { "Nav" }
+            }
+        };
+        let mut rows: Vec<NodeId> = Vec::with_capacity(48);
+        for idx in 0..48 {
+            let lbl: String = format!("ZeroJump Row {idx}");
+            let r_st: Style = style! {
+                width: Length::Percent(100.0)
+                height: Length::Px(56.0)
+            };
+            let row_id: NodeId = view! {
+                row {
+                    style: r_st
+                    text { { lbl } }
+                }
+            };
+            if idx == 0 {
+                anchor_writer.set(row_id);
+            }
+            rows.push(row_id);
+        }
+        let body_st: Style = style! {
+            width: Length::Percent(100.0)
+            gap: 8.0
+        };
+        let content: NodeId = view! {
+            column {
+                style: body_st
+                ..rows
+            }
+        };
+        let nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            ],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        EuvAppShell::new("Euv".to_string(), sidebar, content, tokens)
+            .bottom_nav(nav)
+            .route_signal(Some(route_sig))
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let cases: [(u32, u32, SafeAreaInsets, f32, &str); 3] = [
+        (
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            195.0,
+            "iphone_standard",
+        ),
+        (
+            466,
+            678,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            180.0,
+            "iphone_duo_folded",
+        ),
+        (
+            669,
+            951,
+            SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0),
+            300.0,
+            "iphone_duo_unfolded_top",
+        ),
+    ];
+    for (vw, vh, safe, ptr_x, label) in cases.into_iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: bool = safe_sig.set(safe);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(ptr_x, 320.0),
+        ));
+        fn read_anchor_and_scroll(a: &App, anchor_id: NodeId) -> (f32, f32) {
+            a.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let y: f32 = tree
+                        .node_screen_bounds(anchor_id)
+                        .map(|r: Rect| r.get_y())
+                        .unwrap_or(f32::NAN);
+                    let mut sy: f32 = 0.0;
+                    for n in tree.get_nodes().iter() {
+                        if n.get_alive()
+                            && matches!(n.get_kind(), NodeKind::ScrollView)
+                            && n.style_ref().get_layout().get_z_index() != Z_INDEX_CHROME
+                        {
+                            sy = n.get_layout_box().get_scroll_offset().get_y();
+                            break;
+                        }
+                    }
+                    (y, sy)
+                },
+                (f32::NAN, 0.0),
+            )
+        }
+        let anchor_id: NodeId = anchor_slot.get();
+        let (y0, s0): (f32, f32) = read_anchor_and_scroll(&app, anchor_id);
+        let expected_top_floor: f32 = if safe.get_top() >= CHROME_TOP_SAFE_HEADER_MIN_HEIGHT {
+            safe.get_top()
+        } else if safe.get_top() > 0.0 {
+            safe.get_top()
+                + SHELL_TOPBAR_CONTROL_HEIGHT
+                + SHELL_TOPBAR_SAFE_TOP_GAP
+                + SHELL_TOPBAR_SAFE_BOTTOM_GAP
+        } else {
+            MOBILE_HEADER_HEIGHT
+        };
+        assert!(
+            y0 >= expected_top_floor - 0.5,
+            "{label}: initial content y ({y0}) must clear top bar ({expected_top_floor})"
+        );
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..24 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (y_hid, s_hid): (f32, f32) = read_anchor_and_scroll(&app, anchor_id);
+        let dy_hide: f32 = s_hid - s0;
+        assert!(
+            (y_hid - (y0 - dy_hide)).abs() <= 0.5,
+            "{label}: hiding chrome jumped content! y0={y0}, y_hid={y_hid}, scroll_dy={dy_hide}"
+        );
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..24 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (y_rev, s_rev): (f32, f32) = read_anchor_and_scroll(&app, anchor_id);
+        let dy_rev: f32 = s_rev - s_hid;
+        assert!(
+            (y_rev - (y_hid - dy_rev)).abs() <= 0.5,
+            "{label}: revealing chrome jumped content! y_hid={y_hid}, y_rev={y_rev}, scroll_dy={dy_rev}"
+        );
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -400.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+}
+
+#[test]
+fn frameless_command_and_landscape_drawer_clear_curved_corners() {
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let standalone_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let frameless_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let standalone_writer: Rc<Cell<NodeId>> = Rc::clone(&standalone_slot);
+    let frameless_writer: Rc<Cell<NodeId>> = Rc::clone(&frameless_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let sel_a: Signal<Option<usize>> = Signal::new(None);
+        let sel_b: Signal<Option<usize>> = Signal::new(None);
+        let standalone_cmd: NodeId =
+            EuvCommand::new(vec!["Overview".to_string()], sel_a, tokens).mount();
+        let frameless_cmd: NodeId = EuvCommand::new(vec!["Overview".to_string()], sel_b, tokens)
+            .frameless(true)
+            .mount();
+        standalone_writer.set(standalone_cmd);
+        frameless_writer.set(frameless_cmd);
+        let sidebar: NodeId = view! {
+            column {
+                text { "Navigation" }
+            }
+        };
+        let content: NodeId = view! {
+            column {
+                { standalone_cmd }
+                { frameless_cmd }
+            }
+        };
+        EuvAppShell::new("Euv".to_string(), sidebar, content, tokens).mount()
+    });
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (
+        standalone_bw,
+        standalone_bg,
+        frameless_bw,
+        frameless_bg,
+        frameless_sh,
+        frameless_pad,
+        drawer_pad,
+    ): (f32, bool, f32, bool, bool, Edges, Edges) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let (sbw, sbg): (f32, bool) = tree
+                .get_node(standalone_slot.get())
+                .map(|node: &SceneNode| {
+                    let pt: PaintStyle = node.style_ref().get_paint();
+                    (pt.get_border().get_width(), pt.background_color().is_some())
+                })
+                .unwrap_or((0.0, false));
+            let (fbw, fbg, fsh, fpad): (f32, bool, bool, Edges) = tree
+                .get_node(frameless_slot.get())
+                .map(|node: &SceneNode| {
+                    let pt: PaintStyle = node.style_ref().get_paint();
+                    let ly: LayoutStyle = node.style_ref().get_layout();
+                    (
+                        pt.get_border().get_width(),
+                        pt.background_color().is_some(),
+                        pt.box_shadow().is_some(),
+                        ly.get_padding(),
+                    )
+                })
+                .unwrap_or((1.0, true, true, Edges::all(1.0)));
+            let mut dpad: Edges = Edges::all(0.0);
+            let drawer_bw: f32 = tokens.get_geometry().get_border_width();
+            let expected_left: f32 = CHROME_LANDSCAPE_CORNER_H_PAD - drawer_bw;
+            let expected_top: f32 = CHROME_LANDSCAPE_CORNER_TOP_PAD - drawer_bw;
+            for node in tree.get_nodes().iter() {
+                if node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView) {
+                    let pad: Edges = node.style_ref().get_layout().get_padding();
+                    if (pad.get_left() - expected_left).abs() <= 0.5
+                        && (pad.get_top() - expected_top).abs() <= 0.5
+                    {
+                        dpad = pad;
+                        break;
+                    }
+                }
+            }
+            (sbw, sbg, fbw, fbg, fsh, fpad, dpad)
+        },
+        (
+            0.0,
+            false,
+            1.0,
+            true,
+            true,
+            Edges::all(1.0),
+            Edges::all(0.0),
+        ),
+    );
+    assert!(
+        standalone_bw > 0.0 && standalone_bg,
+        "standalone EuvCommand must retain card border and background"
+    );
+    assert_eq!(
+        frameless_bw, 0.0,
+        "frameless EuvCommand must have zero border"
+    );
+    assert!(
+        !frameless_bg,
+        "frameless EuvCommand must have no background"
+    );
+    assert!(
+        !frameless_sh,
+        "frameless EuvCommand must have no box shadow"
+    );
+    assert_eq!(
+        frameless_pad,
+        Edges::all(0.0),
+        "frameless EuvCommand must have zero inset padding"
+    );
+    let drawer_bw: f32 = tokens.get_geometry().get_border_width();
+    assert!(
+        (drawer_pad.get_left() + drawer_bw - CHROME_LANDSCAPE_CORNER_H_PAD).abs() <= 0.5
+            && (drawer_pad.get_top() + drawer_bw - CHROME_LANDSCAPE_CORNER_TOP_PAD).abs() <= 0.5,
+        "landscape drawer logo origin must match curved-corner top bar badge, got {:?}",
+        drawer_pad
+    );
+    let split_left: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            469.0,
+            669.0,
+            SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0),
+            true,
+            false,
+            false,
+            true,
+        ));
+    assert!(
+        split_left.get_mobile_header_padding().get_left() >= 19.0,
+        "left split-screen header logo must clear 55dp top-left curved corner, got {:?}",
+        split_left.get_mobile_header_padding()
+    );
+    assert!(
+        split_left.get_mobile_header_padding().get_right() >= 19.0,
+        "left split-screen header actions must clear top-right Split View corner, got {:?}",
+        split_left.get_mobile_header_padding()
+    );
+    let split_right: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            469.0,
+            669.0,
+            SafeAreaInsets::new(0.0, 84.0, 0.0, 0.0),
+            true,
+            false,
+            false,
+            true,
+        ));
+    assert!(
+        split_right.get_mobile_header_padding().get_left() >= CHROME_SPLIT_CORNER_H_PAD - 0.5,
+        "right split-screen header logo must clear top-left Split View corner, got {:?}",
+        split_right.get_mobile_header_padding()
+    );
+    assert!(
+        split_right.get_mobile_header_padding().get_top() >= CHROME_LANDSCAPE_CORNER_TOP_PAD - 0.5,
+        "right split-screen header must push down slightly from top curved bezel, got {:?}",
+        split_right.get_mobile_header_padding()
+    );
+    let iphone_portrait: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            393.0,
+            852.0,
+            SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+            true,
+            false,
+            false,
+            true,
+        ));
+    assert!(
+        (iphone_portrait.get_mobile_header_padding().get_left() - SPACE_SM).abs() < 0.01,
+        "standard tall-safe-area iPhone portrait must keep canonical SPACE_SM padding, got {:?}",
+        iphone_portrait.get_mobile_header_padding()
+    );
+}
+
+#[test]
+fn sidebar_drawer_logo_matches_top_bar_logo_across_all_postures() {
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let drawer_sig_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let drawer_sig_writer: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&drawer_sig_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let route: Signal<String> = Signal::new("/home".to_string());
+        let drawer_open: Signal<bool> = Signal::new(false);
+        drawer_sig_writer.set(Some(drawer_open));
+        let bottom_nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            ],
+            route,
+            tokens,
+        )
+        .mount();
+        let sidebar: NodeId = view! {
+            column {
+                text { "Overview" }
+            }
+        };
+        let content: NodeId = view! {
+            column {
+                text { "Body" }
+            }
+        };
+        let mut shell: EuvAppShell =
+            EuvAppShell::new("Euv Studio".to_string(), sidebar, content, tokens)
+                .bottom_nav(bottom_nav);
+        let _: &mut EuvAppShell = shell
+            .set_route_signal(Some(route))
+            .set_drawer_open(Some(drawer_open));
+        shell.mount()
+    });
+    let drawer_open: Signal<bool> = drawer_sig_slot.get().expect("drawer signal mounted");
+    fn find_visible_badge_bounds(app_ref: &App) -> Vec<Rect> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<Rect> = Vec::new();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    let is_brand_media: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
+                        || matches!(node.get_kind(), NodeKind::Image(_));
+                    if !node.get_alive() || !is_brand_media {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let Some(pid) = node.parent_id()
+                        && let Some(pb) = tree.node_screen_bounds(pid)
+                        && (pb.get_width() - SHELL_BRAND_BADGE_SIZE).abs() <= 0.5
+                        && (pb.get_height() - SHELL_BRAND_BADGE_SIZE).abs() <= 0.5
+                        && node.get_layout_box().get_bounds().get_width() >= 24.0
+                    {
+                        out.push(pb);
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        )
+    }
+    let postures: [(&str, u32, u32, SafeAreaInsets); 7] = [
+        (
+            "unfolded-land",
+            951,
+            669,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+        ),
+        (
+            "unfolded-port",
+            669,
+            951,
+            SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0),
+        ),
+        (
+            "split-left",
+            469,
+            669,
+            SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "split-right",
+            469,
+            669,
+            SafeAreaInsets::new(0.0, 84.0, 0.0, 0.0),
+        ),
+        (
+            "folded-land-left",
+            678,
+            466,
+            SafeAreaInsets::new(0.0, 0.0, 34.0, 84.0),
+        ),
+        (
+            "folded-port",
+            466,
+            678,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+        ),
+        (
+            "iphone-port",
+            393,
+            852,
+            SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        ),
+    ];
+    for (label, w, h, safe) in postures.iter().copied() {
+        let _: bool = drawer_open.set_if_changed(false);
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 3.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let closed_badges: Vec<Rect> = find_visible_badge_bounds(&app);
+        assert_eq!(
+            closed_badges.len(),
+            1,
+            "{label}: expected 1 visible top brand badge when closed, got {closed_badges:?}"
+        );
+        let top_badge: Rect = closed_badges[0];
+        let _: bool = drawer_open.set_if_changed(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let open_badges: Vec<Rect> = find_visible_badge_bounds(&app);
+        assert_eq!(
+            open_badges.len(),
+            2,
+            "{label}: expected 2 visible brand badges when drawer open, got {open_badges:?}"
+        );
+        let drawer_badge: Rect = open_badges[1];
+        assert!(
+            (drawer_badge.get_x() - top_badge.get_x()).abs() <= 0.5
+                && (drawer_badge.get_y() - top_badge.get_y()).abs() <= 0.5,
+            "{label}: drawer brand badge {drawer_badge:?} must match top bar brand badge {top_badge:?}"
+        );
+    }
+    set_reduced_motion(false);
+}
+
+#[test]
+fn left_safe_rail_stays_visible_and_closes_drawer_on_tab_tap() {
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let route_slot: Rc<Cell<Option<Signal<String>>>> = Rc::new(Cell::new(None));
+    let route_writer: Rc<Cell<Option<Signal<String>>>> = Rc::clone(&route_slot);
+    let drawer_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let drawer_writer: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&drawer_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(678, 466).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let route: Signal<String> = Signal::new("/home".to_string());
+        let drawer_open: Signal<bool> = Signal::new(false);
+        route_writer.set(Some(route));
+        drawer_writer.set(Some(drawer_open));
+        let bottom_nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            ],
+            route,
+            tokens,
+        )
+        .mount();
+        let sidebar: NodeId = view! {
+            column {
+                text { "Overview" }
+            }
+        };
+        let content: NodeId = view! {
+            column {
+                text { "Main" }
+            }
+        };
+        let mut shell: EuvAppShell =
+            EuvAppShell::new("Euv Studio".to_string(), sidebar, content, tokens)
+                .bottom_nav(bottom_nav);
+        let _: &mut EuvAppShell = shell
+            .set_route_signal(Some(route))
+            .set_drawer_open(Some(drawer_open));
+        shell.mount()
+    });
+    let route_sig: Signal<String> = route_slot.get().expect("route mounted");
+    let drawer_open: Signal<bool> = drawer_slot.get().expect("drawer mounted");
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(0.0, 0.0, 34.0, 84.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = drawer_open.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (portal_rect, docs_tab_rect, home_tab_rect): (Rect, Rect, Rect) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut p_rect: Rect = Rect::default();
+                let mut d_rect: Rect = Rect::default();
+                let mut h_rect: Rect = Rect::default();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if matches!(node.get_kind(), NodeKind::Portal)
+                        && node.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                        && let Some(b) = tree.node_screen_bounds(nid)
+                    {
+                        p_rect = b;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_role() == A11yRole::Tab
+                        && let Some(b) = tree.node_screen_bounds(nid)
+                    {
+                        if a11y.get_label() == "Docs" {
+                            d_rect = b;
+                        } else if a11y.get_label() == "Home" {
+                            h_rect = b;
+                        }
+                    }
+                }
+                (p_rect, d_rect, h_rect)
+            },
+            (Rect::default(), Rect::default(), Rect::default()),
+        );
+    assert!(
+        portal_rect.get_x() >= 83.5,
+        "drawer portal must start after left safe-area rail so left rail stays uncovered, got {portal_rect:?}"
+    );
+    assert!(
+        docs_tab_rect.get_width() > 20.0 && docs_tab_rect.right() <= 84.5,
+        "Docs tab must stay inside left safe-area strip while drawer is open, got {docs_tab_rect:?}"
+    );
+    let docs_center: Point = Point::new(
+        docs_tab_rect.get_x() + docs_tab_rect.get_width() * 0.5,
+        docs_tab_rect.get_y() + docs_tab_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, docs_center.get_x(), docs_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, docs_center.get_x(), docs_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        route_sig.get_untracked(),
+        "/docs",
+        "tapping Docs on left safe rail while drawer is open must navigate to /docs"
+    );
+    assert!(
+        !drawer_open.get_untracked(),
+        "tapping Docs on left safe rail while drawer is open must close the drawer"
+    );
+    let _: bool = drawer_open.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(drawer_open.get_untracked());
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, docs_center.get_x(), docs_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, docs_center.get_x(), docs_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        !drawer_open.get_untracked(),
+        "tapping already-active Docs tab on left safe rail must also close the open drawer"
+    );
+    assert!(
+        home_tab_rect.get_width() > 20.0 && home_tab_rect.right() <= 84.5,
+        "Home tab must remain visible inside left safe-area strip, got {home_tab_rect:?}"
+    );
+    set_reduced_motion(false);
+}
+
+#[test]
+fn command_palette_modal_has_compact_height_and_zero_bottom_void() {
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let open_writer: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&open_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let open: Signal<bool> = Signal::new(true);
+        open_writer.set(Some(open));
+        let sel: Signal<Option<usize>> = Signal::new(None);
+        let items: Vec<String> = (1..=24)
+            .map(|i: usize| format!("Go to Route {i}"))
+            .collect();
+        let body: NodeId = EuvCommand::new(items, sel, tokens).frameless(true).mount();
+        EuvModal::new(open, "Command Palette".to_string(), body, tokens).mount()
+    });
+    let _: Option<Signal<bool>> = open_slot.get();
+    for (label, w, h, safe) in [
+        (
+            "unfolded-land",
+            951u32,
+            669u32,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+        ),
+        (
+            "folded-land",
+            678u32,
+            466u32,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+        ),
+    ]
+    .into_iter()
+    {
+        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 3.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let (dlg_bounds, dlg_content_bounds, scroll_bounds): (Rect, Rect, Rect) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut db: Rect = Rect::default();
+                    let mut dcb: Rect = Rect::default();
+                    let mut sb: Rect = Rect::default();
+                    for node in tree.get_nodes().iter() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog)
+                        {
+                            db = node.get_layout_box().get_bounds();
+                            dcb = node.get_layout_box().get_content_bounds();
+                        }
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            sb = node.get_layout_box().get_bounds();
+                        }
+                    }
+                    (db, dcb, sb)
+                },
+                (Rect::default(), Rect::default(), Rect::default()),
+            );
+        assert!(
+            dlg_bounds.get_height() <= 410.0,
+            "{label}: Command Palette modal must stay compact (<= 410dp), got {dlg_bounds:?}"
+        );
+        let bottom_void: f32 = (dlg_content_bounds.bottom() - scroll_bounds.bottom()).abs();
+        assert!(
+            bottom_void <= 1.0,
+            "{label}: Command Palette scroll must fill modal content with zero bottom blank void, got void={bottom_void} (dialog_content={dlg_content_bounds:?}, scroll={scroll_bounds:?})"
+        );
+    }
+    set_reduced_motion(false);
 }
