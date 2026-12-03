@@ -229,6 +229,9 @@ pub struct Engine3dSignals {
     /// Active 3D atmosphere mood preset (`0=Sunset, 1=Rainy Night, 2=Noon, 3=Midnight`).
     #[get(type(copy))]
     pub(crate) engine3d_atmosphere_idx: Signal<usize>,
+    /// Fullscreen portal visibility flag for the 3D open-world viewport.
+    #[get(type(copy))]
+    pub(crate) engine3d_fullscreen_open: Signal<bool>,
 }
 
 /// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
@@ -604,6 +607,8 @@ pub struct ShowcaseState {
     pub(crate) charts_signals: Rc<Cell<Option<ChartsSignals>>>,
     /// Lazily materialized `/water` signals (`None` at boot).
     pub(crate) water_signals: Rc<Cell<Option<WaterSignals>>>,
+    /// Lazily materialized `/game` 2D fullscreen portal visibility signal shared with `DemoPhysicsScene`.
+    pub(crate) game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
 }
 
 /// Full-featured 2D arcade arena scene powered by `GameWorld`, `PhysicsWorld2D`, `Camera2D`, `ParticleSystem`, `TileMap`, `ActionMap`, and `AudioBus`.
@@ -667,7 +672,9 @@ pub struct DemoPhysicsScene {
     /// Cached interpolated snapshot preventing duplicate interpolation on HUD-only repaints.
     pub(crate) cached_interp: Option<World2DSnapshot>,
     /// Fixed-capacity inline explosion and dash shockwave rings `(world_x, world_y, radius, life_frac)` with zero heap allocations.
-    pub(crate) shockwaves: [(f32, f32, f32, f32); 8],
+    pub(crate) shockwaves: [(f32, f32, f32, f32); 16],
+    /// Shared lazy fullscreen toggle signal allowing the `F` keyboard shortcut to toggle `/game` fullscreen.
+    pub(crate) fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
 }
 
 /// Interactive AAA 3D open-world city scene with PBR shading, BVH ray tracing, model importing, and runtime settings.

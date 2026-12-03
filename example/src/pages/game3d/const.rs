@@ -1,40 +1,6 @@
 pub(crate) const GAME3D_TITLE: &str = "3D Open-World RT Engine";
-pub(crate) const GAME3D_SUBTITLE: &str = "BVH4/SIMD path-traced GI, decoupled HUD, off-UI-thread world load and live .OBJ / .glTF import.";
+pub(crate) const GAME3D_SUBTITLE: &str = "Cinematic BVH4/SIMD path-traced GI, Lumen radiance cache, TSR native rendering and fullscreen portal.";
 pub(crate) const GAME3D_CARD_TITLE: &str = "Vice Boulevard 3D RT";
-pub(crate) const GAME3D_CARD_SUB: &str = "Drive in real time or launch edge-to-edge fullscreen.";
-pub(crate) const GAME3D_GRAPHICS_TITLE: &str = "Graphics & Ray Tracing";
-pub(crate) const GAME3D_GRAPHICS_SUB: &str =
-    "Tune quality presets, BVH ray-tracing tier, resolution scale and sun lighting.";
-pub(crate) const GAME3D_IMPORT_TITLE: &str = "Live Asset Import";
-pub(crate) const GAME3D_IMPORT_SUB: &str =
-    "Inject meshes into the live BVH scene without stopping rendering.";
-pub(crate) const BTN_GAME3D_LEFT: &str = "Steer Left (A)";
-pub(crate) const BTN_GAME3D_FWD: &str = "Drive Fwd (W)";
-pub(crate) const BTN_GAME3D_REV: &str = "Reverse (S)";
-pub(crate) const BTN_GAME3D_RIGHT: &str = "Steer Right (D)";
-pub(crate) const BTN_GAME3D_CAMERA: &str = "Switch Camera";
+pub(crate) const GAME3D_CARD_SUB: &str =
+    "Drive in real time via pointer, touch, and keyboard or launch edge-to-edge fullscreen.";
 pub(crate) const BTN_GAME3D_FULLSCREEN: &str = "Fullscreen 3D";
-pub(crate) const BTN_GAME3D_IMPORT_OBJ: &str = "Import .OBJ Monument";
-pub(crate) const BTN_GAME3D_IMPORT_GLTF: &str = "Import .glTF Tower";
-pub(crate) const BTN_GAME3D_PRECOMPILE_PSO: &str = "Precompile 3D PSO";
-pub(crate) const GAME3D_PSO_CARD_TITLE: &str = "3D PBR Shader Precompilation";
-pub(crate) const GAME3D_PSO_CARD_SUB: &str =
-    "Pre-warm instanced Cook-Torrance GGX PBR & ACES shaders into the GPU PSO cache.";
-pub(crate) const GAME3D_PRESET_LOW: &str = "Low";
-pub(crate) const GAME3D_PRESET_MED: &str = "Medium";
-pub(crate) const GAME3D_PRESET_HIGH: &str = "High";
-pub(crate) const GAME3D_PRESET_ULTRA: &str = "Ultra";
-pub(crate) const GAME3D_PRESET_CINEMA: &str = "Cinematic";
-pub(crate) const GAME3D_RT_OFF: &str = "RT Off";
-pub(crate) const GAME3D_RT_SHADOWS: &str = "RT Shadows";
-pub(crate) const GAME3D_RT_REFL: &str = "RT Refl";
-pub(crate) const GAME3D_RT_FULL_GI: &str = "RT Full GI";
-pub(crate) const GAME3D_TSR_NATIVE: &str = "Native";
-pub(crate) const GAME3D_TSR_QUALITY: &str = "TSR 67%";
-pub(crate) const GAME3D_TSR_PERF: &str = "TSR 50%";
-pub(crate) const GAME3D_ATMO_SUNSET: &str = "Sunset";
-pub(crate) const GAME3D_ATMO_RAIN: &str = "Rainy Night";
-pub(crate) const GAME3D_ATMO_NOON: &str = "Noon";
-pub(crate) const GAME3D_ATMO_MIDNIGHT: &str = "Midnight";
-pub(crate) const GAME3D_FIELD_RES: &str = "Render Resolution Scale (%)";
-pub(crate) const GAME3D_FIELD_SUN: &str = "Time of Day (6h Dawn -> 17h Sunset -> 22h Night)";

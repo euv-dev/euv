@@ -151,7 +151,9 @@ pub(crate) const DEFAULT_TAG_RUST: &str = "Rust";
 pub(crate) const DEFAULT_TAG_NATIVE: &str = "Native";
 pub(crate) const DEFAULT_TAG_WASM: &str = "WASM";
 pub(crate) const GAME_HUD_CONTROLS_HINT: &str =
-    "WASD/Arrows Move | Space/Click Fire | E Dash | R Wave";
+    "WASD / Arrows / Drag: Move · Space / Click: Fire · E: Dash · R: Wave · F: Fullscreen";
+pub(crate) const GAME3D_CONTROLS_HINT: &str =
+    "WASD / Arrows / Drag: Drive & Steer · C: Camera · F: Fullscreen · Esc: Exit";
 pub(crate) const MEDIA_GIF_TITLE: &str = "Neon Pulse Loop";
 pub(crate) const MEDIA_VIDEO_TITLE: &str = "euv Engine HDR Showcase Reel";
 pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [
@@ -166,7 +168,7 @@ pub(crate) const DEFAULT_BIO_TEXT: &str = "Zero-WebView native Rust UI";
 pub(crate) const DEFAULT_CAMERA_PERM: &str = "NotDetermined";
 pub(crate) const DEFAULT_PROTOCOL_STATUS: &str = "Unregistered";
 pub(crate) const DEFAULT_ENGINE3D_STATUS: &str =
-    "Ready: Cinematic + RT Full GI active — import .OBJ or .glTF live";
+    "Cinematic · RT Full GI · 3 Bounces · TSR Native 100% · Lumen GI · 480Hz Target";
 pub(crate) const STATUS_ENGINE3D_LOADING: &str =
     "Initializing Vice Boulevard 3D City & BVH (background worker)...";
 pub(crate) const DEFAULT_DYNAMIC_ACTION_LOG: &str = "None yet";

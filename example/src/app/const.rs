@@ -97,6 +97,12 @@ pub(crate) const WEB_CODE_KEY_D: &str = "KeyD";
 /// DOM physical KeyboardEvent code for `E`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_E: &str = "KeyE";
+/// DOM physical KeyboardEvent code for `F`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_F: &str = "KeyF";
+/// DOM physical KeyboardEvent code for `Q`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_Q: &str = "KeyQ";
 /// DOM physical KeyboardEvent code for `R`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_R: &str = "KeyR";

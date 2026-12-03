@@ -29,7 +29,7 @@ impl RenderWindowSignals {
     #[must_use]
     pub(crate) fn create(default_plat_idx: usize) -> Self {
         Self {
-            render_mode_index: Signal::new(0),
+            render_mode_index: Signal::new(2),
             demo_fps_cap_index: Signal::new(0),
             fullscreen: Signal::new(false),
             island_active: Signal::new(false),
@@ -127,6 +127,37 @@ impl DataSignals {
 
 /// Lazy constructor and shared-cell accessor for `Engine3dSignals`.
 impl Engine3dSignals {
+    /// Builds the maximum-fidelity 3D open-world graphics configuration with Cinematic preset, native lossless resolution, full path-traced GI, 3 reflection bounces, TSR anti-aliasing, Lumen GI, VSM, volumetric fog, and 480Hz target pacing.
+    ///
+    /// # Returns
+    ///
+    /// - `RenderQualityConfig` - Maximum-quality 3D rendering configuration.
+    #[must_use]
+    pub(crate) fn max_quality_config() -> RenderQualityConfig {
+        let mut config_spec: RenderQualityConfig =
+            RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+        config_spec
+            .set_resolution_preset(ResolutionPreset::Uhd4k)
+            .set_resolution_scale(1.0)
+            .set_dynamic_resolution(false)
+            .set_target_fps(480.0)
+            .set_ray_tracing(RayTracingMode::FullPathTracedGi)
+            .set_reflection_bounces(3)
+            .set_upscaler(UpscalerMode::Native)
+            .set_anti_aliasing(AntiAliasingMode::Tsr)
+            .set_draw_distance(640.0)
+            .set_lod_bias(0.5)
+            .set_frustum_culling(true)
+            .set_chunk_streaming(true)
+            .set_volumetric_fog(true)
+            .set_gpu_instancing(true)
+            .set_occlusion_culling(true)
+            .set_virtual_shadow_maps(true)
+            .set_clustered_lighting(true)
+            .set_lumen_radiance_cache(true);
+        config_spec
+    }
+
     /// Materializes the `/game3d` quality, ray-tracing, lighting, and camera control signals on first access.
     ///
     /// # Returns
@@ -135,9 +166,7 @@ impl Engine3dSignals {
     #[must_use]
     pub(crate) fn create() -> Self {
         Self {
-            engine3d_quality: Signal::new(RenderQualityConfig::from_preset(
-                QualityPreset::Cinematic,
-            )),
+            engine3d_quality: Signal::new(Self::max_quality_config()),
             engine3d_preset_idx: Signal::new(4),
             engine3d_rt_idx: Signal::new(3),
             engine3d_res_scale: Signal::new(100.0),
@@ -147,6 +176,7 @@ impl Engine3dSignals {
             engine3d_camera_mode: Signal::new(0),
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
+            engine3d_fullscreen_open: Signal::new(false),
         }
     }
 
@@ -399,6 +429,22 @@ impl LazyWaterScene {
         }
     }
 
+    /// Builds the maximum-fidelity SI PBF liquid ocean configuration with 4 substeps, 6 Jacobi solver iterations, full `FLUID_MAX_PARTICLES` density, and buoyant bodies enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `GyroLiquidConfig` - Maximum-quality liquid simulation configuration.
+    #[must_use]
+    pub(crate) fn max_quality_config() -> GyroLiquidConfig {
+        let mut config_spec: GyroLiquidConfig = GyroLiquidConfig::default();
+        config_spec
+            .set_substeps(4)
+            .set_solver_iterations(6)
+            .set_base_particle_count(FLUID_MAX_PARTICLES)
+            .set_buoyant_bodies_enabled(true);
+        config_spec
+    }
+
     /// Returns the active `GyroLiquidGameScene`, initializing it lazily on first access.
     ///
     /// # Arguments
@@ -413,7 +459,8 @@ impl LazyWaterScene {
         if let Some(existing) = self.get_scene_cell().borrow().as_ref() {
             return existing.clone();
         }
-        let created: GyroLiquidGameScene = GyroLiquidGameScene::default();
+        let created: GyroLiquidGameScene =
+            GyroLiquidGameScene::with_config(Self::max_quality_config());
         *self.get_scene_cell().borrow_mut() = Some(created.clone());
         created
     }
@@ -430,6 +477,32 @@ impl GameScene for LazyWaterScene {
     /// - `&InputState` - Real-time polled pointer and keyboard input state.
     fn fixed_update(&mut self, dt: f32, input: &InputState) {
         let mut scene: GyroLiquidGameScene = self.ensure_scene();
+        let mods: Modifiers = input.get_modifiers();
+        let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
+        let allow_shortcuts: bool =
+            no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
+        if allow_shortcuts {
+            if input.is_key_just_pressed(KeyCode::Character('q'))
+                || input.is_key_just_pressed(KeyCode::Character('Q'))
+            {
+                scene.set_sensor_mode(FluidSensorMode::VirtualTilt);
+                scene.rotate_container_by(-PI * 0.5);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('e'))
+                || input.is_key_just_pressed(KeyCode::Character('E'))
+            {
+                scene.set_sensor_mode(FluidSensorMode::VirtualTilt);
+                scene.rotate_container_by(PI * 0.5);
+            }
+            if (input.is_key_just_pressed(KeyCode::Character('f'))
+                || input.is_key_just_pressed(KeyCode::Character('F')))
+                && let Some(sig) = self.get_signals_cell().get()
+            {
+                let fs_sig: Signal<bool> = sig.get_fullscreen_open();
+                let next_open: bool = !fs_sig.get_untracked();
+                let _: bool = fs_sig.set_if_changed(next_open);
+            }
+        }
         scene.fixed_update(dt, input);
         self.sync_water_stats_throttled(scene.stats());
     }
@@ -473,7 +546,9 @@ impl ShowcaseState {
     #[must_use]
     pub fn new_with_hub(hub: DynamicUpdateHub, bg_workers: bool) -> Self {
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
-        let arena: DemoPhysicsScene = DemoPhysicsScene::create_lazy_arena();
+        let game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+        let arena: DemoPhysicsScene =
+            DemoPhysicsScene::create_lazy_arena_with_fullscreen(game_fullscreen_open_cell.clone());
         let game_host: GameEngineHost = GameEngineHost::new(arena, 1.0 / 60.0);
         game_host.set_paused(true);
         let engine3d_signals: Rc<Cell<Option<Engine3dSignals>>> = Rc::new(Cell::new(None));
@@ -573,6 +648,7 @@ impl ShowcaseState {
             stress_signals: Rc::new(Cell::new(None)),
             charts_signals: Rc::new(Cell::new(None)),
             water_signals,
+            game_fullscreen_open_cell,
         };
         state.wire_dynamic_hub_actions();
         state
@@ -1186,7 +1262,8 @@ impl ShowcaseState {
         if let Some(existing) = self.get_water_scene_cell().borrow().as_ref() {
             return existing.clone();
         }
-        let created: GyroLiquidGameScene = GyroLiquidGameScene::default();
+        let created: GyroLiquidGameScene =
+            GyroLiquidGameScene::with_config(LazyWaterScene::max_quality_config());
         *self.get_water_scene_cell().borrow_mut() = Some(created.clone());
         let _: bool = self
             .water_group()
@@ -2033,12 +2110,63 @@ impl ShowcaseState {
 
     /// Returns the active 3D atmosphere mood preset index signal.
     ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
     /// # Returns
     ///
     /// - `Signal<usize>` - 3D atmosphere preset signal (`0=Sunset, 1=Rainy Night, 2=Noon, 3=Midnight`).
     #[must_use]
     pub fn get_engine3d_atmosphere_idx(&self) -> Signal<usize> {
         self.engine3d_group().get_engine3d_atmosphere_idx()
+    }
+
+    /// Returns the `/game3d` fullscreen portal visibility toggle signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - 3D fullscreen portal visibility signal handle.
+    #[must_use]
+    pub fn get_engine3d_fullscreen_open(&self) -> Signal<bool> {
+        self.engine3d_group().get_engine3d_fullscreen_open()
+    }
+
+    /// Resumes `host` from a paused state while clearing any stale input edges latched while offscreen or frozen.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GameEngineHost` - Target game engine host to resume cleanly.
+    pub(crate) fn resume_game_host(host: &GameEngineHost) {
+        if host.is_paused() {
+            if let Ok(mut input) = host.get_input().try_borrow_mut() {
+                *input = InputState::default();
+            }
+            host.set_paused(false);
+        }
+    }
+
+    /// Returns the lazily initialized `/game` 2D fullscreen portal visibility toggle signal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - 2D game fullscreen portal visibility signal handle.
+    #[must_use]
+    pub fn get_game_fullscreen_open(&self) -> Signal<bool> {
+        if let Some(existing) = self.get_game_fullscreen_open_cell().get() {
+            return existing;
+        }
+        let created: Signal<bool> = self.get_state_scope().enter(|| Signal::new(false));
+        self.get_game_fullscreen_open_cell().set(Some(created));
+        created
     }
 
     /// Returns the preserved sibling counter signal on `/dynamic`.
@@ -3908,13 +4036,13 @@ impl ShowcaseState {
         }
         let active_route: String = self.get_route().get_untracked();
         if self.get_bg_snap_game2d_running().replace(false) && active_route == ROUTE_GAME {
-            self.get_game_host().set_paused(false);
+            Self::resume_game_host(self.get_game_host());
         }
         if self.get_bg_snap_game3d_running().replace(false) && active_route == ROUTE_GAME_3D {
-            self.get_game3d_host().set_paused(false);
+            Self::resume_game_host(self.get_game3d_host());
         }
         if self.get_bg_snap_water_running().replace(false) && active_route == ROUTE_WATER {
-            self.get_water_host().set_paused(false);
+            Self::resume_game_host(self.get_water_host());
         }
         if self.get_bg_snap_gif_playing().replace(false) {
             let _: bool = {
@@ -4004,6 +4132,22 @@ impl DemoPhysicsScene {
     /// - `Self` - Uninitialized lazy arena placeholder.
     #[must_use]
     pub fn create_lazy_arena() -> Self {
+        Self::create_lazy_arena_with_fullscreen(Rc::new(Cell::new(None)))
+    }
+
+    /// Creates an empty zero-allocation 2D arena placeholder bound to a shared fullscreen toggle signal cell.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<Cell<Option<Signal<bool>>>>` - Shared lazy fullscreen toggle signal cell.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Uninitialized lazy arena placeholder.
+    #[must_use]
+    pub(crate) fn create_lazy_arena_with_fullscreen(
+        fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
+    ) -> Self {
         Self {
             world: GameWorld::default(),
             physics: PhysicsWorld2D::default(),
@@ -4027,7 +4171,8 @@ impl DemoPhysicsScene {
             last_sampled_tick: u64::MAX,
             last_sampled_alpha_milli: i32::MIN,
             cached_interp: None,
-            shockwaves: [(0.0, 0.0, 0.0, 0.0); 8],
+            shockwaves: [(0.0, 0.0, 0.0, 0.0); 16],
+            fullscreen_open_cell,
         }
     }
 
@@ -4040,7 +4185,10 @@ impl DemoPhysicsScene {
         if self.get_initialized() {
             return;
         }
-        *self = Self::create_arena();
+        let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
+        let mut hydrated: Self = Self::create_arena();
+        hydrated.set_fullscreen_open_cell(fs_cell);
+        *self = hydrated;
     }
 
     /// Builds a playable 1280x720 tiled neon arena with player ship, obstacles, and initial enemy wave.
@@ -4089,7 +4237,7 @@ impl DemoPhysicsScene {
             (world_rect.get_width() - 156.0).max(200.0),
             (world_rect.get_height() - 156.0).max(200.0),
         );
-        let mut world: GameWorld = GameWorld::with_capacity(256);
+        let mut world: GameWorld = GameWorld::with_capacity(512);
         let center: Point = Point::new(world_rect.get_width() * 0.5, world_rect.get_height() * 0.5);
         let player_id: EntityId = world.spawn(EntityTag::Player, center);
         if let Some(player) = world.get_entity_mut(player_id) {
@@ -4174,7 +4322,7 @@ impl DemoPhysicsScene {
             world,
             physics: PhysicsWorld2D::with_config(phys_cfg),
             camera,
-            particles: ParticleSystem::with_capacity(1024),
+            particles: ParticleSystem::with_capacity(4096),
             tilemap,
             actions: ActionMap::default(),
             audio: AudioBus::default(),
@@ -4189,11 +4337,12 @@ impl DemoPhysicsScene {
             viewport_size: Size::new(820.0, 340.0),
             initialized: true,
             snapshots: DoubleBufferedSnapshot::new(World2DSnapshot::default()),
-            to_despawn_scratch: Vec::with_capacity(32),
+            to_despawn_scratch: Vec::with_capacity(64),
             last_sampled_tick: u64::MAX,
             last_sampled_alpha_milli: i32::MIN,
             cached_interp: None,
-            shockwaves: [(0.0, 0.0, 0.0, 0.0); 8],
+            shockwaves: [(0.0, 0.0, 0.0, 0.0); 16],
+            fullscreen_open_cell: Rc::new(Cell::new(None)),
         };
         scene.spawn_enemy_wave(8);
         let mut boot_glow: ParticleEmitterConfig = ParticleEmitterConfig::default();
@@ -4205,7 +4354,7 @@ impl DemoPhysicsScene {
             .set_start_size(3.4)
             .set_start_color(Color::hex(0x38BDF8))
             .set_end_color(Color::rgba(168, 85, 247, 0));
-        scene.get_mut_particles().emit_burst(center, 22, boot_glow);
+        scene.get_mut_particles().emit_burst(center, 48, boot_glow);
         scene.push_shockwave(center, 14.0);
         let initial_snap: World2DSnapshot =
             World2DSnapshot::capture(scene.get_world(), scene.get_camera(), true, Vec::new());
@@ -4773,6 +4922,18 @@ impl GameScene for DemoPhysicsScene {
     /// - `&InputState` - Real-time polled keyboard and pointer state.
     fn fixed_update(&mut self, dt: f32, input: &InputState) {
         self.ensure_initialized();
+        let mods: Modifiers = input.get_modifiers();
+        let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
+        let allow_shortcuts: bool =
+            no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
+        if allow_shortcuts
+            && (input.is_key_just_pressed(KeyCode::Character('f'))
+                || input.is_key_just_pressed(KeyCode::Character('F')))
+            && let Some(fs_sig) = self.get_fullscreen_open_cell().get()
+        {
+            let next_open: bool = !fs_sig.get_untracked();
+            let _: bool = fs_sig.set_if_changed(next_open);
+        }
         let move_vec: Point = self.get_actions().movement_vector(input);
         let fire_pressed: bool = self.get_actions().is_active(GameAction::Fire, input);
         let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input);
@@ -4822,28 +4983,26 @@ impl GameScene for DemoPhysicsScene {
                 .set_spread_rad(0.9)
                 .set_start_color(Color::hex(0x38BDF8))
                 .set_end_color(Color::rgba(56, 189, 248, 0));
-            self.get_mut_particles().emit_burst(player_pos, 18, burst);
+            self.get_mut_particles().emit_burst(player_pos, 36, burst);
             self.push_shockwave(player_pos, 16.0);
             self.get_mut_audio().play(SoundCue::Dash, 0.8, 0.0, 1.0);
         }
-        if self.get_ticks().is_multiple_of(2) {
-            let stern: Point = Point::new(
-                player_pos.get_x() - aim_angle.cos() * 14.0,
-                player_pos.get_y() - aim_angle.sin() * 14.0,
-            );
-            let mut thruster: ParticleEmitterConfig = ParticleEmitterConfig::default();
-            thruster
-                .set_base_angle(aim_angle + PI)
-                .set_spread_rad(0.38)
-                .set_min_speed(42.0)
-                .set_max_speed(105.0)
-                .set_min_life(0.16)
-                .set_max_life(0.34)
-                .set_start_size(3.2)
-                .set_start_color(Color::hex(0x38BDF8))
-                .set_end_color(Color::rgba(99, 102, 241, 0));
-            self.get_mut_particles().emit_burst(stern, 2, thruster);
-        }
+        let stern: Point = Point::new(
+            player_pos.get_x() - aim_angle.cos() * 14.0,
+            player_pos.get_y() - aim_angle.sin() * 14.0,
+        );
+        let mut thruster: ParticleEmitterConfig = ParticleEmitterConfig::default();
+        thruster
+            .set_base_angle(aim_angle + PI)
+            .set_spread_rad(0.38)
+            .set_min_speed(42.0)
+            .set_max_speed(105.0)
+            .set_min_life(0.16)
+            .set_max_life(0.34)
+            .set_start_size(3.2)
+            .set_start_color(Color::hex(0x38BDF8))
+            .set_end_color(Color::rgba(99, 102, 241, 0));
+        self.get_mut_particles().emit_burst(stern, 4, thruster);
         if (fire_pressed || self.get_ticks().is_multiple_of(22)) && fire_cd <= 0.0 {
             self.fire_projectile(player_pos, aim_angle);
             self.set_fire_cooldown(0.14);
@@ -4925,7 +5084,7 @@ impl GameScene for DemoPhysicsScene {
                         .set_start_size(5.5)
                         .set_start_color(Color::hex(0xFB7185))
                         .set_end_color(Color::rgba(250, 204, 21, 0));
-                    particles.emit_burst(pos, 26, exp);
+                    particles.emit_burst(pos, 48, exp);
                     for ring in shockwaves.iter_mut() {
                         if ring.3 <= 0.001 {
                             *ring = (pos.get_x(), pos.get_y(), 12.0, 1.0);
@@ -5099,7 +5258,7 @@ impl GameScene for DemoPhysicsScene {
             ctx.fill_circle(s1, ret_r * 1.4, beam_outer);
             ctx.fill_circle(s1, 3.0, beam_core);
         }
-        let shockwave_copy: [(f32, f32, f32, f32); 8] = *self.get_shockwaves();
+        let shockwave_copy: [(f32, f32, f32, f32); 16] = *self.get_shockwaves();
         let zoom: f32 = cam.get_zoom();
         for &(wx, wy, rad_w, life) in shockwave_copy.iter() {
             if life <= 0.01 {
@@ -5136,24 +5295,30 @@ impl GameScene for DemoPhysicsScene {
             drawn_particles
         );
         let dash_charge: f32 = (1.0 - self.get_dash_cooldown() / 0.45).clamp(0.0, 1.0);
-        let pill_w: f32 =
-            ((hud_text.len() as f32) * 6.8 + 64.0).clamp(245.0, size.get_width() - 20.0);
-        let pill_rect: Rect = Rect::new(10.0, 10.0, pill_w, 26.0);
+        let pill_w: f32 = ((hud_text.len() as f32) * 6.8 + 64.0)
+            .clamp(210.0, (size.get_width() - 20.0).max(210.0));
+        let pill_y: f32 = (size.get_height() - 36.0).max(48.0);
+        let pill_rect: Rect = Rect::new(10.0, pill_y, pill_w, 26.0);
         ctx.fill_rounded_rect(pill_rect, Color::rgba(6, 11, 24, 216), 8.0);
         ctx.stroke_rect(pill_rect, 1.0, Color::rgba(56, 189, 248, 95));
         let bar_w: f32 = 42.0;
         let bar_x: f32 = 10.0 + pill_w - bar_w - 10.0;
         ctx.fill_rounded_rect(
-            Rect::new(bar_x, 19.0, bar_w, 7.0),
+            Rect::new(bar_x, pill_y + 9.0, bar_w, 7.0),
             Color::rgba(30, 41, 59, 220),
             3.5,
         );
         ctx.fill_rounded_rect(
-            Rect::new(bar_x, 19.0, (bar_w * dash_charge).max(3.0), 7.0),
+            Rect::new(bar_x, pill_y + 9.0, (bar_w * dash_charge).max(3.0), 7.0),
             Color::hex(0x38BDF8),
             3.5,
         );
-        ctx.draw_text(Point::new(18.0, 15.5), hud_text, 11.0, Color::hex(0xE2E8F0));
+        ctx.draw_text(
+            Point::new(18.0, pill_y + 5.5),
+            hud_text,
+            11.0,
+            Color::hex(0xE2E8F0),
+        );
     }
 }
 
@@ -5198,7 +5363,7 @@ impl DemoOpenWorld3DScene {
             cached_world_rev: u64::MAX,
             cached_alpha_milli: i32::MIN,
             cached_dims: (0, 0),
-            cached_quality: RenderQualityConfig::default(),
+            cached_quality: Engine3dSignals::max_quality_config(),
             last_render_ms: 0.0,
         }
     }
@@ -5316,6 +5481,7 @@ impl DemoOpenWorld3DScene {
             engine3d_camera_mode: camera_mode_signal,
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
+            engine3d_fullscreen_open: Signal::new(false),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let mut scene: Self = Self::create_lazy_city_deferred(
@@ -5391,6 +5557,25 @@ impl GameScene for DemoOpenWorld3DScene {
             if (hour - self.get_world().get_sun().get_time_of_day()).abs() > 0.05 {
                 self.get_mut_world()
                     .set_sun(DirectionalLight3D::from_time_of_day(hour));
+            }
+        }
+        let mods: Modifiers = input.get_modifiers();
+        let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
+        let allow_shortcuts: bool =
+            no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
+        if allow_shortcuts {
+            if input.is_key_just_pressed(KeyCode::Character('c'))
+                || input.is_key_just_pressed(KeyCode::Character('C'))
+            {
+                let next_cam: u8 = (signals.get_engine3d_camera_mode().get_untracked() + 1) % 4;
+                let _: bool = signals.get_engine3d_camera_mode().set_if_changed(next_cam);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('f'))
+                || input.is_key_just_pressed(KeyCode::Character('F'))
+            {
+                let fs_sig: Signal<bool> = signals.get_engine3d_fullscreen_open();
+                let next_open: bool = !fs_sig.get_untracked();
+                let _: bool = fs_sig.set_if_changed(next_open);
             }
         }
         let cam_mode: u8 = signals.get_engine3d_camera_mode().get_untracked();
@@ -5631,11 +5816,17 @@ impl GameScene for DemoOpenWorld3DScene {
                 stats.get_probe_reproj_hits(),
             )
         };
-        let hud_w: f32 =
-            ((hud_text.len() as f32) * 5.2 + 20.0).clamp(180.0, size.get_width() - 20.0);
-        let hud_rect: Rect = Rect::new(10.0, 10.0, hud_w, 26.0);
+        let hud_w: f32 = ((hud_text.len() as f32) * 5.2 + 20.0)
+            .clamp(160.0, (size.get_width() - 20.0).max(160.0));
+        let hud_y: f32 = (size.get_height() - 36.0).max(48.0);
+        let hud_rect: Rect = Rect::new(10.0, hud_y, hud_w, 26.0);
         ctx.fill_rounded_rect(hud_rect, Color::rgba(9, 13, 24, 212), 8.0);
         ctx.stroke_rect(hud_rect, 1.0, Color::rgba(148, 163, 184, 72));
-        ctx.draw_text(Point::new(18.0, 15.5), hud_text, 10.5, Color::hex(0xE2E8F0));
+        ctx.draw_text(
+            Point::new(18.0, hud_y + 5.5),
+            hud_text,
+            10.5,
+            Color::hex(0xE2E8F0),
+        );
     }
 }

@@ -12,7 +12,7 @@ use super::*;
 /// - `RenderConfig` - Maximum-performance rendering configuration.
 #[must_use]
 pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool) -> RenderConfig {
-    match mode {
+    let mut config_spec: RenderConfig = match mode {
         RenderMode::Software => RenderConfig::software(),
         RenderMode::Hardware => {
             if prefer_direct_gpu {
@@ -29,7 +29,13 @@ pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool)
                 RenderConfig::default()
             }
         }
-    }
+    };
+    config_spec
+        .set_hdr(true)
+        .set_antialiasing(AntialiasingMode::AnalyticalSdf)
+        .set_dirty_rect_optimization(true)
+        .set_max_fps(0);
+    config_spec
 }
 
 /// Synchronizes `/settings` adaptive switch mode and telemetry signals from `app` ONLY when stack-compared counters or backend states actually changed (zero per-frame heap allocations on steady frames).
@@ -1812,6 +1818,8 @@ fn web_map_key(key: &str, code_str: &str) -> KeyCode {
         WEB_CODE_KEY_S => return KeyCode::Character('s'),
         WEB_CODE_KEY_D => return KeyCode::Character('d'),
         WEB_CODE_KEY_E => return KeyCode::Character('e'),
+        WEB_CODE_KEY_F => return KeyCode::Character('f'),
+        WEB_CODE_KEY_Q => return KeyCode::Character('q'),
         WEB_CODE_KEY_R => return KeyCode::Character('r'),
         WEB_CODE_KEY_P => return KeyCode::Character('p'),
         WEB_CODE_KEY_J => return KeyCode::Character('j'),
