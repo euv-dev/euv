@@ -2827,6 +2827,8 @@ impl App {
         let last_frame_dmg: DamageRegion = self.get_last_frame_damage();
         self.flush_reactive_and_scene_updates();
         let _: bool = take_frame_needed();
+        let mut webview_sync_rect: Option<(Rect, f32)> = None;
+        let mut webview_sync_close: bool = false;
         let (
             scene_rev,
             has_transitions_after,
@@ -3066,6 +3068,15 @@ impl App {
                     let keep_clipped_scroll: bool = clipped_scroll_contained
                         || (clipped_scroll_update && comp_only)
                         || (any_clipped_scroll_dirty && !layout_pending);
+                    if let Some(webview_node) = tree.active_webview_node() {
+                        if !tree.is_node_visible(webview_node) {
+                            tree.set_active_webview_node(None);
+                            webview_sync_close = true;
+                        } else if let Some(webview_bounds) = tree.node_screen_bounds(webview_node) {
+                            let webview_alpha: f32 = tree.node_effective_opacity(webview_node);
+                            webview_sync_rect = Some((webview_bounds, webview_alpha));
+                        }
+                    }
                     (
                         s_rev,
                         trans_after,
@@ -3080,6 +3091,11 @@ impl App {
                 (0, false, false, false, LayoutStats::default(), 0, 0, false),
             )
         };
+        if let Some((webview_bounds, webview_alpha)) = webview_sync_rect {
+            let _: bool = sync_webview_sheet_frame(webview_bounds, webview_alpha);
+        } else if webview_sync_close {
+            let _: bool = close_webview_sheet_bridge();
+        }
         let vel_after: Point = self.get_scroll_velocity();
         let smooth_after: Point = self.get_smooth_scroll_pending();
         let vel_moving_after: bool = vel_after.get_x().hypot(vel_after.get_y()) > 1.5;

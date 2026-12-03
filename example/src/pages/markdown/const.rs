@@ -92,7 +92,7 @@ pub(crate) const MD_SAMPLE_DIFF: &str = r##"@@ -1,4 +1,5 @@
 +impl MyPage { fn render(&self) -> NodeId { view! { ... } } }"##;
 pub(crate) const MD_FULL_DOCUMENT: &str = r##"# Native Rust GFM Markdown & Typography :rocket:
 
-Welcome to **Euv Markdown Studio** :sparkles: — featuring *zero WebView*, ***bold italic typography***, ~~DOM bloat~~, ==highlighted callouts==, exponents 2^16^, chemical H~2~O, exact `Eva Bold` syntax colors, keyboard shortcuts like <kbd>Cmd+K</kbd>, inline math $O(n \log n)$ & $\alpha + \beta = \gamma$, [Documentation Links](https://euv.ltpp.vip/docs/markdown), [Reference Links][euv-ref], autolinks <https://euv.ltpp.vip>, and footnotes[^1][^2].
+Welcome to **Euv Markdown Studio** :sparkles: — featuring *zero WebView*, ***bold italic typography***, ~~DOM bloat~~, ==highlighted callouts==, exponents 2^16^, chemical H~2~O, exact `Eva Bold` syntax colors, keyboard shortcuts like <kbd>Cmd+K</kbd>, inline math $O(n \log n)$ & $\alpha + \beta = \gamma$, [Documentation Links](https://euv.ltpp.vip/pages/docs/), [Reference Links][euv-ref], autolinks <https://euv.ltpp.vip>, and footnotes[^1][^2].
 
 First line with explicit hard break  
 Second line starts directly beneath via trailing two-space break. :check:
@@ -202,5 +202,5 @@ pub(crate) const MD_LINK_MODE_BROWSER: &str = "System Browser";
 pub(crate) const MD_BTN_OPEN_WEBVIEW: &str = "Open WebView Drawer";
 pub(crate) const MD_BTN_OPEN_BROWSER: &str = "Open Default Browser";
 pub(crate) const MD_WEBVIEW_SHEET_TITLE: &str = "Embedded WebView Preview";
-pub(crate) const MD_TEST_WEBVIEW_URL: &str = "https://euv.ltpp.vip/docs/markdown";
+pub(crate) const MD_TEST_WEBVIEW_URL: &str = "https://euv.ltpp.vip/pages/docs/";
 pub(crate) const MD_TEST_BROWSER_URL: &str = "https://euv.ltpp.vip";

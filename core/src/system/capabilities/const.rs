@@ -24,6 +24,10 @@ pub const NATIVE_ACTION_OPEN_URL: &str = "open_url";
 pub const NATIVE_ACTION_WEBVIEW: &str = "webview";
 /// Action verb closing an active native bottom-sheet WebView.
 pub const WEBVIEW_ACTION_CLOSE: &str = "close";
+/// Action verb synchronizing an active native bottom-sheet WebView viewport geometry and opacity.
+pub const WEBVIEW_ACTION_FRAME: &str = "frame";
+/// Action verb reloading the active webpage inside a native bottom-sheet WebView.
+pub const WEBVIEW_ACTION_RELOAD: &str = "reload";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";

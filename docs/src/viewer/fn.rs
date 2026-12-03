@@ -4015,7 +4015,6 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
         .collect();
     let column_quaternary_style: Style = style! {
         Width(Length::Percent(100.0))
-        Padding(Edges::new(0.0, 0.0, SPACE_LG, 0.0))
         Gap(2.0)
     };
     let root: NodeId = view! {

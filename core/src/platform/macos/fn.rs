@@ -113,6 +113,9 @@ unsafe extern "C" {}
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {}
 
+#[link(name = "WebKit", kind = "framework")]
+unsafe extern "C" {}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     /// Copies a byte slice into an immutable CoreFoundation `CFDataRef`.
@@ -1603,6 +1606,9 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
     }
+    if !ns_view.is_null() {
+        MACOS_PRIMARY_CONTENT_VIEW.store(ns_view, Ordering::Release);
+    }
     if config.get_always_on_top() {
         objc_send_void_isize(
             ns_window,
@@ -1894,4 +1900,168 @@ pub(crate) fn macos_set_immersive_presentation(immersive: bool) {
         0
     };
     objc_send_void_usize(app, objc_sel(OBJC_SEL_SET_PRESENTATION_OPTIONS), opts);
+}
+
+/// Creates or navigates a native macOS `WKWebView` subview hosted inside the active window's `NSView`.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` target URL.
+/// - `&str` - Accessible sheet title string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the native `WKWebView` loaded the request.
+pub(crate) fn macos_webview_open(url: &str, title: &str) -> bool {
+    let _: &str = title;
+    let content_view: *mut c_void = MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire);
+    if content_view.is_null() {
+        return false;
+    }
+    macos_with_autorelease_pool(|| -> bool {
+        let mut webview_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.load(Ordering::Acquire);
+        if webview_ptr.is_null() {
+            let wk_cls: *mut c_void = objc_class(OBJC_CLS_WK_WEB_VIEW);
+            if wk_cls.is_null() {
+                return false;
+            }
+            let alloc_ptr: *mut c_void = objc_send_ptr0(wk_cls, objc_sel(OBJC_SEL_ALLOC));
+            if alloc_ptr.is_null() {
+                return false;
+            }
+            let zero_rect: CgRect = CgRect::default();
+            // SAFETY: `-[WKWebView initWithFrame:]` takes `(CGRect)` and returns a retained `WKWebView*`.
+            webview_ptr = unsafe {
+                let init_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) -> *mut c_void =
+                    transmute(objc_msgSend as *const ());
+                init_fn(alloc_ptr, objc_sel(OBJC_SEL_INIT_WITH_FRAME), zero_rect)
+            };
+            if webview_ptr.is_null() {
+                return false;
+            }
+            objc_send_void_bool(webview_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), true);
+            let _: *mut c_void =
+                objc_send_ptr1(content_view, objc_sel(OBJC_SEL_ADD_SUBVIEW), webview_ptr);
+            MACOS_ACTIVE_WEBVIEW.store(webview_ptr, Ordering::Release);
+        }
+        let url_ns: *mut c_void = macos_ns_string(url);
+        let nsurl_cls: *mut c_void = objc_class(OBJC_CLS_NS_URL);
+        let req_cls: *mut c_void = objc_class(OBJC_CLS_NS_URL_REQUEST);
+        if url_ns.is_null() || nsurl_cls.is_null() || req_cls.is_null() {
+            return false;
+        }
+        let ns_url: *mut c_void =
+            objc_send_ptr1(nsurl_cls, objc_sel(OBJC_SEL_URL_WITH_STRING), url_ns);
+        if ns_url.is_null() {
+            return false;
+        }
+        let req_obj: *mut c_void =
+            objc_send_ptr1(req_cls, objc_sel(OBJC_SEL_REQUEST_WITH_URL), ns_url);
+        if req_obj.is_null() {
+            return false;
+        }
+        let _: *mut c_void = objc_send_ptr1(webview_ptr, objc_sel(OBJC_SEL_LOAD_REQUEST), req_obj);
+        true
+    })
+}
+
+/// Synchronizes the native macOS `WKWebView` frame and alpha value with the half-sheet body rectangle.
+///
+/// # Arguments
+///
+/// - `f32` - Left coordinate in top-left logical points.
+/// - `f32` - Top coordinate in top-left logical points.
+/// - `f32` - Width in logical points.
+/// - `f32` - Height in logical points.
+/// - `f32` - Effective composed opacity in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an active `WKWebView` frame updated.
+pub(crate) fn macos_webview_frame(
+    left_px: f32,
+    top_px: f32,
+    width_px: f32,
+    height_px: f32,
+    alpha_val: f32,
+) -> bool {
+    let content_view: *mut c_void = MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire);
+    let webview_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.load(Ordering::Acquire);
+    if content_view.is_null() || webview_ptr.is_null() {
+        return false;
+    }
+    macos_with_autorelease_pool(|| -> bool {
+        let is_empty_rect: bool = width_px < 1.0 || height_px < 1.0;
+        if is_empty_rect || alpha_val <= 0.005 {
+            objc_send_void_bool(webview_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), true);
+            objc_send_void_f64(webview_ptr, objc_sel(OBJC_SEL_SET_ALPHA_VALUE), 0.0);
+            return true;
+        }
+        let content_height: f64 = macos_view_logical_size(content_view)
+            .map(|(_, view_h): (u32, u32)| f64::from(view_h))
+            .unwrap_or(f64::from(top_px + height_px));
+        let appkit_y: f64 = content_height - f64::from(top_px) - f64::from(height_px);
+        let next_frame: CgRect = CgRect {
+            origin: CgPoint {
+                x: f64::from(left_px),
+                y: appkit_y,
+            },
+            size: CgSize {
+                width: f64::from(width_px),
+                height: f64::from(height_px),
+            },
+        };
+        // SAFETY: `-[NSView setFrame:]` takes a single `NSRect` (`CgRect`) on 64-bit macOS.
+        unsafe {
+            let set_frame_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) =
+                transmute(objc_msgSend as *const ());
+            set_frame_fn(webview_ptr, objc_sel(OBJC_SEL_SET_VIEW_FRAME), next_frame);
+        }
+        objc_send_void_f64(
+            webview_ptr,
+            objc_sel(OBJC_SEL_SET_ALPHA_VALUE),
+            f64::from(alpha_val),
+        );
+        objc_send_void_bool(webview_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), false);
+        true
+    })
+}
+
+/// Reloads the active macOS `WKWebView` page.
+///
+/// # Arguments
+///
+/// - `&str` - Active URL fallback if the webview has not loaded yet.
+///
+/// # Returns
+///
+/// - `bool` - `true` when reload was dispatched.
+pub(crate) fn macos_webview_reload(url: &str) -> bool {
+    let webview_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.load(Ordering::Acquire);
+    if webview_ptr.is_null() {
+        return macos_webview_open(url, "");
+    }
+    macos_with_autorelease_pool(|| -> bool {
+        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_WEBVIEW_RELOAD));
+        true
+    })
+}
+
+/// Detaches and releases the active native macOS `WKWebView` subview.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an active `WKWebView` was removed.
+pub(crate) fn macos_webview_close() -> bool {
+    let webview_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.swap(null_mut(), Ordering::AcqRel);
+    if webview_ptr.is_null() {
+        return false;
+    }
+    macos_with_autorelease_pool(|| -> bool {
+        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_STOP_LOADING));
+        objc_send_void_bool(webview_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), true);
+        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_REMOVE_FROM_SUPERVIEW));
+        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_OBJC_RELEASE));
+        true
+    })
 }

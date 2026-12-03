@@ -1136,3 +1136,96 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
         "post-layout refresh restore must scroll page down to target heading, got {restored_scroll_y}"
     );
 }
+
+#[test]
+fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|delta_val: Duration| delta_val.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-docs-sidebar-gap-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("README.md"),
+        "---\nhome: true\ntitle: Home\n---\nWelcome.\n",
+    );
+    for page_idx in 1..=30_usize {
+        let file_name: String = format!("page-{page_idx:02}.md");
+        let _: io::Result<()> = fs::write(
+            tmp_dir.join(file_name),
+            format!(
+                "---\ntitle: Guide {page_idx:02}\norder: {page_idx}\n---\n## Topic {page_idx}\n"
+            ),
+        );
+    }
+    let site: DocSite = load_doc_site(&tmp_dir).expect("load sidebar gap site");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1440, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless docs app");
+    let state_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&state_mount));
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let scroll_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let last_row: NodeId = state
+                .get_catalog_row_nodes()
+                .borrow()
+                .get("/page-30")
+                .copied()
+                .unwrap_or_default();
+            let mut cursor: Option<NodeId> = tree.get_node(last_row).and_then(SceneNode::parent_id);
+            while let Some(parent_id) = cursor {
+                if let Some(parent_node) = tree.get_node(parent_id) {
+                    if matches!(parent_node.get_kind(), NodeKind::ScrollView) {
+                        return parent_id;
+                    }
+                    cursor = parent_node.parent_id();
+                } else {
+                    break;
+                }
+            }
+            NodeId::default()
+        },
+        NodeId::default(),
+    );
+    assert_ne!(scroll_id, NodeId::default());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, 10_000.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let bottom_gap: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let last_row: NodeId = state
+                .get_catalog_row_nodes()
+                .borrow()
+                .get("/page-30")
+                .copied()
+                .unwrap_or_default();
+            let row_bottom: f32 = tree
+                .node_screen_bounds(last_row)
+                .map(|rect_val: Rect| rect_val.bottom())
+                .unwrap_or(0.0);
+            600.0 - row_bottom
+        },
+        0.0,
+    );
+    assert!(
+        (bottom_gap - SIDEBAR_BOTTOM_SPACER_PX).abs() <= 1.0,
+        "docs desktop sidebar bottom gap {bottom_gap:.1}px must match SIDEBAR_BOTTOM_SPACER_PX ({SIDEBAR_BOTTOM_SPACER_PX:.1}px)"
+    );
+}

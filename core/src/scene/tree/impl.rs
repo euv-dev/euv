@@ -140,6 +140,7 @@ impl Default for SceneTree {
             style_sigs: vec![root_sigs],
             has_stale_hidden_dirty: false,
             pending_scroll_into_view: Vec::new(),
+            active_webview_node: None,
         }
     }
 }
@@ -2339,6 +2340,69 @@ impl SceneTree {
         }
     }
 
+    /// Returns the active embedded WebView body viewport node handle, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Active embedded WebView content container node handle.
+    #[must_use]
+    pub fn active_webview_node(&self) -> Option<NodeId> {
+        let Self {
+            active_webview_node,
+            ..
+        } = self;
+        *active_webview_node
+    }
+
+    /// Registers or clears the active embedded WebView viewport node synchronized with the native host overlay.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `Option<NodeId>` - Embedded WebView content container node handle, or `None` to clear.
+    pub fn set_active_webview_node(&mut self, node: Option<NodeId>) {
+        let Self {
+            active_webview_node,
+            ..
+        } = self;
+        *active_webview_node = node;
+    }
+
+    /// Computes the effective composed opacity of `id` across itself and all live ancestors (`0.0` when hidden).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective opacity clamped to `0.0..=1.0`.
+    #[must_use]
+    pub fn node_effective_opacity(&self, id: NodeId) -> f32 {
+        let mut combined_alpha: f32 = 1.0;
+        let mut cursor: Option<NodeId> = Some(id);
+        while let Some(node_id) = cursor {
+            let Some(scene_node) = self.get_node(node_id) else {
+                return 0.0;
+            };
+            let style: &Style = scene_node.style_ref();
+            if style.layout_ref().get_display() == Display::None {
+                return 0.0;
+            }
+            combined_alpha *= style.paint_ref().get_opacity().clamp(0.0, 1.0);
+            if combined_alpha <= 0.001 {
+                return 0.0;
+            }
+            cursor = scene_node.parent_id();
+        }
+        combined_alpha.clamp(0.0, 1.0)
+    }
+
     /// Computes screen-space logical bounds for `id` after applying ancestor scroll offsets and transforms.
     ///
     /// Returns `Some(Rect::default())` when `id` or any ancestor has `Display::None`, preserving zero-area semantics even when descendants retain warm layout caches.
@@ -2761,6 +2825,13 @@ impl SceneTree {
                 }
                 if hide {
                     self.clear_subtree_hover(target);
+                    if self
+                        .active_webview_node()
+                        .is_some_and(|webview_id: NodeId| self.is_in_subtree(webview_id, target))
+                    {
+                        self.set_active_webview_node(None);
+                        let _: bool = close_webview_sheet_bridge();
+                    }
                     let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
                     if is_portal_hide {
@@ -3552,6 +3623,10 @@ impl SceneTree {
             if !self.get_backdrop_blur_nodes().is_empty() {
                 self.get_mut_backdrop_blur_nodes()
                     .retain(|entry: &(NodeId, f32)| entry.0 != current);
+            }
+            if self.active_webview_node() == Some(current) {
+                self.set_active_webview_node(None);
+                let _: bool = close_webview_sheet_bridge();
             }
             if self.get_focus().focused_node() == Some(current) {
                 self.get_mut_focus().set_focused(None);

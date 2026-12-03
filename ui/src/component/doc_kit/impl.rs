@@ -990,7 +990,7 @@ impl EuvDocSectionNav {
             let column_secondary_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Gap(2.0)
-                Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
+                Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
             };
             let row_secondary_style: Style = style! {
                 Width(Length::Percent(100.0))
@@ -1100,7 +1100,7 @@ impl EuvDocSectionNav {
         }
         let column_style: Style = style! {
             Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
+            Gap(SPACE_SM)
         };
         let root: NodeId = view! {
             column {

@@ -144,7 +144,7 @@ cat > "${OUT_DIR}/oh-package.json5" <<'EOF'
 {
   "modelVersion": "5.0.0",
   "name": "euv-harmony-showcase",
-  "version": "0.49.2",
+  "version": "0.49.3",
   "description": "Euv Native Rust UI HarmonyOS / OpenHarmony Stage-Model App & PC Host",
   "dependencies": {}
 }
@@ -201,7 +201,7 @@ EOF
 cat > "${OUT_DIR}/entry/oh-package.json5" <<'EOF'
 {
   "name": "entry",
-  "version": "0.49.2",
+  "version": "0.49.3",
   "description": "Euv Native Rust ArkUI XComponent Entry Module",
   "main": "",
   "dependencies": {
@@ -241,7 +241,7 @@ cat > "${OUT_DIR}/entry/src/main/cpp/types/libeuv_harmony_host/oh-package.json5"
 {
   "name": "libeuv_harmony_host.so",
   "types": "./index.d.ts",
-  "version": "0.49.2",
+  "version": "0.49.3",
   "description": "Euv Native Rust XComponent & N-API Host Bridge"
 }
 EOF
@@ -251,8 +251,8 @@ cat > "${OUT_DIR}/AppScope/app.json5" <<'EOF'
   "app": {
     "bundleName": "vip.ltpp.euv.showcase",
     "vendor": "ltpp",
-    "versionCode": 49020,
-    "versionName": "0.49.2",
+    "versionCode": 49030,
+    "versionName": "0.49.3",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
@@ -569,12 +569,18 @@ export default class EntryAbility extends UIAbility {
       try {
         if (arg1 === 'on' || arg1 === 'fullscreen') {
           this.mainWindow.setWindowLayoutFullScreen(true);
+          if (!this.isPcDesktop()) {
+            this.mainWindow.setWindowSystemBarEnable([]);
+          }
         } else if (arg1 === 'maximize') {
           this.mainWindow.maximize();
         } else if (arg1 === 'minimize') {
           this.mainWindow.minimize();
-        } else {
+        } else if (this.isPcDesktop()) {
           this.mainWindow.setWindowLayoutFullScreen(false);
+        } else {
+          this.mainWindow.setWindowLayoutFullScreen(true);
+          this.mainWindow.setWindowSystemBarEnable(['status', 'navigation']);
         }
       } catch (_e) {}
     } else if (kind === 'harmony_cursor' && this.mainWindow) {
@@ -597,6 +603,20 @@ export default class EntryAbility extends UIAbility {
       try {
         this.context.startAbility({ action: 'ohos.want.action.viewData', uri: arg1 });
       } catch (_e) {}
+    } else if (kind === 'webview') {
+      if (arg1 === 'close') {
+        AppStorage.setOrCreate('euvWebViewVisible', false);
+        AppStorage.setOrCreate('euvWebViewUrl', '');
+      } else if (arg1 === 'frame') {
+        AppStorage.setOrCreate('euvWebViewFrame', arg2);
+      } else if (arg1 === 'reload') {
+        const seq: number = (AppStorage.get<number>('euvWebViewReloadSeq') ?? 0) + 1;
+        AppStorage.setOrCreate('euvWebViewReloadSeq', seq);
+      } else if (arg1.length > 0) {
+        AppStorage.setOrCreate('euvWebViewUrl', arg1);
+        AppStorage.setOrCreate('euvWebViewTitle', arg2);
+        AppStorage.setOrCreate('euvWebViewVisible', true);
+      }
     } else if (kind === 'ime') {
       AppStorage.setOrCreate('euvImeActive', arg1 === 'show');
     }
@@ -1665,7 +1685,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-harmony-core"
-version = "0.49.2"
+version = "0.49.3"
 edition = "2024"
 
 [lib]

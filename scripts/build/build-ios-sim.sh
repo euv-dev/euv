@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.49.2"
+version = "0.49.3"
 edition = "2024"
 
 [lib]
@@ -991,12 +991,14 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UserNotifications/UserNotifications.h>
+#import <WebKit/WebKit.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 @class EuvViewController;
 
-@interface EuvCanvasView : UIView <UIKeyInput>
+@interface EuvCanvasView : UIView <UIKeyInput, WKNavigationDelegate, WKUIDelegate>
 @property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
 - (void)setDisplayLinkPaused:(BOOL)paused;
@@ -1008,6 +1010,10 @@ cat > "${BUILD_DIR}/main.m" <<'EOF'
 - (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
 - (void)presentFrameWithDt:(float)dt force:(BOOL)force;
+- (void)openEmbeddedWebViewUrl:(NSString *)urlString title:(NSString *)titleString;
+- (void)updateEmbeddedWebViewFrameX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w height:(CGFloat)h alpha:(CGFloat)alpha;
+- (void)reloadEmbeddedWebViewFallbackUrl:(NSString *)fallbackUrl;
+- (void)closeEmbeddedWebView;
 @end
 
 @interface EuvViewController : UIViewController
@@ -1023,9 +1029,27 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
     NSString *k = kind ? [NSString stringWithUTF8String:kind] : @"";
     NSString *a1 = arg1 ? [NSString stringWithUTF8String:arg1] : @"";
     NSString *a2 = arg2 ? [NSString stringWithUTF8String:arg2] : @"";
-    NSLog(@"[euv-native] ios action kind=%@ arg1=%@ arg2=%@", k, a1, a2);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if ([k isEqualToString:@"ime"]) {
+    BOOL isFrameSync = [k isEqualToString:@"webview"] && [a1 isEqualToString:@"frame"];
+    if (!isFrameSync) {
+        NSLog(@"[euv-native] ios action kind=%@ arg1=%@ arg2=%@", k, a1, a2);
+    }
+    dispatch_block_t runBlock = ^{
+        if ([k isEqualToString:@"webview"]) {
+            EuvCanvasView *v = gEuvActiveCanvasView;
+            if (!v) return;
+            if ([a1 isEqualToString:@"close"]) {
+                [v closeEmbeddedWebView];
+            } else if ([a1 isEqualToString:@"reload"]) {
+                [v reloadEmbeddedWebViewFallbackUrl:a2];
+            } else if ([a1 isEqualToString:@"frame"]) {
+                float fx = 0.0f, fy = 0.0f, fw = 0.0f, fh = 0.0f, fa = 0.0f;
+                if (sscanf(a2.UTF8String, "%f,%f,%f,%f,%f", &fx, &fy, &fw, &fh, &fa) == 5) {
+                    [v updateEmbeddedWebViewFrameX:(CGFloat)fx y:(CGFloat)fy width:(CGFloat)fw height:(CGFloat)fh alpha:(CGFloat)fa];
+                }
+            } else if (a1.length > 0) {
+                [v openEmbeddedWebViewUrl:a1 title:a2];
+            }
+        } else if ([k isEqualToString:@"ime"]) {
             EuvCanvasView *v = gEuvActiveCanvasView;
             if (v) {
                 if ([a1 isEqualToString:@"show"]) {
@@ -1073,7 +1097,12 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
                 }
             }];
         }
-    });
+    };
+    if ([k isEqualToString:@"webview"] && [NSThread isMainThread]) {
+        runBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), runBlock);
+    }
     return 1;
 }
 
@@ -1198,6 +1227,12 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) double maxRenderMs;
 @property (nonatomic, assign) uint64_t droppedFrames;
 @property (nonatomic, strong) CMMotionManager *motionManager;
+@property (nonatomic, strong) UIView *webContainerView;
+@property (nonatomic, strong) WKWebView *embeddedWebView;
+@property (nonatomic, strong) UIProgressView *webProgressView;
+@property (nonatomic, copy) NSString *activeWebUrl;
+@property (nonatomic, assign) BOOL webSheetOpen;
+@property (nonatomic, assign) NSUInteger webNavGeneration;
 @end
 
 @implementation EuvCanvasView
@@ -1273,6 +1308,18 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (void)shutdownSession {
+    [self closeEmbeddedWebView];
+    if (_embeddedWebView) {
+        _embeddedWebView.navigationDelegate = nil;
+        _embeddedWebView.UIDelegate = nil;
+        [_embeddedWebView removeFromSuperview];
+        _embeddedWebView = nil;
+    }
+    if (_webContainerView) {
+        [_webContainerView removeFromSuperview];
+        _webContainerView = nil;
+    }
+    _webProgressView = nil;
     [self stopDeviceMotionUpdates];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_displayLink) {
@@ -2299,6 +2346,223 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     euv_ios_key_down(_handle, 1);
 }
 
+- (void)ensureEmbeddedWebView {
+    if (_webContainerView && _embeddedWebView) return;
+    _webContainerView = [[UIView alloc] initWithFrame:CGRectZero];
+    _webContainerView.backgroundColor = [UIColor clearColor];
+    _webContainerView.clipsToBounds = YES;
+    _webContainerView.hidden = YES;
+    _webContainerView.alpha = 0.0;
+    _webContainerView.userInteractionEnabled = NO;
+
+    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    cfg.allowsInlineMediaPlayback = YES;
+    cfg.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
+    _embeddedWebView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:cfg];
+    _embeddedWebView.navigationDelegate = self;
+    _embeddedWebView.UIDelegate = self;
+    _embeddedWebView.allowsBackForwardNavigationGestures = YES;
+    _embeddedWebView.opaque = NO;
+    _embeddedWebView.backgroundColor = [UIColor clearColor];
+    _embeddedWebView.scrollView.backgroundColor = [UIColor clearColor];
+    _embeddedWebView.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+    [_webContainerView addSubview:_embeddedWebView];
+
+    _webProgressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
+    _webProgressView.trackTintColor = [UIColor clearColor];
+    _webProgressView.progressTintColor = [UIColor systemBlueColor];
+    _webProgressView.hidden = YES;
+    _webProgressView.progress = 0.0f;
+    [_webContainerView addSubview:_webProgressView];
+
+    [self addSubview:_webContainerView];
+}
+
+- (void)openEmbeddedWebViewUrl:(NSString *)urlString title:(NSString *)titleString {
+    (void)titleString;
+    NSURL *targetUrl = [NSURL URLWithString:urlString];
+    NSString *scheme = targetUrl.scheme.lowercaseString;
+    if (!targetUrl || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+        return;
+    }
+    [self ensureEmbeddedWebView];
+    _webSheetOpen = YES;
+    [self bringSubviewToFront:_webContainerView];
+    if (![_activeWebUrl isEqualToString:urlString]) {
+        _webNavGeneration += 1;
+        _activeWebUrl = [urlString copy];
+        _embeddedWebView.backgroundColor = [UIColor clearColor];
+        _embeddedWebView.scrollView.backgroundColor = [UIColor clearColor];
+        _webProgressView.hidden = NO;
+        [_webProgressView setProgress:0.20f animated:NO];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:targetUrl
+                                                           cachePolicy:NSURLRequestUseProtocolCachePolicy
+                                                       timeoutInterval:20.0];
+        [_embeddedWebView loadRequest:req];
+    }
+}
+
+- (void)updateEmbeddedWebViewFrameX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w height:(CGFloat)h alpha:(CGFloat)alpha {
+    if (!_webSheetOpen || !_webContainerView || !_embeddedWebView) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (w < 1.0 || h < 1.0 || alpha <= 0.005) {
+        _webContainerView.hidden = YES;
+        _webContainerView.alpha = 0.0;
+        _webContainerView.userInteractionEnabled = NO;
+    } else {
+        _webContainerView.hidden = NO;
+        _webContainerView.frame = CGRectMake(x, y, w, h);
+        _webContainerView.alpha = alpha;
+        _webContainerView.userInteractionEnabled = (alpha >= 0.98);
+        _embeddedWebView.frame = _webContainerView.bounds;
+        _webProgressView.frame = CGRectMake(0.0, 0.0, w, 2.5);
+    }
+    [CATransaction commit];
+}
+
+- (void)reloadEmbeddedWebViewFallbackUrl:(NSString *)fallbackUrl {
+    if (!_webSheetOpen || !_embeddedWebView) return;
+    _webNavGeneration += 1;
+    _webProgressView.hidden = NO;
+    [_webProgressView setProgress:0.20f animated:NO];
+    if (_embeddedWebView.URL && ![[_embeddedWebView.URL.absoluteString lowercaseString] isEqualToString:@"about:blank"]) {
+        [_embeddedWebView reload];
+    } else if (fallbackUrl.length > 0) {
+        _activeWebUrl = nil;
+        [self openEmbeddedWebViewUrl:fallbackUrl title:@""];
+    }
+}
+
+- (void)closeEmbeddedWebView {
+    _webSheetOpen = NO;
+    _webNavGeneration += 1;
+    _activeWebUrl = nil;
+    if (_webProgressView) {
+        _webProgressView.hidden = YES;
+        _webProgressView.progress = 0.0f;
+    }
+    if (_embeddedWebView) {
+        [_embeddedWebView stopLoading];
+        [_embeddedWebView loadHTMLString:@"" baseURL:nil];
+        _embeddedWebView.backgroundColor = [UIColor clearColor];
+        _embeddedWebView.scrollView.backgroundColor = [UIColor clearColor];
+    }
+    if (_webContainerView) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _webContainerView.hidden = YES;
+        _webContainerView.alpha = 0.0;
+        _webContainerView.userInteractionEnabled = NO;
+        [CATransaction commit];
+    }
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    (void)webView;
+    NSURL *url = navigationAction.request.URL;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"about"] || [scheme isEqualToString:@"data"]) {
+        decisionHandler(WKNavigationActionPolicyAllow);
+        return;
+    }
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    decisionHandler(WKNavigationActionPolicyCancel);
+}
+
+- (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration forNavigationAction:(WKNavigationAction *)navigationAction windowFeatures:(WKWindowFeatures *)windowFeatures {
+    (void)configuration;
+    (void)windowFeatures;
+    if (navigationAction.targetFrame == nil && navigationAction.request.URL) {
+        [webView loadRequest:navigationAction.request];
+    }
+    return nil;
+}
+
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (!_webSheetOpen) return;
+    if (webView.URL && [[webView.URL.absoluteString lowercaseString] isEqualToString:@"about:blank"]) return;
+    if (_webProgressView) {
+        _webProgressView.hidden = NO;
+        [_webProgressView setProgress:0.35f animated:YES];
+    }
+}
+
+- (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (!_webSheetOpen) return;
+    if (webView.URL && [[webView.URL.absoluteString lowercaseString] isEqualToString:@"about:blank"]) return;
+    webView.backgroundColor = [UIColor systemBackgroundColor];
+    webView.scrollView.backgroundColor = [UIColor systemBackgroundColor];
+    if (_webProgressView) {
+        [_webProgressView setProgress:0.75f animated:YES];
+    }
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (!_webSheetOpen) return;
+    if (webView.URL && [[webView.URL.absoluteString lowercaseString] isEqualToString:@"about:blank"]) return;
+    if (_webProgressView) {
+        NSUInteger finishedGen = _webNavGeneration;
+        [_webProgressView setProgress:1.0f animated:YES];
+        __weak EuvCanvasView *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            EuvCanvasView *strongSelf = weakSelf;
+            if (strongSelf && strongSelf.webProgressView && strongSelf.webNavGeneration == finishedGen) {
+                strongSelf.webProgressView.hidden = YES;
+                strongSelf.webProgressView.progress = 0.0f;
+            }
+        });
+    }
+}
+
+- (void)presentWebViewError:(NSError *)error inWebView:(WKWebView *)webView {
+    if (!error || error.code == NSURLErrorCancelled) {
+        return;
+    }
+    if (_webProgressView) {
+        _webProgressView.hidden = YES;
+        _webProgressView.progress = 0.0f;
+    }
+    if (!_webSheetOpen) return;
+    webView.backgroundColor = [UIColor systemBackgroundColor];
+    webView.scrollView.backgroundColor = [UIColor systemBackgroundColor];
+    NSString *failedUrl = _activeWebUrl ?: @"";
+    NSString *escUrl = [[failedUrl stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"]
+        stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    NSString *escMsg = [[error.localizedDescription ?: @"Unable to load webpage." stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"]
+        stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    NSString *jsUrl = [failedUrl stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+    NSString *html = [NSString stringWithFormat:
+        @"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+         "<style>:root{color-scheme:light dark}body{margin:0;padding:24px;font-family:-apple-system,sans-serif;background:Canvas;color:CanvasText}"
+         ".card{border:1px solid rgba(127,127,127,.25);border-radius:12px;padding:18px;max-width:480px}"
+         "h3{margin:0 0 8px;font-size:16px}p{margin:0 0 12px;font-size:13px;opacity:.78;word-break:break-all}"
+         "button{border:0;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;background:#2563eb;color:#fff}</style>"
+         "</head><body><div class='card'><h3>Page Load Failed</h3><p>%@</p><p>%@</p>"
+         "<button onclick=\"window.location.href='%@'\">Retry</button></div></body></html>",
+        escMsg, escUrl, jsUrl];
+    [webView loadHTMLString:html baseURL:nil];
+}
+
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)navigation;
+    [self presentWebViewError:error inWebView:webView];
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)navigation;
+    [self presentWebViewError:error inWebView:webView];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (_webSheetOpen && _activeWebUrl.length > 0) {
+        [webView reload];
+    }
+}
+
 @end
 
 @implementation EuvViewController
@@ -2623,8 +2887,8 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.49.2</string>
-    <key>CFBundleVersion</key><string>12</string>
+    <key>CFBundleShortVersionString</key><string>0.49.3</string>
+    <key>CFBundleVersion</key><string>13</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -2694,7 +2958,7 @@ python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon60x60@
 python3 "${REPO_ROOT}/scripts/env/generate-icon.py" "${APP_BUNDLE}/AppIcon.png" 1024 "${EUV_APP_ICON:-}"
 "${CLANG}" -arch arm64 -isysroot "${SDK_PATH}" -mios-simulator-version-min=17.0 -fobjc-arc \
   "${BUILD_DIR}/main.m" "${STATIC_LIB}" \
-  -framework UIKit -framework UserNotifications -framework CoreMotion -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
+  -framework UIKit -framework WebKit -framework UserNotifications -framework CoreMotion -framework Metal -framework CoreGraphics -framework QuartzCore -framework CoreText -framework CoreFoundation -framework Foundation \
   -o "${APP_BUNDLE}/EuvShowcase"
 strip -x "${APP_BUNDLE}/EuvShowcase"
 codesign --force --sign - "${APP_BUNDLE}"

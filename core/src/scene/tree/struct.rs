@@ -144,6 +144,11 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) pending_scroll_into_view: Vec<NodeId>,
+    /// Active embedded WebView viewport container node synchronized with the host overlay while visible.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_webview_node: Option<NodeId>,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

@@ -356,3 +356,48 @@ pub(crate) const ERR_MACOS_METAL_DIRECT_UNAVAILABLE: &str =
 /// Error message when software `CGImage` presentation is requested with a null `CALayer` handle.
 pub(crate) const ERR_MACOS_LAYER_MISSING: &str =
     "macOS software presentation requires a live CALayer handle";
+
+/// Objective-C class name for WebKit `WKWebView`.
+pub(crate) const OBJC_CLS_WK_WEB_VIEW: &str = "WKWebView\0";
+
+/// Objective-C class name for Foundation `NSURL`.
+pub(crate) const OBJC_CLS_NS_URL: &str = "NSURL\0";
+
+/// Objective-C class name for Foundation `NSURLRequest`.
+pub(crate) const OBJC_CLS_NS_URL_REQUEST: &str = "NSURLRequest\0";
+
+/// Objective-C selector for `initWithFrame:` on `NSView` / `WKWebView`.
+pub(crate) const OBJC_SEL_INIT_WITH_FRAME: &str = "initWithFrame:\0";
+
+/// Objective-C selector for `addSubview:` on `NSView`.
+pub(crate) const OBJC_SEL_ADD_SUBVIEW: &str = "addSubview:\0";
+
+/// Objective-C selector for `removeFromSuperview` on `NSView`.
+pub(crate) const OBJC_SEL_REMOVE_FROM_SUPERVIEW: &str = "removeFromSuperview\0";
+
+/// Objective-C selector for `URLWithString:` on `NSURL`.
+pub(crate) const OBJC_SEL_URL_WITH_STRING: &str = "URLWithString:\0";
+
+/// Objective-C selector for `requestWithURL:` on `NSURLRequest`.
+pub(crate) const OBJC_SEL_REQUEST_WITH_URL: &str = "requestWithURL:\0";
+
+/// Objective-C selector for `loadRequest:` on `WKWebView`.
+pub(crate) const OBJC_SEL_LOAD_REQUEST: &str = "loadRequest:\0";
+
+/// Objective-C selector for `reload` on `WKWebView`.
+pub(crate) const OBJC_SEL_WEBVIEW_RELOAD: &str = "reload\0";
+
+/// Objective-C selector for `stopLoading` on `WKWebView`.
+pub(crate) const OBJC_SEL_STOP_LOADING: &str = "stopLoading\0";
+
+/// Objective-C selector for `setFrame:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_VIEW_FRAME: &str = "setFrame:\0";
+
+/// Objective-C selector for `setAlphaValue:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_ALPHA_VALUE: &str = "setAlphaValue:\0";
+
+/// Objective-C selector for `setHidden:` on `NSView`.
+pub(crate) const OBJC_SEL_SET_HIDDEN: &str = "setHidden:\0";
+
+/// Objective-C selector for `release` on retained Cocoa objects.
+pub(crate) const OBJC_SEL_OBJC_RELEASE: &str = "release\0";

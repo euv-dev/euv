@@ -19,6 +19,9 @@ pub const SHELL_TOPBAR_SAFE_TOP_GAP: f32 = 2.0;
 /// Bottom breathing gap in logical pixels below top-bar controls when a non-zero top safe-area inset is active.
 pub const SHELL_TOPBAR_SAFE_BOTTOM_GAP: f32 = 6.0;
 
+/// Compact bottom breathing padding in logical pixels below the last sidebar item when no bottom safe-area inset is active (`SPACE_SM`).
+pub const SIDEBAR_BOTTOM_SPACER_PX: f32 = 8.0;
+
 /// Separator rendered between the brand title and live route breadcrumb inside the Desktop top header bar.
 pub(crate) const SHELL_BREADCRUMB_SEP: &str = "/";
 

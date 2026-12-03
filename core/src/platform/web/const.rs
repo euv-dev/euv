@@ -446,3 +446,24 @@ pub(crate) const WEB_METHOD_CATCH: &str = "catch";
 
 /// Empty JS no-op function body used as a `Promise.catch` handler.
 pub(crate) const WEB_JS_NOOP_BODY: &str = "";
+
+/// HTML `<iframe>` tag name used for embedded bottom-sheet WebView hosting on WebAssembly.
+pub(crate) const WEB_TAG_IFRAME: &str = "iframe";
+
+/// DOM id assigned to the active embedded WebView sheet `<iframe>` overlay.
+pub(crate) const WEB_WEBVIEW_IFRAME_ID: &str = "euv-webview-sheet-frame";
+
+/// HTML `src` attribute name for embedded WebView navigation.
+pub(crate) const WEB_ATTR_SRC: &str = "src";
+
+/// HTML `title` attribute name for accessible embedded WebView labeling.
+pub(crate) const WEB_ATTR_TITLE: &str = "title";
+
+/// HTML `referrerpolicy` attribute name applied to embedded WebView iframes.
+pub(crate) const WEB_ATTR_REFERRER_POLICY: &str = "referrerpolicy";
+
+/// Referrer policy value limiting cross-origin leakage from embedded WebView iframes.
+pub(crate) const WEB_REFERRER_POLICY_STRICT: &str = "strict-origin-when-cross-origin";
+
+/// Initial hidden inline style applied to an embedded WebView `<iframe>` before its first layout frame sync.
+pub(crate) const WEB_WEBVIEW_HIDDEN_STYLE: &str = "position:fixed;left:0;top:0;width:0;height:0;border:0;z-index:20;background:#ffffff;display:none;pointer-events:none;opacity:0;";

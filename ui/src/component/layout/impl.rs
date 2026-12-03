@@ -568,6 +568,23 @@ impl EuvAppShell {
         self
     }
 
+    /// Resolves unified bottom padding for both the desktop `nav_rail` and mobile `drawer_scroll` containers.
+    ///
+    /// Preserves a compact `SIDEBAR_BOTTOM_SPACER_PX` (`8.0px`) margin on rectangular viewports while respecting
+    /// `bottom_inset` without double-stacking extra padding on top of hardware safe areas.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Active bottom safe-area inset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Bottom clearance in logical pixels below the last sidebar item.
+    #[must_use]
+    pub(crate) fn resolve_sidebar_bottom_padding(bottom_inset: f32) -> f32 {
+        bottom_inset.max(0.0).max(SIDEBAR_BOTTOM_SPACER_PX)
+    }
+
     /// Applies either frameless safe-area rail presentation (zero border, background, shadow, and host padding) or the canonical floating bottom capsule surface onto `bottom_bar_host`.
     ///
     /// # Arguments
@@ -1460,17 +1477,6 @@ impl EuvAppShell {
         } else {
             euv_brand_badges.push(drawer_brand_badge);
         }
-        let view_fifth_style: Style = style! {
-            Display::None
-            Width(Length::Percent(100.0))
-            Height(Length::Px(0.0))
-            FlexShrink(0.0)
-        };
-        let sidebar_safe_spacer: NodeId = view! {
-            view {
-                style: view_fifth_style
-            }
-        };
         let desktop_brand_cursor: CursorIcon = if has_custom_brand_action {
             CursorIcon::Pointer
         } else {
@@ -2472,18 +2478,7 @@ impl EuvAppShell {
                 let dock_bottom: Option<f32> = chrome.get_dock_bottom();
                 let dock_hide_dx: f32 = chrome.get_dock_hide_dx();
                 let dock_hide_dy: f32 = chrome.get_dock_hide_dy();
-                let base_stage_insets: Edges = chrome.get_route_stage_insets();
-                let stage_top: f32 = if overlay_top_bar && !chrome.get_top_bar_in_safe_area() {
-                    chrome.get_mobile_header_top_inset()
-                } else {
-                    base_stage_insets.get_top()
-                };
-                let route_stage_insets: Edges = Edges::new(
-                    stage_top,
-                    base_stage_insets.get_right(),
-                    base_stage_insets.get_bottom(),
-                    base_stage_insets.get_left(),
-                );
+                let route_stage_insets: Edges = chrome.get_route_stage_insets();
                 let active_top_h: f32 = if is_desktop {
                     desktop_bar_h
                 } else {
@@ -2558,22 +2553,8 @@ impl EuvAppShell {
                                     .set_flex_shrink(0.0);
                             }
                         }
-                        let cur_sp: Option<NodeId> = tree
-                            .get_node(sidebar_safe_spacer)
-                            .and_then(SceneNode::parent_id);
-                        if cur_sp != Some(target_sidebar_parent) || reparented_sidebar {
-                            tree.append_child(target_sidebar_parent, sidebar_safe_spacer);
-                        }
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let mask_all: u16 = dirty_l | DIRTY_PAINT;
-                        if let Some(sp_n) = tree.get_node_mut(sidebar_safe_spacer) {
-                            sp_n.get_mut_style()
-                                .get_mut_layout()
-                                .set_display(Display::None)
-                                .set_height(Length::Px(0.0))
-                                .set_flex_shrink(0.0);
-                            tree.mark_dirty(sidebar_safe_spacer, mask_all);
-                        }
                         tree.mark_dirty(sidebar, mask_all);
                         scratch_children.clear();
                         if tree.get_node(sidebar).is_some() {
@@ -2712,6 +2693,8 @@ impl EuvAppShell {
                             };
                             let rail_left_pad: f32 =
                                 (SPACE_SM + left_inset).max(mobile_bar_pad.get_left());
+                            let rail_bottom_pad: f32 =
+                                Self::resolve_sidebar_bottom_padding(bottom_inset);
                             item_count_19
                                 .get_mut_style()
                                 .get_mut_layout()
@@ -2722,7 +2705,7 @@ impl EuvAppShell {
                                 .set_padding(Edges::new(
                                     rail_top_pad,
                                     SPACE_SM,
-                                    SPACE_SM + 4.0 + bottom_inset,
+                                    rail_bottom_pad,
                                     rail_left_pad,
                                 ));
                             tree.mark_dirty(nav_rail, mask_all);
@@ -2741,8 +2724,22 @@ impl EuvAppShell {
                         };
                         let page_top_pad: f32 = main_pad + overlay_top_pad;
                         let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
-                        let page_edges: Edges =
-                            Edges::new(page_top_pad, main_pad, main_bottom_pad, main_pad);
+                        let extra_stage_left: f32 = if is_desktop || is_fullscreen {
+                            0.0
+                        } else {
+                            (left_inset - route_stage_insets.get_left()).max(0.0)
+                        };
+                        let extra_stage_right: f32 = if is_fullscreen {
+                            0.0
+                        } else {
+                            (right_inset - route_stage_insets.get_right()).max(0.0)
+                        };
+                        let page_edges: Edges = Edges::new(
+                            page_top_pad,
+                            main_pad + extra_stage_right,
+                            main_bottom_pad,
+                            main_pad + extra_stage_left,
+                        );
                         deferred_page_edges = Some(page_edges);
                         if let Some(cn) = tree.get_node_mut(content_column) {
                             cn.get_mut_style()
@@ -2977,17 +2974,21 @@ impl EuvAppShell {
                                 bottom_inset,
                             ));
                             let drawer_bw: f32 = live_layout_tok.get_geometry().get_border_width();
+                            let drawer_inner_h: f32 = (drawer_vp_h - drawer_bw * 2.0).max(0.0);
                             let drawer_top_pad: f32 = (top_logo_y - drawer_bw).max(0.0);
                             let drawer_left_pad: f32 =
                                 (top_logo_x - drawer_portal_left - drawer_bw).max(0.0);
+                            let drawer_bottom_pad: f32 =
+                                (Self::resolve_sidebar_bottom_padding(bottom_inset) - drawer_bw)
+                                    .max(0.0);
                             item_count_29
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(drawer_vp_h))
+                                .set_height(Length::Px(drawer_inner_h))
                                 .set_padding(Edges::new(
                                     drawer_top_pad,
                                     SPACE_SM,
-                                    SPACE_MD + bottom_inset,
+                                    drawer_bottom_pad,
                                     drawer_left_pad,
                                 ));
                             tree.mark_dirty(drawer_scroll, mask_all);
@@ -3443,15 +3444,12 @@ impl EuvAppShell {
                                 drawer_logo_anchor_theme.get();
                             let d_top: f32 = (logo_y - next_bw).max(0.0);
                             let d_left: f32 = (logo_x - portal_l - next_bw).max(0.0);
+                            let d_bottom: f32 =
+                                (Self::resolve_sidebar_bottom_padding(bot_in) - next_bw).max(0.0);
                             drawer_scroll_node
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_padding(Edges::new(
-                                    d_top,
-                                    SPACE_SM,
-                                    SPACE_MD + bot_in,
-                                    d_left,
-                                ));
+                                .set_padding(Edges::new(d_top, SPACE_SM, d_bottom, d_left));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                         }
@@ -3692,10 +3690,14 @@ impl EuvAppShell {
                                 tree.mark_dirty(drawer_panel, dirty_l | DIRTY_PAINT);
                             }
                             if let Some(item_count_59) = tree.get_node_mut(drawer_scroll) {
+                                let drawer_bw: f32 = live_tokens_untracked(tokens)
+                                    .get_geometry()
+                                    .get_border_width();
+                                let drawer_inner_h: f32 = (vp_h - drawer_bw * 2.0).max(0.0);
                                 item_count_59
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_height(Length::Px(vp_h));
+                                    .set_height(Length::Px(drawer_inner_h));
                                 tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                             }
                             let cur_y: f32 = tree
