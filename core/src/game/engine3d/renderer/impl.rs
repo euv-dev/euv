@@ -1825,6 +1825,8 @@ impl Default for Renderer3D {
             sky_lut: Vec::new(),
             sky_lut_key: 0,
             aces_lut: Self::build_aces3d_lut(),
+            reserved_object_cap: 0,
+            reserved_mesh_cap: 0,
         }
     }
 }
@@ -2539,7 +2541,8 @@ impl Renderer3D {
         let inv_sun: Vec3 = frame_context.inv_sun_dir;
         let soft_rays: [(Vec3, Vec3); 16] = frame_context.soft_shadow_rays;
         let frame_idx_cur: usize = frame_context.frame_index;
-        let gi_ring_offset: usize = (frame_idx_cur & 3) * 4;
+        let _: usize = frame_idx_cur;
+        let gi_ring_offset: usize = 0;
         let mut local_depth_uninit: [MaybeUninit<f32>;
             ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX] =
             [const { MaybeUninit::uninit() }; ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX];
@@ -2709,6 +2712,11 @@ impl Renderer3D {
                     let mut out_refl: [Vec3; 4] = [frame_context.sun.get_sky_horizon(); 4];
                     let mut out_gi: [Vec3; 4] = [Vec3::zero(); 4];
                     let mut out_ao: [f32; 4] = [1.0; 4];
+                    let mut prev_valid_mask: u8 = 0;
+                    let mut prev_shadow_4: [f32; 4] = [1.0; 4];
+                    let mut prev_refl_4: [Vec3; 4] = [frame_context.sun.get_sky_horizon(); 4];
+                    let mut prev_gi_4: [Vec3; 4] = [Vec3::zero(); 4];
+                    let mut prev_ao_4: [f32; 4] = [1.0; 4];
                     for lane in 0..4 {
                         let (gx, gy): (usize, usize) = coords[lane];
                         if gx >= gx1 || gy >= gy1 {
@@ -2742,17 +2750,28 @@ impl Renderer3D {
                         origin_4[lane] = origin;
                         normal_4[lane] = tri.shade_n;
                         ray_vec_4[lane] = ray_vec;
-                        if reuse_block
+                        if (reuse_block || inputs.same_camera_pose)
                             && let Some(prev) = inputs.prev_probes
-                            && let Some(reproj) = LumenRadianceCache::reproject_world_to_prev_probe(
-                                world_p,
-                                &inputs.prev_view_proj,
-                                inputs.prev_render_dims,
-                                (inputs.prev_rt_step, inputs.prev_gw, inputs.prev_gh),
-                            )
                         {
-                            let prev_idx: usize = reproj.get_prev_index();
-                            if prev_idx < prev.valid.len() && prev.valid[prev_idx] != 0 {
+                            let reproj_cand: Option<(usize, f32)> = if inputs.same_camera_pose {
+                                Some((pidx, depth))
+                            } else {
+                                LumenRadianceCache::reproject_world_to_prev_probe(
+                                    world_p,
+                                    &inputs.prev_view_proj,
+                                    inputs.prev_render_dims,
+                                    (inputs.prev_rt_step, inputs.prev_gw, inputs.prev_gh),
+                                )
+                                .map(
+                                    |reproj: LumenReprojectedProbe| {
+                                        (reproj.get_prev_index(), reproj.get_prev_depth())
+                                    },
+                                )
+                            };
+                            if let Some((prev_idx, reproj_depth)) = reproj_cand
+                                && prev_idx < prev.valid.len()
+                                && prev.valid[prev_idx] != 0
+                            {
                                 let wdx: f32 = world_p.get_x() - prev.world_x[prev_idx];
                                 let wdy: f32 = world_p.get_y() - prev.world_y[prev_idx];
                                 let wdz: f32 = world_p.get_z() - prev.world_z[prev_idx];
@@ -2765,26 +2784,36 @@ impl Renderer3D {
                                     ),
                                 );
                                 let max_wdist: f32 = depth.mul_add(0.018, 0.30);
-                                let d_tol: f32 = reproj.get_prev_depth().mul_add(0.08, 0.25);
+                                let d_tol: f32 = reproj_depth.mul_add(0.08, 0.25);
                                 if wdist_sq <= max_wdist * max_wdist
                                     && ndot >= 0.94
-                                    && (reproj.get_prev_depth() - prev.depth[prev_idx]).abs()
-                                        <= d_tol
+                                    && (reproj_depth - prev.depth[prev_idx]).abs() <= d_tol
                                 {
-                                    out_shadow[lane] = prev.shadow[prev_idx];
-                                    out_refl[lane] = Vec3::new(
+                                    let p_sh: f32 = prev.shadow[prev_idx];
+                                    let p_rf: Vec3 = Vec3::new(
                                         prev.refl_r[prev_idx],
                                         prev.refl_g[prev_idx],
                                         prev.refl_b[prev_idx],
                                     );
-                                    out_gi[lane] = Vec3::new(
+                                    let p_gi: Vec3 = Vec3::new(
                                         prev.gi_r[prev_idx],
                                         prev.gi_g[prev_idx],
                                         prev.gi_b[prev_idx],
                                     );
-                                    out_ao[lane] = prev.ao[prev_idx];
-                                    reproj_hits += 1;
-                                    continue;
+                                    let p_ao: f32 = prev.ao[prev_idx];
+                                    if reuse_block {
+                                        out_shadow[lane] = p_sh;
+                                        out_refl[lane] = p_rf;
+                                        out_gi[lane] = p_gi;
+                                        out_ao[lane] = p_ao;
+                                        reproj_hits += 1;
+                                        continue;
+                                    }
+                                    prev_valid_mask |= bit;
+                                    prev_shadow_4[lane] = p_sh;
+                                    prev_refl_4[lane] = p_rf;
+                                    prev_gi_4[lane] = p_gi;
+                                    prev_ao_4[lane] = p_ao;
                                 }
                             }
                         }
@@ -2799,10 +2828,7 @@ impl Renderer3D {
                             out_gi[lane] = out_gi[lane].add(local_irrad);
                         }
                         let pattern: usize = (gx & 1) | ((gy & 1) << 1);
-                        let blue_slot: usize = (gx.wrapping_mul(73)
-                            ^ gy.wrapping_mul(151)
-                            ^ frame_idx_cur.wrapping_mul(11))
-                            & 15;
+                        let blue_slot: usize = (gx.wrapping_mul(73) ^ gy.wrapping_mul(151)) & 15;
                         if tri.n_dot_l > 0.02 {
                             if inputs.use_vsm_far_shadows
                                 && depth > 42.0
@@ -2833,7 +2859,7 @@ impl Renderer3D {
                             let view_in: Vec3 = ray_vec.normalize();
                             let rdir: Vec3 = view_in.reflect(tri.shade_n).normalize();
                             refl_dir_4[lane] = rdir;
-                            if depth > 64.0 {
+                            if depth > 52.0 || (tri.mat_refl < 0.30 && depth > 34.0) {
                                 out_refl[lane] =
                                     Self::sample_sky_lut(inputs.sky_lut, rdir, &frame_context.sun);
                             } else {
@@ -2852,10 +2878,20 @@ impl Renderer3D {
                             }
                         }
                         if use_soft_shadows {
-                            if depth > 52.0 {
+                            if depth > 48.0 {
                                 out_gi[lane] = out_gi[lane]
                                     .add(frame_context.sun.get_sky_horizon().scale(0.18));
                                 out_ao[lane] = 0.88;
+                            } else if depth > 22.0
+                                && let Some(cache) = inputs.lumen_cache
+                                && let Some((cached_irrad, cached_ao, _)) = cache.lookup(
+                                    world_p,
+                                    tri.shade_n,
+                                    frame_context.camera_position,
+                                )
+                            {
+                                out_gi[lane] = out_gi[lane].add(cached_irrad.scale(0.36));
+                                out_ao[lane] = cached_ao;
                             } else {
                                 let quad: [(Vec3, Vec3); 4] = if gi_cache[0].0 == tid {
                                     gi_cache[0].1
@@ -3060,6 +3096,20 @@ impl Renderer3D {
                                 }
                             }
                         }
+                    }
+                    let mut blend_m: u8 = prev_valid_mask;
+                    while blend_m != 0 {
+                        let lane: usize = blend_m.trailing_zeros() as usize;
+                        blend_m &= blend_m - 1;
+                        let sh_diff: f32 = (out_shadow[lane] - prev_shadow_4[lane]).abs();
+                        let sh_w: f32 = if sh_diff > 0.35 { 0.85 } else { 0.42 };
+                        out_shadow[lane] =
+                            prev_shadow_4[lane] + (out_shadow[lane] - prev_shadow_4[lane]) * sh_w;
+                        let rf_delta: f32 = out_refl[lane].sub(prev_refl_4[lane]).length_sq();
+                        let rf_w: f32 = if rf_delta > 0.45 { 0.85 } else { 0.45 };
+                        out_refl[lane] = prev_refl_4[lane].lerp(out_refl[lane], rf_w);
+                        out_gi[lane] = prev_gi_4[lane].lerp(out_gi[lane], 0.42);
+                        out_ao[lane] = prev_ao_4[lane] + (out_ao[lane] - prev_ao_4[lane]) * 0.42;
                     }
                     let mut vm: u8 = valid_mask;
                     while vm != 0 {
@@ -4323,24 +4373,8 @@ impl Renderer3D {
         let tw_v: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
         let curb_w: f32 = tc * tc * (3.0 - 2.0 * tc);
         let walk_w: f32 = tw_v * tw_v * (3.0 - 2.0 * tw_v);
-        let om_curb: f32 = 1.0 - curb_w;
         let tm: f32 = ((depth - 22.0) * (1.0 / 48.0)).clamp(0.0, 1.0);
         let micro_fade: f32 = 1.0 - (tm * tm * (3.0 - 2.0 * tm));
-        let p_coarse: f32 = Self::sky_value_noise(wpx * 0.14 + 3.1, wpz * 0.08 - 1.7);
-        let p_fine: f32 = Self::sky_value_noise(wpx * 0.38 - 5.4, wpz * 0.24 + 2.9);
-        let track_inner: f32 = (1.0 - ((abs_x - 3.65).abs() * 0.85).clamp(0.0, 1.0)).powi(2);
-        let track_outer: f32 = (1.0 - ((abs_x - 6.85).abs() * 0.95).clamp(0.0, 1.0)).powi(2);
-        let tire_wear: f32 = (track_inner + track_outer).clamp(0.0, 1.0) * om_curb;
-        let gutter_band: f32 = (1.0 - ((abs_x - 9.75).abs() * 2.8).clamp(0.0, 1.0)) * om_curb;
-        let center_crown: f32 = (1.0 - (abs_x * 0.65).clamp(0.0, 1.0)) * om_curb;
-        let puddle_raw: f32 =
-            p_coarse.mul_add(0.66, p_fine * 0.34) + tire_wear * 0.14 + gutter_band * 0.16
-                - center_crown * 0.24;
-        let tp_fade: f32 = ((depth - 48.0) * (1.0 / 72.0)).clamp(0.0, 1.0);
-        let puddle_fade: f32 = 1.0 - tp_fade * tp_fade * (3.0 - 2.0 * tp_fade);
-        let tp: f32 = ((puddle_raw - 0.44) * 2.15).clamp(0.0, 1.0);
-        let puddle: f32 = tp * tp * (3.0 - 2.0 * tp) * om_curb * puddle_fade;
-        let dry_mask: f32 = 1.0 - puddle;
         let gx1: i32 = (wpx * 4.3).floor() as i32;
         let gz1: i32 = (wpz * 4.3).floor() as i32;
         let gx2: i32 = (wpx * 10.7).floor() as i32;
@@ -4350,6 +4384,54 @@ impl Renderer3D {
             ^ (gx2.wrapping_mul(127_412_617))
             ^ (gz2.wrapping_mul(265_443_576))) as u32;
         let grain_n: f32 = ((h_grain & 15) as f32) * (1.0 / 15.0) - 0.5;
+        if walk_w >= 0.9999 {
+            let tile_u: f32 = (wpx * 0.45) - (wpx * 0.45).floor();
+            let tile_v: f32 = (wpz * 0.45) - (wpz * 0.45).floor();
+            let tile_seam: f32 = if tile_u < 0.045 || tile_v < 0.045 {
+                0.72
+            } else {
+                1.0
+            };
+            let walk_col: Vec3 =
+                Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
+            let prom_dx: f32 = (abs_x - (CITY_ISLAND_HALF_X - 4.8)).max(0.0);
+            let prom_dz: f32 = ((CITY_ISLAND_Z_MIN + 5.4) - wpz)
+                .max(0.0)
+                .max((wpz - (CITY_ISLAND_Z_MAX - 5.4)).max(0.0));
+            if prom_dx == 0.0 && prom_dz == 0.0 {
+                return (walk_col, 0.10);
+            }
+            let prom_t: f32 = (prom_dx.max(prom_dz) * 0.72).clamp(0.0, 1.0);
+            let prom_w: f32 = prom_t * prom_t * (3.0 - 2.0 * prom_t);
+            let prom_col: Vec3 =
+                Vec3::new(0.32, 0.35, 0.40).scale(tile_seam * (1.0 + grain_n * 0.08 * micro_fade));
+            return (
+                walk_col.lerp(prom_col, prom_w),
+                0.10 * (1.0 - prom_w) + 0.14 * prom_w,
+            );
+        }
+        let om_curb: f32 = 1.0 - curb_w;
+        let inner_lin: f32 = 1.0 - ((abs_x - 3.65).abs() * 0.85).clamp(0.0, 1.0);
+        let outer_lin: f32 = 1.0 - ((abs_x - 6.85).abs() * 0.95).clamp(0.0, 1.0);
+        let track_inner: f32 = inner_lin * inner_lin;
+        let track_outer: f32 = outer_lin * outer_lin;
+        let tire_wear: f32 = (track_inner + track_outer).clamp(0.0, 1.0) * om_curb;
+        let gutter_band: f32 = (1.0 - ((abs_x - 9.75).abs() * 2.8).clamp(0.0, 1.0)) * om_curb;
+        let tp_fade: f32 = ((depth - 48.0) * (1.0 / 72.0)).clamp(0.0, 1.0);
+        let puddle_fade: f32 = 1.0 - tp_fade * tp_fade * (3.0 - 2.0 * tp_fade);
+        let puddle: f32 = if puddle_fade > 1.0e-4 {
+            let p_coarse: f32 = Self::sky_value_noise(wpx * 0.14 + 3.1, wpz * 0.08 - 1.7);
+            let p_fine: f32 = Self::sky_value_noise(wpx * 0.38 - 5.4, wpz * 0.24 + 2.9);
+            let center_crown: f32 = (1.0 - (abs_x * 0.65).clamp(0.0, 1.0)) * om_curb;
+            let puddle_raw: f32 =
+                p_coarse.mul_add(0.66, p_fine * 0.34) + tire_wear * 0.14 + gutter_band * 0.16
+                    - center_crown * 0.24;
+            let tp: f32 = ((puddle_raw - 0.44) * 2.15).clamp(0.0, 1.0);
+            tp * tp * (3.0 - 2.0 * tp) * om_curb * puddle_fade
+        } else {
+            0.0
+        };
+        let dry_mask: f32 = 1.0 - puddle;
         let tarmac_scale: f32 = (1.0 + grain_n * 0.24 * micro_fade * dry_mask)
             * (1.0 - 0.14 * tire_wear)
             * (1.0 - 0.38 * puddle)
@@ -4382,6 +4464,16 @@ impl Renderer3D {
             let paint_vis: f32 = (1.0 - 0.16 * puddle) * (0.90 + grain_n * 0.12 * micro_fade);
             road_col = road_col.lerp(Vec3::new(0.78, 0.81, 0.86).scale(paint_vis), white_w * 0.90);
         }
+        let dry_refl: f32 = (base_refl * 0.22 + tire_wear * 0.08).clamp(0.10, 0.28);
+        let paint_damp: f32 = 1.0 - 0.35 * yellow_w.max(white_w * 0.6);
+        let road_refl: f32 = (dry_refl + (0.64 - dry_refl) * puddle) * paint_damp;
+        let prom_dx: f32 = (abs_x - (CITY_ISLAND_HALF_X - 4.8)).max(0.0);
+        let prom_dz: f32 = ((CITY_ISLAND_Z_MIN + 5.4) - wpz)
+            .max(0.0)
+            .max((wpz - (CITY_ISLAND_Z_MAX - 5.4)).max(0.0));
+        if curb_w <= 1.0e-4 && walk_w <= 1.0e-4 && prom_dx == 0.0 && prom_dz == 0.0 {
+            return (road_col, road_refl);
+        }
         let curb_col: Vec3 = Vec3::new(0.46, 0.48, 0.52).scale(1.0 + grain_n * 0.10 * micro_fade);
         let tile_u: f32 = (wpx * 0.45) - (wpx * 0.45).floor();
         let tile_v: f32 = (wpz * 0.45) - (wpz * 0.45).floor();
@@ -4392,12 +4484,245 @@ impl Renderer3D {
         };
         let walk_col: Vec3 =
             Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
-        let final_col: Vec3 = road_col.lerp(curb_col, curb_w).lerp(walk_col, walk_w);
-        let dry_refl: f32 = (base_refl * 0.22 + tire_wear * 0.08).clamp(0.10, 0.28);
-        let paint_damp: f32 = 1.0 - 0.35 * yellow_w.max(white_w * 0.6);
-        let road_refl: f32 = (dry_refl + (0.64 - dry_refl) * puddle) * paint_damp;
-        let final_refl: f32 = road_refl * om_curb + 0.14 * curb_w * (1.0 - walk_w) + 0.10 * walk_w;
+        let prom_t: f32 = (prom_dx.max(prom_dz) * 0.72).clamp(0.0, 1.0);
+        let prom_w: f32 = prom_t * prom_t * (3.0 - 2.0 * prom_t);
+        let prom_col: Vec3 =
+            Vec3::new(0.32, 0.35, 0.40).scale(tile_seam * (1.0 + grain_n * 0.08 * micro_fade));
+        let final_col: Vec3 = road_col
+            .lerp(curb_col, curb_w)
+            .lerp(walk_col, walk_w)
+            .lerp(prom_col, prom_w);
+        let base_final_refl: f32 =
+            road_refl * om_curb + 0.14 * curb_w * (1.0 - walk_w) + 0.10 * walk_w;
+        let final_refl: f32 = base_final_refl * (1.0 - prom_w) + 0.14 * prom_w;
         (final_col, final_refl)
+    }
+
+    /// Fast rational approximation of `exp(-x)` for `x >= 0.0` used in 3D coastal ocean optics.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Non-negative exponent magnitude `x`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Approximate `exp(-x)` in `(0.0, 1.0]`.
+    #[inline(always)]
+    #[must_use]
+    fn fast_exp_neg_3d(pos_x: f32) -> f32 {
+        if pos_x <= 0.0 {
+            return 1.0;
+        }
+        let x2: f32 = pos_x * pos_x;
+        1.0 / (1.0 + pos_x + 0.48 * x2 + 0.235 * x2 * pos_x)
+    }
+
+    /// Branchless minimax polynomial approximation of `(sin(phase), cos(phase))` for animated 3D ocean waves.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Input phase angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Approximate `(sin(phase), cos(phase))`.
+    #[inline(always)]
+    #[must_use]
+    fn fast_sin_cos_3d(phase: f32) -> (f32, f32) {
+        let quad_f: f32 = (phase * (2.0 / PI)).round();
+        let rem_rad: f32 = phase - quad_f * FRAC_PI_2;
+        let rem_sq: f32 = rem_rad * rem_rad;
+        let sin_rem: f32 = rem_rad
+            * (1.0 + rem_sq * (-0.166_666_57 + rem_sq * (0.008_333_026 - rem_sq * 0.000_198_074)));
+        let cos_rem: f32 = 1.0 + rem_sq * (-0.5 + rem_sq * (0.041_666_64 - rem_sq * 0.001_388_839));
+        match (quad_f as i32) & 3 {
+            0 => (sin_rem, cos_rem),
+            1 => (cos_rem, -sin_rem),
+            2 => (-sin_rem, -cos_rem),
+            _ => (-cos_rem, sin_rem),
+        }
+    }
+
+    /// Evaluates photorealistic animated Beer-Lambert liquid ocean radiance matching `/water` optics: 5-octave multi-directional Gerstner waves, Schlick Fresnel reflections, emerald subsurface wave-crest glow, foreground caustics, GGX sun glitter, animated shoreline sea-foam, and marine horizon mist.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameContext` - Immutable per-frame camera, sun, and animation clock context.
+    /// - `&[[f32; 3]]` - Pre-baked hemi-octahedral sky dome LUT.
+    /// - `(Vec3, Vec3, f32)` - `(world_pos, unit_view_to_camera, linear_depth)`.
+    /// - `(f32, Vec3)` - `(sun_shadow, rt_probe_reflection)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Linear HDR ocean surface radiance prior to exposure and ACES tonemapping.
+    #[inline(always)]
+    #[must_use]
+    fn eval_ocean_water_radiance(
+        frame_context: &DeferredFrameContext,
+        sky_lut: &[[f32; 3]],
+        geom: (Vec3, Vec3, f32),
+        lighting: (f32, Vec3),
+    ) -> Vec3 {
+        let (world_p, view_dir, depth): (Vec3, Vec3, f32) = geom;
+        let (shadow, rt_refl): (f32, Vec3) = lighting;
+        let sim_t: f32 = frame_context.world_time_secs;
+        let wx_orig: f32 = world_p.get_x();
+        let wz_orig: f32 = world_p.get_z();
+        let pixel_foot: f32 = depth * frame_context.inv_height * 2.15;
+        let mut wx: f32 = wx_orig;
+        let mut wz: f32 = wz_orig;
+        let mut wave_h: f32 = 0.0;
+        let mut dh_dx: f32 = 0.0;
+        let mut dh_dz: f32 = 0.0;
+        for wave in OCEAN3D_WAVE_SPECTRUM.iter() {
+            let freq: f32 = wave[2];
+            let aa_arg: f32 = pixel_foot * freq * 0.56;
+            if aa_arg > 3.5 {
+                break;
+            }
+            let dir_x: f32 = wave[0];
+            let dir_z: f32 = wave[1];
+            let amp: f32 = wave[3];
+            let aa_sq: f32 = aa_arg * aa_arg;
+            let aa_w: f32 = 1.0 / (1.0 + aa_sq);
+            let phase: f32 = (wx * dir_x + wz * dir_z) * freq + sim_t * wave[4];
+            let (sin_p, cos_p): (f32, f32) = Self::fast_sin_cos_3d(phase);
+            let sharp_e: f32 = Self::fast_exp_neg_3d(1.0 - sin_p);
+            wave_h += amp * (sharp_e - 0.40) * aa_w;
+            let slope: f32 = amp * freq * sharp_e * cos_p * aa_w;
+            dh_dx += slope * dir_x;
+            dh_dz += slope * dir_z;
+            let warp_s: f32 = cos_p * amp * 0.78 * aa_w;
+            wx += warp_s * dir_x;
+            wz += warp_s * dir_z;
+        }
+        if pixel_foot < 0.75 {
+            let cap_aa: f32 = 1.0 / (1.0 + (pixel_foot * 4.5) * (pixel_foot * 4.5));
+            let c1: f32 = Self::fast_sin_cos_3d(wx_orig * 2.6 + wz_orig * 3.8 + sim_t * 3.4).1
+                * 0.068
+                * cap_aa;
+            let c2: f32 = Self::fast_sin_cos_3d(-wx_orig * 3.4 + wz_orig * 4.2 - sim_t * 4.1).1
+                * 0.052
+                * cap_aa;
+            dh_dx += c1 * 0.58 - c2 * 0.62;
+            dh_dz += c1 * 0.81 + c2 * 0.78;
+        }
+        let near_steep: f32 = 1.0 + 0.52 * Self::fast_exp_neg_3d(depth * 0.018);
+        dh_dx *= near_steep;
+        dh_dz *= near_steep;
+        let inv_nlen: f32 = 1.0 / (dh_dx * dh_dx + 1.0 + dh_dz * dh_dz).sqrt();
+        let nx: f32 = -dh_dx * inv_nlen;
+        let ny: f32 = inv_nlen;
+        let nz: f32 = -dh_dz * inv_nlen;
+        let vx: f32 = view_dir.get_x();
+        let vy: f32 = view_dir.get_y();
+        let vz: f32 = view_dir.get_z();
+        let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.004, 1.0);
+        let om_ndv: f32 = 1.0 - ndv;
+        let om2: f32 = om_ndv * om_ndv;
+        let fresnel: f32 = (0.0204 + 0.9796 * om2 * om2 * om_ndv).clamp(0.03, 0.90);
+        let two_ndv: f32 = 2.0 * ndv;
+        let refl_dir: Vec3 = Vec3::new(
+            two_ndv * nx - vx,
+            (two_ndv * ny - vy).max(0.012),
+            two_ndv * nz - vz,
+        );
+        let sky_raw: Vec3 = Self::sample_sky_lut(sky_lut, refl_dir, &frame_context.sun);
+        let sun_dir: Vec3 = frame_context.sun.get_direction();
+        let sun_col: Vec3 = frame_context.sun.get_color();
+        let sun_luma: f32 =
+            (sun_col.get_x() * 0.30 + sun_col.get_y() * 0.55 + sun_col.get_z() * 0.15)
+                .clamp(0.45, 1.45);
+        let az_dx: f32 = refl_dir.get_x() - sun_dir.get_x();
+        let az_dz: f32 = refl_dir.get_z() - sun_dir.get_z();
+        let az_dist_sq: f32 = az_dx * az_dx + az_dz * az_dz;
+        let sun_az_glow: f32 = Self::fast_exp_neg_3d(az_dist_sq * 18.0);
+        let marine_refl: Vec3 = Vec3::new(
+            (0.008 + 0.24 * sun_az_glow) * sun_luma + sky_raw.get_x() * (0.14 + 0.34 * sun_az_glow),
+            (0.082 + 0.22 * sun_az_glow) * sun_luma + sky_raw.get_y() * (0.34 + 0.22 * sun_az_glow),
+            (0.155 + 0.18 * sun_az_glow) * sun_luma + sky_raw.get_z() * (0.48 + 0.16 * sun_az_glow),
+        );
+        let near_sss: f32 = Self::fast_exp_neg_3d(depth * 0.0075);
+        let crest_elev: f32 = ((wave_h + 0.09) * 3.15).clamp(0.0, 1.0);
+        let sss_back: f32 =
+            (-(vx * sun_dir.get_x() + vy * sun_dir.get_y() + vz * sun_dir.get_z()) * 0.5 + 0.5)
+                .clamp(0.0, 1.0);
+        let sss_term: f32 = crest_elev * crest_elev * (0.44 + 0.56 * sss_back) * near_sss;
+        let caustic: f32 = if depth < 72.0 {
+            let cf: f32 = Self::fast_exp_neg_3d(depth * 0.040) * (1.0 - fresnel);
+            let ca: f32 = Self::fast_sin_cos_3d(wx_orig * 0.72 + wz_orig * 0.58 + sim_t * 1.15).0;
+            let cb: f32 = Self::fast_sin_cos_3d(-wx_orig * 0.64 + wz_orig * 0.86 - sim_t * 0.92).1;
+            let cn: f32 = (ca * cb).abs();
+            cn * cn * cf * 0.18
+        } else {
+            0.0
+        };
+        let body_col: Vec3 = Vec3::new(
+            (0.001 + 0.004 * sss_term) * sun_luma,
+            (0.068 + 0.380 * sss_term + caustic * 0.90) * sun_luma,
+            (0.122 + 0.495 * sss_term + caustic * 1.12) * sun_luma,
+        );
+        let hx_u: f32 = vx + sun_dir.get_x();
+        let hy_u: f32 = vy + sun_dir.get_y();
+        let hz_u: f32 = vz + sun_dir.get_z();
+        let inv_hlen: f32 = 1.0 / (hx_u * hx_u + hy_u * hy_u + hz_u * hz_u).sqrt().max(1.0e-5);
+        let ndh: f32 = ((nx * hx_u + ny * hy_u + nz * hz_u) * inv_hlen).max(0.0);
+        let ndh2: f32 = ndh * ndh;
+        let a1_sq: f32 = 0.000_14;
+        let d1_den: f32 = ndh2 * (a1_sq - 1.0) + 1.0;
+        let ggx_tight: f32 = (a1_sq / (PI * d1_den * d1_den)).min(26.0);
+        let a2_sq: f32 = 0.000_85;
+        let d2_den: f32 = ndh2 * (a2_sq - 1.0) + 1.0;
+        let ggx_mid: f32 = (a2_sq / (PI * d2_den * d2_den)).min(5.2);
+        let glint_t: f32 = ((ndh - 0.978) * (1.0 / 0.020)).clamp(0.0, 1.0);
+        let glint_sharp: f32 = glint_t * glint_t * (3.0 - 2.0 * glint_t);
+        let spec_scale: f32 =
+            (ggx_tight * 0.48 + ggx_mid * 0.14 + glint_sharp * 0.64) * (0.40 + 0.60 * shadow);
+        let spec_col: Vec3 = sun_col.scale(spec_scale);
+        let near_shore_rt: f32 = Self::fast_exp_neg_3d(depth * 0.020) * 0.34;
+        let combined_refl: Vec3 = marine_refl.lerp(rt_refl, near_shore_rt);
+        let refl_weight: f32 = (fresnel * 0.56 + 0.03).clamp(0.03, 0.68);
+        let mut col: Vec3 = body_col.lerp(combined_refl, refl_weight).add(spec_col);
+        let dx_shore: f32 = (wx_orig.abs() - CITY_ISLAND_HALF_X).max(0.0);
+        let dz_shore: f32 = (CITY_ISLAND_Z_MIN - wz_orig)
+            .max(0.0)
+            .max((wz_orig - CITY_ISLAND_Z_MAX).max(0.0));
+        if dx_shore < 4.8 && dz_shore < 4.8 {
+            let shore_dist: f32 = (dx_shore * dx_shore + dz_shore * dz_shore).sqrt();
+            if shore_dist < 4.8 {
+                let surge: f32 =
+                    Self::fast_sin_cos_3d(sim_t * 2.1 + wx_orig * 0.35 + wz_orig * 0.35).0 * 0.55;
+                let eff_dist: f32 = (shore_dist + surge).max(0.0);
+                let band_lin: f32 = 1.0 - (eff_dist * (1.0 / 3.6)).clamp(0.0, 1.0);
+                let foam_band: f32 = band_lin * band_lin;
+                let lacy_a: f32 = Self::sky_value_noise(wx_orig * 1.45 + 3.7, wz_orig * 1.45 - 2.1);
+                let lacy_b: f32 = Self::sky_value_noise(
+                    wx_orig * 3.8 - sim_t * 0.55,
+                    wz_orig * 3.8 + sim_t * 0.42,
+                );
+                let foam_t: f32 = ((lacy_a * 0.55 + lacy_b * 0.45 - 0.36) * 2.4).clamp(0.0, 1.0);
+                let foam_alpha: f32 =
+                    (foam_band * (0.28 + 0.72 * foam_t * foam_t * (3.0 - 2.0 * foam_t)) * 0.84)
+                        .clamp(0.0, 0.85);
+                if foam_alpha > 0.01 {
+                    let foam_col: Vec3 = Vec3::new(0.84, 0.90, 0.94).scale(0.65 + 0.45 * sun_luma);
+                    col = col.lerp(foam_col, foam_alpha);
+                }
+            }
+        }
+        if frame_context.fog_on {
+            let fog_t: f32 = (1.0 - Self::fast_exp_neg_3d(depth * 0.0013)).clamp(0.0, 0.48);
+            if fog_t > 0.005 {
+                let horiz_raw: Vec3 = sky_raw.lerp(frame_context.sun.get_sky_horizon(), 0.35);
+                let marine_mist: Vec3 = Vec3::new(
+                    horiz_raw.get_x() * 0.42,
+                    horiz_raw.get_y() * 0.68 + 0.04,
+                    horiz_raw.get_z() * 0.84 + 0.07,
+                );
+                col = col.lerp(marine_mist, fog_t);
+            }
+        }
+        col
     }
 
     /// Evaluates a pipelined 4-wide reciprocal `1.0 / x` via NEON estimate plus one Newton-Raphson refinement (~22-bit precision, eliminating divider stalls).
@@ -6142,6 +6467,69 @@ impl Renderer3D {
         Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out)
     }
 
+    /// Outlined zero-spill leaf kernel for animated photorealistic ocean water triangles (`DETAIL = 3`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameContext` - Per-frame shading context.
+    /// - `&GShadeTri` - Triangle PBR record.
+    /// - `(usize, usize, Vec3, Vec3)` - `(px_start, count, start_raw_ray, ray_dx)`.
+    /// - `&RunScratch32` - L1-hot run scratch.
+    /// - `&mut RunRowOut<'_>` - Writable scanline output slices.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when bloom radiance was emitted.
+    #[inline(never)]
+    fn shade_run_ocean_32(
+        frame_context: &DeferredFrameContext,
+        tri: &GShadeTri,
+        span: (usize, usize, Vec3, Vec3),
+        run: &RunScratch32,
+        out: &mut RunRowOut<'_>,
+    ) -> bool {
+        let _: &GShadeTri = tri;
+        let (px_start, count, start_raw_ray, ray_dx): (usize, usize, Vec3, Vec3) = span;
+        let mut raw_ray: Vec3 = start_raw_ray;
+        let mut any_bloom: bool = false;
+        let sky_lut: &[[f32; 3]] = out.sky_lut;
+        let aces_lut: &[u8] = out.aces_lut;
+        for off in 0..count {
+            let px: usize = px_start + off;
+            let depth: f32 = run.depths[off];
+            let world_p: Vec3 = frame_context.camera_position.add(raw_ray.scale(depth));
+            let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
+            let rt_refl: Vec3 = Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
+            let radiance: Vec3 = Self::eval_ocean_water_radiance(
+                frame_context,
+                sky_lut,
+                (world_p, view_dir, depth),
+                (run.shadow[off], rt_refl),
+            );
+            let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
+            let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
+            let cidx: usize = px * 4;
+            out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
+            out.luma[px] =
+                (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29) >> 8)
+                    as u8;
+            if out.write_bloom && (px & 3) == 0 {
+                let bidx: usize = out.bloom_off + (px >> 2);
+                if bidx < out.bloom_band.len() {
+                    let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                    let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                    let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                    out.bloom_band[bidx] = [er, eg, eb, 0.0];
+                    if er + eg + eb > 0.0 {
+                        any_bloom = true;
+                    }
+                }
+            }
+            raw_ray = raw_ray.add(ray_dx);
+        }
+        any_bloom
+    }
+
     /// Outlined zero-spill leaf kernel for procedural architectural facade triangles (`DETAIL = 2`).
     ///
     /// # Arguments
@@ -6474,16 +6862,19 @@ impl Renderer3D {
         ) = state;
         let width_val: usize = frame_context.width;
         let sn: Vec3 = tri.shade_n;
-        let detail_kind: u8 = if tri.surface_detail == SurfaceDetailMode::ArchitecturalFacade
-            && sn.get_y().abs() < 0.25
-            && tri.mat_emissive.length_sq() < 0.02
-        {
-            2
-        } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.92 {
-            1
-        } else {
-            0
-        };
+        let detail_kind: u8 =
+            if tri.surface_detail == SurfaceDetailMode::OceanWater && sn.get_y() > 0.90 {
+                3
+            } else if tri.surface_detail == SurfaceDetailMode::ArchitecturalFacade
+                && sn.get_y().abs() < 0.25
+                && tri.mat_emissive.length_sq() < 0.02
+            {
+                2
+            } else if tri.surface_detail == SurfaceDetailMode::RoadSurface && sn.get_y() > 0.92 {
+                1
+            } else {
+                0
+            };
         let mut any_bloom: bool = false;
         loop {
             let px0: usize = *px_ref;
@@ -6498,6 +6889,13 @@ impl Renderer3D {
                 break;
             }
             let hit: bool = match detail_kind {
+                3 => Self::shade_run_ocean_32(
+                    frame_context,
+                    tri,
+                    (px0, count, *raw_ray_ref, ray_dx),
+                    run,
+                    &mut out_row,
+                ),
                 2 => Self::shade_run_facade_32(
                     frame_context,
                     tri,
@@ -6776,6 +7174,8 @@ impl Renderer3D {
                                     write_bloom: write_bloom_row,
                                     bloom_off: bloom_row_off,
                                     bloom_band,
+                                    sky_lut: inputs.sky_lut,
+                                    aces_lut: inputs.aces_lut,
                                 },
                             ),
                             (&mut px, &mut raw_ray, ray_dx, &mut gx_cur, &mut sub_x),
@@ -6963,34 +7363,47 @@ impl Renderer3D {
                         }
                         _ => {}
                     }
-                    let kd_scale: f32 = (tri.diffuse_scale * (1.0 - fresnel_t * 0.55)).max(0.08);
-                    let direct: Vec3 = sun_col.scale(tri.n_dot_l * shadow * kd_scale);
-                    let indirect: Vec3 = tri.ambient_sky.scale(0.44 * ao).add(gi_col);
-                    let mut radiance: Vec3 = surf_base
-                        .mul(direct.add(indirect))
-                        .add(spec_col)
-                        .add(surf_emissive);
-                    if tri.do_refl {
-                        let refl_fresnel: f32 =
-                            (0.18 + 0.82 * fresnel_t + tri.metallic * 0.25).clamp(0.18, 0.95);
-                        let refl_blend: f32 = (surf_refl * refl_fresnel).clamp(0.0, 0.82);
-                        radiance = radiance.lerp(refl, refl_blend);
-                    }
-                    if frame_context.fog_on {
-                        let py_world: f32 = world_p_px.get_y();
-                        let height_atten: f32 = if py_world > 0.0 {
-                            (1.0 / (1.0 + py_world * 0.045)).max(0.32)
-                        } else {
-                            1.0
-                        };
-                        let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
-                        let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
-                        let sun_align: f32 = (-v_dot_l).max(0.0);
-                        let sa2: f32 = sun_align * sun_align;
-                        let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * shadow);
-                        let fog_col: Vec3 = sky_horizon.add(sun_col.scale(shaft * 0.55));
-                        radiance = radiance.lerp(fog_col, fog_t);
-                    }
+                    let radiance: Vec3 = if tri.surface_detail == SurfaceDetailMode::OceanWater
+                        && tri.shade_n.get_y() > 0.90
+                    {
+                        Self::eval_ocean_water_radiance(
+                            frame_context,
+                            inputs.sky_lut,
+                            (world_p_px, view_to_cam, depth),
+                            (shadow, refl),
+                        )
+                    } else {
+                        let kd_scale: f32 =
+                            (tri.diffuse_scale * (1.0 - fresnel_t * 0.55)).max(0.08);
+                        let direct: Vec3 = sun_col.scale(tri.n_dot_l * shadow * kd_scale);
+                        let indirect: Vec3 = tri.ambient_sky.scale(0.44 * ao).add(gi_col);
+                        let mut lit: Vec3 = surf_base
+                            .mul(direct.add(indirect))
+                            .add(spec_col)
+                            .add(surf_emissive);
+                        if tri.do_refl {
+                            let refl_fresnel: f32 =
+                                (0.18 + 0.82 * fresnel_t + tri.metallic * 0.25).clamp(0.18, 0.95);
+                            let refl_blend: f32 = (surf_refl * refl_fresnel).clamp(0.0, 0.82);
+                            lit = lit.lerp(refl, refl_blend);
+                        }
+                        if frame_context.fog_on {
+                            let py_world: f32 = world_p_px.get_y();
+                            let height_atten: f32 = if py_world > 0.0 {
+                                (1.0 / (1.0 + py_world * 0.045)).max(0.32)
+                            } else {
+                                1.0
+                            };
+                            let fd: f32 = depth * frame_context.inv_fog_distance * height_atten;
+                            let fog_t: f32 = (fd / (1.0 + fd)).clamp(0.0, 0.85);
+                            let sun_align: f32 = (-v_dot_l).max(0.0);
+                            let sa2: f32 = sun_align * sun_align;
+                            let shaft: f32 = sa2 * sa2 * fog_t * (0.35 + 0.65 * shadow);
+                            let fog_col: Vec3 = sky_horizon.add(sun_col.scale(shaft * 0.55));
+                            lit = lit.lerp(fog_col, fog_t);
+                        }
+                        lit
+                    };
                     let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
                     if write_bloom_row && (px & 3) == 0 {
                         let bidx: usize = bloom_row_off + (px >> 2);
@@ -7301,7 +7714,23 @@ impl Renderer3D {
                                     && luma_d[coord_x - 1] == lc_u8
                                     && luma_d[coord_x + 16] == lc_u8
                             };
-                            if flat_16 {
+                            let rgba_uniform: bool = flat_16
+                                && (!has_taa || {
+                                    let base_px_off: usize = (row + coord_x) * 4;
+                                    let px0_bytes: &[u8] = &src[base_px_off..(base_px_off + 4)];
+                                    let row_span_bytes: usize = 18 * 4;
+                                    let up_slice: &[u8] = &src[((row_up + coord_x - 1) * 4)
+                                        ..((row_up + coord_x - 1) * 4 + row_span_bytes)];
+                                    let mid_slice: &[u8] = &src[((row + coord_x - 1) * 4)
+                                        ..((row + coord_x - 1) * 4 + row_span_bytes)];
+                                    let dn_slice: &[u8] = &src[((row_dn + coord_x - 1) * 4)
+                                        ..((row_dn + coord_x - 1) * 4 + row_span_bytes)];
+                                    mid_slice == up_slice
+                                        && mid_slice == dn_slice
+                                        && mid_slice[..68] == mid_slice[4..72]
+                                        && &mid_slice[..4] == px0_bytes
+                                });
+                            if rgba_uniform {
                                 let sc16: usize = (row + coord_x) * 4;
                                 let dc16: usize = dst_off + coord_x * 4;
                                 // SAFETY: 64-byte range `[dc16..dc16+64]` lies strictly within this band row.
@@ -7790,9 +8219,9 @@ impl Renderer3D {
                                             box_max,
                                         );
                                     let w_cur: core::arch::aarch64::uint8x8_t =
-                                        core::arch::aarch64::vdup_n_u8(164);
+                                        core::arch::aarch64::vdup_n_u8(192);
                                     let w_his: core::arch::aarch64::uint8x8_t =
-                                        core::arch::aarch64::vdup_n_u8(92);
+                                        core::arch::aarch64::vdup_n_u8(64);
                                     let lo_sum: core::arch::aarch64::uint16x8_t =
                                         core::arch::aarch64::vmlal_u8(
                                             core::arch::aarch64::vmull_u8(
@@ -8145,9 +8574,9 @@ impl Renderer3D {
                             let hr_c: i32 = hr.clamp(r_min, r_max);
                             let hg_c: i32 = hg.clamp(g_min, g_max);
                             let hb_c: i32 = hb.clamp(b_min, b_max);
-                            rgb[0] = ((rgb[0] * 164 + hr_c * 92 + 128) >> 8).clamp(0, 255);
-                            rgb[1] = ((rgb[1] * 164 + hg_c * 92 + 128) >> 8).clamp(0, 255);
-                            rgb[2] = ((rgb[2] * 164 + hb_c * 92 + 128) >> 8).clamp(0, 255);
+                            rgb[0] = ((rgb[0] * 192 + hr_c * 64 + 128) >> 8).clamp(0, 255);
+                            rgb[1] = ((rgb[1] * 192 + hg_c * 64 + 128) >> 8).clamp(0, 255);
+                            rgb[2] = ((rgb[2] * 192 + hb_c * 64 + 128) >> 8).clamp(0, 255);
                         }
                     }
                 }
@@ -8233,7 +8662,10 @@ impl Renderer3D {
         out: &mut GeomPassOut<'_>,
     ) {
         let obj: &SceneObject3D = &ctx.objects[obj_idx];
-        if ctx.hiz_active && ctx.hiz_occluder_flags[vis_slot] == 0 {
+        let skip_hiz_obj: bool = obj.get_is_dynamic()
+            || obj.get_material().get_emissive().length_sq() > 0.05
+            || obj.get_material().get_surface_detail() == SurfaceDetailMode::OceanWater;
+        if ctx.hiz_active && ctx.hiz_occluder_flags[vis_slot] == 0 && !skip_hiz_obj {
             let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
             let area_px: f32 = HiZPyramid::projected_screen_area_px(
                 obj_bounds,
@@ -8626,17 +9058,34 @@ impl Renderer3D {
             self.set_height(span_height);
             let Self {
                 color_buffer,
+                aa_buffer,
                 depth_buffer,
                 g_tri_idx,
                 luma_buffer,
+                bloom_a,
+                bloom_b,
+                bloom_tile_active,
+                hiz_pyramid,
+                tsr_internal_scratch,
                 has_taa_history,
                 has_probe_history,
                 ..
             } = self;
-            color_buffer.resize(pixel_count * 4, 0);
+            let rgba_bytes: usize = pixel_count * 4;
+            let bloom_cells: usize = border_width * bh;
+            color_buffer.resize(rgba_bytes, 0);
+            aa_buffer.resize(rgba_bytes, 0);
             depth_buffer.resize(pixel_count, 0.0);
             g_tri_idx.resize(pixel_count, u32::MAX);
             luma_buffer.resize(pixel_count, 0);
+            bloom_a.resize(bloom_cells, [0.0; 4]);
+            bloom_b.resize(bloom_cells, [0.0; 4]);
+            bloom_tile_active.resize(bloom_cells, 0);
+            hiz_pyramid.ensure_dimensions(w_usize, h_usize);
+            tsr_internal_scratch.clear();
+            if tsr_internal_scratch.capacity() < rgba_bytes {
+                tsr_internal_scratch.reserve_exact(rgba_bytes);
+            }
             *has_taa_history = false;
             *has_probe_history = false;
         }
@@ -8719,6 +9168,8 @@ impl Renderer3D {
             } else {
                 4
             }
+        } else if w_usize >= 1120 {
+            7
         } else if w_usize >= 780 {
             6
         } else if w_usize >= 460 {
@@ -8796,40 +9247,136 @@ impl Renderer3D {
             frame_index,
             sky_lut,
             aces_lut,
+            saved_objs_scratch,
+            reserved_object_cap,
+            reserved_mesh_cap,
             ..
         } = self;
         let cur_frame_idx: usize = *frame_index as usize;
-        let (jitter_x, jitter_y): (f32, f32) =
-            if matches!(aa_mode, AntiAliasingMode::Taa | AntiAliasingMode::Tsr) {
-                HALTON_JITTER_8[cur_frame_idx & 7]
-            } else {
-                (0.0, 0.0)
-            };
+        let (jitter_x, jitter_y): (f32, f32) = if aa_mode == AntiAliasingMode::Tsr {
+            HALTON_JITTER_8[cur_frame_idx & 7]
+        } else {
+            (0.0, 0.0)
+        };
         *frame_index = frame_index.wrapping_add(1);
+        if *reserved_object_cap < objects.len()
+            || *reserved_mesh_cap < mesh_lib.len()
+            || shaded_tris.capacity() == 0
+        {
+            let mut lod0_tris_sum: usize = 0;
+            for scene_obj in objects.iter() {
+                if let Some(chain) = mesh_lib.get(scene_obj.get_mesh_id())
+                    && let Some(level0) = chain.get_levels().first()
+                {
+                    lod0_tris_sum = lod0_tris_sum.saturating_add(level0.get_indices().len());
+                }
+            }
+            let mut max_mesh_verts: usize = 1_024;
+            let mut max_mesh_clusters: usize = 128;
+            for chain in mesh_lib.iter() {
+                if let Some(level0) = chain.get_levels().first() {
+                    max_mesh_verts = max_mesh_verts.max(level0.get_vertices().len());
+                    max_mesh_clusters = max_mesh_clusters.max(level0.get_meshlets().len());
+                }
+            }
+            let obj_cap: usize = objects.len().max(128);
+            let mesh_cap: usize = mesh_lib.len().max(64);
+            let max_scene_tris: usize = lod0_tris_sum.saturating_mul(2).max(8_192);
+            let chunk_tri_cap: usize = (max_scene_tris / 2).max(2_048);
+            if visible_scratch.capacity() < obj_cap {
+                visible_scratch.reserve(obj_cap.saturating_sub(visible_scratch.len()));
+            }
+            if hiz_occluder_flags_scratch.capacity() < obj_cap {
+                hiz_occluder_flags_scratch
+                    .reserve(obj_cap.saturating_sub(hiz_occluder_flags_scratch.len()));
+            }
+            if saved_objs_scratch.capacity() < obj_cap {
+                saved_objs_scratch.reserve(obj_cap.saturating_sub(saved_objs_scratch.len()));
+            }
+            if unique_meshes_scratch.capacity() < mesh_cap {
+                unique_meshes_scratch.reserve(mesh_cap.saturating_sub(unique_meshes_scratch.len()));
+            }
+            if shaded_tris.capacity() < max_scene_tris {
+                shaded_tris.reserve(max_scene_tris.saturating_sub(shaded_tris.len()));
+            }
+            if raster_tris_scratch.capacity() < max_scene_tris {
+                raster_tris_scratch
+                    .reserve(max_scene_tris.saturating_sub(raster_tris_scratch.len()));
+            }
+            if projected_verts_scratch.capacity() < max_mesh_verts {
+                projected_verts_scratch
+                    .reserve(max_mesh_verts.saturating_sub(projected_verts_scratch.len()));
+            }
+            if cluster_ranges_scratch.capacity() < max_mesh_clusters {
+                cluster_ranges_scratch
+                    .reserve(max_mesh_clusters.saturating_sub(cluster_ranges_scratch.len()));
+            }
+            if geom_chunks_scratch.len() != GEOM_PARALLEL_CHUNKS {
+                geom_chunks_scratch.resize_with(GEOM_PARALLEL_CHUNKS, GeomChunkScratch::default);
+            }
+            for chunk_buf in geom_chunks_scratch.iter_mut() {
+                if chunk_buf.shaded_tris.capacity() < chunk_tri_cap {
+                    chunk_buf
+                        .shaded_tris
+                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.shaded_tris.len()));
+                }
+                if chunk_buf.raster_tris.capacity() < chunk_tri_cap {
+                    chunk_buf
+                        .raster_tris
+                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.raster_tris.len()));
+                }
+                if chunk_buf.projected_verts.capacity() < max_mesh_verts {
+                    chunk_buf
+                        .projected_verts
+                        .reserve(max_mesh_verts.saturating_sub(chunk_buf.projected_verts.len()));
+                }
+                if chunk_buf.cluster_ranges.capacity() < max_mesh_clusters {
+                    chunk_buf
+                        .cluster_ranges
+                        .reserve(max_mesh_clusters.saturating_sub(chunk_buf.cluster_ranges.len()));
+                }
+                if chunk_buf.mesh_ids.capacity() < obj_cap {
+                    chunk_buf
+                        .mesh_ids
+                        .reserve(obj_cap.saturating_sub(chunk_buf.mesh_ids.len()));
+                }
+            }
+            *reserved_object_cap = obj_cap;
+            *reserved_mesh_cap = mesh_cap;
+        }
         visible_scratch.clear();
-        if visible_scratch.capacity() < objects.len() {
-            visible_scratch.reserve(objects.len() - visible_scratch.capacity());
-        }
         unique_meshes_scratch.clear();
-        if unique_meshes_scratch.capacity() < mesh_lib.len() {
-            unique_meshes_scratch.reserve(mesh_lib.len() - unique_meshes_scratch.capacity());
+        if tile_counts_scratch.capacity() < total_tiles {
+            tile_counts_scratch.reserve(total_tiles.saturating_sub(tile_counts_scratch.len()));
         }
-        if shaded_tris.capacity() < 4_096 {
-            shaded_tris.reserve(4_096 - shaded_tris.capacity());
+        if tile_offsets_scratch.capacity() < total_tiles + 1 {
+            tile_offsets_scratch
+                .reserve((total_tiles + 1).saturating_sub(tile_offsets_scratch.len()));
         }
-        if raster_tris_scratch.capacity() < 4_096 {
-            raster_tris_scratch.reserve(4_096 - raster_tris_scratch.capacity());
+        if tile_cursors_scratch.capacity() < total_tiles {
+            tile_cursors_scratch.reserve(total_tiles.saturating_sub(tile_cursors_scratch.len()));
         }
-        if tile_tri_indices_scratch.capacity() < total_tiles.saturating_mul(64) {
-            let need: usize = total_tiles.saturating_mul(64);
-            tile_tri_indices_scratch.reserve(need - tile_tri_indices_scratch.capacity());
+        let min_tile_indices: usize = total_tiles
+            .saturating_mul(256)
+            .max(shaded_tris.capacity().saturating_mul(8));
+        if tile_tri_indices_scratch.capacity() < min_tile_indices {
+            tile_tri_indices_scratch
+                .reserve(min_tile_indices.saturating_sub(tile_tri_indices_scratch.len()));
         }
         for (obj_idx, obj) in objects.iter().enumerate() {
             let bounds: AxisAlignedBox3D = obj.get_world_bounds();
             let dist_sq: f32 = bounds.center().sub(cam_pos).length_sq();
-            if chunk_on && dist_sq > draw_dist_sq {
-                culled_objects += 1;
-                continue;
+            if chunk_on {
+                let bmin: Vec3 = bounds.get_min();
+                let bmax: Vec3 = bounds.get_max();
+                let cx: f32 = cam_pos.get_x().clamp(bmin.get_x(), bmax.get_x());
+                let cy: f32 = cam_pos.get_y().clamp(bmin.get_y(), bmax.get_y());
+                let cz: f32 = cam_pos.get_z().clamp(bmin.get_z(), bmax.get_z());
+                let closest_dist_sq: f32 = Vec3::new(cx, cy, cz).sub(cam_pos).length_sq();
+                if closest_dist_sq > draw_dist_sq {
+                    culled_objects += 1;
+                    continue;
+                }
             }
             if frustum_on && !frustum.intersects_bounds(&bounds) {
                 culled_objects += 1;
@@ -8838,7 +9385,10 @@ impl Renderer3D {
             visible_scratch.push((dist_sq, obj_idx));
         }
         visible_scratch.sort_unstable_by(|alpha_val: &(f32, usize), blue_val: &(f32, usize)| {
-            alpha_val.0.total_cmp(&blue_val.0)
+            alpha_val
+                .0
+                .total_cmp(&blue_val.0)
+                .then_with(|| alpha_val.1.cmp(&blue_val.1))
         });
         shaded_tris.clear();
         raster_tris_scratch.clear();
@@ -8847,7 +9397,8 @@ impl Renderer3D {
         let h_f: f32 = span_height as f32;
         let w_max_i: i32 = (span_width as i32) - 1;
         let h_max_i: i32 = (span_height as i32) - 1;
-        let hiz_active: bool = quality.get_occlusion_culling() && visible_scratch.len() >= 48;
+        let hiz_active: bool =
+            quality.get_occlusion_culling() && objects.len() >= 220 && visible_scratch.len() >= 64;
         if hiz_active {
             hiz_pyramid.ensure_dimensions(w_usize, h_usize);
             hiz_pyramid.clear_for_prepass();
@@ -9168,6 +9719,7 @@ impl Renderer3D {
             bloom_on,
             has_clustered_lights: active_local_lights > 0,
             probe_frame_generation: PROBE_SCRATCH_FRAME_GEN.fetch_add(1, Ordering::Relaxed),
+            world_time_secs: world.get_world_time_secs(),
         };
         let vp_m0: f32 = matrix_value.get_elements()[0]
             + matrix_value.get_elements()[12] * 0.01
@@ -9213,6 +9765,12 @@ impl Renderer3D {
             } else {
                 None
             };
+            let same_camera_pose: bool = probe_hist_valid
+                && *prev_render_dims == (w_usize, h_usize)
+                && *prev_rt_step == rt_step
+                && *prev_probe_gw == gw
+                && *prev_probe_gh == gh
+                && prev_view_proj.get_elements() == matrix_value.get_elements();
             let tile_inputs: TileRasterProbeInputs<'_> = TileRasterProbeInputs {
                 raster_tris: raster_tris_scratch.as_slice(),
                 tile_offsets: tile_offsets_scratch.as_slice(),
@@ -9232,6 +9790,7 @@ impl Renderer3D {
                 vsm: vsm_ref,
                 use_vsm_far_shadows: use_vsm,
                 probe_checker_parity: cur_frame_idx & 1,
+                same_camera_pose,
                 tile_px,
                 tiles_x,
                 sky_lut: sky_lut.as_slice(),
@@ -9239,7 +9798,7 @@ impl Renderer3D {
             let depth_base: usize = depth_buffer.as_mut_ptr() as usize;
             let gtri_base: usize = g_tri_idx.as_mut_ptr() as usize;
             let probe_ptrs: RtProbeGridMutPtrs = rt_probes.mut_ptrs();
-            let tile_grain: usize = (total_tiles / 96).clamp(1, 2);
+            let tile_grain: usize = 1;
             parallel_for_ranges(total_tiles, tile_grain, |t0: usize, t1: usize| {
                 // SAFETY: `parallel_for_ranges` partitions `0..total_tiles` into strictly disjoint screen tiles and probe blocks.
                 let (red_val, hit_val): (usize, usize) = unsafe {
@@ -9322,7 +9881,7 @@ impl Renderer3D {
             let luma_base: usize = luma_buffer.as_mut_ptr() as usize;
             let bloom_base: usize = bloom_a.as_mut_ptr() as usize;
             let bloom_total_len: usize = bloom_a.len();
-            let shade_grain: usize = 12;
+            let shade_grain: usize = 4;
             parallel_for_ranges(h_usize, shade_grain, |y0: usize, y1: usize| {
                 let rows: usize = y1 - y0;
                 // SAFETY: `shade_grain` is a multiple of 4 and `parallel_for_ranges` yields disjoint row bands.
@@ -9365,7 +9924,7 @@ impl Renderer3D {
         let rays_traced: usize = rays_atom.load(Ordering::Relaxed);
         let luma_len: usize = luma_buffer.len();
         if luma_len >= 64 {
-            let sample_stride: usize = (luma_len / 128).max(1);
+            let sample_stride: usize = (luma_len / 1024).max(1);
             let mut luma_sum: u32 = 0;
             let mut sample_cnt: u32 = 0;
             let mut sample_idx: usize = sample_stride >> 1;
@@ -9379,7 +9938,10 @@ impl Renderer3D {
                 let desired_exp: f32 = ((*adapted_exposure)
                     * (AUTO_EXPOSURE_TARGET_LUMA / avg_luma))
                     .clamp(AUTO_EXPOSURE_MIN, AUTO_EXPOSURE_MAX);
-                *adapted_exposure += (desired_exp - *adapted_exposure) * AUTO_EXPOSURE_ADAPT_RATE;
+                let exp_delta: f32 = desired_exp - *adapted_exposure;
+                if exp_delta.abs() > 0.015 {
+                    *adapted_exposure += exp_delta * AUTO_EXPOSURE_ADAPT_RATE;
+                }
             }
         }
         let particles_drawn: usize = if world.get_niagara().get_active_count() > 0 {
@@ -9427,7 +9989,7 @@ impl Renderer3D {
             if bloom_effective {
                 tsr_internal_scratch.clear();
                 if tsr_internal_scratch.capacity() < byte_len {
-                    tsr_internal_scratch.reserve_exact(byte_len - tsr_internal_scratch.capacity());
+                    tsr_internal_scratch.reserve_exact(byte_len);
                 }
                 let post_inputs: PostProcessInputs<'_> = PostProcessInputs {
                     color_src: color_buffer.as_slice(),
@@ -9849,6 +10411,9 @@ impl Renderer3D {
         world.set_camera(interp_cam);
         let prev_objs: &[ObjectPose3D] = prev_snap.get_objects().as_slice();
         let next_objs: &[ObjectPose3D] = curr_snap.get_objects().as_slice();
+        if saved_objs.capacity() < next_objs.len() {
+            saved_objs.reserve(next_objs.len());
+        }
         for (slot_idx, curr) in next_objs.iter().copied().enumerate() {
             let obj_idx: usize = curr.get_object_index();
             let mut blended_tr: Transform3D = curr.get_transform();
@@ -10022,10 +10587,6 @@ impl Renderer3D {
         let cam_up: Vec3 = cam_right.cross(cam_fwd).normalize();
         let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan();
         let half_w: f32 = half_h * aspect;
-        let jitter_slot: usize = {
-            let Self { frame_index, .. } = self;
-            frame_index.wrapping_sub(1) as usize
-        };
         let tsr_params: TsrFrameParams = TsrFrameParams {
             src_width: src_w as usize,
             src_height: src_h as usize,
@@ -10036,7 +10597,7 @@ impl Renderer3D {
             camera_right_scaled: cam_right.scale(half_w),
             camera_up_scaled: cam_up.scale(half_h),
             view_projection: view_proj,
-            jitter_offset: HALTON_JITTER_8[jitter_slot & 7],
+            jitter_offset: (0.0, 0.0),
             sharpness: TSR_DEFAULT_SHARPNESS,
         };
         {

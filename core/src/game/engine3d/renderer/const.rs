@@ -79,7 +79,7 @@ pub(crate) const AUTO_EXPOSURE_MIN: f32 = 0.80;
 pub(crate) const AUTO_EXPOSURE_MAX: f32 = 1.38;
 
 /// Per-frame eye-adaptation smoothing blend weight.
-pub(crate) const AUTO_EXPOSURE_ADAPT_RATE: f32 = 0.14;
+pub(crate) const AUTO_EXPOSURE_ADAPT_RATE: f32 = 0.08;
 
 /// 8-tap Halton(2, 3) subpixel jitter pattern centered in `[-0.35, +0.35]` pixels for temporal super-sampling (TAA).
 pub(crate) const HALTON_JITTER_8: [(f32, f32); 8] = [
@@ -104,3 +104,12 @@ pub(crate) const ACES3D_LUT_SIZE: usize = 1025;
 
 /// Rational knee constant mapping linear HDR radiance onto `[0, 1]` for the 3D ACES+sRGB LUT.
 pub(crate) const ACES3D_LUT_KNEE: f32 = 0.42;
+
+/// 5-octave directional ocean wave spectrum `[dir_x, dir_z, freq, amp, speed]` for the coastal island water boundary.
+pub(crate) const OCEAN3D_WAVE_SPECTRUM: [[f32; 5]; 5] = [
+    [0.84, 0.54, 0.24, 0.22, 1.35],
+    [-0.58, 0.81, 0.42, 0.14, 1.85],
+    [0.32, -0.95, 0.78, 0.085, 2.45],
+    [-0.89, -0.45, 1.38, 0.048, 3.10],
+    [0.65, -0.76, 2.35, 0.026, 3.85],
+];

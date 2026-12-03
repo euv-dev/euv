@@ -833,6 +833,7 @@ impl Default for World3D {
             niagara: NiagaraSystem3D::default(),
             atmosphere_preset: 0,
             traffic_vehicles: Vec::new(),
+            world_time_secs: 0.0,
         }
     }
 }
@@ -1203,7 +1204,8 @@ impl World3D {
             } else if !topology_dirty
                 && dynamic_bvh.refit_from_source(dynamic_tris_scratch.as_slice())
             {
-                if dynamic_bvh.needs_rebuild_after_refit(1.65) {
+                let check_degraded: bool = ((*dynamic_bvh_refits + 1) & 15) == 0;
+                if check_degraded && dynamic_bvh.needs_rebuild_after_refit(3.5) {
                     dynamic_bvh.rebuild_in_place(dynamic_tris_scratch.as_slice());
                     *dynamic_bvh_rebuilds = dynamic_bvh_rebuilds.saturating_add(1);
                 } else {
@@ -1937,20 +1939,45 @@ impl World3D {
     #[must_use]
     pub fn create_open_world_city() -> Self {
         let mut world: Self = Self::default();
+        let island_w: f32 = CITY_ISLAND_HALF_X * 2.0;
+        let island_d: f32 = CITY_ISLAND_Z_MAX - CITY_ISLAND_Z_MIN;
+        let island_z_center: f32 = (CITY_ISLAND_Z_MIN + CITY_ISLAND_Z_MAX) * 0.5;
         let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
             "wet_asphalt_boulevard",
-            240.0,
-            240.0,
+            island_w,
+            island_d,
             24,
             asphalt_mat,
         )));
         let _: usize = world.spawn_object(
             "city_ground",
             road_mesh,
-            Transform3D::default(),
+            Transform3D::new(Vec3::new(0.0, 0.0, island_z_center), 0.0, Vec3::splat(1.0)),
             asphalt_mat,
+            false,
+        );
+        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x063846), 0.05, 0.06, 0.86)
+            .with_surface_detail(SurfaceDetailMode::OceanWater);
+        let ocean_mesh: usize =
+            world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
+                CITY_OCEAN_MESH_NAME,
+                CITY_OCEAN_SPAN_M,
+                CITY_ISLAND_HALF_X,
+                island_d * 0.5,
+                24,
+                ocean_mat,
+            )));
+        let _: usize = world.spawn_object(
+            CITY_OCEAN_MESH_NAME,
+            ocean_mesh,
+            Transform3D::new(
+                Vec3::new(0.0, CITY_OCEAN_SURFACE_Y, island_z_center),
+                0.0,
+                Vec3::splat(1.0),
+            ),
+            ocean_mat,
             false,
         );
         let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFBBF24), 0.90);
@@ -2128,20 +2155,36 @@ impl World3D {
         let skyline_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0B1120), 0.65, 0.22, 0.48)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
         let skyline_specs: [(f32, f32, f32, f32); 6] = [
-            (-42.0, -138.0, 14.0, 56.0),
-            (-26.0, -148.0, 13.0, 68.0),
-            (-16.0, -162.0, 11.0, 44.0),
-            (18.0, -156.0, 14.0, 62.0),
-            (32.0, -144.0, 14.0, 74.0),
-            (48.0, -134.0, 13.0, 52.0),
+            (-38.0, -95.0, 13.0, 52.0),
+            (-24.0, -96.0, 12.0, 62.0),
+            (24.0, -96.0, 12.0, 60.0),
+            (38.0, -95.0, 13.0, 54.0),
+            (-38.0, -46.0, 13.0, 48.0),
+            (38.0, -46.0, 13.0, 50.0),
         ];
         for (sky_idx, &(sx, sz, sw, sh)) in skyline_specs.iter().enumerate() {
             let _: usize = world.spawn_object(
                 &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
                 tower_unit,
-                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 14.0)),
+                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 12.0)),
                 skyline_mat,
                 false,
+            );
+        }
+        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x334155), 0.14, 0.62, 0.18);
+        let seawall_specs: [(f32, f32, f32, f32); 4] = [
+            (0.0, CITY_ISLAND_Z_MIN + 0.75, island_w, 1.5),
+            (0.0, CITY_ISLAND_Z_MAX - 0.75, island_w, 1.5),
+            (-CITY_ISLAND_HALF_X + 0.75, island_z_center, 1.5, island_d),
+            (CITY_ISLAND_HALF_X - 0.75, island_z_center, 1.5, island_d),
+        ];
+        for (wall_idx, &(wx, wz, ww, wd)) in seawall_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("{CITY_SEAWALL_MESH_NAME}_{wall_idx}"),
+                tower_unit,
+                Transform3D::new(Vec3::new(wx, -1.25, wz), 0.0, Vec3::new(ww, 1.92, wd)),
+                seawall_mat,
+                true,
             );
         }
         let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
@@ -2527,7 +2570,9 @@ impl World3D {
         let mut min_z: f32 = f32::INFINITY;
         let mut max_z: f32 = f32::NEG_INFINITY;
         for obj in self.get_objects().iter() {
-            if obj.get_ray_trace_caster() {
+            if obj.get_ray_trace_caster()
+                || obj.get_material().get_surface_detail() == SurfaceDetailMode::OceanWater
+            {
                 continue;
             }
             let blue_val: AxisAlignedBox3D = obj.get_world_bounds();
@@ -2861,6 +2906,9 @@ impl World3D {
     /// - `&InputState` - Real-time polled keyboard/pointer input.
     /// - `&ActionMap` - Action bindings for WASD/Arrows movement.
     pub fn step_simulation(&mut self, dt: f32, input: &InputState, actions: &ActionMap) {
+        if dt > 0.0 {
+            self.set_world_time_secs(self.get_world_time_secs() + dt);
+        }
         let move_vec: Point = actions.movement_vector(input);
         let steer: f32 = move_vec.get_x();
         let throttle: f32 = -move_vec.get_y();

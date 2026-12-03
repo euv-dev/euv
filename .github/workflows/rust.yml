@@ -10,8 +10,13 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   setup:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
@@ -44,14 +49,10 @@ jobs:
           echo "branch_name=$BRANCH_NAME" >> $GITHUB_OUTPUT
 
   check:
-    needs: setup
-    if: always() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
       - name: Setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -79,14 +80,10 @@ jobs:
           cargo fmt --all -- --check
 
   tests:
-    needs: setup
-    if: always() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
       - name: Prepare environment
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -95,14 +92,10 @@ jobs:
         run: cargo test --all-features --workspace -- --nocapture
 
   clippy:
-    needs: setup
-    if: always() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
       - name: Load clippy
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -115,14 +108,10 @@ jobs:
           cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
 
   build:
-    needs: setup
-    if: always() && (github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
       - name: Setup 7-platform Rust targets
         uses: dtolnay/rust-toolchain@stable
         with:

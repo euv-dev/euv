@@ -18,4 +18,6 @@ pub enum SurfaceDetailMode {
     ArchitecturalFacade,
     /// Procedural urban road surface with curb/sidewalk borders and asphalt micro-grain.
     RoadSurface,
+    /// Animated photorealistic Beer-Lambert liquid ocean water with Gerstner waves, Fresnel reflections, sun glitter, and shoreline foam.
+    OceanWater,
 }

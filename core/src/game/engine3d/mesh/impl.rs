@@ -906,6 +906,76 @@ impl Mesh3D {
         Self::from_parts(name.to_string(), vertices, indices, material)
     }
 
+    /// Builds a subdivided coastal ocean water ring mesh spanning `outer_span` while omitting submerged interior quads strictly inside the solid island footprint and grouping triangles into spatially coherent 4x4 blocks for Nanite frustum culling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Mesh asset name.
+    /// - `f32` - Total horizontal outer span in meters along X and Z.
+    /// - `f32` - Solid island half-width along X in meters.
+    /// - `f32` - Solid island half-depth along Z in meters.
+    /// - `usize` - Grid subdivisions along each axis (`8..=32`).
+    /// - `PbrMaterial` - Ocean water PBR material.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Watertight coastal ocean ring mesh with spatial meshlets.
+    #[must_use]
+    pub fn coastal_ocean_ring(
+        name: &str,
+        outer_span: f32,
+        inner_half_x: f32,
+        inner_half_z: f32,
+        subdivisions: usize,
+        material: PbrMaterial,
+    ) -> Self {
+        let seg_count: usize = subdivisions.clamp(8, 32);
+        let cut_half_x: f32 = (inner_half_x - 2.0).max(0.0);
+        let cut_half_z: f32 = (inner_half_z - 2.0).max(0.0);
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity((seg_count + 1) * (seg_count + 1));
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(seg_count * seg_count * 2);
+        let up_normal: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+        let inv_segs: f32 = 1.0 / (seg_count as f32);
+        for grid_z in 0..=seg_count {
+            let pos_z: f32 = ((grid_z as f32) * inv_segs - 0.5) * outer_span;
+            for grid_x in 0..=seg_count {
+                let pos_x: f32 = ((grid_x as f32) * inv_segs - 0.5) * outer_span;
+                vertices.push(Vertex3D::new(Vec3::new(pos_x, 0.0, pos_z), up_normal));
+            }
+        }
+        let row_stride: u32 = (seg_count + 1) as u32;
+        let mut block_z: usize = 0;
+        while block_z < seg_count {
+            let end_z: usize = (block_z + 4).min(seg_count);
+            let mut block_x: usize = 0;
+            while block_x < seg_count {
+                let end_x: usize = (block_x + 4).min(seg_count);
+                for grid_z in block_z..end_z {
+                    let quad_z0: f32 = ((grid_z as f32) * inv_segs - 0.5) * outer_span;
+                    let quad_z1: f32 = (((grid_z + 1) as f32) * inv_segs - 0.5) * outer_span;
+                    for grid_x in block_x..end_x {
+                        let quad_x0: f32 = ((grid_x as f32) * inv_segs - 0.5) * outer_span;
+                        let quad_x1: f32 = (((grid_x + 1) as f32) * inv_segs - 0.5) * outer_span;
+                        let inside_x: bool = quad_x0 >= -cut_half_x && quad_x1 <= cut_half_x;
+                        let inside_z: bool = quad_z0 >= -cut_half_z && quad_z1 <= cut_half_z;
+                        if inside_x && inside_z {
+                            continue;
+                        }
+                        let idx0: u32 = (grid_z as u32) * row_stride + (grid_x as u32);
+                        let idx1: u32 = idx0 + 1;
+                        let idx2: u32 = idx0 + row_stride;
+                        let idx3: u32 = idx2 + 1;
+                        indices.push([idx0, idx2, idx1]);
+                        indices.push([idx1, idx2, idx3]);
+                    }
+                }
+                block_x += 4;
+            }
+            block_z += 4;
+        }
+        Self::from_parts(name.to_string(), vertices, indices, material)
+    }
+
     /// Builds a sculpted widebody multi-material GT supercar mesh with smoked glass greenhouse, carbon aero splitter/diffuser/wing, crimson LED taillight bar, xenon headlights, dark undercarriage contact shadow, and round cylindrical wheels with metallic alloy rims.
     ///
     /// # Arguments
@@ -1135,16 +1205,16 @@ impl Mesh3D {
             ],
         );
         let roof_bot: [Vec3; 4] = [
-            Vec3::new(-0.66, 1.47, 0.76),
-            Vec3::new(0.66, 1.47, 0.76),
-            Vec3::new(0.66, 1.44, -0.16),
-            Vec3::new(-0.66, 1.44, -0.16),
+            Vec3::new(-0.66, 1.488, 0.75),
+            Vec3::new(0.66, 1.488, 0.75),
+            Vec3::new(0.66, 1.458, -0.15),
+            Vec3::new(-0.66, 1.458, -0.15),
         ];
         let roof_top: [Vec3; 4] = [
-            Vec3::new(-0.56, 1.53, 0.66),
-            Vec3::new(0.56, 1.53, 0.66),
-            Vec3::new(0.56, 1.51, -0.06),
-            Vec3::new(-0.56, 1.51, -0.06),
+            Vec3::new(-0.56, 1.545, 0.65),
+            Vec3::new(0.56, 1.545, 0.65),
+            Vec3::new(0.56, 1.525, -0.05),
+            Vec3::new(-0.56, 1.525, -0.05),
         ];
         Self::push_tapered_prism(
             &mut vertices,

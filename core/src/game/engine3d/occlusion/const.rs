@@ -7,11 +7,11 @@ pub const NANITE_DEFAULT_ERROR_THRESHOLD_PX: f32 = 1.25;
 /// Minimum projected screen-space bounding area in square pixels below which distant micro-clusters are culled.
 pub const NANITE_MIN_SCREEN_AREA_PX: f32 = 0.75;
 
-/// Conservative reverse-Z depth bias scale preventing coplanar self-occlusion in `HiZPyramid`.
-pub(crate) const HIZ_CONSERVATIVE_INV_W_SCALE: f32 = 1.003;
+/// Conservative reverse-Z depth bias scale preventing coplanar self-occlusion and attached-prop popping in `HiZPyramid`.
+pub(crate) const HIZ_CONSERVATIVE_INV_W_SCALE: f32 = 1.04;
 
 /// Conservative reverse-Z epsilon added to candidate nearest `1/w` before Hi-Z comparison.
-pub(crate) const HIZ_CONSERVATIVE_INV_W_EPS: f32 = 1.0e-5;
+pub(crate) const HIZ_CONSERVATIVE_INV_W_EPS: f32 = 5.0e-4;
 
 /// Maximum cluster children grouped under one Nanite parent DAG node.
 pub(crate) const NANITE_DAG_BRANCH_FACTOR: usize = 4;
