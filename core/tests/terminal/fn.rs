@@ -6,12 +6,12 @@ fn build_sample_terminal_scene() -> (SceneTree, NodeId, NodeId, NodeId, NodeId, 
     let card: NodeId =
         tree.create_view(Style::default().column().border(1.0, Color::hex(0x3F3F46)));
     let status: NodeId = tree.create_text("Status: Ready".to_string(), Style::default());
-    let btn: NodeId = tree.create_view(Style::default().cursor(CursorIcon::Pointer));
+    let node_id: NodeId = tree.create_view(Style::default().cursor(CursorIcon::Pointer));
     let btn_label: NodeId = tree.create_text("Run".to_string(), Style::default());
-    tree.append_child(btn, btn_label);
+    tree.append_child(node_id, btn_label);
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks);
-    if let Some(btn_node) = tree.get_node_mut(btn) {
+    if let Some(btn_node) = tree.get_node_mut(node_id) {
         btn_node.get_mut_interaction().set_focusable(true);
         btn_node
             .get_mut_handlers()
@@ -19,7 +19,7 @@ fn build_sample_terminal_scene() -> (SceneTree, NodeId, NodeId, NodeId, NodeId, 
                 clicks_cb.set(clicks_cb.get() + 1);
             }))));
     }
-    let inp: NodeId = tree.create_input(
+    let target_node_id: NodeId = tree.create_input(
         InputNodeState::new(
             "secret123".to_string(),
             "Token".to_string(),
@@ -47,13 +47,13 @@ fn build_sample_terminal_scene() -> (SceneTree, NodeId, NodeId, NodeId, NodeId, 
         tree.append_child(scroll, item);
     }
     tree.append_child(card, status);
-    tree.append_child(card, btn);
-    tree.append_child(card, inp);
+    tree.append_child(card, node_id);
+    tree.append_child(card, target_node_id);
     tree.append_child(root, card);
     tree.append_child(root, img);
     tree.append_child(root, canvas);
     tree.append_child(root, scroll);
-    (tree, status, btn, inp, scroll, clicks)
+    (tree, status, node_id, target_node_id, scroll, clicks)
 }
 
 #[test]
@@ -77,40 +77,62 @@ fn terminal_grid_wide_char_overwrite_clears_both_cells_and_edge_truncates() {
     let written: u16 = grid.write_text(0, 0, 5, "中文A");
     assert_eq!(written, 5);
     assert_eq!(
-        grid.cell(0, 0).map(|c: TerminalCell| c.get_ch()),
+        grid.cell(0, 0)
+            .map(|char_item: TerminalCell| char_item.get_ch()),
         Some('中')
     );
     assert!(
         grid.cell(1, 0)
-            .is_some_and(|c: TerminalCell| c.is_continuation())
+            .is_some_and(|color_item: TerminalCell| color_item.is_continuation())
     );
     assert_eq!(
-        grid.cell(2, 0).map(|c: TerminalCell| c.get_ch()),
+        grid.cell(2, 0)
+            .map(|cell_item: TerminalCell| cell_item.get_ch()),
         Some('文')
     );
     assert!(
         grid.cell(3, 0)
-            .is_some_and(|c: TerminalCell| c.is_continuation())
+            .is_some_and(|component_val: TerminalCell| component_val.is_continuation())
     );
-    assert_eq!(grid.cell(4, 0).map(|c: TerminalCell| c.get_ch()), Some('A'));
+    assert_eq!(
+        grid.cell(4, 0)
+            .map(|char_item_primary: TerminalCell| char_item_primary.get_ch()),
+        Some('A')
+    );
     let _: u16 = grid.put_cell(
         1,
         0,
         TerminalCell::styled('X', 1, None, None, false, false, false),
     );
-    assert_eq!(grid.cell(0, 0).map(|c: TerminalCell| c.get_ch()), Some(' '));
-    assert_eq!(grid.cell(1, 0).map(|c: TerminalCell| c.get_ch()), Some('X'));
+    assert_eq!(
+        grid.cell(0, 0)
+            .map(|char_item_secondary: TerminalCell| char_item_secondary.get_ch()),
+        Some(' ')
+    );
+    assert_eq!(
+        grid.cell(1, 0)
+            .map(|char_item_next: TerminalCell| char_item_next.get_ch()),
+        Some('X')
+    );
     let _: u16 = grid.put_cell(
         2,
         0,
         TerminalCell::styled('Y', 1, None, None, false, false, false),
     );
-    assert_eq!(grid.cell(2, 0).map(|c: TerminalCell| c.get_ch()), Some('Y'));
-    assert_eq!(grid.cell(3, 0).map(|c: TerminalCell| c.get_ch()), Some(' '));
+    assert_eq!(
+        grid.cell(2, 0)
+            .map(|char_item_alt: TerminalCell| char_item_alt.get_ch()),
+        Some('Y')
+    );
+    assert_eq!(
+        grid.cell(3, 0)
+            .map(|char_item_inner: TerminalCell| char_item_inner.get_ch()),
+        Some(' ')
+    );
     assert!(
         !grid
             .cell(3, 0)
-            .is_some_and(|c: TerminalCell| c.is_continuation())
+            .is_some_and(|char_item_local: TerminalCell| char_item_local.is_continuation())
     );
     let edge_written: u16 = grid.write_text(0, 1, 5, "ABC中");
     assert_eq!(edge_written, 5);
@@ -176,7 +198,7 @@ fn terminal_renderer_static_plain_text_emits_zero_ansi_and_fallbacks() {
 
 #[test]
 fn terminal_renderer_keyboard_focus_scroll_activation_and_exit() {
-    let (mut tree, _, btn, inp, scroll, clicks): (
+    let (mut tree, _, node_id, target_node_id, scroll, clicks): (
         SceneTree,
         NodeId,
         NodeId,
@@ -188,28 +210,28 @@ fn terminal_renderer_keyboard_focus_scroll_activation_and_exit() {
     let tab_ev: KeyEvent = KeyEvent::new(KeyCode::Tab, Modifiers::default(), false);
     assert_eq!(
         renderer.handle_key(&mut tree, tab_ev),
-        TerminalNavAction::FocusMoved(btn)
+        TerminalNavAction::FocusMoved(node_id)
     );
-    assert_eq!(tree.get_focus().focused_node(), Some(btn));
+    assert_eq!(tree.get_focus().focused_node(), Some(node_id));
     let (focused_plain, _): (String, TerminalDiffStats) =
         renderer.render_tree(&tree, 40, 14, TerminalRenderMode::StaticPlainText);
     assert!(focused_plain.contains("> [ Run ]"));
     let enter_ev: KeyEvent = KeyEvent::new(KeyCode::Enter, Modifiers::default(), false);
     assert_eq!(
         renderer.handle_key(&mut tree, enter_ev),
-        TerminalNavAction::Activated(btn)
+        TerminalNavAction::Activated(node_id)
     );
     assert_eq!(clicks.get(), 1);
     assert_eq!(
         renderer.handle_key(&mut tree, tab_ev),
-        TerminalNavAction::FocusMoved(inp)
+        TerminalNavAction::FocusMoved(target_node_id)
     );
     let mut shift_mods: Modifiers = Modifiers::default();
     shift_mods.set_shift(true);
     let shift_tab: KeyEvent = KeyEvent::new(KeyCode::Tab, shift_mods, false);
     assert_eq!(
         renderer.handle_key(&mut tree, shift_tab),
-        TerminalNavAction::FocusMoved(btn)
+        TerminalNavAction::FocusMoved(node_id)
     );
     let down_ev: KeyEvent = KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false);
     assert_eq!(
@@ -218,7 +240,7 @@ fn terminal_renderer_keyboard_focus_scroll_activation_and_exit() {
     );
     let scroll_y: f32 = tree
         .get_node(scroll)
-        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+        .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_scroll_offset().get_y())
         .unwrap_or(0.0);
     assert!(scroll_y > 0.0);
     let esc_ev: KeyEvent = KeyEvent::new(KeyCode::Escape, Modifiers::default(), false);
@@ -417,8 +439,8 @@ fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let scroll: NodeId = tree.create_scroll_view(Style::default().column());
-    for i in 0..1000usize {
-        let item: NodeId = tree.create_text(format!("LogEntry-{i:04}"), Style::default());
+    for item_index in 0..1000usize {
+        let item: NodeId = tree.create_text(format!("LogEntry-{item_index:04}"), Style::default());
         tree.append_child(scroll, item);
     }
     tree.append_child(root, scroll);

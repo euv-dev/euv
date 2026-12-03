@@ -43,8 +43,8 @@ pub(crate) fn find_input_center_by_placeholder(app: &App, placeholder: &str) -> 
                 {
                     continue;
                 }
-                if let NodeKind::Input(inp) = node.get_kind()
-                    && inp.get_placeholder().as_str() == placeholder
+                if let NodeKind::Input(input_state) = node.get_kind()
+                    && input_state.get_placeholder().as_str() == placeholder
                 {
                     let bounds: Rect = node.get_layout_box().get_bounds();
                     if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
@@ -67,29 +67,29 @@ pub(crate) fn click_at(app: &mut App, point: Point) -> FrameStats {
         "target widget was not laid out on screen"
     );
     let wid: WindowId = app.get_window_state().get_id();
-    let ev: PointerEvent = PointerEvent::mouse(point.get_x(), point.get_y());
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let point_coords: PointerEvent = PointerEvent::mouse(point.get_x(), point.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, point_coords));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
     app.step_frame().unwrap()
 }
 
 pub(crate) fn click_label(app: &mut App, label: &str) -> FrameStats {
-    let pt: Point = find_text_center(app, label);
+    let point_coords: Point = find_text_center(app, label);
     assert!(
-        pt.get_x() >= 0.0,
+        point_coords.get_x() >= 0.0,
         "expected visible clickable label `{label}` in laid-out scene"
     );
-    click_at(app, pt)
+    click_at(app, point_coords)
 }
 
 pub(crate) fn scroll_and_click_label(app: &mut App, label: &str) -> FrameStats {
-    let mut pt: Point = find_text_center(app, label);
+    let mut point_coords: Point = find_text_center(app, label);
     assert!(
-        pt.get_x() >= 0.0,
+        point_coords.get_x() >= 0.0,
         "expected clickable label `{label}` in laid-out scene"
     );
-    if pt.get_y() > 670.0 || pt.get_y() < 40.0 {
+    if point_coords.get_y() > 670.0 || point_coords.get_y() < 40.0 {
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
@@ -97,34 +97,34 @@ pub(crate) fn scroll_and_click_label(app: &mut App, label: &str) -> FrameStats {
         ));
         app.dispatch_window_event(WindowEvent::Scroll(
             wid,
-            Point::new(0.0, pt.get_y() - 360.0),
+            Point::new(0.0, point_coords.get_y() - 360.0),
         ));
         let _: FrameStats = app.step_frame().unwrap();
-        pt = find_text_center(app, label);
+        point_coords = find_text_center(app, label);
     }
-    click_at(app, pt)
+    click_at(app, point_coords)
 }
 
 pub(crate) fn open_nav_and_click(app: &mut App, label: &str) -> FrameStats {
     let view_w: f32 = app.get_window_state().get_logical_width();
     let view_h: f32 = app.get_window_state().get_logical_height();
     let is_desktop: bool = EuvShellLayoutMode::from_viewport_width(view_w).is_desktop();
-    let mut pt: Point = if is_desktop {
+    let mut point_coords: Point = if is_desktop {
         find_text_center_in_x_range(app, label, 0.0, SHELL_DESKTOP_SIDEBAR_WIDTH)
     } else {
         let topbar_hidden: bool = app.get_scene().with_read(
             |tree: &SceneTree| {
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
-                        && !matches!(n.get_kind(), NodeKind::ScrollView)
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                    if item_count.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && !matches!(item_count.get_kind(), NodeKind::ScrollView)
                         && tree.child_count(nid) == 2
                     {
-                        return n.style_ref().get_layout().get_display() == Display::None
-                            || n.style_ref().get_paint().get_pointer_events()
+                        return item_count.style_ref().get_layout().get_display() == Display::None
+                            || item_count.style_ref().get_paint().get_pointer_events()
                                 == PointerEvents::None;
                     }
                 }
@@ -151,29 +151,32 @@ pub(crate) fn open_nav_and_click(app: &mut App, label: &str) -> FrameStats {
         }
         find_text_center(app, label)
     };
-    assert!(pt.get_x() >= 0.0, "expected navigation label `{label}`");
+    assert!(
+        point_coords.get_x() >= 0.0,
+        "expected navigation label `{label}`"
+    );
     let mut attempts: u32 = 0;
-    while (pt.get_y() > view_h - 72.0 || pt.get_y() < 64.0) && attempts < 8 {
+    while (point_coords.get_y() > view_h - 72.0 || point_coords.get_y() < 64.0) && attempts < 8 {
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
-            PointerEvent::mouse(pt.get_x(), view_h * 0.5),
+            PointerEvent::mouse(point_coords.get_x(), view_h * 0.5),
         ));
         app.dispatch_window_event(WindowEvent::Scroll(
             wid,
-            Point::new(0.0, pt.get_y() - view_h * 0.5),
+            Point::new(0.0, point_coords.get_y() - view_h * 0.5),
         ));
         for _ in 0..12 {
             let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
         }
-        pt = if is_desktop {
+        point_coords = if is_desktop {
             find_text_center_in_x_range(app, label, 0.0, SHELL_DESKTOP_SIDEBAR_WIDTH)
         } else {
             find_text_center(app, label)
         };
         attempts += 1;
     }
-    let stats: FrameStats = click_at(app, pt);
+    let stats: FrameStats = click_at(app, point_coords);
     for _ in 0..20 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
@@ -193,7 +196,7 @@ pub(crate) fn find_a11y_center(app: &App, label: &str) -> Point {
                 }
                 if node
                     .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == label)
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label() == label)
                     && let Some(bounds) = tree.node_screen_bounds(nid)
                     && bounds.get_width() > 0.0
                     && bounds.get_height() > 0.0

@@ -121,8 +121,10 @@ impl Shadow {
             spread_radius,
             color,
         } = *self;
-        let Color { a, .. } = color;
-        if a == 0 {
+        let Color {
+            alpha: alpha_val, ..
+        } = color;
+        if alpha_val == 0 {
             return false;
         }
         if blur_radius > 0.0 {

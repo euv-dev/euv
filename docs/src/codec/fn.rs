@@ -380,10 +380,10 @@ fn lz77_tokenize(data: &[u8]) -> Vec<u32> {
             pos += 1;
             continue;
         }
-        let h: usize = hash3(data, pos);
-        let prev_head: u32 = head[h];
+        let height_val: usize = hash3(data, pos);
+        let prev_head: u32 = head[height_val];
         prev[pos & window_mask] = prev_head;
-        head[h] = pos as u32;
+        head[height_val] = pos as u32;
         let (mut best_len, mut best_dist): (usize, usize) =
             find_best_match(data, pos, prev_head, &prev);
         if (CODEC_MIN_MATCH..CODEC_LAZY_LIMIT).contains(&best_len)

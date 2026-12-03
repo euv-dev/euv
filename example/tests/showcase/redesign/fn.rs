@@ -1,40 +1,40 @@
 use super::*;
 
 fn srgb_to_linear(channel: u8) -> f32 {
-    let c: f32 = (channel as f32) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
+    let char_item: f32 = (channel as f32) / 255.0;
+    if char_item <= 0.04045 {
+        char_item / 12.92
     } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+        ((char_item + 0.055) / 1.055).powf(2.4)
     }
 }
 
 fn relative_luminance(color: Color) -> f32 {
-    let r: f32 = srgb_to_linear(color.get_r());
-    let g: f32 = srgb_to_linear(color.get_g());
-    let b: f32 = srgb_to_linear(color.get_b());
-    0.2126 * r + 0.7152 * g + 0.0722 * b
+    let red_val: f32 = srgb_to_linear(color.get_red());
+    let green_val: f32 = srgb_to_linear(color.get_green());
+    let blue_val: f32 = srgb_to_linear(color.get_blue());
+    0.2126 * red_val + 0.7152 * green_val + 0.0722 * blue_val
 }
 
 fn composite_over(fg: Color, bg: Color) -> Color {
-    let a: f32 = (fg.get_a() as f32) / 255.0;
-    if a >= 0.999 {
-        return Color::rgba(fg.get_r(), fg.get_g(), fg.get_b(), 255);
+    let alpha_val: f32 = (fg.get_alpha() as f32) / 255.0;
+    if alpha_val >= 0.999 {
+        return Color::rgba(fg.get_red(), fg.get_green(), fg.get_blue(), 255);
     }
-    if a <= 0.001 {
+    if alpha_val <= 0.001 {
         return bg;
     }
-    let inv: f32 = 1.0 - a;
-    let r: u8 = ((fg.get_r() as f32) * a + (bg.get_r() as f32) * inv)
+    let inv: f32 = 1.0 - alpha_val;
+    let red_val: u8 = ((fg.get_red() as f32) * alpha_val + (bg.get_red() as f32) * inv)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let g: u8 = ((fg.get_g() as f32) * a + (bg.get_g() as f32) * inv)
+    let green_val: u8 = ((fg.get_green() as f32) * alpha_val + (bg.get_green() as f32) * inv)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let b: u8 = ((fg.get_b() as f32) * a + (bg.get_b() as f32) * inv)
+    let blue_val: u8 = ((fg.get_blue() as f32) * alpha_val + (bg.get_blue() as f32) * inv)
         .round()
         .clamp(0.0, 255.0) as u8;
-    Color::rgba(r, g, b, 255)
+    Color::rgba(red_val, green_val, blue_val, 255)
 }
 
 fn contrast_ratio(fg: Color, bg: Color) -> f32 {
@@ -46,11 +46,11 @@ fn contrast_ratio(fg: Color, bg: Color) -> f32 {
     (lighter + 0.05) / (darker + 0.05)
 }
 
-fn rect_contains_point(rect: Rect, x: f32, y: f32) -> bool {
-    x >= rect.get_x() - 1.0
-        && x <= rect.right() + 1.0
-        && y >= rect.get_y() - 1.0
-        && y <= rect.bottom() + 1.0
+fn rect_contains_point(rect: Rect, pos_x: f32, pos_y: f32) -> bool {
+    pos_x >= rect.get_x() - 1.0
+        && pos_x <= rect.right() + 1.0
+        && pos_y >= rect.get_y() - 1.0
+        && pos_y <= rect.bottom() + 1.0
 }
 
 fn settle_route_frames(app: &mut App) -> FrameStats {
@@ -118,16 +118,16 @@ fn collect_unclipped_overflows(app: &App, vw: f32) -> Vec<String> {
     )
 }
 
-fn intersect_rects(a: Rect, b: Rect) -> Rect {
-    let x0: f32 = a.get_x().max(b.get_x());
-    let y0: f32 = a.get_y().max(b.get_y());
-    let x1: f32 = a.right().min(b.right());
-    let y1: f32 = a.bottom().min(b.bottom());
+fn intersect_rects(rect_bounds: Rect, clip_bounds: Rect) -> Rect {
+    let x0: f32 = rect_bounds.get_x().max(clip_bounds.get_x());
+    let y0: f32 = rect_bounds.get_y().max(clip_bounds.get_y());
+    let x1: f32 = rect_bounds.right().min(clip_bounds.right());
+    let y1: f32 = rect_bounds.bottom().min(clip_bounds.bottom());
     Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
 fn is_eva_code_or_markdown_alert_bg(bg: Color) -> bool {
-    let rgb: (u8, u8, u8) = (bg.get_r(), bg.get_g(), bg.get_b());
+    let rgb: (u8, u8, u8) = (bg.get_red(), bg.get_green(), bg.get_blue());
     matches!(
         rgb,
         (235, 238, 245)
@@ -164,7 +164,7 @@ fn walk_contrast_subtree(
     if visible_bounds.get_width() > 0.0
         && visible_bounds.get_height() > 0.0
         && let Some(bg) = node.style_ref().get_paint().background_color()
-        && bg.get_a() > 0
+        && bg.get_alpha() > 0
     {
         painted_fills.push((visible_bounds, bg));
     }
@@ -189,13 +189,13 @@ fn walk_contrast_subtree(
                     let snippet: String = trimmed.chars().take(36).collect();
                     violations.push(format!(
                         "`{snippet}` ratio={ratio:.2} fg=({},{},{},{}) bg=({},{},{})",
-                        fg.get_r(),
-                        fg.get_g(),
-                        fg.get_b(),
-                        fg.get_a(),
-                        eff_bg.get_r(),
-                        eff_bg.get_g(),
-                        eff_bg.get_b()
+                        fg.get_red(),
+                        fg.get_green(),
+                        fg.get_blue(),
+                        fg.get_alpha(),
+                        eff_bg.get_red(),
+                        eff_bg.get_green(),
+                        eff_bg.get_blue()
                     ));
                 }
             }
@@ -216,14 +216,14 @@ fn walk_contrast_subtree(
         .children_iter(nid)
         .enumerate()
         .map(|(ord, cid): (usize, NodeId)| {
-            let z: i32 = tree
+            let pos_z: i32 = tree
                 .get_node(cid)
                 .map(|cn: &SceneNode| cn.style_ref().get_layout().get_z_index())
                 .unwrap_or(0);
-            (z, ord, cid)
+            (pos_z, ord, cid)
         })
         .collect();
-    children.sort_by_key(|&(z, ord, _): &(i32, usize, NodeId)| (z, ord));
+    children.sort_by_key(|&(coord_z, ord, _): &(i32, usize, NodeId)| (coord_z, ord));
     for (_, _, child) in children.into_iter() {
         walk_contrast_subtree(
             tree,
@@ -321,22 +321,25 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
                 labels
                     .iter()
                     .filter_map(|target: &&str| {
-                        for (idx, n) in tree.get_nodes().iter().enumerate() {
-                            if !n.get_alive() {
+                        for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                            if !item_count.get_alive() {
                                 continue;
                             }
-                            let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                            let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                             if !tree.is_node_visible(nid) {
                                 continue;
                             }
-                            if n.a11y_props_ref()
-                                .is_some_and(|a: &A11yProps| a.get_label() == *target)
+                            if item_count
+                                .a11y_props_ref()
+                                .is_some_and(|alpha_val: &A11yProps| {
+                                    alpha_val.get_label() == *target
+                                })
                             {
-                                let b: Rect = tree
+                                let rect_bounds: Rect = tree
                                     .node_screen_bounds(nid)
-                                    .unwrap_or_else(|| n.get_layout_box().get_bounds());
-                                if b.get_width() > 0.0 && b.get_height() > 0.0 {
-                                    return Some(b);
+                                    .unwrap_or_else(|| item_count.get_layout_box().get_bounds());
+                                if rect_bounds.get_width() > 0.0 && rect_bounds.get_height() > 0.0 {
+                                    return Some(rect_bounds);
                                 }
                             }
                         }
@@ -353,23 +356,23 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
             "expected {expected_btns} visible topbar buttons at {vw}x{vh}"
         );
         let base_y: f32 = rects[0].get_y();
-        for r in rects.iter() {
+        for red_val in rects.iter() {
             assert!(
-                (r.get_height() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
+                (red_val.get_height() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
                 "topbar button height {:.1} != {:.1} at {vw}x{vh}",
-                r.get_height(),
+                red_val.get_height(),
                 TOPBAR_CONTROL_SIZE
             );
             assert!(
-                (r.get_width() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
+                (red_val.get_width() - TOPBAR_CONTROL_SIZE).abs() <= 0.5,
                 "topbar button width {:.1} != {:.1} at {vw}x{vh}",
-                r.get_width(),
+                red_val.get_width(),
                 TOPBAR_CONTROL_SIZE
             );
             assert!(
-                (r.get_y() - base_y).abs() <= 0.5,
+                (red_val.get_y() - base_y).abs() <= 0.5,
                 "topbar button y mismatch {:.1} vs {:.1} at {vw}x{vh}",
-                r.get_y(),
+                red_val.get_y(),
                 base_y
             );
         }
@@ -481,10 +484,9 @@ fn find_button_background_by_label(app: &App, label: &str) -> Color {
                         let Some(pnode) = tree.get_node(pid) else {
                             break;
                         };
-                        if pnode
-                            .a11y_props_ref()
-                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Button)
-                        {
+                        if pnode.a11y_props_ref().is_some_and(|alpha_val: &A11yProps| {
+                            alpha_val.get_role() == A11yRole::Button
+                        }) {
                             return pnode
                                 .style_ref()
                                 .get_paint()
@@ -673,24 +675,28 @@ fn sidebar_non_top_level_route_items_use_normal_font_weight() {
         .into_iter()
         .map(|it: EuvNavItem| it.get_label().clone())
         .collect();
-    let check_weights = |a: &App| {
-        let matched: Vec<(String, FontWeight)> = a.get_scene().with_read(
+    let check_weights = |alpha_val: &App| {
+        let matched: Vec<(String, FontWeight)> = alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut out: Vec<(String, FontWeight)> = Vec::new();
                 let mut stack: Vec<NodeId> = vec![tree.get_root()];
                 while let Some(nid) = stack.pop() {
-                    if let Some(n) = tree.get_node(nid) {
+                    if let Some(item_count) = tree.get_node(nid) {
                         if tree.is_node_visible(nid)
-                            && let NodeKind::Text(t) = n.get_kind()
-                            && nav_labels
-                                .iter()
-                                .any(|lbl: &String| lbl.as_str() == t.as_str())
-                            && (n.style_ref().get_text().get_font_size() - 13.5).abs() < 0.1
-                            && let Some(r) = tree.node_screen_bounds(nid)
-                            && r.get_x() < SHELL_DESKTOP_SIDEBAR_WIDTH
-                            && r.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT
+                            && let NodeKind::Text(blend_factor) = item_count.get_kind()
+                            && nav_labels.iter().any(|text_value: &String| {
+                                text_value.as_str() == blend_factor.as_str()
+                            })
+                            && (item_count.style_ref().get_text().get_font_size() - 13.5).abs()
+                                < 0.1
+                            && let Some(red_val) = tree.node_screen_bounds(nid)
+                            && red_val.get_x() < SHELL_DESKTOP_SIDEBAR_WIDTH
+                            && red_val.get_y() >= SHELL_DESKTOP_HEADER_HEIGHT
                         {
-                            out.push((t.clone(), n.style_ref().get_text().get_weight()));
+                            out.push((
+                                blend_factor.clone(),
+                                item_count.style_ref().get_text().get_weight(),
+                            ));
                         }
                         stack.extend(tree.children_iter(nid));
                     }
@@ -704,11 +710,11 @@ fn sidebar_non_top_level_route_items_use_normal_font_weight() {
             "expected desktop sidebar route items, got {}",
             matched.len()
         );
-        for (lbl, w) in matched.iter() {
+        for (label_text, width_val) in matched.iter() {
             assert_eq!(
-                *w,
+                *width_val,
                 FontWeight::Normal,
-                "sidebar route item '{lbl}' must use FontWeight::Normal, got {w:?}"
+                "sidebar route item '{label_text}' must use FontWeight::Normal, got {width_val:?}"
             );
         }
     };
@@ -744,9 +750,12 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
     dl_gear.reset(Size::new(TOPBAR_ICON_SIZE, TOPBAR_ICON_SIZE), 2.0);
     draw_gear_icon(bounds, &mut dl_gear, fg);
     icon_lists.push(("gear", dl_gear));
-    for (name, dl) in icon_lists.iter() {
-        assert!(!dl.is_empty(), "topbar icon {name} must emit draw commands");
-        for cmd in dl.get_commands().iter() {
+    for (name, display_list) in icon_lists.iter() {
+        assert!(
+            !display_list.is_empty(),
+            "topbar icon {name} must emit draw commands"
+        );
+        for cmd in display_list.get_commands().iter() {
             if let DrawCommand::Line {
                 from, to, width, ..
             } = cmd
@@ -755,28 +764,28 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
                     *width >= 1.0,
                     "topbar icon {name} stroke width too thin: {width}"
                 );
-                for pt in [*from, *to] {
+                for sample_point in [*from, *to] {
                     assert!(
-                        pt.get_x() >= 0.0
-                            && pt.get_x() <= TOPBAR_ICON_SIZE
-                            && pt.get_y() >= 0.0
-                            && pt.get_y() <= TOPBAR_ICON_SIZE,
-                        "topbar icon {name} endpoint out of bounds: {pt:?}"
+                        sample_point.get_x() >= 0.0
+                            && sample_point.get_x() <= TOPBAR_ICON_SIZE
+                            && sample_point.get_y() >= 0.0
+                            && sample_point.get_y() <= TOPBAR_ICON_SIZE,
+                        "topbar icon {name} endpoint out of bounds: {sample_point:?}"
                     );
                 }
             }
         }
         let gpu_batch: DirectGpuFrameBatch =
-            compile_display_list_direct_gpu_batch(dl, None, None, 0);
+            compile_display_list_direct_gpu_batch(display_list, None, None, 0);
         assert!(
             !gpu_batch.get_primitives().is_empty(),
             "topbar icon {name} must compile to GPU primitives"
         );
         for prim in gpu_batch.get_primitives().iter() {
-            let r: [f32; 4] = prim.get_rect();
+            let red_val: [f32; 4] = prim.get_rect();
             assert!(
-                r[2] >= 2.0 && r[3] >= 2.0,
-                "topbar icon {name} GPU quad must be AA-padded: {r:?}"
+                red_val[2] >= 2.0 && red_val[3] >= 2.0,
+                "topbar icon {name} GPU quad must be AA-padded: {red_val:?}"
             );
         }
     }

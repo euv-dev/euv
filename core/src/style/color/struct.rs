@@ -5,14 +5,14 @@ use super::*;
 pub struct Color {
     /// Red channel in `[0, 255]`.
     #[get(type(copy))]
-    pub(crate) r: u8,
+    pub(crate) red: u8,
     /// Green channel in `[0, 255]`.
     #[get(type(copy))]
-    pub(crate) g: u8,
+    pub(crate) green: u8,
     /// Blue channel in `[0, 255]`.
     #[get(type(copy))]
-    pub(crate) b: u8,
+    pub(crate) blue: u8,
     /// Alpha channel in `[0, 255]`, where `255` is fully opaque.
     #[get(type(copy))]
-    pub(crate) a: u8,
+    pub(crate) alpha: u8,
 }

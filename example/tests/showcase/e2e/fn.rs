@@ -344,13 +344,14 @@ fn instant_responsive_resize_adapts_shell_and_all_ten_pages_without_horizontal_o
                         if clipped_by_scroll {
                             continue;
                         }
-                        let b: Rect = node.get_layout_box().get_bounds();
-                        if b.get_width() > 0.0 && b.right() > (vw as f32) + 1.5 {
+                        let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                        if rect_bounds.get_width() > 0.0 && rect_bounds.right() > (vw as f32) + 1.5
+                        {
                             let tag: String = match node.get_kind() {
-                                NodeKind::Text(t) => format!("Text({t})"),
+                                NodeKind::Text(blend_factor) => format!("Text({blend_factor})"),
                                 other => format!("{other:?}"),
                             };
-                            out.push((b.get_x(), b.right(), tag));
+                            out.push((rect_bounds.get_x(), rect_bounds.right(), tag));
                         }
                     }
                     out
@@ -380,11 +381,11 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     assert!(!app.has_active_animations());
     let vlist_rect: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if n.get_alive() && n.virtual_scroll_metrics().is_some() {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid) {
-                        return b;
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if item_count.get_alive() && item_count.virtual_scroll_metrics().is_some() {
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                    if let Some(blue_val) = tree.node_screen_bounds(nid) {
+                        return blue_val;
                     }
                 }
             }
@@ -414,9 +415,9 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     );
     let synced_metrics: Option<(f32, f32)> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().find_map(|n: &SceneNode| {
-                if n.get_alive() {
-                    n.virtual_scroll_metrics()
+            tree.get_nodes().iter().find_map(|scene_node: &SceneNode| {
+                if scene_node.get_alive() {
+                    scene_node.virtual_scroll_metrics()
                 } else {
                     None
                 }
@@ -451,16 +452,17 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     }
     let slider_bounds: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Canvas(_))
-                    && n.get_handlers()
+            for (idx, node_entry) in tree.get_nodes().iter().enumerate() {
+                if node_entry.get_alive()
+                    && matches!(node_entry.get_kind(), NodeKind::Canvas(_))
+                    && node_entry
+                        .get_handlers()
                         .handler_for(&UiEventKind::PointerMove(Point::default()))
                         .is_some()
                 {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid) {
-                        return b;
+                    let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
+                    if let Some(byte_val) = tree.node_screen_bounds(nid) {
+                        return byte_val;
                     }
                 }
             }
@@ -560,8 +562,9 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
     let _: FrameStats = app.step_frame().unwrap();
     let mobile_scrolled: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive() && n.get_layout_box().get_scroll_offset().get_y() > 50.0
+            tree.get_nodes().iter().any(|target_node: &SceneNode| {
+                target_node.get_alive()
+                    && target_node.get_layout_box().get_scroll_offset().get_y() > 50.0
             })
         },
         false,
@@ -668,7 +671,7 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
         app.get_context()
             .get_gesture()
             .get_untracked()
-            .map(|g: GestureEvent| g.get_kind()),
+            .map(|green_val: GestureEvent| green_val.get_kind()),
         Some(GestureEventKind::Pinch)
     );
     let _: FrameStats = scroll_and_click_label(&mut app, "Open euv Media Engine Spec");
@@ -689,10 +692,10 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    n.get_alive()
-                        && n.get_interaction().get_hovered()
-                        && n.get_style().get_paint().get_cursor() == CursorIcon::Pointer
+                .filter(|normal_vec: &&SceneNode| {
+                    normal_vec.get_alive()
+                        && normal_vec.get_interaction().get_hovered()
+                        && normal_vec.get_style().get_paint().get_cursor() == CursorIcon::Pointer
                 })
                 .count()
         },
@@ -771,8 +774,8 @@ fn global_wasm_takeover_responds_to_clicks_and_restores_native_shell() {
     );
     let has_state1: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive() && matches!(n.get_kind(), NodeKind::Text(t) if t.contains("STATE #1"))
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive() && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step.contains("STATE #1"))
             })
         },
         false,
@@ -793,16 +796,18 @@ fn global_wasm_takeover_responds_to_clicks_and_restores_native_shell() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| n.get_alive())
-                .filter_map(|n: &SceneNode| match n.get_kind() {
-                    NodeKind::Text(t) => Some(t.clone()),
+                .filter(|target_node: &&SceneNode| target_node.get_alive())
+                .filter_map(|node_entry: &SceneNode| match node_entry.get_kind() {
+                    NodeKind::Text(blend_factor) => Some(blend_factor.clone()),
                     _ => None,
                 })
                 .collect()
         },
         Vec::new(),
     );
-    let has_brand: bool = alive_texts.iter().any(|t: &String| t == SHOWCASE_BRAND);
+    let has_brand: bool = alive_texts
+        .iter()
+        .any(|text_value: &String| text_value == SHOWCASE_BRAND);
     assert!(
         has_brand,
         "expected native EuvAppShell to be restored; alive_texts={alive_texts:?}"
@@ -870,8 +875,10 @@ fn responsive_five_widths_virtual_list_alignment_and_ai_schema_hooks_pass_zero_o
             let overflows: Vec<String> = snap
                 .get_anomalies()
                 .iter()
-                .filter(|a: &&AiLayoutAnomaly| a.get_kind() == AiAnomalyKind::HorizontalOverflow)
-                .map(|a: &AiLayoutAnomaly| a.get_message().clone())
+                .filter(|alpha_val: &&AiLayoutAnomaly| {
+                    alpha_val.get_kind() == AiAnomalyKind::HorizontalOverflow
+                })
+                .map(|first_val: &AiLayoutAnomaly| first_val.get_message().clone())
                 .collect();
             assert!(
                 overflows.is_empty(),
@@ -1015,7 +1022,9 @@ fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|scene_node: &SceneNode| {
+                    scene_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .fold(0.0_f32, f32::max)
         },
         0.0,
@@ -1031,7 +1040,9 @@ fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .fold(0.0_f32, f32::max)
         },
         0.0,
@@ -1079,7 +1090,9 @@ fn interactive_stress_lab_buttons_execute_live_benchmarks_and_update_telemetry()
     let results: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
     let ran_count: usize = results
         .iter()
-        .filter(|r: &&StressCaseResult| r.get_runs() > 0 && r.get_iterations() > 0)
+        .filter(|red_val: &&StressCaseResult| {
+            red_val.get_runs() > 0 && red_val.get_iterations() > 0
+        })
         .count();
     assert_eq!(ran_count, 4);
     assert!(
@@ -1093,7 +1106,7 @@ fn interactive_stress_lab_buttons_execute_live_benchmarks_and_update_telemetry()
     assert!(
         reset_rows
             .iter()
-            .all(|r: &StressCaseResult| r.get_runs() == 0)
+            .all(|radius_val: &StressCaseResult| radius_val.get_runs() == 0)
     );
 }
 
@@ -1157,10 +1170,11 @@ fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let has_fps_badge: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && n.a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == "Live FPS")
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
+                    && scene_node
+                        .a11y_props_ref()
+                        .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label() == "Live FPS")
             })
         },
         false,
@@ -1238,12 +1252,12 @@ fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work
                     && node.get_style().get_paint().get_cursor() == CursorIcon::NsResize
                 {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid)
-                        && b.get_width() > 20.0
+                    if let Some(blue_val) = tree.node_screen_bounds(nid)
+                        && blue_val.get_width() > 20.0
                     {
                         return Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            blue_val.get_x() + blue_val.get_width() * 0.5,
+                            blue_val.get_y() + blue_val.get_height() * 0.5,
                         );
                     }
                 }
@@ -1274,12 +1288,12 @@ fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work
                     && node.get_style().get_paint().get_cursor() == CursorIcon::NsResize
                 {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid)
-                        && b.get_width() > 20.0
+                    if let Some(byte_val) = tree.node_screen_bounds(nid)
+                        && byte_val.get_width() > 20.0
                     {
                         return Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            byte_val.get_x() + byte_val.get_width() * 0.5,
+                            byte_val.get_y() + byte_val.get_height() * 0.5,
                         );
                     }
                 }
@@ -1319,22 +1333,27 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
     let md_scroll_id: NodeId = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut best: Option<(f32, NodeId)> = None;
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive()
-                    || !matches!(n.get_kind(), NodeKind::ScrollView)
-                    || n.get_style().get_layout().get_display() == Display::None
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive()
+                    || !matches!(item_count.get_kind(), NodeKind::ScrollView)
+                    || item_count.get_style().get_layout().get_display() == Display::None
                 {
                     continue;
                 }
-                let lb: LayoutBox = n.get_layout_box();
+                let lb: LayoutBox = item_count.get_layout_box();
                 let max_y: f32 = (lb.get_content_size().get_height()
                     - lb.get_content_bounds().get_height())
                 .max(0.0);
-                if max_y > 300.0 && best.map(|b: (f32, NodeId)| max_y > b.0).unwrap_or(true) {
-                    best = Some((max_y, NodeId::new(idx as u32, n.get_generation())));
+                if max_y > 300.0
+                    && best
+                        .map(|node_id: (f32, NodeId)| max_y > node_id.0)
+                        .unwrap_or(true)
+                {
+                    best = Some((max_y, NodeId::new(idx as u32, item_count.get_generation())));
                 }
             }
-            best.map(|b: (f32, NodeId)| b.1).unwrap()
+            best.map(|target_node_id: (f32, NodeId)| target_node_id.1)
+                .unwrap()
         },
         NodeId::default(),
     );
@@ -1355,7 +1374,9 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
     let scroll_after_dark: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(md_scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|scene_node: &SceneNode| {
+                    scene_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(-1.0)
         },
         -1.0,
@@ -1367,7 +1388,9 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
     let scroll_after_scheme: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(md_scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(-1.0)
         },
         -1.0,
@@ -1384,7 +1407,9 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
     let scroll_after_freeze: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(md_scroll_id)
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|node_entry: &SceneNode| {
+                    node_entry.get_layout_box().get_scroll_offset().get_y()
+                })
                 .unwrap_or(-1.0)
         },
         -1.0,
@@ -1397,12 +1422,12 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
         .get_card();
     let cmd_modal_matches_theme: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t == CMD_MODAL_TITLE)
-                    && n.parent_id()
+            tree.get_nodes().iter().any(|normal_vec: &SceneNode| {
+                normal_vec.get_alive()
+                    && matches!(normal_vec.get_kind(), NodeKind::Text(time_step) if time_step == CMD_MODAL_TITLE)
+                    && normal_vec.parent_id()
                         .and_then(|pid: NodeId| tree.get_node(pid))
-                        .and_then(|p: &SceneNode| p.get_style().get_paint().background_color())
+                        .and_then(|point_val: &SceneNode| point_val.get_style().get_paint().background_color())
                         == Some(expected_card_bg)
             })
         },
@@ -1430,12 +1455,12 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
                 tree.get_nodes()
                     .iter()
                     .enumerate()
-                    .filter(|(idx, n): &(usize, &SceneNode)| {
-                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
-                        n.get_alive()
+                    .filter(|(idx, item_count): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, item_count.get_generation());
+                        item_count.get_alive()
                             && tree.is_node_visible(nid)
-                            && matches!(n.get_kind(), NodeKind::Canvas(_))
-                            && n.get_layout_box().get_bounds().get_height() >= 120.0
+                            && matches!(item_count.get_kind(), NodeKind::Canvas(_))
+                            && item_count.get_layout_box().get_bounds().get_height() >= 120.0
                     })
                     .count()
             },
@@ -1471,9 +1496,13 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
                     if clipped_by_scroll {
                         continue;
                     }
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
-                        out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                    let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                    if rect_bounds.get_width() > 0.0 && rect_bounds.right() > (vp_w as f32) + 1.5 {
+                        out.push((
+                            rect_bounds.get_x(),
+                            rect_bounds.right(),
+                            format!("{:?}", node.get_kind()),
+                        ));
                     }
                 }
                 out
@@ -1495,15 +1524,15 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
             |tree: &SceneTree| {
                 let mut cnt: usize = 0;
                 let mut max_y: f32 = 0.0;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if n.get_alive()
+                for (idx, node_entry) in tree.get_nodes().iter().enumerate() {
+                    let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
+                    if node_entry.get_alive()
                         && tree.is_node_visible(nid)
-                        && matches!(n.get_kind(), NodeKind::Canvas(_))
-                        && n.get_layout_box().get_bounds().get_height() >= 120.0
+                        && matches!(node_entry.get_kind(), NodeKind::Canvas(_))
+                        && node_entry.get_layout_box().get_bounds().get_height() >= 120.0
                     {
                         cnt += 1;
-                        max_y = max_y.max(n.get_layout_box().get_bounds().get_y());
+                        max_y = max_y.max(node_entry.get_layout_box().get_bounds().get_y());
                     }
                 }
                 (cnt, max_y)
@@ -1540,9 +1569,13 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
                     if clipped_by_scroll {
                         continue;
                     }
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    if b.get_width() > 0.0 && b.right() > (vp_w as f32) + 1.5 {
-                        out.push((b.get_x(), b.right(), format!("{:?}", node.get_kind())));
+                    let clip_bounds: Rect = node.get_layout_box().get_bounds();
+                    if clip_bounds.get_width() > 0.0 && clip_bounds.right() > (vp_w as f32) + 1.5 {
+                        out.push((
+                            clip_bounds.get_x(),
+                            clip_bounds.right(),
+                            format!("{:?}", node.get_kind()),
+                        ));
                     }
                 }
                 out
@@ -1588,11 +1621,11 @@ fn system_event_monitor_tracks_normalized_events_and_signals_live() {
     assert!(logs.iter().any(|entry: &String| entry.contains("Offline")));
     let has_monitor_heading: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t == "System Events & Lifecycle Monitor"
+                        scene_node.get_kind(),
+                        NodeKind::Text(time_step) if time_step == "System Events & Lifecycle Monitor"
                     )
             })
         },
@@ -1625,10 +1658,13 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    n.get_alive() && n.get_style().get_layout().get_overflow() == Overflow::Scroll
+                .filter(|scene_node: &&SceneNode| {
+                    scene_node.get_alive()
+                        && scene_node.get_style().get_layout().get_overflow() == Overflow::Scroll
                 })
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .fold(0.0_f32, f32::max)
         },
         0.0,
@@ -1648,18 +1684,50 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
     let _: FrameStats = app.step_frame().unwrap();
     let _: bool = state.get_route().set_if_changed(ROUTE_MEDIA.to_string());
     let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = state.get_media_gif().update(|gif: &mut GifAnimation| {
-        gif.set_playing(true);
-    });
-    let _: bool = state.get_media_live().update(|live: &mut LivePhotoAsset| {
-        live.set_motion_playing(true);
-    });
-    let _: bool = state.get_media_video().update(|video: &mut VideoTrack| {
-        video.set_state(PlaybackState::Playing);
-    });
-    let _: bool = state.get_media_audio().update(|audio: &mut AudioTrack| {
-        audio.set_state(PlaybackState::Playing);
-    });
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_media_gif()).try_get_untracked() {
+            {
+                let gif: &mut GifAnimation = &mut updated_value;
+                gif.set_playing(true);
+            }
+            (state.get_media_gif()).set(updated_value)
+        } else {
+            false
+        }
+    };
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_media_live()).try_get_untracked() {
+            {
+                let live: &mut LivePhotoAsset = &mut updated_value;
+                live.set_motion_playing(true);
+            }
+            (state.get_media_live()).set(updated_value)
+        } else {
+            false
+        }
+    };
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_media_video()).try_get_untracked() {
+            {
+                let video: &mut VideoTrack = &mut updated_value;
+                video.set_state(PlaybackState::Playing);
+            }
+            (state.get_media_video()).set(updated_value)
+        } else {
+            false
+        }
+    };
+    let _: bool = {
+        if let Some(mut updated_value) = (state.get_media_audio()).try_get_untracked() {
+            {
+                let audio: &mut AudioTrack = &mut updated_value;
+                audio.set_state(PlaybackState::Playing);
+            }
+            (state.get_media_audio()).set(updated_value)
+        } else {
+            false
+        }
+    };
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME.to_string());
     for _ in 0_u32..6 {
         let _: FrameStats = app.step_game_frame(0.02).unwrap();
@@ -1695,23 +1763,23 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
     let clock_before_bg: u64 = app.get_context().elapsed_ms();
     for _ in 0_u32..60 {
         app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        let st: FrameStats = app.step_frame().unwrap();
+        let node_style: FrameStats = app.step_frame().unwrap();
         let tel: FrameTelemetry = app.last_frame_telemetry();
-        assert_eq!(st.get_layout_nodes(), 0);
-        assert_eq!(st.get_draw_commands(), 0);
-        assert_eq!(st.get_draw_batches(), 0);
-        assert_eq!(st.get_pixels_shaded(), 0);
-        assert_eq!(st.get_frame_hash(), hash_before_bg);
+        assert_eq!(node_style.get_layout_nodes(), 0);
+        assert_eq!(node_style.get_draw_commands(), 0);
+        assert_eq!(node_style.get_draw_batches(), 0);
+        assert_eq!(node_style.get_pixels_shaded(), 0);
+        assert_eq!(node_style.get_frame_hash(), hash_before_bg);
         assert!(tel.get_is_idle());
         assert_eq!(tel.get_present_fps(), 0.0);
     }
     for _ in 0_u32..60 {
-        let st: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        assert_eq!(st.get_layout_nodes(), 0);
-        assert_eq!(st.get_draw_commands(), 0);
-        assert_eq!(st.get_draw_batches(), 0);
-        assert_eq!(st.get_pixels_shaded(), 0);
-        assert_eq!(st.get_frame_hash(), hash_before_bg);
+        let active_style: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert_eq!(active_style.get_layout_nodes(), 0);
+        assert_eq!(active_style.get_draw_commands(), 0);
+        assert_eq!(active_style.get_draw_batches(), 0);
+        assert_eq!(active_style.get_pixels_shaded(), 0);
+        assert_eq!(active_style.get_frame_hash(), hash_before_bg);
     }
     assert_eq!(app.get_context().elapsed_ms(), clock_before_bg);
     app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
@@ -1759,10 +1827,13 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    n.get_alive() && n.get_style().get_layout().get_overflow() == Overflow::Scroll
+                .filter(|node_entry: &&SceneNode| {
+                    node_entry.get_alive()
+                        && node_entry.get_style().get_layout().get_overflow() == Overflow::Scroll
                 })
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|item_count: &SceneNode| {
+                    item_count.get_layout_box().get_scroll_offset().get_y()
+                })
                 .fold(0.0_f32, f32::max)
         },
         0.0,
@@ -1786,11 +1857,11 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
     }
     let has_freeze_telemetry: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|normal_vec: &SceneNode| {
+                normal_vec.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Background Freeze: ACTIVE | Freezes: 2 | Restores: 2")
+                        normal_vec.get_kind(),
+                        NodeKind::Text(time_step) if time_step.contains("Background Freeze: ACTIVE | Freezes: 2 | Restores: 2")
                     )
             })
         },
@@ -1908,12 +1979,12 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
             tree.get_nodes()
                 .iter()
                 .enumerate()
-                .filter(|(idx, n): &(usize, &SceneNode)| {
-                    let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
-                    n.get_alive()
+                .filter(|(idx, item_count): &(usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(*idx as u32, item_count.get_generation());
+                    item_count.get_alive()
                         && tree.is_node_visible(nid)
-                        && matches!(n.get_kind(), NodeKind::Canvas(_))
-                        && n.get_layout_box().get_bounds().get_height() >= 240.0
+                        && matches!(item_count.get_kind(), NodeKind::Canvas(_))
+                        && item_count.get_layout_box().get_bounds().get_height() >= 240.0
                 })
                 .count()
         },
@@ -1940,12 +2011,12 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                 tree.get_nodes()
                     .iter()
                     .enumerate()
-                    .filter(|(idx, n): &(usize, &SceneNode)| {
-                        let nid: NodeId = NodeId::new(*idx as u32, n.get_generation());
-                        n.get_alive()
+                    .filter(|(idx, node_entry): &(usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(*idx as u32, node_entry.get_generation());
+                        node_entry.get_alive()
                             && tree.is_node_visible(nid)
-                            && matches!(n.get_kind(), NodeKind::Canvas(_))
-                            && n.get_layout_box().get_bounds().get_height() >= 240.0
+                            && matches!(node_entry.get_kind(), NodeKind::Canvas(_))
+                            && node_entry.get_layout_box().get_bounds().get_height() >= 240.0
                     })
                     .count()
             },
@@ -1972,28 +2043,32 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     }
     let dz_canvas_rect: Rect = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Canvas(_))
-                    && !n.style_ref().get_paint().get_stop_scroll_propagation()
-                    && n.get_handlers()
+            for (idx, normal_vec) in tree.get_nodes().iter().enumerate() {
+                if normal_vec.get_alive()
+                    && matches!(normal_vec.get_kind(), NodeKind::Canvas(_))
+                    && !normal_vec
+                        .style_ref()
+                        .get_paint()
+                        .get_stop_scroll_propagation()
+                    && normal_vec
+                        .get_handlers()
                         .handler_for(&UiEventKind::PointerDown(Point::default()))
                         .is_some()
-                    && n.get_layout_box().get_bounds().get_height() >= 240.0
+                    && normal_vec.get_layout_box().get_bounds().get_height() >= 240.0
                 {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid)
-                        && b.get_width() > 100.0
-                        && b.get_y() >= 52.0
-                        && b.bottom() <= 760.0
+                    let nid: NodeId = NodeId::new(idx as u32, normal_vec.get_generation());
+                    if let Some(blue_val) = tree.node_screen_bounds(nid)
+                        && blue_val.get_width() > 100.0
+                        && blue_val.get_y() >= 52.0
+                        && blue_val.bottom() <= 760.0
                     {
-                        let vis_r: f32 = b.right().min(378.0);
-                        let vis_l: f32 = b.get_x().max(12.0);
+                        let vis_r: f32 = blue_val.right().min(378.0);
+                        let vis_l: f32 = blue_val.get_x().max(12.0);
                         return Rect::new(
                             vis_l,
-                            b.get_y(),
+                            blue_val.get_y(),
                             (vis_r - vis_l).max(0.0),
-                            b.get_height(),
+                            blue_val.get_height(),
                         );
                     }
                 }
@@ -2034,24 +2109,25 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
     let fs_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, total_len) in tree.get_nodes().iter().enumerate() {
+                if !total_len.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, total_len.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
-                    && let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_width() > 0.0
-                    && b.get_y() >= 52.0
-                    && b.bottom() <= 760.0
+                if total_len
+                    .a11y_props_ref()
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label() == "Fullscreen")
+                    && let Some(byte_val) = tree.node_screen_bounds(nid)
+                    && byte_val.get_width() > 0.0
+                    && byte_val.get_y() >= 52.0
+                    && byte_val.bottom() <= 760.0
                 {
                     return Point::new(
-                        b.get_x() + b.get_width() * 0.5,
-                        b.get_y() + b.get_height() * 0.5,
+                        byte_val.get_x() + byte_val.get_width() * 0.5,
+                        byte_val.get_y() + byte_val.get_height() * 0.5,
                     );
                 }
             }
@@ -2067,16 +2143,16 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         |tree: &SceneTree| {
             let mut portal_rect: Option<Rect> = None;
             let mut visible_chrome: bool = false;
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count_primary) in tree.get_nodes().iter().enumerate() {
+                if !item_count_primary.get_alive() {
                     continue;
                 }
-                let lay: LayoutStyle = n.style_ref().get_layout();
-                let paint: PaintStyle = n.style_ref().get_paint();
+                let lay: LayoutStyle = item_count_primary.style_ref().get_layout();
+                let paint: PaintStyle = item_count_primary.style_ref().get_paint();
                 if lay.get_z_index() == Z_INDEX_CHROME && lay.get_display() != Display::None {
                     visible_chrome = true;
                 }
-                if matches!(n.get_kind(), NodeKind::Portal)
+                if matches!(item_count_primary.get_kind(), NodeKind::Portal)
                     && lay.get_z_index() == Z_INDEX_FULLSCREEN
                     && lay.get_display() == Display::Flex
                 {
@@ -2084,7 +2160,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
                     assert_eq!(lay.get_margin(), Edges::all(0.0));
                     assert_eq!(paint.get_radius(), CornerRadius::all(0.0));
                     assert_eq!(paint.get_border().get_width(), 0.0);
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, item_count_primary.get_generation());
                     portal_rect = tree.node_screen_bounds(nid);
                 }
             }
@@ -2100,23 +2176,24 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     assert!(chrome_hidden);
     let close_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count_secondary) in tree.get_nodes().iter().enumerate() {
+                if !item_count_secondary.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, item_count_secondary.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == "Close")
-                    && let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_width() > 0.0
-                    && b.get_height() > 0.0
+                if item_count_secondary
+                    .a11y_props_ref()
+                    .is_some_and(|first_val: &A11yProps| first_val.get_label() == "Close")
+                    && let Some(bounds_val) = tree.node_screen_bounds(nid)
+                    && bounds_val.get_width() > 0.0
+                    && bounds_val.get_height() > 0.0
                 {
                     return Point::new(
-                        b.get_x() + b.get_width() * 0.5,
-                        b.get_y() + b.get_height() * 0.5,
+                        bounds_val.get_x() + bounds_val.get_width() * 0.5,
+                        bounds_val.get_y() + bounds_val.get_height() * 0.5,
                     );
                 }
             }
@@ -2133,10 +2210,10 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    n.get_alive()
-                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
-                        && n.style_ref().get_layout().get_display() == Display::Flex
+                .filter(|scene_node: &&SceneNode| {
+                    scene_node.get_alive()
+                        && scene_node.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && scene_node.style_ref().get_layout().get_display() == Display::Flex
                 })
                 .count()
                 >= 2
@@ -2153,48 +2230,53 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    fn check_showcase_pill(a: &App, expected_idx: usize, vp_w: f32) {
+    fn check_showcase_pill(alpha_val: &App, expected_idx: usize, vp_w: f32) {
         let (dock, ind_opt, tabs): (Rect, Option<(Rect, f32)>, Vec<Rect>) =
-            a.get_scene().with_read(
+            alpha_val.get_scene().with_read(
                 |tree: &SceneTree| {
-                    let mut d: Rect = Rect::default();
+                    let mut rect_bounds: Rect = Rect::default();
                     let mut ind: Option<(Rect, f32)> = None;
                     let mut t_list: Vec<Rect> = Vec::new();
-                    for (idx, n) in tree.get_nodes().iter().enumerate() {
-                        if !n.get_alive() {
+                    for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                        if !item_count.get_alive() {
                             continue;
                         }
-                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                        let lay: LayoutStyle = n.style_ref().get_layout();
-                        let b: Rect = tree
+                        let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                        let lay: LayoutStyle = item_count.style_ref().get_layout();
+                        let clip_bounds: Rect = tree
                             .node_screen_bounds(nid)
-                            .unwrap_or_else(|| n.get_layout_box().get_bounds());
+                            .unwrap_or_else(|| item_count.get_layout_box().get_bounds());
                         if lay.get_position() == Position::Fixed
                             && lay.get_z_index() == Z_INDEX_CHROME
-                            && (b.get_height() - 60.0).abs() < 1.5
+                            && (clip_bounds.get_height() - 60.0).abs() < 1.5
                         {
-                            d = b;
+                            rect_bounds = clip_bounds;
                         }
                         if lay.get_position() == Position::Absolute
                             && lay.get_z_index() == 0
                             && lay.get_height() == Length::Percent(100.0)
-                            && b.get_height() >= 40.0
+                            && clip_bounds.get_height() >= 40.0
                             && lay.get_display() == Display::Flex
                         {
-                            let tx: f32 =
-                                n.style_ref().get_paint().get_transform().get_translate_x();
-                            ind = Some((b, tx));
+                            let tx: f32 = item_count
+                                .style_ref()
+                                .get_paint()
+                                .get_transform()
+                                .get_translate_x();
+                            ind = Some((clip_bounds, tx));
                         }
                         if lay.get_z_index() == 1
                             && lay.get_height() == Length::Percent(100.0)
-                            && b.get_width() > 10.0
-                            && b.get_height() >= 40.0
+                            && clip_bounds.get_width() > 10.0
+                            && clip_bounds.get_height() >= 40.0
                         {
-                            t_list.push(b);
+                            t_list.push(clip_bounds);
                         }
                     }
-                    t_list.sort_by(|x: &Rect, y: &Rect| x.get_x().total_cmp(&y.get_x()));
-                    (d, ind, t_list)
+                    t_list.sort_by(|pos_x: &Rect, pos_y: &Rect| {
+                        pos_x.get_x().total_cmp(&pos_y.get_x())
+                    });
+                    (rect_bounds, ind, t_list)
                 },
                 (Rect::default(), None, Vec::new()),
             );
@@ -2216,7 +2298,7 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
     for _ in 0..30 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    for &(w, h, dpr) in &[
+    for &(width_val, height_val, dpr) in &[
         (360_u32, 800_u32, 2.0_f32),
         (480, 800, 2.0),
         (768, 1024, 2.0),
@@ -2224,10 +2306,10 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
         (844, 390, 3.0),
         (390, 844, 3.0),
     ] {
-        app.queue_window_command(WindowCommand::SetSize(wid, w, h));
-        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, dpr));
+        app.queue_window_command(WindowCommand::SetSize(wid, width_val, height_val));
+        app.dispatch_window_event(WindowEvent::Resized(wid, width_val, height_val, dpr));
         let _: FrameStats = app.step_frame().unwrap();
-        check_showcase_pill(&app, 3, w as f32);
+        check_showcase_pill(&app, 3, width_val as f32);
     }
     let _: FrameStats = click_label(&mut app, BNAV_DOCS_LABEL);
     assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
@@ -2240,10 +2322,11 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
     let _: FrameStats = app.step_frame().unwrap();
     let desktop_dock_visible: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                let lay: LayoutStyle = n.style_ref().get_layout();
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                let lay: LayoutStyle = scene_node.style_ref().get_layout();
+                scene_node.get_alive()
                     && lay.get_position() == Position::Fixed
+                    && lay.bottom_offset().is_some()
                     && lay.get_z_index() == Z_INDEX_CHROME
                     && lay.get_display() != Display::None
             })
@@ -2256,30 +2339,30 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
             |tree: &SceneTree| {
                 let mut code_pt: Option<Point> = None;
                 let mut page_scroll: Option<NodeId> = None;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                     if !tree.is_node_visible(nid) {
                         continue;
                     }
-                    if n.style_ref().get_layout().get_overflow() == Overflow::Scroll {
-                        let lbox: LayoutBox = n.get_layout_box();
-                        let max_x: f32 = (lbox.get_content_size().get_width()
-                            - lbox.get_content_bounds().get_width())
+                    if item_count.style_ref().get_layout().get_overflow() == Overflow::Scroll {
+                        let layout_box: LayoutBox = item_count.get_layout_box();
+                        let max_x: f32 = (layout_box.get_content_size().get_width()
+                            - layout_box.get_content_bounds().get_width())
                         .max(0.0);
-                        let max_y: f32 = (lbox.get_content_size().get_height()
-                            - lbox.get_content_bounds().get_height())
+                        let max_y: f32 = (layout_box.get_content_size().get_height()
+                            - layout_box.get_content_bounds().get_height())
                         .max(0.0);
                         if max_x > 20.0
                             && max_y <= 1.0
                             && code_pt.is_none()
-                            && let Some(b) = tree.node_screen_bounds(nid)
-                            && b.get_y() >= 60.0
-                            && b.bottom() <= 720.0
+                            && let Some(blue_val) = tree.node_screen_bounds(nid)
+                            && blue_val.get_y() >= 60.0
+                            && blue_val.bottom() <= 720.0
                         {
-                            let mut walk: Option<NodeId> = n.parent_id();
+                            let mut walk: Option<NodeId> = item_count.parent_id();
                             while let Some(pid) = walk {
                                 if let Some(pn) = tree.get_node(pid) {
                                     if pn.style_ref().get_layout().get_overflow()
@@ -2292,8 +2375,8 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
                                         if pmax_y > 100.0 {
                                             page_scroll = Some(pid);
                                             code_pt = Some(Point::new(
-                                                b.get_x() + b.get_width() * 0.5,
-                                                b.get_y() + b.get_height() * 0.5,
+                                                blue_val.get_x() + blue_val.get_width() * 0.5,
+                                                blue_val.get_y() + blue_val.get_height() * 0.5,
                                             ));
                                             break;
                                         }
@@ -2390,11 +2473,11 @@ fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh
         reset_reactive_runtime();
         let (mut app, _): (App, ShowcaseState) =
             create_showcase_app_for_platform(plat, RenderMode::Auto).unwrap();
-        let cfg: RenderConfig = app.get_renderer().get_config();
-        assert_eq!(cfg.get_mode(), RenderMode::Auto);
+        let config_spec: RenderConfig = app.get_renderer().get_config();
+        assert_eq!(config_spec.get_mode(), RenderMode::Auto);
         assert_eq!(app.get_renderer().get_active_mode(), RenderMode::Hardware);
-        assert!(cfg.get_dirty_rect_optimization());
-        assert_eq!(cfg.get_max_fps(), 0);
+        assert!(config_spec.get_dirty_rect_optimization());
+        assert_eq!(config_spec.get_max_fps(), 0);
         assert_eq!(app.fps_limit(), None);
         app.update_display_refresh_rate_hz(360.0);
         assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
@@ -2489,29 +2572,34 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     fn locate_nav_and_chart_bounds(
-        a: &App,
+        alpha_val: &App,
     ) -> (Rect, Option<Rect>, Rect, Option<Color>, Option<bool>) {
-        a.get_scene().with_read(
+        alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut tab_row_b: Rect = Rect::default();
                 let mut panel_b: Option<Rect> = None;
                 let mut chart_b: Rect = Rect::default();
                 let mut arch_bg: Option<Color> = None;
                 let mut arch_checked: Option<bool> = None;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                     if !tree.is_node_visible(nid) {
                         continue;
                     }
-                    if n.a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == "Architecture")
+                    if item_count
+                        .a11y_props_ref()
+                        .is_some_and(|first_val: &A11yProps| {
+                            first_val.get_label() == "Architecture"
+                        })
                     {
-                        arch_bg = n.style_ref().get_paint().background_color();
-                        arch_checked = n.a11y_props().and_then(|a: A11yProps| a.checked_state());
-                        if let Some(row_id) = n.parent_id() {
+                        arch_bg = item_count.style_ref().get_paint().background_color();
+                        arch_checked = item_count
+                            .a11y_props()
+                            .and_then(|area_val: A11yProps| area_val.checked_state());
+                        if let Some(row_id) = item_count.parent_id() {
                             tab_row_b = tree.node_screen_bounds(row_id).unwrap_or_default();
                             if let Some(nav_id) =
                                 tree.get_node(row_id).and_then(SceneNode::parent_id)
@@ -2526,9 +2614,9 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
                             }
                         }
                     }
-                    if let NodeKind::Text(t) = n.get_kind()
-                        && t.as_str() == "Frame Rate Telemetry (Bar)"
-                        && let Some(card_id) = n.parent_id()
+                    if let NodeKind::Text(blend_factor) = item_count.get_kind()
+                        && blend_factor.as_str() == "Frame Rate Telemetry (Bar)"
+                        && let Some(card_id) = item_count.parent_id()
                     {
                         chart_b = tree.node_screen_bounds(card_id).unwrap_or_default();
                     }
@@ -2551,11 +2639,11 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
     assert!(((chart_b0.get_y() - row_b0.bottom()) - SPACE_MD).abs() <= 1.0);
     let wid: WindowId = app.get_window_state().get_id();
     for _ in 0..24 {
-        let pt: Point = find_a11y_center(&app, "Architecture");
-        if pt.get_y() >= 100.0 && pt.get_y() <= 640.0 {
+        let point_coords: Point = find_a11y_center(&app, "Architecture");
+        if point_coords.get_y() >= 100.0 && point_coords.get_y() <= 640.0 {
             break;
         }
-        let step_dy: f32 = (pt.get_y() - 320.0).clamp(-360.0, 360.0);
+        let step_dy: f32 = (point_coords.get_y() - 320.0).clamp(-360.0, 360.0);
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
             PointerEvent::mouse(32.0, 200.0),
@@ -2623,20 +2711,22 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
-    fn inspect_showcase_topbar(a: &App) -> (Option<Color>, Option<Color>, Color, Option<Color>) {
-        a.get_scene().with_read(
+    fn inspect_showcase_topbar(
+        alpha_val: &App,
+    ) -> (Option<Color>, Option<Color>, Color, Option<Color>) {
+        alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut bar_bg: Option<Color> = None;
                 let mut div_bg: Option<Color> = None;
                 let mut title_fg: Color = Color::rgba(0, 0, 0, 0);
                 let mut btn_bg: Option<Color> = None;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
-                        && n.style_ref().get_layout().get_display() == Display::Flex
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                    if item_count.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                        && item_count.style_ref().get_layout().get_display() == Display::Flex
                         && tree.child_count(nid) == 2
                     {
                         let kids: Vec<NodeId> = tree.children_vec(nid);
@@ -2657,10 +2747,9 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                                 {
                                     title_fg = tn.style_ref().get_text().get_color();
                                 }
-                                if tn
-                                    .a11y_props_ref()
-                                    .is_some_and(|a: &A11yProps| a.get_label() == BTN_SEARCH_A11Y)
-                                {
+                                if tn.a11y_props_ref().is_some_and(|first_val: &A11yProps| {
+                                    first_val.get_label() == BTN_SEARCH_A11Y
+                                }) {
                                     btn_bg = tn.style_ref().get_paint().background_color();
                                 }
                                 stack.extend(tree.children_iter(cur));
@@ -2702,9 +2791,9 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     fn inspect_shell_autohide_state(
-        a: &App,
+        alpha_val: &App,
     ) -> (Display, PointerEvents, Display, PointerEvents, f32) {
-        a.get_scene().with_read(
+        alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut found_top: bool = false;
                 let mut top_disp: Display = Display::None;
@@ -2712,13 +2801,13 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                 let mut bot_disp: Display = Display::None;
                 let mut bot_pe: PointerEvents = PointerEvents::None;
                 let mut outlet_h: f32 = 0.0;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    let paint: PaintStyle = n.style_ref().get_paint();
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                    let lay: LayoutStyle = item_count.style_ref().get_layout();
+                    let paint: PaintStyle = item_count.style_ref().get_paint();
                     if !found_top
                         && lay.get_z_index() == Z_INDEX_CHROME
                         && tree.child_count(nid) == 2
@@ -2732,12 +2821,12 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                         bot_disp = lay.get_display();
                         bot_pe = paint.get_pointer_events();
                     }
-                    if matches!(n.get_kind(), NodeKind::ScrollView)
+                    if matches!(item_count.get_kind(), NodeKind::ScrollView)
                         && lay.get_z_index() != Z_INDEX_CHROME
                         && tree.is_node_visible(nid)
                     {
                         let mut has_scroll_ancestor: bool = false;
-                        let mut cur: Option<NodeId> = n.parent_id();
+                        let mut cur: Option<NodeId> = item_count.parent_id();
                         while let Some(pid) = cur {
                             if let Some(pnode) = tree.get_node(pid) {
                                 if matches!(pnode.get_kind(), NodeKind::ScrollView) {
@@ -2750,9 +2839,10 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
                             }
                         }
                         if !has_scroll_ancestor {
-                            let h: f32 = n.get_layout_box().get_bounds().get_height();
-                            if h > outlet_h {
-                                outlet_h = h;
+                            let height_val: f32 =
+                                item_count.get_layout_box().get_bounds().get_height();
+                            if height_val > outlet_h {
+                                outlet_h = height_val;
                             }
                         }
                     }
@@ -2790,10 +2880,12 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    n.get_alive() && matches!(n.get_kind(), NodeKind::ScrollView)
+                .filter(|scene_node: &&SceneNode| {
+                    scene_node.get_alive() && matches!(scene_node.get_kind(), NodeKind::ScrollView)
                 })
-                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .map(|target_node: &SceneNode| {
+                    target_node.get_layout_box().get_scroll_offset().get_y()
+                })
                 .fold(0.0_f32, f32::max)
         },
         0.0,
@@ -2857,23 +2949,24 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     }
     let overview_table_fs: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
-                    && let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_width() > 0.0
-                    && b.get_height() > 0.0
+                if item_count
+                    .a11y_props_ref()
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label() == "Fullscreen")
+                    && let Some(blue_val) = tree.node_screen_bounds(nid)
+                    && blue_val.get_width() > 0.0
+                    && blue_val.get_height() > 0.0
                 {
                     return Point::new(
-                        b.get_x() + b.get_width() * 0.5,
-                        b.get_y() + b.get_height() * 0.5,
+                        blue_val.get_x() + blue_val.get_width() * 0.5,
+                        blue_val.get_y() + blue_val.get_height() * 0.5,
                     );
                 }
             }
@@ -2894,23 +2987,24 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     }
     let fs_pt_visible: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, node_entry) in tree.get_nodes().iter().enumerate() {
+                if !node_entry.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == "Fullscreen")
-                    && let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_y() >= 10.0
-                    && b.bottom() <= 834.0
+                if node_entry
+                    .a11y_props_ref()
+                    .is_some_and(|first_val: &A11yProps| first_val.get_label() == "Fullscreen")
+                    && let Some(byte_val) = tree.node_screen_bounds(nid)
+                    && byte_val.get_y() >= 10.0
+                    && byte_val.bottom() <= 834.0
                 {
                     return Point::new(
-                        b.get_x() + b.get_width() * 0.5,
-                        b.get_y() + b.get_height() * 0.5,
+                        byte_val.get_x() + byte_val.get_width() * 0.5,
+                        byte_val.get_y() + byte_val.get_height() * 0.5,
                     );
                 }
             }
@@ -2934,7 +3028,7 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let config_spec: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let mut violations: Vec<String> = Vec::new();
     let configs: [(&str, u32, u32, SafeAreaInsets, ThemeMode); 4] = [
         (
@@ -2966,9 +3060,9 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
             ThemeMode::Dark,
         ),
     ];
-    for (label, w, h, safe_area, mode) in configs {
+    for (label, width_val, height_val, safe_area, mode) in configs {
         let _: bool = state.get_theme().get_mode().set_if_changed(mode);
-        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 1.0));
+        app.dispatch_window_event(WindowEvent::Resized(wid, width_val, height_val, 1.0));
         app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
         for _ in 0..4 {
             let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -2982,15 +3076,15 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
                     break;
                 }
             }
-            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
             if report.get_error_count() > 0 {
-                for f in report.get_findings().iter() {
-                    if f.get_severity() == UiAnomalySeverity::Error {
+                for factor_val in report.get_findings().iter() {
+                    if factor_val.get_severity() == UiAnomalySeverity::Error {
                         violations.push(format!(
                             "[{label} {path}] {:?} bounds={:?}: {}",
-                            f.get_rule(),
-                            f.get_bounds(),
-                            f.get_message()
+                            factor_val.get_rule(),
+                            factor_val.get_bounds(),
+                            factor_val.get_message()
                         ));
                     }
                 }
@@ -3019,14 +3113,14 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
                 break;
             }
         }
-        let dv_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
-        for f in dv_report.get_findings().iter() {
-            if f.get_severity() == UiAnomalySeverity::Error {
+        let dv_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
+        for callback_ref in dv_report.get_findings().iter() {
+            if callback_ref.get_severity() == UiAnomalySeverity::Error {
                 violations.push(format!(
                     "[desktop-charts-dataview] {:?} bounds={:?}: {}",
-                    f.get_rule(),
-                    f.get_bounds(),
-                    f.get_message()
+                    callback_ref.get_rule(),
+                    callback_ref.get_bounds(),
+                    callback_ref.get_message()
                 ));
             }
         }
@@ -3050,14 +3144,14 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
         }
     }
     assert!(is_reduced_motion());
-    let settings_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
-    for f in settings_report.get_findings().iter() {
-        if f.get_severity() == UiAnomalySeverity::Error {
+    let settings_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
+    for formatter_ref in settings_report.get_findings().iter() {
+        if formatter_ref.get_severity() == UiAnomalySeverity::Error {
             violations.push(format!(
                 "[desktop-settings-toggled] {:?} bounds={:?}: {}",
-                f.get_rule(),
-                f.get_bounds(),
-                f.get_message()
+                formatter_ref.get_rule(),
+                formatter_ref.get_bounds(),
+                formatter_ref.get_message()
             ));
         }
     }
@@ -3072,14 +3166,14 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
             break;
         }
     }
-    let forms_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
-    for f in forms_report.get_findings().iter() {
-        if f.get_severity() == UiAnomalySeverity::Error {
+    let forms_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
+    for field_entry in forms_report.get_findings().iter() {
+        if field_entry.get_severity() == UiAnomalySeverity::Error {
             violations.push(format!(
                 "[desktop-forms] {:?} bounds={:?}: {}",
-                f.get_rule(),
-                f.get_bounds(),
-                f.get_message()
+                field_entry.get_rule(),
+                field_entry.get_bounds(),
+                field_entry.get_message()
             ));
         }
     }
@@ -3104,14 +3198,14 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
                 break;
             }
         }
-        let drawer_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
-        for f in drawer_report.get_findings().iter() {
-            if f.get_severity() == UiAnomalySeverity::Error {
+        let drawer_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
+        for factor_val_primary in drawer_report.get_findings().iter() {
+            if factor_val_primary.get_severity() == UiAnomalySeverity::Error {
                 violations.push(format!(
                     "[mobile-drawer-open] {:?} bounds={:?}: {}",
-                    f.get_rule(),
-                    f.get_bounds(),
-                    f.get_message()
+                    factor_val_primary.get_rule(),
+                    factor_val_primary.get_bounds(),
+                    factor_val_primary.get_message()
                 ));
             }
         }
@@ -3130,9 +3224,9 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1440, 900).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let state: ShowcaseState = ShowcaseState::new();
     state.set_default_host_platform_idx(0);
     let wid: WindowId = app.get_window_state().get_id();
@@ -3174,8 +3268,8 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
         ("mobile-dark-recommend", 390, 844, ThemeMode::Dark, false),
         ("mobile-dark-auto", 390, 844, ThemeMode::Dark, true),
     ];
-    for (label, w, h, mode, auto_sw) in matrix.into_iter() {
-        app.dispatch_window_event(WindowEvent::Resized(wid, w, h, 1.0));
+    for (label, width_val, height_val, mode, auto_sw) in matrix.into_iter() {
+        app.dispatch_window_event(WindowEvent::Resized(wid, width_val, height_val, 1.0));
         let _: bool = state.get_theme().get_mode().set_if_changed(mode);
         let _: bool = state.get_adaptive_auto_switch().set_if_changed(auto_sw);
         for _ in 0..20 {
@@ -3185,30 +3279,30 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
             }
         }
         let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
-        for f in report.get_findings().iter() {
-            if f.get_severity() == UiAnomalySeverity::Error {
+        for factor_val in report.get_findings().iter() {
+            if factor_val.get_severity() == UiAnomalySeverity::Error {
                 violations.push(format!(
                     "[{label}] {:?} bounds={:?}: {}",
-                    f.get_rule(),
-                    f.get_bounds(),
-                    f.get_message()
+                    factor_val.get_rule(),
+                    factor_val.get_bounds(),
+                    factor_val.get_message()
                 ));
             }
         }
     }
     let has_adaptive_title: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && matches!(n.get_kind(), NodeKind::Text(t) if t == "Adaptive Rendering")
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
+                    && matches!(scene_node.get_kind(), NodeKind::Text(time_step) if time_step == "Adaptive Rendering")
             })
         },
         false,
     );
     let has_handoff_text: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive() && matches!(n.get_kind(), NodeKind::Text(t) if t == "3 / 2 / 1")
+            tree.get_nodes().iter().any(|target_node: &SceneNode| {
+                target_node.get_alive() && matches!(target_node.get_kind(), NodeKind::Text(token_val) if token_val == "3 / 2 / 1")
             })
         },
         false,
@@ -3299,41 +3393,42 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
                     let mut rail_w: f32 = 0.0;
                     let mut dock_vis: bool = false;
                     let mut icon_cnt: usize = 0;
-                    for (idx, n) in tree.get_nodes().iter().enumerate() {
-                        if !n.get_alive() {
+                    for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                        if !item_count.get_alive() {
                             continue;
                         }
-                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                         if !tree.is_node_visible(nid) {
                             continue;
                         }
-                        let lay: LayoutStyle = n.style_ref().get_layout();
-                        if matches!(n.get_kind(), NodeKind::ScrollView)
+                        let lay: LayoutStyle = item_count.style_ref().get_layout();
+                        if matches!(item_count.get_kind(), NodeKind::ScrollView)
                             && lay.get_z_index() == Z_INDEX_CHROME
                         {
-                            rail_w = n.get_layout_box().get_bounds().get_width();
+                            rail_w = item_count.get_layout_box().get_bounds().get_width();
                         }
                         if lay.get_position() == Position::Fixed
+                            && lay.bottom_offset().is_some()
                             && lay.get_z_index() == Z_INDEX_CHROME
                         {
                             dock_vis = true;
                         }
                         if matches!(
-                            n.get_kind(),
+                            item_count.get_kind(),
                             NodeKind::Canvas(CanvasCaching::RetainedStatic)
-                        ) && n
+                        ) && item_count
                             .parent_id()
                             .and_then(|pid: NodeId| tree.get_node(pid))
                             .and_then(SceneNode::a11y_props_ref)
-                            .is_some_and(|a: &A11yProps| {
-                                let lbl: &str = a.get_label().as_str();
+                            .is_some_and(|alpha_val: &A11yProps| {
+                                let text_value: &str = alpha_val.get_label().as_str();
                                 [
                                     BTN_SEARCH_A11Y,
                                     BTN_SCHEME_A11Y,
                                     BTN_MODE_A11Y,
                                     BTN_SETTINGS_A11Y,
                                 ]
-                                .contains(&lbl)
+                                .contains(&text_value)
                             })
                         {
                             icon_cnt += 1;
@@ -3362,16 +3457,16 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
                 let mut dock_vis: bool = false;
                 let mut top_h: f32 = 0.0;
                 let mut pad_t: f32 = 0.0;
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, node_entry) in tree.get_nodes().iter().enumerate() {
+                    if !node_entry.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
                     if !tree.is_node_visible(nid) {
                         continue;
                     }
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    if matches!(n.get_kind(), NodeKind::ScrollView)
+                    let lay: LayoutStyle = node_entry.style_ref().get_layout();
+                    if matches!(node_entry.get_kind(), NodeKind::ScrollView)
                         && lay.get_z_index() == Z_INDEX_CHROME
                     {
                         rail_vis = true;
@@ -3381,14 +3476,14 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
                         dock_vis = true;
                     }
                     if lay.get_z_index() == Z_INDEX_CHROME
-                        && !matches!(n.get_kind(), NodeKind::ScrollView)
+                        && !matches!(node_entry.get_kind(), NodeKind::ScrollView)
                         && tree.child_count(nid) == 2
                         && let Some(bar_id) = tree.first_child(nid)
                         && let Some(bar_n) = tree.get_node(bar_id)
                     {
                         top_h = tree
                             .node_screen_bounds(bar_id)
-                            .map(|r: Rect| r.get_height())
+                            .map(|rect_bounds: Rect| rect_bounds.get_height())
                             .unwrap_or(0.0);
                         pad_t = bar_n.style_ref().get_layout().get_padding().get_top();
                     }
@@ -3433,14 +3528,15 @@ fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() 
     app.queue_window_command(WindowCommand::SetSize(wid, 1440, 900));
     app.dispatch_window_event(WindowEvent::Resized(wid, 1440, 900, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
-    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+    let config_spec: UiAnomalyAuditConfig =
+        UiAnomalyAuditConfig::default().with_display_list_z_order(true);
     let palette_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
     assert!(
         palette_btn.get_x() >= 0.0,
         "topbar Palette button must be visible"
     );
     let _: FrameStats = click_at(&mut app, palette_btn);
-    let open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    let open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
     assert_eq!(
         open_report.get_error_count(),
         0,
@@ -3472,7 +3568,7 @@ fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() 
         "/settings scheme dropdown trigger must be visible"
     );
     let _: FrameStats = click_at(&mut app, settings_btn);
-    let settings_open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    let settings_open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
     assert_eq!(
         settings_open_report.get_error_count(),
         0,
@@ -3596,13 +3692,17 @@ fn maybe_dump_verify_rgba(app: &App, name: &str) {
     if !dir.is_dir() {
         return;
     }
-    if let Some(fb) = app.get_renderer().framebuffer() {
+    if let Some(frame_pixels) = app.get_renderer().framebuffer() {
         let rgba_path: PathBuf = dir.join(format!("{name}.rgba"));
-        drop(fs::write(rgba_path, fb.get_pixels().as_slice()));
+        drop(fs::write(rgba_path, frame_pixels.get_pixels().as_slice()));
         let meta_path: PathBuf = dir.join(format!("{name}.meta"));
         drop(fs::write(
             meta_path,
-            format!("{} {}\n", fb.get_width(), fb.get_height()),
+            format!(
+                "{} {}\n",
+                frame_pixels.get_width(),
+                frame_pixels.get_height()
+            ),
         ));
     }
 }
@@ -3611,10 +3711,9 @@ fn assert_zero_hovered_nodes(app: &App, context: &str) {
     let (focus_hov, any_node_hov): (Option<NodeId>, bool) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let f_hov: Option<NodeId> = tree.get_focus().hovered_node();
-            let n_hov: bool = tree
-                .get_nodes()
-                .iter()
-                .any(|n: &SceneNode| n.get_alive() && n.get_interaction().get_hovered());
+            let n_hov: bool = tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive() && scene_node.get_interaction().get_hovered()
+            });
             (f_hov, n_hov)
         },
         (None, false),
@@ -3648,17 +3747,17 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     for role_lbl in ["Background", "Card", "Primary"] {
         let delta: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if !n.get_alive() {
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if !item_count.get_alive() {
                         continue;
                     }
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                     if !tree.is_node_visible(nid) {
                         continue;
                     }
-                    if let NodeKind::Text(txt) = n.get_kind()
+                    if let NodeKind::Text(txt) = item_count.get_kind()
                         && txt.as_str() == role_lbl
-                        && let Some(pid) = n.parent_id()
+                        && let Some(pid) = item_count.parent_id()
                         && let Some(card_b) = tree.node_screen_bounds(pid)
                         && (card_b.get_height() - 88.0).abs() < 4.0
                     {
@@ -3699,26 +3798,26 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     maybe_dump_verify_rgba(&app, "verify_02a_calendar_before");
     let (day24_node, day24_pt): (NodeId, Point) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, node_entry) in tree.get_nodes().iter().enumerate() {
+                if !node_entry.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, node_entry.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if let NodeKind::Text(t) = n.get_kind()
-                    && t.as_str() == "24"
-                    && let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_x() > 220.0
-                    && b.get_y() > 60.0
-                    && b.get_y() < 760.0
+                if let NodeKind::Text(blend_factor) = node_entry.get_kind()
+                    && blend_factor.as_str() == "24"
+                    && let Some(blue_val) = tree.node_screen_bounds(nid)
+                    && blue_val.get_x() > 220.0
+                    && blue_val.get_y() > 60.0
+                    && blue_val.get_y() < 760.0
                 {
                     return (
                         nid,
                         Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            blue_val.get_x() + blue_val.get_width() * 0.5,
+                            blue_val.get_y() + blue_val.get_height() * 0.5,
                         ),
                     );
                 }
@@ -3735,13 +3834,13 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         |tree: &SceneTree| {
             let txt: String = tree
                 .get_node(day24_node)
-                .and_then(|n: &SceneNode| match n.get_kind() {
-                    NodeKind::Text(s) => Some(s.clone()),
+                .and_then(|scene_node: &SceneNode| match scene_node.get_kind() {
+                    NodeKind::Text(source_val) => Some(source_val.clone()),
                     _ => None,
                 })
                 .unwrap_or_default();
-            let b: Rect = tree.node_screen_bounds(day24_node).unwrap_or_default();
-            (txt, b)
+            let rect_bounds: Rect = tree.node_screen_bounds(day24_node).unwrap_or_default();
+            (txt, rect_bounds)
         },
         (String::new(), Rect::default()),
     );
@@ -3760,9 +3859,9 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| {
-                    let bg: Option<Color> = n.style_ref().get_paint().background_color();
-                    n.get_alive() && (bg == Some(eva_light_hl) || bg == Some(eva_dark_hl))
+                .filter(|target_node: &&SceneNode| {
+                    let bg: Option<Color> = target_node.style_ref().get_paint().background_color();
+                    target_node.get_alive() && (bg == Some(eva_light_hl) || bg == Some(eva_dark_hl))
                 })
                 .count()
         },
@@ -3775,9 +3874,13 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     for step_idx in 0..5usize {
         let rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
         let mut errs: Vec<String> = Vec::new();
-        for f in rep.get_findings().iter() {
-            if f.get_severity() == UiAnomalySeverity::Error {
-                errs.push(format!("{:?}: {}", f.get_rule(), f.get_message()));
+        for factor_val in rep.get_findings().iter() {
+            if factor_val.get_severity() == UiAnomalySeverity::Error {
+                errs.push(format!(
+                    "{:?}: {}",
+                    factor_val.get_rule(),
+                    factor_val.get_message()
+                ));
             }
         }
         assert!(
@@ -3809,9 +3912,13 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     for step_idx in 0..4usize {
         let rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
         let mut errs: Vec<String> = Vec::new();
-        for f in rep.get_findings().iter() {
-            if f.get_severity() == UiAnomalySeverity::Error {
-                errs.push(format!("{:?}: {}", f.get_rule(), f.get_message()));
+        for callback_ref in rep.get_findings().iter() {
+            if callback_ref.get_severity() == UiAnomalySeverity::Error {
+                errs.push(format!(
+                    "{:?}: {}",
+                    callback_ref.get_rule(),
+                    callback_ref.get_message()
+                ));
             }
         }
         assert!(
@@ -3892,11 +3999,11 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     let max_drawer_scroll_y: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut best: f32 = 0.0;
-            for n in tree.get_nodes().iter() {
-                if n.get_alive() && matches!(n.get_kind(), NodeKind::ScrollView) {
-                    let b: Rect = n.get_layout_box().get_bounds();
-                    if b.get_width() > 150.0 && b.get_width() < 320.0 {
-                        best = best.max(n.get_layout_box().get_scroll_offset().get_y());
+            for normal_vec in tree.get_nodes().iter() {
+                if normal_vec.get_alive() && matches!(normal_vec.get_kind(), NodeKind::ScrollView) {
+                    let clip_bounds: Rect = normal_vec.get_layout_box().get_bounds();
+                    if clip_bounds.get_width() > 150.0 && clip_bounds.get_width() < 320.0 {
+                        best = best.max(normal_vec.get_layout_box().get_scroll_offset().get_y());
                     }
                 }
             }
@@ -3935,7 +4042,9 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     );
     let mut shrink_tree: SceneTree = SceneTree::default();
     let shrink_root: NodeId = shrink_tree.get_root();
-    let mut modal_st: Style = Style::default().column();
+    let mut modal_st: Style = style! {
+        FlexDirection::Column
+    };
     modal_st
         .get_mut_layout()
         .set_width(Length::Px(320.0))
@@ -3947,7 +4056,9 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         .set_width(Length::Percent(100.0))
         .set_height(Length::Px(48.0));
     let hdr_id: NodeId = shrink_tree.create_view(hdr_st);
-    let mut sc_st: Style = Style::default().column();
+    let mut sc_st: Style = style! {
+        FlexDirection::Column
+    };
     sc_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
@@ -3974,7 +4085,9 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
             && sc_box.get_content_size().get_height() >= 599.0,
         "max_height modal ScrollView must flex-shrink to 192px while keeping 600px scrollable content: {sc_box:?}"
     );
-    let mut inner_sc_st: Style = Style::default().column();
+    let mut inner_sc_st: Style = style! {
+        FlexDirection::Column
+    };
     inner_sc_st
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
@@ -4000,8 +4113,8 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         &audit_cfg,
     );
     let mut found_dual: bool = false;
-    for f in dual_rep.get_findings().iter() {
-        if f.get_rule().code() == "dual_scroll_region" {
+    for formatter_ref in dual_rep.get_findings().iter() {
+        if formatter_ref.get_rule().code() == "dual_scroll_region" {
             found_dual = true;
         }
     }

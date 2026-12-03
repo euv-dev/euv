@@ -25,19 +25,19 @@ pub(crate) const MERMAID_BADGE_XYCHART: &str = "MERMAID XYCHART";
 /// Header badge label for Git branch graphs.
 pub(crate) const MERMAID_BADGE_GITGRAPH: &str = "MERMAID GITGRAPH";
 /// Button label opening fullscreen Mermaid modal.
-pub(crate) const MERMAID_BTN_FULLSCREEN: &str = "Fullscreen";
+pub(crate) const MERMAID_BUTTON_FULLSCREEN: &str = "Fullscreen";
 /// Button label closing fullscreen Mermaid modal.
-pub(crate) const MERMAID_BTN_CLOSE: &str = "Close";
+pub(crate) const MERMAID_BUTTON_CLOSE: &str = "Close";
 /// Button label copying Mermaid source.
-pub(crate) const MERMAID_BTN_COPY: &str = "Copy";
+pub(crate) const MERMAID_BUTTON_COPY: &str = "Copy";
 /// Button label confirming Mermaid source copy.
-pub(crate) const MERMAID_BTN_COPIED: &str = "Copied";
+pub(crate) const MERMAID_BUTTON_COPIED: &str = "Copied";
 /// Accessible label for the fullscreen Mermaid zoom-out button.
-pub(crate) const MERMAID_BTN_ZOOM_OUT: &str = "Zoom Out";
+pub(crate) const MERMAID_BUTTON_ZOOM_OUT: &str = "Zoom Out";
 /// Accessible label for the fullscreen Mermaid zoom-reset button.
-pub(crate) const MERMAID_BTN_ZOOM_RESET: &str = "Reset Zoom";
+pub(crate) const MERMAID_BUTTON_ZOOM_RESET: &str = "Reset Zoom";
 /// Accessible label for the fullscreen Mermaid zoom-in button.
-pub(crate) const MERMAID_BTN_ZOOM_IN: &str = "Zoom In";
+pub(crate) const MERMAID_BUTTON_ZOOM_IN: &str = "Zoom In";
 /// Symbol displayed on the fullscreen zoom-out button.
 pub(crate) const MERMAID_ZOOM_MINUS: &str = "-";
 /// Symbol displayed on the fullscreen zoom-in button.

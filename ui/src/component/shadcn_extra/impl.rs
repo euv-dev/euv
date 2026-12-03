@@ -7,15 +7,15 @@ impl EuvAlertDialog {
     /// # Arguments
     ///
     /// - `Self` - Source alert dialog.
-    /// - `S` - Body description string.
+    /// - `TextValue` - Body description string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated alert dialog.
     #[must_use]
-    pub fn description<S>(mut self, description: S) -> Self
+    pub fn description<TextValue>(mut self, description: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_description(description.into());
         self
@@ -60,8 +60,8 @@ impl EuvAlertDialog {
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let open: Signal<bool> = self.get_open();
         let confirmed: Signal<bool> = self.get_confirmed();
         let Self {
@@ -92,59 +92,64 @@ impl EuvAlertDialog {
             let _: bool = confirmed.set_if_changed(true);
             let _: bool = open.set_if_changed(false);
         };
+        let portal_style: Style = style! {
+            if init_open { Display::Flex } else { Display::None }
+            Position::Fixed
+            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            JustifyContent::Center
+            AlignItems::Center
+            Background(theme_palette.get_overlay())
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_MODAL)
+        };
+        let column_tenth_style: Style = style! {
+            Width(Length::Percent(92.0))
+            MaxWidth(Length::Px(440.0))
+            Padding(Edges::all(SPACE_XL))
+            Gap(SPACE_MD)
+            Background(theme_palette.get_card())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+            geometry.get_shadow_lg()
+        };
+        let text_fifteenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(geometry.get_font_heading())
+            FontWeight::SemiBold
+            TextColor(theme_palette.get_card_foreground())
+        };
+        let text_sixteenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(theme_palette.get_muted_foreground())
+        };
+        let row_eleventh_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::End
+            Gap(SPACE_SM)
+        };
         let scrim: NodeId = view! {
             portal {
-                style: {
-                    display: if init_open { Display::Flex } else { Display::None }
-                    position: Position::Fixed
-                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: p.get_overlay()
-                    stop_scroll_propagation: true
-                    z_index: Z_INDEX_MODAL
-                }
+                style: portal_style
                 column {
                     node_ref: card
-                    style: {
-                        width: Length::Percent(92.0)
-                        max_width: Length::Px(440.0)
-                        padding: Edges::all(SPACE_XL)
-                        gap: SPACE_MD
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_lg()
-                        overflow: Overflow::Hidden
-                        shadow: g.get_shadow_lg()
-                    }
+                    style: column_tenth_style
                     role: A11yRole::Dialog
                     a11y_label: title_owned.clone()
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: g.get_font_heading()
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_fifteenth_style
                         { title_owned }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_sixteenth_style
                         { description.as_str() }
                     }
                     row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::End
-                            gap: SPACE_SM
-                        }
+                        style: row_eleventh_style
                         EuvButton {
                             label: resolved_cancel
                             tokens: tokens
@@ -161,8 +166,8 @@ impl EuvAlertDialog {
                 }
             }
         };
-        ctx.on_click(scrim, move |ev: &UiEvent| {
-            if ev.get_target() == scrim {
+        ctx.on_click(scrim, move |ui_event: &UiEvent| {
+            if ui_event.get_target() == scrim {
                 let _: bool = confirmed.set_if_changed(false);
                 let _: bool = open.set_if_changed(false);
             }
@@ -183,19 +188,21 @@ impl EuvAlertDialog {
                         |tree: &mut SceneTree| {
                             let (cur_scrim_op, was_hidden): (f32, bool) = tree
                                 .get_node(scrim)
-                                .map(|n: &SceneNode| {
+                                .map(|scene_node: &SceneNode| {
                                     let hidden: bool =
-                                        n.style_ref().get_layout().get_display() == Display::None;
-                                    (n.style_ref().get_paint().get_opacity(), hidden)
+                                        scene_node.style_ref().get_layout().get_display()
+                                            == Display::None;
+                                    (scene_node.style_ref().get_paint().get_opacity(), hidden)
                                 })
                                 .unwrap_or((0.0, true));
                             let start_scrim_op: f32 = if was_hidden { 0.0 } else { cur_scrim_op };
                             tree.cancel_subtree_transitions(scrim);
                             tree.cancel_subtree_transitions(card);
-                            if let Some(n) = tree.get_node_mut(scrim) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint()
+                            if let Some(item_count) = tree.get_node_mut(scrim) {
+                                let computed_style: &mut Style = item_count.get_mut_style();
+                                computed_style.get_mut_layout().set_display(Display::Flex);
+                                computed_style
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_transform(Transform2D::default());
                             }
@@ -224,24 +231,27 @@ impl EuvAlertDialog {
                         |tree: &mut SceneTree| {
                             let cur_scrim_op: f32 = tree
                                 .get_node(scrim)
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .map(|target_node: &SceneNode| {
+                                    target_node.style_ref().get_paint().get_opacity()
+                                })
                                 .unwrap_or(1.0);
                             let (cur_card_op, cur_card_ty, cur_card_scale): (f32, f32, f32) = tree
                                 .get_node(card)
-                                .map(|n: &SceneNode| {
-                                    let paint: PaintStyle = n.style_ref().get_paint();
-                                    let tr: Transform2D = paint.get_transform();
+                                .map(|node_entry: &SceneNode| {
+                                    let paint: PaintStyle = node_entry.style_ref().get_paint();
+                                    let transform_val: Transform2D = paint.get_transform();
                                     (
                                         paint.get_opacity(),
-                                        tr.get_translate_y(),
-                                        tr.get_scale_x().max(0.05),
+                                        transform_val.get_translate_y(),
+                                        transform_val.get_scale_x().max(0.05),
                                     )
                                 })
                                 .unwrap_or((1.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(scrim);
                             tree.cancel_subtree_transitions(card);
-                            if let Some(n) = tree.get_node_mut(scrim) {
-                                n.get_mut_style()
+                            if let Some(normal_vec) = tree.get_node_mut(scrim) {
+                                normal_vec
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None);
                             }
@@ -299,8 +309,8 @@ impl EuvCollapsible {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let open: Signal<bool> = self.get_open();
         let content: NodeId = self.get_content();
         let Self { title, .. } = self;
@@ -311,7 +321,7 @@ impl EuvCollapsible {
             Display::None
         };
         let toggle_click = move |_: &UiEvent| {
-            let _: bool = open.update(|v: &mut bool| *v = !*v);
+            let _: bool = open.set(!open.get_untracked());
         };
         let toggle_label = move || -> String {
             if open.get() {
@@ -320,67 +330,77 @@ impl EuvCollapsible {
                 COLLAPSIBLE_SHOW_LABEL.to_string()
             }
         };
-        let div_h: f32 = g.get_border_width().max(1.0);
+        let div_h: f32 = geometry.get_border_width().max(1.0);
         let mut divider: NodeId = NodeId::default();
         let mut body: NodeId = NodeId::default();
+        let column_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Background(theme_palette.get_card())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+        };
+        let row_tenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            MinHeight(Length::Px(geometry.get_control_md()))
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Radius(concentric_radius(
+                geometry.get_radius_md(),
+                geometry.get_border_width(),
+            ))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            CursorIcon::Pointer
+        };
+        let text_thirteenth_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(theme_palette.get_card_foreground())
+        };
+        let text_fourteenth_style: Style = style! {
+            FlexShrink(0.0)
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(theme_palette.get_muted_foreground())
+        };
+        let view_secondary_style: Style = style! {
+            init_disp
+            Width(Length::Percent(100.0))
+            Height(Length::Px(div_h))
+            Background(theme_palette.get_border())
+        };
+        let column_ninth_style: Style = style! {
+            init_disp
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Overflow::Hidden
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
+                style: column_eighth_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        min_height: Length::Px(g.get_control_md())
-                        padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        cursor: CursorIcon::Pointer
-                    }
+                    style: row_tenth_style
                     on_click: toggle_click
                     text {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_thirteenth_style
                         { title.as_str() }
                     }
                     text {
-                        style: {
-                            flex_shrink: 0.0
-                            font_size: 12.0
-                            font_weight: FontWeight::Medium
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_fourteenth_style
                         { toggle_label }
                     }
                 }
                 view {
                     node_ref: divider
-                    style: {
-                        display: init_disp
-                        width: Length::Percent(100.0)
-                        height: Length::Px(div_h)
-                        background: p.get_border()
-                    }
+                    style: view_secondary_style
                 }
                 column {
                     node_ref: body
-                    style: {
-                        display: init_disp
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_ninth_style
                     { content }
                 }
             }
@@ -401,12 +421,18 @@ impl EuvCollapsible {
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(n) = tree.get_node_mut(divider) {
-                            n.get_mut_style().get_mut_layout().set_display(next_disp);
+                        if let Some(item_count) = tree.get_node_mut(divider) {
+                            item_count
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_disp);
                             tree.mark_dirty(divider, dirty_l | DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(body) {
-                            n.get_mut_style().get_mut_layout().set_display(next_disp);
+                        if let Some(node_entry) = tree.get_node_mut(body) {
+                            node_entry
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_disp);
                             tree.mark_dirty(body, dirty_l | DIRTY_PAINT);
                         }
                     },
@@ -444,12 +470,12 @@ impl EuvToggleGroup {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<usize> = self.get_selected();
         let Self { options, .. } = self;
         let init_sel: usize = selected.get_untracked();
-        let track_radius: f32 = g.get_radius_lg();
+        let track_radius: f32 = geometry.get_radius_lg();
         let item_radius: f32 = concentric_radius(track_radius, CONTROL_INSET);
         let mut item_nodes: Vec<NodeId> = Vec::with_capacity(options.len());
         let mut bound_items: Vec<(NodeId, NodeId, String)> = Vec::with_capacity(options.len());
@@ -466,7 +492,7 @@ impl EuvToggleGroup {
             item_style
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
-                .set_height(Length::Px(g.get_control_sm()))
+                .set_height(Length::Px(geometry.get_control_sm()))
                 .set_justify_content(JustifyContent::Center)
                 .set_align_items(AlignItems::Center)
                 .set_padding(Edges::symmetric(0.0, SPACE_MD))
@@ -478,6 +504,17 @@ impl EuvToggleGroup {
                 .set_background(Some(bg))
                 .set_shadow(shadow)
                 .set_cursor(CursorIcon::Pointer);
+            let text_twelfth_style: Style = style! {
+                FontSize(13.0)
+                if on {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Medium
+                }
+                TextColor(fg)
+                TextAlign::Center
+                TextOverflow::Ellipsis
+            };
             let item_id: NodeId = view! {
                 row {
                     style: item_style
@@ -486,17 +523,7 @@ impl EuvToggleGroup {
                     on_click: on_pick
                     text {
                         node_ref: lbl_id
-                        style: {
-                            font_size: 13.0
-                            font_weight: if on {
-                                FontWeight::SemiBold
-                            } else {
-                                FontWeight::Medium
-                            }
-                            color: fg
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Ellipsis
-                        }
+                        style: text_twelfth_style
                         { opt.as_str() }
                     }
                 }
@@ -506,18 +533,19 @@ impl EuvToggleGroup {
             owned_nodes.push(lbl_id);
             bound_items.push((item_id, lbl_id, opt.clone()));
         }
+        let row_ninth_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(CONTROL_INSET))
+            Gap(CONTROL_INSET)
+            Background(theme_palette.get_muted())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(track_radius)
+            Overflow::Hidden
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(CONTROL_INSET)
-                    gap: CONTROL_INSET
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: track_radius
-                    overflow: Overflow::Hidden
-                }
+                style: row_ninth_style
                 role: A11yRole::Group
             }
         };
@@ -541,8 +569,9 @@ impl EuvToggleGroup {
                             let is_on: bool = idx == next_sel;
                             let (bg, fg, border, shadow): (Color, Color, Border, Option<Shadow>) =
                                 Self::item_visuals(tok, is_on);
-                            if let Some(n) = tree.get_node_mut(*item_id) {
-                                n.get_mut_style()
+                            if let Some(item_count) = tree.get_node_mut(*item_id) {
+                                item_count
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(bg))
                                     .set_border(border)
@@ -550,11 +579,12 @@ impl EuvToggleGroup {
                                 let mut a11y: A11yProps =
                                     A11yProps::new(A11yRole::Button, label.clone());
                                 a11y.set_checked(Some(is_on));
-                                n.set_a11y(Some(a11y));
+                                item_count.set_a11y(Some(a11y));
                                 tree.mark_dirty(*item_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(*lbl_id) {
-                                n.get_mut_style()
+                            if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
+                                node_entry
+                                    .get_mut_style()
                                     .get_mut_text()
                                     .set_weight(if is_on {
                                         FontWeight::SemiBold
@@ -579,12 +609,16 @@ impl EuvToggleGroup {
                     .copied()
                     .zip(options.iter())
                     .enumerate()
-                    .map(|(i, (id, lbl)): (usize, (NodeId, &String))| (i, (id, (), lbl)))
+                    .map(
+                        |(item_index, (id, text_value)): (usize, (NodeId, &String))| {
+                            (item_index, (id, (), text_value))
+                        },
+                    )
                 {
-                    if let Some(n) = tree.get_node_mut(item_id) {
+                    if let Some(normal_vec) = tree.get_node_mut(item_id) {
                         let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, label.clone());
                         a11y.set_checked(Some(idx == init_sel));
-                        n.set_a11y(Some(a11y));
+                        normal_vec.set_a11y(Some(a11y));
                     }
                 }
                 mark_theme_owned(tree, owned_nodes.as_slice());
@@ -613,23 +647,23 @@ impl EuvToggleGroup {
         tokens: ThemeTokens,
         pressed: bool,
     ) -> (Color, Color, Border, Option<Shadow>) {
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let bw: f32 = g.get_border_width();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let border_width: f32 = geometry.get_border_width();
         if pressed {
-            let surf: SurfaceColors = p.surface(SurfaceRole::Primary);
+            let surf: SurfaceColors = theme_palette.surface(SurfaceRole::Primary);
             (
                 surf.get_bg(),
                 surf.get_fg(),
-                Border::new(bw, surf.get_border()),
-                Some(g.get_shadow_xs()),
+                Border::new(border_width, surf.get_border()),
+                Some(geometry.get_shadow_xs()),
             )
         } else {
-            let muted: SurfaceColors = p.surface(SurfaceRole::Muted);
+            let muted: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
             (
                 COLOR_TRANSPARENT,
                 muted.get_fg(),
-                Border::new(bw, COLOR_TRANSPARENT),
+                Border::new(border_width, COLOR_TRANSPARENT),
                 None,
             )
         }
@@ -652,33 +686,41 @@ impl EuvInputOtp {
     fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let value: Signal<String> = self.get_value();
         let slots: usize = self.get_length().clamp(4, 8);
-        let slot_size: f32 = g.get_control_md();
+        let slot_size: f32 = geometry.get_control_md();
         let slot_nodes: Vec<NodeId> = (0..slots)
             .map(|slot_idx: usize| {
                 let on_slot_click = move |_: &UiEvent| {
-                    let _: bool = value.update(|s: &mut String| {
-                        let mut chars: Vec<char> = s.chars().collect();
-                        while chars.len() <= slot_idx {
-                            chars.push('0');
+                    let _: bool = {
+                        if let Some(mut updated_value) = value.try_get_untracked() {
+                            {
+                                let text_value: &mut String = &mut updated_value;
+                                let mut chars: Vec<char> = text_value.chars().collect();
+                                while chars.len() <= slot_idx {
+                                    chars.push('0');
+                                }
+                                let next_digit: u32 = chars[slot_idx]
+                                    .to_digit(10)
+                                    .map(|delta_val: u32| (delta_val + 1) % 10)
+                                    .unwrap_or(1);
+                                chars[slot_idx] = char::from_digit(next_digit, 10).unwrap_or('0');
+                                chars.truncate(slots);
+                                *text_value = chars.into_iter().collect();
+                            }
+                            value.set(updated_value)
+                        } else {
+                            false
                         }
-                        let next_digit: u32 = chars[slot_idx]
-                            .to_digit(10)
-                            .map(|d: u32| (d + 1) % 10)
-                            .unwrap_or(1);
-                        chars[slot_idx] = char::from_digit(next_digit, 10).unwrap_or('0');
-                        chars.truncate(slots);
-                        *s = chars.into_iter().collect();
-                    });
+                    };
                 };
                 let slot_text = move || -> String {
                     let cur: String = value.get();
                     cur.chars()
                         .nth(slot_idx)
-                        .map(|c: char| c.to_string())
+                        .map(|char_value: char| char_value.to_string())
                         .unwrap_or_else(|| OTP_EMPTY_SLOT.to_string())
                 };
                 let mut slot_style: Style = Style::default();
@@ -692,35 +734,40 @@ impl EuvInputOtp {
                     .set_overflow(Overflow::Hidden);
                 slot_style
                     .get_mut_paint()
-                    .set_background(Some(p.get_card()))
-                    .set_border(Border::new(g.get_border_width(), p.get_border()))
-                    .set_radius(CornerRadius::all(g.get_radius_md()))
+                    .set_background(Some(theme_palette.get_card()))
+                    .set_border(Border::new(
+                        geometry.get_border_width(),
+                        theme_palette.get_border(),
+                    ))
+                    .set_radius(CornerRadius::all(geometry.get_radius_md()))
                     .set_cursor(CursorIcon::Pointer);
+                let text_eleventh_style: Style = style! {
+                    FontFamily::Monospace
+                    FontSize(15.0)
+                    FontWeight::SemiBold
+                    TextColor(theme_palette.get_card_foreground())
+                    TextAlign::Center
+                };
                 view! {
                     row {
                         style: slot_style
                         on_click: on_slot_click
                         text {
-                            style: {
-                                font_family: FontFamily::Monospace
-                                font_size: 15.0
-                                font_weight: FontWeight::SemiBold
-                                color: p.get_card_foreground()
-                                text_align: TextAlign::Center
-                            }
+                            style: text_eleventh_style
                             { slot_text }
                         }
                     }
                 }
             })
             .collect();
+        let row_eighth_style: Style = style! {
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_XS
-                }
+                style: row_eighth_style
             }
         };
         if !slot_nodes.is_empty() {
@@ -753,15 +800,15 @@ impl EuvCommand {
     /// # Arguments
     ///
     /// - `Self` - Source command palette.
-    /// - `S` - Placeholder prompt string.
+    /// - `TextValue` - Placeholder prompt string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated command palette.
     #[must_use]
-    pub fn placeholder<S>(mut self, placeholder: S) -> Self
+    pub fn placeholder<TextValue>(mut self, placeholder: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_placeholder(placeholder.into());
         self
@@ -800,8 +847,8 @@ impl EuvCommand {
     fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<Option<usize>> = self.get_selected();
         let is_frameless: bool = self.get_frameless();
         let Self {
@@ -858,32 +905,34 @@ impl EuvCommand {
                 let on_pick = move |_: &UiEvent| {
                     let _: bool = selected.set_if_changed(Some(idx));
                 };
+                let row_seventh_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(live_g.get_control_sm()))
+                    FlexShrink(0.0)
+                    AlignItems::Center
+                    Padding(Edges::symmetric(0.0, SPACE_MD))
+                    Radius(item_radius)
+                    Overflow::Hidden
+                    Background(row_bg)
+                    CursorIcon::Pointer
+                };
+                let text_tenth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(13.0)
+                    if is_sel {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    }
+                    TextColor(row_fg)
+                    TextOverflow::Ellipsis
+                };
                 let row: NodeId = view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(live_g.get_control_sm())
-                            flex_shrink: 0.0
-                            align: AlignItems::Center
-                            padding: Edges::symmetric(0.0, SPACE_MD)
-                            radius: item_radius
-                            overflow: Overflow::Hidden
-                            background: row_bg
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: row_seventh_style
                         on_click: on_pick
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                font_weight: if is_sel {
-                                    FontWeight::SemiBold
-                                } else {
-                                    FontWeight::Normal
-                                }
-                                color: row_fg
-                                text_overflow: TextOverflow::Ellipsis
-                            }
+                            style: text_tenth_style
                             { item.as_str() }
                         }
                     }
@@ -891,52 +940,59 @@ impl EuvCommand {
                 nodes.push(row);
             }
             if nodes.is_empty() {
-                nodes.push(view! {
-                    text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            font_size: 12.0
-                            color: live_p.get_muted_foreground()
+                nodes.push({
+                    let text_ninth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Padding(Edges::all(SPACE_SM))
+                        FontSize(12.0)
+                        TextColor(live_p.get_muted_foreground())
+                    };
+                    view! {
+                        text {
+                            style: text_ninth_style
+                            { COMMAND_EMPTY_LABEL }
                         }
-                        { COMMAND_EMPTY_LABEL }
                     }
                 });
             }
             nodes
         };
-        let mut cmd_root_style: Style = Style::default().column();
-        cmd_root_style
-            .get_mut_layout()
-            .set_width(Length::Percent(100.0))
-            .set_flex_shrink(1.0)
-            .set_min_height(Length::Px(0.0))
-            .set_overflow(Overflow::Hidden);
-        if is_frameless {
-            cmd_root_style
-                .get_mut_layout()
-                .set_padding(Edges::all(0.0))
-                .set_row_gap(SPACE_SM)
-                .set_column_gap(SPACE_SM);
-            cmd_root_style
-                .get_mut_paint()
-                .set_background(None)
-                .set_border(Border::new(0.0, COLOR_TRANSPARENT))
-                .set_radius(CornerRadius::all(0.0))
-                .set_shadow(None);
+        let cmd_root_style: Style = if is_frameless {
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                FlexShrink(1.0)
+                MinHeight(Length::Px(0.0))
+                Overflow::Hidden
+                Padding(Edges::all(0.0))
+                Gap(SPACE_SM)
+                Border::new(0.0, COLOR_TRANSPARENT)
+                Radius(0.0)
+            }
         } else {
-            cmd_root_style
-                .get_mut_layout()
-                .set_padding(Edges::all(CONTROL_INSET))
-                .set_row_gap(CONTROL_INSET)
-                .set_column_gap(CONTROL_INSET);
-            cmd_root_style
-                .get_mut_paint()
-                .set_background(Some(p.get_card()))
-                .set_border(Border::new(g.get_border_width(), p.get_border()))
-                .set_radius(CornerRadius::all(g.get_radius_lg()))
-                .set_shadow(Some(g.get_shadow_md()));
-        }
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                FlexShrink(1.0)
+                MinHeight(Length::Px(0.0))
+                Overflow::Hidden
+                Padding(Edges::all(CONTROL_INSET))
+                Gap(CONTROL_INSET)
+                Background(theme_palette.get_card())
+                Border::new(geometry.get_border_width(), theme_palette.get_border())
+                Radius(geometry.get_radius_lg())
+                geometry.get_shadow_md()
+            }
+        };
+        let scroll_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
+            MaxHeight(Length::Px(COMMAND_LIST_MAX_HEIGHT))
+            Gap(CONTROL_INSET)
+            StopScrollPropagation(true)
+        };
         view! {
             column {
                 style: cmd_root_style
@@ -946,14 +1002,7 @@ impl EuvCommand {
                     tokens: init_tok
                 }
                 scroll {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_shrink: 1.0
-                        min_height: Length::Px(0.0)
-                        max_height: Length::Px(COMMAND_LIST_MAX_HEIGHT)
-                        gap: CONTROL_INSET
-                        stop_scroll_propagation: true
-                    }
+                    style: scroll_style
                     bind_children: build_cmd_items
                 }
             }
@@ -984,15 +1033,15 @@ impl EuvHoverCard {
     /// # Arguments
     ///
     /// - `Self` - Source hover card.
-    /// - `S` - Preview description string.
+    /// - `TextValue` - Preview description string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hover card.
     #[must_use]
-    pub fn description<S>(mut self, description: S) -> Self
+    pub fn description<TextValue>(mut self, description: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_description(description.into());
         self
@@ -1015,8 +1064,8 @@ impl EuvHoverCard {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let Self {
             open: open_opt,
             trigger_label,
@@ -1044,56 +1093,60 @@ impl EuvHoverCard {
             if hover_click.replace(false) {
                 let _: bool = open.set_if_changed(true);
             } else {
-                let _: bool = open.update(|v: &mut bool| *v = !*v);
+                let _: bool = open.set(!open.get_untracked());
             }
         };
         let mut popup: NodeId = NodeId::default();
+        let column_fifth_style: Style = style! {
+            AlignItems::Start
+            Gap(SPACE_XS)
+        };
+        let column_sixth_style: Style = style! {
+            if init_open { Display::Flex } else { Display::None }
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Px(320.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_XS)
+            Background(theme_palette.get_card())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+            geometry.get_shadow_lg()
+            ZIndex(Z_INDEX_FLOATING)
+        };
+        let text_seventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(theme_palette.get_card_foreground())
+        };
+        let text_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(theme_palette.get_muted_foreground())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    align: AlignItems::Start
-                    gap: SPACE_XS
-                }
+                style: column_fifth_style
                 on_pointer_enter: on_enter
                 on_pointer_leave: on_leave
                 EuvButton {
                     label: trigger_label.clone()
                     tokens: tokens
                     link()
-                    sm()
+                    small()
                     on_click: on_btn_click
                 }
                 column {
                     node_ref: popup
-                    style: {
-                        display: if init_open { Display::Flex } else { Display::None }
-                        width: Length::Percent(100.0)
-                        max_width: Length::Px(320.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_XS
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_lg()
-                        overflow: Overflow::Hidden
-                        shadow: g.get_shadow_lg()
-                        z_index: Z_INDEX_FLOATING
-                    }
+                    style: column_sixth_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_seventh_style
                         { title.as_str() }
                     }
                     if !description.is_empty() {
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 12.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_eighth_style
                             { description.as_str() }
                         }
                     }
@@ -1113,10 +1166,11 @@ impl EuvHoverCard {
                         |tree: &mut SceneTree| {
                             let (cur_op, cur_ty, was_hidden): (f32, f32, bool) = tree
                                 .get_node(popup)
-                                .map(|n: &SceneNode| {
+                                .map(|scene_node: &SceneNode| {
                                     let hidden: bool =
-                                        n.style_ref().get_layout().get_display() == Display::None;
-                                    let paint: PaintStyle = n.style_ref().get_paint();
+                                        scene_node.style_ref().get_layout().get_display()
+                                            == Display::None;
+                                    let paint: PaintStyle = scene_node.style_ref().get_paint();
                                     (
                                         paint.get_opacity(),
                                         paint.get_transform().get_translate_y(),
@@ -1127,10 +1181,12 @@ impl EuvHoverCard {
                             let start_op: f32 = if was_hidden { 0.0 } else { cur_op };
                             let start_ty: f32 = if was_hidden { -4.0 } else { cur_ty };
                             tree.cancel_subtree_transitions(popup);
-                            if let Some(n) = tree.get_node_mut(popup) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
+                            if let Some(item_count) = tree.get_node_mut(popup) {
+                                let computed_style: &mut Style = item_count.get_mut_style();
+                                computed_style.get_mut_layout().set_display(Display::Flex);
+                                computed_style
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::Auto);
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(popup, dirty_l | DIRTY_PAINT);
@@ -1154,14 +1210,15 @@ impl EuvHoverCard {
                         |tree: &mut SceneTree| {
                             let (cur_op, cur_ty): (f32, f32) = tree
                                 .get_node(popup)
-                                .map(|n: &SceneNode| {
-                                    let paint: PaintStyle = n.style_ref().get_paint();
+                                .map(|target_node: &SceneNode| {
+                                    let paint: PaintStyle = target_node.style_ref().get_paint();
                                     (paint.get_opacity(), paint.get_transform().get_translate_y())
                                 })
                                 .unwrap_or((1.0, 0.0));
                             tree.cancel_subtree_transitions(popup);
-                            if let Some(n) = tree.get_node_mut(popup) {
-                                n.get_mut_style()
+                            if let Some(node_entry) = tree.get_node_mut(popup) {
+                                node_entry
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None);
                             }
@@ -1214,15 +1271,15 @@ impl EuvCalendar {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected_day: Signal<u32> = self.get_selected_day();
         let total_days: u32 = self.get_days_in_month().clamp(28, 31);
         let Self { month_label, .. } = self;
         let init_day: u32 = selected_day.get_untracked();
-        let border_w: f32 = g.get_border_width();
-        let cell_h: f32 = g.get_control_sm();
-        let cell_radius: f32 = g.get_radius_md();
+        let border_w: f32 = geometry.get_border_width();
+        let cell_h: f32 = geometry.get_control_sm();
+        let cell_radius: f32 = geometry.get_radius_md();
         let mut days_grid: NodeId = NodeId::default();
         let mut day_nodes: Vec<NodeId> = Vec::with_capacity(total_days as usize);
         let mut bound_days: Vec<(NodeId, NodeId)> = Vec::with_capacity(total_days as usize);
@@ -1248,24 +1305,25 @@ impl EuvCalendar {
                 .set_background(Some(bg))
                 .set_border(border)
                 .set_cursor(CursorIcon::Pointer);
+            let text_sixth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.0)
+                if is_sel {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Medium
+                }
+                TextColor(fg)
+                TextAlign::Center
+                TextOverflow::Clip
+            };
             let cell_id: NodeId = view! {
                 row {
                     style: cell_style
                     on_click: on_pick
                     text {
                         node_ref: lbl_id
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_weight: if is_sel {
-                                FontWeight::SemiBold
-                            } else {
-                                FontWeight::Medium
-                            }
-                            color: fg
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Clip
-                        }
+                        style: text_sixth_style
                         { day.to_string() }
                     }
                 }
@@ -1275,47 +1333,52 @@ impl EuvCalendar {
             owned_nodes.push(lbl_id);
             bound_days.push((cell_id, lbl_id));
         }
+        let column_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Background(theme_palette.get_card())
+            Border::new(border_w, theme_palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::SemiBold
+            TextColor(theme_palette.get_card_foreground())
+            TextAlign::Center
+        };
+        let grid_style: Style = style! {
+            GridColumns(7)
+            Width(Length::Percent(100.0))
+            Gap(2.0)
+        };
+        let row_sixth_style: Style = style! {
+            JustifyContent::Center
+            AlignItems::Center
+            Padding(Edges::symmetric(2.0, 0.0))
+        };
+        let text_fifth_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::Medium
+            TextColor(theme_palette.get_muted_foreground())
+            TextAlign::Center
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    background: p.get_card()
-                    border: (border_w, p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_quaternary_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 14.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_card_foreground()
-                        text_align: TextAlign::Center
-                    }
+                    style: text_quaternary_style
                     { month_label.as_str() }
                 }
                 grid {
-                    style: {
-                        columns: 7
-                        width: Length::Percent(100.0)
-                        gap: 2.0
-                    }
+                    style: grid_style
                     for wd in CALENDAR_WEEKDAYS.iter().copied() {
                         row {
-                            style: {
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                padding: Edges::symmetric(2.0, 0.0)
-                            }
+                            style: row_sixth_style
                             text {
-                                style: {
-                                    font_size: 11.0
-                                    font_weight: FontWeight::Medium
-                                    color: p.get_muted_foreground()
-                                    text_align: TextAlign::Center
-                                }
+                                style: text_fifth_style
                                 { wd }
                             }
                         }
@@ -1323,11 +1386,7 @@ impl EuvCalendar {
                 }
                 grid {
                     node_ref: days_grid
-                    style: {
-                        columns: 7
-                        width: Length::Percent(100.0)
-                        gap: 2.0
-                    }
+                    style: grid_style
                 }
             }
         };
@@ -1350,15 +1409,17 @@ impl EuvCalendar {
                             let is_sel: bool = (idx as u32) + 1 == next_day;
                             let (bg, fg, border): (Color, Color, Border) =
                                 Self::day_visuals(tok, is_sel);
-                            if let Some(n) = tree.get_node_mut(*cell_id) {
-                                n.get_mut_style()
+                            if let Some(item_count) = tree.get_node_mut(*cell_id) {
+                                item_count
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(bg))
                                     .set_border(border);
                                 tree.mark_dirty(*cell_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(*lbl_id) {
-                                n.get_mut_style()
+                            if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
+                                node_entry
+                                    .get_mut_style()
                                     .get_mut_text()
                                     .set_weight(if is_sel {
                                         FontWeight::SemiBold
@@ -1401,21 +1462,21 @@ impl EuvCalendar {
     /// - `(Color, Color, Border)` - Paired fill, readable label ink, and border.
     #[must_use]
     pub fn day_visuals(tokens: ThemeTokens, selected: bool) -> (Color, Color, Border) {
-        let p: ThemePalette = tokens.get_palette();
-        let bw: f32 = tokens.get_geometry().get_border_width();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let border_width: f32 = tokens.get_geometry().get_border_width();
         if selected {
-            let surf: SurfaceColors = p.surface(SurfaceRole::Primary);
+            let surf: SurfaceColors = theme_palette.surface(SurfaceRole::Primary);
             (
                 surf.get_bg(),
                 surf.get_fg(),
-                Border::new(bw, surf.get_border()),
+                Border::new(border_width, surf.get_border()),
             )
         } else {
-            let card: SurfaceColors = p.surface(SurfaceRole::Card);
+            let card: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
             (
                 COLOR_TRANSPARENT,
                 card.get_fg(),
-                Border::new(bw, COLOR_TRANSPARENT),
+                Border::new(border_width, COLOR_TRANSPARENT),
             )
         }
     }
@@ -1436,26 +1497,27 @@ impl EuvAspectRatio {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let ratio: f32 = if self.get_ratio() > 0.0 && self.get_ratio().is_finite() {
             self.get_ratio()
         } else {
             16.0 / 9.0
         };
         let child: NodeId = self.get_child();
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            AspectRatio(ratio)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(theme_palette.get_muted())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    aspect_ratio: ratio
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
+                style: column_tertiary_style
                 { child }
             }
         }
@@ -1482,12 +1544,12 @@ impl EuvMenubar {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let active_menu: Signal<Option<usize>> = self.get_active_menu();
         let Self { menus, .. } = self;
         let init_active: Option<usize> = active_menu.get_untracked();
-        let bar_radius: f32 = g.get_radius_lg();
+        let bar_radius: f32 = geometry.get_radius_lg();
         let item_radius: f32 = concentric_radius(bar_radius, CONTROL_INSET);
         let mut menu_nodes: Vec<NodeId> = Vec::with_capacity(menus.len());
         let mut bound_menus: Vec<(NodeId, NodeId)> = Vec::with_capacity(menus.len());
@@ -1496,35 +1558,45 @@ impl EuvMenubar {
             let is_open: bool = init_active == Some(idx);
             let (bg, fg): (Color, Color) = Self::item_colors(init_tok, is_open);
             let on_pick = move |_: &UiEvent| {
-                let _: bool = active_menu.update(|cur: &mut Option<usize>| {
-                    *cur = if *cur == Some(idx) { None } else { Some(idx) };
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = active_menu.try_get_untracked() {
+                        {
+                            let cur: &mut Option<usize> = &mut updated_value;
+                            *cur = if *cur == Some(idx) { None } else { Some(idx) };
+                        }
+                        active_menu.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             };
             let mut lbl_id: NodeId = NodeId::default();
+            let row_fifth_style: Style = style! {
+                Height(Length::Px(geometry.get_control_sm()))
+                JustifyContent::Center
+                AlignItems::Center
+                Padding(Edges::symmetric(0.0, SPACE_MD))
+                Overflow::Hidden
+                Radius(item_radius)
+                Background(bg)
+                CursorIcon::Pointer
+            };
+            let text_tertiary_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::Medium
+                TextColor(fg)
+                TextAlign::Center
+                TextOverflow::Ellipsis
+            };
             let item_id: NodeId = view! {
                 row {
-                    style: {
-                        height: Length::Px(g.get_control_sm())
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        padding: Edges::symmetric(0.0, SPACE_MD)
-                        overflow: Overflow::Hidden
-                        radius: item_radius
-                        background: bg
-                        cursor: CursorIcon::Pointer
-                    }
+                    style: row_fifth_style
                     role: A11yRole::MenuItem
                     a11y_label: label.clone()
                     on_click: on_pick
                     text {
                         node_ref: lbl_id
-                        style: {
-                            font_size: 13.0
-                            font_weight: FontWeight::Medium
-                            color: fg
-                            text_align: TextAlign::Center
-                            text_overflow: TextOverflow::Ellipsis
-                        }
+                        style: text_tertiary_style
                         { label.as_str() }
                     }
                 }
@@ -1534,18 +1606,19 @@ impl EuvMenubar {
             owned_nodes.push(lbl_id);
             bound_menus.push((item_id, lbl_id));
         }
+        let row_quaternary_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(CONTROL_INSET))
+            Gap(CONTROL_INSET)
+            Background(theme_palette.get_card())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(bar_radius)
+            Overflow::Hidden
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(CONTROL_INSET)
-                    gap: CONTROL_INSET
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: bar_radius
-                    overflow: Overflow::Hidden
-                }
+                style: row_quaternary_style
                 role: A11yRole::Menu
             }
         };
@@ -1568,12 +1641,15 @@ impl EuvMenubar {
                         for (idx, (item_id, lbl_id)) in bound_menus.iter().enumerate() {
                             let is_open: bool = next_active == Some(idx);
                             let (bg, fg): (Color, Color) = Self::item_colors(tok, is_open);
-                            if let Some(n) = tree.get_node_mut(*item_id) {
-                                n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                            if let Some(item_count) = tree.get_node_mut(*item_id) {
+                                item_count
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(bg));
                                 tree.mark_dirty(*item_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(*lbl_id) {
-                                n.get_mut_style().get_mut_text().set_color(fg);
+                            if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
+                                node_entry.get_mut_style().get_mut_text().set_color(fg);
                                 tree.mark_dirty(*lbl_id, DIRTY_PAINT);
                             }
                         }
@@ -1607,14 +1683,10 @@ impl EuvMenubar {
     /// - `(Color, Color)` - Paired fill and readable foreground ink.
     #[must_use]
     pub fn item_colors(tokens: ThemeTokens, active: bool) -> (Color, Color) {
-        let p: ThemePalette = tokens.get_palette();
-        if active {
-            let accent: SurfaceColors = p.surface(SurfaceRole::Accent);
-            (accent.get_bg(), accent.get_fg())
-        } else {
-            let card: SurfaceColors = p.surface(SurfaceRole::Card);
-            (COLOR_TRANSPARENT, card.get_fg())
-        }
+        let palette: ThemePalette = tokens.get_palette();
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::OptionItem, false, active, false);
+        (surface.get_bg(), surface.get_fg())
     }
 }
 
@@ -1637,9 +1709,9 @@ impl EuvCarousel {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
-        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
+        let muted_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
         let active: Signal<usize> = self.get_active_slide();
         let Self { slides, .. } = self;
         let total: usize = slides.len();
@@ -1666,98 +1738,128 @@ impl EuvCarousel {
         };
         let on_prev = move |_: &UiEvent| {
             if total > 0 {
-                let _: bool = active.update(|v: &mut usize| {
-                    *v = if *v == 0 { total - 1 } else { *v - 1 };
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = active.try_get_untracked() {
+                        {
+                            let item_val: &mut usize = &mut updated_value;
+                            *item_val = if *item_val == 0 {
+                                total - 1
+                            } else {
+                                *item_val - 1
+                            };
+                        }
+                        active.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
         };
         let on_next = move |_: &UiEvent| {
             if total > 0 {
-                let _: bool = active.update(|v: &mut usize| *v = (*v + 1) % total);
+                let _: bool = {
+                    if let Some(mut updated_value) = active.try_get_untracked() {
+                        {
+                            let tex_v: &mut usize = &mut updated_value;
+                            *tex_v = (*tex_v + 1) % total;
+                        }
+                        active.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
         };
         let dot_nodes: Vec<NodeId> = (0..total)
             .map(|idx: usize| {
                 let is_cur: bool = idx == init_active;
-                let dot_bg: Color = Self::dot_color(p, is_cur);
+                let dot_bg: Color = Self::dot_color(theme_palette, is_cur);
                 let on_pick_dot = move |_: &UiEvent| {
                     let _: bool = active.set_if_changed(idx);
                 };
+                let view_style: Style = style! {
+                    Width(Length::Px(CAROUSEL_DOT_SIZE))
+                    Height(Length::Px(CAROUSEL_DOT_SIZE))
+                    Radius(RADIUS_PILL)
+                    Background(dot_bg)
+                    CursorIcon::Pointer
+                };
                 view! {
                     view {
-                        style: {
-                            width: Length::Px(CAROUSEL_DOT_SIZE)
-                            height: Length::Px(CAROUSEL_DOT_SIZE)
-                            radius: RADIUS_PILL
-                            background: dot_bg
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: view_style
                         on_click: on_pick_dot
                     }
                 }
             })
             .collect();
         let mut dots_row: NodeId = NodeId::default();
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_XL))
+            JustifyContent::Center
+            AlignItems::Center
+            Background(muted_surface.get_bg())
+            Border::new(geometry.get_border_width(), muted_surface.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::SemiBold
+            TextColor(muted_surface.get_fg())
+            TextAlign::Center
+        };
+        let row_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let row_secondary_style: Style = style! {
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let row_tertiary_style: Style = style! {
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let text_secondary_style: Style = style! {
+            FontSize(12.0)
+            TextColor(theme_palette.get_muted_foreground())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_XL)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        background: muted_surface.get_bg()
-                        border: (g.get_border_width(), muted_surface.get_border())
-                        radius: g.get_radius_lg()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_secondary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 14.0
-                            font_weight: FontWeight::SemiBold
-                            color: muted_surface.get_fg()
-                            text_align: TextAlign::Center
-                        }
+                        style: text_style
                         { slide_label }
                     }
                 }
                 row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     EuvButton {
                         label: PAGE_PREV_LABEL.to_string()
                         tokens: init_tok
                         outline()
-                        sm()
+                        small()
                         on_click: on_prev
                     }
                     row {
-                        style: {
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                        }
+                        style: row_secondary_style
                         row {
                             node_ref: dots_row
-                            style: {
-                                align: AlignItems::Center
-                                gap: SPACE_XS
-                            }
+                            style: row_tertiary_style
                         }
                         text {
-                            style: {
-                                font_size: 12.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_secondary_style
                             { slide_counter }
                         }
                     }
@@ -1765,7 +1867,7 @@ impl EuvCarousel {
                         label: PAGE_NEXT_LABEL.to_string()
                         tokens: init_tok
                         outline()
-                        sm()
+                        small()
                         on_click: on_next
                     }
                 }
@@ -1789,10 +1891,10 @@ impl EuvCarousel {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             for (idx, &dot_id) in dot_nodes.iter().enumerate() {
-                                if let Some(n) = tree.get_node_mut(dot_id) {
-                                    n.get_mut_style().get_mut_paint().set_background(Some(
-                                        Self::dot_color(live_p, idx == next_idx),
-                                    ));
+                                if let Some(item_count) = tree.get_node_mut(dot_id) {
+                                    item_count.get_mut_style().get_mut_paint().set_background(
+                                        Some(Self::dot_color(live_p, idx == next_idx)),
+                                    );
                                     tree.mark_dirty(dot_id, DIRTY_PAINT);
                                 }
                             }

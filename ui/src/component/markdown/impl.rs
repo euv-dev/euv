@@ -166,15 +166,15 @@ impl EuvCodeBlock {
     /// # Arguments
     ///
     /// - `Self` - Source code block.
-    /// - `S` - Language hint convertible into `String`.
+    /// - `TextValue` - Language hint convertible into `String`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated code block.
     #[must_use]
-    pub fn language<S>(mut self, lang: S) -> Self
+    pub fn language<TextValue>(mut self, lang: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_language(lang.into());
         self
@@ -185,15 +185,15 @@ impl EuvCodeBlock {
     /// # Arguments
     ///
     /// - `Self` - Source code block.
-    /// - `S` - Display filename convertible into `String`.
+    /// - `TextValue` - Display filename convertible into `String`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated code block.
     #[must_use]
-    pub fn filename<S>(mut self, name: S) -> Self
+    pub fn filename<TextValue>(mut self, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_filename(Some(name.into()));
         self
@@ -304,15 +304,15 @@ impl EuvCodeBlock {
     /// # Arguments
     ///
     /// - `Self` - Source code block.
-    /// - `F` - Copy handler receiving the raw code string.
+    /// - `CallbackFn` - Copy handler receiving the raw code string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated code block.
     #[must_use]
-    pub fn on_copy<F>(mut self, handler: F) -> Self
+    pub fn on_copy<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_copy(Some(Rc::new(handler)));
         self
@@ -371,9 +371,9 @@ impl EuvCodeBlock {
         let m_copied: Rc<Cell<bool>> = Rc::clone(copied_cell);
         let m_copied_paint: Rc<Cell<bool>> = Rc::clone(copied_cell);
         let init_copy_label: &'static str = if copied_cell.get() {
-            CODE_BTN_COPIED
+            CODE_BUTTON_COPIED
         } else {
-            CODE_BTN_COPY
+            CODE_BUTTON_COPY
         };
         let modal_copy_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let modal_copy_btn_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_btn_cell);
@@ -392,10 +392,10 @@ impl EuvCodeBlock {
             let m_icon: NodeId = modal_copy_icon_cb.get();
             m_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(m_btn) {
-                        *n.get_mut_a11y() = Some(A11yProps::new(
+                    if let Some(item_count) = tree.get_node_mut(m_btn) {
+                        *item_count.get_mut_a11y() = Some(A11yProps::new(
                             A11yRole::Button,
-                            CODE_BTN_COPIED.to_string(),
+                            CODE_BUTTON_COPIED.to_string(),
                         ));
                     }
                     tree.mark_dirty(inline_copy_txt, DIRTY_PAINT);
@@ -403,28 +403,33 @@ impl EuvCodeBlock {
                 },
                 (),
             );
-            if let Some(cb) = m_copy_cb.as_ref() {
-                cb(payload.as_str());
+            if let Some(callback_fn) = m_copy_cb.as_ref() {
+                callback_fn(payload.as_str());
             }
         };
-        let paint_modal_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_modal_copy_icon = move |bounds: Rect, display_list: &mut DisplayList| {
             let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
             let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
             if m_copied_paint.get() {
                 draw_euv_icon(
                     EuvIconName::Check,
                     bounds,
-                    dl,
+                    display_list,
                     cur_tok.get_palette().get_success(),
                 );
             } else {
-                draw_euv_icon(EuvIconName::Copy, bounds, dl, cur_eva.get_function());
+                draw_euv_icon(
+                    EuvIconName::Copy,
+                    bounds,
+                    display_list,
+                    cur_eva.get_function(),
+                );
             }
         };
-        let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_close_icon = move |bounds: Rect, draw_commands: &mut DisplayList| {
             let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
             let close_fg: Color = cur_p.surface(SurfaceRole::Secondary).get_fg();
-            draw_euv_icon(EuvIconName::Minimize, bounds, dl, close_fg);
+            draw_euv_icon(EuvIconName::Minimize, bounds, draw_commands, close_fg);
         };
         let on_close_btn = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
@@ -438,7 +443,6 @@ impl EuvCodeBlock {
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let init_fs: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get_untracked(), safe_sig.get_untracked());
-        let init_body: Edges = init_fs.get_body_padding();
         let mut modal_scroll_st: Style = Style::default();
         modal_scroll_st
             .get_mut_layout()
@@ -448,209 +452,214 @@ impl EuvCodeBlock {
         let mut body_scroll_node: NodeId = NodeId::default();
         let mut modal_copy_btn: NodeId = NodeId::default();
         let mut modal_copy_icon: NodeId = NodeId::default();
+        let column_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            FlexGrow(1.0)
+            Padding(Edges::all(0.0))
+            Margin(Edges::all(0.0))
+            Background(live_eva.get_background())
+            Border::new(0.0, COLOR_TRANSPARENT)
+            Radius(0.0)
+            Overflow::Hidden
+            TextSelectMode::None
+            StopEventPropagation(true)
+        };
+        let row_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FlexShrink(0.0)
+            Padding(init_fs.get_header_padding())
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(live_eva.get_header_bg())
+            Overflow::Hidden
+            TextSelectMode::None
+        };
+        let row_ninth_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Overflow::Hidden
+        };
+        let row_tenth_style: Style = style! {
+            FlexShrink(0.0)
+            Gap(5.0)
+            AlignItems::Center
+        };
+        let view_quaternary_style: Style = style! {
+            Width(Length::Px(9.0))
+            Height(Length::Px(9.0))
+            Radius(RADIUS_PILL)
+            Background(Color::hex(CODE_DOT_RED))
+        };
+        let view_fifth_style: Style = style! {
+            Width(Length::Px(9.0))
+            Height(Length::Px(9.0))
+            Radius(RADIUS_PILL)
+            Background(Color::hex(CODE_DOT_YELLOW))
+        };
+        let view_sixth_style: Style = style! {
+            Width(Length::Px(9.0))
+            Height(Length::Px(9.0))
+            Radius(RADIUS_PILL)
+            Background(Color::hex(CODE_DOT_GREEN))
+        };
+        let text_fifth_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(live_eva.get_foreground())
+        };
+        let row_eleventh_style: Style = style! {
+            FlexShrink(0.0)
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
+        let row_twelfth_style: Style = style! {
+            Height(Length::Px(modal_ctrl_h))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(live_g.get_radius_sm())
+            Overflow::Hidden
+            Background(live_eva.get_background())
+            Border::new(1.0, live_eva.get_border())
+        };
+        let text_sixth_style: Style = style! {
+            FontSize(10.5)
+            FontWeight::Bold
+            TextColor(live_eva.get_keyword())
+            TextOverflow::Clip
+        };
+        let text_seventh_style: Style = style! {
+            FontSize(10.5)
+            FontFamily::Monospace
+            TextColor(live_eva.get_line_number())
+            TextOverflow::Clip
+        };
+        let row_thirteenth_style: Style = style! {
+            Width(Length::Px(modal_ctrl_h))
+            Height(Length::Px(modal_ctrl_h))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(live_g.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+            Background(live_eva.get_background())
+            Border::new(1.0, live_eva.get_border())
+        };
+        let canvas_secondary_style: Style = style! {
+            Width(Length::Px(14.0))
+            Height(Length::Px(14.0))
+        };
+        let row_fourteenth_style: Style = style! {
+            Width(Length::Px(modal_ctrl_h))
+            Height(Length::Px(modal_ctrl_h))
+            JustifyContent::Center
+            AlignItems::Center
+            Radius(live_g.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+            Background(close_surface.get_bg())
+            Border::new(1.0, close_surface.get_border())
+        };
+        let view_seventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(1.0))
+            Background(live_eva.get_border())
+        };
+        let scroll_secondary_style: Style = style! {
+            modal_scroll_st
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
+            Width(Length::Percent(100.0))
+            Padding(Edges::new(
+                0.0,
+                init_fs.get_body_padding().get_right(),
+                SPACE_MD + init_fs.get_body_padding().get_bottom(),
+                init_fs.get_body_padding().get_left()
+            ))
+            StopScrollPropagation(true)
+        };
         let card: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    flex_grow: 1.0
-                    padding: Edges::all(0.0)
-                    margin: Edges::all(0.0)
-                    background: live_eva.get_background()
-                    border: (0.0, COLOR_TRANSPARENT)
-                    radius: 0.0
-                    overflow: Overflow::Hidden
-                    text_select: TextSelectMode::None
-                    stop_event_propagation: true
-                }
+                style: column_sixth_style
                 row {
                     node_ref: top_bar_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_shrink: 0.0
-                        padding: init_fs.get_header_padding()
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        background: live_eva.get_header_bg()
-                        overflow: Overflow::Hidden
-                        text_select: TextSelectMode::None
-                    }
+                    style: row_eighth_style
                     row {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_ninth_style
                         row {
-                            style: {
-                                flex_shrink: 0.0
-                                gap: 5.0
-                                align: AlignItems::Center
+                            style: row_tenth_style
+                            view {
+                                style: view_quaternary_style
                             }
                             view {
-                                style: {
-                                    width: Length::Px(9.0)
-                                    height: Length::Px(9.0)
-                                    radius: RADIUS_PILL
-                                    background: Color::hex(CODE_DOT_RED)
-                                }
+                                style: view_fifth_style
                             }
                             view {
-                                style: {
-                                    width: Length::Px(9.0)
-                                    height: Length::Px(9.0)
-                                    radius: RADIUS_PILL
-                                    background: Color::hex(CODE_DOT_YELLOW)
-                                }
-                            }
-                            view {
-                                style: {
-                                    width: Length::Px(9.0)
-                                    height: Length::Px(9.0)
-                                    radius: RADIUS_PILL
-                                    background: Color::hex(CODE_DOT_GREEN)
-                                }
+                                style: view_sixth_style
                             }
                         }
                         text {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
-                                text_overflow: TextOverflow::Ellipsis
-                                font_size: 13.0
-                                font_weight: FontWeight::SemiBold
-                                color: live_eva.get_foreground()
-                            }
+                            style: text_fifth_style
                             { m_title }
                         }
                     }
                     row {
-                        style: {
-                            flex_shrink: 0.0
-                            align: AlignItems::Center
-                            gap: SPACE_XS
-                        }
+                        style: row_eleventh_style
                         row {
-                            style: {
-                                height: Length::Px(modal_ctrl_h)
-                                padding: Edges::symmetric(0.0, SPACE_SM)
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                radius: live_g.get_radius_sm()
-                                overflow: Overflow::Hidden
-                                background: live_eva.get_background()
-                                border: (1.0, live_eva.get_border())
-                            }
+                            style: row_twelfth_style
                             text {
-                                style: {
-                                    font_size: 10.5
-                                    font_weight: FontWeight::Bold
-                                    color: live_eva.get_keyword()
-                                    text_overflow: TextOverflow::Clip
-                                }
+                                style: text_sixth_style
                                 { m_lang }
                             }
                         }
                         row {
-                            style: {
-                                height: Length::Px(modal_ctrl_h)
-                                padding: Edges::symmetric(0.0, SPACE_SM)
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                radius: live_g.get_radius_sm()
-                                overflow: Overflow::Hidden
-                                background: live_eva.get_background()
-                                border: (1.0, live_eva.get_border())
-                            }
+                            style: row_twelfth_style
                             text {
-                                style: {
-                                    font_size: 10.5
-                                    font_family: FontFamily::Monospace
-                                    color: live_eva.get_line_number()
-                                    text_overflow: TextOverflow::Clip
-                                }
+                                style: text_seventh_style
                                 { lines_badge }
                             }
                         }
                         row {
                             node_ref: modal_copy_btn
-                            style: {
-                                width: Length::Px(modal_ctrl_h)
-                                height: Length::Px(modal_ctrl_h)
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                radius: live_g.get_radius_sm()
-                                overflow: Overflow::Hidden
-                                cursor: CursorIcon::Pointer
-                                background: live_eva.get_background()
-                                border: (1.0, live_eva.get_border())
-                            }
+                            style: row_thirteenth_style
                             role: A11yRole::Button
                             a11y_label: init_copy_label.to_string()
                             on_click: on_modal_copy
                             canvas {
                                 node_ref: modal_copy_icon
-                                style: {
-                                    width: Length::Px(14.0)
-                                    height: Length::Px(14.0)
-                                }
+                                style: canvas_secondary_style
                                 painter: paint_modal_copy_icon
                             }
                         }
                         row {
-                            style: {
-                                width: Length::Px(modal_ctrl_h)
-                                height: Length::Px(modal_ctrl_h)
-                                justify: JustifyContent::Center
-                                align: AlignItems::Center
-                                radius: live_g.get_radius_sm()
-                                overflow: Overflow::Hidden
-                                cursor: CursorIcon::Pointer
-                                background: close_surface.get_bg()
-                                border: (1.0, close_surface.get_border())
-                            }
+                            style: row_fourteenth_style
                             role: A11yRole::Button
-                            a11y_label: CODE_BTN_CLOSE.to_string()
+                            a11y_label: CODE_BUTTON_CLOSE.to_string()
                             on_click: on_close_btn
                             canvas {
-                                style: {
-                                    width: Length::Px(14.0)
-                                    height: Length::Px(14.0)
-                                }
+                                style: canvas_secondary_style
                                 painter: paint_close_icon
                             }
                         }
                     }
                 }
                 view {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        background: live_eva.get_border()
-                    }
+                    style: view_seventh_style
                 }
                 scroll {
                     node_ref: body_scroll_node
-                    style: {
-                        modal_scroll_st
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_height: Length::Px(0.0)
-                        width: Length::Percent(100.0)
-                        padding: Edges::new(
-                            0.0,
-                            init_body.get_right(),
-                            SPACE_MD + init_body.get_bottom(),
-                            init_body.get_left()
-                        )
-                        stop_scroll_propagation: true
-                    }
+                    style: scroll_secondary_style
                     { modal_body_row }
                 }
             }
@@ -660,23 +669,27 @@ impl EuvCodeBlock {
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
-                let fs_body: Edges = fs_lay.get_body_padding();
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(n) = tree.get_node_mut(top_bar_node) {
-                            n.get_mut_style()
+                        if let Some(node_entry) = tree.get_node_mut(top_bar_node) {
+                            node_entry
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_padding(fs_lay.get_header_padding());
                             tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(body_scroll_node) {
-                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                0.0,
-                                fs_body.get_right(),
-                                SPACE_MD + fs_body.get_bottom(),
-                                fs_body.get_left(),
-                            ));
+                        if let Some(normal_vec) = tree.get_node_mut(body_scroll_node) {
+                            let fs_body: Edges = fs_lay.get_body_padding();
+                            normal_vec
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_padding(Edges::new(
+                                    0.0,
+                                    fs_body.get_right(),
+                                    SPACE_MD + fs_body.get_bottom(),
+                                    fs_body.get_left(),
+                                ));
                             tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
                         }
                     },
@@ -710,8 +723,8 @@ impl EuvCodeBlock {
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, ctx: &Context) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
-        let g: ThemeGeometry = tokens.get_geometry();
-        let ctrl_sm: f32 = g.get_control_sm();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let ctrl_sm: f32 = geometry.get_control_sm();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             code,
@@ -766,12 +779,17 @@ impl EuvCodeBlock {
         );
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
-        let radius_lg: CornerRadius = CornerRadius::all(g.get_radius_lg().max(0.0));
-        let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
+        let border_w: f32 = geometry.get_border_width().max(0.0);
+        let outer_radius_px: f32 = geometry.get_radius_md().max(0.0);
+        let inner_radius_px: f32 = concentric_radius(outer_radius_px, border_w);
+        let radius_md: CornerRadius = CornerRadius::all(outer_radius_px);
+        let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let eva_bg: Color = eva.get_background();
-        let eva_border: Border = Border::new(1.0, eva.get_border());
-        let expanded_w: f32 = (natural_w + 2.0).max(240.0);
-        let mut root_st: Style = Style::default().text_select(TextSelectMode::None);
+        let eva_border: Border = Border::new(border_w, eva.get_border());
+        let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
+        let mut root_st: Style = style! {
+            TextSelectMode::None
+        };
         if expand_width_unbounded {
             root_st
                 .get_mut_layout()
@@ -793,9 +811,11 @@ impl EuvCodeBlock {
             .get_mut_paint()
             .set_background(Some(eva_bg))
             .set_border(eva_border)
-            .set_radius(radius_lg);
+            .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
-        let mut header_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut header_st: Style = style! {
+            TextSelectMode::None
+        };
         header_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -808,6 +828,12 @@ impl EuvCodeBlock {
             .set_overflow(Overflow::Hidden);
         header_st
             .get_mut_paint()
+            .set_radius(CornerRadius::new(
+                inner_radius_px,
+                inner_radius_px,
+                0.0,
+                0.0,
+            ))
             .set_background(Some(eva.get_header_bg()));
         let header_row: NodeId = tree.create_view(header_st);
         let mut left_st: Style = Style::default();
@@ -922,31 +948,38 @@ impl EuvCodeBlock {
             .get_mut_layout()
             .set_width(Length::Px(13.0))
             .set_height(Length::Px(13.0));
-        let paint_fs_icon: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_fs_icon: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_eva: CodeThemePalette =
                     CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
-                draw_code_fullscreen_icon(bounds, dl, live_eva.get_function());
-            }));
+                draw_code_fullscreen_icon(bounds, display_list, live_eva.get_function());
+            },
+        ));
         let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
         tree.append_child(fs_btn, fs_icon);
         let copy_btn: NodeId = tree.create_view(icon_btn_st);
         let copied_for_icon: Rc<Cell<bool>> = Rc::clone(&copied_cell);
-        let paint_copy_icon: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_copy_icon: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, draw_commands: &mut DisplayList| {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_eva: CodeThemePalette = CodeThemePalette::resolve(cur_tok.get_mode());
                 if copied_for_icon.get() {
                     draw_euv_icon(
                         EuvIconName::Check,
                         bounds,
-                        dl,
+                        draw_commands,
                         cur_tok.get_palette().get_success(),
                     );
                 } else {
-                    draw_euv_icon(EuvIconName::Copy, bounds, dl, cur_eva.get_function());
+                    draw_euv_icon(
+                        EuvIconName::Copy,
+                        bounds,
+                        draw_commands,
+                        cur_eva.get_function(),
+                    );
                 }
-            }));
+            },
+        ));
         let copy_txt_node: NodeId = tree.create_canvas(icon_st, paint_copy_icon);
         tree.append_child(copy_btn, copy_txt_node);
         tree.append_children(right_row, &[lang_badge, fs_btn, copy_btn]);
@@ -967,6 +1000,12 @@ impl EuvCodeBlock {
             .set_align_items(AlignItems::Stretch)
             .set_width(Length::Percent(100.0))
             .set_padding(Edges::all(0.0));
+        scroll_st.get_mut_paint().set_radius(CornerRadius::new(
+            0.0,
+            0.0,
+            inner_radius_px,
+            inner_radius_px,
+        ));
         if constrain_height {
             scroll_st
                 .get_mut_layout()
@@ -1021,26 +1060,28 @@ impl EuvCodeBlock {
             let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
             ctx_copy.get_scene().with_write(
-                |t: &mut SceneTree| {
-                    if let Some(n) = t.get_node_mut(copy_btn) {
-                        *n.get_mut_a11y() = Some(A11yProps::new(
+                |scene_tree: &mut SceneTree| {
+                    if let Some(item_count) = scene_tree.get_node_mut(copy_btn) {
+                        *item_count.get_mut_a11y() = Some(A11yProps::new(
                             A11yRole::Button,
-                            CODE_BTN_COPIED.to_string(),
+                            CODE_BUTTON_COPIED.to_string(),
                         ));
                     }
-                    t.mark_dirty(copy_txt_node, DIRTY_PAINT);
+                    scene_tree.mark_dirty(copy_txt_node, DIRTY_PAINT);
                 },
                 (),
             );
-            if let Some(cb) = on_copy_inline.as_ref() {
-                cb(payload.as_str());
+            if let Some(callback_fn) = on_copy_inline.as_ref() {
+                callback_fn(payload.as_str());
             }
         }));
         if let Some(node) = tree.get_node_mut(copy_btn) {
             node.get_mut_handlers().set_on_click(Some(on_copy_handler));
             node.get_mut_interaction().set_focusable(true);
-            *node.get_mut_a11y() =
-                Some(A11yProps::new(A11yRole::Button, CODE_BTN_COPY.to_string()));
+            *node.get_mut_a11y() = Some(A11yProps::new(
+                A11yRole::Button,
+                CODE_BUTTON_COPY.to_string(),
+            ));
         }
         let modal_hl: Vec<usize> = if highlight_lines.is_empty() {
             Vec::new()
@@ -1076,9 +1117,9 @@ impl EuvCodeBlock {
             let hl_build: Vec<usize> = modal_hl.clone();
             let cb_build: Option<MarkdownStrCallback> = modal_on_copy.clone();
             let copied_build: Rc<Cell<bool>> = Rc::clone(&copied_cell);
-            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
                 if matches!(
-                    ev.get_kind(),
+                    ui_event.get_kind(),
                     UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && fs_open.get_untracked()
                 {
@@ -1086,8 +1127,8 @@ impl EuvCodeBlock {
                 }
             }));
             ctx_fs.get_scene().with_write(
-                |t: &mut SceneTree| {
-                    if let Some(node) = t.get_node_mut(fs_portal) {
+                |tree_ref: &mut SceneTree| {
+                    if let Some(node) = tree_ref.get_node_mut(fs_portal) {
                         node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
                     }
                 },
@@ -1106,21 +1147,22 @@ impl EuvCodeBlock {
                 );
                 let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
                 let _: Effect = Effect::new(move || {
-                    let vp: Size = vp_sig.get();
+                    let box_size: Size = vp_sig.get();
                     if !fs_open.get() {
                         return;
                     }
-                    let vw: f32 = vp.get_width().max(1.0);
-                    let vh: f32 = vp.get_height().max(1.0);
+                    let vw: f32 = box_size.get_width().max(1.0);
+                    let vh: f32 = box_size.get_height().max(1.0);
                     handle_vp.with_write(
-                        |t: &mut SceneTree| {
-                            if let Some(n) = t.get_node_mut(fs_portal) {
-                                n.get_mut_style()
+                        |blend_factor: &mut SceneTree| {
+                            if let Some(node_entry) = blend_factor.get_node_mut(fs_portal) {
+                                node_entry
+                                    .get_mut_style()
                                     .get_mut_layout()
                                     .set_width(Length::Px(vw))
                                     .set_height(Length::Px(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
                             }
                         },
@@ -1199,30 +1241,32 @@ impl EuvCodeBlock {
                         });
                         let portal_shown: bool = modal_card != NodeId::default()
                             && handle_ov.with_write(
-                                |t: &mut SceneTree| {
-                                    if t.get_node(fs_portal).is_none()
-                                        || t.get_node(modal_card).is_none()
+                                |time_step: &mut SceneTree| {
+                                    if time_step.get_node(fs_portal).is_none()
+                                        || time_step.get_node(modal_card).is_none()
                                     {
                                         return false;
                                     }
-                                    t.cancel_subtree_transitions(fs_portal);
-                                    t.replace_children(fs_portal, vec![modal_card]);
-                                    if let Some(n) = t.get_node_mut(fs_portal) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
+                                    time_step.cancel_subtree_transitions(fs_portal);
+                                    time_step.replace_children(fs_portal, vec![modal_card]);
+                                    if let Some(normal_vec) = time_step.get_node_mut(fs_portal) {
+                                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                                        computed_style
+                                            .get_mut_layout()
                                             .set_display(Display::Flex)
                                             .set_width(Length::Px(vw))
                                             .set_height(Length::Px(vh));
-                                        st.get_mut_paint()
+                                        computed_style
+                                            .get_mut_paint()
                                             .set_background(Some(live_eva.get_background()))
                                             .set_pointer_events(PointerEvents::Auto)
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
                                     }
                                     let _: Vec<(UiEventHandler, UiEvent)> =
-                                        t.update_focus(Some(fs_portal));
+                                        time_step.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                    t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                    time_step.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                     notify_frame_needed();
                                     true
                                 },
@@ -1253,8 +1297,8 @@ impl EuvCodeBlock {
                 })
             });
             ctx_fs.get_scene().with_write(
-                |t: &mut SceneTree| {
-                    t.attach_scope(root, ov_scope);
+                |token_val: &mut SceneTree| {
+                    token_val.attach_scope(root, ov_scope);
                 },
                 (),
             );
@@ -1265,7 +1309,7 @@ impl EuvCodeBlock {
             node.get_mut_interaction().set_focusable(true);
             *node.get_mut_a11y() = Some(A11yProps::new(
                 A11yRole::Button,
-                CODE_BTN_FULLSCREEN.to_string(),
+                CODE_BUTTON_FULLSCREEN.to_string(),
             ));
         }
         tree.append_children(root, &[header_row, div_node, scroll_node, fs_portal]);
@@ -1344,7 +1388,7 @@ impl EuvMarkdownHeading {
     /// - `NodeId` - Mounted heading node handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let lvl: u8 = self.get_level().clamp(1, 6);
         let size: f32 = match lvl {
@@ -1369,17 +1413,17 @@ impl EuvMarkdownHeading {
             let mut plain_buf: String = String::with_capacity(text.len());
             for seg in expanded_inlines.into_iter() {
                 match seg {
-                    EuvMarkdownInline::Text(s)
-                    | EuvMarkdownInline::Bold(s)
-                    | EuvMarkdownInline::Italic(s)
-                    | EuvMarkdownInline::BoldItalic(s)
-                    | EuvMarkdownInline::Code(s)
-                    | EuvMarkdownInline::Strike(s)
-                    | EuvMarkdownInline::Highlight(s)
-                    | EuvMarkdownInline::Superscript(s)
-                    | EuvMarkdownInline::Subscript(s)
-                    | EuvMarkdownInline::Math(s)
-                    | EuvMarkdownInline::Kbd(s) => plain_buf.push_str(&s),
+                    EuvMarkdownInline::Text(source_val)
+                    | EuvMarkdownInline::Bold(source_val)
+                    | EuvMarkdownInline::Italic(source_val)
+                    | EuvMarkdownInline::BoldItalic(source_val)
+                    | EuvMarkdownInline::Code(source_val)
+                    | EuvMarkdownInline::Strike(source_val)
+                    | EuvMarkdownInline::Highlight(source_val)
+                    | EuvMarkdownInline::Superscript(source_val)
+                    | EuvMarkdownInline::Subscript(source_val)
+                    | EuvMarkdownInline::Math(source_val)
+                    | EuvMarkdownInline::Kbd(source_val) => plain_buf.push_str(&source_val),
                     EuvMarkdownInline::Link { label, .. } => plain_buf.push_str(&label),
                     EuvMarkdownInline::Image { alt, .. }
                     | EuvMarkdownInline::LinkedImage { alt, .. } => plain_buf.push_str(&alt),
@@ -1415,9 +1459,9 @@ impl EuvMarkdownHeading {
             .set_column_gap(SPACE_SM);
         let row_id: NodeId = tree.create_view(row_st);
         let heading_fg: Color = if lvl == 6 {
-            p.get_muted_foreground()
+            palette.get_muted_foreground()
         } else {
-            p.get_foreground()
+            palette.get_foreground()
         };
         let heading_content_id: NodeId = if has_inline_markdown_trigger(text.as_str()) {
             let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(text.as_str());
@@ -1442,13 +1486,13 @@ impl EuvMarkdownHeading {
                 let plain: String = inlines
                     .into_iter()
                     .map(|seg: EuvMarkdownInline| match seg {
-                        EuvMarkdownInline::Text(s) => s,
+                        EuvMarkdownInline::Text(scale_val) => scale_val,
                         _ => String::new(),
                     })
                     .collect();
                 tree.create_text(plain, txt_st)
             } else {
-                let g: ThemeGeometry = tokens.get_geometry();
+                let geometry: ThemeGeometry = tokens.get_geometry();
                 let mut wrap_st: Style = Style::default();
                 if let Some(mode) = *text_select {
                     wrap_st = wrap_st.text_select(mode);
@@ -1482,7 +1526,7 @@ impl EuvMarkdownHeading {
                                 .get_mut_paint()
                                 .set_background(Some(eva.get_inline_code_bg()))
                                 .set_border(Border::new(1.0, eva.get_border()))
-                                .set_radius(CornerRadius::all(g.get_radius_sm()));
+                                .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                             let mut code_txt_st: Style = Style::default();
                             if let Some(mode) = *text_select {
                                 code_txt_st = code_txt_st.text_select(mode);
@@ -1498,105 +1542,121 @@ impl EuvMarkdownHeading {
                             tree.append_child(chip_id, ctxt_id);
                             chip_id
                         }
-                        EuvMarkdownInline::Italic(t) | EuvMarkdownInline::BoldItalic(t) => {
-                            let mut st: Style = Style::default();
+                        EuvMarkdownInline::Italic(blend_factor)
+                        | EuvMarkdownInline::BoldItalic(blend_factor) => {
+                            let mut computed_style: Style = Style::default();
                             if let Some(mode) = *text_select {
-                                st = st.text_select(mode);
+                                computed_style = computed_style.text_select(mode);
                             }
-                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                            st.get_mut_text()
+                            computed_style
+                                .get_mut_layout()
+                                .set_max_width(Length::Percent(100.0));
+                            computed_style
+                                .get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_italic(true)
-                                .set_overflow(inline_word_overflow(t.as_str()))
+                                .set_overflow(inline_word_overflow(blend_factor.as_str()))
                                 .set_color(heading_fg);
-                            tree.create_text(t, st)
+                            tree.create_text(blend_factor, computed_style)
                         }
-                        EuvMarkdownInline::Strike(t) => {
-                            let mut st: Style = Style::default();
+                        EuvMarkdownInline::Strike(time_step) => {
+                            let mut element_style: Style = Style::default();
                             if let Some(mode) = *text_select {
-                                st = st.text_select(mode);
+                                element_style = element_style.text_select(mode);
                             }
-                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                            st.get_mut_text()
+                            element_style
+                                .get_mut_layout()
+                                .set_max_width(Length::Percent(100.0));
+                            element_style
+                                .get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_strikethrough(true)
-                                .set_overflow(inline_word_overflow(t.as_str()))
-                                .set_color(p.get_muted_foreground());
-                            tree.create_text(t, st)
+                                .set_overflow(inline_word_overflow(time_step.as_str()))
+                                .set_color(palette.get_muted_foreground());
+                            tree.create_text(time_step, element_style)
                         }
                         EuvMarkdownInline::Link { label, .. } => {
                             let clean_lbl: String = if has_inline_markdown_trigger(label.as_str()) {
                                 parse_markdown_inlines(label.as_str())
                                     .into_iter()
                                     .map(|sub: EuvMarkdownInline| match sub {
-                                        EuvMarkdownInline::Text(s)
-                                        | EuvMarkdownInline::Bold(s)
-                                        | EuvMarkdownInline::Italic(s)
-                                        | EuvMarkdownInline::BoldItalic(s)
-                                        | EuvMarkdownInline::Code(s) => s,
+                                        EuvMarkdownInline::Text(series_item)
+                                        | EuvMarkdownInline::Bold(series_item)
+                                        | EuvMarkdownInline::Italic(series_item)
+                                        | EuvMarkdownInline::BoldItalic(series_item)
+                                        | EuvMarkdownInline::Code(series_item) => series_item,
                                         _ => String::new(),
                                     })
                                     .collect()
                             } else {
                                 label
                             };
-                            let mut st: Style = Style::default();
+                            let mut resolved_style: Style = Style::default();
                             if let Some(mode) = *text_select {
-                                st = st.text_select(mode);
+                                resolved_style = resolved_style.text_select(mode);
                             }
-                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                            st.get_mut_text()
+                            resolved_style
+                                .get_mut_layout()
+                                .set_max_width(Length::Percent(100.0));
+                            resolved_style
+                                .get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_underline(true)
                                 .set_overflow(inline_word_overflow(clean_lbl.as_str()))
                                 .set_color(eva.get_link());
-                            tree.create_text(clean_lbl, st)
+                            tree.create_text(clean_lbl, resolved_style)
                         }
-                        EuvMarkdownInline::Text(t)
-                        | EuvMarkdownInline::Bold(t)
-                        | EuvMarkdownInline::Highlight(t)
-                        | EuvMarkdownInline::Superscript(t)
-                        | EuvMarkdownInline::Subscript(t)
-                        | EuvMarkdownInline::Math(t)
-                        | EuvMarkdownInline::Kbd(t) => {
-                            let mut st: Style = Style::default();
+                        EuvMarkdownInline::Text(token_val)
+                        | EuvMarkdownInline::Bold(token_val)
+                        | EuvMarkdownInline::Highlight(token_val)
+                        | EuvMarkdownInline::Superscript(token_val)
+                        | EuvMarkdownInline::Subscript(token_val)
+                        | EuvMarkdownInline::Math(token_val)
+                        | EuvMarkdownInline::Kbd(token_val) => {
+                            let mut node_style: Style = Style::default();
                             if let Some(mode) = *text_select {
-                                st = st.text_select(mode);
+                                node_style = node_style.text_select(mode);
                             }
-                            st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                            st.get_mut_text()
+                            node_style
+                                .get_mut_layout()
+                                .set_max_width(Length::Percent(100.0));
+                            node_style
+                                .get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
-                                .set_overflow(inline_word_overflow(t.as_str()))
+                                .set_overflow(inline_word_overflow(token_val.as_str()))
                                 .set_color(heading_fg);
-                            tree.create_text(t, st)
+                            tree.create_text(token_val, node_style)
                         }
                         EuvMarkdownInline::FootnoteRef(id) => {
-                            let mut st: Style = Style::default();
-                            st.get_mut_text()
+                            let mut active_style: Style = Style::default();
+                            active_style
+                                .get_mut_text()
                                 .set_font_size((size * 0.65).max(10.0))
                                 .set_weight(FontWeight::Bold)
-                                .set_color(p.get_primary());
-                            tree.create_text(format!("[{id}]"), st)
+                                .set_color(palette.get_primary());
+                            tree.create_text(format!("[{id}]"), active_style)
                         }
                         EuvMarkdownInline::Image { alt, .. }
                         | EuvMarkdownInline::LinkedImage { alt, .. } => {
-                            let mut st: Style = Style::default();
-                            st.get_mut_text()
+                            let mut state_val: Style = Style::default();
+                            state_val
+                                .get_mut_text()
                                 .set_font_size(size)
                                 .set_weight(FontWeight::Bold)
                                 .set_color(heading_fg);
-                            tree.create_text(alt, st)
+                            tree.create_text(alt, state_val)
                         }
                         EuvMarkdownInline::HardBreak => {
-                            let mut st: Style = Style::default();
-                            st.get_mut_layout()
+                            let mut computed_style_primary: Style = Style::default();
+                            computed_style_primary
+                                .get_mut_layout()
                                 .set_width(Length::Px(0.0))
                                 .set_height(Length::Px(0.0));
-                            tree.create_view(st)
+                            tree.create_view(computed_style_primary)
                         }
                     };
                     kids.push(kid);
@@ -1647,7 +1707,9 @@ impl EuvMarkdownHeading {
                 .get_mut_layout()
                 .set_width(Length::Percent(100.0))
                 .set_height(Length::Px(1.0));
-            rule_st.get_mut_paint().set_background(Some(p.get_border()));
+            rule_st
+                .get_mut_paint()
+                .set_background(Some(palette.get_border()));
             let rule_id: NodeId = tree.create_view(rule_st);
             tree.append_children(root, &[row_id, rule_id]);
         } else {
@@ -1699,7 +1761,7 @@ impl EuvMarkdownInlineCode {
         tokens: ThemeTokens,
         eva: CodeThemePalette,
     ) -> NodeId {
-        let g: ThemeGeometry = tokens.get_geometry();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let mut row_st: Style = Style::default();
         row_st
             .get_mut_layout()
@@ -1711,7 +1773,7 @@ impl EuvMarkdownInlineCode {
             .set_overflow(Overflow::Hidden);
         row_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(g.get_radius_sm()))
+            .set_radius(CornerRadius::all(geometry.get_radius_sm()))
             .set_background(Some(eva.get_inline_code_bg()))
             .set_border(Border::new(1.0, eva.get_border()));
         let mut txt_st: Style = Style::default();
@@ -1814,8 +1876,8 @@ impl EuvMarkdownMath {
     /// - `NodeId` - Mounted display math card handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             expression,
@@ -1826,20 +1888,21 @@ impl EuvMarkdownMath {
         let formatted_lines: Vec<String> = expression
             .lines()
             .map(format_latex_math)
-            .filter(|s: &String| !s.is_empty())
+            .filter(|text_value: &String| !text_value.is_empty())
             .collect();
         let display_lines: Vec<String> = if formatted_lines.is_empty() {
             vec![format_latex_math(expression)]
         } else {
             formatted_lines
         };
-        let mut line_base_st: Style = Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(16.0)
-            .font_family(FontFamily::Monospace)
-            .font_weight(FontWeight::Medium)
-            .color(p.get_foreground())
-            .text_align(TextAlign::Center);
+        let mut line_base_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(16.0)
+            FontFamily::Monospace
+            FontWeight::Medium
+            TextColor(palette.get_foreground())
+            TextAlign::Center
+        };
         if let Some(mode) = math_select {
             line_base_st = line_base_st.text_select(mode);
         }
@@ -1854,38 +1917,42 @@ impl EuvMarkdownMath {
                 }
             })
             .collect();
+        let column_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::symmetric(SPACE_MD, SPACE_MD))
+            Gap(SPACE_XS)
+            Background(eva.get_header_bg())
+            Border::new(1.0, eva.get_border())
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+        };
+        let row_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            JustifyContent::End
+            TextSelectMode::None
+        };
+        let row_seventh_style: Style = style! {
+            FlexShrink(0.0)
+            Padding(Edges::symmetric(2.0, 6.0))
+            Radius(geometry.get_radius_sm())
+            Background(eva.get_background())
+            Border::new(1.0, eva.get_border())
+        };
+        let text_quaternary_style: Style = style! {
+            FontSize(9.5)
+            FontWeight::Bold
+            TextColor(eva.get_keyword())
+            TextOverflow::Clip
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::symmetric(SPACE_MD, SPACE_MD)
-                    gap: SPACE_XS
-                    background: eva.get_header_bg()
-                    border: (1.0, eva.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
+                style: column_fifth_style
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::End
-                        text_select: TextSelectMode::None
-                    }
+                    style: row_sixth_style
                     row {
-                        style: {
-                            flex_shrink: 0.0
-                            padding: Edges::symmetric(2.0, 6.0)
-                            radius: g.get_radius_sm()
-                            background: eva.get_background()
-                            border: (1.0, eva.get_border())
-                        }
+                        style: row_seventh_style
                         text {
-                            style: {
-                                font_size: 9.5
-                                font_weight: FontWeight::Bold
-                                color: eva.get_keyword()
-                                text_overflow: TextOverflow::Clip
-                            }
+                            style: text_quaternary_style
                             { MD_MATH_BADGE }
                         }
                     }
@@ -1939,15 +2006,15 @@ impl EuvMarkdownParagraph {
     /// # Arguments
     ///
     /// - `Self` - Source paragraph.
-    /// - `F` - Callback invoked with clicked link URL.
+    /// - `CallbackFn` - Callback invoked with clicked link URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated paragraph.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -1958,15 +2025,15 @@ impl EuvMarkdownParagraph {
     /// # Arguments
     ///
     /// - `Self` - Source paragraph.
-    /// - `S` - Relative asset base prefix (for example `"./"` or `"../"`).
+    /// - `TextValue` - Relative asset base prefix (for example `"./"` or `"../"`).
     ///
     /// # Returns
     ///
     /// - `Self` - Updated paragraph.
     #[must_use]
-    pub fn asset_base<S>(mut self, base: S) -> Self
+    pub fn asset_base<TextValue>(mut self, base: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_asset_base(base.into());
         self
@@ -1986,12 +2053,20 @@ impl EuvMarkdownParagraph {
     /// - `(f32, f32)` - Aspect-preserving logical `(width, height)`.
     #[must_use]
     pub(crate) fn fit_image_dims(img_w: u32, img_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
-        let w: f32 = (img_w.max(1)) as f32;
-        let h: f32 = (img_h.max(1)) as f32;
-        let scale_w: f32 = if w > max_w { max_w / w } else { 1.0 };
-        let scale_h: f32 = if h > max_h { max_h / h } else { 1.0 };
+        let width_val: f32 = (img_w.max(1)) as f32;
+        let height_val: f32 = (img_h.max(1)) as f32;
+        let scale_w: f32 = if width_val > max_w {
+            max_w / width_val
+        } else {
+            1.0
+        };
+        let scale_h: f32 = if height_val > max_h {
+            max_h / height_val
+        } else {
+            1.0
+        };
         let scale: f32 = scale_w.min(scale_h);
-        ((w * scale).max(1.0), (h * scale).max(1.0))
+        ((width_val * scale).max(1.0), (height_val * scale).max(1.0))
     }
 
     /// Returns `true` when `url` points to a known badge image host or badge SVG endpoint.
@@ -2073,8 +2148,8 @@ impl EuvMarkdownParagraph {
         force_badge: bool,
     ) -> NodeId {
         let (tokens, eva): (ThemeTokens, CodeThemePalette) = theme;
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let ctx: Context = current_context();
         let resolved: String = resolve_markdown_asset_url(raw_url, asset_base);
         let is_badge_hint: bool = force_badge || Self::is_badge_image_url(&resolved);
@@ -2113,7 +2188,7 @@ impl EuvMarkdownParagraph {
                 .set_max_width(Length::Percent(100.0));
             img_st
                 .get_mut_paint()
-                .set_radius(CornerRadius::all(g.get_radius_sm()));
+                .set_radius(CornerRadius::all(geometry.get_radius_sm()));
             let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
                 Rc::new(RefCell::new(Some(buf.clone())));
             let img_node: NodeId = tree.create_image(buf, img_st);
@@ -2162,7 +2237,7 @@ impl EuvMarkdownParagraph {
         }
         chip_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(g.get_radius_sm()))
+            .set_radius(CornerRadius::all(geometry.get_radius_sm()))
             .set_background(Some(eva.get_header_bg()))
             .set_border(Border::new(1.0, eva.get_border()));
         let mut cap_st: Style = Style::default();
@@ -2172,7 +2247,7 @@ impl EuvMarkdownParagraph {
         cap_st
             .get_mut_text()
             .set_font_size(if is_badge_hint { 11.0 } else { 12.0 })
-            .set_color(p.get_muted_foreground());
+            .set_color(palette.get_muted_foreground());
         let chip_id: NodeId = tree.create_view(chip_st);
         let cap_id: NodeId = tree.create_text(fallback_label, cap_st);
         tree.append_child(chip_id, cap_id);
@@ -2184,7 +2259,7 @@ impl EuvMarkdownParagraph {
         let scene: SceneHandle = ctx.get_scene().clone();
         let alt_owned: String = alt.to_string();
         let resolved_cb: String = resolved.clone();
-        let radius_sm: f32 = g.get_radius_sm();
+        let radius_sm: f32 = geometry.get_radius_sm();
         let ctx_cb: Context = ctx;
         request_network_image(
             &resolved,
@@ -2199,8 +2274,8 @@ impl EuvMarkdownParagraph {
                     let alt_c: String = alt_owned.clone();
                     let ctx_inner: Context = ctx_cb.clone();
                     scene.with_write(
-                        |t: &mut SceneTree| {
-                            if t.get_node(host_id).is_none() {
+                        |scene_tree: &mut SceneTree| {
+                            if scene_tree.get_node(host_id).is_none() {
                                 return;
                             }
                             let mut img_st: Style = Style::default();
@@ -2215,27 +2290,27 @@ impl EuvMarkdownParagraph {
                                 .set_radius(CornerRadius::all(radius_sm));
                             let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
                                 Rc::new(RefCell::new(Some(buf.clone())));
-                            let img_node: NodeId = t.create_image(buf, img_st);
+                            let img_node: NodeId = scene_tree.create_image(buf, img_st);
                             if !alt_c.is_empty()
-                                && let Some(node) = t.get_node_mut(img_node)
+                                && let Some(node) = scene_tree.get_node_mut(img_node)
                             {
                                 *node.get_mut_a11y() =
                                     Some(A11yProps::new(A11yRole::Image, alt_c.clone()));
                             }
                             if let Some(lb_portal) = lb_portal_opt
-                                && t.get_node(lb_portal).is_some()
+                                && scene_tree.get_node(lb_portal).is_some()
                             {
                                 attach_image_lightbox_trigger(
-                                    t,
+                                    scene_tree,
                                     ctx_inner,
                                     img_node,
                                     lb_portal,
                                     buf_slot,
                                     (alt_c, tokens),
                                 );
-                                t.replace_children(host_id, vec![img_node, lb_portal]);
+                                scene_tree.replace_children(host_id, vec![img_node, lb_portal]);
                             } else {
-                                t.replace_children(host_id, vec![img_node]);
+                                scene_tree.replace_children(host_id, vec![img_node]);
                             }
                             notify_frame_needed();
                         },
@@ -2263,18 +2338,21 @@ impl EuvMarkdownParagraph {
     pub(crate) fn mount_plain_in_tree(
         tree: &mut SceneTree,
         text: &str,
-        p: ThemePalette,
+        palette: ThemePalette,
         text_select: Option<TextSelectMode>,
     ) -> NodeId {
-        let mut st: Style = Style::default();
+        let mut computed_style: Style = Style::default();
         if let Some(mode) = text_select {
-            st = st.text_select(mode);
+            computed_style = computed_style.text_select(mode);
         }
-        st.get_mut_layout().set_width(Length::Percent(100.0));
-        st.get_mut_text()
+        computed_style
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0));
+        computed_style
+            .get_mut_text()
             .set_font_size(14.0)
-            .set_color(p.get_foreground());
-        tree.create_text(text.to_string(), st)
+            .set_color(palette.get_foreground());
+        tree.create_text(text.to_string(), computed_style)
     }
 
     /// Mounts a plain body text paragraph node directly without allocating an inline AST.
@@ -2291,12 +2369,12 @@ impl EuvMarkdownParagraph {
     #[inline(always)]
     pub(crate) fn mount_plain_text(
         text: &str,
-        p: ThemePalette,
+        palette: ThemePalette,
         text_select: Option<TextSelectMode>,
     ) -> NodeId {
         let ctx: Context = current_context();
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| Self::mount_plain_in_tree(tree, text, p, text_select),
+            |tree: &mut SceneTree| Self::mount_plain_in_tree(tree, text, palette, text_select),
             NodeId::default(),
         )
     }
@@ -2324,65 +2402,82 @@ impl EuvMarkdownParagraph {
         on_link: Option<&MarkdownStrCallback>,
     ) -> NodeId {
         let (tokens, eva, hl_colors): (ThemeTokens, CodeThemePalette, (Color, Color)) = theme;
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let (hl_bg, hl_fg): (Color, Color) = hl_colors;
         let base_sel_st: Style = match text_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         match seg {
-            EuvMarkdownInline::Text(t) => {
-                let mut st: Style = base_sel_st;
-                st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                st.get_mut_text()
+            EuvMarkdownInline::Text(blend_factor) => {
+                let mut computed_style: Style = base_sel_st;
+                computed_style
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0));
+                computed_style
+                    .get_mut_text()
                     .set_font_size(14.0)
-                    .set_overflow(inline_word_overflow(t.as_str()))
-                    .set_color(p.get_foreground());
-                tree.create_text(t.clone(), st)
+                    .set_overflow(inline_word_overflow(blend_factor.as_str()))
+                    .set_color(palette.get_foreground());
+                tree.create_text(blend_factor.clone(), computed_style)
             }
-            EuvMarkdownInline::Bold(t) => {
-                let mut st: Style = base_sel_st;
-                st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                st.get_mut_text()
+            EuvMarkdownInline::Bold(time_step) => {
+                let mut element_style: Style = base_sel_st;
+                element_style
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0));
+                element_style
+                    .get_mut_text()
                     .set_font_size(14.0)
                     .set_weight(FontWeight::Bold)
-                    .set_overflow(inline_word_overflow(t.as_str()))
-                    .set_color(p.get_foreground());
-                tree.create_text(t.clone(), st)
+                    .set_overflow(inline_word_overflow(time_step.as_str()))
+                    .set_color(palette.get_foreground());
+                tree.create_text(time_step.clone(), element_style)
             }
-            EuvMarkdownInline::Italic(t) => {
-                let mut st: Style = base_sel_st;
-                st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                st.get_mut_text()
+            EuvMarkdownInline::Italic(token_val) => {
+                let mut resolved_style: Style = base_sel_st;
+                resolved_style
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0));
+                resolved_style
+                    .get_mut_text()
                     .set_font_size(14.0)
                     .set_italic(true)
-                    .set_overflow(inline_word_overflow(t.as_str()))
-                    .set_color(p.get_foreground());
-                tree.create_text(t.clone(), st)
+                    .set_overflow(inline_word_overflow(token_val.as_str()))
+                    .set_color(palette.get_foreground());
+                tree.create_text(token_val.clone(), resolved_style)
             }
-            EuvMarkdownInline::BoldItalic(t) => {
-                let mut st: Style = base_sel_st;
-                st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                st.get_mut_text()
+            EuvMarkdownInline::BoldItalic(target_val) => {
+                let mut node_style: Style = base_sel_st;
+                node_style
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0));
+                node_style
+                    .get_mut_text()
                     .set_font_size(14.0)
                     .set_weight(FontWeight::Bold)
                     .set_italic(true)
-                    .set_overflow(inline_word_overflow(t.as_str()))
-                    .set_color(p.get_foreground());
-                tree.create_text(t.clone(), st)
+                    .set_overflow(inline_word_overflow(target_val.as_str()))
+                    .set_color(palette.get_foreground());
+                tree.create_text(target_val.clone(), node_style)
             }
-            EuvMarkdownInline::Strike(t) => {
-                let mut st: Style = base_sel_st;
-                st.get_mut_layout().set_max_width(Length::Percent(100.0));
-                st.get_mut_text()
+            EuvMarkdownInline::Strike(blend_factor_primary) => {
+                let mut active_style: Style = base_sel_st;
+                active_style
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0));
+                active_style
+                    .get_mut_text()
                     .set_font_size(14.0)
-                    .set_overflow(inline_word_overflow(t.as_str()))
-                    .set_color(p.get_muted_foreground())
+                    .set_overflow(inline_word_overflow(blend_factor_primary.as_str()))
+                    .set_color(palette.get_muted_foreground())
                     .set_strikethrough(true);
-                tree.create_text(t.clone(), st)
+                tree.create_text(blend_factor_primary.clone(), active_style)
             }
-            EuvMarkdownInline::Highlight(t) => {
+            EuvMarkdownInline::Highlight(blend_factor_secondary) => {
                 let mut row_st: Style = Style::default();
                 row_st
                     .get_mut_layout()
@@ -2393,7 +2488,7 @@ impl EuvMarkdownParagraph {
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm()))
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
                     .set_background(Some(hl_bg));
                 let mut txt_st: Style = base_sel_st;
                 txt_st
@@ -2405,11 +2500,11 @@ impl EuvMarkdownParagraph {
                     .set_weight(FontWeight::Medium)
                     .set_color(hl_fg);
                 let row_id: NodeId = tree.create_view(row_st);
-                let txt_id: NodeId = tree.create_text(t.clone(), txt_st);
+                let txt_id: NodeId = tree.create_text(blend_factor_secondary.clone(), txt_st);
                 tree.append_child(row_id, txt_id);
                 row_id
             }
-            EuvMarkdownInline::Superscript(t) => {
+            EuvMarkdownInline::Superscript(blend_factor_next) => {
                 let mut row_st: Style = Style::default();
                 row_st
                     .get_mut_layout()
@@ -2420,13 +2515,13 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(10.5)
                     .set_weight(FontWeight::SemiBold)
-                    .set_color(p.get_foreground());
+                    .set_color(palette.get_foreground());
                 let row_id: NodeId = tree.create_view(row_st);
-                let txt_id: NodeId = tree.create_text(t.clone(), txt_st);
+                let txt_id: NodeId = tree.create_text(blend_factor_next.clone(), txt_st);
                 tree.append_child(row_id, txt_id);
                 row_id
             }
-            EuvMarkdownInline::Subscript(t) => {
+            EuvMarkdownInline::Subscript(blend_factor_alt) => {
                 let mut row_st: Style = Style::default();
                 row_st
                     .get_mut_layout()
@@ -2437,9 +2532,9 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(10.5)
                     .set_weight(FontWeight::SemiBold)
-                    .set_color(p.get_foreground());
+                    .set_color(palette.get_foreground());
                 let row_id: NodeId = tree.create_view(row_st);
-                let txt_id: NodeId = tree.create_text(t.clone(), txt_st);
+                let txt_id: NodeId = tree.create_text(blend_factor_alt.clone(), txt_st);
                 tree.append_child(row_id, txt_id);
                 row_id
             }
@@ -2456,7 +2551,7 @@ impl EuvMarkdownParagraph {
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm()))
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
                     .set_background(Some(eva.get_inline_code_bg()))
                     .set_border(Border::new(1.0, eva.get_border()));
                 let mut txt_st: Style = base_sel_st;
@@ -2474,10 +2569,10 @@ impl EuvMarkdownParagraph {
                 row_id
             }
             EuvMarkdownInline::FootnoteRef(id) => {
-                let fn_bg: Color = p.get_primary().with_alpha(28);
-                let fn_fg: Color = p.readable_foreground_with(
-                    p.get_primary(),
-                    blend_over(fn_bg, p.get_background()),
+                let fn_bg: Color = palette.get_primary().with_alpha(28);
+                let fn_fg: Color = palette.readable_foreground_with(
+                    palette.get_primary(),
+                    blend_over(fn_bg, palette.get_background()),
                 );
                 let mut row_st: Style = Style::default();
                 row_st
@@ -2487,7 +2582,7 @@ impl EuvMarkdownParagraph {
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm()))
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
                     .set_background(Some(fn_bg));
                 let mut txt_st: Style = Style::default();
                 txt_st
@@ -2517,8 +2612,10 @@ impl EuvMarkdownParagraph {
                 let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
                 let url_owned: String = link_url.clone();
                 let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
-                    if let Some(cb) = cb_opt.as_ref() {
-                        cb(&url_owned);
+                    if let Some(callback_fn) = cb_opt.as_ref() {
+                        callback_fn(&url_owned);
+                    } else {
+                        let _: bool = open_external_url(&url_owned);
                     }
                 }));
                 let mut row_st: Style = Style::default();
@@ -2527,9 +2624,13 @@ impl EuvMarkdownParagraph {
                     .set_flex_direction(FlexDirection::Row)
                     .set_flex_shrink(0.0)
                     .set_max_width(Length::Percent(100.0))
+                    .set_padding(Edges::all(SPACE_XS))
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
-                row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+                row_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+                    .set_cursor(CursorIcon::Pointer);
                 let row_id: NodeId = tree.create_view(row_st);
                 if let Some(node) = tree.get_node_mut(row_id) {
                     node.get_mut_handlers().set_on_click(Some(click_handler));
@@ -2561,15 +2662,18 @@ impl EuvMarkdownParagraph {
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
-                    .set_background(Some(p.get_muted()))
-                    .set_border(Border::new(g.get_border_width().max(0.0), p.get_border()))
-                    .set_radius(CornerRadius::all(g.get_radius_sm()));
+                    .set_background(Some(palette.get_muted()))
+                    .set_border(Border::new(
+                        geometry.get_border_width().max(0.0),
+                        palette.get_border(),
+                    ))
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                 let mut txt_st: Style = Style::default();
                 txt_st
                     .get_mut_text()
                     .set_family(FontFamily::Monospace)
                     .set_font_size(11.0)
-                    .set_color(p.get_foreground())
+                    .set_color(palette.get_foreground())
                     .set_align(TextAlign::Center)
                     .set_overflow(TextOverflow::Clip);
                 let row_id: NodeId = tree.create_view(row_st);
@@ -2581,8 +2685,10 @@ impl EuvMarkdownParagraph {
                 let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
                 let url_owned: String = url.clone();
                 let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
-                    if let Some(cb) = cb_opt.as_ref() {
-                        cb(&url_owned);
+                    if let Some(handler_cb) = cb_opt.as_ref() {
+                        handler_cb(&url_owned);
+                    } else {
+                        let _: bool = open_external_url(&url_owned);
                     }
                 }));
                 let mut row_st: Style = Style::default();
@@ -2592,10 +2698,10 @@ impl EuvMarkdownParagraph {
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(1.0, 3.0));
+                    .set_padding(Edges::symmetric(2.0, SPACE_XS));
                 row_st
                     .get_mut_paint()
-                    .set_radius(CornerRadius::all(g.get_radius_sm()))
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
                     .set_cursor(CursorIcon::Pointer);
                 let mut link_st: Style = base_sel_st;
                 link_st
@@ -2611,6 +2717,12 @@ impl EuvMarkdownParagraph {
                 if let Some(node) = tree.get_node_mut(row_id) {
                     node.get_mut_handlers().set_on_click(Some(click_handler));
                     node.get_mut_interaction().set_focusable(true);
+                    let link_a11y_label: String = if label.trim().is_empty() {
+                        url.clone()
+                    } else {
+                        label.clone()
+                    };
+                    *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Link, link_a11y_label));
                 }
                 if has_inline_markdown_trigger(label.as_str()) {
                     let raw_subs: Vec<EuvMarkdownInline> = parse_markdown_inlines(label.as_str());
@@ -2631,7 +2743,7 @@ impl EuvMarkdownParagraph {
                                     .get_mut_paint()
                                     .set_background(Some(eva.get_inline_code_bg()))
                                     .set_border(Border::new(1.0, eva.get_border()))
-                                    .set_radius(CornerRadius::all(g.get_radius_sm()));
+                                    .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                                 let mut c_st: Style = base_sel_st;
                                 c_st.get_mut_text()
                                     .set_font_size(12.5)
@@ -2644,46 +2756,47 @@ impl EuvMarkdownParagraph {
                                 tree.append_child(chip_id, c_id);
                                 chip_id
                             }
-                            EuvMarkdownInline::Bold(s) => {
+                            EuvMarkdownInline::Bold(source_val) => {
                                 let mut b_st: Style = link_st;
                                 b_st.get_mut_text()
                                     .set_weight(FontWeight::Bold)
-                                    .set_overflow(inline_word_overflow(s.as_str()));
-                                tree.create_text(s, b_st)
+                                    .set_overflow(inline_word_overflow(source_val.as_str()));
+                                tree.create_text(source_val, b_st)
                             }
-                            EuvMarkdownInline::Italic(s) => {
+                            EuvMarkdownInline::Italic(scale_val) => {
                                 let mut i_st: Style = link_st;
                                 i_st.get_mut_text()
                                     .set_italic(true)
-                                    .set_overflow(inline_word_overflow(s.as_str()));
-                                tree.create_text(s, i_st)
+                                    .set_overflow(inline_word_overflow(scale_val.as_str()));
+                                tree.create_text(scale_val, i_st)
                             }
-                            EuvMarkdownInline::BoldItalic(s) => {
+                            EuvMarkdownInline::BoldItalic(series_item) => {
                                 let mut bi_st: Style = link_st;
                                 bi_st
                                     .get_mut_text()
                                     .set_weight(FontWeight::Bold)
                                     .set_italic(true)
-                                    .set_overflow(inline_word_overflow(s.as_str()));
-                                tree.create_text(s, bi_st)
+                                    .set_overflow(inline_word_overflow(series_item.as_str()));
+                                tree.create_text(series_item, bi_st)
                             }
-                            EuvMarkdownInline::Strike(s) => {
+                            EuvMarkdownInline::Strike(text_slice) => {
                                 let mut s_st: Style = link_st;
                                 s_st.get_mut_text()
                                     .set_strikethrough(true)
-                                    .set_overflow(inline_word_overflow(s.as_str()));
-                                tree.create_text(s, s_st)
+                                    .set_overflow(inline_word_overflow(text_slice.as_str()));
+                                tree.create_text(text_slice, s_st)
                             }
-                            EuvMarkdownInline::Text(s)
-                            | EuvMarkdownInline::Highlight(s)
-                            | EuvMarkdownInline::Superscript(s)
-                            | EuvMarkdownInline::Subscript(s)
-                            | EuvMarkdownInline::Math(s)
-                            | EuvMarkdownInline::Kbd(s) => {
+                            EuvMarkdownInline::Text(source_val_primary)
+                            | EuvMarkdownInline::Highlight(source_val_primary)
+                            | EuvMarkdownInline::Superscript(source_val_primary)
+                            | EuvMarkdownInline::Subscript(source_val_primary)
+                            | EuvMarkdownInline::Math(source_val_primary)
+                            | EuvMarkdownInline::Kbd(source_val_primary) => {
                                 let mut t_st: Style = link_st;
-                                t_st.get_mut_text()
-                                    .set_overflow(inline_word_overflow(s.as_str()));
-                                tree.create_text(s, t_st)
+                                t_st.get_mut_text().set_overflow(inline_word_overflow(
+                                    source_val_primary.as_str(),
+                                ));
+                                tree.create_text(source_val_primary, t_st)
                             }
                             EuvMarkdownInline::Image { alt, url: img_u } => {
                                 Self::mount_inline_image_in_tree(
@@ -2713,11 +2826,12 @@ impl EuvMarkdownParagraph {
                 row_id
             }
             EuvMarkdownInline::HardBreak => {
-                let mut st: Style = Style::default();
-                st.get_mut_layout()
+                let mut state_val: Style = Style::default();
+                state_val
+                    .get_mut_layout()
                     .set_width(Length::Px(0.0))
                     .set_height(Length::Px(0.0));
-                tree.create_view(st)
+                tree.create_view(state_val)
             }
         }
     }
@@ -2734,7 +2848,7 @@ impl EuvMarkdownParagraph {
     /// - `NodeId` - Mounted paragraph handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             inlines,
@@ -2748,7 +2862,7 @@ impl EuvMarkdownParagraph {
         if inlines.len() == 1
             && let EuvMarkdownInline::Text(plain) = &inlines[0]
         {
-            return Self::mount_plain_in_tree(tree, plain.as_str(), p, para_select);
+            return Self::mount_plain_in_tree(tree, plain.as_str(), palette, para_select);
         }
         let has_rich: bool = inlines
             .iter()
@@ -2757,17 +2871,17 @@ impl EuvMarkdownParagraph {
             let total_len: usize = inlines
                 .iter()
                 .map(|seg: &EuvMarkdownInline| match seg {
-                    EuvMarkdownInline::Text(s) => s.len(),
+                    EuvMarkdownInline::Text(source_val) => source_val.len(),
                     _ => 0,
                 })
                 .sum();
             let mut plain: String = String::with_capacity(total_len);
             for seg in inlines {
-                if let EuvMarkdownInline::Text(s) = seg {
-                    plain.push_str(s);
+                if let EuvMarkdownInline::Text(scale_val) = seg {
+                    plain.push_str(scale_val);
                 }
             }
-            return Self::mount_plain_in_tree(tree, &plain, p, para_select);
+            return Self::mount_plain_in_tree(tree, &plain, palette, para_select);
         }
         let hl_colors: (Color, Color) = match tokens.get_mode() {
             ThemeMode::Light => (
@@ -2789,11 +2903,13 @@ impl EuvMarkdownParagraph {
             EuvMarkdownInline::LinkedImage { .. }
             | EuvMarkdownInline::Image { .. }
             | EuvMarkdownInline::HardBreak => true,
-            EuvMarkdownInline::Text(s) => s.trim().is_empty(),
+            EuvMarkdownInline::Text(series_item) => series_item.trim().is_empty(),
             _ => false,
         });
         let mut wrap_row_st: Style = match para_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         wrap_row_st
@@ -2868,7 +2984,9 @@ impl EuvMarkdownParagraph {
             return line_rows.remove(0);
         }
         let mut col_st: Style = match para_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         col_st
@@ -2950,15 +3068,15 @@ impl EuvMarkdownQuote {
     /// # Arguments
     ///
     /// - `Self` - Source quote.
-    /// - `F` - Callback invoked with clicked link URL.
+    /// - `CallbackFn` - Callback invoked with clicked link URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated quote.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -2975,8 +3093,8 @@ impl EuvMarkdownQuote {
     /// - `NodeId` - Mounted callout node handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let kind: EuvMarkdownAlertKind = self.get_kind();
         let Self {
@@ -2991,7 +3109,7 @@ impl EuvMarkdownQuote {
             EuvMarkdownAlertKind::Note => (eva.get_link(), Some(MD_ALERT_LABEL_NOTE)),
             EuvMarkdownAlertKind::Tip => (eva.get_diff_add(), Some(MD_ALERT_LABEL_TIP)),
             EuvMarkdownAlertKind::Important => (eva.get_keyword(), Some(MD_ALERT_LABEL_IMPORTANT)),
-            EuvMarkdownAlertKind::Warning => (p.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
+            EuvMarkdownAlertKind::Warning => (palette.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
             EuvMarkdownAlertKind::Caution => (eva.get_diff_del(), Some(MD_ALERT_LABEL_CAUTION)),
         };
         let bg: Color = if kind == EuvMarkdownAlertKind::Quote {
@@ -3000,7 +3118,7 @@ impl EuvMarkdownQuote {
             accent.with_alpha(26)
         };
         let badge_fg: Color =
-            p.readable_foreground_with(accent, blend_over(bg, p.get_background()));
+            palette.readable_foreground_with(accent, blend_over(bg, palette.get_background()));
         let mut body_nodes: Vec<NodeId> = Vec::with_capacity(lines.len() + 1);
         if let Some(tag) = badge_opt {
             let mut tag_row_st: Style = Style::default();
@@ -3046,8 +3164,8 @@ impl EuvMarkdownQuote {
                     if let Some(mode) = quote_select {
                         nested = nested.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        nested.set_on_link(Some(cb));
+                    if let Some(callback_fn) = on_link.clone() {
+                        nested.set_on_link(Some(callback_fn));
                     }
                     body_nodes.push(nested.mount_in_tree(tree));
                 }
@@ -3056,7 +3174,7 @@ impl EuvMarkdownQuote {
                         body_nodes.push(EuvMarkdownParagraph::mount_plain_in_tree(
                             tree,
                             line,
-                            p,
+                            palette,
                             quote_select,
                         ));
                     } else {
@@ -3066,8 +3184,8 @@ impl EuvMarkdownQuote {
                         if let Some(mode) = quote_select {
                             para = para.text_select(mode);
                         }
-                        if let Some(cb) = on_link.clone() {
-                            para.set_on_link(Some(cb));
+                        if let Some(handler_cb) = on_link.clone() {
+                            para.set_on_link(Some(handler_cb));
                         }
                         body_nodes.push(para.mount_in_tree(tree));
                     }
@@ -3083,15 +3201,17 @@ impl EuvMarkdownQuote {
             if let Some(mode) = quote_select {
                 nested = nested.text_select(mode);
             }
-            if let Some(cb) = on_link.clone() {
-                nested.set_on_link(Some(cb));
+            if let Some(callback_fn_primary) = on_link.clone() {
+                nested.set_on_link(Some(callback_fn_primary));
             }
             body_nodes.push(nested.mount_in_tree(tree));
         }
-        let card_radius: f32 = g.get_radius_md().max(0.0);
+        let card_radius: f32 = geometry.get_radius_md().max(0.0);
         let bar_inset_v: f32 = (card_radius - 1.0).max(SPACE_XS);
         let mut root_st: Style = match quote_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         root_st
@@ -3152,8 +3272,8 @@ impl EuvMarkdownQuote {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let kind: EuvMarkdownAlertKind = self.get_kind();
         let Self {
@@ -3170,8 +3290,8 @@ impl EuvMarkdownQuote {
         } = self;
         let resolved_children: Vec<EuvMarkdownBlock> = if !children.is_empty() {
             children.clone()
-        } else if lines.iter().any(|l: &String| {
-            let lt: &str = l.trim_start();
+        } else if lines.iter().any(|text_value: &String| {
+            let lt: &str = text_value.trim_start();
             lt.starts_with("```")
                 || lt.starts_with("~~~")
                 || lt.starts_with(MD_CALLOUT_FENCE)
@@ -3200,7 +3320,7 @@ impl EuvMarkdownQuote {
             EuvMarkdownAlertKind::Note => (eva.get_link(), Some(MD_ALERT_LABEL_NOTE)),
             EuvMarkdownAlertKind::Tip => (eva.get_diff_add(), Some(MD_ALERT_LABEL_TIP)),
             EuvMarkdownAlertKind::Important => (eva.get_keyword(), Some(MD_ALERT_LABEL_IMPORTANT)),
-            EuvMarkdownAlertKind::Warning => (p.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
+            EuvMarkdownAlertKind::Warning => (palette.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
             EuvMarkdownAlertKind::Caution => (eva.get_diff_del(), Some(MD_ALERT_LABEL_CAUTION)),
         };
         let bg: Color = if kind == EuvMarkdownAlertKind::Quote {
@@ -3209,7 +3329,7 @@ impl EuvMarkdownQuote {
             accent.with_alpha(26)
         };
         let badge_fg: Color =
-            p.readable_foreground_with(accent, blend_over(bg, p.get_background()));
+            palette.readable_foreground_with(accent, blend_over(bg, palette.get_background()));
         let custom_title_opt: Option<&str> = title.as_deref();
         let asset_base_str: &str = asset_base.as_str();
         ctx.get_scene().with_write(
@@ -3243,8 +3363,8 @@ impl EuvMarkdownQuote {
                         if let Some(mode) = quote_select {
                             title_para = title_para.text_select(mode);
                         }
-                        if let Some(cb) = on_link.clone() {
-                            title_para.set_on_link(Some(cb));
+                        if let Some(callback_fn) = on_link.clone() {
+                            title_para.set_on_link(Some(callback_fn));
                         }
                         title_para.mount_in_tree(tree)
                     } else {
@@ -3264,10 +3384,12 @@ impl EuvMarkdownQuote {
                     body_nodes.push(tag_row);
                 }
                 body_nodes.extend(mounted_children.iter().copied());
-                let card_radius: f32 = g.get_radius_md().max(0.0);
+                let card_radius: f32 = geometry.get_radius_md().max(0.0);
                 let bar_inset_v: f32 = (card_radius - 1.0).max(SPACE_XS);
                 let mut root_st: Style = match quote_select {
-                    Some(mode) => Style::default().text_select(mode),
+                    Some(mode) => style! {
+                        mode
+                    },
                     None => Style::default(),
                 };
                 root_st
@@ -3374,15 +3496,15 @@ impl EuvMarkdownList {
     /// # Arguments
     ///
     /// - `Self` - Source list.
-    /// - `F` - Callback invoked with clicked URL.
+    /// - `CallbackFn` - Callback invoked with clicked URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated list.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -3393,15 +3515,15 @@ impl EuvMarkdownList {
     /// # Arguments
     ///
     /// - `Self` - Source list.
-    /// - `F` - Callback receiving `(item_index, next_checked)`.
+    /// - `CallbackFn` - Callback receiving `(item_index, next_checked)`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated list.
     #[must_use]
-    pub fn on_toggle_task<F>(mut self, handler: F) -> Self
+    pub fn on_toggle_task<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(usize, bool) + 'static,
+        CallbackFn: Fn(usize, bool) + 'static,
     {
         self.set_on_toggle_task(Some(Rc::new(handler)));
         self
@@ -3419,8 +3541,8 @@ impl EuvMarkdownList {
     /// - `NodeId` - Mounted list column handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, scene: &SceneHandle) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let ordered: bool = self.get_ordered();
         let start_num: usize = self.get_start().max(1);
@@ -3442,7 +3564,9 @@ impl EuvMarkdownList {
             .set_flex_shrink(1.0)
             .set_min_width(Length::Px(0.0))
             .set_overflow(Overflow::Hidden);
-        let mut chk_box_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut chk_box_st: Style = style! {
+            TextSelectMode::None
+        };
         chk_box_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -3453,7 +3577,7 @@ impl EuvMarkdownList {
             .set_overflow(Overflow::Hidden);
         chk_box_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(g.get_radius_sm()))
+            .set_radius(CornerRadius::all(geometry.get_radius_sm()))
             .set_background(Some(eva.get_inline_code_bg()))
             .set_border(Border::new(1.0, eva.get_border()));
         let mut chk_txt_st: Style = Style::default();
@@ -3465,7 +3589,9 @@ impl EuvMarkdownList {
             .set_color(eva.get_keyword())
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
-        let mut marker_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut marker_st: Style = style! {
+            TextSelectMode::None
+        };
         marker_st
             .get_mut_text()
             .set_font_size(14.0)
@@ -3476,7 +3602,7 @@ impl EuvMarkdownList {
             let indent: f32 = (item.get_depth() as f32) * 18.0;
             let text_ref: &str = item.get_text().as_str();
             let para_node: NodeId = if !has_inline_markdown_trigger(text_ref) {
-                EuvMarkdownParagraph::mount_plain_in_tree(tree, text_ref, p, list_select)
+                EuvMarkdownParagraph::mount_plain_in_tree(tree, text_ref, palette, list_select)
             } else {
                 let mut para: EuvMarkdownParagraph =
                     EuvMarkdownParagraph::new(parse_markdown_inlines(text_ref), tokens)
@@ -3484,8 +3610,8 @@ impl EuvMarkdownList {
                 if let Some(mode) = list_select {
                     para = para.text_select(mode);
                 }
-                if let Some(cb) = on_link.clone() {
-                    para.set_on_link(Some(cb));
+                if let Some(callback_fn) = on_link.clone() {
+                    para.set_on_link(Some(callback_fn));
                 }
                 para.mount_in_tree(tree)
             };
@@ -3507,11 +3633,14 @@ impl EuvMarkdownList {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_width(Length::Percent(100.0))
-                    .set_padding(Edges::new(2.0, 0.0, 2.0, indent))
+                    .set_padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM + indent))
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM);
-                item_row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+                item_row_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+                    .set_cursor(CursorIcon::Pointer);
                 let item_row: NodeId = tree.create_view(item_row_st);
                 let chk_cell: Rc<Cell<bool>> = Rc::new(Cell::new(initial_checked));
                 let cb_opt: Option<Rc<dyn Fn(usize, bool)>> = on_toggle_task.clone();
@@ -3525,13 +3654,13 @@ impl EuvMarkdownList {
                         MD_CHECKBOX_OFF
                     };
                     scene_toggle.with_write(
-                        |t: &mut SceneTree| {
-                            t.set_text(chk_text, next_label.to_string());
+                        |scene_tree: &mut SceneTree| {
+                            scene_tree.set_text(chk_text, next_label.to_string());
                         },
                         (),
                     );
-                    if let Some(cb) = cb_opt.as_ref() {
-                        cb(idx, next);
+                    if let Some(handler_cb) = cb_opt.as_ref() {
+                        handler_cb(idx, next);
                     }
                 }));
                 if let Some(node) = tree.get_node_mut(item_row) {
@@ -3691,15 +3820,15 @@ impl EuvMarkdownTable {
     /// # Arguments
     ///
     /// - `Self` - Source table.
-    /// - `F` - Callback invoked with clicked URL.
+    /// - `CallbackFn` - Callback invoked with clicked URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated table.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -3748,15 +3877,16 @@ impl EuvMarkdownTable {
         let (headers, alignments, rows): (&[String], &[EuvMarkdownAlign], &[Vec<String>]) =
             table_data;
         let (col_widths, total_w): (&[f32], f32) = layout_spec;
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let col_count: usize = col_widths.len();
         let safe_total_w: f32 = total_w.max(1.0);
         let mut cell_styles: Vec<Style> = Vec::with_capacity(col_count);
         for &cw in col_widths.iter() {
             let pct: f32 = (cw / safe_total_w) * 100.0;
-            let mut st: Style = Style::default();
-            st.get_mut_layout()
+            let mut computed_style: Style = Style::default();
+            computed_style
+                .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
                 .set_width(Length::Percent(pct))
                 .set_min_width(Length::Px(cw))
@@ -3764,10 +3894,12 @@ impl EuvMarkdownTable {
                 .set_align_items(AlignItems::Center)
                 .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                 .set_overflow(Overflow::Hidden);
-            cell_styles.push(st);
+            cell_styles.push(computed_style);
         }
         let base_sel_st: Style = match text_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         let mut base_cell_txt_st: Style = base_sel_st;
@@ -3777,7 +3909,7 @@ impl EuvMarkdownTable {
         base_cell_txt_st
             .get_mut_text()
             .set_font_size(MD_TABLE_BODY_FONT_SIZE)
-            .set_color(p.get_foreground())
+            .set_color(palette.get_foreground())
             .set_overflow(TextOverflow::Wrap);
         let mut row_wrap_col_st: Style = Style::default();
         row_wrap_col_st
@@ -3791,15 +3923,15 @@ impl EuvMarkdownTable {
             .set_height(Length::Px(1.0));
         row_div_st
             .get_mut_paint()
-            .set_background(Some(p.get_border()));
+            .set_background(Some(palette.get_border()));
         let mut base_data_row_st: Style = Style::default();
         base_data_row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
             .set_align_items(AlignItems::Stretch);
-        let even_bg: Color = p.get_card();
-        let odd_bg: Color = p.get_muted().with_alpha(96);
+        let even_bg: Color = palette.get_card();
+        let odd_bg: Color = palette.get_muted().with_alpha(96);
         let mut inner_col_st: Style = base_sel_st;
         inner_col_st
             .get_mut_layout()
@@ -3826,7 +3958,7 @@ impl EuvMarkdownTable {
             .get_mut_text()
             .set_font_size(MD_TABLE_HEADER_FONT_SIZE)
             .set_weight(FontWeight::Bold)
-            .set_color(p.get_foreground())
+            .set_color(palette.get_foreground())
             .set_overflow(TextOverflow::Wrap);
         let mut cell_buf: Vec<NodeId> = Vec::with_capacity(col_count);
         for (ci, &cell_style) in cell_styles.iter().enumerate() {
@@ -3847,8 +3979,8 @@ impl EuvMarkdownTable {
                 if let Some(mode) = text_select {
                     para = para.text_select(mode);
                 }
-                if let Some(cb) = on_link {
-                    para.set_on_link(Some(Rc::clone(cb)));
+                if let Some(callback_fn) = on_link {
+                    para.set_on_link(Some(Rc::clone(callback_fn)));
                 }
                 let h_node: NodeId = para.mount_in_tree(tree);
                 tree.append_child(h_cell, h_node);
@@ -3860,10 +3992,10 @@ impl EuvMarkdownTable {
         }
         let mut table_children: Vec<NodeId> = Vec::with_capacity(rows.len() + 1);
         table_children.push(head_row);
-        for (ri, r) in rows.iter().enumerate() {
+        for (ri, red_val) in rows.iter().enumerate() {
             cell_buf.clear();
             for (ci, &cell_style) in cell_styles.iter().enumerate() {
-                let cell_val: &str = r.get(ci).map(String::as_str).unwrap_or("");
+                let cell_val: &str = red_val.get(ci).map(String::as_str).unwrap_or("");
                 let (cell_align, cell_justify): (TextAlign, JustifyContent) =
                     Self::align_pair(alignments, ci);
                 let mut c_st: Style = cell_style;
@@ -3881,14 +4013,14 @@ impl EuvMarkdownTable {
                         .all(|seg: &EuvMarkdownInline| matches!(seg, EuvMarkdownInline::Text(_)));
                     if is_plain {
                         let plain_val: String = if inlines.len() == 1
-                            && let EuvMarkdownInline::Text(s) = &inlines[0]
+                            && let EuvMarkdownInline::Text(source_val) = &inlines[0]
                         {
-                            s.clone()
+                            source_val.clone()
                         } else {
                             inlines
                                 .into_iter()
                                 .map(|seg: EuvMarkdownInline| match seg {
-                                    EuvMarkdownInline::Text(s) => s,
+                                    EuvMarkdownInline::Text(scale_val) => scale_val,
                                     _ => String::new(),
                                 })
                                 .collect()
@@ -3903,8 +4035,8 @@ impl EuvMarkdownTable {
                         if let Some(mode) = text_select {
                             para = para.text_select(mode);
                         }
-                        if let Some(cb) = on_link {
-                            para.set_on_link(Some(Rc::clone(cb)));
+                        if let Some(handler_cb) = on_link {
+                            para.set_on_link(Some(Rc::clone(handler_cb)));
                         }
                         let cell_node: NodeId = para.mount_in_tree(tree);
                         tree.append_child(cell_id, cell_node);
@@ -3984,100 +4116,107 @@ impl EuvMarkdownTable {
         let on_close_click = move |_: &UiEvent| {
             let _: bool = fs_open.set_if_changed(false);
         };
-        let paint_close_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_close_icon = move |bounds: Rect, display_list: &mut DisplayList| {
             let cur_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
             let close_fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-            draw_euv_icon(EuvIconName::Close, bounds, dl, close_fg);
+            draw_euv_icon(EuvIconName::Close, bounds, display_list, close_fg);
         };
         let close_btn_sz: f32 = live_g.get_control_sm();
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
+        let column_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Margin(Edges::all(0.0))
+            Padding(Edges::all(0.0))
+            Background(live_p.get_card())
+            Radius(0.0)
+            Overflow::Hidden
+            StopScrollPropagation(true)
+            StopEventPropagation(true)
+        };
+        let row_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(init_fs.get_header_padding())
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(live_eva.get_header_bg())
+            Overflow::Hidden
+            TextSelectMode::None
+        };
+        let text_tertiary_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(live_p.get_foreground())
+            TextOverflow::Ellipsis
+        };
+        let row_fifth_style: Style = style! {
+            Width(Length::Px(close_btn_sz))
+            Height(Length::Px(close_btn_sz))
+            FlexShrink(0.0)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(live_p.get_card())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        };
+        let canvas_style: Style = style! {
+            Width(Length::Px(14.0))
+            Height(Length::Px(14.0))
+        };
+        let view_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(1.0))
+            Background(live_p.get_border())
+        };
+        let scroll_style: Style = style! {
+            FlexDirection::Column
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
+            Width(Length::Percent(100.0))
+            AlignItems::Start
+            Padding(Edges::new(
+                SPACE_MD,
+                SPACE_MD + init_body.get_right(),
+                SPACE_MD + init_body.get_bottom(),
+                SPACE_MD + init_body.get_left()
+            ))
+            StopScrollPropagation(true)
+        };
         let card: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    margin: Edges::all(0.0)
-                    padding: Edges::all(0.0)
-                    background: live_p.get_card()
-                    radius: 0.0
-                    overflow: Overflow::Hidden
-                    stop_scroll_propagation: true
-                    stop_event_propagation: true
-                }
+                style: column_quaternary_style
                 row {
                     node_ref: top_bar_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: init_fs.get_header_padding()
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        background: live_eva.get_header_bg()
-                        overflow: Overflow::Hidden
-                        text_select: TextSelectMode::None
-                    }
+                    style: row_quaternary_style
                     text {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_foreground()
-                            text_overflow: TextOverflow::Ellipsis
-                        }
+                        style: text_tertiary_style
                         { summary_text }
                     }
                     row {
-                        style: {
-                            width: Length::Px(close_btn_sz)
-                            height: Length::Px(close_btn_sz)
-                            flex_shrink: 0.0
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            background: live_p.get_card()
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            radius: live_g.get_radius_sm()
-                            overflow: Overflow::Hidden
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: row_fifth_style
                         role: A11yRole::Button
-                        a11y_label: CODE_BTN_CLOSE.to_string()
+                        a11y_label: CODE_BUTTON_CLOSE.to_string()
                         on_click: on_close_click
                         canvas {
-                            style: {
-                                width: Length::Px(14.0)
-                                height: Length::Px(14.0)
-                            }
+                            style: canvas_style
                             painter: paint_close_icon
                         }
                     }
                 }
                 view {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        background: live_p.get_border()
-                    }
+                    style: view_tertiary_style
                 }
                 scroll {
                     node_ref: body_scroll_node
-                    style: {
-                        Style::default().column()
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_height: Length::Px(0.0)
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Start
-                        padding: Edges::new(
-                            SPACE_MD,
-                            SPACE_MD + init_body.get_right(),
-                            SPACE_MD + init_body.get_bottom(),
-                            SPACE_MD + init_body.get_left()
-                        )
-                        stop_scroll_propagation: true
-                    }
+                    style: scroll_style
                     { grid_node }
                 }
             }
@@ -4091,19 +4230,23 @@ impl EuvMarkdownTable {
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(n) = tree.get_node_mut(top_bar_node) {
-                            n.get_mut_style()
+                        if let Some(item_count) = tree.get_node_mut(top_bar_node) {
+                            item_count
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_padding(fs_lay.get_header_padding());
                             tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(body_scroll_node) {
-                            n.get_mut_style().get_mut_layout().set_padding(Edges::new(
-                                SPACE_MD,
-                                SPACE_MD + fs_body.get_right(),
-                                SPACE_MD + fs_body.get_bottom(),
-                                SPACE_MD + fs_body.get_left(),
-                            ));
+                        if let Some(node_entry) = tree.get_node_mut(body_scroll_node) {
+                            node_entry
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_padding(Edges::new(
+                                    SPACE_MD,
+                                    SPACE_MD + fs_body.get_right(),
+                                    SPACE_MD + fs_body.get_bottom(),
+                                    SPACE_MD + fs_body.get_left(),
+                                ));
                             tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
                         }
                     },
@@ -4134,9 +4277,9 @@ impl EuvMarkdownTable {
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree, ctx: &Context) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let ctrl_sm: f32 = g.get_control_sm();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let ctrl_sm: f32 = geometry.get_control_sm();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             headers,
@@ -4154,8 +4297,8 @@ impl EuvMarkdownTable {
             col_widths.len(),
             rows.len()
         );
-        let radius_md: CornerRadius = CornerRadius::all(g.get_radius_md().max(0.0));
-        let radius_sm: CornerRadius = CornerRadius::all(g.get_radius_sm().max(0.0));
+        let radius_md: CornerRadius = CornerRadius::all(geometry.get_radius_md().max(0.0));
+        let radius_sm: CornerRadius = CornerRadius::all(geometry.get_radius_sm().max(0.0));
         let mut root_st: Style = Style::default();
         root_st
             .get_mut_layout()
@@ -4164,11 +4307,13 @@ impl EuvMarkdownTable {
             .set_overflow(Overflow::Hidden);
         root_st
             .get_mut_paint()
-            .set_background(Some(p.get_card()))
-            .set_border(Border::new(1.0, p.get_border()))
+            .set_background(Some(palette.get_card()))
+            .set_border(Border::new(1.0, palette.get_border()))
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
-        let mut toolbar_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut toolbar_st: Style = style! {
+            TextSelectMode::None
+        };
         toolbar_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
@@ -4193,7 +4338,7 @@ impl EuvMarkdownTable {
             .get_mut_text()
             .set_font_size(11.5)
             .set_weight(FontWeight::SemiBold)
-            .set_color(p.get_muted_foreground())
+            .set_color(palette.get_muted_foreground())
             .set_overflow(TextOverflow::Ellipsis);
         let title_node: NodeId = tree.create_text(summary_text, title_st);
         let mut fs_btn_st: Style = Style::default();
@@ -4208,8 +4353,8 @@ impl EuvMarkdownTable {
             .set_overflow(Overflow::Hidden);
         fs_btn_st
             .get_mut_paint()
-            .set_background(Some(p.get_card()))
-            .set_border(Border::new(1.0, p.get_border()))
+            .set_background(Some(palette.get_card()))
+            .set_border(Border::new(1.0, palette.get_border()))
             .set_radius(radius_sm)
             .set_cursor(CursorIcon::Pointer);
         let fs_btn: NodeId = tree.create_view(fs_btn_st);
@@ -4218,12 +4363,13 @@ impl EuvMarkdownTable {
             .get_mut_layout()
             .set_width(Length::Px(13.0))
             .set_height(Length::Px(13.0));
-        let paint_fs_icon: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_fs_icon: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, display_list: &mut DisplayList| {
                 let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                 let fg: Color = cur_p.surface(SurfaceRole::Card).get_fg();
-                draw_euv_icon(EuvIconName::Maximize, bounds, dl, fg);
-            }));
+                draw_euv_icon(EuvIconName::Maximize, bounds, display_list, fg);
+            },
+        ));
         let fs_icon: NodeId = tree.create_canvas(icon_st, paint_fs_icon);
         tree.append_child(fs_btn, fs_icon);
         tree.append_children(toolbar_row, &[title_node, fs_btn]);
@@ -4232,7 +4378,9 @@ impl EuvMarkdownTable {
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
             .set_height(Length::Px(1.0));
-        div_st.get_mut_paint().set_background(Some(p.get_border()));
+        div_st
+            .get_mut_paint()
+            .set_background(Some(palette.get_border()));
         let div_node: NodeId = tree.create_view(div_st);
         let mut table_scroll_st: Style = Style::default();
         table_scroll_st
@@ -4271,7 +4419,7 @@ impl EuvMarkdownTable {
             .set_z_index(Z_INDEX_FULLSCREEN);
         portal_st
             .get_mut_paint()
-            .set_background(Some(p.get_card()))
+            .set_background(Some(palette.get_card()))
             .set_border(Border::default())
             .set_radius(CornerRadius::all(0.0))
             .set_pointer_events(PointerEvents::None)
@@ -4308,9 +4456,9 @@ impl EuvMarkdownTable {
             let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
             let widths_build: Rc<[f32]> = Rc::clone(&widths_rc);
             let link_build: Option<MarkdownStrCallback> = on_link_rc.clone();
-            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
                 if matches!(
-                    ev.get_kind(),
+                    ui_event.get_kind(),
                     UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && fs_open.get_untracked()
                 {
@@ -4318,8 +4466,8 @@ impl EuvMarkdownTable {
                 }
             }));
             ctx_fs.get_scene().with_write(
-                |t: &mut SceneTree| {
-                    if let Some(node) = t.get_node_mut(fs_portal) {
+                |scene_tree: &mut SceneTree| {
+                    if let Some(node) = scene_tree.get_node_mut(fs_portal) {
                         node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
                     }
                 },
@@ -4338,21 +4486,22 @@ impl EuvMarkdownTable {
                 );
                 let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
                 let _: Effect = Effect::new(move || {
-                    let vp: Size = vp_sig.get();
+                    let box_size: Size = vp_sig.get();
                     if !fs_open.get() {
                         return;
                     }
-                    let vw: f32 = vp.get_width().max(1.0);
-                    let vh: f32 = vp.get_height().max(1.0);
+                    let vw: f32 = box_size.get_width().max(1.0);
+                    let vh: f32 = box_size.get_height().max(1.0);
                     handle_vp.with_write(
-                        |t: &mut SceneTree| {
-                            if let Some(n) = t.get_node_mut(fs_portal) {
-                                n.get_mut_style()
+                        |tree_ref: &mut SceneTree| {
+                            if let Some(item_count) = tree_ref.get_node_mut(fs_portal) {
+                                item_count
+                                    .get_mut_style()
                                     .get_mut_layout()
                                     .set_width(Length::Px(vw))
                                     .set_height(Length::Px(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
                             }
                         },
@@ -4422,30 +4571,32 @@ impl EuvMarkdownTable {
                         });
                         let portal_shown: bool = modal_card != NodeId::default()
                             && handle_ov.with_write(
-                                |t: &mut SceneTree| {
-                                    if t.get_node(fs_portal).is_none()
-                                        || t.get_node(modal_card).is_none()
+                                |blend_factor: &mut SceneTree| {
+                                    if blend_factor.get_node(fs_portal).is_none()
+                                        || blend_factor.get_node(modal_card).is_none()
                                     {
                                         return false;
                                     }
-                                    t.cancel_subtree_transitions(fs_portal);
-                                    t.replace_children(fs_portal, vec![modal_card]);
-                                    if let Some(n) = t.get_node_mut(fs_portal) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
+                                    blend_factor.cancel_subtree_transitions(fs_portal);
+                                    blend_factor.replace_children(fs_portal, vec![modal_card]);
+                                    if let Some(node_entry) = blend_factor.get_node_mut(fs_portal) {
+                                        let computed_style: &mut Style = node_entry.get_mut_style();
+                                        computed_style
+                                            .get_mut_layout()
                                             .set_display(Display::Flex)
                                             .set_width(Length::Px(vw))
                                             .set_height(Length::Px(vh));
-                                        st.get_mut_paint()
+                                        computed_style
+                                            .get_mut_paint()
                                             .set_background(Some(live_bg))
                                             .set_pointer_events(PointerEvents::Auto)
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
                                     }
                                     let _: Vec<(UiEventHandler, UiEvent)> =
-                                        t.update_focus(Some(fs_portal));
+                                        blend_factor.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                    t.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                    blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                     notify_frame_needed();
                                     true
                                 },
@@ -4476,8 +4627,8 @@ impl EuvMarkdownTable {
                 })
             });
             ctx_fs.get_scene().with_write(
-                |t: &mut SceneTree| {
-                    t.attach_scope(root, ov_scope);
+                |time_step: &mut SceneTree| {
+                    time_step.attach_scope(root, ov_scope);
                 },
                 (),
             );
@@ -4487,7 +4638,7 @@ impl EuvMarkdownTable {
             node.get_mut_interaction().set_focusable(true);
             *node.get_mut_a11y() = Some(A11yProps::new(
                 A11yRole::Button,
-                CODE_BTN_FULLSCREEN.to_string(),
+                CODE_BUTTON_FULLSCREEN.to_string(),
             ));
         }
         tree.append_children(root, &[toolbar_row, div_node, scroll_id, fs_portal]);
@@ -4560,15 +4711,15 @@ impl EuvMarkdownDefList {
     /// # Arguments
     ///
     /// - `Self` - Source definition list.
-    /// - `F` - Callback invoked with clicked URL.
+    /// - `CallbackFn` - Callback invoked with clicked URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated definition list.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -4590,7 +4741,7 @@ impl EuvMarkdownDefList {
     /// - `NodeId` - Mounted definition list column handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
+        let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Self {
             items,
@@ -4599,11 +4750,12 @@ impl EuvMarkdownDefList {
             ..
         } = self;
         let def_select: Option<TextSelectMode> = *text_select;
-        let mut term_base_st: Style = Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(14.0)
-            .font_weight(FontWeight::Bold)
-            .color(p.get_foreground());
+        let mut term_base_st: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::Bold
+            TextColor(palette.get_foreground())
+        };
         if let Some(mode) = def_select {
             term_base_st = term_base_st.text_select(mode);
         }
@@ -4624,8 +4776,8 @@ impl EuvMarkdownDefList {
                     if let Some(mode) = def_select {
                         term_para = term_para.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        term_para.set_on_link(Some(cb));
+                    if let Some(callback_fn) = on_link.clone() {
+                        term_para.set_on_link(Some(callback_fn));
                     }
                     term_para.mount()
                 };
@@ -4635,46 +4787,52 @@ impl EuvMarkdownDefList {
                     .map(|desc: &String| {
                         let desc_str: &str = desc.as_str();
                         if !has_inline_markdown_trigger(desc_str) {
-                            return EuvMarkdownParagraph::mount_plain_text(desc_str, p, def_select);
+                            return EuvMarkdownParagraph::mount_plain_text(
+                                desc_str, palette, def_select,
+                            );
                         }
                         let mut para: EuvMarkdownParagraph =
                             EuvMarkdownParagraph::new(parse_markdown_inlines(desc_str), tokens);
                         if let Some(mode) = def_select {
                             para = para.text_select(mode);
                         }
-                        if let Some(cb) = on_link.clone() {
-                            para.set_on_link(Some(cb));
+                        if let Some(handler_cb) = on_link.clone() {
+                            para.set_on_link(Some(handler_cb));
                         }
                         para.mount()
                     })
                     .collect();
+                let column_secondary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Gap(3.0)
+                };
+                let row_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::new(0.0, 0.0, 0.0, SPACE_SM))
+                    Gap(SPACE_SM)
+                };
+                let view_secondary_style: Style = style! {
+                    Width(Length::Px(2.0))
+                    FlexShrink(0.0)
+                    Background(eva.get_border())
+                };
+                let column_tertiary_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    Gap(3.0)
+                };
                 view! {
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            gap: 3.0
-                        }
+                        style: column_secondary_style
                         { term_node }
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::new(0.0, 0.0, 0.0, SPACE_SM)
-                                gap: SPACE_SM
-                            }
+                            style: row_tertiary_style
                             view {
-                                style: {
-                                    width: Length::Px(2.0)
-                                    flex_shrink: 0.0
-                                    background: eva.get_border()
-                                }
+                                style: view_secondary_style
                             }
                             column {
-                                style: {
-                                    flex_grow: 1.0
-                                    flex_shrink: 1.0
-                                    min_width: Length::Px(0.0)
-                                    gap: 3.0
-                                }
+                                style: column_tertiary_style
                                 ..def_nodes
                             }
                         }
@@ -4682,10 +4840,11 @@ impl EuvMarkdownDefList {
                 }
             })
             .collect();
-        let mut root_st: Style = Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .gap(SPACE_SM);
+        let mut root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         if let Some(mode) = def_select {
             root_st = root_st.text_select(mode);
         }
@@ -4741,15 +4900,15 @@ impl EuvMarkdownFootnotes {
     /// # Arguments
     ///
     /// - `Self` - Source footnotes section.
-    /// - `F` - Callback invoked with clicked URL.
+    /// - `CallbackFn` - Callback invoked with clicked URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated footnotes section.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -4771,11 +4930,13 @@ impl EuvMarkdownFootnotes {
     /// - `NodeId` - Mounted footnotes section handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let fn_badge_bg: Color = p.get_primary().with_alpha(24);
-        let fn_badge_fg: Color = p
-            .readable_foreground_with(p.get_primary(), blend_over(fn_badge_bg, p.get_background()));
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let fn_badge_bg: Color = palette.get_primary().with_alpha(24);
+        let fn_badge_fg: Color = palette.readable_foreground_with(
+            palette.get_primary(),
+            blend_over(fn_badge_bg, palette.get_background()),
+        );
         let Self {
             footnotes,
             text_select,
@@ -4789,80 +4950,87 @@ impl EuvMarkdownFootnotes {
                 let id_lbl: String = format!("[{}]", entry.get_id());
                 let content_str: &str = entry.get_content().as_str();
                 let para_node: NodeId = if !has_inline_markdown_trigger(content_str) {
-                    EuvMarkdownParagraph::mount_plain_text(content_str, p, fn_select)
+                    EuvMarkdownParagraph::mount_plain_text(content_str, palette, fn_select)
                 } else {
                     let mut para: EuvMarkdownParagraph =
                         EuvMarkdownParagraph::new(parse_markdown_inlines(content_str), tokens);
                     if let Some(mode) = fn_select {
                         para = para.text_select(mode);
                     }
-                    if let Some(cb) = on_link.clone() {
-                        para.set_on_link(Some(cb));
+                    if let Some(callback_fn) = on_link.clone() {
+                        para.set_on_link(Some(callback_fn));
                     }
                     para.mount()
                 };
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    AlignItems::Start
+                    Gap(SPACE_SM)
+                };
+                let row_secondary_style: Style = style! {
+                    Padding(Edges::symmetric(2.0, 6.0))
+                    Radius(geometry.get_radius_sm())
+                    Overflow::Hidden
+                    Background(fn_badge_bg)
+                    FlexShrink(0.0)
+                };
+                let text_secondary_style: Style = style! {
+                    FontSize(11.0)
+                    FontFamily::Monospace
+                    FontWeight::Bold
+                    TextColor(fn_badge_fg)
+                };
+                let column_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    Overflow::Hidden
+                };
                 view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            align: AlignItems::Start
-                            gap: SPACE_SM
-                        }
+                        style: row_style
                         row {
-                            style: {
-                                padding: Edges::symmetric(2.0, 6.0)
-                                radius: g.get_radius_sm()
-                                overflow: Overflow::Hidden
-                                background: fn_badge_bg
-                                flex_shrink: 0.0
-                            }
+                            style: row_secondary_style
                             text {
-                                style: {
-                                    font_size: 11.0
-                                    font_family: FontFamily::Monospace
-                                    font_weight: FontWeight::Bold
-                                    color: fn_badge_fg
-                                }
+                                style: text_secondary_style
                                 { id_lbl }
                             }
                         }
                         column {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                overflow: Overflow::Hidden
-                            }
+                            style: column_style
                             { para_node }
                         }
                     }
                 }
             })
             .collect();
-        let mut root_st: Style = Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .gap(SPACE_XS)
-            .padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0));
+        let mut root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_XS)
+            Padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
+        };
         if let Some(mode) = fn_select {
             root_st = root_st.text_select(mode);
         }
+        let view_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(1.0))
+            Background(palette.get_border())
+        };
+        let text_style: Style = style! {
+            FontSize(12.0)
+            FontWeight::Bold
+            TextColor(palette.get_muted_foreground())
+        };
         view! {
             column {
                 style: root_st
                 view {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(1.0)
-                        background: p.get_border()
-                    }
+                    style: view_style
                 }
                 text {
-                    style: {
-                        font_size: 12.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { MD_FOOTNOTES_TITLE }
                 }
                 ..rows
@@ -4884,14 +5052,17 @@ impl EuvMarkdownDivider {
     ///
     /// - `NodeId` - Mounted divider handle.
     pub(crate) fn mount_in_tree(&self, tree: &mut SceneTree) -> NodeId {
-        let p: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
-        let mut st: Style = Style::default();
-        st.get_mut_layout()
+        let palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
+        let mut computed_style: Style = Style::default();
+        computed_style
+            .get_mut_layout()
             .set_width(Length::Percent(100.0))
             .set_height(Length::Px(1.0))
             .set_margin(Edges::symmetric(SPACE_SM, 0.0));
-        st.get_mut_paint().set_background(Some(p.get_border()));
-        tree.create_view(st)
+        computed_style
+            .get_mut_paint()
+            .set_background(Some(palette.get_border()));
+        tree.create_view(computed_style)
     }
 }
 
@@ -4924,15 +5095,15 @@ impl EuvMarkdownImage {
     /// # Arguments
     ///
     /// - `Self` - Source image figure component.
-    /// - `S` - Relative asset base prefix (for example `"./"` or `"../"`).
+    /// - `TextValue` - Relative asset base prefix (for example `"./"` or `"../"`).
     ///
     /// # Returns
     ///
     /// - `Self` - Updated image figure component.
     #[must_use]
-    pub fn asset_base<S>(mut self, base: S) -> Self
+    pub fn asset_base<TextValue>(mut self, base: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_asset_base(base.into());
         self
@@ -4960,8 +5131,8 @@ impl EuvMarkdownImage {
         tokens: ThemeTokens,
         lb_portal: NodeId,
     ) -> Vec<NodeId> {
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let (dw, dh): (f32, f32) = EuvMarkdownParagraph::fit_image_dims(
             buf.get_width(),
             buf.get_height(),
@@ -4976,7 +5147,7 @@ impl EuvMarkdownImage {
             .set_max_width(Length::Percent(100.0));
         img_st
             .get_mut_paint()
-            .set_radius(CornerRadius::all(g.get_radius_md()))
+            .set_radius(CornerRadius::all(geometry.get_radius_md()))
             .set_cursor(CursorIcon::Pointer);
         let buf_slot: Rc<RefCell<Option<ImageBuffer>>> = Rc::new(RefCell::new(Some(buf.clone())));
         let img_node: NodeId = tree.create_image(buf, img_st);
@@ -5001,7 +5172,7 @@ impl EuvMarkdownImage {
             cap_st
                 .get_mut_text()
                 .set_font_size(12.0)
-                .set_color(p.get_muted_foreground());
+                .set_color(palette.get_muted_foreground());
             out.push(tree.create_text(alt.trim().to_string(), cap_st));
         }
         out.push(lb_portal);
@@ -5025,8 +5196,8 @@ impl EuvMarkdownImage {
     fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let alt: String = self.get_alt().clone();
         let resolved: String =
@@ -5084,12 +5255,12 @@ impl EuvMarkdownImage {
                     .get_mut_paint()
                     .set_background(Some(eva.get_header_bg()))
                     .set_border(Border::new(1.0, eva.get_border()))
-                    .set_radius(CornerRadius::all(g.get_radius_md()));
+                    .set_radius(CornerRadius::all(geometry.get_radius_md()));
                 let mut txt_st: Style = Style::default();
                 txt_st
                     .get_mut_text()
                     .set_font_size(12.5)
-                    .set_color(p.get_muted_foreground());
+                    .set_color(palette.get_muted_foreground());
                 let ph_id: NodeId = tree.create_view(ph_st);
                 let txt_id: NodeId = tree.create_text(placeholder_label.clone(), txt_st);
                 tree.append_child(ph_id, txt_id);
@@ -5191,15 +5362,15 @@ impl EuvMarkdownDetails {
     /// # Arguments
     ///
     /// - `Self` - Source disclosure block.
-    /// - `F` - Callback invoked with clicked URL.
+    /// - `CallbackFn` - Callback invoked with clicked URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated disclosure block.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -5210,15 +5381,15 @@ impl EuvMarkdownDetails {
     /// # Arguments
     ///
     /// - `Self` - Source disclosure block.
-    /// - `F` - Callback invoked with copied code text.
+    /// - `CallbackFn` - Callback invoked with copied code text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated disclosure block.
     #[must_use]
-    pub fn on_copy<F>(mut self, handler: F) -> Self
+    pub fn on_copy<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_copy(Some(Rc::new(handler)));
         self
@@ -5229,15 +5400,15 @@ impl EuvMarkdownDetails {
     /// # Arguments
     ///
     /// - `Self` - Source disclosure block.
-    /// - `F` - Callback invoked with `(index, checked)`.
+    /// - `CallbackFn` - Callback invoked with `(index, checked)`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated disclosure block.
     #[must_use]
-    pub fn on_toggle_task<F>(mut self, handler: F) -> Self
+    pub fn on_toggle_task<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(usize, bool) + 'static,
+        CallbackFn: Fn(usize, bool) + 'static,
     {
         self.set_on_toggle_task(Some(Rc::new(handler)));
         self
@@ -5279,14 +5450,14 @@ impl EuvMarkdownDetails {
         if let Some(mode) = *text_select {
             inner_md = inner_md.text_select(mode);
         }
-        if let Some(cb) = on_link.clone() {
-            inner_md.set_on_link(Some(cb));
+        if let Some(callback_fn) = on_link.clone() {
+            inner_md.set_on_link(Some(callback_fn));
         }
-        if let Some(cb) = on_copy.clone() {
-            inner_md.set_on_copy(Some(cb));
+        if let Some(handler_cb) = on_copy.clone() {
+            inner_md.set_on_copy(Some(handler_cb));
         }
-        if let Some(cb) = on_toggle_task.clone() {
-            inner_md.set_on_toggle_task(Some(cb));
+        if let Some(callback_fn_primary) = on_toggle_task.clone() {
+            inner_md.set_on_toggle_task(Some(callback_fn_primary));
         }
         let body_node: NodeId = inner_md.mount();
         let summary_title: String = summary.clone();
@@ -5308,15 +5479,15 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `Self` - Source Markdown renderer.
-    /// - `S` - Style value convertible into `Option<Style>`.
+    /// - `TextValue` - Style value convertible into `Option<Style>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn style<S>(mut self, style: S) -> Self
+    pub fn style<TextValue>(mut self, style: TextValue) -> Self
     where
-        S: Into<Option<Style>>,
+        TextValue: Into<Option<Style>>,
     {
         self.set_style(style.into());
         self
@@ -5327,15 +5498,15 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `Self` - Source Markdown renderer.
-    /// - `S` - Relative asset base prefix.
+    /// - `TextValue` - Relative asset base prefix.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn asset_base<S>(mut self, base: S) -> Self
+    pub fn asset_base<TextValue>(mut self, base: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_asset_base(base.into());
         self
@@ -5398,15 +5569,15 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `Self` - Source Markdown renderer.
-    /// - `F` - Callback invoked with clicked link URL.
+    /// - `CallbackFn` - Callback invoked with clicked link URL.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn on_link<F>(mut self, handler: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_link(Some(Rc::new(handler)));
         self
@@ -5417,15 +5588,15 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `Self` - Source Markdown renderer.
-    /// - `F` - Callback invoked with copied code text.
+    /// - `CallbackFn` - Callback invoked with copied code text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn on_copy<F>(mut self, handler: F) -> Self
+    pub fn on_copy<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(&str) + 'static,
+        CallbackFn: Fn(&str) + 'static,
     {
         self.set_on_copy(Some(Rc::new(handler)));
         self
@@ -5436,15 +5607,15 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `Self` - Source Markdown renderer.
-    /// - `F` - Callback invoked with `(item_index, checked)`.
+    /// - `CallbackFn` - Callback invoked with `(item_index, checked)`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated Markdown renderer.
     #[must_use]
-    pub fn on_toggle_task<F>(mut self, handler: F) -> Self
+    pub fn on_toggle_task<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: Fn(usize, bool) + 'static,
+        CallbackFn: Fn(usize, bool) + 'static,
     {
         self.set_on_toggle_task(Some(Rc::new(handler)));
         self
@@ -5482,8 +5653,8 @@ impl EuvMarkdown {
         let md_select: Option<TextSelectMode> = text_select.or_else(|| {
             custom_style
                 .as_ref()
-                .map(|st: &Style| st.get_text().get_text_select())
-                .filter(|m: &TextSelectMode| *m != TextSelectMode::None)
+                .map(|computed_style: &Style| computed_style.get_text().get_text_select())
+                .filter(|matrix_elems: &TextSelectMode| *matrix_elems != TextSelectMode::None)
         });
         let md_asset_base: &str = asset_base.as_str();
         let active_cb_mode: EuvCodeBlockSizeMode = *code_block_size_mode;
@@ -5502,8 +5673,8 @@ impl EuvMarkdown {
             } => {
                 title.is_none()
                     && children.is_empty()
-                    && !lines.iter().any(|l: &String| {
-                        let lt: &str = l.trim_start();
+                    && !lines.iter().any(|text_value: &String| {
+                        let lt: &str = text_value.trim_start();
                         lt.starts_with("```")
                             || lt.starts_with("~~~")
                             || lt.starts_with(MD_CALLOUT_FENCE)
@@ -5515,7 +5686,9 @@ impl EuvMarkdown {
             _ => false,
         });
         let mut col_st: Style = match md_select {
-            Some(mode) => Style::default().text_select(mode),
+            Some(mode) => style! {
+                mode
+            },
             None => Style::default(),
         };
         col_st
@@ -5546,8 +5719,8 @@ impl EuvMarkdown {
                                 if let Some(mode) = md_select {
                                     para = para.text_select(mode);
                                 }
-                                if let Some(cb) = on_link.clone() {
-                                    para.set_on_link(Some(cb));
+                                if let Some(callback_fn) = on_link.clone() {
+                                    para.set_on_link(Some(callback_fn));
                                 }
                                 para.mount_in_tree(tree)
                             }
@@ -5570,8 +5743,8 @@ impl EuvMarkdown {
                                 if !highlight_lines.is_empty() {
                                     cb_block = cb_block.highlight_lines(highlight_lines);
                                 }
-                                if let Some(cb) = on_copy.clone() {
-                                    cb_block.set_on_copy(Some(cb));
+                                if let Some(handler_cb) = on_copy.clone() {
+                                    cb_block.set_on_copy(Some(handler_cb));
                                 }
                                 cb_block.mount_in_tree(tree, &ctx)
                             }
@@ -5582,8 +5755,8 @@ impl EuvMarkdown {
                                 if let Some(mode) = md_select {
                                     quote = quote.text_select(mode);
                                 }
-                                if let Some(cb) = on_link.clone() {
-                                    quote.set_on_link(Some(cb));
+                                if let Some(callback_fn_primary) = on_link.clone() {
+                                    quote.set_on_link(Some(callback_fn_primary));
                                 }
                                 quote.mount_in_tree(tree)
                             }
@@ -5598,11 +5771,11 @@ impl EuvMarkdown {
                                 if let Some(mode) = md_select {
                                     list = list.text_select(mode);
                                 }
-                                if let Some(cb) = on_link.clone() {
-                                    list.set_on_link(Some(cb));
+                                if let Some(callback_fn_secondary) = on_link.clone() {
+                                    list.set_on_link(Some(callback_fn_secondary));
                                 }
-                                if let Some(cb) = on_toggle_task.clone() {
-                                    list.set_on_toggle_task(Some(cb));
+                                if let Some(callback_fn_next) = on_toggle_task.clone() {
+                                    list.set_on_toggle_task(Some(callback_fn_next));
                                 }
                                 list.mount_in_tree(tree, &scene)
                             }
@@ -5616,8 +5789,8 @@ impl EuvMarkdown {
                                 if let Some(mode) = md_select {
                                     tbl = tbl.text_select(mode);
                                 }
-                                if let Some(cb) = on_link.clone() {
-                                    tbl.set_on_link(Some(cb));
+                                if let Some(callback_fn_alt) = on_link.clone() {
+                                    tbl.set_on_link(Some(callback_fn_alt));
                                 }
                                 tbl.mount_in_tree(tree, &ctx)
                             }
@@ -5699,8 +5872,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         para = para.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        para.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn) = on_link {
+                        para.set_on_link(Some(Rc::clone(callback_fn)));
                     }
                     para.mount()
                 }
@@ -5723,15 +5896,15 @@ impl EuvMarkdown {
                     if !highlight_lines.is_empty() {
                         cb_block = cb_block.highlight_lines(highlight_lines);
                     }
-                    if let Some(cb) = on_copy {
-                        cb_block.set_on_copy(Some(Rc::clone(cb)));
+                    if let Some(handler_cb) = on_copy {
+                        cb_block.set_on_copy(Some(Rc::clone(handler_cb)));
                     }
                     cb_block.mount()
                 }
                 EuvMarkdownBlock::Mermaid { source: diag_src } => {
                     let mut diagram: EuvMermaid = EuvMermaid::new(diag_src, tokens);
-                    if let Some(cb) = on_copy {
-                        diagram.set_on_copy(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_primary) = on_copy {
+                        diagram.set_on_copy(Some(Rc::clone(callback_fn_primary)));
                     }
                     diagram.mount()
                 }
@@ -5739,7 +5912,7 @@ impl EuvMarkdown {
                     let opt: EuvChartOption = parse_markdown_echart_option(&chart_src);
                     EuvEChart::new(opt, tokens)
                         .style(style! {
-                            height: Length::Px(MD_ECHART_HEIGHT)
+                            Height(Length::Px(MD_ECHART_HEIGHT))
                         })
                         .mount()
                 }
@@ -5765,14 +5938,14 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         quote = quote.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        quote.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_secondary) = on_link {
+                        quote.set_on_link(Some(Rc::clone(callback_fn_secondary)));
                     }
-                    if let Some(cb) = on_copy {
-                        quote.set_on_copy(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_next) = on_copy {
+                        quote.set_on_copy(Some(Rc::clone(callback_fn_next)));
                     }
-                    if let Some(cb) = on_toggle_task {
-                        quote.set_on_toggle_task(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_alt) = on_toggle_task {
+                        quote.set_on_toggle_task(Some(Rc::clone(callback_fn_alt)));
                     }
                     quote.mount()
                 }
@@ -5788,14 +5961,14 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         list = list.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        list.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_inner) = on_link {
+                        list.set_on_link(Some(Rc::clone(callback_fn_inner)));
                     }
-                    if let Some(cb) = on_copy {
-                        list.set_on_copy(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_local) = on_copy {
+                        list.set_on_copy(Some(Rc::clone(callback_fn_local)));
                     }
-                    if let Some(cb) = on_toggle_task {
-                        list.set_on_toggle_task(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_cur) = on_toggle_task {
+                        list.set_on_toggle_task(Some(Rc::clone(callback_fn_cur)));
                     }
                     list.mount()
                 }
@@ -5809,8 +5982,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         tbl = tbl.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        tbl.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_slot) = on_link {
+                        tbl.set_on_link(Some(Rc::clone(callback_fn_slot)));
                     }
                     tbl.mount()
                 }
@@ -5819,8 +5992,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         def_list = def_list.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        def_list.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_2) = on_link {
+                        def_list.set_on_link(Some(Rc::clone(callback_fn_2)));
                     }
                     def_list.mount()
                 }
@@ -5830,8 +6003,8 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         fn_sec = fn_sec.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        fn_sec.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_3) = on_link {
+                        fn_sec.set_on_link(Some(Rc::clone(callback_fn_3)));
                     }
                     fn_sec.mount()
                 }
@@ -5857,14 +6030,14 @@ impl EuvMarkdown {
                     if let Some(mode) = md_select {
                         details = details.text_select(mode);
                     }
-                    if let Some(cb) = on_link {
-                        details.set_on_link(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_4) = on_link {
+                        details.set_on_link(Some(Rc::clone(callback_fn_4)));
                     }
-                    if let Some(cb) = on_copy {
-                        details.set_on_copy(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_5) = on_copy {
+                        details.set_on_copy(Some(Rc::clone(callback_fn_5)));
                     }
-                    if let Some(cb) = on_toggle_task {
-                        details.set_on_toggle_task(Some(Rc::clone(cb)));
+                    if let Some(callback_fn_6) = on_toggle_task {
+                        details.set_on_toggle_task(Some(Rc::clone(callback_fn_6)));
                     }
                     details.mount()
                 }

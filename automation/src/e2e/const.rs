@@ -40,6 +40,10 @@ pub const UI_E2E_MAX_RETRIES: u32 = 3;
 pub const UI_E2E_DEFAULT_FRAME_SAFETY_CAP: usize = 2_000;
 /// Default virtual millisecond increment per frame when using an injected virtual clock.
 pub const UI_E2E_DEFAULT_VIRTUAL_FRAME_MS: u64 = 16;
+/// Canonical schema version identifier for cross-platform AI UI parity audit reports.
+pub const AI_PARITY_SCHEMA_V1: &str = "euv.ai.parity.v1";
+/// Adapter identifier reported by `LivePlatformAiSession` across all 14 target platforms.
+pub const E2E_ADAPTER_LIVE_PLATFORM: &str = "live-platform-ai-session";
 
 pub(crate) const E2E_SECRET_REF_PREFIX: &str = "E2E_SECRET_";
 pub(crate) const E2E_STEP_PREFIX_CLICK: &str = "click";

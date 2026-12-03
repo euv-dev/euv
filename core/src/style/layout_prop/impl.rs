@@ -116,8 +116,8 @@ impl LayoutStyle {
     /// - `bool` - `true` when both are `NaN` or numerically equal.
     #[must_use]
     #[inline(always)]
-    fn opt_f32_eq(a: f32, b: f32) -> bool {
-        (a.is_nan() && b.is_nan()) || a == b
+    fn opt_f32_eq(alpha_val: f32, blue_val: f32) -> bool {
+        (alpha_val.is_nan() && blue_val.is_nan()) || alpha_val == blue_val
     }
 
     /// Decodes a `f32::NAN`-sentinel float back into `Option<f32>`.
@@ -187,11 +187,11 @@ impl LayoutStyle {
     fn write_length(&mut self, slot: usize, length: Length) {
         let (tag, val): (u32, f32) = match length {
             Length::Auto => (0, 0.0),
-            Length::Px(v) => (1, v),
-            Length::Percent(v) => (2, v),
-            Length::Fraction(v) => (3, v),
-            Length::ViewportWidth(v) => (4, v),
-            Length::ViewportHeight(v) => (5, v),
+            Length::Px(item_val) => (1, item_val),
+            Length::Percent(tex_v) => (2, tex_v),
+            Length::Fraction(bary_v) => (3, bary_v),
+            Length::ViewportWidth(sample_val) => (4, sample_val),
+            Length::ViewportHeight(item_val_primary) => (5, item_val_primary),
         };
         let shift: u32 = (slot as u32) * LENGTH_TAG_BITS;
         let cleared: u32 = self.get_length_tags() & !(LENGTH_TAG_MASK << shift);

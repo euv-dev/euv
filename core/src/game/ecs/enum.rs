@@ -16,7 +16,7 @@ pub enum BodyKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColliderShape {
     /// Axis-aligned bounding box defined by full `(width, height)` centered on entity position.
-    Aabb {
+    AxisAlignedBox {
         /// Full width in world units.
         width: f32,
         /// Full height in world units.

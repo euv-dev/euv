@@ -34,7 +34,7 @@ pub struct EuvIcon {
     /// Icon box size in logical pixels.
     #[get(type(copy))]
     pub(crate) size: f32,
-    /// Optional style overrides controlling icon foreground color and layout (`style: { color: ... }`).
+    /// Optional style overrides controlling icon foreground color and layout (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

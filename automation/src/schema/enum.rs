@@ -211,13 +211,17 @@ pub enum AiAction {
 #[serde(tag = "op")]
 pub enum AiSchemaRequest {
     /// Returns the formal JSON Schema specification for `euv.ai.schema.v1` / `euv.ai.schema.v2`.
+    #[serde(alias = "describe_schema")]
     DescribeSchema,
     /// Captures a complete v1 runtime, layout, performance, reactive, A11y, game, and anomaly snapshot.
+    #[serde(alias = "snapshot")]
     Snapshot {
         /// When `true`, includes the full recursive `layout_tree`.
+        #[serde(default)]
         include_layout_tree: bool,
     },
     /// Captures a same-frame AI Schema v2 diagnostic bundle pairing `frame_id`, `scene_revision`, asset version, snapshot, logical/paint trees, redacted regions, and optional RGBA hash.
+    #[serde(alias = "snapshot_v2")]
     SnapshotV2 {
         /// When `true`, includes the full recursive `layout_tree`.
         include_layout_tree: bool,

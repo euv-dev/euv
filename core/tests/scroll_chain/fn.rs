@@ -29,9 +29,9 @@ fn nested_scroll_view_without_overflow_passes_full_delta_to_outer() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -122,9 +122,9 @@ fn nested_scroll_view_at_top_and_bottom_boundaries_chains_to_outer() {
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -241,9 +241,9 @@ fn horizontal_only_inner_chains_vertical_wheel_to_outer_while_consuming_dx() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -326,9 +326,9 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -462,11 +462,11 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let sc: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
+    let node_id: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let scroll_id: NodeId = ctx.scroll_view(
@@ -482,7 +482,7 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
                 .flex_shrink(0.0),
         );
         ctx.append(scroll_id, tall_child);
-        sc.set(scroll_id);
+        node_id.set(scroll_id);
         scroll_id
     });
     let _: FrameStats = app.step_frame().unwrap();

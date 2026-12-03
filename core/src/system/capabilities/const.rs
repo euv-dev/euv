@@ -20,6 +20,10 @@ pub const NATIVE_ACTION_EXIT: &str = "exit";
 pub const NATIVE_ACTION_CLIPBOARD: &str = "clipboard";
 /// Native action kind for opening an external `http://` or `https://` URL in the system browser.
 pub const NATIVE_ACTION_OPEN_URL: &str = "open_url";
+/// Native action kind for presenting or dismissing an embedded bottom-sheet WebView.
+pub const NATIVE_ACTION_WEBVIEW: &str = "webview";
+/// Action verb closing an active native bottom-sheet WebView.
+pub const WEBVIEW_ACTION_CLOSE: &str = "close";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";

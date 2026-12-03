@@ -15,10 +15,10 @@ impl TextShapingKey {
     pub fn hash_bytes_128(bytes: &[u8]) -> (u64, u64) {
         let mut ha: u64 = SHAPING_FNV_OFFSET_A;
         let mut hb: u64 = SHAPING_FNV_OFFSET_B;
-        for (idx, &b) in bytes.iter().enumerate() {
-            ha ^= b as u64;
+        for (idx, &blue_val) in bytes.iter().enumerate() {
+            ha ^= blue_val as u64;
             ha = ha.wrapping_mul(SHAPING_FNV_PRIME);
-            hb ^= (b as u64).wrapping_add((idx as u64).wrapping_mul(31));
+            hb ^= (blue_val as u64).wrapping_add((idx as u64).wrapping_mul(31));
             hb = hb.wrapping_mul(SHAPING_FNV_PRIME);
         }
         (ha, hb)
@@ -148,24 +148,24 @@ impl TextShapingKey {
     #[inline(always)]
     #[must_use]
     pub fn fast_hash(&self) -> u64 {
-        let mut h: u64 = self.get_text_hash_a().wrapping_mul(SHAPING_FX_MULT);
-        h ^= self.get_text_hash_b();
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        let mut height_val: u64 = self.get_text_hash_a().wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= self.get_text_hash_b();
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
         let packed_size: u64 =
             ((self.get_text_len() as u64) << 32) | (self.get_font_size_bits() as u64);
-        h ^= packed_size;
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= packed_size;
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
         let packed_flags: u64 = ((self.get_letter_spacing_bits() as u64) << 32)
             | ((self.get_family() as u64) << 16)
             | ((self.get_weight() as u64) << 8)
             | (u64::from(self.get_italic()) << 1)
             | u64::from(self.get_rtl());
-        h ^= packed_flags;
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
-        h ^= self.get_locale_hash();
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
-        h ^= self.get_font_chain_revision();
-        let mixed: u64 = h.wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= packed_flags;
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= self.get_locale_hash();
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= self.get_font_chain_revision();
+        let mixed: u64 = height_val.wrapping_mul(SHAPING_FX_MULT);
         mixed ^ (mixed >> 32)
     }
 
@@ -183,7 +183,9 @@ impl TextShapingKey {
     #[must_use]
     pub fn line_break_key(&self, max_width: Option<f32>, style: TextStyle) -> LineBreakKey {
         let width_bits: u32 = match max_width {
-            Some(w) if w.is_finite() => ((w.max(0.0) * 10.0).round() as u32).min(u32::MAX - 1),
+            Some(width_val) if width_val.is_finite() => {
+                ((width_val.max(0.0) * 10.0).round() as u32).min(u32::MAX - 1)
+            }
             _ => u32::MAX,
         };
         let meta: u64 =
@@ -221,15 +223,15 @@ impl LineBreakKey {
     #[inline(always)]
     #[must_use]
     pub fn fast_hash(&self) -> u64 {
-        let mut h: u64 = self.get_shaping_hash_a().wrapping_mul(SHAPING_FX_MULT);
-        h ^= self.get_shaping_hash_b();
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        let mut height_val: u64 = self.get_shaping_hash_a().wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= self.get_shaping_hash_b();
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
         let packed_dims: u64 =
             ((self.get_max_width_bits() as u64) << 32) | (self.get_line_height_bits() as u64);
-        h ^= packed_dims;
-        h = h.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
-        h ^= ((self.get_overflow() as u64) << 56) ^ self.get_font_chain_revision();
-        let mixed: u64 = h.wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= packed_dims;
+        height_val = height_val.rotate_left(5).wrapping_mul(SHAPING_FX_MULT);
+        height_val ^= ((self.get_overflow() as u64) << 56) ^ self.get_font_chain_revision();
+        let mixed: u64 = height_val.wrapping_mul(SHAPING_FX_MULT);
         mixed ^ (mixed >> 32)
     }
 }
@@ -432,7 +434,7 @@ impl TextShapingCache {
             let next_mask: usize = next_cap - 1;
             let mut rebuilt: Vec<u64> = vec![SHAPING_INDEX_EMPTY; next_cap];
             let mut rebuilt_count: usize = 0;
-            for (i, slot) in slots.iter().enumerate() {
+            for (item_index, slot) in slots.iter().enumerate() {
                 if !slot.occupied {
                     continue;
                 }
@@ -440,7 +442,7 @@ impl TextShapingCache {
                 while rebuilt[dst] != SHAPING_INDEX_EMPTY {
                     dst = (dst + 1) & next_mask;
                 }
-                rebuilt[dst] = Self::pack_index_slot(slot.hash, i as u32);
+                rebuilt[dst] = Self::pack_index_slot(slot.hash, item_index as u32);
                 rebuilt_count += 1;
             }
             *index = rebuilt;
@@ -491,7 +493,7 @@ impl TextShapingCache {
             let next_mask: usize = next_cap - 1;
             let mut rebuilt: Vec<u64> = vec![SHAPING_INDEX_EMPTY; next_cap];
             let mut rebuilt_count: usize = 0;
-            for (i, slot) in slots.iter().enumerate() {
+            for (item_index, slot) in slots.iter().enumerate() {
                 if !slot.occupied {
                     continue;
                 }
@@ -499,7 +501,7 @@ impl TextShapingCache {
                 while rebuilt[dst] != SHAPING_INDEX_EMPTY {
                     dst = (dst + 1) & next_mask;
                 }
-                rebuilt[dst] = Self::pack_index_slot(slot.hash, i as u32);
+                rebuilt[dst] = Self::pack_index_slot(slot.hash, item_index as u32);
                 rebuilt_count += 1;
             }
             *index = rebuilt;
@@ -803,14 +805,18 @@ impl TextShapingCache {
     ///
     /// - `&Self` - Mutable shaping cache.
     /// - `TextShapingKey` - Shaping lookup key.
-    /// - `F` - Lazy shaping function returning `(cluster_advances, total_width)` on a miss.
+    /// - `CallbackFn` - Lazy shaping function returning `(cluster_advances, total_width)` on a miss.
     ///
     /// # Returns
     ///
     /// - `&ShapedGlyphRun` - Cached shaping run reference.
-    pub fn get_or_shape<F>(&mut self, key: TextShapingKey, shape_fn: F) -> &ShapedGlyphRun
+    pub fn get_or_shape<CallbackFn>(
+        &mut self,
+        key: TextShapingKey,
+        shape_fn: CallbackFn,
+    ) -> &ShapedGlyphRun
     where
-        F: FnOnce() -> (Vec<f32>, f32),
+        CallbackFn: FnOnce() -> (Vec<f32>, f32),
     {
         let hash: u64 = key.fast_hash();
         let hit_slot: Option<u32> = {
@@ -903,14 +909,18 @@ impl TextShapingCache {
     ///
     /// - `&Self` - Mutable shaping cache.
     /// - `LineBreakKey` - Line-break lookup key.
-    /// - `F` - Lazy line-break computation invoked only on cache miss.
+    /// - `CallbackFn` - Lazy line-break computation invoked only on cache miss.
     ///
     /// # Returns
     ///
     /// - `&TextLayoutResult` - Cached wrapped layout result.
-    pub fn get_or_break_lines<F>(&mut self, key: LineBreakKey, break_fn: F) -> &TextLayoutResult
+    pub fn get_or_break_lines<CallbackFn>(
+        &mut self,
+        key: LineBreakKey,
+        break_fn: CallbackFn,
+    ) -> &TextLayoutResult
     where
-        F: FnOnce() -> TextLayoutResult,
+        CallbackFn: FnOnce() -> TextLayoutResult,
     {
         let hash: u64 = key.fast_hash();
         let hit_slot: Option<u32> = {

@@ -27,7 +27,7 @@ pub struct EuvAlert {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides merged onto the alert container (`style: { text_select: ..., margin: ... }`).
+    /// Optional style overrides merged onto the alert container (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
@@ -104,7 +104,7 @@ pub struct EuvTable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides merged onto the table container (`style: { text_select: ..., max_height: ... }`).
+    /// Optional style overrides merged onto the table container (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

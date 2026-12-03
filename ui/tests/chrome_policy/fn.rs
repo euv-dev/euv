@@ -308,8 +308,8 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
     let router: EuvRouter = EuvRouter::new("/home")
         .route("/home", "Home", |_: &EuvRouteMatch| {
             let page_st: Style = style! {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -320,8 +320,8 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
         })
         .route("/explore", "Explore", |_: &EuvRouteMatch| {
             let page_st: Style = style! {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -606,8 +606,8 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
         for idx in 0..40 {
             let lbl: String = format!("Row {idx}");
             let r_st: Style = style! {
-                width: Length::Percent(100.0)
-                height: Length::Px(64.0)
+                Width(Length::Percent(100.0))
+                Height(Length::Px(64.0))
             };
             tall_rows.push(view! {
                 row {
@@ -617,8 +617,8 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
             });
         }
         let body_st: Style = style! {
-            width: Length::Percent(100.0)
-            gap: 8.0
+            Width(Length::Percent(100.0))
+            Gap(8.0)
         };
         let content: NodeId = view! {
             column {
@@ -709,8 +709,8 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
         for idx in 0..48 {
             let lbl: String = format!("ZeroJump Row {idx}");
             let r_st: Style = style! {
-                width: Length::Percent(100.0)
-                height: Length::Px(56.0)
+                Width(Length::Percent(100.0))
+                Height(Length::Px(56.0))
             };
             let row_id: NodeId = view! {
                 row {
@@ -724,8 +724,8 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
             rows.push(row_id);
         }
         let body_st: Style = style! {
-            width: Length::Percent(100.0)
-            gap: 8.0
+            Width(Length::Percent(100.0))
+            Gap(8.0)
         };
         let content: NodeId = view! {
             column {

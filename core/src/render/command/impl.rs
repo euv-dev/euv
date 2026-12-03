@@ -128,7 +128,7 @@ impl DisplayList {
         let safe_scale: f32 = scale_factor.max(0.5);
         let Self {
             commands,
-            viewport: vp,
+            viewport: view_proj,
             scale_factor: sf,
             portal_split_index,
             arena,
@@ -154,7 +154,7 @@ impl DisplayList {
         if arena.string_pool.len() > pool_start + 1 {
             arena.string_pool[pool_start..].reverse();
         }
-        *vp = viewport;
+        *view_proj = viewport;
         *sf = safe_scale;
         *portal_split_index = 0;
         let mut seed: u64 = FNV1A_OFFSET_BASIS;
@@ -231,6 +231,33 @@ impl DisplayList {
         commands.push(command);
     }
 
+    /// Appends a slice of `DrawCommand` items while updating streaming fast/base digests incrementally.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `&[DrawCommand]` - Slice of commands to clone and append.
+    pub fn extend_commands(&mut self, commands_slice: &[DrawCommand]) {
+        for command_item in commands_slice.iter() {
+            self.push(command_item.clone());
+        }
+    }
+
+    /// Returns the incrementally folded 64-bit fast digest over all emitted draw commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Streaming fast command digest.
+    #[must_use]
+    pub fn fast_digest(&self) -> u64 {
+        let Self { arena, .. } = self;
+        arena.running_fast_hash
+    }
+
     /// Captures the current streaming digest pair before a speculative clip push so empty-clip rollback stays exact.
     ///
     /// # Arguments
@@ -282,12 +309,20 @@ impl DisplayList {
         let end_clamped: usize = end.min(commands.len());
         for cmd in commands[start..end_clamped].iter_mut() {
             match cmd {
-                DrawCommand::Clear(c)
-                | DrawCommand::Line { color: c, .. }
-                | DrawCommand::Circle { color: c, .. }
-                | DrawCommand::Triangle { color: c, .. }
-                | DrawCommand::TextCaret { color: c, .. } => {
-                    *c = c.multiply_alpha(clamped);
+                DrawCommand::Clear(char_item)
+                | DrawCommand::Line {
+                    color: char_item, ..
+                }
+                | DrawCommand::Circle {
+                    color: char_item, ..
+                }
+                | DrawCommand::Triangle {
+                    color: char_item, ..
+                }
+                | DrawCommand::TextCaret {
+                    color: char_item, ..
+                } => {
+                    *char_item = char_item.multiply_alpha(clamped);
                 }
                 DrawCommand::FillRoundedRect { color, border, .. } => {
                     *color = color.multiply_alpha(clamped);
@@ -407,9 +442,9 @@ impl DisplayList {
     #[inline]
     fn fold_command_fast(hash: &mut u64, cmd: &DrawCommand) {
         match cmd {
-            DrawCommand::Clear(c) => {
+            DrawCommand::Clear(char_item) => {
                 Self::mix_hash(hash, 1);
-                Self::mix_hash(hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(char_item.to_rgba_bytes()) as u64);
             }
             DrawCommand::FillRoundedRect {
                 rect,
@@ -532,10 +567,10 @@ impl DisplayList {
                 Self::mix_hash(hash, src_rect.get_x().to_bits() as u64);
                 Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
             }
-            DrawCommand::PushClip(r) => {
+            DrawCommand::PushClip(red_val) => {
                 Self::mix_hash(hash, 11);
-                Self::mix_hash(hash, r.get_x().to_bits() as u64);
-                Self::mix_hash(hash, r.get_y().to_bits() as u64);
+                Self::mix_hash(hash, red_val.get_x().to_bits() as u64);
+                Self::mix_hash(hash, red_val.get_y().to_bits() as u64);
             }
             DrawCommand::PushRoundedClip { rect, radius } => {
                 Self::mix_hash(hash, 14);
@@ -564,8 +599,8 @@ impl DisplayList {
         }
         if !rem.is_empty() {
             let mut tail: u64 = 0;
-            for (idx, &b) in rem.iter().enumerate() {
-                tail |= (b as u64) << (idx * 8);
+            for (idx, &blue_val) in rem.iter().enumerate() {
+                tail |= (blue_val as u64) << (idx * 8);
             }
             Self::mix_hash(hash, tail);
         }
@@ -580,9 +615,9 @@ impl DisplayList {
     #[inline]
     pub(crate) fn fold_command_full(hash: &mut u64, cmd: &DrawCommand) {
         match cmd {
-            DrawCommand::Clear(c) => {
+            DrawCommand::Clear(char_item) => {
                 Self::mix_hash(hash, 1);
-                Self::mix_hash(hash, u32::from_le_bytes(c.to_rgba_bytes()) as u64);
+                Self::mix_hash(hash, u32::from_le_bytes(char_item.to_rgba_bytes()) as u64);
             }
             DrawCommand::FillRoundedRect {
                 rect,
@@ -862,15 +897,16 @@ impl DisplayList {
                 );
                 Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
             }
-            DrawCommand::PushClip(r) => {
+            DrawCommand::PushClip(red_val) => {
                 Self::mix_hash(hash, 11);
                 Self::mix_hash(
                     hash,
-                    ((r.get_x().to_bits() as u64) << 32) | (r.get_y().to_bits() as u64),
+                    ((red_val.get_x().to_bits() as u64) << 32) | (red_val.get_y().to_bits() as u64),
                 );
                 Self::mix_hash(
                     hash,
-                    ((r.get_width().to_bits() as u64) << 32) | (r.get_height().to_bits() as u64),
+                    ((red_val.get_width().to_bits() as u64) << 32)
+                        | (red_val.get_height().to_bits() as u64),
                 );
             }
             DrawCommand::PushRoundedClip { rect, radius } => {
@@ -1035,7 +1071,7 @@ impl PaintFragmentCache {
         text_base: usize,
     ) -> CachedDrawCommand {
         match cmd {
-            DrawCommand::Clear(c) => CachedDrawCommand::Clear(*c),
+            DrawCommand::Clear(char_item) => CachedDrawCommand::Clear(*char_item),
             DrawCommand::FillRoundedRect {
                 rect,
                 color,
@@ -1240,8 +1276,8 @@ impl PaintFragmentCache {
             let text_end: usize = text_base.saturating_add(need_text);
             let mut text_cursor: usize = 0;
             let text_dst: &mut [u8] = &mut text_slab[text_base..text_end];
-            for (i, cmd) in cmd_slice.iter().enumerate() {
-                cmd_slab[cmd_base + i] =
+            for (item_index, cmd) in cmd_slice.iter().enumerate() {
+                cmd_slab[cmd_base + item_index] =
                     Self::encode_cached_command(cmd, text_dst, &mut text_cursor, text_base);
             }
             slots[slot_idx] = RetainedPaintFragment {
@@ -1264,10 +1300,10 @@ impl PaintFragmentCache {
             || text_slab.len().saturating_add(need_text) > PAINT_FRAGMENT_TEXT_SLAB_CAP
         {
             let mut evicted: u64 = 0;
-            for s in slots.iter_mut() {
-                if s.occupied {
+            for source_val in slots.iter_mut() {
+                if source_val.occupied {
                     evicted = evicted.saturating_add(1);
-                    *s = RetainedPaintFragment::default();
+                    *source_val = RetainedPaintFragment::default();
                 }
             }
             *fragment_evictions = fragment_evictions.wrapping_add(evicted);
@@ -1417,14 +1453,16 @@ impl PaintPass {
         }
         let anchor_id: NodeId = sel.get_anchor_node();
         let focus_id: NodeId = sel.get_focus_node();
-        let mut h: u64 =
+        let mut height_val: u64 =
             ((anchor_id.get_index() as u64) << 32) | (anchor_id.get_generation() as u64);
-        h = (h ^ (sel.get_anchor_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        height_val =
+            (height_val ^ (sel.get_anchor_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
         let focus_bits: u64 =
             ((focus_id.get_index() as u64) << 32) | (focus_id.get_generation() as u64);
-        h = (h ^ focus_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        h = (h ^ (sel.get_focus_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
-        if h == 0 { 1 } else { h }
+        height_val = (height_val ^ focus_bits).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        height_val =
+            (height_val ^ (sel.get_focus_char() as u64)).wrapping_mul(PAINT_FRAGMENT_FX_MULT);
+        if height_val == 0 { 1 } else { height_val }
     }
 
     /// Folds one `u64` word into a running FxHash accumulator.
@@ -1463,7 +1501,9 @@ impl PaintPass {
     fn fx_fold_paint(hash: &mut u64, paint: &PaintStyle) {
         let bg_bits: u64 = paint
             .background_color()
-            .map(|c: Color| u32::from_le_bytes(c.to_rgba_bytes()) as u64 | (1_u64 << 32))
+            .map(|color_value: Color| {
+                u32::from_le_bytes(color_value.to_rgba_bytes()) as u64 | (1_u64 << 32)
+            })
             .unwrap_or(0);
         Self::fx_fold(hash, bg_bits);
         if let Some(grad) = paint.background_gradient() {
@@ -1476,11 +1516,11 @@ impl PaintPass {
         let b_word: u64 = ((border.get_width().to_bits() as u64) << 32)
             | (u32::from_le_bytes(border.get_color().to_rgba_bytes()) as u64);
         Self::fx_fold(hash, b_word);
-        let r: CornerRadius = paint.get_radius();
-        let r0: u64 =
-            ((r.get_top_left().to_bits() as u64) << 32) | (r.get_top_right().to_bits() as u64);
-        let r1: u64 = ((r.get_bottom_right().to_bits() as u64) << 32)
-            | (r.get_bottom_left().to_bits() as u64);
+        let red_val: CornerRadius = paint.get_radius();
+        let r0: u64 = ((red_val.get_top_left().to_bits() as u64) << 32)
+            | (red_val.get_top_right().to_bits() as u64);
+        let r1: u64 = ((red_val.get_bottom_right().to_bits() as u64) << 32)
+            | (red_val.get_bottom_left().to_bits() as u64);
         Self::fx_fold(hash, r0);
         Self::fx_fold(hash, r1);
         Self::fx_fold(hash, paint.get_opacity().to_bits() as u64);
@@ -1527,8 +1567,8 @@ impl PaintPass {
         }
         if !rem.is_empty() {
             let mut tail: u64 = 0;
-            for (idx, &b) in rem.iter().enumerate() {
-                tail |= (b as u64) << (idx * 8);
+            for (idx, &blue_val) in rem.iter().enumerate() {
+                tail |= (blue_val as u64) << (idx * 8);
             }
             Self::fx_fold(hash, tail);
         }
@@ -1597,7 +1637,10 @@ impl PaintPass {
                 return false;
             }
             let c_style: &Style = child.style_ref();
-            if c_style.layout.get_position() == Position::Fixed {
+            let child_is_top_overlay: bool = c_style.layout.get_position() == Position::Fixed
+                || (c_style.layout.get_position() == Position::Absolute
+                    && c_style.layout.get_z_index() >= 50);
+            if child_is_top_overlay {
                 return false;
             }
             let c_tag: u64 = match child.get_kind() {
@@ -1618,8 +1661,8 @@ impl PaintPass {
                 }
                 NodeKind::Canvas(CanvasCaching::RetainedStatic) => {
                     Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
-                    if let Some(cb) = child.canvas_callback() {
-                        let cb_addr: u64 = (Rc::as_ptr(&cb) as *const ()) as usize as u64;
+                    if let Some(callback_fn) = child.canvas_callback() {
+                        let cb_addr: u64 = (Rc::as_ptr(&callback_fn) as *const ()) as usize as u64;
                         Self::fx_fold(&mut acc.2, cb_addr);
                     }
                     4
@@ -1661,14 +1704,14 @@ impl PaintPass {
                 let ry0: f32 = (raw_b.get_y() * scale).round();
                 let rx1: f32 = (raw_b.right() * scale).round();
                 let ry1: f32 = (raw_b.bottom() * scale).round();
-                let sw: f32 = ((rx1 - rx0).max(0.0) * ct.get_scale_x()).round().max(0.0);
+                let stroke_width: f32 = ((rx1 - rx0).max(0.0) * ct.get_scale_x()).round().max(0.0);
                 let sh: f32 = ((ry1 - ry0).max(0.0) * ct.get_scale_y()).round().max(0.0);
-                let sdx: f32 = (((rx1 - rx0).max(0.0) - sw) * 0.5).round();
+                let sdx: f32 = (((rx1 - rx0).max(0.0) - stroke_width) * 0.5).round();
                 let sdy: f32 = (((ry1 - ry0).max(0.0) - sh) * 0.5).round();
                 let c_bounds: Rect = Rect::new(
                     (rx0 + tot_x + sdx) * inv_scale,
                     (ry0 + tot_y + sdy) * inv_scale,
-                    sw * inv_scale,
+                    stroke_width * inv_scale,
                     sh * inv_scale,
                 );
                 let c_vis: Rect = Self::conservative_self_vis_rect(
@@ -1792,14 +1835,20 @@ impl PaintPass {
     /// - `f32` - Bit-exact translated logical coordinate.
     #[inline(always)]
     #[must_use]
-    fn translate_coord(v: f32, d_phys: f32, scale: f32, inv_scale: f32, dyadic: bool) -> f32 {
+    fn translate_coord(
+        item_val: f32,
+        d_phys: f32,
+        scale: f32,
+        inv_scale: f32,
+        dyadic: bool,
+    ) -> f32 {
         if d_phys == 0.0 {
-            return v;
+            return item_val;
         }
         if dyadic {
-            return v + d_phys * inv_scale;
+            return item_val + d_phys * inv_scale;
         }
-        ((v * scale).round() + d_phys) * inv_scale
+        ((item_val * scale).round() + d_phys) * inv_scale
     }
 
     /// Translates a cached logical `Rect` origin by `(dx_phys, dy_phys)` preserving exact physical-pixel snapping across all DPRs.
@@ -1854,7 +1903,7 @@ impl PaintPass {
         let (dx_phys, dy_phys): (f32, f32) = delta_phys;
         let (scale, inv_scale, dyadic): (f32, f32, bool) = scale_info;
         let translated: DrawCommand = match cmd {
-            CachedDrawCommand::Clear(c) => DrawCommand::Clear(*c),
+            CachedDrawCommand::Clear(char_item) => DrawCommand::Clear(*char_item),
             CachedDrawCommand::FillRoundedRect {
                 rect,
                 color,
@@ -1899,11 +1948,11 @@ impl PaintPass {
                 text_len,
                 style,
             } => {
-                let s: usize = *text_start as usize;
-                let e: usize = s.saturating_add(*text_len as usize);
+                let source_val: usize = *text_start as usize;
+                let event_ref: usize = source_val.saturating_add(*text_len as usize);
                 let src: &str = text_slab
-                    .get(s..e)
-                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .get(source_val..event_ref)
+                    .and_then(|blue_val: &[u8]| from_utf8(blue_val).ok())
                     .unwrap_or("");
                 DrawCommand::TextRun {
                     rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
@@ -1921,11 +1970,11 @@ impl PaintPass {
                 color,
                 multiline,
             } => {
-                let s: usize = *text_start as usize;
-                let e: usize = s.saturating_add(*text_len as usize);
+                let scale_val: usize = *text_start as usize;
+                let error_val: usize = scale_val.saturating_add(*text_len as usize);
                 let src: &str = text_slab
-                    .get(s..e)
-                    .and_then(|b: &[u8]| from_utf8(b).ok())
+                    .get(scale_val..error_val)
+                    .and_then(|byte_val: &[u8]| from_utf8(byte_val).ok())
                     .unwrap_or("");
                 DrawCommand::TextCaret {
                     text_rect: Self::translate_rect(
@@ -2228,7 +2277,7 @@ impl PaintPass {
         let mut max_x: f32 = bounds.right() + 1.0;
         let mut max_y: f32 = bounds.bottom() + 1.0;
         if let Some(shadow) = paint.box_shadow()
-            && shadow.get_color().get_a() > 0
+            && shadow.get_color().get_alpha() > 0
         {
             let spread: f32 = shadow.get_spread_radius().max(0.0);
             let blur_phys: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(96.0);
@@ -2347,16 +2396,19 @@ impl PaintPass {
         } else {
             let sort_start: usize = scratch.z_sort.len();
             for (idx, cid) in tree.children_iter(node_id).enumerate() {
-                if let Some(c) = tree.get_node(cid) {
+                if let Some(char_item) = tree.get_node(cid) {
                     scratch
                         .z_sort
-                        .push((c.style_ref().layout.get_z_index(), idx, cid));
+                        .push((char_item.style_ref().layout.get_z_index(), idx, cid));
                 }
             }
             let sort_end: usize = scratch.z_sort.len();
             scratch.z_sort[sort_start..sort_end].sort_by(
-                |a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
-                    a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+                |target_node_id: &(i32, usize, NodeId), element_id: &(i32, usize, NodeId)| {
+                    target_node_id
+                        .0
+                        .cmp(&element_id.0)
+                        .then_with(|| target_node_id.1.cmp(&element_id.1))
                 },
             );
             for slot_idx in sort_start..sort_end {
@@ -2418,9 +2470,14 @@ impl PaintPass {
         }
         display_list.finalize_base_layer(display_list.len());
         if portals.len() > 1 {
-            portals.sort_by(|a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
-                a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
-            });
+            portals.sort_by(
+                |target_node_id: &(i32, usize, NodeId), element_id: &(i32, usize, NodeId)| {
+                    target_node_id
+                        .0
+                        .cmp(&element_id.0)
+                        .then_with(|| target_node_id.1.cmp(&element_id.1))
+                },
+            );
         }
         {
             let mut portal_scratch: PaintScratch<'_> = PaintScratch {
@@ -2504,23 +2561,24 @@ impl PaintPass {
         }
         let delta: i32 = if pressed { 24 } else { 14 };
         match base {
-            Some(c) if c.get_a() > 0 => {
-                let luma: u32 =
-                    (c.get_r() as u32) * 299 + (c.get_g() as u32) * 587 + (c.get_b() as u32) * 114;
+            Some(char_item) if char_item.get_alpha() > 0 => {
+                let luma: u32 = (char_item.get_red() as u32) * 299
+                    + (char_item.get_green() as u32) * 587
+                    + (char_item.get_blue() as u32) * 114;
                 if luma < 120_000 {
                     let lift: i32 = if pressed { 30 } else { 20 };
                     Some(Color::new(
-                        (c.get_r() as i32 + lift).clamp(0, 255) as u8,
-                        (c.get_g() as i32 + lift).clamp(0, 255) as u8,
-                        (c.get_b() as i32 + lift).clamp(0, 255) as u8,
-                        c.get_a(),
+                        (char_item.get_red() as i32 + lift).clamp(0, 255) as u8,
+                        (char_item.get_green() as i32 + lift).clamp(0, 255) as u8,
+                        (char_item.get_blue() as i32 + lift).clamp(0, 255) as u8,
+                        char_item.get_alpha(),
                     ))
                 } else {
                     Some(Color::new(
-                        (c.get_r() as i32 - delta).clamp(0, 255) as u8,
-                        (c.get_g() as i32 - delta).clamp(0, 255) as u8,
-                        (c.get_b() as i32 - delta).clamp(0, 255) as u8,
-                        c.get_a(),
+                        (char_item.get_red() as i32 - delta).clamp(0, 255) as u8,
+                        (char_item.get_green() as i32 - delta).clamp(0, 255) as u8,
+                        (char_item.get_blue() as i32 - delta).clamp(0, 255) as u8,
+                        char_item.get_alpha(),
                     ))
                 }
             }
@@ -2557,9 +2615,18 @@ impl PaintPass {
         if layout.get_display() == Display::None {
             return;
         }
+        let is_portal_or_fixed: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let is_root_chrome_overlay: bool = layout.get_position() == Position::Absolute
+            && layout.get_z_index() >= 50
+            && layout.get_z_index() < 140
+            && offset_phys == Point::new(0.0, 0.0)
+            && (parent_opacity - 1.0).abs() <= 0.001
+            && cull_rect.get_x() <= 0.0
+            && cull_rect.get_y() <= 0.0;
+        let promote_to_top_layer: bool = is_portal_or_fixed || is_root_chrome_overlay;
         if let Some(portal_queue) = scratch.portals.as_deref_mut()
-            && (matches!(node.get_kind(), NodeKind::Portal)
-                || layout.get_position() == Position::Fixed)
+            && promote_to_top_layer
         {
             portal_queue.push((layout.get_z_index(), portal_queue.len(), node_id));
             return;
@@ -2765,6 +2832,17 @@ impl PaintPass {
                 }
             }
         }
+        let box_size: Size = display_list.get_viewport();
+        let show_scrollbar: bool = box_size.get_width().min(box_size.get_height()) >= 540.0;
+        let wants_scrollbar: bool = show_scrollbar
+            && layout.get_overflow() == Overflow::Scroll
+            && bounds.get_height() > 24.0;
+        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
+        let has_canvas_clip: bool =
+            matches!(node.get_kind(), NodeKind::Canvas(_)) && node.canvas_callback().is_some();
+        let has_rounded_border: bool =
+            paint.get_border().get_width() > 0.0 && paint.get_radius().max_radius() > 0.0;
+        let defer_rounded_border: bool = has_rounded_border && (emit_clip || has_canvas_clip);
         if self_visible {
             let blur_r: f32 = tree.backdrop_blur_radius(node_id);
             if blur_r > 0.0 {
@@ -2791,15 +2869,20 @@ impl PaintPass {
                     radius: paint.get_radius(),
                 });
             } else if let Some(bg) = paint.background_color() {
-                let mut border: Border = paint.get_border();
-                border.set_color(border.get_color().multiply_alpha(opacity));
+                let border: Border = if defer_rounded_border {
+                    Border::default()
+                } else {
+                    let mut direct_border: Border = paint.get_border();
+                    direct_border.set_color(direct_border.get_color().multiply_alpha(opacity));
+                    direct_border
+                };
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
                     color: bg.multiply_alpha(opacity),
                     radius: paint.get_radius(),
                     border,
                 });
-            } else if paint.get_border().get_width() > 0.0 {
+            } else if paint.get_border().get_width() > 0.0 && !defer_rounded_border {
                 let mut border: Border = paint.get_border();
                 border.set_color(border.get_color().multiply_alpha(opacity));
                 display_list.push(DrawCommand::FillRoundedRect {
@@ -2843,7 +2926,7 @@ impl PaintPass {
                     let has_box_chrome: bool = style
                         .paint
                         .background_color()
-                        .is_some_and(|c: Color| c.get_a() > 0)
+                        .is_some_and(|color_value: Color| color_value.get_alpha() > 0)
                         || style.paint.background_gradient().is_some()
                         || style.paint.get_border().get_width() > 0.0
                         || style.layout.get_height() != Length::Auto
@@ -3056,12 +3139,17 @@ impl PaintPass {
                         && let Ok(mut func) = callback.try_borrow_mut()
                     {
                         let canvas_bw: f32 = paint.get_border().get_width();
-                        let canvas_clip_rect: Rect = if canvas_bw > 0.0 {
+                        let canvas_inset: f32 = if canvas_bw > 0.0 {
+                            ((canvas_bw * scale).ceil().max(1.0)) * inv_scale
+                        } else {
+                            0.0
+                        };
+                        let canvas_clip_rect: Rect = if canvas_inset > 0.0 {
                             Rect::new(
-                                bounds.get_x() + canvas_bw,
-                                bounds.get_y() + canvas_bw,
-                                (bounds.get_width() - canvas_bw * 2.0).max(0.0),
-                                (bounds.get_height() - canvas_bw * 2.0).max(0.0),
+                                bounds.get_x() + canvas_inset,
+                                bounds.get_y() + canvas_inset,
+                                (bounds.get_width() - canvas_inset * 2.0).max(0.0),
+                                (bounds.get_height() - canvas_inset * 2.0).max(0.0),
                             )
                         } else {
                             bounds
@@ -3071,11 +3159,13 @@ impl PaintPass {
                             .max(0.0);
                         let canvas_raw_r: CornerRadius = paint.get_radius();
                         let canvas_inner_r: CornerRadius = CornerRadius::new(
-                            (canvas_raw_r.get_top_left().min(canvas_max_r) - canvas_bw).max(0.0),
-                            (canvas_raw_r.get_top_right().min(canvas_max_r) - canvas_bw).max(0.0),
-                            (canvas_raw_r.get_bottom_right().min(canvas_max_r) - canvas_bw)
+                            (canvas_raw_r.get_top_left().min(canvas_max_r) - canvas_inset).max(0.0),
+                            (canvas_raw_r.get_top_right().min(canvas_max_r) - canvas_inset)
                                 .max(0.0),
-                            (canvas_raw_r.get_bottom_left().min(canvas_max_r) - canvas_bw).max(0.0),
+                            (canvas_raw_r.get_bottom_right().min(canvas_max_r) - canvas_inset)
+                                .max(0.0),
+                            (canvas_raw_r.get_bottom_left().min(canvas_max_r) - canvas_inset)
+                                .max(0.0),
                         );
                         if canvas_inner_r.max_radius() > 0.25 {
                             display_list.push(DrawCommand::PushRoundedClip {
@@ -3115,6 +3205,17 @@ impl PaintPass {
                             }
                         }
                         display_list.push(DrawCommand::PopClip);
+                        if canvas_bw > 0.0 && canvas_raw_r.max_radius() > 0.0 {
+                            let mut canvas_border: Border = paint.get_border();
+                            canvas_border
+                                .set_color(canvas_border.get_color().multiply_alpha(opacity));
+                            display_list.push(DrawCommand::FillRoundedRect {
+                                rect: bounds,
+                                color: COLOR_TRANSPARENT,
+                                radius: canvas_raw_r,
+                                border: canvas_border,
+                            });
+                        }
                     } else if *caching == CanvasCaching::DynamicPerFrame {
                         *scratch.saw_canvas = true;
                     }
@@ -3122,22 +3223,21 @@ impl PaintPass {
                 NodeKind::View | NodeKind::ScrollView | NodeKind::Portal | NodeKind::Fragment => {}
             }
         }
-        let vp: Size = display_list.get_viewport();
-        let show_scrollbar: bool = vp.get_width().min(vp.get_height()) >= 540.0;
-        let wants_scrollbar: bool = show_scrollbar
-            && layout.get_overflow() == Overflow::Scroll
-            && bounds.get_height() > 24.0;
-        let emit_clip: bool = clipped && (child_count > 0 || wants_scrollbar);
         let clip_push_idx: usize = display_list.len();
         let clip_saved_digest: (u64, u64) = display_list.snapshot_digest_state();
         if emit_clip {
-            let bw: f32 = paint.get_border().get_width();
-            let clip_rect: Rect = if bw > 0.0 {
+            let border_width: f32 = paint.get_border().get_width();
+            let border_inset: f32 = if border_width > 0.0 {
+                ((border_width * scale).ceil().max(1.0)) * inv_scale
+            } else {
+                0.0
+            };
+            let clip_rect: Rect = if border_inset > 0.0 {
                 Rect::new(
-                    bounds.get_x() + bw,
-                    bounds.get_y() + bw,
-                    (bounds.get_width() - bw * 2.0).max(0.0),
-                    (bounds.get_height() - bw * 2.0).max(0.0),
+                    bounds.get_x() + border_inset,
+                    bounds.get_y() + border_inset,
+                    (bounds.get_width() - border_inset * 2.0).max(0.0),
+                    (bounds.get_height() - border_inset * 2.0).max(0.0),
                 )
             } else {
                 bounds
@@ -3147,10 +3247,10 @@ impl PaintPass {
                 .max(0.0);
             let raw_r: CornerRadius = paint.get_radius();
             let inner_r: CornerRadius = CornerRadius::new(
-                (raw_r.get_top_left().min(max_r) - bw).max(0.0),
-                (raw_r.get_top_right().min(max_r) - bw).max(0.0),
-                (raw_r.get_bottom_right().min(max_r) - bw).max(0.0),
-                (raw_r.get_bottom_left().min(max_r) - bw).max(0.0),
+                (raw_r.get_top_left().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_top_right().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_bottom_right().min(max_r) - border_inset).max(0.0),
+                (raw_r.get_bottom_left().min(max_r) - border_inset).max(0.0),
             );
             if inner_r.max_radius() > 0.25 {
                 display_list.push(DrawCommand::PushRoundedClip {
@@ -3183,16 +3283,19 @@ impl PaintPass {
             } else {
                 let sort_start: usize = scratch.z_sort.len();
                 for (idx, cid) in tree.children_iter(node_id).enumerate() {
-                    if let Some(c) = tree.get_node(cid) {
+                    if let Some(char_item) = tree.get_node(cid) {
                         scratch
                             .z_sort
-                            .push((c.style_ref().layout.get_z_index(), idx, cid));
+                            .push((char_item.style_ref().layout.get_z_index(), idx, cid));
                     }
                 }
                 let sort_end: usize = scratch.z_sort.len();
                 scratch.z_sort[sort_start..sort_end].sort_by(
-                    |a: &(i32, usize, NodeId), b: &(i32, usize, NodeId)| {
-                        a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+                    |target_node_id: &(i32, usize, NodeId), element_id: &(i32, usize, NodeId)| {
+                        target_node_id
+                            .0
+                            .cmp(&element_id.0)
+                            .then_with(|| target_node_id.1.cmp(&element_id.1))
                     },
                 );
                 for slot_idx in sort_start..sort_end {
@@ -3211,23 +3314,23 @@ impl PaintPass {
             }
         }
         if wants_scrollbar {
-            let lbox: &LayoutBox = &node.layout_box;
+            let computed_box: &LayoutBox = &node.layout_box;
             let border_w: f32 = paint.get_border().get_width();
             let inner_x: f32 = bounds.get_x() + border_w;
             let inner_y: f32 = bounds.get_y() + border_w;
             let inner_w: f32 = (bounds.get_width() - border_w * 2.0).max(1.0);
             let inner_h: f32 = (bounds.get_height() - border_w * 2.0).max(1.0);
-            let view_w: f32 = lbox.get_content_bounds().get_width().max(1.0);
-            let view_h: f32 = lbox.get_content_bounds().get_height().max(1.0);
+            let view_w: f32 = computed_box.get_content_bounds().get_width().max(1.0);
+            let view_h: f32 = computed_box.get_content_bounds().get_height().max(1.0);
             let (scroll_y, total_h): (f32, f32) = match node.virtual_scroll_metrics() {
                 Some((vy, vh)) => (vy, vh),
                 None => (
-                    lbox.get_scroll_offset().get_y(),
-                    lbox.get_content_size().get_height(),
+                    computed_box.get_scroll_offset().get_y(),
+                    computed_box.get_content_size().get_height(),
                 ),
             };
-            let scroll_x: f32 = lbox.get_scroll_offset().get_x();
-            let total_w: f32 = lbox.get_content_size().get_width();
+            let scroll_x: f32 = computed_box.get_scroll_offset().get_x();
+            let total_w: f32 = computed_box.get_content_size().get_width();
             let max_scroll_y: f32 = (total_h - view_h).max(0.0);
             let max_scroll_x: f32 = (total_w - view_w).max(0.0);
             let has_v_bar: bool = max_scroll_y > 1.0;
@@ -3307,8 +3410,28 @@ impl PaintPass {
         if emit_clip {
             if display_list.len() == clip_push_idx + 1 {
                 display_list.pop_empty_clip(clip_saved_digest);
+                if self_visible && defer_rounded_border && !has_canvas_clip {
+                    let mut outer_border: Border = paint.get_border();
+                    outer_border.set_color(outer_border.get_color().multiply_alpha(opacity));
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: bounds,
+                        color: COLOR_TRANSPARENT,
+                        radius: paint.get_radius(),
+                        border: outer_border,
+                    });
+                }
             } else {
                 display_list.push(DrawCommand::PopClip);
+                if self_visible && has_rounded_border && !has_canvas_clip {
+                    let mut outer_border: Border = paint.get_border();
+                    outer_border.set_color(outer_border.get_color().multiply_alpha(opacity));
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: bounds,
+                        color: COLOR_TRANSPARENT,
+                        radius: paint.get_radius(),
+                        border: outer_border,
+                    });
+                }
             }
         }
         if let Some((cmd_start, slot_idx, geom_hash, style_text_hash)) = frag_capture

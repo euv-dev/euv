@@ -29,20 +29,20 @@ pub fn concentric_radius(outer: f32, inset: f32) -> f32 {
 ///
 /// - `f32` - Linear channel intensity in `[0.0, 1.0]`.
 pub(crate) const fn srgb_channel_to_linear(channel: u8) -> f32 {
-    let c: f32 = channel as f32 / 255.0;
-    if c <= 0.04045 {
-        return c / 12.92;
+    let char_item: f32 = channel as f32 / 255.0;
+    if char_item <= 0.04045 {
+        return char_item / 12.92;
     }
-    let x: f32 = (c + 0.055) / 1.055;
-    let x2: f32 = x * x;
-    let mut y: f32 = 0.75;
+    let pos_x: f32 = (char_item + 0.055) / 1.055;
+    let x2: f32 = pos_x * pos_x;
+    let mut pos_y: f32 = 0.75;
     let mut step: usize = 0;
     while step < 12 {
-        let y4: f32 = y * y * y * y;
-        y = (4.0 * y + x2 / y4) * 0.2;
+        let y4: f32 = pos_y * pos_y * pos_y * pos_y;
+        pos_y = (4.0 * pos_y + x2 / y4) * 0.2;
         step += 1;
     }
-    x2 * y
+    x2 * pos_y
 }
 
 /// Computes the WCAG 2.1 relative luminance from 8-bit sRGB channels in `const` contexts.
@@ -57,10 +57,10 @@ pub(crate) const fn srgb_channel_to_linear(channel: u8) -> f32 {
 ///
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
 #[must_use]
-pub const fn relative_luminance_rgb(r: u8, g: u8, b: u8) -> f32 {
-    0.2126 * srgb_channel_to_linear(r)
-        + 0.7152 * srgb_channel_to_linear(g)
-        + 0.0722 * srgb_channel_to_linear(b)
+pub const fn relative_luminance_rgb(red_val: u8, green_val: u8, blue_val: u8) -> f32 {
+    0.2126 * srgb_channel_to_linear(red_val)
+        + 0.7152 * srgb_channel_to_linear(green_val)
+        + 0.0722 * srgb_channel_to_linear(blue_val)
 }
 
 /// Computes the WCAG 2.1 contrast ratio between two opaque 24-bit RGB hex colors in `const` contexts.
@@ -103,7 +103,7 @@ pub const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
 #[must_use]
 pub fn relative_luminance(color: Color) -> f32 {
-    relative_luminance_rgb(color.get_r(), color.get_g(), color.get_b())
+    relative_luminance_rgb(color.get_red(), color.get_green(), color.get_blue())
 }
 
 /// Composites a (possibly translucent) foreground color over an opaque background (source-over).
@@ -118,18 +118,43 @@ pub fn relative_luminance(color: Color) -> f32 {
 /// - `Color` - Opaque composited color.
 #[must_use]
 pub fn blend_over(fg: Color, bg: Color) -> Color {
-    let a: f32 = fg.get_a() as f32 / 255.0;
-    let inv_a: f32 = 1.0 - a;
-    let r: u8 = (fg.get_r() as f32 * a + bg.get_r() as f32 * inv_a)
+    let alpha_val: f32 = fg.get_alpha() as f32 / 255.0;
+    let inv_a: f32 = 1.0 - alpha_val;
+    let red_val: u8 = (fg.get_red() as f32 * alpha_val + bg.get_red() as f32 * inv_a)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let g: u8 = (fg.get_g() as f32 * a + bg.get_g() as f32 * inv_a)
+    let green_val: u8 = (fg.get_green() as f32 * alpha_val + bg.get_green() as f32 * inv_a)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let b: u8 = (fg.get_b() as f32 * a + bg.get_b() as f32 * inv_a)
+    let blue_val: u8 = (fg.get_blue() as f32 * alpha_val + bg.get_blue() as f32 * inv_a)
         .round()
         .clamp(0.0, 255.0) as u8;
-    Color::rgba(r, g, b, 255)
+    Color::rgba(red_val, green_val, blue_val, 255)
+}
+
+/// Linearly mixes two opaque RGB colors in `const` contexts using an 8-bit weight `rhs_weight` in `0..=255`.
+///
+/// # Arguments
+///
+/// - `Color` - Base color (`weight = 255 - rhs_weight`).
+/// - `Color` - Target color (`weight = rhs_weight`).
+/// - `u8` - Interpolation factor toward `rhs` (`0` = `lhs`, `255` = `rhs`).
+///
+/// # Returns
+///
+/// - `Color` - Opaque interpolated color.
+#[must_use]
+pub const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
+    let lhs_rgba: [u8; 4] = lhs.to_rgba_bytes();
+    let rhs_rgba: [u8; 4] = rhs.to_rgba_bytes();
+    let w_rhs: u32 = rhs_weight as u32;
+    let w_lhs: u32 = 255_u32.saturating_sub(w_rhs);
+    let red: u8 = (((lhs_rgba[0] as u32) * w_lhs + (rhs_rgba[0] as u32) * w_rhs + 127) / 255) as u8;
+    let green: u8 =
+        (((lhs_rgba[1] as u32) * w_lhs + (rhs_rgba[1] as u32) * w_rhs + 127) / 255) as u8;
+    let blue: u8 =
+        (((lhs_rgba[2] as u32) * w_lhs + (rhs_rgba[2] as u32) * w_rhs + 127) / 255) as u8;
+    Color::rgba(red, green, blue, 255)
 }
 
 /// Computes the WCAG 2.1 contrast ratio between two colors (`1.0` = identical, `21.0` = black on white).

@@ -5,33 +5,34 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
     let page_title: Signal<String> = Signal::new("Home".to_string());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let btn_id_str: String = button_test_id.to_string();
     let title_click: Signal<String> = page_title;
     let title_text: Signal<String> = page_title;
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(16.0))
-                .gap(10.0)
-                .background(COLOR_WHITE),
-        );
-        let nav_btn: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .padding(Edges::symmetric(8.0, 14.0))
-                .background(Color::hex(0x18181B))
-                .cursor(CursorIcon::Pointer),
-        );
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(16.0))
+            Gap(10.0)
+            Background(COLOR_WHITE)
+        });
+        let nav_btn: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Padding(Edges::symmetric(8.0, 14.0))
+            Background(Color::hex(0x18181B))
+            CursorIcon::Pointer
+        });
         let nav_lbl: NodeId = ctx.text(
             "Open Orders".to_string(),
-            Style::default().font_size(14.0).color(COLOR_WHITE),
+            style! {
+                FontSize(14.0)
+                TextColor(COLOR_WHITE)
+            },
         );
         ctx.append(nav_btn, nav_lbl);
         let mut nav_a11y: A11yProps = A11yProps::new(A11yRole::Button, "Orders Nav".to_string());
@@ -44,7 +45,10 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
         }
         let heading: NodeId = ctx.text(
             "Home".to_string(),
-            Style::default().font_size(16.0).color(Color::hex(0x18181B)),
+            style! {
+                FontSize(16.0)
+                TextColor(Color::hex(0x18181B))
+            },
         );
         let mut head_a11y: A11yProps =
             A11yProps::new(A11yRole::Heading, "Page Heading".to_string());
@@ -61,16 +65,18 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
         );
         ctx.append(root, nav_btn);
         if duplicate_button {
-            let dup_btn: NodeId = ctx.view(
-                Style::default()
-                    .row()
-                    .padding(Edges::symmetric(8.0, 14.0))
-                    .background(Color::hex(0x27272A))
-                    .cursor(CursorIcon::Pointer),
-            );
+            let dup_btn: NodeId = ctx.view(style! {
+                FlexDirection::Row
+                Padding(Edges::symmetric(8.0, 14.0))
+                Background(Color::hex(0x27272A))
+                CursorIcon::Pointer
+            });
             let dup_lbl: NodeId = ctx.text(
                 "Open Orders Copy".to_string(),
-                Style::default().font_size(14.0).color(COLOR_WHITE),
+                style! {
+                    FontSize(14.0)
+                    TextColor(COLOR_WHITE)
+                },
             );
             ctx.append(dup_btn, dup_lbl);
             let mut dup_a11y: A11yProps =
@@ -391,4 +397,175 @@ fn e2e_fixture_d_first_attempt_timeout_and_clean_retry_classified_flaky() {
     assert_eq!(first_fail.code_value(), Some(E2E_ERR_WAIT_TIMEOUT));
     assert_eq!(result.get_steps()[1].get_status(), UiE2eStepStatus::Failed);
     assert_eq!(result.get_steps()[2].get_status(), UiE2eStepStatus::NotRun);
+}
+
+#[test]
+fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
+    let build_parity_ui: fn() -> (NodeId, Option<AiAppHooks>) =
+        || -> (NodeId, Option<AiAppHooks>) {
+            let status_signal: Signal<String> = Signal::new("Ready".to_string());
+            let status_for_click: Signal<String> = status_signal;
+            let status_for_text: Signal<String> = status_signal;
+            let mut context: Context = current_context();
+            let root_node: NodeId = context.view(style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                Height(Length::Percent(100.0))
+                Padding(Edges::all(12.0))
+                Gap(8.0)
+                Overflow::Scroll
+                Background(COLOR_WHITE)
+            });
+            let mut root_a11y: A11yProps =
+                A11yProps::new(A11yRole::Group, "Parity Scroll Root".to_string());
+            root_a11y.set_hint("test_id:parity.root".to_string());
+            context.set_a11y(root_node, root_a11y);
+            let heading_node: NodeId = context.text(
+                "Cross Platform Suite".to_string(),
+                style! {
+                    FontSize(14.0)
+                    TextColor(Color::hex(0x18181B))
+                },
+            );
+            let mut heading_a11y: A11yProps =
+                A11yProps::new(A11yRole::Heading, "Suite Heading".to_string());
+            heading_a11y.set_hint("test_id:parity.heading".to_string());
+            context.set_a11y(heading_node, heading_a11y);
+            let action_button: NodeId = context.view(style! {
+                FlexDirection::Row
+                Padding(Edges::symmetric(8.0, 12.0))
+                Background(Color::hex(0x2563EB))
+                CursorIcon::Pointer
+            });
+            let button_label: NodeId = context.text(
+                "Confirm".to_string(),
+                style! {
+                    FontSize(13.0)
+                    TextColor(COLOR_WHITE)
+                },
+            );
+            context.append(action_button, button_label);
+            let mut button_a11y: A11yProps =
+                A11yProps::new(A11yRole::Button, "Confirm Action".to_string());
+            button_a11y.set_hint("test_id:parity.confirm".to_string());
+            context.set_a11y(action_button, button_a11y);
+            context.on_click(action_button, move |_: &UiEvent| {
+                let _: bool = status_for_click.set("Confirmed".to_string());
+            });
+            let status_node: NodeId = context.text(
+                "Ready".to_string(),
+                style! {
+                    FontSize(13.0)
+                    TextColor(Color::hex(0x0F766E))
+                },
+            );
+            let mut status_a11y: A11yProps =
+                A11yProps::new(A11yRole::Group, "Execution Status".to_string());
+            status_a11y.set_hint("test_id:parity.status".to_string());
+            context.set_a11y(status_node, status_a11y);
+            let scene_handle: SceneHandle = context.get_scene().clone();
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                scene_handle.bind_text(status_node, move || status_for_text.get())
+            });
+            context.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(status_node, scope);
+                },
+                (),
+            );
+            context.append(root_node, heading_node);
+            context.append(root_node, action_button);
+            context.append(root_node, status_node);
+            (root_node, None)
+        };
+    let verifier: AiCrossPlatformParityVerifier =
+        AiCrossPlatformParityVerifier::for_all_platforms()
+            .require_locator(UiSelector::test_id("parity.heading"))
+            .require_locator(UiSelector::test_id("parity.status"))
+            .require_actionable(UiSelector::test_id("parity.confirm"))
+            .with_action(AiAction::Click {
+                selector: UiSelector::test_id("parity.confirm"),
+            });
+    let report: AiParityAuditReport = verifier.verify(build_parity_ui);
+    assert_eq!(report.get_schema(), AI_PARITY_SCHEMA_V1);
+    assert_eq!(report.get_platforms_tested(), 14);
+    assert!(
+        report.get_passed(),
+        "expected all 14 platforms to pass AI UI parity, mismatches={:?}, entries={:#?}",
+        report.get_mismatches(),
+        report.get_entries()
+    );
+    assert_eq!(report.get_platforms_passed(), 14);
+    for entry in report.get_entries().iter() {
+        assert!(entry.get_passed(), "entry failed: {entry:?}");
+        assert_eq!(entry.get_anomaly_count(), 0);
+        assert_eq!(entry.get_matched_locators(), 2);
+        assert!(entry.get_synced_capture());
+        assert!(entry.get_deterministic_repeat());
+        if entry.get_platform() != UiE2ePlatform::TerminalCli {
+            assert_eq!(
+                entry.get_post_action_states(),
+                &vec!["Cross Platform Suite".to_string(), "Confirmed".to_string()]
+            );
+        }
+        if matches!(
+            entry.get_platform(),
+            UiE2ePlatform::TerminalTui | UiE2ePlatform::TerminalCli
+        ) {
+            let joined_lines: String = entry.get_terminal_lines().join("\n");
+            assert!(joined_lines.contains("Cross Platform Suite"));
+        }
+    }
+    let auto_uri: String = format!("{}://automation/query?test_id=parity.heading", "euv");
+    for &platform in UiE2ePlatform::ALL_PLATFORMS.iter() {
+        reset_reactive_runtime();
+        let mut session: LivePlatformAiSession =
+            LivePlatformAiSession::mount_for_platform(platform, None, || {
+                let (root_id, _): (NodeId, Option<AiAppHooks>) = build_parity_ui();
+                root_id
+            })
+            .unwrap();
+        let json_snap: String =
+            session.handle_json("{\"op\":\"snapshot_v2\",\"include_layout_tree\":true}");
+        assert!(
+            json_snap.contains("\"ok\":true"),
+            "platform={platform:?}: {json_snap}"
+        );
+        let uri_snap: String = session.handle_uri(&auto_uri).unwrap();
+        assert!(
+            uri_snap.contains("Cross Platform Suite"),
+            "platform={platform:?}: {uri_snap}"
+        );
+        let delta_first: AiSchemaResponse = session.handle_request(AiSchemaRequest::QueryDelta {
+            since_revision: 0,
+            fields: Vec::new(),
+        });
+        assert!(delta_first.get_ok());
+        if platform != UiE2ePlatform::TerminalCli {
+            let flow: UiE2eFlowV1 = UiE2eFlowV1::new(
+                "cross-platform-confirm",
+                1,
+                default_target(),
+                vec![
+                    UiE2eStepV1::do_click(
+                        "confirm",
+                        UiE2eLocator::TestId("parity.confirm".to_string()),
+                    ),
+                    UiE2eStepV1::assert_text_equals(
+                        "verify_confirmed",
+                        UiE2eLocator::TestId("parity.status".to_string()),
+                        "Confirmed",
+                    ),
+                ],
+            );
+            let replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.49.0");
+            let run_report: UiE2ePlatformRunReport =
+                session.execute_flow(&flow, &replayer, "live-session-run");
+            assert_eq!(
+                run_report.get_status(),
+                UiE2eAdapterStatus::Pass,
+                "platform={platform:?} report={run_report:?}"
+            );
+        }
+    }
 }

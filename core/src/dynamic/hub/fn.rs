@@ -95,9 +95,9 @@ fn fnv_mix_bytes(bytes: &[u8], hash: &mut u64) {
 #[inline(always)]
 fn fnv_mix_opt_f32(val: Option<f32>, hash: &mut u64) {
     match val {
-        Some(v) => {
+        Some(item_val) => {
             fnv_mix_byte(1, hash);
-            fnv_mix_bytes(&v.to_bits().to_le_bytes(), hash);
+            fnv_mix_bytes(&item_val.to_bits().to_le_bytes(), hash);
         }
         None => fnv_mix_byte(0, hash),
     }
@@ -112,9 +112,9 @@ fn fnv_mix_opt_f32(val: Option<f32>, hash: &mut u64) {
 #[inline(always)]
 fn fnv_mix_opt_u32(val: Option<u32>, hash: &mut u64) {
     match val {
-        Some(v) => {
+        Some(item_val) => {
             fnv_mix_byte(1, hash);
-            fnv_mix_bytes(&v.to_le_bytes(), hash);
+            fnv_mix_bytes(&item_val.to_le_bytes(), hash);
         }
         None => fnv_mix_byte(0, hash),
     }
@@ -148,21 +148,21 @@ fn hash_node_spec(spec: &DynamicNodeSpec, hash: &mut u64) {
         fnv_mix_byte(0, hash);
     }
     fnv_mix_bytes(spec.get_payload().as_bytes(), hash);
-    let st: DynamicStyleSpec = spec.get_style();
-    fnv_mix_opt_f32(st.width_px(), hash);
-    fnv_mix_opt_f32(st.height_px(), hash);
-    fnv_mix_byte(u8::from(st.get_full_width()), hash);
-    fnv_mix_opt_f32(st.padding_px(), hash);
-    fnv_mix_opt_f32(st.gap_px(), hash);
-    fnv_mix_opt_f32(st.radius_px(), hash);
-    fnv_mix_opt_f32(st.font_size_px(), hash);
-    fnv_mix_byte(u8::from(st.get_bold()), hash);
-    fnv_mix_opt_u32(st.background_hex_value(), hash);
-    fnv_mix_opt_u32(st.color_hex_value(), hash);
-    fnv_mix_opt_f32(st.border_width_px(), hash);
-    fnv_mix_opt_u32(st.border_hex_value(), hash);
-    fnv_mix_bytes(&st.get_columns().to_le_bytes(), hash);
-    fnv_mix_bytes(&st.get_flex_grow().to_bits().to_le_bytes(), hash);
+    let node_style: DynamicStyleSpec = spec.get_style();
+    fnv_mix_opt_f32(node_style.width_px(), hash);
+    fnv_mix_opt_f32(node_style.height_px(), hash);
+    fnv_mix_byte(u8::from(node_style.get_full_width()), hash);
+    fnv_mix_opt_f32(node_style.padding_px(), hash);
+    fnv_mix_opt_f32(node_style.gap_px(), hash);
+    fnv_mix_opt_f32(node_style.radius_px(), hash);
+    fnv_mix_opt_f32(node_style.font_size_px(), hash);
+    fnv_mix_byte(u8::from(node_style.get_bold()), hash);
+    fnv_mix_opt_u32(node_style.background_hex_value(), hash);
+    fnv_mix_opt_u32(node_style.color_hex_value(), hash);
+    fnv_mix_opt_f32(node_style.border_width_px(), hash);
+    fnv_mix_opt_u32(node_style.border_hex_value(), hash);
+    fnv_mix_bytes(&node_style.get_columns().to_le_bytes(), hash);
+    fnv_mix_bytes(&node_style.get_flex_grow().to_bits().to_le_bytes(), hash);
     let child_len: u32 = spec.get_children().len() as u32;
     fnv_mix_bytes(&child_len.to_le_bytes(), hash);
     for child in spec.get_children().iter() {
@@ -190,7 +190,7 @@ fn mount_dynamic_spec_in_tree(
     hub: &DynamicUpdateHub,
     child_stack: &mut Vec<NodeId>,
 ) -> NodeId {
-    let st: DynamicStyleSpec = spec.get_style();
+    let node_style: DynamicStyleSpec = spec.get_style();
     let mark: usize = child_stack.len();
     let node_id: NodeId = match spec.get_kind() {
         DynamicNodeKind::Column => {
@@ -199,8 +199,8 @@ fn mount_dynamic_spec_in_tree(
             style
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Column);
-            st.apply_in_place(&mut style);
-            if st.gap_px().is_none() {
+            node_style.apply_in_place(&mut style);
+            if node_style.gap_px().is_none() {
                 let layout: &mut LayoutStyle = style.get_mut_layout();
                 layout.set_row_gap(DYNAMIC_DEFAULT_CARD_GAP);
                 layout.set_column_gap(DYNAMIC_DEFAULT_CARD_GAP);
@@ -215,8 +215,8 @@ fn mount_dynamic_spec_in_tree(
             layout.set_flex_wrap(FlexWrap::Wrap);
             layout.set_width(Length::Percent(100.0));
             layout.set_align_items(AlignItems::Center);
-            st.apply_in_place(&mut style);
-            if st.gap_px().is_none() {
+            node_style.apply_in_place(&mut style);
+            if node_style.gap_px().is_none() {
                 let layout_mut: &mut LayoutStyle = style.get_mut_layout();
                 layout_mut.set_row_gap(DYNAMIC_DEFAULT_CARD_GAP);
                 layout_mut.set_column_gap(DYNAMIC_DEFAULT_CARD_GAP);
@@ -224,8 +224,8 @@ fn mount_dynamic_spec_in_tree(
             tree.create_view(style)
         }
         DynamicNodeKind::Grid => {
-            let cols: u16 = if st.get_columns() > 0 {
-                st.get_columns()
+            let cols: u16 = if node_style.get_columns() > 0 {
+                node_style.get_columns()
             } else {
                 DYNAMIC_DEFAULT_GRID_COLUMNS
             };
@@ -234,8 +234,8 @@ fn mount_dynamic_spec_in_tree(
             layout.set_display(Display::Grid);
             layout.set_grid_columns(cols.max(1));
             layout.set_width(Length::Percent(100.0));
-            st.apply_in_place(&mut style);
-            if st.gap_px().is_none() {
+            node_style.apply_in_place(&mut style);
+            if node_style.gap_px().is_none() {
                 let layout_mut: &mut LayoutStyle = style.get_mut_layout();
                 layout_mut.set_row_gap(DYNAMIC_DEFAULT_CARD_GAP);
                 layout_mut.set_column_gap(DYNAMIC_DEFAULT_CARD_GAP);
@@ -244,7 +244,7 @@ fn mount_dynamic_spec_in_tree(
         }
         DynamicNodeKind::View => {
             let mut style: Style = Style::default();
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             tree.create_view(style)
         }
         DynamicNodeKind::Card => {
@@ -260,11 +260,11 @@ fn mount_dynamic_spec_in_tree(
             paint.set_background(Some(Color::hex(DYNAMIC_CARD_BG_HEX)));
             paint.set_border(Border::new(1.0, Color::hex(DYNAMIC_CARD_BORDER_HEX)));
             paint.set_radius(CornerRadius::all(DYNAMIC_DEFAULT_CARD_RADIUS));
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             let card: NodeId = tree.create_view(style);
             if !spec.get_text().is_empty() {
                 let title_color: Color =
-                    Color::hex(st.color_hex_value().unwrap_or(DYNAMIC_TEXT_FG_HEX));
+                    Color::hex(node_style.color_hex_value().unwrap_or(DYNAMIC_TEXT_FG_HEX));
                 let mut title_style: Style = Style::default();
                 let text_st: &mut TextStyle = title_style.get_mut_text();
                 text_st.set_font_size(16.0);
@@ -281,7 +281,7 @@ fn mount_dynamic_spec_in_tree(
             let text_st: &mut TextStyle = style.get_mut_text();
             text_st.set_font_size(DYNAMIC_DEFAULT_FONT_SIZE);
             text_st.set_color(Color::hex(DYNAMIC_TEXT_FG_HEX));
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             tree.create_text(spec.get_text().clone(), style)
         }
         DynamicNodeKind::Button => {
@@ -303,11 +303,11 @@ fn mount_dynamic_spec_in_tree(
             text_st.set_color(Color::hex(DYNAMIC_BUTTON_FG_HEX));
             text_st.set_font_size(13.0);
             text_st.set_weight(FontWeight::Medium);
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             let label_color: Color = style.text_ref().get_color();
             let label_font_size: f32 = style.text_ref().get_font_size();
             let label_weight: FontWeight = style.text_ref().get_weight();
-            let btn: NodeId = tree.create_view(style);
+            let target_node_id: NodeId = tree.create_view(style);
             let mut label_style: Style = Style::default();
             label_style
                 .get_mut_layout()
@@ -318,15 +318,15 @@ fn mount_dynamic_spec_in_tree(
             lbl_text.set_weight(label_weight);
             lbl_text.set_align(TextAlign::Center);
             lbl_text.set_overflow(TextOverflow::Ellipsis);
-            let lbl: NodeId = tree.create_text(spec.get_text().clone(), label_style);
-            child_stack.push(lbl);
-            if let Some(node) = tree.get_node_mut(btn) {
+            let element_id: NodeId = tree.create_text(spec.get_text().clone(), label_style);
+            child_stack.push(element_id);
+            if let Some(node) = tree.get_node_mut(target_node_id) {
                 node.set_a11y(Some(A11yProps::new(
                     A11yRole::Button,
                     spec.get_text().clone(),
                 )));
             }
-            btn
+            target_node_id
         }
         DynamicNodeKind::Badge => {
             let mut style: Style = Style::default();
@@ -342,7 +342,7 @@ fn mount_dynamic_spec_in_tree(
             text_st.set_color(Color::hex(DYNAMIC_BADGE_FG_HEX));
             text_st.set_font_size(12.0);
             text_st.set_weight(FontWeight::SemiBold);
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             let label_color: Color = style.text_ref().get_color();
             let label_font_size: f32 = style.text_ref().get_font_size();
             let label_weight: FontWeight = style.text_ref().get_weight();
@@ -352,8 +352,8 @@ fn mount_dynamic_spec_in_tree(
             lbl_text.set_color(label_color);
             lbl_text.set_font_size(label_font_size);
             lbl_text.set_weight(label_weight);
-            let lbl: NodeId = tree.create_text(spec.get_text().clone(), label_style);
-            child_stack.push(lbl);
+            let label_text: NodeId = tree.create_text(spec.get_text().clone(), label_style);
+            child_stack.push(label_text);
             pill
         }
         DynamicNodeKind::Divider => {
@@ -364,7 +364,7 @@ fn mount_dynamic_spec_in_tree(
             style
                 .get_mut_paint()
                 .set_background(Some(Color::hex(DYNAMIC_DIVIDER_HEX)));
-            st.apply_in_place(&mut style);
+            node_style.apply_in_place(&mut style);
             tree.create_view(style)
         }
     };

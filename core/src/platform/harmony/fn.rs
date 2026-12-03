@@ -493,11 +493,13 @@ pub fn harmony_copy_rgba_to_strided_buffer(
         return 0;
     }
     let (x0, y0, x1, y1): (u32, u32, u32, u32) = match dirty_rect {
-        Some(r) => {
-            let rx0: u32 = (r.get_x().floor().max(0.0) as u32).min(copy_w);
-            let ry0: u32 = (r.get_y().floor().max(0.0) as u32).min(copy_h);
-            let rx1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(copy_w);
-            let ry1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(copy_h);
+        Some(red_val) => {
+            let rx0: u32 = (red_val.get_x().floor().max(0.0) as u32).min(copy_w);
+            let ry0: u32 = (red_val.get_y().floor().max(0.0) as u32).min(copy_h);
+            let rx1: u32 =
+                ((red_val.get_x() + red_val.get_width()).ceil().max(0.0) as u32).min(copy_w);
+            let ry1: u32 =
+                ((red_val.get_y() + red_val.get_height()).ceil().max(0.0) as u32).min(copy_h);
             if rx1 <= rx0 || ry1 <= ry0 {
                 return 0;
             }
@@ -761,11 +763,11 @@ pub(crate) fn harmony_present_native_window(
                 ));
             }
             let damage_rect: OhRegionRect = match dirty_rect {
-                Some(r) => OhRegionRect {
-                    x: r.get_x().floor().max(0.0) as i32,
-                    y: r.get_y().floor().max(0.0) as i32,
-                    w: r.get_width().ceil().max(1.0) as u32,
-                    h: r.get_height().ceil().max(1.0) as u32,
+                Some(dirty_bounds) => OhRegionRect {
+                    origin_x: dirty_bounds.get_x().floor().max(0.0) as i32,
+                    origin_y: dirty_bounds.get_y().floor().max(0.0) as i32,
+                    width: dirty_bounds.get_width().ceil().max(1.0) as u32,
+                    height: dirty_bounds.get_height().ceil().max(1.0) as u32,
                 },
                 None => OhRegionRect::default(),
             };

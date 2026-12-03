@@ -4,14 +4,14 @@ use super::*;
 ///
 /// # Arguments
 ///
-/// - `C` - Owned component implementing `Component`.
+/// - `CodeValue` - Owned component implementing `Component`.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted root scene node handle.
-pub fn mount_component<C>(component: C) -> NodeId
+pub fn mount_component<CodeValue>(component: CodeValue) -> NodeId
 where
-    C: Component,
+    CodeValue: Component,
 {
     component.mount()
 }

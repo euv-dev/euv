@@ -14,11 +14,11 @@ impl Parse for ViewMacroInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         if input.peek(Token![in]) {
             let in_tok: Token![in] = input.parse()?;
-            return Err(Error::new(in_tok.span(), ERR_LEGACY_VIEW_CTX));
+            return Err(Error::new(in_tok.span(), ERR_LEGACY_VIEW_CONTEXT));
         }
         if input.peek(Ident) && input.peek2(Token![,]) {
             let legacy_ctx: Ident = input.parse()?;
-            return Err(Error::new(legacy_ctx.span(), ERR_LEGACY_VIEW_CTX));
+            return Err(Error::new(legacy_ctx.span(), ERR_LEGACY_VIEW_CONTEXT));
         }
         let roots: Vec<ViewNode> = parse_node_list(input)?;
         Ok(Self { roots })
@@ -252,32 +252,24 @@ impl Parse for ViewElement {
                     let name: Ident = content.parse()?;
                     let _: Token![:] = content.parse()?;
                     if name == PROP_STYLE && content.peek(Brace) {
-                        let style_buf: ParseBuffer<'_>;
-                        braced!(style_buf in content);
-                        let stmts: Vec<StyleStmt> = parse_style_stmts(&style_buf)?;
-                        if content.peek(Token![;]) {
-                            let semi: Token![;] = content.parse()?;
-                            return Err(Error::new(semi.span(), ERR_VIEW_UNEXPECTED_SEMI));
-                        }
-                        props.push(ViewProp {
-                            name,
-                            value: ViewPropValue::StyleBlock(stmts),
-                        });
-                    } else {
-                        let raw_value: Expr = Expr::parse_without_eager_brace(&content)?;
-                        if content.peek(Token![;]) {
-                            let semi: Token![;] = content.parse()?;
-                            return Err(Error::new(semi.span(), ERR_VIEW_UNEXPECTED_SEMI));
-                        }
-                        let (value, trailing_spread): (Expr, Option<ViewNode>) =
-                            split_trailing_line_spread(raw_value);
-                        props.push(ViewProp {
-                            name,
-                            value: ViewPropValue::Expr(Box::new(value)),
-                        });
-                        if let Some(spread_node) = trailing_spread {
-                            children.push(spread_node);
-                        }
+                        return Err(Error::new(name.span(), ERR_INLINE_STYLE_FORBIDDEN));
+                    }
+                    let raw_value: Expr = Expr::parse_without_eager_brace(&content)?;
+                    if content.peek(Token![;]) {
+                        let semi: Token![;] = content.parse()?;
+                        return Err(Error::new(semi.span(), ERR_VIEW_UNEXPECTED_SEMI));
+                    }
+                    let (value, trailing_spread): (Expr, Option<ViewNode>) =
+                        split_trailing_line_spread(raw_value);
+                    if name == PROP_STYLE && is_forbidden_inline_style_expr(&value) {
+                        return Err(Error::new(value.span(), ERR_INLINE_STYLE_FORBIDDEN));
+                    }
+                    props.push(ViewProp {
+                        name,
+                        value: Box::new(value),
+                    });
+                    if let Some(spread_node) = trailing_spread {
+                        children.push(spread_node);
                     }
                 } else if is_component
                     && content.peek(Ident)

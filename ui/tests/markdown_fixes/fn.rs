@@ -13,7 +13,7 @@ fn collect_md_files(dir: &Path, out: &mut Vec<PathBuf>) {
             collect_md_files(&path, out);
         } else if path
             .extension()
-            .and_then(|e: &OsStr| e.to_str())
+            .and_then(|event_ref: &OsStr| event_ref.to_str())
             .is_some_and(|ext: &str| ext.eq_ignore_ascii_case("md"))
         {
             out.push(path);
@@ -73,9 +73,9 @@ fn utf8_char_boundary_autolink_and_code_highlight_never_panic() {
         parse_markdown_blocks(&format!("```rust\n{tricky_code}\n```"));
     assert_eq!(blocks.len(), 1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let _: NodeId = app.mount(move || {
         EuvCodeBlock::new(tricky_code.to_string(), tokens)
             .language("rust")
@@ -95,30 +95,30 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
     };
     let item_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(items[0].get_text().as_str());
     assert!(item_inlines.iter().any(|seg: &EuvMarkdownInline| {
-        matches!(seg, EuvMarkdownInline::Code(c) if c == "php webman build:bin")
+        matches!(seg, EuvMarkdownInline::Code(char_item_secondary) if char_item_secondary == "php webman build:bin")
     }));
     assert!(item_inlines.iter().any(|seg: &EuvMarkdownInline| {
-        matches!(seg, EuvMarkdownInline::Code(c) if c == "phar.readonly=0")
+        matches!(seg, EuvMarkdownInline::Code(char_item_next) if char_item_next == "phar.readonly=0")
     }));
     assert!(item_inlines.iter().any(|seg: &EuvMarkdownInline| {
-        matches!(seg, EuvMarkdownInline::Bold(b) if b.contains("编译失败") && !b.contains('`'))
+        matches!(seg, EuvMarkdownInline::Bold(byte_val) if byte_val.contains("编译失败") && !byte_val.contains('`'))
     }));
     for seg in item_inlines.iter() {
         match seg {
-            EuvMarkdownInline::Text(s)
-            | EuvMarkdownInline::Bold(s)
-            | EuvMarkdownInline::Italic(s)
-            | EuvMarkdownInline::BoldItalic(s)
-            | EuvMarkdownInline::Strike(s)
-            | EuvMarkdownInline::Highlight(s) => {
-                assert!(!s.contains('`'), "leaked raw backtick in {seg:?}");
+            EuvMarkdownInline::Text(source_val)
+            | EuvMarkdownInline::Bold(source_val)
+            | EuvMarkdownInline::Italic(source_val)
+            | EuvMarkdownInline::BoldItalic(source_val)
+            | EuvMarkdownInline::Strike(source_val)
+            | EuvMarkdownInline::Highlight(source_val) => {
+                assert!(!source_val.contains('`'), "leaked raw backtick in {seg:?}");
             }
             _ => {}
         }
     }
     let multi_tick: Vec<EuvMarkdownInline> = parse_markdown_inlines("Use ``foo ` bar`` cleanly");
     assert!(multi_tick.iter().any(|seg: &EuvMarkdownInline| {
-        matches!(seg, EuvMarkdownInline::Code(c) if c == "foo ` bar")
+        matches!(seg, EuvMarkdownInline::Code(char_item_alt) if char_item_alt == "foo ` bar")
     }));
     let linked_badge: Vec<EuvMarkdownInline> = parse_markdown_inlines(
         "[![crates.io](https://flat.badgen.net/crates/v/euv)](https://crates.io/crates/euv)",
@@ -143,9 +143,9 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
         )
     }));
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let doc_src: String = "## `Charset` Heading\n\nSee [`ctares`](https://example.com) and **`php webman build:bin` 编译失败**.".to_string();
     let root_id: NodeId = app.mount(move || EuvMarkdown::new(doc_src, tokens).mount());
     let _: FrameStats = app.step_frame().expect("frame");
@@ -156,11 +156,25 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
         },
         (),
     );
-    assert!(texts.iter().any(|t: &String| t == "Charset"));
-    assert!(texts.iter().any(|t: &String| t == "ctares"));
-    assert!(texts.iter().any(|t: &String| t == "php webman build:bin"));
     assert!(
-        !texts.iter().any(|t: &String| t.contains('`')),
+        texts
+            .iter()
+            .any(|label_str: &String| label_str == "Charset")
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|content_text: &String| content_text == "ctares")
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|time_step: &String| time_step == "php webman build:bin")
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|token_val: &String| token_val.contains('`')),
         "rendered scene leaked raw backticks: {texts:?}"
     );
 }
@@ -200,7 +214,7 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
                         total_inlines += parsed.len();
                         if it.get_text().contains("php webman build:bin") {
                             assert!(parsed.iter().any(|seg: &EuvMarkdownInline| {
-                                matches!(seg, EuvMarkdownInline::Code(c) if c == "php webman build:bin")
+                                matches!(seg, EuvMarkdownInline::Code(char_item_secondary) if char_item_secondary == "php webman build:bin")
                             }));
                         }
                     }
@@ -211,8 +225,8 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
                     }
                 }
                 EuvMarkdownBlock::Table { headers, rows, .. } => {
-                    for h in headers.iter() {
-                        total_inlines += parse_markdown_inlines(h).len();
+                    for height_val in headers.iter() {
+                        total_inlines += parse_markdown_inlines(height_val).len();
                     }
                     for row in rows.iter() {
                         for cell in row.iter() {
@@ -260,9 +274,9 @@ fn markdown_asset_url_resolution_and_native_image_node_rendering() {
     let sample_buf: ImageBuffer = ImageBuffer::new(64, 32, vec![200u8; 64 * 32 * 4]);
     cache_network_image("./img/demo.png", sample_buf);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let root_id: NodeId = app.mount(move || {
         EuvMarkdown::new("![Demo Caption](/img/demo.png)".to_string(), tokens)
             .asset_base("./")
@@ -279,26 +293,32 @@ fn markdown_asset_url_resolution_and_native_image_node_rendering() {
     );
     assert_eq!(img_count, 1);
     assert!(
-        !texts.iter().any(|t: &String| t.contains("/img/demo.png")),
+        !texts
+            .iter()
+            .any(|label_str: &String| label_str.contains("/img/demo.png")),
         "raw URL must not be dumped as visible text: {texts:?}"
     );
-    assert!(texts.iter().any(|t: &String| t == "Demo Caption"));
+    assert!(
+        texts
+            .iter()
+            .any(|content_text: &String| content_text == "Demo Caption")
+    );
     clear_network_image_cache();
 }
 
-fn click_in_app(app: &mut App, pt: Point) {
+fn click_in_app(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("click frame");
 }
@@ -306,22 +326,22 @@ fn click_in_app(app: &mut App, pt: Point) {
 fn find_a11y_center_in_app(app: &App, role: A11yRole, label: &str) -> Option<Point> {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                if let Some(a11y) = n.a11y_props_ref()
+                if let Some(a11y) = item_count.a11y_props_ref()
                     && a11y.get_role() == role
                     && a11y.get_label() == label
                 {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                    if let Some(b) = tree.node_screen_bounds(nid)
-                        && b.get_width() > 0.5
-                        && b.get_height() > 0.5
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                    if let Some(blue_val) = tree.node_screen_bounds(nid)
+                        && blue_val.get_width() > 0.5
+                        && blue_val.get_height() > 0.5
                     {
                         return Some(Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            blue_val.get_x() + blue_val.get_width() * 0.5,
+                            blue_val.get_y() + blue_val.get_height() * 0.5,
                         ));
                     }
                 }
@@ -335,16 +355,19 @@ fn find_a11y_center_in_app(app: &App, role: A11yRole, label: &str) -> Option<Poi
 fn find_active_lightbox_portal(app: &App) -> Option<NodeId> {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                if matches!(n.get_kind(), NodeKind::Portal)
-                    && n.a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == MD_LIGHTBOX_A11Y_PREVIEW)
-                    && n.style_ref().get_layout().get_display() == Display::Flex
+                if matches!(item_count.get_kind(), NodeKind::Portal)
+                    && item_count
+                        .a11y_props_ref()
+                        .is_some_and(|alpha_val: &A11yProps| {
+                            alpha_val.get_label() == MD_LIGHTBOX_A11Y_PREVIEW
+                        })
+                    && item_count.style_ref().get_layout().get_display() == Display::Flex
                 {
-                    return Some(NodeId::new(idx as u32, n.get_generation()));
+                    return Some(NodeId::new(idx as u32, item_count.get_generation()));
                 }
             }
             None
@@ -354,8 +377,8 @@ fn find_active_lightbox_portal(app: &App) -> Option<NodeId> {
 }
 
 fn find_first_image_in_subtree(tree: &SceneTree, node_id: NodeId) -> Option<NodeId> {
-    if let Some(n) = tree.get_node(node_id)
-        && matches!(n.get_kind(), NodeKind::Image(_))
+    if let Some(item_count) = tree.get_node(node_id)
+        && matches!(item_count.get_kind(), NodeKind::Image(_))
     {
         return Some(node_id);
     }
@@ -377,20 +400,20 @@ fn markdown_image_lightbox_math_clamps_zoom_fit_and_pan_cleanly() {
     assert_eq!(format_lightbox_zoom_pct(1.0), "100%");
     assert_eq!(format_lightbox_zoom_pct(2.0), "200%");
     assert_eq!(format_lightbox_zoom_pct(4.0), "400%");
-    let vp: Size = Size::new(1440.0, 900.0);
+    let box_size: Size = Size::new(1440.0, 900.0);
     let safe: SafeAreaInsets = SafeAreaInsets::default();
-    let (fw, fh): (f32, f32) = compute_lightbox_fit_size(2000, 1000, vp, safe);
+    let (fw, fh): (f32, f32) = compute_lightbox_fit_size(2000, 1000, box_size, safe);
     assert!(fw <= 1440.0 * 0.90 + 0.5);
     assert!(fh <= 900.0 * 0.82 + 0.5);
     assert!(((fw / fh) - 2.0).abs() < 0.01);
-    let (sw, sh): (f32, f32) = compute_lightbox_fit_size(200, 100, vp, safe);
-    assert!((sw - 200.0).abs() < 0.01);
+    let (stroke_width, sh): (f32, f32) = compute_lightbox_fit_size(200, 100, box_size, safe);
+    assert!((stroke_width - 200.0).abs() < 0.01);
     assert!((sh - 100.0).abs() < 0.01);
     assert_eq!(
-        clamp_lightbox_pan(Point::new(120.0, -80.0), (fw, fh), 1.0, vp),
+        clamp_lightbox_pan(Point::new(120.0, -80.0), (fw, fh), 1.0, box_size),
         Point::default()
     );
-    let clamped: Point = clamp_lightbox_pan(Point::new(5000.0, -5000.0), (fw, fh), 2.0, vp);
+    let clamped: Point = clamp_lightbox_pan(Point::new(5000.0, -5000.0), (fw, fh), 2.0, box_size);
     assert!(clamped.get_x() > 0.0 && clamped.get_x() < 1000.0);
     assert!(clamped.get_y() < 0.0 && clamped.get_y() > -1000.0);
 }
@@ -404,9 +427,9 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
     cache_network_image("./img/arch.png", arch_buf);
     cache_network_image("./img/icon.png", icon_buf);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(1000, 700).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1000, 700).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let md_src: String =
         "![Architecture Diagram](/img/arch.png)\n\nInline ![Inline Icon](/img/icon.png) preview"
             .to_string();
@@ -453,11 +476,15 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
     assert!((cy - 350.0).abs() < 1.5, "not vertically centered: cy={cy}");
     assert!(preview_rect.get_width() <= 900.5);
     assert!(preview_rect.get_height() <= 574.5);
-    assert!(portal_texts.iter().any(|t: &String| t == "100%"));
     assert!(
         portal_texts
             .iter()
-            .any(|t: &String| t == "Architecture Diagram")
+            .any(|label_str: &String| label_str == "100%")
+    );
+    assert!(
+        portal_texts
+            .iter()
+            .any(|content_text: &String| content_text == "Architecture Diagram")
     );
     let zoom_in_pt: Point =
         find_a11y_center_in_app(&app, A11yRole::Button, MD_LIGHTBOX_A11Y_ZOOM_IN)
@@ -468,7 +495,7 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
         |tree: &SceneTree| {
             let mut txts: Vec<String> = Vec::new();
             collect_scene_texts(tree, portal_id, &mut txts);
-            assert!(txts.iter().any(|t: &String| t == "150%"));
+            assert!(txts.iter().any(|time_step: &String| time_step == "150%"));
             tree.node_screen_bounds(preview_id)
                 .expect("zoomed preview bounds")
                 .get_width()
@@ -484,7 +511,7 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
         |tree: &SceneTree| {
             let mut txts: Vec<String> = Vec::new();
             collect_scene_texts(tree, portal_id, &mut txts);
-            assert!(txts.iter().any(|t: &String| t == "125%"));
+            assert!(txts.iter().any(|token_val: &String| token_val == "125%"));
         },
         (),
     );
@@ -496,7 +523,7 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
         |tree: &SceneTree| {
             let mut txts: Vec<String> = Vec::new();
             collect_scene_texts(tree, portal_id, &mut txts);
-            assert!(txts.iter().any(|t: &String| t == "100%"));
+            assert!(txts.iter().any(|target_val: &String| target_val == "100%"));
         },
         (),
     );
@@ -507,7 +534,10 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
         |tree: &SceneTree| {
             let mut txts: Vec<String> = Vec::new();
             collect_scene_texts(tree, portal_id, &mut txts);
-            assert!(txts.iter().any(|t: &String| t == "200%"));
+            assert!(
+                txts.iter()
+                    .any(|text_value_primary: &String| text_value_primary == "200%")
+            );
         },
         (),
     );
@@ -550,9 +580,12 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
     assert_eq!(EuvOverlayStack::active_count(), 0);
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).expect("portal").get_style();
-            assert_eq!(st.get_layout().get_display(), Display::None);
-            assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+            let computed_style: Style = tree.get_node(portal_id).expect("portal").get_style();
+            assert_eq!(computed_style.get_layout().get_display(), Display::None);
+            assert_eq!(
+                computed_style.get_paint().get_pointer_events(),
+                PointerEvents::None
+            );
         },
         (),
     );
@@ -606,7 +639,7 @@ fn markdown_html_entities_and_placeholder_urls_decode_cleanly() {
                 let joined: String = inlines
                     .iter()
                     .map(|seg: &EuvMarkdownInline| match seg {
-                        EuvMarkdownInline::Text(s) => s.as_str(),
+                        EuvMarkdownInline::Text(source_val) => source_val.as_str(),
                         EuvMarkdownInline::Link { label, .. } => label.as_str(),
                         _ => "",
                     })
@@ -635,16 +668,16 @@ fn markdown_html_entities_and_placeholder_urls_decode_cleanly() {
         parse_markdown_inlines("A &lt; B &amp; &quot;C&quot; &#39;D&#x27; &nbsp;end");
     let prose_txt: String = prose_inlines
         .into_iter()
-        .map(|s: EuvMarkdownInline| match s {
-            EuvMarkdownInline::Text(t) => t,
+        .map(|scale_val: EuvMarkdownInline| match scale_val {
+            EuvMarkdownInline::Text(blend_factor) => blend_factor,
             _ => String::new(),
         })
         .collect();
     assert_eq!(prose_txt, "A < B & \"C\" 'D'  end");
     let code_inlines: Vec<EuvMarkdownInline> =
         parse_markdown_inlines("Keep `http://&lt;host&gt;:47272` raw");
-    assert!(code_inlines.iter().any(|s: &EuvMarkdownInline| {
-        matches!(s, EuvMarkdownInline::Code(c) if c == "http://&lt;host&gt;:47272")
+    assert!(code_inlines.iter().any(|series_item: &EuvMarkdownInline| {
+        matches!(series_item, EuvMarkdownInline::Code(char_item_secondary) if char_item_secondary == "http://&lt;host&gt;:47272")
     }));
 }
 
@@ -676,10 +709,10 @@ fn assert_no_leaked_code_fences_in_paragraphs(blocks: &[EuvMarkdownBlock]) {
         match blk {
             EuvMarkdownBlock::Paragraph(segs) => {
                 for seg in segs.iter() {
-                    if let EuvMarkdownInline::Text(t) = seg {
+                    if let EuvMarkdownInline::Text(blend_factor) = seg {
                         assert!(
-                            !t.trim_start().starts_with("```"),
-                            "leaked raw code fence inside paragraph: {t:?}"
+                            !blend_factor.trim_start().starts_with("```"),
+                            "leaked raw code fence inside paragraph: {blend_factor:?}"
                         );
                     }
                 }
@@ -708,43 +741,44 @@ fn markdown_recursive_block_nesting_renders_code_blocks_inside_callouts_alerts_d
     assert!(
         codes
             .iter()
-            .any(|(l, c): &(&str, &str)| *l == "rust" && c.contains("use {euv::*, euv_ui::*};"))
+            .any(|(line_item, char_item): &(&str, &str)| *line_item == "rust"
+                && char_item.contains("use {euv::*, euv_ui::*};"))
     );
     assert!(
         codes
             .iter()
-            .any(|(l, c): &(&str, &str)| *l == "rust" && c.contains("let x: u32 = 42;"))
+            .any(|(left_val, color_item): &(&str, &str)| *left_val == "rust"
+                && color_item.contains("let x: u32 = 42;"))
     );
+    assert!(codes.iter().any(
+        |(length_val, cell_item): &(&str, &str)| *length_val == "bash"
+            && cell_item.contains("cargo test -p euv-ui")
+    ));
+    assert!(codes.iter().any(
+        |(light_dir, component_val): &(&str, &str)| *light_dir == "toml"
+            && component_val.contains("euv-ui = \"0.48.1\"")
+    ));
     assert!(
-        codes
-            .iter()
-            .any(|(l, c): &(&str, &str)| *l == "bash" && c.contains("cargo test -p euv-ui"))
+        codes.iter().any(
+            |(line_item_primary, char_item_primary): &(&str, &str)| *line_item_primary == "rust"
+                && char_item_primary.contains("fn inside_list()")
+        )
     );
-    assert!(
-        codes
-            .iter()
-            .any(|(l, c): &(&str, &str)| *l == "toml" && c.contains("euv-ui = \"0.48.1\""))
-    );
-    assert!(
-        codes
-            .iter()
-            .any(|(l, c): &(&str, &str)| *l == "rust" && c.contains("fn inside_list()"))
-    );
-    let has_warning_title: bool = blocks.iter().any(|b: &EuvMarkdownBlock| {
+    let has_warning_title: bool = blocks.iter().any(|blue_val: &EuvMarkdownBlock| {
         matches!(
-            b,
+            blue_val,
             EuvMarkdownBlock::Quote {
                 kind: EuvMarkdownAlertKind::Warning,
-                title: Some(t),
+                title: Some(time_step),
                 ..
-            } if t.contains("euv-ui")
+            } if time_step.contains("euv-ui")
         )
     });
     assert!(has_warning_title);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(960, 800).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(960, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let src_owned: String = real_warning.to_string();
     let root_id: NodeId = app.mount(move || EuvMarkdown::new(src_owned, tokens).mount());
     let _: FrameStats = app.step_frame().expect("nested frame");
@@ -755,11 +789,15 @@ fn markdown_recursive_block_nesting_renders_code_blocks_inside_callouts_alerts_d
         },
         (),
     );
-    assert!(texts.iter().any(|t: &String| t.contains("euv_ui")));
+    assert!(
+        texts
+            .iter()
+            .any(|label_str: &String| label_str.contains("euv_ui"))
+    );
     assert!(
         !texts
             .iter()
-            .any(|t: &String| t.trim_start().starts_with("```")),
+            .any(|content_text: &String| content_text.trim_start().starts_with("```")),
         "rendered nested markdown leaked raw code fence: {texts:?}"
     );
 }
@@ -769,13 +807,13 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let code_sample: String =
         "fn main() {\n    println!(\"hello fullscreen world from euv-ui\");\n}\n".to_string();
     let _root: NodeId = app.mount(move || {
-        let cb: NodeId = EuvCodeBlock::new(code_sample, tokens)
+        let target_node_id: NodeId = EuvCodeBlock::new(code_sample, tokens)
             .language("rust")
             .line_numbers(true)
             .mount();
@@ -784,12 +822,12 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
                 text { { "Nav" } }
             }
         };
-        EuvAppShell::new("Docs".to_string(), sidebar, cb, tokens).mount()
+        EuvAppShell::new("Docs".to_string(), sidebar, target_node_id, tokens).mount()
     });
     let _: FrameStats = app.step_frame().expect("init frame");
     assert!(!is_fullscreen_active());
     let fs_pt: Point =
-        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BTN_FULLSCREEN).expect("fs btn");
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_FULLSCREEN).expect("fs btn");
     click_in_app(&mut app, fs_pt);
     for _ in 0..8 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs open anim");
@@ -798,21 +836,21 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
     assert_eq!(EuvOverlayStack::active_count(), 1);
     let (portal_id, portal_rect): (NodeId, Rect) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                if matches!(n.get_kind(), NodeKind::Portal)
-                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
-                    && n.style_ref().get_layout().get_display() == Display::Flex
+                if matches!(item_count.get_kind(), NodeKind::Portal)
+                    && item_count.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && item_count.style_ref().get_layout().get_display() == Display::Flex
                 {
-                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                     assert_eq!(
-                        n.style_ref().get_paint().get_pointer_events(),
+                        item_count.style_ref().get_paint().get_pointer_events(),
                         PointerEvents::Auto
                     );
-                    let r: Rect = tree.node_screen_bounds(nid).expect("portal bounds");
-                    return (nid, r);
+                    let rect_bounds: Rect = tree.node_screen_bounds(nid).expect("portal bounds");
+                    return (nid, rect_bounds);
                 }
             }
             (NodeId::default(), Rect::default())
@@ -845,10 +883,10 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
             let p_st: Style = tree.get_node(portal_id).expect("portal").get_style();
             let hidden: bool = p_st.get_layout().get_display() == Display::None
                 && p_st.get_paint().get_pointer_events() == PointerEvents::None;
-            let has_chrome: bool = tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
-                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
-                    && n.style_ref().get_layout().get_display() != Display::None
+            let has_chrome: bool = tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
+                    && scene_node.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
+                    && scene_node.style_ref().get_layout().get_display() != Display::None
             });
             (hidden, has_chrome)
         },
@@ -864,9 +902,9 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let wide_short_code: String = concat!(
         "pub fn long_fullscreen_scroll_probe(alpha_param: f32, beta_param: f32, gamma_param: f32, delta_param: f32, epsilon_param: f32, zeta_param: f32) -> f32 {\n",
         "\n",
@@ -877,12 +915,12 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
     let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
     let _root: NodeId = app.mount(move || {
-        let cb: NodeId = EuvCodeBlock::new(wide_short_code, tokens)
+        let target_node_id: NodeId = EuvCodeBlock::new(wide_short_code, tokens)
             .language("rust")
             .line_numbers(true)
             .mount();
-        cb_set.set(cb);
-        cb
+        cb_set.set(target_node_id);
+        target_node_id
     });
     let _: FrameStats = app.step_frame().expect("init frame");
     let inline_h: f32 = app.get_scene().with_read(
@@ -898,7 +936,7 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
         "inline code block must wrap content height rather than stretching to viewport: {inline_h}"
     );
     let fs_pt: Point =
-        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BTN_FULLSCREEN).expect("fs btn");
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_FULLSCREEN).expect("fs btn");
     click_in_app(&mut app, fs_pt);
     for _ in 0..8 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs open anim");
@@ -908,21 +946,21 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut portal_id: NodeId = NodeId::default();
-                for (idx, n) in tree.get_nodes().iter().enumerate() {
-                    if n.get_alive()
-                        && matches!(n.get_kind(), NodeKind::Portal)
-                        && n.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
-                        && n.style_ref().get_layout().get_display() == Display::Flex
+                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                    if item_count.get_alive()
+                        && matches!(item_count.get_kind(), NodeKind::Portal)
+                        && item_count.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                        && item_count.style_ref().get_layout().get_display() == Display::Flex
                     {
-                        portal_id = NodeId::new(idx as u32, n.get_generation());
+                        portal_id = NodeId::new(idx as u32, item_count.get_generation());
                         break;
                     }
                 }
                 let mut scroll_views: Vec<NodeId> = Vec::new();
                 let mut stack: Vec<NodeId> = vec![portal_id];
                 while let Some(cur) = stack.pop() {
-                    if let Some(n) = tree.get_node(cur) {
-                        if matches!(n.get_kind(), NodeKind::ScrollView) {
+                    if let Some(node_entry) = tree.get_node(cur) {
+                        if matches!(node_entry.get_kind(), NodeKind::ScrollView) {
                             scroll_views.push(cur);
                         }
                         for ch in tree.children_iter(cur).rev() {
@@ -1008,9 +1046,9 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
 fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight_symmetrical_padding()
  {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(WindowConfig::default().set_size(390, 600).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(390, 600).clone());
+    let mut app: App = App::headless(config_spec).expect("headless app");
     let mut lines: Vec<String> = Vec::new();
     lines.push(
         "pub fn compute_wide_symmetrical_code_block_layout(alpha_param: f32, beta_param: f32, gamma_param: f32, delta_param: f32) -> f32 {"
@@ -1023,12 +1061,12 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
     let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
     let _root: NodeId = app.mount(move || {
-        let cb: NodeId = EuvCodeBlock::new(wide_code, tokens)
+        let target_node_id: NodeId = EuvCodeBlock::new(wide_code, tokens)
             .language("rust")
             .line_numbers(true)
             .mount();
-        cb_set.set(cb);
-        cb
+        cb_set.set(target_node_id);
+        target_node_id
     });
     let _: FrameStats = app.step_frame().expect("frame");
     let cb_id: NodeId = cb_slot.get();
@@ -1048,18 +1086,18 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
             let mut c_txt: NodeId = NodeId::default();
             let mut stack: Vec<NodeId> = vec![cb_id];
             while let Some(cur) = stack.pop() {
-                if let Some(n) = tree.get_node(cur) {
-                    if matches!(n.get_kind(), NodeKind::Portal) {
+                if let Some(item_count) = tree.get_node(cur) {
+                    if matches!(item_count.get_kind(), NodeKind::Portal) {
                         continue;
                     }
-                    if matches!(n.get_kind(), NodeKind::ScrollView) {
+                    if matches!(item_count.get_kind(), NodeKind::ScrollView) {
                         h_sc = cur;
                     }
-                    if let NodeKind::Text(t) = n.get_kind() {
-                        if t == "1" && g_id == NodeId::default() {
+                    if let NodeKind::Text(blend_factor) = item_count.get_kind() {
+                        if blend_factor == "1" && g_id == NodeId::default() {
                             g_id = cur;
                         }
-                        if t.contains("compute_wide_symmetrical_code_block_layout")
+                        if blend_factor.contains("compute_wide_symmetrical_code_block_layout")
                             && c_txt == NodeId::default()
                         {
                             c_txt = cur;
@@ -1073,7 +1111,8 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
             let gr: Rect = tree.node_screen_bounds(g_id).expect("gutter 1 rect");
             let cr: Rect = tree.node_screen_bounds(c_txt).expect("code text rect");
             let sr: Rect = tree.node_screen_bounds(h_sc).expect("h scroll rect");
-            let pt: Point = Point::new(sr.get_x() + sr.get_width() * 0.5, sr.get_y() + 24.0);
+            let point_coords: Point =
+                Point::new(sr.get_x() + sr.get_width() * 0.5, sr.get_y() + 24.0);
             (
                 card_r.get_x(),
                 g_id,
@@ -1081,7 +1120,7 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
                 h_sc,
                 c_txt,
                 cr.get_x(),
-                pt,
+                point_coords,
             )
         },
         (
@@ -1144,11 +1183,11 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
             let mut max_span_right: f32 = 0.0;
             let mut stack: Vec<NodeId> = vec![code_h_scroll];
             while let Some(cur) = stack.pop() {
-                if let Some(n) = tree.get_node(cur) {
-                    if matches!(n.get_kind(), NodeKind::Text(_))
-                        && let Some(r) = tree.node_screen_bounds(cur)
+                if let Some(node_entry) = tree.get_node(cur) {
+                    if matches!(node_entry.get_kind(), NodeKind::Text(_))
+                        && let Some(red_val) = tree.node_screen_bounds(cur)
                     {
-                        max_span_right = max_span_right.max(r.right());
+                        max_span_right = max_span_right.max(red_val.right());
                     }
                     for ch in tree.children_iter(cur) {
                         stack.push(ch);
@@ -1187,9 +1226,9 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
     );
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(960, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(wcfg);
-    let mut app: App = App::headless(cfg).expect("app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(wcfg);
+    let mut app: App = App::headless(config_spec).expect("app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let _: NodeId = app.mount(move || EuvMarkdown::new(md, tokens).mount());
     let _: FrameStats = app.step_frame().expect("frame 1");
@@ -1199,15 +1238,15 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
             let mut out: Vec<(String, f32, f32)> = Vec::new();
             let mut stack: Vec<NodeId> = vec![tree.get_root()];
             while let Some(nid) = stack.pop() {
-                if let Some(n) = tree.get_node(nid) {
-                    if matches!(n.get_kind(), NodeKind::Image(_))
-                        && let Some(r) = tree.node_screen_bounds(nid)
+                if let Some(item_count) = tree.get_node(nid) {
+                    if matches!(item_count.get_kind(), NodeKind::Image(_))
+                        && let Some(red_val) = tree.node_screen_bounds(nid)
                     {
-                        let lbl: String = n
+                        let text_value: String = item_count
                             .a11y_props_ref()
-                            .map(|a: &A11yProps| a.get_label().clone())
+                            .map(|alpha_val: &A11yProps| alpha_val.get_label().clone())
                             .unwrap_or_default();
-                        out.push((lbl, r.get_width(), r.get_height()));
+                        out.push((text_value, red_val.get_width(), red_val.get_height()));
                     }
                     stack.extend(tree.children_iter(nid));
                 }
@@ -1222,14 +1261,14 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
         3,
         "expected 3 badge images: {badge_sizes:?}"
     );
-    for (lbl, w, h) in badge_sizes.iter() {
+    for (label_text, width_val, height_val) in badge_sizes.iter() {
         assert!(
-            (*h - 20.0).abs() <= 0.5,
-            "badge '{lbl}' must lay out at uniform 20px height, got {w}x{h}"
+            (*height_val - 20.0).abs() <= 0.5,
+            "badge '{label_text}' must lay out at uniform 20px height, got {width_val}x{height_val}"
         );
         assert!(
-            *w >= 44.0 && *w <= 260.0,
-            "badge '{lbl}' width must preserve aspect ratio cleanly, got {w}x{h}"
+            *width_val >= 44.0 && *width_val <= 260.0,
+            "badge '{label_text}' width must preserve aspect ratio cleanly, got {width_val}x{height_val}"
         );
     }
 }
@@ -1238,9 +1277,9 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
 fn theme_switch_preserves_code_block_eva_syntax_colors() {
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(960, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(wcfg);
-    let mut app: App = App::headless(cfg).expect("app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(wcfg);
+    let mut app: App = App::headless(config_spec).expect("app");
     let light: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
     let code: &str = "fn render(count: i32) -> &str { \"hello\" }";
@@ -1321,9 +1360,9 @@ fn theme_switch_preserves_code_block_eva_syntax_colors() {
 fn markdown_tip_quote_left_bar_is_inset_and_pill_rounded() {
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(800, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(wcfg);
-    let mut app: App = App::headless(cfg).expect("app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(wcfg);
+    let mut app: App = App::headless(config_spec).expect("app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let quote_root: NodeId = app.mount(move || {
         EuvMarkdownQuote::new(
@@ -1373,9 +1412,9 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     reset_fullscreen_state();
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(800, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(wcfg);
-    let mut app: App = App::headless(cfg).expect("app");
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(wcfg);
+    let mut app: App = App::headless(config_spec).expect("app");
     let mut portal_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let ctx: Context = current_context();
@@ -1384,9 +1423,9 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
                 let root: NodeId = tree.create_view(Style::default());
                 let mut pst: Style = Style::default();
                 pst.get_mut_layout().set_display(Display::None);
-                let p: NodeId = tree.create_portal(pst);
-                tree.append_child(root, p);
-                portal_id = p;
+                let target_node_id: NodeId = tree.create_portal(pst);
+                tree.append_child(root, target_node_id);
+                portal_id = target_node_id;
                 root
             },
             NodeId::default(),
@@ -1404,11 +1443,12 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
         |tree: &mut SceneTree| {
             let child: NodeId = tree.create_view(Style::default());
             tree.replace_children(portal_id, vec![child]);
-            if let Some(n) = tree.get_node_mut(portal_id) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(portal_id) {
+                item_count
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::Flex);
-                n.get_mut_style().get_mut_paint().set_opacity(0.0);
+                item_count.get_mut_style().get_mut_paint().set_opacity(0.0);
             }
         },
         (),
@@ -1421,8 +1461,8 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
 
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(portal_id) {
-                n.get_mut_style().get_mut_paint().set_opacity(1.0);
+            if let Some(node_entry) = tree.get_node_mut(portal_id) {
+                node_entry.get_mut_style().get_mut_paint().set_opacity(1.0);
             }
         },
         (),
@@ -1474,29 +1514,30 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     let tog_c: Rc<Cell<NodeId>> = Rc::clone(&tog_ref);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
-        let b: NodeId = EuvButton::new("Save Changes".to_string(), tokens)
+        let target_node_id: NodeId = EuvButton::new("Save Changes".to_string(), tokens)
             .on_click(move |_: &UiEvent| {
-                let _: bool = clicked.update(|n: &mut usize| *n += 1);
+                let _: bool = clicked.set(clicked.get_untracked() + 1);
             })
             .mount();
-        let t: NodeId = EuvToggle::new(toggled, "Bold".to_string(), tokens).mount();
-        btn_c.set(b);
-        tog_c.set(t);
+        let element_id: NodeId = EuvToggle::new(toggled, "Bold".to_string(), tokens).mount();
+        btn_c.set(target_node_id);
+        tog_c.set(element_id);
+        let row_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(20.0))
+            Gap(SPACE_MD)
+            AlignItems::Center
+        };
         view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(20.0)
-                    gap: SPACE_MD
-                    align: AlignItems::Center
-                }
-                { b }
-                { t }
+                style: row_secondary_style
+                { target_node_id }
+                { element_id }
             }
         }
     });
@@ -1506,13 +1547,13 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     let snapshot = |app_ref: &App, nid: NodeId| -> (f32, f32, bool, Transform2D) {
         app_ref.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(nid).unwrap();
-                let p: PaintStyle = n.style_ref().get_paint();
+                let scene_node: &SceneNode = tree.get_node(nid).unwrap();
+                let paint_style: PaintStyle = scene_node.style_ref().get_paint();
                 (
-                    n.get_layout_box().get_bounds().get_width(),
-                    p.get_border().get_width(),
-                    p.focus_ring_border().is_some(),
-                    p.get_transform(),
+                    scene_node.get_layout_box().get_bounds().get_width(),
+                    paint_style.get_border().get_width(),
+                    paint_style.focus_ring_border().is_some(),
+                    paint_style.get_transform(),
                 )
             },
             (0.0, 0.0, false, Transform2D::default()),
@@ -1530,10 +1571,10 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     for target_id in [btn_id, tog_id] {
         let center: Point = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let b: Rect = tree.node_screen_bounds(target_id).unwrap();
+                let rect_bounds: Rect = tree.node_screen_bounds(target_id).unwrap();
                 Point::new(
-                    b.get_x() + b.get_width() * 0.5,
-                    b.get_y() + b.get_height() * 0.5,
+                    rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                    rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
                 )
             },
             Point::default(),
@@ -1607,41 +1648,45 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
     let btn_c: Rc<Cell<NodeId>> = Rc::clone(&btn_ref);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 400).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let mut rows: Vec<NodeId> = Vec::with_capacity(24);
-        let btn: NodeId = EuvButton::new("Scroll Target".to_string(), tokens)
+        let target_node_id: NodeId = EuvButton::new("Scroll Target".to_string(), tokens)
             .on_click(move |_: &UiEvent| {
-                let _: bool = clicks.update(|n: &mut usize| *n += 1);
+                let _: bool = clicks.set(clicks.get_untracked() + 1);
             })
             .mount();
-        btn_c.set(btn);
-        rows.push(btn);
+        btn_c.set(target_node_id);
+        rows.push(target_node_id);
         for idx in 0..23_usize {
-            rows.push(view! {
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(44.0)
-                        flex_shrink: 0.0
+            rows.push({
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(44.0))
+                    FlexShrink(0.0)
+                };
+                view! {
+                    row {
+                        style: row_style
+                        text { { format!("Item {idx}") } }
                     }
-                    text { { format!("Item {idx}") } }
                 }
             });
         }
+        let scroll_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Overflow::Scroll
+            Padding(Edges::all(16.0))
+            Gap(8.0)
+        };
         view! {
             scroll {
-                style: {
-                    Style::default().column()
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    overflow: Overflow::Scroll
-                    padding: Edges::all(16.0)
-                    gap: 8.0
-                }
+                style: scroll_style
                 ..rows
             }
         }
@@ -1650,10 +1695,10 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
     let btn_id: NodeId = btn_ref.get();
     let btn_pt: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree.node_screen_bounds(btn_id).unwrap();
+            let rect_bounds: Rect = tree.node_screen_bounds(btn_id).unwrap();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -1672,7 +1717,7 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
     let hovered: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(btn_id)
-                .map(|n: &SceneNode| n.get_interaction().get_hovered())
+                .map(|scene_node: &SceneNode| scene_node.get_interaction().get_hovered())
                 .unwrap_or(false)
         },
         false,
@@ -1706,9 +1751,9 @@ fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
     let route_sig: Signal<String> = Signal::new("/item-0".to_string());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 520).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let mut nav_items: Vec<EuvNavItem> = Vec::with_capacity(28);
@@ -1736,8 +1781,8 @@ fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
             let mut max_off: f32 = 0.0;
             for node in tree.get_nodes() {
                 if node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView) {
-                    let b: Rect = node.get_layout_box().get_bounds();
-                    if b.get_width() > 180.0 && b.get_width() < 300.0 {
+                    let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                    if rect_bounds.get_width() > 180.0 && rect_bounds.get_width() < 300.0 {
                         max_off = max_off.max(node.get_layout_box().get_scroll_offset().get_y());
                     }
                 }
@@ -1758,9 +1803,9 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(900, 400).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let para_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let para_c: Rc<Cell<NodeId>> = Rc::clone(&para_ref);
@@ -1773,12 +1818,13 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
         let b_node: NodeId = EuvBadge::new("v1.0".to_string(), EuvTone::Primary, tokens).mount();
         para_c.set(p_node);
         badge_c.set(b_node);
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_secondary_style
                 { p_node }
                 { b_node }
             }
@@ -1816,23 +1862,24 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
     let area_c: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
-        let inp: NodeId = EuvInput::new(val_input, "Email".to_string(), tokens).mount();
+        let target_node_id: NodeId = EuvInput::new(val_input, "Email".to_string(), tokens).mount();
         let area: NodeId = EuvTextarea::new(val_area, "Notes".to_string(), tokens).mount();
-        input_c.set(inp);
+        input_c.set(target_node_id);
         area_c.set(area);
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(16.0))
+            Gap(SPACE_MD)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(16.0)
-                    gap: SPACE_MD
-                }
-                { inp }
+                style: column_style
+                { target_node_id }
                 { area }
             }
         }
@@ -1841,12 +1888,12 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
     for target_id in [input_ref.get(), area_ref.get()] {
         let (w0, bw0, ring0): (f32, f32, bool) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(target_id).unwrap();
-                let p: PaintStyle = n.style_ref().get_paint();
+                let scene_node: &SceneNode = tree.get_node(target_id).unwrap();
+                let paint_style: PaintStyle = scene_node.style_ref().get_paint();
                 (
-                    n.get_layout_box().get_bounds().get_width(),
-                    p.get_border().get_width(),
-                    p.focus_ring_border().is_some(),
+                    scene_node.get_layout_box().get_bounds().get_width(),
+                    paint_style.get_border().get_width(),
+                    paint_style.focus_ring_border().is_some(),
                 )
             },
             (0.0, 0.0, true),
@@ -1854,10 +1901,10 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         assert!(!ring0, "input/textarea must not set an outer focus ring");
         let center: Point = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let b: Rect = tree.node_screen_bounds(target_id).unwrap();
+                let rect_bounds: Rect = tree.node_screen_bounds(target_id).unwrap();
                 Point::new(
-                    b.get_x() + b.get_width() * 0.5,
-                    b.get_y() + b.get_height() * 0.5,
+                    rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                    rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
                 )
             },
             Point::default(),
@@ -1877,12 +1924,12 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         let _: FrameStats = app.step_frame().unwrap();
         let (w1, bw1, ring1): (f32, f32, bool) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(target_id).unwrap();
-                let p: PaintStyle = n.style_ref().get_paint();
+                let target_node: &SceneNode = tree.get_node(target_id).unwrap();
+                let node_paint_style: PaintStyle = target_node.style_ref().get_paint();
                 (
-                    n.get_layout_box().get_bounds().get_width(),
-                    p.get_border().get_width(),
-                    p.focus_ring_border().is_some(),
+                    target_node.get_layout_box().get_bounds().get_width(),
+                    node_paint_style.get_border().get_width(),
+                    node_paint_style.focus_ring_border().is_some(),
                 )
             },
             (0.0, 0.0, true),
@@ -1897,4 +1944,201 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         );
         assert!(!ring1, "focus/click must not add focus ring");
     }
+}
+
+#[test]
+fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec() {
+    for (mode, clear_bg) in [
+        (ThemeMode::Light, Color::rgb(255, 255, 255)),
+        (ThemeMode::Dark, Color::rgb(9, 9, 11)),
+    ] {
+        reset_reactive_runtime();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let expected_radius: f32 = tokens.get_geometry().get_radius_md();
+        for scale in [1.0_f32, 2.0_f32] {
+            let mut win: WindowConfig = WindowConfig::default();
+            win.set_size(420, 260).set_render(RenderConfig::software());
+            let mut config_spec: AppConfig = AppConfig::default();
+            config_spec.set_window(win);
+            let mut app: App = App::headless(config_spec).unwrap();
+            let cb_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let cb_capture: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
+            let _: NodeId = app.mount(move || {
+                let pad_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(20.0))
+                    Background(clear_bg)
+                };
+                let cb_node: NodeId = EuvCodeBlock::new(
+                    "fn main() {\n    let count: usize = 42;\n    println!(\"{count}\");\n}"
+                        .to_string(),
+                    tokens,
+                )
+                .language("rust")
+                .filename("src/main.rs")
+                .line_numbers(true)
+                .mount();
+                cb_capture.set(cb_node);
+                view! {
+                    column {
+                        style: pad_style
+                        { cb_node }
+                    }
+                }
+            });
+            let _: FrameStats = app.step_frame().unwrap();
+            let cb_id: NodeId = cb_ref.get();
+            let (cb_bounds, cb_radius): (Rect, CornerRadius) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let node: &SceneNode = tree.get_node(cb_id).unwrap();
+                    (
+                        node.get_layout_box().get_bounds(),
+                        node.style_ref().get_paint().get_radius(),
+                    )
+                },
+                (Rect::default(), CornerRadius::default()),
+            );
+            assert!(
+                (cb_radius.get_top_left() - expected_radius).abs() < 0.01,
+                "EuvCodeBlock radius must align with ThemeGeometry::radius_md ({expected_radius}), got {cb_radius:?}"
+            );
+            let mut dl: DisplayList = DisplayList::default();
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, Size::new(420.0, 260.0), scale, clear_bg, &mut dl);
+                },
+                (),
+            );
+            let border_cmds: usize = dl
+                .get_commands()
+                .iter()
+                .filter(|cmd: &&DrawCommand| {
+                    matches!(
+                        cmd,
+                        DrawCommand::FillRoundedRect { rect, border, .. }
+                            if (rect.get_x() - cb_bounds.get_x()).abs() < 0.6
+                                && (rect.get_y() - cb_bounds.get_y()).abs() < 0.6
+                                && (rect.get_width() - cb_bounds.get_width()).abs() < 0.6
+                                && border.get_width() > 0.0
+                    )
+                })
+                .count();
+            assert_eq!(
+                border_cmds, 1,
+                "EuvCodeBlock must emit strictly one outer border command (mode={mode:?}, scale={scale})"
+            );
+            let phys_w: u32 = (420.0 * scale).round() as u32;
+            let phys_h: u32 = (260.0 * scale).round() as u32;
+            let mut renderer: SoftwareRenderer =
+                SoftwareRenderer::with_config(phys_w, phys_h, RenderConfig::default());
+            let _: (usize, usize) = renderer.render(&dl, DamageRegion::full());
+            let fb: &Framebuffer = renderer.get_framebuffer();
+            let px0: u32 = (cb_bounds.get_x() * scale).round() as u32;
+            let py0: u32 = (cb_bounds.get_y() * scale).round() as u32;
+            let px1: u32 = ((cb_bounds.right() * scale).round() as u32).saturating_sub(1);
+            let py1: u32 = ((cb_bounds.bottom() * scale).round() as u32).saturating_sub(1);
+            for (cx, cy) in [(px0, py0), (px1, py0), (px0, py1), (px1, py1)] {
+                let sample: Color = fb.get_pixel(cx, cy).unwrap();
+                assert_eq!(
+                    sample, clear_bg,
+                    "exterior corner pixel ({cx}, {cy}) outside rounded arc must equal parent clear_bg (mode={mode:?}, scale={scale}), got {sample:?}"
+                );
+            }
+        }
+    }
+    reset_reactive_runtime();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut hover_win: WindowConfig = WindowConfig::default();
+    hover_win
+        .set_size(640, 480)
+        .set_render(RenderConfig::software());
+    let mut hover_cfg: AppConfig = AppConfig::default();
+    hover_cfg.set_window(hover_win);
+    let mut app_hover: App = App::headless(hover_cfg).unwrap();
+    let step_sig: Signal<usize> = Signal::new(0);
+    let crumb_sig: Signal<usize> = Signal::new(0);
+    let open_sig: Signal<bool> = Signal::new(true);
+    let rate_sig: Signal<usize> = Signal::new(3);
+    let ids_ref: Rc<RefCell<[NodeId; 4]>> = Rc::new(RefCell::new([NodeId::default(); 4]));
+    let ids_capture: Rc<RefCell<[NodeId; 4]>> = Rc::clone(&ids_ref);
+    let _: NodeId = app_hover.mount(move || {
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let body_txt: NodeId = view! {
+            text {
+                { "Body" }
+            }
+        };
+        let steps_node: NodeId = view! {
+            EuvSteps {
+                labels: vec!["Build".to_string(), "Verify".to_string()]
+                active: step_sig
+                tokens: tok
+            }
+        };
+        let crumb_node: NodeId = view! {
+            EuvBreadcrumb {
+                segments: vec!["Home".to_string(), "Components".to_string()]
+                active: crumb_sig
+                tokens: tok
+            }
+        };
+        let coll_node: NodeId = view! {
+            EuvCollapsible {
+                open: open_sig
+                title: "Details".to_string()
+                content: body_txt
+                tokens: tok
+            }
+        };
+        let rate_node: NodeId = view! {
+            EuvRating {
+                value: rate_sig
+                tokens: tok
+            }
+        };
+        *ids_capture.borrow_mut() = [steps_node, crumb_node, coll_node, rate_node];
+        view! {
+            column {
+                style: host_st
+                { steps_node }
+                { crumb_node }
+                { coll_node }
+                { rate_node }
+            }
+        }
+    });
+    let _: FrameStats = app_hover.step_frame().unwrap();
+    let roots: [NodeId; 4] = *ids_ref.borrow();
+    app_hover.get_scene().with_read(
+        |tree: &SceneTree| {
+            for root_check in roots {
+                let mut found_padded_pointer: bool = false;
+                for cid in tree.children_iter(root_check) {
+                    if let Some(child_node) = tree.get_node(cid) {
+                        let st: &Style = child_node.style_ref();
+                        if st.get_paint().get_cursor() == CursorIcon::Pointer {
+                            let pad: Edges = st.get_layout().get_padding();
+                            let rad: f32 = st.get_paint().get_radius().max_radius();
+                            assert!(
+                                pad.horizontal() >= SPACE_XS * 2.0
+                                    && pad.vertical() >= SPACE_XS * 2.0,
+                                "interactive hover target under {root_check:?} must have >= 4px grid padding, got {pad:?}"
+                            );
+                            assert!(
+                                rad >= tok.get_geometry().get_radius_sm() - 1.0,
+                                "interactive hover target under {root_check:?} must carry UI spec corner radius, got {rad}"
+                            );
+                            found_padded_pointer = true;
+                        }
+                    }
+                }
+                assert!(found_padded_pointer);
+            }
+        },
+        (),
+    );
 }

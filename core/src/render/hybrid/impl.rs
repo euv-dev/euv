@@ -104,8 +104,9 @@ impl HybridRenderer {
                 }
                 DrawCommand::Circle { radius, .. } => {
                     gpu_native_count = gpu_native_count.saturating_add(1);
-                    let d: usize = (((*radius) * 2.0 * scale).ceil() as usize).max(1);
-                    gpu_covered_pixels = gpu_covered_pixels.saturating_add(d.saturating_mul(d));
+                    let delta_val: usize = (((*radius) * 2.0 * scale).ceil() as usize).max(1);
+                    gpu_covered_pixels =
+                        gpu_covered_pixels.saturating_add(delta_val.saturating_mul(delta_val));
                 }
                 DrawCommand::Line {
                     from, to, width, ..
@@ -121,12 +122,12 @@ impl HybridRenderer {
                 }
                 DrawCommand::Triangle { p0, p1, p2, .. } => {
                     gpu_native_count = gpu_native_count.saturating_add(1);
-                    let w: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x())
+                    let width_val: f32 = p0.get_x().max(p1.get_x()).max(p2.get_x())
                         - p0.get_x().min(p1.get_x()).min(p2.get_x());
-                    let h: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y())
+                    let height_val: f32 = p0.get_y().max(p1.get_y()).max(p2.get_y())
                         - p0.get_y().min(p1.get_y()).min(p2.get_y());
-                    let pw: usize = ((w * scale).ceil() as usize).max(1);
-                    let ph: usize = ((h * scale).ceil() as usize).max(1);
+                    let pw: usize = ((width_val * scale).ceil() as usize).max(1);
+                    let ph: usize = ((height_val * scale).ceil() as usize).max(1);
                     gpu_covered_pixels = gpu_covered_pixels.saturating_add(pw.saturating_mul(ph));
                 }
                 DrawCommand::Clear(_)
@@ -166,10 +167,10 @@ impl HybridRenderer {
         cpu_tile_ms: f64,
         gpu_composite_ms: f64,
     ) -> HybridNetGainEstimate {
-        let fb: &Framebuffer = self.get_software().get_framebuffer();
+        let target_framebuffer: &Framebuffer = self.get_software().get_framebuffer();
         estimate_hybrid_net_gain(
-            fb.get_width(),
-            fb.get_height(),
+            target_framebuffer.get_width(),
+            target_framebuffer.get_height(),
             self.get_last_cpu_effect_regions().as_slice(),
             gpu_full_ms,
             cpu_full_ms,
@@ -195,23 +196,23 @@ impl HybridRenderer {
         damage: DamageRegion,
     ) -> Result<(usize, usize), PlatformError> {
         let scale: f32 = display_list.get_scale_factor().max(0.5);
-        let vp: Size = display_list.get_viewport();
-        let phys_w: u32 = if vp.get_width() > 0.0 {
-            ((vp.get_width() * scale).round() as u32).max(1)
+        let box_size: Size = display_list.get_viewport();
+        let phys_w: u32 = if box_size.get_width() > 0.0 {
+            ((box_size.get_width() * scale).round() as u32).max(1)
         } else {
             self.get_software().get_framebuffer().get_width().max(1)
         };
-        let phys_h: u32 = if vp.get_height() > 0.0 {
-            ((vp.get_height() * scale).round() as u32).max(1)
+        let phys_h: u32 = if box_size.get_height() > 0.0 {
+            ((box_size.get_height() * scale).round() as u32).max(1)
         } else {
             self.get_software().get_framebuffer().get_height().max(1)
         };
         if self.get_software().get_framebuffer().get_width() != phys_w
             || self.get_software().get_framebuffer().get_height() != phys_h
         {
-            let sw: &mut SoftwareRenderer = self.get_mut_software();
-            if let Some(fb) = sw.framebuffer.as_mut() {
-                fb.resize(phys_w, phys_h);
+            let stroke_width: &mut SoftwareRenderer = self.get_mut_software();
+            if let Some(frame_pixels) = stroke_width.framebuffer.as_mut() {
+                frame_pixels.resize(phys_w, phys_h);
             }
         }
         let full_rect: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
@@ -221,8 +222,8 @@ impl HybridRenderer {
         let mut clear_color: Color = COLOR_TRANSPARENT;
         for cmd in display_list.get_commands().iter() {
             match cmd {
-                DrawCommand::Clear(c) => {
-                    clear_color = *c;
+                DrawCommand::Clear(char_item) => {
+                    clear_color = *char_item;
                 }
                 DrawCommand::FillRoundedRect {
                     rect,
@@ -374,18 +375,18 @@ impl HybridRenderer {
                     radius,
                     color,
                 } => {
-                    let r: f32 = radius * scale;
+                    let red_val: f32 = radius * scale;
                     let quad: GpuQuadInstance = GpuQuadInstance {
                         rect: [
-                            center.get_x() * scale - r,
-                            center.get_y() * scale - r,
-                            r * 2.0,
-                            r * 2.0,
+                            center.get_x() * scale - red_val,
+                            center.get_y() * scale - red_val,
+                            red_val * 2.0,
+                            red_val * 2.0,
                         ],
                         clip: [0.0, 0.0, phys_w as f32, phys_h as f32],
                         color: color.to_f32_array(),
                         secondary_color: [0.0; 4],
-                        radii: [r; 4],
+                        radii: [red_val; 4],
                         stroke_or_blur: 0.0,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::Circle as u32,

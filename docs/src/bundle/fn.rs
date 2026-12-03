@@ -111,7 +111,7 @@ fn render_wrapper_cargo_toml(manifest_dir: &Path) -> String {
 fn is_forbidden_asset_file(path: &Path) -> bool {
     let lower: String = path
         .file_name()
-        .map(|s: &OsStr| s.to_string_lossy().to_ascii_lowercase())
+        .map(|source_val: &OsStr| source_val.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     lower.ends_with(BUNDLE_JS_EXT)
         || lower.ends_with(BUNDLE_MJS_EXT)
@@ -146,7 +146,7 @@ fn copy_public_tree_real(src: &Path, dst: &Path, is_top_level: bool) -> io::Resu
             if is_top_level
                 && BUNDLE_FORBIDDEN_DIRS
                     .iter()
-                    .any(|f: &&str| name_str.eq_ignore_ascii_case(f))
+                    .any(|factor_val: &&str| name_str.eq_ignore_ascii_case(factor_val))
             {
                 continue;
             }
@@ -390,7 +390,7 @@ fn compile_locale_wasm_bundle(
         if path.is_file()
             && path
                 .file_name()
-                .and_then(|s: &OsStr| s.to_str())
+                .and_then(|source_val: &OsStr| source_val.to_str())
                 .is_none_or(|name: &str| name != wasm_file)
         {
             fs::remove_file(&path)?;
@@ -417,10 +417,10 @@ pub fn build_multilocale_wasm_site(
     release: bool,
     single_locale: Option<&str>,
 ) -> io::Result<GeneratedSiteReport> {
-    let cfg: DocSiteConfig = load_site_config(src_dir)
-        .filter(|c: &DocSiteConfig| !c.get_locales().is_empty())
+    let config_spec: DocSiteConfig = load_site_config(src_dir)
+        .filter(|char_item: &DocSiteConfig| !char_item.get_locales().is_empty())
         .ok_or_else(|| Error::new(ErrorKind::NotFound, BUNDLE_ERR_NO_LOCALES))?;
-    let unique: Vec<DocLocaleConfig> = unique_locales(cfg.get_locales());
+    let unique: Vec<DocLocaleConfig> = unique_locales(config_spec.get_locales());
     let targets: Vec<DocLocaleConfig> = select_locales(&unique, single_locale);
     if targets.is_empty() {
         return Err(Error::new(
@@ -455,7 +455,7 @@ pub fn build_multilocale_wasm_site(
             let sub: &str = locale.get_dir().trim().trim_matches('/');
             abs_out.join(sub)
         };
-        let site: DocSite = load_locale_site(src_dir, &cfg, locale, Some(&abs_out))?;
+        let site: DocSite = load_locale_site(src_dir, &config_spec, locale, Some(&abs_out))?;
         total_pages += site.get_pages().len();
         compile_locale_wasm_bundle(
             &site,

@@ -20,7 +20,7 @@ pub struct BvhTriangle {
     pub(crate) centroid: Vec3,
     /// Precomputed triangle bounding box.
     #[get(type(copy))]
-    pub(crate) bounds: Aabb3D,
+    pub(crate) bounds: AxisAlignedBox3D,
     /// Surface PBR material referenced on reflection/GI hits.
     #[get(type(copy))]
     pub(crate) material: PbrMaterial,
@@ -29,9 +29,9 @@ pub struct BvhTriangle {
 /// Cache-friendly flat BVH tree node (interior node or leaf triangle range).
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct BvhNode3D {
-    /// World-space AABB enclosing this subtree.
+    /// World-space axis-aligned bounding box enclosing this subtree.
     #[get(type(copy))]
-    pub(crate) bounds: Aabb3D,
+    pub(crate) bounds: AxisAlignedBox3D,
     /// Left child node index (`0` for leaves).
     #[get(type(copy))]
     pub(crate) left: u32,
@@ -104,31 +104,31 @@ pub(crate) struct BvhTri4 {
 #[repr(C, align(32))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BvhFlatNode {
-    /// Minimum AABB corner `(x, y, z)`.
+    /// Minimum axis-aligned bounding box corner `(x, y, z)`.
     pub(crate) min: [f32; 3],
     /// Even index of the contiguous child pair `(first_child, first_child + 1)` when `tri_count == 0`, or first `BvhTri4` packet index when `tri_count > 0`.
     pub(crate) child_or_first: u32,
-    /// Maximum AABB corner `(x, y, z)`.
+    /// Maximum axis-aligned bounding box corner `(x, y, z)`.
     pub(crate) max: [f32; 3],
     /// Leaf `BvhTri4` packet count (`0` for interior nodes).
     pub(crate) tri_count: u32,
 }
 
-/// Compact 128-byte 4-wide SoA BVH node (`BVH4`) storing four child AABBs in one cache line for NEON/SSE2 4-box SIMD traversal.
+/// Compact 128-byte 4-wide SoA BVH node (`BVH4`) storing four child axis-aligned bounding boxes in one cache line for NEON/SSE2 4-box SIMD traversal.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bvh4Node {
-    /// Four child AABB minimum X coordinates.
+    /// Four child axis-aligned bounding box minimum X coordinates.
     pub(crate) min_x: [f32; 4],
-    /// Four child AABB minimum Y coordinates.
+    /// Four child axis-aligned bounding box minimum Y coordinates.
     pub(crate) min_y: [f32; 4],
-    /// Four child AABB minimum Z coordinates.
+    /// Four child axis-aligned bounding box minimum Z coordinates.
     pub(crate) min_z: [f32; 4],
-    /// Four child AABB maximum X coordinates.
+    /// Four child axis-aligned bounding box maximum X coordinates.
     pub(crate) max_x: [f32; 4],
-    /// Four child AABB maximum Y coordinates.
+    /// Four child axis-aligned bounding box maximum Y coordinates.
     pub(crate) max_y: [f32; 4],
-    /// Four child AABB maximum Z coordinates.
+    /// Four child axis-aligned bounding box maximum Z coordinates.
     pub(crate) max_z: [f32; 4],
     /// Child `Bvh4Node` index when `leaf_count[c] == 0`, or first `BvhTri4` packet index when `leaf_count[c] > 0`.
     pub(crate) child: [u32; 4],
@@ -140,22 +140,22 @@ pub(crate) struct Bvh4Node {
     pub(crate) _pad: [u8; 11],
 }
 
-/// Compact 256-byte 8-wide SoA BVH node (`BVH8`) storing eight child AABBs for x86_64 AVX2 8-box SIMD traversal.
+/// Compact 256-byte 8-wide SoA BVH node (`BVH8`) storing eight child axis-aligned bounding boxes for x86_64 AVX2 8-box SIMD traversal.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bvh8Node {
-    /// Eight child AABB minimum X coordinates.
+    /// Eight child axis-aligned bounding box minimum X coordinates.
     pub(crate) min_x: [f32; 8],
-    /// Eight child AABB minimum Y coordinates.
+    /// Eight child axis-aligned bounding box minimum Y coordinates.
     pub(crate) min_y: [f32; 8],
-    /// Eight child AABB minimum Z coordinates.
+    /// Eight child axis-aligned bounding box minimum Z coordinates.
     pub(crate) min_z: [f32; 8],
-    /// Eight child AABB maximum X coordinates.
+    /// Eight child axis-aligned bounding box maximum X coordinates.
     pub(crate) max_x: [f32; 8],
-    /// Eight child AABB maximum Y coordinates.
+    /// Eight child axis-aligned bounding box maximum Y coordinates.
     pub(crate) max_y: [f32; 8],
-    /// Eight child AABB maximum Z coordinates.
+    /// Eight child axis-aligned bounding box maximum Z coordinates.
     pub(crate) max_z: [f32; 8],
     /// Child `Bvh8Node` index when `leaf_count[c] == 0`, or first `BvhTri4` packet index when `leaf_count[c] > 0`.
     pub(crate) child: [u32; 8],
@@ -222,12 +222,12 @@ pub struct Bvh3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) bvh4_src_children: Vec<[u32; 4]>,
-    /// Root AABB cached for O(1) miss rejection before entering `bvh4_nodes`.
+    /// Root axis-aligned bounding box cached for O(1) miss rejection before entering `bvh4_nodes`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) root_min: [f32; 3],
-    /// Root AABB maximum corner cached for O(1) miss rejection before entering `bvh4_nodes`.
+    /// Root axis-aligned bounding box maximum corner cached for O(1) miss rejection before entering `bvh4_nodes`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]

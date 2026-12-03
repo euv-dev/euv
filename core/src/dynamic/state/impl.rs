@@ -180,7 +180,7 @@ impl BusinessStateStore {
         let Self { inner } = self;
         inner
             .lock()
-            .map(|g: MutexGuard<'_, BusinessStateStoreInner>| g.global_revision)
+            .map(|green_val: MutexGuard<'_, BusinessStateStoreInner>| green_val.global_revision)
             .unwrap_or(0)
     }
 
@@ -264,10 +264,10 @@ impl BusinessStateStore {
         inner
             .lock()
             .ok()
-            .and_then(|g: MutexGuard<'_, BusinessStateStoreInner>| {
-                g.subscriptions
-                    .get(&subscription_id)
-                    .map(|s: &StateSubscription| s.get_delivered_revisions().clone())
+            .and_then(|green_val: MutexGuard<'_, BusinessStateStoreInner>| {
+                green_val.subscriptions.get(&subscription_id).map(
+                    |source_val: &StateSubscription| source_val.get_delivered_revisions().clone(),
+                )
             })
             .unwrap_or_default()
     }
@@ -428,7 +428,7 @@ impl BusinessStateStore {
                 || sub
                     .get_watched_fields()
                     .iter()
-                    .any(|f: &String| changed_fields.contains(f));
+                    .any(|text_value: &String| changed_fields.contains(text_value));
             if matches_field {
                 sub.get_mut_delivered_revisions().push(next_rev);
             }
@@ -520,7 +520,7 @@ impl BusinessStateStore {
         let out: Vec<BusinessStateDelta> = rec
             .deltas
             .iter()
-            .filter(|d: &&BusinessStateDelta| d.get_revision() > base_revision)
+            .filter(|delta_val: &&BusinessStateDelta| delta_val.get_revision() > base_revision)
             .cloned()
             .collect();
         Ok(out)
@@ -536,7 +536,7 @@ impl BusinessStateStore {
         let Self { inner } = self;
         inner
             .lock()
-            .map(|g: MutexGuard<'_, BusinessStateStoreInner>| g.in_flight.len())
+            .map(|green_val: MutexGuard<'_, BusinessStateStoreInner>| green_val.in_flight.len())
             .unwrap_or(0)
     }
 }
@@ -612,7 +612,7 @@ impl StableAddress {
     pub fn parse(raw: &str) -> Result<Self, DynamicReleaseError> {
         let segments: Vec<&str> = raw
             .split(STABLE_ADDR_SEP)
-            .filter(|s: &&str| !s.is_empty())
+            .filter(|source_val: &&str| !source_val.is_empty())
             .collect();
         if segments.len() < 2 {
             return Err(DynamicReleaseError::StateMigrationFailed(
@@ -623,7 +623,7 @@ impl StableAddress {
         let slot_key: String = segments[segments.len() - 1].to_string();
         let ancestor_keys: Vec<String> = segments[1..segments.len() - 1]
             .iter()
-            .map(|s: &&str| (*s).to_string())
+            .map(|scale_val: &&str| (*scale_val).to_string())
             .collect();
         Ok(Self {
             route_instance,
@@ -807,16 +807,21 @@ impl StateMigrator for DefaultStateMigrator {
         next.set_schema_version(to_schema);
         if let Some(rename_map) = renames {
             let mut remapped: BTreeMap<String, String> = BTreeMap::new();
-            for (k, v) in snapshot.get_form_draft().iter() {
-                let target_k: String = rename_map.get(k).cloned().unwrap_or_else(|| k.clone());
-                let _: Option<String> = remapped.insert(target_k, v.clone());
+            for (entry_index, item_val) in snapshot.get_form_draft().iter() {
+                let target_k: String = rename_map
+                    .get(entry_index)
+                    .cloned()
+                    .unwrap_or_else(|| entry_index.clone());
+                let _: Option<String> = remapped.insert(target_k, item_val.clone());
             }
             next.set_form_draft(remapped);
         }
         if let Some(add_map) = additions {
-            for (k, v) in add_map.iter() {
-                if !next.get_form_draft().contains_key(k) {
-                    let _: Option<String> = next.get_mut_form_draft().insert(k.clone(), v.clone());
+            for (axis_index, tex_v) in add_map.iter() {
+                if !next.get_form_draft().contains_key(axis_index) {
+                    let _: Option<String> = next
+                        .get_mut_form_draft()
+                        .insert(axis_index.clone(), tex_v.clone());
                 }
             }
         }

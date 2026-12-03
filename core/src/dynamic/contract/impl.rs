@@ -41,9 +41,11 @@ impl DynamicFrameMetrics {
     /// - `Self` - Snapshot of dynamic module calls, serializations, and manifest lookups.
     #[must_use]
     pub fn snapshot() -> Self {
-        let calls: u64 = DYNAMIC_MODULE_CALL_COUNT.with(|c: &Cell<u64>| c.get());
-        let serializations: u64 = DYNAMIC_SERIALIZATION_COUNT.with(|c: &Cell<u64>| c.get());
-        let lookups: u64 = DYNAMIC_MANIFEST_LOOKUP_COUNT.with(|c: &Cell<u64>| c.get());
+        let calls: u64 = DYNAMIC_MODULE_CALL_COUNT.with(|char_item: &Cell<u64>| char_item.get());
+        let serializations: u64 =
+            DYNAMIC_SERIALIZATION_COUNT.with(|color_item: &Cell<u64>| color_item.get());
+        let lookups: u64 =
+            DYNAMIC_MANIFEST_LOOKUP_COUNT.with(|cell_item: &Cell<u64>| cell_item.get());
         Self::new(calls, serializations, lookups)
     }
 
@@ -70,17 +72,20 @@ impl DynamicFrameMetrics {
 
     /// Records one dynamic module boundary invocation on the active UI thread.
     pub(crate) fn record_module_call() {
-        DYNAMIC_MODULE_CALL_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+        DYNAMIC_MODULE_CALL_COUNT
+            .with(|char_item: &Cell<u64>| char_item.set(char_item.get().saturating_add(1)));
     }
 
     /// Records one cross-boundary serialization/deserialization step on the active UI thread.
     pub(crate) fn record_serialization() {
-        DYNAMIC_SERIALIZATION_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+        DYNAMIC_SERIALIZATION_COUNT
+            .with(|char_item: &Cell<u64>| char_item.set(char_item.get().saturating_add(1)));
     }
 
     /// Records one manifest or slot-binding lookup on the active UI thread.
     pub(crate) fn record_manifest_lookup() {
-        DYNAMIC_MANIFEST_LOOKUP_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+        DYNAMIC_MANIFEST_LOOKUP_COUNT
+            .with(|char_item: &Cell<u64>| char_item.set(char_item.get().saturating_add(1)));
     }
 }
 
@@ -122,12 +127,12 @@ impl DynamicComponentContract for ProductCardContract {
         })
         .unwrap_or_default();
         let mut inc_btn: DynamicNodeSpec = DynamicNodeSpec::button(
-            PRODUCT_CARD_BTN_INC_LABEL.to_string(),
+            PRODUCT_CARD_BUTTON_INCREMENT_LABEL.to_string(),
             format!("{TYPED_EVENT_ACTION_PREFIX}{PRODUCT_CARD_ACTION_INC}"),
         );
         inc_btn.set_payload(inc_payload);
         let mut save_btn: DynamicNodeSpec = DynamicNodeSpec::button(
-            PRODUCT_CARD_BTN_SAVE_LABEL.to_string(),
+            PRODUCT_CARD_BUTTON_SAVE_LABEL.to_string(),
             format!("{TYPED_EVENT_ACTION_PREFIX}{PRODUCT_CARD_ACTION_SAVE}"),
         );
         save_btn.set_payload(save_payload);
@@ -181,36 +186,41 @@ impl Context {
     /// # Arguments
     ///
     /// - `SlotKey` - Logical instance slot position (may be route-scoped via `SlotKey::scoped_for_route`).
-    /// - `C::Props` - Compile-time type-checked component properties.
-    /// - `F` - Compile-time type-checked event handler closure receiving `C::Event`.
+    /// - `CodeValue::Props` - Compile-time type-checked component properties.
+    /// - `CallbackFn` - Compile-time type-checked event handler closure receiving `C::Event`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted native scene node handle.
-    pub fn mount_dynamic<C, F>(&mut self, slot_key: SlotKey, props: C::Props, on_event: F) -> NodeId
+    pub fn mount_dynamic<CodeValue, CallbackFn>(
+        &mut self,
+        slot_key: SlotKey,
+        props: CodeValue::Props,
+        on_event: CallbackFn,
+    ) -> NodeId
     where
-        C: DynamicComponentContract,
-        F: Fn(C::Event) + 'static,
+        CodeValue: DynamicComponentContract,
+        CallbackFn: Fn(CodeValue::Event) + 'static,
     {
         let hub: DynamicUpdateHub = self.get_dynamic_hub().clone();
         let slot_id: String = slot_key.get_key().clone();
-        let props_for_events: C::Props = props.clone();
+        let props_for_events: CodeValue::Props = props.clone();
         let slot_for_events: String = slot_id.clone();
-        let handler_rc: Rc<dyn Fn(C::Event)> = Rc::new(on_event);
-        hub.on_action(move |ev: &DynamicActionEvent| {
-            if ev.get_source_id().as_str() == slot_for_events.as_str()
-                && let Some(typed_event) = C::decode_action(ev, &props_for_events)
+        let handler_rc: Rc<dyn Fn(CodeValue::Event)> = Rc::new(on_event);
+        hub.on_action(move |ui_event: &DynamicActionEvent| {
+            if ui_event.get_source_id().as_str() == slot_for_events.as_str()
+                && let Some(typed_event) = CodeValue::decode_action(ui_event, &props_for_events)
             {
                 handler_rc(typed_event);
             }
         });
-        let props_for_fallback: C::Props = props;
+        let props_for_fallback: CodeValue::Props = props;
         let hub_for_fallback: DynamicUpdateHub = hub.clone();
         let slot_for_fallback: String = slot_id.clone();
         let mut slot: DynamicComponentSlot = DynamicComponentSlot::new(
             slot_id,
             Rc::new(move || {
-                let spec: DynamicNodeSpec = C::fallback_spec(&props_for_fallback);
+                let spec: DynamicNodeSpec = CodeValue::fallback_spec(&props_for_fallback);
                 mount_dynamic_spec(&spec, &slot_for_fallback, &hub_for_fallback)
             }),
         );

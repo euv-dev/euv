@@ -12,65 +12,90 @@ impl fmt::Display for WasmDynamicError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting result.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidUrl(url) => write!(f, "invalid wasm URL: {url}"),
-            Self::NetworkOffline(url) => write!(f, "network offline while fetching {url}"),
-            Self::HttpStatus { status, url } => write!(f, "HTTP {status} downloading {url}"),
-            Self::Timeout { url, timeout_ms } => {
-                write!(f, "download timed out after {timeout_ms}ms for {url}")
+            Self::InvalidUrl(url) => write!(factor_val, "invalid wasm URL: {url}"),
+            Self::NetworkOffline(url) => write!(factor_val, "network offline while fetching {url}"),
+            Self::HttpStatus { status, url } => {
+                write!(factor_val, "HTTP {status} downloading {url}")
             }
-            Self::Cancelled { request_id } => write!(f, "wasm request #{request_id} was cancelled"),
+            Self::Timeout { url, timeout_ms } => {
+                write!(
+                    factor_val,
+                    "download timed out after {timeout_ms}ms for {url}"
+                )
+            }
+            Self::Cancelled { request_id } => {
+                write!(factor_val, "wasm request #{request_id} was cancelled")
+            }
             Self::StaleResponse {
                 request_id,
                 active_request_id,
             } => write!(
-                f,
+                factor_val,
                 "discarded stale wasm response #{request_id} (active #{active_request_id})"
             ),
             Self::BinaryTooLarge { actual, limit } => {
-                write!(f, "wasm binary {actual} bytes exceeds limit {limit}")
+                write!(
+                    factor_val,
+                    "wasm binary {actual} bytes exceeds limit {limit}"
+                )
             }
-            Self::InvalidWasmBinary(msg) => write!(f, "invalid wasm binary: {msg}"),
+            Self::InvalidWasmBinary(msg) => write!(factor_val, "invalid wasm binary: {msg}"),
             Self::ChecksumMismatch { expected, actual } => {
                 write!(
-                    f,
+                    factor_val,
                     "wasm checksum mismatch: expected {expected:#018x}, got {actual:#018x}"
                 )
             }
             Self::SignatureInvalid { expected, actual } => {
                 write!(
-                    f,
+                    factor_val,
                     "wasm signature invalid: expected {expected}, got {actual}"
                 )
             }
             Self::AbiMismatch { expected, actual } => {
-                write!(f, "wasm ABI mismatch: host v{expected}, module v{actual}")
+                write!(
+                    factor_val,
+                    "wasm ABI mismatch: host v{expected}, module v{actual}"
+                )
             }
-            Self::MissingExport(name) => write!(f, "wasm module missing required export `{name}`"),
+            Self::MissingExport(name) => {
+                write!(factor_val, "wasm module missing required export `{name}`")
+            }
             Self::VersionRegression { current, incoming } => {
                 write!(
-                    f,
+                    factor_val,
                     "wasm version regression blocked: active v{current}, incoming v{incoming}"
                 )
             }
             Self::MemoryLimitExceeded { requested, limit } => {
-                write!(f, "wasm memory {requested} bytes exceeds limit {limit}")
+                write!(
+                    factor_val,
+                    "wasm memory {requested} bytes exceeds limit {limit}"
+                )
             }
             Self::MemoryOutOfBounds {
                 addr,
                 len,
                 memory_size,
             } => write!(
-                f,
+                factor_val,
                 "wasm memory out of bounds: [{addr}..+{len}] > {memory_size}"
             ),
             Self::OutOfFuel { limit } => {
-                write!(f, "wasm execution exceeded fuel budget ({limit} ops)")
+                write!(
+                    factor_val,
+                    "wasm execution exceeded fuel budget ({limit} ops)"
+                )
             }
-            Self::ExecutionTrap(msg) => write!(f, "wasm runtime trap: {msg}"),
-            Self::InvalidUiPayload(msg) => write!(f, "invalid wasm native UI payload: {msg}"),
-            Self::NoRollbackSnapshot => write!(f, "no prior verified wasm snapshot to roll back"),
+            Self::ExecutionTrap(msg) => write!(factor_val, "wasm runtime trap: {msg}"),
+            Self::InvalidUiPayload(msg) => {
+                write!(factor_val, "invalid wasm native UI payload: {msg}")
+            }
+            Self::NoRollbackSnapshot => {
+                write!(factor_val, "no prior verified wasm snapshot to roll back")
+            }
         }
     }
 }
@@ -689,12 +714,12 @@ impl RegistryWasmFetcher {
         let Self { offline, .. } = self;
         offline
             .try_borrow()
-            .map(|g: Ref<'_, bool>| *g)
+            .map(|green_val: Ref<'_, bool>| *green_val)
             .unwrap_or(false)
     }
 }
 
-/// `WasmFetcher` implementation serving verified `.wasm` payloads and deterministic fault cases across all 7 platforms.
+/// `WasmFetcher` implementation serving verified `.wasm` payloads and deterministic fault cases across all target platforms.
 impl WasmFetcher for RegistryWasmFetcher {
     /// Fetches a registered `.wasm` module with realistic chunked progress notifications and fault injection.
     ///
@@ -838,8 +863,8 @@ impl WasmFetcher for HttpWasmFetcher {
                 loop {
                     match stream.read(&mut chunk) {
                         Ok(0) => break,
-                        Ok(n) => {
-                            raw.extend_from_slice(&chunk[..n]);
+                        Ok(item_count) => {
+                            raw.extend_from_slice(&chunk[..item_count]);
                             on_progress(raw.len() as u64, 0);
                         }
                         Err(_) => {
@@ -852,7 +877,7 @@ impl WasmFetcher for HttpWasmFetcher {
                 }
                 let sep_pos: usize = raw
                     .windows(4)
-                    .position(|w: &[u8]| w == b"\r\n\r\n")
+                    .position(|width_val: &[u8]| width_val == b"\r\n\r\n")
                     .ok_or_else(|| {
                         WasmDynamicError::InvalidWasmBinary("malformed HTTP response".to_string())
                     })?;
@@ -958,7 +983,7 @@ impl WasmDynamicManager {
         let Self { inner } = self;
         inner
             .try_borrow()
-            .map(|g: Ref<'_, WasmDynamicManagerState>| g.global_version_signal)
+            .map(|green_val: Ref<'_, WasmDynamicManagerState>| green_val.global_version_signal)
             .unwrap_or_else(|_| Signal::new_detached(0))
     }
 
@@ -976,7 +1001,7 @@ impl WasmDynamicManager {
         let Self { inner } = self;
         inner
             .try_borrow()
-            .map(|g: Ref<'_, WasmDynamicManagerState>| g.telemetry_signal)
+            .map(|green_val: Ref<'_, WasmDynamicManagerState>| green_val.telemetry_signal)
             .unwrap_or_else(|_| Signal::new_detached(WasmDynamicTelemetry::default()))
     }
 
@@ -994,7 +1019,7 @@ impl WasmDynamicManager {
         let Self { inner } = self;
         inner
             .try_borrow()
-            .map(|g: Ref<'_, WasmDynamicManagerState>| g.last_logs)
+            .map(|green_val: Ref<'_, WasmDynamicManagerState>| green_val.last_logs)
             .unwrap_or_else(|_| Signal::new_detached(Vec::new()))
     }
 
@@ -1012,7 +1037,7 @@ impl WasmDynamicManager {
         let Self { inner } = self;
         inner
             .try_borrow()
-            .map(|g: Ref<'_, WasmDynamicManagerState>| g.cache.len())
+            .map(|green_val: Ref<'_, WasmDynamicManagerState>| green_val.cache.len())
             .unwrap_or(0)
     }
 
@@ -1094,7 +1119,7 @@ impl WasmDynamicManager {
                 WasmDynamicScope::Partial { slot_id } => guard
                     .partial_stacks
                     .get(slot_id)
-                    .and_then(|s: &Vec<WasmMountedSnapshot>| s.last())
+                    .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
                     .map(WasmMountedSnapshot::get_version)
                     .unwrap_or(0),
                 WasmDynamicScope::Global => guard
@@ -1103,11 +1128,18 @@ impl WasmDynamicManager {
                     .map(WasmMountedSnapshot::get_version)
                     .unwrap_or(0),
             };
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| {
-                    t.downloads_started = t.downloads_started.saturating_add(1);
-                });
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.downloads_started =
+                            blend_factor.downloads_started.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
             (id, guard.config, guard.fetcher.clone(), cur_v, sig)
         };
         if !request.get_allow_downgrade() && active_ver > 0 && request.get_version() <= active_ver {
@@ -1188,7 +1220,7 @@ impl WasmDynamicManager {
         let parsed: Rc<WasmParsedModule> = match cached_module {
             Some(hit) => hit,
             None => match parse_wasm_binary(raw_bytes, &config) {
-                Ok(m) => Rc::new(m),
+                Ok(matrix_elems) => Rc::new(matrix_elems),
                 Err(err) => {
                     self.record_failure(&scope, &err);
                     return Err(err);
@@ -1268,7 +1300,7 @@ impl WasmDynamicManager {
                 WasmDynamicScope::Partial { slot_id } => guard
                     .partial_stacks
                     .get(slot_id)
-                    .and_then(|s: &Vec<WasmMountedSnapshot>| s.last())
+                    .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
                     .ok_or(WasmDynamicError::NoRollbackSnapshot)?,
                 WasmDynamicScope::Global => guard
                     .global_stack
@@ -1346,11 +1378,17 @@ impl WasmDynamicManager {
                     }
                 }
             }
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| {
-                    t.events_handled = t.events_handled.saturating_add(1);
-                });
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.events_handled = blend_factor.events_handled.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         Ok(next_state)
     }
@@ -1388,11 +1426,18 @@ impl WasmDynamicManager {
                 .last()
                 .map(WasmMountedSnapshot::get_version)
                 .unwrap_or(0);
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| {
-                    t.rollbacks_executed = t.rollbacks_executed.saturating_add(1);
-                });
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.rollbacks_executed =
+                            blend_factor.rollbacks_executed.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
             (guard.hub.clone(), ver)
         };
         let _: Result<u64, DynamicUpdateError> = hub.rollback_component(slot_id);
@@ -1423,8 +1468,8 @@ impl WasmDynamicManager {
                 None
             }
         };
-        if let Some(h) = hub {
-            while h.rollback_component(slot_id).is_ok() {}
+        if let Some(height_val) = hub {
+            while height_val.rollback_component(slot_id).is_ok() {}
         }
         let _: bool = state_sig.set(WasmLoadState::Idle);
     }
@@ -1455,11 +1500,18 @@ impl WasmDynamicManager {
                 .last()
                 .map(WasmMountedSnapshot::get_version)
                 .unwrap_or(0);
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| {
-                    t.rollbacks_executed = t.rollbacks_executed.saturating_add(1);
-                });
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.rollbacks_executed =
+                            blend_factor.rollbacks_executed.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
             (guard.hub.clone(), guard.global_version_signal, ver)
         };
         let _: Result<u64, DynamicUpdateError> = hub.rollback_component(WASM_GLOBAL_ROOT_SLOT);
@@ -1482,11 +1534,18 @@ impl WasmDynamicManager {
             let Self { inner } = self;
             if let Ok(mut guard) = inner.try_borrow_mut() {
                 guard.global_stack.clear();
-                let _: bool = guard
-                    .telemetry_signal
-                    .update(|t: &mut WasmDynamicTelemetry| {
-                        t.rollbacks_executed = t.rollbacks_executed.saturating_add(1);
-                    });
+                let _: bool = {
+                    if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                        {
+                            let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                            blend_factor.rollbacks_executed =
+                                blend_factor.rollbacks_executed.saturating_add(1);
+                        }
+                        (guard.telemetry_signal).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
                 Some((guard.hub.clone(), guard.global_version_signal))
             } else {
                 None
@@ -1518,8 +1577,8 @@ impl WasmDynamicManager {
         inner
             .try_borrow()
             .ok()
-            .and_then(|g: Ref<'_, WasmDynamicManagerState>| {
-                g.active_request_ids.get(scope_key).copied()
+            .and_then(|green_val: Ref<'_, WasmDynamicManagerState>| {
+                green_val.active_request_ids.get(scope_key).copied()
             })
             .unwrap_or(0)
     }
@@ -1587,11 +1646,20 @@ impl WasmDynamicManager {
             if attempt > 0 {
                 let Self { inner } = self;
                 if let Ok(guard) = inner.try_borrow() {
-                    let _: bool = guard
-                        .telemetry_signal
-                        .update(|t: &mut WasmDynamicTelemetry| {
-                            t.retries_performed = t.retries_performed.saturating_add(1);
-                        });
+                    let _: bool = {
+                        if let Some(mut updated_value) =
+                            (guard.telemetry_signal).try_get_untracked()
+                        {
+                            {
+                                let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                                blend_factor.retries_performed =
+                                    blend_factor.retries_performed.saturating_add(1);
+                            }
+                            (guard.telemetry_signal).set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                 }
             }
             match fetcher.fetch(request, attempt, &mut |received: u64, total: u64| {
@@ -1633,27 +1701,34 @@ impl WasmDynamicManager {
         }
         if config.get_allow_offline_cache() {
             let Self { inner } = self;
-            let hit: Option<(WasmFetchedShare, Rc<WasmParsedModule>)> = if let Ok(guard) =
-                inner.try_borrow()
-            {
-                if let Some(cached) = guard.cache.get(request.resolved_cache_key()) {
-                    let _: bool = guard
-                        .telemetry_signal
-                        .update(|t: &mut WasmDynamicTelemetry| {
-                            t.cache_hits = t.cache_hits.saturating_add(1);
-                        });
-                    let shared: WasmFetchedShare = WasmFetchedShare {
-                        bytes: Rc::clone(cached.get_bytes()),
-                        etag: cached.get_etag().clone(),
-                        from_cache: true,
-                    };
-                    Some((shared, Rc::clone(cached.get_parsed())))
+            let hit: Option<(WasmFetchedShare, Rc<WasmParsedModule>)> =
+                if let Ok(guard) = inner.try_borrow() {
+                    if let Some(cached) = guard.cache.get(request.resolved_cache_key()) {
+                        let _: bool = {
+                            if let Some(mut updated_value) =
+                                (guard.telemetry_signal).try_get_untracked()
+                            {
+                                {
+                                    let time_step: &mut WasmDynamicTelemetry = &mut updated_value;
+                                    time_step.cache_hits = time_step.cache_hits.saturating_add(1);
+                                }
+                                (guard.telemetry_signal).set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
+                        let shared: WasmFetchedShare = WasmFetchedShare {
+                            bytes: Rc::clone(cached.get_bytes()),
+                            etag: cached.get_etag().clone(),
+                            from_cache: true,
+                        };
+                        Some((shared, Rc::clone(cached.get_parsed())))
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                }
-            } else {
-                None
-            };
+                };
             if let Some((shared, parsed)) = hit {
                 return Ok((shared, Some(parsed)));
             }
@@ -1702,7 +1777,7 @@ impl WasmDynamicManager {
             let Self { inner } = self;
             inner
                 .try_borrow()
-                .map(|g: Ref<'_, WasmDynamicManagerState>| g.hub.clone())
+                .map(|green_val: Ref<'_, WasmDynamicManagerState>| green_val.hub.clone())
                 .map_err(|_| WasmDynamicError::ExecutionTrap(WASM_ERR_MANAGER_BORROW.to_string()))?
         };
         let (spec_opt, bundle_opt): (Option<DynamicNodeSpec>, Option<DynamicUpdateBundle>) =
@@ -1717,9 +1792,10 @@ impl WasmDynamicManager {
                         DynamicComponentUpdate::new(slot_id.clone(), ver, spec.clone());
                     upd.set_allow_downgrade(request.get_allow_downgrade());
                     upd.sign();
-                    hub.apply_component(upd).map_err(|e: DynamicUpdateError| {
-                        WasmDynamicError::InvalidUiPayload(e.to_string())
-                    })?;
+                    hub.apply_component(upd)
+                        .map_err(|event_ref: DynamicUpdateError| {
+                            WasmDynamicError::InvalidUiPayload(event_ref.to_string())
+                        })?;
                     (Some(spec), None)
                 }
                 WasmDynamicScope::Global => {
@@ -1738,9 +1814,10 @@ impl WasmDynamicManager {
                         }
                     }
                     let _: DynamicTelemetry =
-                        hub.apply_bundle(patched).map_err(|e: DynamicUpdateError| {
-                            WasmDynamicError::InvalidUiPayload(e.to_string())
-                        })?;
+                        hub.apply_bundle(patched)
+                            .map_err(|error_val: DynamicUpdateError| {
+                                WasmDynamicError::InvalidUiPayload(error_val.to_string())
+                            })?;
                     (None, Some(bundle))
                 }
             };
@@ -1760,8 +1837,9 @@ impl WasmDynamicManager {
                 guard
                     .cache
                     .get(cache_key)
-                    .is_some_and(|e: &WasmCachedEntry| {
-                        e.get_checksum() == checksum && e.get_url() == request.get_url()
+                    .is_some_and(|entry_ref: &WasmCachedEntry| {
+                        entry_ref.get_checksum() == checksum
+                            && entry_ref.get_url() == request.get_url()
                     });
             if same_cached {
                 if let Some(existing) = guard.cache.get_mut(cache_key) {
@@ -1797,11 +1875,18 @@ impl WasmDynamicManager {
                 }
             }
             let _: bool = guard.last_logs.set_if_changed(logs);
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| {
-                    t.downloads_succeeded = t.downloads_succeeded.saturating_add(1);
-                });
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.downloads_succeeded =
+                            blend_factor.downloads_succeeded.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         let _: bool = state_sig.set(WasmLoadState::Mounted {
             version: ver,
@@ -1823,28 +1908,39 @@ impl WasmDynamicManager {
         let mut active_global_lkg: u64 = 0;
         let Self { inner } = self;
         if let Ok(guard) = inner.try_borrow() {
-            let _: bool = guard
-                .telemetry_signal
-                .update(|t: &mut WasmDynamicTelemetry| match err {
-                    WasmDynamicError::OutOfFuel { .. } => {
-                        t.fuel_exhaustions_caught = t.fuel_exhaustions_caught.saturating_add(1);
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        match err {
+                            WasmDynamicError::OutOfFuel { .. } => {
+                                blend_factor.fuel_exhaustions_caught =
+                                    blend_factor.fuel_exhaustions_caught.saturating_add(1);
+                            }
+                            WasmDynamicError::ExecutionTrap(_)
+                            | WasmDynamicError::MemoryOutOfBounds { .. }
+                            | WasmDynamicError::MemoryLimitExceeded { .. } => {
+                                blend_factor.sandbox_traps_caught =
+                                    blend_factor.sandbox_traps_caught.saturating_add(1);
+                            }
+                            WasmDynamicError::ChecksumMismatch { .. }
+                            | WasmDynamicError::SignatureInvalid { .. }
+                            | WasmDynamicError::InvalidWasmBinary(_)
+                            | WasmDynamicError::AbiMismatch { .. }
+                            | WasmDynamicError::MissingExport(_)
+                            | WasmDynamicError::BinaryTooLarge { .. }
+                            | WasmDynamicError::VersionRegression { .. } => {
+                                blend_factor.integrity_rejections =
+                                    blend_factor.integrity_rejections.saturating_add(1);
+                            }
+                            _ => {}
+                        };
                     }
-                    WasmDynamicError::ExecutionTrap(_)
-                    | WasmDynamicError::MemoryOutOfBounds { .. }
-                    | WasmDynamicError::MemoryLimitExceeded { .. } => {
-                        t.sandbox_traps_caught = t.sandbox_traps_caught.saturating_add(1);
-                    }
-                    WasmDynamicError::ChecksumMismatch { .. }
-                    | WasmDynamicError::SignatureInvalid { .. }
-                    | WasmDynamicError::InvalidWasmBinary(_)
-                    | WasmDynamicError::AbiMismatch { .. }
-                    | WasmDynamicError::MissingExport(_)
-                    | WasmDynamicError::BinaryTooLarge { .. }
-                    | WasmDynamicError::VersionRegression { .. } => {
-                        t.integrity_rejections = t.integrity_rejections.saturating_add(1);
-                    }
-                    _ => {}
-                });
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
             if *scope == WasmDynamicScope::Global {
                 active_global_lkg = guard
                     .global_stack
@@ -1856,11 +1952,18 @@ impl WasmDynamicManager {
         if *scope == WasmDynamicScope::Global && active_global_lkg > 0 {
             let Self { inner } = self;
             if let Ok(guard) = inner.try_borrow() {
-                let _: bool = guard
-                    .telemetry_signal
-                    .update(|t: &mut WasmDynamicTelemetry| {
-                        t.rollbacks_executed = t.rollbacks_executed.saturating_add(1);
-                    });
+                let _: bool = {
+                    if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                        {
+                            let time_step: &mut WasmDynamicTelemetry = &mut updated_value;
+                            time_step.rollbacks_executed =
+                                time_step.rollbacks_executed.saturating_add(1);
+                        }
+                        (guard.telemetry_signal).set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
             let _: bool = state_sig.set(WasmLoadState::RolledBack {
                 active_version: active_global_lkg,

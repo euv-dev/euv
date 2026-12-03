@@ -94,7 +94,7 @@ impl DevBridgeSecurityState {
         }
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d: Duration| d.as_millis() as u64)
+            .map(|delta_val: Duration| delta_val.as_millis() as u64)
             .unwrap_or(0)
     }
 
@@ -125,7 +125,10 @@ impl DevBridgeSecurityState {
             return Ok(());
         }
         let now_ms: u64 = self.current_ms();
-        let Some(raw_tok) = token.map(str::trim).filter(|s: &&str| !s.is_empty()) else {
+        let Some(raw_tok) = token
+            .map(str::trim)
+            .filter(|source_val: &&str| !source_val.is_empty())
+        else {
             if requires_action {
                 return Err((
                     HTTP_STATUS_UNAUTHORIZED,
@@ -135,8 +138,8 @@ impl DevBridgeSecurityState {
             }
             return Ok(());
         };
-        let Some(session) = sessions.iter().find(|s: &&DevBridgeSession| {
-            s.get_token() == raw_tok && s.get_app_scope() == app_scope
+        let Some(session) = sessions.iter().find(|scale_val: &&DevBridgeSession| {
+            scale_val.get_token() == raw_tok && scale_val.get_app_scope() == app_scope
         }) else {
             return Err((
                 HTTP_STATUS_UNAUTHORIZED,
@@ -245,7 +248,7 @@ impl BridgeWorkerState {
         }
         let host: &str = trimmed
             .rsplit_once(':')
-            .map(|(h, _): (&str, &str)| h)
+            .map(|(height_val, _): (&str, &str)| height_val)
             .unwrap_or(trimmed);
         host.starts_with(LOOPBACK_IPV4_PREFIX) || host.eq_ignore_ascii_case(LOOPBACK_LOCALHOST)
     }
@@ -365,24 +368,26 @@ impl BridgeWorkerState {
                         eof = true;
                         break;
                     }
-                    Ok(n) => {
+                    Ok(item_count) => {
                         progressed = true;
-                        client.raw_bytes.extend_from_slice(&chunk[..n]);
+                        client.raw_bytes.extend_from_slice(&chunk[..item_count]);
                         if client.header_end.is_none()
                             && let Some(pos) = client
                                 .raw_bytes
                                 .windows(HTTP_HEADER_SEP_BYTES.len())
-                                .position(|w: &[u8]| w == HTTP_HEADER_SEP_BYTES)
+                                .position(|width_val: &[u8]| width_val == HTTP_HEADER_SEP_BYTES)
                         {
                             let body_start: usize = pos + HTTP_HEADER_SEP_BYTES.len();
                             client.header_end = Some(body_start);
                             let head_str: String =
                                 String::from_utf8_lossy(&client.raw_bytes[..pos]).into_owned();
                             for line in head_str.lines().skip(1) {
-                                if let Some((k, v)) = line.split_once(':')
-                                    && k.trim().eq_ignore_ascii_case(HTTP_HEADER_CONTENT_LENGTH)
+                                if let Some((entry_index, item_val)) = line.split_once(':')
+                                    && entry_index
+                                        .trim()
+                                        .eq_ignore_ascii_case(HTTP_HEADER_CONTENT_LENGTH)
                                 {
-                                    client.content_length = v
+                                    client.content_length = item_val
                                         .trim()
                                         .parse::<usize>()
                                         .unwrap_or(0)
@@ -606,14 +611,14 @@ impl BridgeWorkerState {
         let raw_path: &str = parts.next().unwrap_or("/");
         let path: String = raw_path
             .split_once('?')
-            .map(|(p, _): (&str, &str)| p)
+            .map(|(text_value, _): (&str, &str)| text_value)
             .unwrap_or(raw_path)
             .to_string();
         let mut token: Option<String> = None;
         for line in lines {
-            if let Some((k, v)) = line.split_once(':') {
-                let key_t: &str = k.trim();
-                let val_t: &str = v.trim();
+            if let Some((entry_index, item_val)) = line.split_once(':') {
+                let key_t: &str = entry_index.trim();
+                let val_t: &str = item_val.trim();
                 if key_t.eq_ignore_ascii_case(DEV_BRIDGE_HEADER_SESSION_TOKEN) && !val_t.is_empty()
                 {
                     token = Some(val_t.to_string());
@@ -844,20 +849,23 @@ impl BridgeWorkerState {
             }
             let parsed_action: Result<AiAction, String> = match from_str::<Value>(body) {
                 Ok(Value::Object(mut obj)) => {
-                    if let (Some(Value::String(k)), Some(v)) =
+                    if let (Some(Value::String(entry_index)), Some(item_val)) =
                         (obj.remove("key"), obj.remove("value"))
                     {
-                        Ok(AiAction::SetConfig { key: k, value: v })
+                        Ok(AiAction::SetConfig {
+                            key: entry_index,
+                            value: item_val,
+                        })
                     } else if let Some(Value::Object(entries_obj)) = obj.remove("entries") {
                         let mut entries: BTreeMap<String, Value> = BTreeMap::new();
-                        for (k, v) in entries_obj.into_iter() {
-                            let _: Option<Value> = entries.insert(k, v);
+                        for (axis_index, tex_v) in entries_obj.into_iter() {
+                            let _: Option<Value> = entries.insert(axis_index, tex_v);
                         }
                         Ok(AiAction::ApplyConfig { entries })
                     } else {
                         let mut entries: BTreeMap<String, Value> = BTreeMap::new();
-                        for (k, v) in obj.into_iter() {
-                            let _: Option<Value> = entries.insert(k, v);
+                        for (key_val, bary_v) in obj.into_iter() {
+                            let _: Option<Value> = entries.insert(key_val, bary_v);
                         }
                         Ok(AiAction::ApplyConfig { entries })
                     }
@@ -893,7 +901,7 @@ impl BridgeWorkerState {
                         .entry("op".to_string())
                         .or_insert_with(|| Value::String("ExecuteBatch".to_string()));
                     from_value::<AiSchemaRequest>(Value::Object(obj))
-                        .map_err(|e: Error| e.to_string())
+                        .map_err(|event_ref: Error| event_ref.to_string())
                 }
                 Ok(Value::Array(arr)) => from_value::<Vec<AiAction>>(Value::Array(arr))
                     .map(|actions: Vec<AiAction>| AiSchemaRequest::ExecuteBatch {
@@ -901,7 +909,7 @@ impl BridgeWorkerState {
                         step_after_each: false,
                         include_snapshot: false,
                     })
-                    .map_err(|e: Error| e.to_string()),
+                    .map_err(|error_val: Error| error_val.to_string()),
                 Ok(_) => Err("Expected JSON object or action array for /ai/batch".to_string()),
                 Err(err) => Err(err.to_string()),
             };

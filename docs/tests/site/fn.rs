@@ -13,11 +13,11 @@ fn markdown_parser_extracts_frontmatter_toc_and_code_blocks() {
     assert!(
         page.get_blocks()
             .iter()
-            .any(|b: &DocBlock| matches!(b, DocBlock::ListItem(s) if s.contains("Zero WebView")))
+            .any(|blue_val: &DocBlock| matches!(blue_val, DocBlock::ListItem(source_val) if source_val.contains("Zero WebView")))
     );
     assert!(
         page.get_blocks().iter().any(
-            |b: &DocBlock| matches!(b, DocBlock::ListItem(s) if s.contains("Nested child item"))
+            |byte_val: &DocBlock| matches!(byte_val, DocBlock::ListItem(scale_val) if scale_val.contains("Nested child item"))
         )
     );
 }
@@ -195,21 +195,21 @@ fn docs_showcase_viewer_supports_reactive_routes_search_toc_pager_and_theme() {
     assert_eq!(
         prev_opt
             .as_ref()
-            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+            .map(|palette_val: &EuvDocPagerLink| palette_val.get_route().as_str()),
         Some("/")
     );
     assert_eq!(
         next_opt
             .as_ref()
-            .map(|p: &EuvDocPagerLink| p.get_route().as_str()),
+            .map(|pixel_slice: &EuvDocPagerLink| pixel_slice.get_route().as_str()),
         Some("/api/signals")
     );
     assert!(!state.bottom_nav_items().is_empty());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 820).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let frame_home: FrameStats = app.step_frame().unwrap();
@@ -321,13 +321,13 @@ fn docs_multilocale_config_and_inline_glue_helpers_preserve_zero_js_contract() {
         "---\nhome: true\ntitle: DevHub\n---\n\n# DevHub\n",
     )
     .unwrap();
-    let cfg: DocSiteConfig = load_site_config(&docs_dir).unwrap();
-    assert_eq!(cfg.get_locales().len(), 3);
-    let uniq: Vec<DocLocaleConfig> = unique_locales(cfg.get_locales());
+    let config_spec: DocSiteConfig = load_site_config(&docs_dir).unwrap();
+    assert_eq!(config_spec.get_locales().len(), 3);
+    let uniq: Vec<DocLocaleConfig> = unique_locales(config_spec.get_locales());
     assert_eq!(uniq.len(), 2);
     assert_eq!(uniq[0].get_dir(), "zh");
     assert_eq!(uniq[1].get_dir(), "en");
-    let zh_site: DocSite = load_locale_site(&docs_dir, &cfg, &uniq[0], None).unwrap();
+    let zh_site: DocSite = load_locale_site(&docs_dir, &config_spec, &uniq[0], None).unwrap();
     assert_eq!(zh_site.get_lang(), "zh-CN");
     assert_eq!(zh_site.get_footer_items().len(), 1);
     assert_eq!(zh_site.get_footer_items()[0].get_text(), "ICP-TEST-001");
@@ -337,15 +337,15 @@ fn docs_multilocale_config_and_inline_glue_helpers_preserve_zero_js_contract() {
     let routes: Vec<&str> = zh_site
         .get_pages()
         .iter()
-        .map(|p: &DocPage| p.get_route().as_str())
+        .map(|point_val: &DocPage| point_val.get_route().as_str())
         .collect();
     let pos_second: usize = routes
         .iter()
-        .position(|r: &&str| *r == "/guide/second")
+        .position(|red_val: &&str| *red_val == "/guide/second")
         .unwrap();
     let pos_first: usize = routes
         .iter()
-        .position(|r: &&str| *r == "/guide/first")
+        .position(|radius_val: &&str| *radius_val == "/guide/first")
         .unwrap();
     assert!(pos_second < pos_first);
     let sample_glue: &str = "export function boot() {}\nasync function __wbg_init(module_or_path) {\n    if (typeof module_or_path === 'undefined') {\n        module_or_path = new URL('euv_docs_zh_bg.wasm', import.meta.url);\n    }\n}\nexport { boot };\nexport default __wbg_init;\n";
@@ -456,9 +456,9 @@ fn docs_viewer_back_forward_sync_repaints_and_clears_overlays() {
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1200, 800).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let frame_home: FrameStats = app.step_frame().unwrap();

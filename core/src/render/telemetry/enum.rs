@@ -2,11 +2,11 @@ use super::*;
 
 /// Truthful observability wrapper separating directly measured samples, proxy estimates, and explicitly unobservable metrics (never faking zero).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ObservableMetric<T> {
+pub enum ObservableMetric<ValueType> {
     /// Directly measured from real hardware, compositor, or instrumented runtime counters.
-    Measured(T),
+    Measured(ValueType),
     /// Proxy estimate (such as callback or submission timing) rather than compositor proof.
-    Proxy(T),
+    Proxy(ValueType),
     /// Metric is unavailable on this host/backend and MUST serialize as `null` with an explicit reason.
     Unobservable(&'static str),
 }

@@ -224,9 +224,10 @@ impl FallbackPolicyEngine {
     pub fn record_frame_duration_ms(&mut self, frame_ms: f32, now_ms: u64) -> FallbackAction {
         let active_hz: f32 = self.get_active_cadence_hz().max(MIN_REFRESH_RATE_HZ);
         let budget_ms: f32 = 1000.0 / active_hz;
-        let cfg: FallbackPolicyConfig = self.get_config();
+        let config_spec: FallbackPolicyConfig = self.get_config();
         let dwell_elapsed: bool = !self.get_has_cadence_changed()
-            || now_ms.saturating_sub(self.get_last_cadence_change_ms()) >= cfg.get_min_dwell_ms();
+            || now_ms.saturating_sub(self.get_last_cadence_change_ms())
+                >= config_spec.get_min_dwell_ms();
         if frame_ms > budget_ms {
             let next_overruns: u32 = self.get_overrun_streak().saturating_add(1);
             self.set_overrun_streak(next_overruns);
@@ -248,8 +249,8 @@ impl FallbackPolicyEngine {
                 self.set_last_action(action);
                 return action;
             }
-            if cfg.get_allow_cadence_step_down()
-                && next_overruns >= cfg.get_overrun_streak_threshold()
+            if config_spec.get_allow_cadence_step_down()
+                && next_overruns >= config_spec.get_overrun_streak_threshold()
                 && dwell_elapsed
                 && let Some(lower_hz) = Self::next_lower_tier(active_hz)
             {
@@ -274,11 +275,12 @@ impl FallbackPolicyEngine {
         }
         self.set_overrun_streak(0);
         if let Some(higher_hz) = Self::next_higher_tier(active_hz, self.get_display_refresh_hz()) {
-            let higher_budget_ms: f32 = (1000.0 / higher_hz) * cfg.get_recovery_budget_ratio();
+            let higher_budget_ms: f32 =
+                (1000.0 / higher_hz) * config_spec.get_recovery_budget_ratio();
             if frame_ms <= higher_budget_ms {
                 let next_under: u32 = self.get_under_budget_streak().saturating_add(1);
                 self.set_under_budget_streak(next_under);
-                if next_under >= cfg.get_recovery_streak_threshold() && dwell_elapsed {
+                if next_under >= config_spec.get_recovery_streak_threshold() && dwell_elapsed {
                     self.set_active_cadence_hz(higher_hz);
                     self.set_last_cadence_change_ms(now_ms);
                     self.set_has_cadence_changed(true);
@@ -307,7 +309,9 @@ impl FallbackPolicyEngine {
         } else {
             let next_under: u32 = self.get_under_budget_streak().saturating_add(1);
             self.set_under_budget_streak(next_under);
-            if next_under >= cfg.get_recovery_streak_threshold() && !self.get_prefetch_enabled() {
+            if next_under >= config_spec.get_recovery_streak_threshold()
+                && !self.get_prefetch_enabled()
+            {
                 self.set_prefetch_enabled(true);
                 self.set_cache_retain_ratio(1.0);
                 if !self.get_cpu_reference_forced() {
@@ -370,11 +374,11 @@ impl FallbackPolicyEngine {
             }
             FallbackTrigger::SustainedFrameOverrun => {
                 let active_hz: f32 = self.get_active_cadence_hz().max(MIN_REFRESH_RATE_HZ);
-                let cfg: FallbackPolicyConfig = self.get_config();
+                let config_spec: FallbackPolicyConfig = self.get_config();
                 let dwell_elapsed: bool = !self.get_has_cadence_changed()
                     || now_ms.saturating_sub(self.get_last_cadence_change_ms())
-                        >= cfg.get_min_dwell_ms();
-                if cfg.get_allow_cadence_step_down()
+                        >= config_spec.get_min_dwell_ms();
+                if config_spec.get_allow_cadence_step_down()
                     && dwell_elapsed
                     && let Some(lower_hz) = Self::next_lower_tier(active_hz)
                 {
@@ -520,8 +524,8 @@ impl SurfacePresentState {
         self.set_retry_attempts(0);
         self.set_total_submitted(self.get_total_submitted().saturating_add(1));
         match present_timestamp_ns {
-            Some(ts) => {
-                self.set_last_present_timestamp_ns(ts);
+            Some(timestamp_val) => {
+                self.set_last_present_timestamp_ns(timestamp_val);
                 self.set_has_present_timestamp(true);
             }
             None => {

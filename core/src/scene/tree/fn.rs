@@ -5,14 +5,14 @@ use super::*;
 /// # Arguments
 ///
 /// - `Context` - Framework context to bind during `operation`.
-/// - `F` - Closure executing declarative UI construction (`view!` or components).
+/// - `CallbackFn` - Closure executing declarative UI construction (`view!` or components).
 ///
 /// # Returns
 ///
-/// - `R` - Value returned by `operation`.
-pub fn with_context<F, R>(ctx: Context, operation: F) -> R
+/// - `ReturnValue` - Value returned by `operation`.
+pub fn with_context<CallbackFn, ReturnValue>(ctx: Context, operation: CallbackFn) -> ReturnValue
 where
-    F: FnOnce() -> R,
+    CallbackFn: FnOnce() -> ReturnValue,
 {
     let previous: Option<Context> =
         ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| slot.borrow_mut().replace(ctx));
@@ -24,14 +24,14 @@ where
 ///
 /// # Arguments
 ///
-/// - `F` - Closure receiving a borrowed `&Context` reference.
+/// - `CallbackFn` - Closure receiving a borrowed `&Context` reference.
 ///
 /// # Returns
 ///
-/// - `R` - Value returned by `operation`.
-pub fn with_current_context<F, R>(operation: F) -> R
+/// - `ReturnValue` - Value returned by `operation`.
+pub fn with_current_context<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
 where
-    F: FnOnce(&Context) -> R,
+    CallbackFn: FnOnce(&Context) -> ReturnValue,
 {
     ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
         let borrowed: Ref<'_, Option<Context>> = slot.borrow();
@@ -84,14 +84,14 @@ pub fn current_platform() -> PlatformKind {
 /// # Arguments
 ///
 /// - `Style` - Initial text style.
-/// - `F` - Reactive text producer closure.
+/// - `CallbackFn` - Reactive text producer closure.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Created reactive text node handle.
-pub fn mount_reactive_text<F>(style: Style, producer: F) -> NodeId
+pub fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
 where
-    F: FnMut() -> String + 'static,
+    CallbackFn: FnMut() -> String + 'static,
 {
     let handle: SceneHandle = with_current_context(|ctx: &Context| ctx.get_scene().clone());
     let node_id: NodeId = handle.with_write(
@@ -110,10 +110,10 @@ where
 /// # Arguments
 ///
 /// - `NodeId` - Target scene node handle.
-/// - `F` - Reactive `Style` producer closure.
-pub fn bind_style_current<F>(node_id: NodeId, producer: F)
+/// - `CallbackFn` - Reactive `Style` producer closure.
+pub fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
 where
-    F: FnMut() -> Style + 'static,
+    CallbackFn: FnMut() -> Style + 'static,
 {
     let handle: SceneHandle = with_current_context(|ctx: &Context| ctx.get_scene().clone());
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| handle.bind_style(node_id, producer));
@@ -127,10 +127,10 @@ where
 /// # Arguments
 ///
 /// - `NodeId` - Host container node handle.
-/// - `F` - Reactive child builder returning ordered `NodeId` values.
-pub fn bind_children_current<F>(host: NodeId, builder: F)
+/// - `CallbackFn` - Reactive child builder returning ordered `NodeId` values.
+pub fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
 where
-    F: FnMut() -> Vec<NodeId> + 'static,
+    CallbackFn: FnMut() -> Vec<NodeId> + 'static,
 {
     let mut ctx: Context = current_context();
     ctx.bind_children(host, builder);
@@ -140,15 +140,15 @@ where
 ///
 /// # Arguments
 ///
-/// - `T` - String-like text value implementing `Into<String>`.
+/// - `ValueType` - String-like text value implementing `Into<String>`.
 ///
 /// # Returns
 ///
 /// - `String` - Owned UTF-8 text string.
 #[must_use]
-pub fn into_text<T>(value: T) -> String
+pub fn into_text<ValueType>(value: ValueType) -> String
 where
-    T: Into<String>,
+    ValueType: Into<String>,
 {
     value.into()
 }
@@ -322,8 +322,8 @@ pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
             },
         )
         .unwrap_or_default();
-    for cb in waiters.into_iter() {
-        cb(result.clone());
+    for callback_fn in waiters.into_iter() {
+        callback_fn(result.clone());
     }
     notify_frame_needed();
 }

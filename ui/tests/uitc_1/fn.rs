@@ -15,8 +15,8 @@ fn all_34_themes_enforce_wcag_contrast_and_pill_radii_on_slice_components() {
     for scheme in schemes.into_iter() {
         for mode in modes.into_iter() {
             let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tok.get_palette();
-            let g: ThemeGeometry = tok.get_geometry();
+            let palette: ThemePalette = tok.get_palette();
+            let geometry: ThemeGeometry = tok.get_geometry();
             let icon_style: Style = EuvButton::new("X".to_string(), tok).icon().resolved_style();
             assert_eq!(
                 icon_style.get_paint().get_radius().max_radius(),
@@ -25,10 +25,10 @@ fn all_34_themes_enforce_wcag_contrast_and_pill_radii_on_slice_components() {
             for variant in variants.into_iter() {
                 for (hovered, pressed) in [(false, false), (true, false), (false, true)] {
                     let (bg_opt, fg, _): (Option<Color>, Color, Option<Color>) =
-                        EuvButton::state_colors(variant, p, hovered, pressed);
+                        EuvButton::state_colors(variant, palette, hovered, pressed);
                     let eff_bg: Color = match bg_opt {
-                        Some(bg) => blend_over(bg, p.get_background()),
-                        None => p.get_background(),
+                        Some(bg) => blend_over(bg, palette.get_background()),
+                        None => palette.get_background(),
                     };
                     let ratio: f32 = contrast_ratio(fg, eff_bg);
                     assert!(
@@ -39,22 +39,23 @@ fn all_34_themes_enforce_wcag_contrast_and_pill_radii_on_slice_components() {
                 }
             }
             let (_, _, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
-                EuvSlider::palette_colors(p);
+                EuvSlider::palette_colors(palette);
             let slider_ratio: f32 = contrast_ratio(thumb_fill, thumb_ring);
             assert!(
                 slider_ratio >= CONTRAST_MIN_TEXT,
                 "EuvSlider thumb contrast ({scheme:?} {mode:?}) {slider_ratio:.2} < 4.5"
             );
-            let (ring_bg, _, dot_bg): (Color, Color, Color) = EuvRadioGroup::state_colors(p, true);
+            let (ring_bg, _, dot_bg): (Color, Color, Color) =
+                EuvRadioGroup::state_colors(palette, true);
             let radio_ratio: f32 = contrast_ratio(dot_bg, ring_bg);
             assert!(
                 radio_ratio >= CONTRAST_MIN_TEXT,
                 "EuvRadioGroup active dot contrast ({scheme:?} {mode:?}) {radio_ratio:.2} < 4.5"
             );
             for (pressed, hovered) in [(false, false), (false, true), (true, false), (true, true)] {
-                let s: SurfaceColors = EuvToggle::state_colors(p, pressed, hovered);
-                let eff_bg: Color = blend_over(s.get_bg(), p.get_background());
-                let ratio: f32 = contrast_ratio(s.get_fg(), eff_bg);
+                let color_value: SurfaceColors = EuvToggle::state_colors(palette, pressed, hovered);
+                let eff_bg: Color = blend_over(color_value.get_bg(), palette.get_background());
+                let ratio: f32 = contrast_ratio(color_value.get_fg(), eff_bg);
                 assert!(
                     ratio >= CONTRAST_MIN_TEXT,
                     "EuvToggle ({scheme:?} {mode:?}, p={pressed}, h={hovered}) contrast {ratio:.2} < 4.5"
@@ -63,28 +64,31 @@ fn all_34_themes_enforce_wcag_contrast_and_pill_radii_on_slice_components() {
             for (selected, hovered) in [(true, false), (true, true), (false, true), (false, false)]
             {
                 let (row_bg, txt_fg): (Color, Color) =
-                    EuvSelect::option_colors(p, selected, hovered);
-                let eff_bg: Color = blend_over(row_bg, p.get_card());
+                    EuvSelect::option_colors(palette, selected, hovered);
+                let eff_bg: Color = blend_over(row_bg, palette.get_card());
                 let ratio: f32 = contrast_ratio(txt_fg, eff_bg);
                 assert!(
                     ratio >= CONTRAST_MIN_TEXT,
                     "EuvSelect option ({scheme:?} {mode:?}, sel={selected}, hov={hovered}) contrast {ratio:.2} < 4.5"
                 );
             }
-            let (cap_bg, cap_fg): (Color, Color) = EuvStatCard::caption_colors(p);
-            let stat_ratio: f32 = contrast_ratio(cap_fg, blend_over(cap_bg, p.get_card()));
+            let (cap_bg, cap_fg): (Color, Color) = EuvStatCard::caption_colors(palette);
+            let stat_ratio: f32 = contrast_ratio(cap_fg, blend_over(cap_bg, palette.get_card()));
             assert!(
                 stat_ratio >= CONTRAST_MIN_TEXT,
                 "EuvStatCard caption ({scheme:?} {mode:?}) contrast {stat_ratio:.2} < 4.5"
             );
-            let footer_s: SurfaceColors = EuvFooter::surface_colors(p);
+            let footer_s: SurfaceColors = EuvFooter::surface_colors(palette);
             let footer_ratio: f32 = contrast_ratio(footer_s.get_fg(), footer_s.get_bg());
             assert!(
                 footer_ratio >= CONTRAST_MIN_TEXT,
                 "EuvFooter ({scheme:?} {mode:?}) contrast {footer_ratio:.2} < 4.5"
             );
-            assert_eq!(g.get_radius_lg(), 8.0);
-            assert_eq!(concentric_radius(g.get_radius_lg(), CONTROL_INSET), 4.0);
+            assert_eq!(geometry.get_radius_lg(), 8.0);
+            assert_eq!(
+                concentric_radius(geometry.get_radius_lg(), CONTROL_INSET),
+                4.0
+            );
         }
     }
 }
@@ -100,12 +104,12 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
     let theme_mount: UiThemeState = theme.clone();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(360, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
-        let s: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvSlider {
                 value: val_sig
                 min: 0.0
@@ -113,14 +117,15 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
                 tokens: init_tok
             }
         };
-        slider_c.set(s);
+        slider_c.set(node_id);
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                }
-                { s }
+                style: column_tertiary_style
+                { node_id }
             }
         }
     });
@@ -130,16 +135,16 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
         |tree: &SceneTree| tree.first_child(slider_root).unwrap(),
         NodeId::default(),
     );
-    fn paint_cmds(a: &App, canvas_id: NodeId) -> Vec<DrawCommand> {
-        a.get_scene().with_read(
+    fn paint_cmds(alpha_val: &App, canvas_id: NodeId) -> Vec<DrawCommand> {
+        alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 let node: &SceneNode = tree.get_node(canvas_id).unwrap();
                 let bounds: Rect = node.get_layout_box().get_bounds();
-                let mut dl: DisplayList = DisplayList::default();
-                if let Some(cb) = node.canvas_callback() {
-                    cb.borrow_mut()(bounds, &mut dl);
+                let mut display_list: DisplayList = DisplayList::default();
+                if let Some(callback_fn) = node.canvas_callback() {
+                    callback_fn.borrow_mut()(bounds, &mut display_list);
                 }
-                dl.get_commands().to_vec()
+                display_list.get_commands().to_vec()
             },
             Vec::new(),
         )
@@ -240,9 +245,9 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
     let theme_mount: UiThemeState = theme.clone();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(360, 480).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
         let node: NodeId = EuvSelect::new(
@@ -257,12 +262,13 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
         )
         .mount();
         sel_c.set(node);
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                }
+                style: column_secondary_style
                 { node }
             }
         }
@@ -289,7 +295,7 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
             let menu_n: &SceneNode = tree.get_node(menu).unwrap();
             let menu_b: Rect = menu_n.get_layout_box().get_bounds();
             let menu_st: &Style = menu_n.style_ref();
-            let bw: f32 = menu_st.get_paint().get_border().get_width();
+            let border_width: f32 = menu_st.get_paint().get_border().get_width();
             let rows: Vec<NodeId> = tree.children_vec(menu);
             let r0_n: &SceneNode = tree.get_node(rows[0]).unwrap();
             let r0_b: Rect = r0_n.get_layout_box().get_bounds();
@@ -298,9 +304,9 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
                 .unwrap()
                 .get_layout_box()
                 .get_bounds();
-            let left_inset: f32 = r0_b.get_x() - (menu_b.get_x() + bw);
-            let top_inset: f32 = r0_b.get_y() - (menu_b.get_y() + bw);
-            let right_inset: f32 = (menu_b.right() - bw) - r0_b.right();
+            let left_inset: f32 = r0_b.get_x() - (menu_b.get_x() + border_width);
+            let top_inset: f32 = r0_b.get_y() - (menu_b.get_y() + border_width);
+            let right_inset: f32 = (menu_b.right() - border_width) - r0_b.right();
             let gap: f32 = r1_b.get_y() - r0_b.bottom();
             let max_inset_err: f32 = (left_inset - CONTROL_INSET)
                 .abs()
@@ -357,10 +363,10 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
     let _: bool = sel_open.set(false);
     let (closing_disp, closing_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: &Style = tree.get_node(menu_id).unwrap().style_ref();
+            let computed_style: &Style = tree.get_node(menu_id).unwrap().style_ref();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                computed_style.get_layout().get_display(),
+                computed_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::Auto),
@@ -371,10 +377,10 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
     let _: bool = sel_open.set(true);
     let (reopen_disp, reopen_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: &Style = tree.get_node(menu_id).unwrap().style_ref();
+            let element_style: &Style = tree.get_node(menu_id).unwrap().style_ref();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                element_style.get_layout().get_display(),
+                element_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::None),
@@ -454,18 +460,18 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
     let theme_mount: UiThemeState = theme.clone();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(420, 960).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
-        let btn: NodeId = EuvButton::new("Save".to_string(), init_tok)
+        let node_id: NodeId = EuvButton::new("Save".to_string(), init_tok)
             .outline()
             .mount();
-        let gb1: NodeId = EuvButton::new("One".to_string(), init_tok).sm().mount();
+        let gb1: NodeId = EuvButton::new("One".to_string(), init_tok).small().mount();
         let gb2: NodeId = EuvButton::new("Two".to_string(), init_tok)
             .outline()
-            .sm()
+            .small()
             .mount();
         let group: NodeId = EuvButtonGroup::new(vec![gb1, gb2], init_tok).mount();
         let radio: NodeId = EuvRadioGroup::new(
@@ -479,7 +485,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
         let tags: NodeId = EuvTagInput::new(tags_sig, init_tok).mount();
         let area: NodeId = EuvTextarea::new(textarea_sig, "Notes".to_string(), init_tok)
             .style(style! {
-                height: Length::Px(64.0)
+                Height(Length::Px(64.0))
             })
             .mount();
         let rating: NodeId = EuvRating::new(rating_sig, 5, init_tok).mount();
@@ -492,7 +498,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
             init_tok,
         )
         .mount();
-        btn_c.set(btn);
+        btn_c.set(node_id);
         radio_c.set(radio);
         toggle_c.set(toggle);
         group_c.set(group);
@@ -501,16 +507,17 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
         area_c.set(area);
         header_c.set(header);
         stat_c.set(stat);
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 { header }
                 { stat }
-                { btn }
+                { node_id }
                 { group }
                 { radio }
                 { toggle }
@@ -529,7 +536,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
             |tree: &SceneTree| {
                 let gn: &SceneNode = tree.get_node(group_ref.get()).unwrap();
                 let gb: Rect = gn.get_layout_box().get_bounds();
-                let bw: f32 = gn.style_ref().get_paint().get_border().get_width();
+                let border_width: f32 = gn.style_ref().get_paint().get_border().get_width();
                 let kids: Vec<NodeId> = tree.children_vec(group_ref.get());
                 let k0: &SceneNode = tree.get_node(kids[0]).unwrap();
                 let k0_b: Rect = k0.get_layout_box().get_bounds();
@@ -538,8 +545,8 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
                     .unwrap()
                     .get_layout_box()
                     .get_bounds();
-                let left_i: f32 = k0_b.get_x() - (gb.get_x() + bw);
-                let top_i: f32 = k0_b.get_y() - (gb.get_y() + bw);
+                let left_i: f32 = k0_b.get_x() - (gb.get_x() + border_width);
+                let top_i: f32 = k0_b.get_y() - (gb.get_y() + border_width);
                 let gap_x: f32 = k1_b.get_x() - k0_b.right();
                 let err: f32 = (left_i - CONTROL_INSET)
                     .abs()
@@ -678,7 +685,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
     assert_eq!(chip_fg, exp_chip.get_fg());
     let synced_ta: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(area_ref.get()).unwrap().get_kind() {
-            NodeKind::Input(inp) => inp.get_value().clone(),
+            NodeKind::Input(input_state) => input_state.get_value().clone(),
             _ => String::new(),
         },
         String::new(),
@@ -686,14 +693,14 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
     assert_eq!(synced_ta, "updated");
     let btn_center: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let b: Rect = tree
+            let rect_bounds: Rect = tree
                 .get_node(btn_ref.get())
                 .unwrap()
                 .get_layout_box()
                 .get_bounds();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
             )
         },
         Point::default(),

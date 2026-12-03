@@ -3,15 +3,15 @@ use super::*;
 style! {
     pub(crate) c_full_col {
         FlexDirection::Column
-        width: Length::Percent(100.0)
-        height: Length::Percent(100.0)
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
     }
     pub(crate) c_action_row {
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        width: Length::Percent(100.0)
-        gap: SPACE_SM
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
     }
 }
 
@@ -52,10 +52,11 @@ pub(crate) fn mount_responsive_grid(children: Vec<NodeId>, max_cols: u16) -> Nod
     let vp_sig: Signal<Size> = use_viewport_size();
     let grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), max_cols);
-        Style::default()
-            .grid(cols)
-            .width(Length::Percent(100.0))
-            .gap(SPACE_MD)
+        style! {
+            GridColumns(cols)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        }
     };
     view! {
         grid {
@@ -92,18 +93,20 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let vp_sig: Signal<Size> = use_viewport_size();
     let shell_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
-        let base: Style = Style::default()
-            .width(Length::Percent(100.0))
-            .gap(SPACE_MD)
-            .align(AlignItems::Start);
+        let base: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+            AlignItems::Start
+        };
         if wide { base.row() } else { base.column() }
     };
     let main_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
-        let base: Style = Style::default()
-            .column()
-            .gap(SPACE_MD)
-            .min_width(Length::Px(0.0));
+        let base: Style = style! {
+            FlexDirection::Column
+            Gap(SPACE_MD)
+            MinWidth(Length::Px(0.0))
+        };
         if wide {
             base.flex_grow(1.0).flex_shrink(1.0)
         } else {
@@ -112,7 +115,11 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     };
     let rail_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
-        let base: Style = Style::default().column().gap(SPACE_MD).flex_shrink(0.0);
+        let base: Style = style! {
+            FlexDirection::Column
+            Gap(SPACE_MD)
+            FlexShrink(0.0)
+        };
         if wide {
             base.width(Length::Px(STUDIO_RAIL_WIDTH))
         } else {

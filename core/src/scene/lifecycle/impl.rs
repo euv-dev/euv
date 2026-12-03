@@ -77,7 +77,7 @@ impl PageSnapshot {
     ) -> Self {
         let (has_unsaved_draft, draft_persisted): (bool, bool) = unsaved_flags;
         let (has_focus_key, focus_str): (bool, String) = match focus_key {
-            Some(k) if !k.is_empty() => (true, k),
+            Some(entry_index) if !entry_index.is_empty() => (true, entry_index),
             _ => (false, String::new()),
         };
         let estimated_bytes: usize = 64_usize
@@ -174,7 +174,7 @@ impl PageLifecycleController {
         *next_page_id = page_id.wrapping_add(1).max(1);
         *active_clock = next_tick;
         let (has_parent, pid): (bool, u64) = match parent_page_id {
-            Some(p) => (true, p),
+            Some(point_val) => (true, point_val),
             None => (false, 0),
         };
         let entry: PageLifecycleEntry = PageLifecycleEntry {
@@ -232,14 +232,18 @@ impl PageLifecycleController {
     ///
     /// - `&Self` - Mutable page lifecycle controller.
     /// - `PageGenerationToken` - Generation token captured when the async request started.
-    /// - `F` - State commit closure executed only when `token` is still current and active.
+    /// - `CallbackFn` - State commit closure executed only when `token` is still current and active.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the callback executed; `false` when rejected by the generation guard.
-    pub fn try_commit_async_callback<F>(&mut self, token: PageGenerationToken, callback: F) -> bool
+    pub fn try_commit_async_callback<CallbackFn>(
+        &mut self,
+        token: PageGenerationToken,
+        callback: CallbackFn,
+    ) -> bool
     where
-        F: FnOnce(),
+        CallbackFn: FnOnce(),
     {
         let allowed: bool =
             self.get_pages()
@@ -495,17 +499,23 @@ impl PageLifecycleController {
         let mut frozen_list: Vec<(u64, u64)> = self
             .get_pages()
             .values()
-            .filter(|e: &&PageLifecycleEntry| e.get_phase() == LifecyclePhase::Frozen)
-            .map(|e: &PageLifecycleEntry| (e.get_last_active_tick(), e.get_page_id()))
+            .filter(|event_ref: &&PageLifecycleEntry| {
+                event_ref.get_phase() == LifecyclePhase::Frozen
+            })
+            .map(|error_val: &PageLifecycleEntry| {
+                (error_val.get_last_active_tick(), error_val.get_page_id())
+            })
             .collect();
         frozen_list.sort_unstable_by_key(|pair: &(u64, u64)| pair.0);
         let mut total_bytes: usize = self
             .get_pages()
             .values()
-            .filter(|e: &&PageLifecycleEntry| e.get_phase() == LifecyclePhase::Frozen)
-            .fold(0_usize, |acc: usize, e: &PageLifecycleEntry| {
-                acc.saturating_add(e.get_retained_bytes())
-                    .saturating_add(e.get_reconstructible_cache_bytes())
+            .filter(|entry_ref: &&PageLifecycleEntry| {
+                entry_ref.get_phase() == LifecyclePhase::Frozen
+            })
+            .fold(0_usize, |acc: usize, edge_vec: &PageLifecycleEntry| {
+                acc.saturating_add(edge_vec.get_retained_bytes())
+                    .saturating_add(edge_vec.get_reconstructible_cache_bytes())
             });
         for &(_, pid) in frozen_list.iter() {
             if total_bytes <= policy.get_max_retained_bytes() {

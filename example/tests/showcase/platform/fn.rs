@@ -55,13 +55,14 @@ fn platform_routes_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_an
                         if clipped_by_scroll {
                             continue;
                         }
-                        let b: Rect = node.get_layout_box().get_bounds();
-                        if b.get_width() > 0.0 && b.right() > (vw as f32) + 1.5 {
+                        let rect_bounds: Rect = node.get_layout_box().get_bounds();
+                        if rect_bounds.get_width() > 0.0 && rect_bounds.right() > (vw as f32) + 1.5
+                        {
                             let tag: String = match node.get_kind() {
-                                NodeKind::Text(t) => format!("Text({t})"),
+                                NodeKind::Text(blend_factor) => format!("Text({blend_factor})"),
                                 other => format!("{other:?}"),
                             };
-                            out.push((b.get_x(), b.right(), tag));
+                            out.push((rect_bounds.get_x(), rect_bounds.right(), tag));
                         }
                     }
                     out
@@ -96,11 +97,11 @@ fn reactive_page_macros_store_pulse_watch_and_keyed_list_update_live() {
     assert_eq!(banner.get_last_source(), ROUTE_REACTIVE);
     let has_watch_entry: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("watch!(counter) => 12")
+                        scene_node.get_kind(),
+                        NodeKind::Text(time_step) if time_step.contains("watch!(counter) => 12")
                     )
             })
         },
@@ -110,11 +111,11 @@ fn reactive_page_macros_store_pulse_watch_and_keyed_list_update_live() {
     let _: FrameStats = scroll_and_click_label(&mut app, "Add Item");
     let has_five_keys: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|target_node: &SceneNode| {
+                target_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Active Keys: 5 | Mutations: 1")
+                        target_node.get_kind(),
+                        NodeKind::Text(token_val) if token_val.contains("Active Keys: 5 | Mutations: 1")
                     )
             })
         },
@@ -125,11 +126,11 @@ fn reactive_page_macros_store_pulse_watch_and_keyed_list_update_live() {
     let _: FrameStats = scroll_and_click_label(&mut app, "Remove First");
     let has_four_keys: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|node_entry: &SceneNode| {
+                node_entry.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Active Keys: 4 | Mutations: 3")
+                        node_entry.get_kind(),
+                        NodeKind::Text(target_val) if target_val.contains("Active Keys: 4 | Mutations: 3")
                     )
             })
         },
@@ -156,11 +157,11 @@ fn render_and_window_controls_stay_widget_scoped_and_system_monitor_moved() {
     let _: FrameStats = scroll_and_click_label(&mut app, "Pulse Dirty Rect");
     let has_dirty_pulse: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Surgical DIRTY_PAINT count: 1")
+                        scene_node.get_kind(),
+                        NodeKind::Text(time_step) if time_step.contains("Surgical DIRTY_PAINT count: 1")
                     )
             })
         },
@@ -173,11 +174,11 @@ fn render_and_window_controls_stay_widget_scoped_and_system_monitor_moved() {
     }
     let has_moved_monitor: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|target_node: &SceneNode| {
+                target_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t == "System Events & Lifecycle Monitor"
+                        target_node.get_kind(),
+                        NodeKind::Text(token_val) if token_val == "System Events & Lifecycle Monitor"
                     )
             })
         },
@@ -187,11 +188,11 @@ fn render_and_window_controls_stay_widget_scoped_and_system_monitor_moved() {
     let _: FrameStats = scroll_and_click_label(&mut app, "Copy to Clipboard");
     let has_clip_status: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|node_entry: &SceneNode| {
+                node_entry.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Clipboard (")
+                        node_entry.get_kind(),
+                        NodeKind::Text(target_val) if target_val.contains("Clipboard (")
                     )
             })
         },
@@ -229,11 +230,11 @@ fn system_page_records_events_freeze_metrics_and_input_pad() {
     );
     let has_freeze_card: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t == "PageRetention::Freeze Lifecycle Monitor"
+                        scene_node.get_kind(),
+                        NodeKind::Text(time_step) if time_step == "PageRetention::Freeze Lifecycle Monitor"
                     )
             })
         },
@@ -254,11 +255,11 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
     }
     let has_schema_v2: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|scene_node: &SceneNode| {
+                scene_node.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("euv.ai.schema.v2")
+                        scene_node.get_kind(),
+                        NodeKind::Text(time_step) if time_step.contains("euv.ai.schema.v2")
                     )
             })
         },
@@ -270,12 +271,14 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .filter(|n: &&SceneNode| n.get_alive())
-                .filter_map(|n: &SceneNode| match n.get_kind() {
-                    NodeKind::Text(t)
-                        if t.contains("Run #") || t.contains("Clean") || t.contains("anomaly") =>
+                .filter(|target_node: &&SceneNode| target_node.get_alive())
+                .filter_map(|node_entry: &SceneNode| match node_entry.get_kind() {
+                    NodeKind::Text(blend_factor)
+                        if blend_factor.contains("Run #")
+                            || blend_factor.contains("Clean")
+                            || blend_factor.contains("anomaly") =>
                     {
-                        Some(t.clone())
+                        Some(blend_factor.clone())
                     }
                     _ => None,
                 })
@@ -286,18 +289,18 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
     assert!(
         anomaly_texts
             .iter()
-            .any(|t: &String| t.contains("Clean — 0 layout anomalies detected")),
+            .any(|text_value: &String| text_value.contains("Clean — 0 layout anomalies detected")),
         "expected clean anomaly audit, got: {anomaly_texts:?}"
     );
     let _: FrameStats = scroll_and_click_label(&mut app, "Query Scene Nodes");
     let _: FrameStats = scroll_and_click_label(&mut app, "Click Sandbox Target");
     let has_sandbox_hit: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_nodes().iter().any(|n: &SceneNode| {
-                n.get_alive()
+            tree.get_nodes().iter().any(|item_count: &SceneNode| {
+                item_count.get_alive()
                     && matches!(
-                        n.get_kind(),
-                        NodeKind::Text(t) if t.contains("Sandbox Target Clicks: 1")
+                        item_count.get_kind(),
+                        NodeKind::Text(token_val) if token_val.contains("Sandbox Target Clicks: 1")
                     )
             })
         },

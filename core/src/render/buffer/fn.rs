@@ -78,39 +78,39 @@ pub(crate) const fn build_lin_to_srgb_q4_lut() -> [u16; 4096] {
 /// - `[[u8; 256]; 4]` - Lookup tables `[lut_r, lut_g, lut_b, lut_a]` mapping destination channel bytes to blended output bytes.
 #[must_use]
 pub(crate) fn build_linear_blend_luts(color: Color) -> [[u8; 256]; 4] {
-    let sa: u8 = color.get_a();
-    let a: f32 = (sa as f32) * (1.0 / 255.0);
-    let inv_a: f32 = 1.0 - a;
-    let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize] * a;
-    let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize] * a;
-    let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize] * a;
+    let sa: u8 = color.get_alpha();
+    let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+    let inv_a: f32 = 1.0 - alpha_val;
+    let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize] * alpha_val;
+    let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize] * alpha_val;
+    let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize] * alpha_val;
     let sa_u32: u32 = sa as u32;
     let inv_a_u32: u32 = 255 - sa_u32;
-    let same_rg: bool = color.get_r() == color.get_g();
-    let same_rb: bool = color.get_r() == color.get_b();
+    let same_rg: bool = color.get_red() == color.get_green();
+    let same_rb: bool = color.get_red() == color.get_blue();
     let mut lut_r: [u8; 256] = [0; 256];
     let mut lut_g: [u8; 256] = [0; 256];
     let mut lut_b: [u8; 256] = [0; 256];
     let mut lut_a: [u8; 256] = [0; 256];
-    for d in 0..256 {
-        let lin_inv: f32 = SRGB_TO_LIN_LUT[d] * inv_a;
+    for delta_val in 0..256 {
+        let lin_inv: f32 = SRGB_TO_LIN_LUT[delta_val] * inv_a;
         let ir: usize = ((sr_a + lin_inv) * 4095.0).clamp(0.0, 4095.0) as usize;
         let out_r: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-        lut_r[d] = out_r;
-        lut_g[d] = if same_rg {
+        lut_r[delta_val] = out_r;
+        lut_g[delta_val] = if same_rg {
             out_r
         } else {
             let ig: usize = ((sg_a + lin_inv) * 4095.0).clamp(0.0, 4095.0) as usize;
             ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8
         };
-        lut_b[d] = if same_rb {
+        lut_b[delta_val] = if same_rb {
             out_r
         } else {
             let ib: usize = ((sb_a + lin_inv) * 4095.0).clamp(0.0, 4095.0) as usize;
             ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8
         };
-        let va: u32 = (d as u32) * inv_a_u32 + 128;
-        lut_a[d] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
+        let va: u32 = (delta_val as u32) * inv_a_u32 + 128;
+        lut_a[delta_val] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
     }
     [lut_r, lut_g, lut_b, lut_a]
 }
@@ -130,9 +130,9 @@ pub(crate) fn build_shadow_q4_lut_channel(src_ch: u8, alpha: f32) -> [u16; 256] 
     let inv_a: f32 = 1.0 - alpha;
     let src_lin_a: f32 = SRGB_TO_LIN_LUT[src_ch as usize] * alpha;
     let mut table: [u16; 256] = [0; 256];
-    for (d, slot) in table.iter_mut().enumerate() {
+    for (delta_val, slot) in table.iter_mut().enumerate() {
         let lin_idx: usize =
-            ((src_lin_a + SRGB_TO_LIN_LUT[d] * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+            ((src_lin_a + SRGB_TO_LIN_LUT[delta_val] * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
         *slot = LIN_TO_SRGB_Q4_LUT[lin_idx];
     }
     table
@@ -171,17 +171,17 @@ fn blend_glyph_pixel_swar(px: &mut [u8; 4], sr_sb: u32, sg: u32, sa_u32: u32) {
 ///
 /// - `&mut [u8]` - Destination RGBA8 byte slice covering `coverage.len()` pixels.
 /// - `&[u8]` - Clipped glyph alpha coverage bytes.
-/// - `Color` - Foreground text RGBA color (`color.get_a() > 0`).
+/// - `Color` - Foreground text RGBA color (`color.get_alpha() > 0`).
 ///
 /// # Returns
 ///
 /// - `usize` - Number of non-zero coverage pixels shaded.
 #[inline(always)]
 pub(crate) fn blend_glyph_row_span(dst_span: &mut [u8], coverage: &[u8], color: Color) -> usize {
-    let color_a: u32 = color.get_a() as u32;
-    let sr_u8: u8 = color.get_r();
-    let sg_u8: u8 = color.get_g();
-    let sb_u8: u8 = color.get_b();
+    let color_a: u32 = color.get_alpha() as u32;
+    let sr_u8: u8 = color.get_red();
+    let sg_u8: u8 = color.get_green();
+    let sb_u8: u8 = color.get_blue();
     let sr_sb: u32 = (sr_u8 as u32) | ((sb_u8 as u32) << 16);
     let sg: u32 = sg_u8 as u32;
     let dst_px: &mut [[u8; 4]] = dst_span.as_chunks_mut::<4>().0;
@@ -392,12 +392,15 @@ pub(crate) fn fill_span_linear_luts_slice(span: &mut [u8], luts: &[[u8; 256]; 4]
 /// - `Color` - Foreground RGBA color.
 #[inline(always)]
 pub(crate) fn fill_span_linear_slice(span: &mut [u8], color: Color) {
-    let sa: u8 = color.get_a();
+    let sa: u8 = color.get_alpha();
     if sa == 0 {
         return;
     }
     if sa == 255 {
-        fill_rgba_span_32(span, [color.get_r(), color.get_g(), color.get_b(), 255]);
+        fill_rgba_span_32(
+            span,
+            [color.get_red(), color.get_green(), color.get_blue(), 255],
+        );
         return;
     }
     if span.len() >= 128 * 4 {
@@ -405,11 +408,11 @@ pub(crate) fn fill_span_linear_slice(span: &mut [u8], color: Color) {
         fill_span_linear_luts_slice(span, &luts);
         return;
     }
-    let a: f32 = (sa as f32) * (1.0 / 255.0);
-    let inv_a: f32 = 1.0 - a;
-    let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_r() as usize] * a;
-    let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_g() as usize] * a;
-    let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_b() as usize] * a;
+    let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
+    let inv_a: f32 = 1.0 - alpha_val;
+    let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize] * alpha_val;
+    let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize] * alpha_val;
+    let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize] * alpha_val;
     let sa_u32: u32 = sa as u32;
     let inv_a_u32: u32 = 255 - sa_u32;
     for px in span.as_chunks_mut::<4>().0.iter_mut() {

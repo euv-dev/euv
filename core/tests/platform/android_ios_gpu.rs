@@ -2,54 +2,54 @@ use super::*;
 
 #[test]
 fn android_ios_direct_gpu_batch_emission_covers_all_primitives_with_zero_cpu_mirror() {
-    let mut dl: DisplayList = DisplayList::default();
-    dl.set_viewport(Size::new(390.0, 844.0));
-    dl.set_scale_factor(3.0);
-    dl.push(DrawCommand::Clear(Color::rgb(18, 20, 28)));
-    dl.push(DrawCommand::FillRoundedRect {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.set_viewport(Size::new(390.0, 844.0));
+    display_list.set_scale_factor(3.0);
+    display_list.push(DrawCommand::Clear(Color::rgb(18, 20, 28)));
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(16.0, 24.0, 200.0, 80.0),
         color: Color::rgb(40, 80, 220),
         radius: CornerRadius::all(12.0),
         border: Border::new(1.5, Color::rgb(200, 210, 255)),
     });
-    dl.push(DrawCommand::LinearGradientRect {
+    display_list.push(DrawCommand::LinearGradientRect {
         rect: Rect::new(16.0, 120.0, 180.0, 48.0),
         gradient: LinearGradient::new(90.0, Color::rgb(255, 100, 50), Color::rgb(120, 40, 220)),
         radius: CornerRadius::all(8.0),
     });
-    dl.push(DrawCommand::BoxShadow {
+    display_list.push(DrawCommand::BoxShadow {
         rect: Rect::new(16.0, 24.0, 200.0, 80.0),
         radius: CornerRadius::all(12.0),
         shadow: Shadow::new(0.0, 6.0, 12.0, 0.0, Color::rgba(0, 0, 0, 96)),
     });
-    dl.push(DrawCommand::BackdropBlur {
+    display_list.push(DrawCommand::BackdropBlur {
         rect: Rect::new(20.0, 200.0, 240.0, 96.0),
         radius: CornerRadius::all(16.0),
         blur_radius: 14.0,
     });
-    dl.push(DrawCommand::TextRun {
+    display_list.push(DrawCommand::TextRun {
         rect: Rect::new(24.0, 44.0, 160.0, 24.0),
         text: "DirectGPU".to_string(),
         style: TextStyle::default(),
     });
     let img: ImageBuffer = ImageBuffer::new(4, 4, vec![255_u8; 4 * 4 * 4]);
-    dl.push(DrawCommand::Image {
+    display_list.push(DrawCommand::Image {
         rect: Rect::new(24.0, 320.0, 64.0, 64.0),
         buffer: img,
         radius: CornerRadius::all(6.0),
     });
-    dl.push(DrawCommand::Circle {
+    display_list.push(DrawCommand::Circle {
         center: Point::new(120.0, 420.0),
         radius: 18.0,
         color: Color::rgb(34, 197, 94),
     });
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(16.0, 460.0),
         to: Point::new(220.0, 472.0),
         color: Color::rgb(245, 158, 11),
         width: 2.0,
     });
-    dl.push(DrawCommand::Triangle {
+    display_list.push(DrawCommand::Triangle {
         p0: Point::new(40.0, 500.0),
         p1: Point::new(80.0, 540.0),
         p2: Point::new(20.0, 540.0),
@@ -57,7 +57,7 @@ fn android_ios_direct_gpu_batch_emission_covers_all_primitives_with_zero_cpu_mir
     });
     let mut atlas: GlyphAtlas = GlyphAtlas::default();
     let batch: DirectGpuFrameBatch =
-        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), None, 0);
+        compile_display_list_direct_gpu_batch(&display_list, Some(&mut atlas), None, 0);
     assert!(!batch.get_cpu_mirror_active());
     assert_eq!(batch.get_upload_strategy(), MobileUploadStrategy::DirectGpu);
     assert_eq!(batch.get_viewport_width(), 1170);
@@ -76,19 +76,22 @@ fn android_ios_direct_gpu_batch_emission_covers_all_primitives_with_zero_cpu_mir
     let has_glyph: bool = batch
         .get_primitives()
         .iter()
-        .any(|p: &GpuPrimitiveInstance| p.prim_kind() == PrimKind::GlyphAlpha8);
-    let has_image: bool = batch
-        .get_primitives()
-        .iter()
-        .any(|p: &GpuPrimitiveInstance| p.prim_kind() == PrimKind::ImageTexture);
+        .any(|point_val: &GpuPrimitiveInstance| point_val.prim_kind() == PrimKind::GlyphAlpha8);
+    let has_image: bool =
+        batch
+            .get_primitives()
+            .iter()
+            .any(|palette_val: &GpuPrimitiveInstance| {
+                palette_val.prim_kind() == PrimKind::ImageTexture
+            });
     let has_shadow: bool = batch
         .get_primitives()
         .iter()
-        .any(|p: &GpuPrimitiveInstance| p.prim_kind() == PrimKind::Shadow);
+        .any(|pixel_slice: &GpuPrimitiveInstance| pixel_slice.prim_kind() == PrimKind::Shadow);
     let has_vector: bool = batch
         .get_primitives()
         .iter()
-        .any(|p: &GpuPrimitiveInstance| p.prim_kind() == PrimKind::VectorShape);
+        .any(|param_entry: &GpuPrimitiveInstance| param_entry.prim_kind() == PrimKind::VectorShape);
     assert!(has_glyph && has_image && has_shadow && has_vector);
     let attribs: [Gles3InstanceAttribSpec; 5] = gles3_ui_instance_attribs();
     assert_eq!(attribs[0].get_byte_offset(), 0);

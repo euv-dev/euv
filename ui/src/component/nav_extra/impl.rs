@@ -34,11 +34,10 @@ impl EuvBreadcrumb {
         if active {
             let base: SurfaceColors = palette.surface(SurfaceRole::Background);
             (COLOR_TRANSPARENT, base.get_fg())
-        } else if hovered {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            (accent.get_bg(), accent.get_fg())
         } else {
-            (COLOR_TRANSPARENT, palette.get_muted_foreground())
+            let surface: SurfaceColors =
+                palette.interaction_colors(InteractionRole::NavItem, false, hovered, false);
+            (surface.get_bg(), surface.get_fg())
         }
     }
 }
@@ -60,26 +59,27 @@ impl EuvBreadcrumb {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let Self {
             segments, active, ..
         } = self;
         let active: Option<Signal<usize>> = *active;
         let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let last_idx: usize = segments.len().saturating_sub(1);
-        let fg_active: Color = p.surface(SurfaceRole::Background).get_fg();
-        let fg_muted: Color = p.get_muted_foreground();
+        let fg_active: Color = theme_palette.surface(SurfaceRole::Background).get_fg();
+        let fg_muted: Color = theme_palette.get_muted_foreground();
         let mut seg_nodes: Vec<(NodeId, NodeId)> = Vec::with_capacity(segments.len());
         let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(segments.len() * 2);
         let mut row_items: Vec<NodeId> = Vec::with_capacity(segments.len() * 2);
         let init_active: usize = active
-            .map(|s: Signal<usize>| s.get_untracked())
+            .map(|source_val: Signal<usize>| source_val.get_untracked())
             .unwrap_or(0);
         for (idx, seg) in segments.iter().enumerate() {
             if let Some(active_sig) = active {
                 let is_cur: bool = init_active == idx;
-                let (init_bg, init_fg): (Color, Color) = Self::segment_colors(p, is_cur, false);
+                let (init_bg, init_fg): (Color, Color) =
+                    Self::segment_colors(theme_palette, is_cur, false);
                 let mut row_id: NodeId = NodeId::default();
                 let mut txt_id: NodeId = NodeId::default();
                 let on_pick = move |_: &UiEvent| {
@@ -93,27 +93,29 @@ impl EuvBreadcrumb {
                         let _: bool = hovered_idx.set_if_changed(None);
                     }
                 };
+                let row_ninth_style: Style = style! {
+                    AlignItems::Center
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Radius(geometry.get_radius_sm())
+                    Background(init_bg)
+                    Overflow::Hidden
+                    CursorIcon::Pointer
+                };
+                let text_tenth_style: Style = style! {
+                    FontSize(13.0)
+                    if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
+                    TextColor(init_fg)
+                };
                 let item: NodeId = view! {
                     row {
                         node_ref: row_id
-                        style: {
-                            align: AlignItems::Center
-                            padding: Edges::symmetric(2.0, 6.0)
-                            radius: g.get_radius_sm()
-                            background: init_bg
-                            overflow: Overflow::Hidden
-                            cursor: CursorIcon::Pointer
-                        }
+                        style: row_ninth_style
                         on_click: on_pick
                         on_pointer_enter: on_enter
                         on_pointer_leave: on_leave
                         text {
                             node_ref: txt_id
-                            style: {
-                                font_size: 13.0
-                                font_weight: if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-                                color: init_fg
-                            }
+                            style: text_tenth_style
                             { seg.as_str() }
                         }
                     }
@@ -123,36 +125,43 @@ impl EuvBreadcrumb {
                 seg_nodes.push((row_id, txt_id));
                 row_items.push(item);
             } else {
-                row_items.push(view! {
-                    text {
-                        style: {
-                            font_size: 13.0
-                            color: if idx == last_idx { fg_active } else { fg_muted }
+                row_items.push({
+                    let text_ninth_style: Style = style! {
+                        FontSize(13.0)
+                        TextColor(if idx == last_idx { fg_active } else { fg_muted })
+                    };
+                    view! {
+                        text {
+                            style: text_ninth_style
+                            { seg.as_str() }
                         }
-                        { seg.as_str() }
                     }
                 });
             }
             if idx < last_idx {
-                row_items.push(view! {
-                    text {
-                        style: {
-                            font_size: 12.0
-                            color: fg_muted
+                row_items.push({
+                    let text_eighth_style: Style = style! {
+                        FontSize(12.0)
+                        TextColor(fg_muted)
+                    };
+                    view! {
+                        text {
+                            style: text_eighth_style
+                            { BREADCRUMB_SEP }
                         }
-                        { BREADCRUMB_SEP }
                     }
                 });
             }
         }
+        let row_eighth_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            AlignItems::Center
+            Gap(SPACE_XS)
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Center
-                    gap: SPACE_XS
-                }
+                style: row_eighth_style
             }
         };
         if !row_items.is_empty() {
@@ -191,13 +200,17 @@ impl EuvBreadcrumb {
                                 let is_hov: bool = !is_cur && next_hover == Some(idx);
                                 let (bg, fg): (Color, Color) =
                                     Self::segment_colors(live_p, is_cur, is_hov);
-                                if let Some(n) = tree.get_node_mut(row_id) {
-                                    n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                                if let Some(item_count) = tree.get_node_mut(row_id) {
+                                    item_count
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(bg));
                                     tree.mark_dirty(row_id, DIRTY_PAINT);
                                 }
-                                if let Some(n) = tree.get_node_mut(txt_id) {
+                                if let Some(node_entry) = tree.get_node_mut(txt_id) {
                                     let weight_changed: bool = idx == old_idx || idx == next_idx;
-                                    n.get_mut_style()
+                                    node_entry
+                                        .get_mut_style()
                                         .get_mut_text()
                                         .set_weight(if is_cur {
                                             FontWeight::SemiBold
@@ -246,45 +259,68 @@ impl EuvPagination {
     fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         let current: Signal<usize> = self.get_current();
         let total: usize = self.get_total_pages().max(1);
-        let bar_h: f32 = g.get_control_sm();
+        let bar_h: f32 = geometry.get_control_sm();
         let on_prev = move |_: &UiEvent| {
-            let _: bool = current.update(|v: &mut usize| *v = v.saturating_sub(1).max(1));
+            let _: bool = {
+                if let Some(mut updated_value) = current.try_get_untracked() {
+                    {
+                        let item_val: &mut usize = &mut updated_value;
+                        *item_val = item_val.saturating_sub(1).max(1);
+                    }
+                    current.set(updated_value)
+                } else {
+                    false
+                }
+            };
         };
         let on_next = move |_: &UiEvent| {
-            let _: bool = current.update(|v: &mut usize| *v = v.saturating_add(1).min(total));
+            let _: bool = {
+                if let Some(mut updated_value) = current.try_get_untracked() {
+                    {
+                        let tex_v: &mut usize = &mut updated_value;
+                        *tex_v = tex_v.saturating_add(1).min(total);
+                    }
+                    current.set(updated_value)
+                } else {
+                    false
+                }
+            };
         };
         let page_text = move || -> String { format!("{} / {total}", current.get()) };
+        let row_sixth_style: Style = style! {
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let row_seventh_style: Style = style! {
+            Height(Length::Px(bar_h))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            JustifyContent::Center
+            AlignItems::Center
+        };
+        let text_seventh_style: Style = style! {
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(theme_palette.get_foreground())
+        };
         view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                }
+                style: row_sixth_style
                 EuvButton {
                     label: PAGE_PREV_LABEL.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_prev
                 }
                 row {
-                    style: {
-                        height: Length::Px(bar_h)
-                        padding: Edges::symmetric(0.0, SPACE_SM)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                    }
+                    style: row_seventh_style
                     text {
-                        style: {
-                            font_size: 13.0
-                            font_weight: FontWeight::Medium
-                            color: p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { page_text }
                     }
                 }
@@ -292,7 +328,7 @@ impl EuvPagination {
                     label: PAGE_NEXT_LABEL.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_next
                 }
             }
@@ -314,20 +350,20 @@ impl EuvSteps {
     /// - `(Color, Border, Color)` - Paired circle fill, border, and readable step number foreground.
     #[must_use]
     pub fn step_colors(tokens: ThemeTokens, done: bool) -> (Color, Border, Color) {
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
         if done {
-            let primary: SurfaceColors = p.surface(SurfaceRole::Primary);
+            let primary: SurfaceColors = theme_palette.surface(SurfaceRole::Primary);
             (
                 primary.get_bg(),
                 Border::new(0.0, primary.get_border()),
                 primary.get_fg(),
             )
         } else {
-            let secondary: SurfaceColors = p.surface(SurfaceRole::Secondary);
+            let secondary: SurfaceColors = theme_palette.surface(SurfaceRole::Secondary);
             (
                 secondary.get_bg(),
-                Border::new(g.get_border_width(), secondary.get_border()),
+                Border::new(geometry.get_border_width(), secondary.get_border()),
                 secondary.get_fg(),
             )
         }
@@ -351,14 +387,14 @@ impl EuvSteps {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
+        let theme_palette: ThemePalette = init_tok.get_palette();
         let active: Signal<usize> = self.get_active();
         let Self { labels, .. } = self;
         let init_active: usize = active.get_untracked();
         let mut step_nodes: Vec<(NodeId, NodeId)> = Vec::with_capacity(labels.len());
         let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(labels.len() * 2);
         let mut row_items: Vec<NodeId> = Vec::with_capacity(labels.len());
-        for (idx, lbl) in labels.iter().enumerate() {
+        for (idx, label_text) in labels.iter().enumerate() {
             let done: bool = init_active >= idx;
             let (init_bg, init_border, init_fg): (Color, Border, Color) =
                 Self::step_colors(init_tok, done);
@@ -367,44 +403,50 @@ impl EuvSteps {
             let on_pick = move |_: &UiEvent| {
                 let _: bool = active.set_if_changed(idx);
             };
+            let row_quaternary_style: Style = style! {
+                AlignItems::Center
+                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius(init_tok.get_geometry().get_radius_md())
+                Gap(SPACE_SM)
+                CursorIcon::Pointer
+            };
+            let row_fifth_style: Style = style! {
+                Width(Length::Px(24.0))
+                Height(Length::Px(24.0))
+                FlexShrink(0.0)
+                JustifyContent::Center
+                AlignItems::Center
+                Radius(RADIUS_PILL)
+                Overflow::Hidden
+                Border::new(init_border.get_width(), init_border.get_color())
+                Background(init_bg)
+            };
+            let text_fifth_style: Style = style! {
+                FontSize(12.0)
+                FontWeight::Bold
+                TextColor(init_fg)
+            };
+            let text_sixth_style: Style = style! {
+                FontSize(13.0)
+                FontWeight::Medium
+                TextColor(theme_palette.get_foreground())
+            };
             let item: NodeId = view! {
                 row {
-                    style: {
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        cursor: CursorIcon::Pointer
-                    }
+                    style: row_quaternary_style
                     on_click: on_pick
                     row {
                         node_ref: circle_id
-                        style: {
-                            width: Length::Px(24.0)
-                            height: Length::Px(24.0)
-                            flex_shrink: 0.0
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            radius: RADIUS_PILL
-                            overflow: Overflow::Hidden
-                            border: (init_border.get_width(), init_border.get_color())
-                            background: init_bg
-                        }
+                        style: row_fifth_style
                         text {
                             node_ref: num_id
-                            style: {
-                                font_size: 12.0
-                                font_weight: FontWeight::Bold
-                                color: init_fg
-                            }
+                            style: text_fifth_style
                             { (idx + 1).to_string() }
                         }
                     }
                     text {
-                        style: {
-                            font_size: 13.0
-                            font_weight: FontWeight::Medium
-                            color: p.get_foreground()
-                        }
-                        { lbl.as_str() }
+                        style: text_sixth_style
+                        { label_text.as_str() }
                     }
                 }
             };
@@ -413,13 +455,14 @@ impl EuvSteps {
             step_nodes.push((circle_id, num_id));
             row_items.push(item);
         }
+        let row_tertiary_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: row_tertiary_style
             }
         };
         if !row_items.is_empty() {
@@ -458,15 +501,16 @@ impl EuvSteps {
                             let done: bool = next_active >= idx;
                             let (bg, border, fg): (Color, Border, Color) =
                                 Self::step_colors(live_tok, done);
-                            if let Some(n) = tree.get_node_mut(circle_id) {
-                                n.get_mut_style()
+                            if let Some(item_count) = tree.get_node_mut(circle_id) {
+                                item_count
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_border(border)
                                     .set_background(Some(bg));
                                 tree.mark_dirty(circle_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(num_id) {
-                                n.get_mut_style().get_mut_text().set_color(fg);
+                            if let Some(node_entry) = tree.get_node_mut(num_id) {
+                                node_entry.get_mut_style().get_mut_text().set_color(fg);
                                 tree.mark_dirty(num_id, DIRTY_PAINT);
                             }
                         }
@@ -500,13 +544,9 @@ impl EuvAccordion {
     /// - `(Color, Color)` - Paired header background and readable title color.
     #[must_use]
     pub fn header_colors(palette: ThemePalette, hovered: bool) -> (Color, Color) {
-        if hovered {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            (accent.get_bg(), accent.get_fg())
-        } else {
-            let card: SurfaceColors = palette.surface(SurfaceRole::Card);
-            (COLOR_TRANSPARENT, card.get_fg())
-        }
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::GhostSurface, false, hovered, false);
+        (surface.get_bg(), surface.get_fg())
     }
 }
 
@@ -527,8 +567,8 @@ impl EuvAccordion {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let open_index: Signal<Option<usize>> = self.get_open_index();
         let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let Self { items, .. } = self;
@@ -538,15 +578,24 @@ impl EuvAccordion {
         let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
         for (idx, item) in items.iter().enumerate() {
             let is_open: bool = init_open == Some(idx);
-            let (init_hdr_bg, init_title_fg): (Color, Color) = Self::header_colors(p, false);
+            let (init_hdr_bg, init_title_fg): (Color, Color) =
+                Self::header_colors(theme_palette, false);
             let mut hdr_id: NodeId = NodeId::default();
             let mut title_id: NodeId = NodeId::default();
             let mut chev_id: NodeId = NodeId::default();
             let mut body_id: NodeId = NodeId::default();
             let on_toggle = move |_: &UiEvent| {
-                let _: bool = open_index.update(|cur: &mut Option<usize>| {
-                    *cur = if *cur == Some(idx) { None } else { Some(idx) };
-                });
+                let _: bool = {
+                    if let Some(mut updated_value) = open_index.try_get_untracked() {
+                        {
+                            let cur: &mut Option<usize> = &mut updated_value;
+                            *cur = if *cur == Some(idx) { None } else { Some(idx) };
+                        }
+                        open_index.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             };
             let on_enter = move |_: &UiEvent| {
                 let _: bool = hovered_idx.set_if_changed(Some(idx));
@@ -556,37 +605,63 @@ impl EuvAccordion {
                     let _: bool = hovered_idx.set_if_changed(None);
                 }
             };
-            let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+            let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                 let icon: EuvIconName = if open_index.get_untracked() == Some(idx) {
                     EuvIconName::ChevronDown
                 } else {
                     EuvIconName::ArrowRight
                 };
-                draw_euv_icon(icon, bounds, dl, live_p.get_muted_foreground());
+                draw_euv_icon(icon, bounds, display_list, live_p.get_muted_foreground());
+            };
+            let column_tertiary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Background(theme_palette.get_card())
+                Border::new(geometry.get_border_width(), theme_palette.get_border())
+                Radius(geometry.get_radius_md())
+                Overflow::Hidden
+            };
+            let row_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                JustifyContent::SpaceBetween
+                AlignItems::Center
+                Gap(SPACE_SM)
+                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Radius(concentric_radius(geometry.get_radius_md(), geometry.get_border_width()))
+                Background(init_hdr_bg)
+                CursorIcon::Pointer
+                Overflow::Hidden
+            };
+            let text_tertiary_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(14.0)
+                FontWeight::SemiBold
+                TextColor(init_title_fg)
+            };
+            let canvas_style: Style = style! {
+                Width(Length::Px(12.0))
+                Height(Length::Px(12.0))
+                FlexShrink(0.0)
+            };
+            let column_quaternary_style: Style = style! {
+                if is_open { Display::Flex } else { Display::None }
+                Width(Length::Percent(100.0))
+                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Overflow::Hidden
+            };
+            let text_quaternary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(13.0)
+                TextColor(theme_palette.get_muted_foreground())
             };
             let card: NodeId = view! {
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        background: p.get_card()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     row {
                         node_ref: hdr_id
-                        style: {
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                            radius: concentric_radius(g.get_radius_md(), g.get_border_width())
-                            background: init_hdr_bg
-                            cursor: CursorIcon::Pointer
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_secondary_style
                         role: A11yRole::Button
                         a11y_label: item.get_title().clone()
                         on_click: on_toggle
@@ -594,40 +669,20 @@ impl EuvAccordion {
                         on_pointer_leave: on_leave
                         text {
                             node_ref: title_id
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 14.0
-                                font_weight: FontWeight::SemiBold
-                                color: init_title_fg
-                            }
+                            style: text_tertiary_style
                             { item.get_title().as_str() }
                         }
                         canvas {
                             node_ref: chev_id
-                            style: {
-                                width: Length::Px(12.0)
-                                height: Length::Px(12.0)
-                                flex_shrink: 0.0
-                            }
+                            style: canvas_style
                             painter: paint_chev
                         }
                     }
                     column {
                         node_ref: body_id
-                        style: {
-                            display: if is_open { Display::Flex } else { Display::None }
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(SPACE_SM, SPACE_MD)
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_quaternary_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_quaternary_style
                             { item.get_content().as_str() }
                         }
                     }
@@ -639,12 +694,13 @@ impl EuvAccordion {
             entries.push((hdr_id, title_id, chev_id, body_id));
             cards.push(card);
         }
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_XS)
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                }
+                style: column_secondary_style
             }
         };
         if !cards.is_empty() {
@@ -672,8 +728,9 @@ impl EuvAccordion {
                             if let Some(old_idx) = old_open
                                 && let Some(&(_, _, old_chev, old_body)) = entries.get(old_idx)
                             {
-                                if let Some(n) = tree.get_node_mut(old_body) {
-                                    n.get_mut_style()
+                                if let Some(item_count) = tree.get_node_mut(old_body) {
+                                    item_count
+                                        .get_mut_style()
                                         .get_mut_layout()
                                         .set_display(Display::None);
                                     tree.mark_dirty(old_body, dirty_l | DIRTY_PAINT);
@@ -683,8 +740,9 @@ impl EuvAccordion {
                             if let Some(new_idx) = next_open
                                 && let Some(&(_, _, new_chev, new_body)) = entries.get(new_idx)
                             {
-                                if let Some(n) = tree.get_node_mut(new_body) {
-                                    n.get_mut_style()
+                                if let Some(node_entry) = tree.get_node_mut(new_body) {
+                                    node_entry
+                                        .get_mut_style()
                                         .get_mut_layout()
                                         .set_display(Display::Flex);
                                     tree.mark_dirty(new_body, dirty_l | DIRTY_PAINT);
@@ -700,14 +758,15 @@ impl EuvAccordion {
                             }
                             let (hdr_bg, title_fg): (Color, Color) =
                                 Self::header_colors(live_p, next_hover == Some(idx));
-                            if let Some(n) = tree.get_node_mut(hdr_id) {
-                                n.get_mut_style()
+                            if let Some(normal_vec) = tree.get_node_mut(hdr_id) {
+                                normal_vec
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(hdr_bg));
                                 tree.mark_dirty(hdr_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(title_id) {
-                                n.get_mut_style().get_mut_text().set_color(title_fg);
+                            if let Some(total_len) = tree.get_node_mut(title_id) {
+                                total_len.get_mut_style().get_mut_text().set_color(title_fg);
                                 tree.mark_dirty(title_id, DIRTY_PAINT);
                             }
                             if theme_changed {
@@ -745,16 +804,9 @@ impl EuvToc {
     /// - `(Color, Color)` - Paired row background and readable label color.
     #[must_use]
     pub fn row_colors(palette: ThemePalette, active: bool, hovered: bool) -> (Color, Color) {
-        if active {
-            let accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
-            (accent.get_bg(), accent.get_fg())
-        } else if hovered {
-            let card: SurfaceColors = palette.surface(SurfaceRole::Card);
-            (card.get_bg(), card.get_fg())
-        } else {
-            let muted: SurfaceColors = palette.surface(SurfaceRole::Muted);
-            (COLOR_TRANSPARENT, muted.get_fg())
-        }
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::NavItem, active, hovered, false);
+        (surface.get_bg(), surface.get_fg())
     }
 }
 
@@ -775,20 +827,20 @@ impl EuvToc {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let active: Signal<usize> = self.get_active();
         let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let Self { headings, .. } = self;
         let init_active: usize = active.get_untracked();
-        let outer_radius: f32 = g.get_radius_lg();
+        let outer_radius: f32 = geometry.get_radius_lg();
         let row_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
         let mut row_entries: Vec<(NodeId, NodeId)> = Vec::with_capacity(headings.len());
         let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(headings.len() * 2);
         let mut row_nodes: Vec<NodeId> = Vec::with_capacity(headings.len());
-        for (idx, h) in headings.iter().enumerate() {
+        for (idx, height_val) in headings.iter().enumerate() {
             let is_cur: bool = init_active == idx;
-            let (init_bg, init_fg): (Color, Color) = Self::row_colors(p, is_cur, false);
+            let (init_bg, init_fg): (Color, Color) = Self::row_colors(theme_palette, is_cur, false);
             let mut row_id: NodeId = NodeId::default();
             let mut lbl_id: NodeId = NodeId::default();
             let on_pick = move |_: &UiEvent| {
@@ -802,33 +854,35 @@ impl EuvToc {
                     let _: bool = hovered_idx.set_if_changed(None);
                 }
             };
+            let row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                AlignItems::Center
+                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius(row_radius)
+                Background(init_bg)
+                Overflow::Hidden
+                CursorIcon::Pointer
+            };
+            let text_secondary_style: Style = style! {
+                FlexGrow(1.0)
+                FlexShrink(1.0)
+                MinWidth(Length::Px(0.0))
+                FontSize(13.0)
+                TextColor(init_fg)
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
             let row_node: NodeId = view! {
                 row {
                     node_ref: row_id
-                    style: {
-                        width: Length::Percent(100.0)
-                        align: AlignItems::Center
-                        padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                        radius: row_radius
-                        background: init_bg
-                        overflow: Overflow::Hidden
-                        cursor: CursorIcon::Pointer
-                    }
+                    style: row_style
                     on_click: on_pick
                     on_pointer_enter: on_enter
                     on_pointer_leave: on_leave
                     text {
                         node_ref: lbl_id
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: 13.0
-                            color: init_fg
-                            overflow: Overflow::Hidden
-                            text_overflow: TextOverflow::Ellipsis
-                        }
-                        { h.as_str() }
+                        style: text_secondary_style
+                        { height_val.as_str() }
                     }
                 }
             };
@@ -837,24 +891,26 @@ impl EuvToc {
             row_entries.push((row_id, lbl_id));
             row_nodes.push(row_node);
         }
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(CONTROL_INSET)
+            Background(theme_palette.get_muted())
+            Border::new(geometry.get_border_width(), theme_palette.get_border())
+            Radius(outer_radius)
+            Overflow::Hidden
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontWeight::Bold
+            TextColor(theme_palette.get_muted_foreground())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: CONTROL_INSET
-                    background: p.get_muted()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: outer_radius
-                    overflow: Overflow::Hidden
-                }
+                style: column_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_weight: FontWeight::Bold
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { TOC_HEADING_DEFAULT }
                 }
             }
@@ -891,12 +947,15 @@ impl EuvToc {
                             let is_cur: bool = idx == next_active;
                             let is_hov: bool = !is_cur && next_hover == Some(idx);
                             let (bg, fg): (Color, Color) = Self::row_colors(live_p, is_cur, is_hov);
-                            if let Some(n) = tree.get_node_mut(row_id) {
-                                n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                            if let Some(item_count) = tree.get_node_mut(row_id) {
+                                item_count
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(bg));
                                 tree.mark_dirty(row_id, DIRTY_PAINT);
                             }
-                            if let Some(n) = tree.get_node_mut(lbl_id) {
-                                n.get_mut_style().get_mut_text().set_color(fg);
+                            if let Some(node_entry) = tree.get_node_mut(lbl_id) {
+                                node_entry.get_mut_style().get_mut_text().set_color(fg);
                                 tree.mark_dirty(lbl_id, DIRTY_PAINT);
                             }
                         }

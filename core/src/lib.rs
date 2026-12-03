@@ -28,12 +28,7 @@ pub use {
     scene::*, style::*, system::*, window::*,
 };
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "android"
-))]
+#[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CStr;
 #[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CString;
@@ -49,7 +44,7 @@ use std::mem::zeroed;
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
-#[cfg(all(any(unix, windows), not(target_os = "android")))]
+#[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -72,7 +67,7 @@ use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     error::Error,
-    f32::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
+    f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, SQRT_2, TAU},
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
     marker::PhantomData,

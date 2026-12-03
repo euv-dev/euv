@@ -4,9 +4,9 @@ fn headless_app(width: u32, height: u32) -> App {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(width, height)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).unwrap()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).unwrap()
 }
 
 fn tick_and_step(app: &mut App, total_dt: f32) {
@@ -45,8 +45,15 @@ fn subtree_has_pill_radius(tree: &SceneTree, root: NodeId) -> bool {
     collect_descendants(tree, root, &mut nodes);
     nodes.into_iter().any(|nid: NodeId| {
         tree.get_node(nid)
-            .map(|n: &SceneNode| {
-                (n.style_ref().get_paint().get_radius().get_top_left() - RADIUS_PILL).abs() < 0.01
+            .map(|scene_node: &SceneNode| {
+                (scene_node
+                    .style_ref()
+                    .get_paint()
+                    .get_radius()
+                    .get_top_left()
+                    - RADIUS_PILL)
+                    .abs()
+                    < 0.01
             })
             .unwrap_or(false)
     })
@@ -54,12 +61,12 @@ fn subtree_has_pill_radius(tree: &SceneTree, root: NodeId) -> bool {
 
 fn node_bg_color(tree: &SceneTree, nid: NodeId) -> Option<Color> {
     tree.get_node(nid)
-        .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+        .and_then(|scene_node: &SceneNode| scene_node.style_ref().get_paint().background_color())
 }
 
 fn node_text_color(tree: &SceneTree, nid: NodeId) -> Color {
     tree.get_node(nid)
-        .map(|n: &SceneNode| n.style_ref().get_text().get_color())
+        .map(|scene_node: &SceneNode| scene_node.style_ref().get_text().get_color())
         .unwrap_or(COLOR_TRANSPARENT)
 }
 
@@ -114,7 +121,7 @@ fn data_table_first_col_names(app: &App, tbl_node: NodeId) -> Vec<String> {
                     let cell0: NodeId = tree.children_vec(rid)[0];
                     let txt0: NodeId = tree.children_vec(cell0)[0];
                     match tree.get_node(txt0).map(SceneNode::get_kind) {
-                        Some(NodeKind::Text(s)) => s.clone(),
+                        Some(NodeKind::Text(source_val)) => source_val.clone(),
                         _ => String::new(),
                     }
                 })
@@ -134,11 +141,12 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
             clear_provided_theme();
             EuvOverlayStack::clear();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tokens.get_palette();
+            let palette: ThemePalette = tokens.get_palette();
             let (tg_bg, tg_fg, _, _): (Color, Color, Border, Option<Shadow>) =
                 EuvToggleGroup::item_visuals(tokens, true);
             assert!(
-                contrast_ratio(tg_fg, blend_over(tg_bg, p.get_background())) >= CONTRAST_MIN_TEXT,
+                contrast_ratio(tg_fg, blend_over(tg_bg, palette.get_background()))
+                    >= CONTRAST_MIN_TEXT,
                 "EuvToggleGroup pressed contrast failed for {:?} {:?}",
                 scheme,
                 mode
@@ -146,14 +154,16 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
             let (cal_bg, cal_fg, _): (Color, Color, Border) =
                 EuvCalendar::day_visuals(tokens, true);
             assert!(
-                contrast_ratio(cal_fg, blend_over(cal_bg, p.get_background())) >= CONTRAST_MIN_TEXT,
+                contrast_ratio(cal_fg, blend_over(cal_bg, palette.get_background()))
+                    >= CONTRAST_MIN_TEXT,
                 "EuvCalendar selected contrast failed for {:?} {:?}",
                 scheme,
                 mode
             );
             let (mb_bg, mb_fg): (Color, Color) = EuvMenubar::item_colors(tokens, true);
             assert!(
-                contrast_ratio(mb_fg, blend_over(mb_bg, p.get_background())) >= CONTRAST_MIN_TEXT,
+                contrast_ratio(mb_fg, blend_over(mb_bg, palette.get_background()))
+                    >= CONTRAST_MIN_TEXT,
                 "EuvMenubar active contrast failed for {:?} {:?}",
                 scheme,
                 mode
@@ -161,7 +171,8 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
             let (q_bg, q_fg, _): (Color, Color, Border) =
                 EuvQuestionnaire::option_visuals(tokens, true);
             assert!(
-                contrast_ratio(q_fg, blend_over(q_bg, p.get_background())) >= CONTRAST_MIN_TEXT,
+                contrast_ratio(q_fg, blend_over(q_bg, palette.get_background()))
+                    >= CONTRAST_MIN_TEXT,
                 "EuvQuestionnaire selected contrast failed for {:?} {:?}",
                 scheme,
                 mode
@@ -234,12 +245,13 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
                 t_c.set(trace_id);
                 c_c.set(carousel_id);
                 i_c.set(item_id);
+                let column_sixth_style: Style = style! {
+                    Width(Length::Px(440.0))
+                    Gap(SPACE_SM)
+                };
                 view! {
                     column {
-                        style: {
-                            width: Length::Px(440.0)
-                            gap: SPACE_SM
-                        }
+                        style: column_sixth_style
                         EuvAlertDialog {
                             open: alert_open
                             confirmed: alert_confirmed
@@ -489,12 +501,13 @@ fn uitc_4_live_theme_switch_and_post_switch_interactions_have_zero_stale_colors(
         menu_c.set(menu_id);
         quest_c.set(quest_id);
         tbl_c.set(tbl_id);
+        let column_fifth_style: Style = style! {
+            Width(Length::Px(480.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(480.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 { tg_id }
                 { cal_id }
                 { menu_id }
@@ -549,8 +562,9 @@ fn uitc_4_live_theme_switch_and_post_switch_interactions_have_zero_stale_colors(
                 .iter()
                 .skip(1)
                 .map(|&rid: &NodeId| {
-                    tree.get_node(rid)
-                        .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+                    tree.get_node(rid).and_then(|scene_node: &SceneNode| {
+                        scene_node.style_ref().get_paint().background_color()
+                    })
                 })
                 .collect();
             (
@@ -662,12 +676,13 @@ fn uitc_4_equal_inset_concentric_geometry_and_popup_1_to_1_width() {
         combo_c.set(combo_id);
         dp_c.set(dp_id);
         ctx_c.set(ctx_id);
+        let column_quaternary_style: Style = style! {
+            Width(Length::Px(420.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(420.0)
-                    gap: SPACE_SM
-                }
+                style: column_quaternary_style
                 { tg_id }
                 { menu_id }
                 { nav_id }
@@ -762,12 +777,13 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
         cb_c.set(cb_id);
         d_c.set(d_id);
         cm_c.set(cm_id);
+        let column_tertiary_style: Style = style! {
+            Width(Length::Px(440.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(440.0)
-                    gap: SPACE_SM
-                }
+                style: column_tertiary_style
                 { a_id }
                 { h_id }
                 { cb_id }
@@ -812,10 +828,10 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
         tick_and_step(&mut app, 0.40);
         let (open_disp, open_pe): (Display, PointerEvents) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(target).unwrap();
+                let scene_node: &SceneNode = tree.get_node(target).unwrap();
                 (
-                    n.style_ref().get_layout().get_display(),
-                    n.style_ref().get_paint().get_pointer_events(),
+                    scene_node.style_ref().get_layout().get_display(),
+                    scene_node.style_ref().get_paint().get_pointer_events(),
                 )
             },
             (Display::None, PointerEvents::None),
@@ -826,10 +842,10 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
         tick_and_step(&mut app, 0.04);
         let (mid_disp, mid_pe): (Display, PointerEvents) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(target).unwrap();
+                let target_node: &SceneNode = tree.get_node(target).unwrap();
                 (
-                    n.style_ref().get_layout().get_display(),
-                    n.style_ref().get_paint().get_pointer_events(),
+                    target_node.style_ref().get_layout().get_display(),
+                    target_node.style_ref().get_paint().get_pointer_events(),
                 )
             },
             (Display::None, PointerEvents::Auto),
@@ -844,10 +860,10 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
         tick_and_step(&mut app, 0.40);
         let (reopen_disp, reopen_pe): (Display, PointerEvents) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                let n: &SceneNode = tree.get_node(target).unwrap();
+                let node_entry: &SceneNode = tree.get_node(target).unwrap();
                 (
-                    n.style_ref().get_layout().get_display(),
-                    n.style_ref().get_paint().get_pointer_events(),
+                    node_entry.style_ref().get_layout().get_display(),
+                    node_entry.style_ref().get_paint().get_pointer_events(),
                 )
             },
             (Display::None, PointerEvents::None),
@@ -909,12 +925,13 @@ fn uitc_4_data_table_numeric_header_sort_unicode_filter_and_resizable_drag() {
         let res_id: NodeId = EuvResizable::new(left_node, right_node, split_ratio, tokens).mount();
         tbl_c.set(tbl_id);
         res_c.set(res_id);
+        let column_secondary_style: Style = style! {
+            Width(Length::Px(500.0))
+            Gap(SPACE_MD)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(500.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 { tbl_id }
                 { res_id }
             }
@@ -1010,12 +1027,13 @@ fn unified_motion_tokens_and_reduced_motion_close_timing() {
     let _: NodeId = app.mount(move || {
         let mut m_id: NodeId = NodeId::default();
         let mut dr_id: NodeId = NodeId::default();
+        let column_style: Style = style! {
+            Width(Length::Px(600.0))
+            Height(Length::Px(600.0))
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(600.0)
-                    height: Length::Px(600.0)
-                }
+                style: column_style
                 EuvModal {
                     open: modal_open
                     title: "Test Modal".to_string()

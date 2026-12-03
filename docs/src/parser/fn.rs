@@ -70,7 +70,7 @@ fn parse_markdown_page_with_frontmatter(
                         let raw_slug: String = custom_id
                             .as_deref()
                             .map(slugify)
-                            .filter(|s: &String| !s.is_empty())
+                            .filter(|text_value: &String| !text_value.is_empty())
                             .unwrap_or_else(|| slugify(&text));
                         let slug: String = deduplicate_slug(raw_slug, &mut seen_slugs);
                         if (2..=4).contains(&level) {
@@ -277,8 +277,8 @@ fn parse_markdown_page_with_frontmatter(
         ..
     } = frontmatter;
     if toc.is_empty() {
-        for b in blocks.iter() {
-            if let DocBlock::Heading { level, slug, text } = b
+        for blue_val in blocks.iter() {
+            if let DocBlock::Heading { level, slug, text } = blue_val
                 && *level == 1
             {
                 toc.push(DocTocItem::new(*level, slug.clone(), text.clone()));
@@ -301,8 +301,8 @@ fn parse_markdown_page_with_frontmatter(
     let dir_order: Option<i32> = fm_dir.as_ref().and_then(DocDirFrontmatter::get_order);
     let dir_text: Option<String> = fm_dir
         .as_ref()
-        .and_then(|d: &DocDirFrontmatter| d.try_get_text().clone())
-        .filter(|s: &String| !s.trim().is_empty());
+        .and_then(|delta_val: &DocDirFrontmatter| delta_val.try_get_text().clone())
+        .filter(|label_str: &String| !label_str.trim().is_empty());
     let dir_collapsible: Option<bool> =
         fm_dir.as_ref().and_then(DocDirFrontmatter::get_collapsible);
     let default_order: i32 = if route == ROUTE_ROOT || fm_home {
@@ -315,8 +315,10 @@ fn parse_markdown_page_with_frontmatter(
     let summary: String = fm_tagline.or(fm_description).unwrap_or_else(|| {
         blocks
             .iter()
-            .find_map(|b: &DocBlock| match b {
-                DocBlock::Paragraph(p) | DocBlock::BlockQuote(p) => Some(p.clone()),
+            .find_map(|byte_val: &DocBlock| match byte_val {
+                DocBlock::Paragraph(point_val) | DocBlock::BlockQuote(point_val) => {
+                    Some(point_val.clone())
+                }
                 _ => None,
             })
             .unwrap_or_default()
@@ -431,7 +433,7 @@ pub fn load_site_config(src_dir: &Path) -> Option<DocSiteConfig> {
 /// - `io::Result<DocSite>` - Loaded, ordered, and metadata-annotated documentation site for this locale.
 pub fn load_locale_site(
     src_dir: &Path,
-    cfg: &DocSiteConfig,
+    config_spec: &DocSiteConfig,
     locale: &DocLocaleConfig,
     exclude_dir: Option<&Path>,
 ) -> io::Result<DocSite> {
@@ -449,17 +451,17 @@ pub fn load_locale_site(
     let title_override: Option<&str> = locale
         .try_get_title()
         .as_deref()
-        .or_else(|| cfg.get_site().try_get_title().as_deref());
+        .or_else(|| config_spec.get_site().try_get_title().as_deref());
     let mut site: DocSite = load_doc_site_excluding(&content_dir, title_override, exclude_dir)?;
     if let Some(desc) = locale
         .try_get_description()
         .as_deref()
-        .or_else(|| cfg.get_site().try_get_description().as_deref())
+        .or_else(|| config_spec.get_site().try_get_description().as_deref())
         && !desc.trim().is_empty()
     {
         site.tagline = desc.trim().to_string();
     }
-    site.apply_locale_metadata(cfg, Some(locale));
+    site.apply_locale_metadata(config_spec, Some(locale));
     Ok(site)
 }
 
@@ -515,8 +517,9 @@ pub(crate) fn load_doc_site_excluding(
             root_dir.display().to_string(),
         ));
     }
-    let canonical_exclude: Option<PathBuf> =
-        exclude_dir.map(|p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let canonical_exclude: Option<PathBuf> = exclude_dir.map(|point_val: &Path| {
+        fs::canonicalize(point_val).unwrap_or_else(|_| point_val.to_path_buf())
+    });
     let mut files: Vec<PathBuf> = Vec::new();
     collect_markdown_files(root_dir, canonical_exclude.as_deref(), &mut files)?;
     files.sort();
@@ -535,8 +538,9 @@ pub(crate) fn load_doc_site_excluding(
         if !frontmatter.sidebar_order.is_empty() {
             let parent_rel: String = rel
                 .parent()
-                .map(|p: &Path| {
-                    p.iter()
+                .map(|palette_val: &Path| {
+                    palette_val
+                        .iter()
                         .map(|seg: &OsStr| slugify(&seg.to_string_lossy()))
                         .collect::<Vec<String>>()
                         .join("/")
@@ -579,8 +583,8 @@ pub(crate) fn load_doc_site_excluding(
         if seen_routes.contains(&route) {
             let stem: String = file_path
                 .file_stem()
-                .map(|s: &OsStr| slugify(&s.to_string_lossy()))
-                .filter(|s: &String| !s.is_empty())
+                .map(|source_val: &OsStr| slugify(&source_val.to_string_lossy()))
+                .filter(|text_value: &String| !text_value.is_empty())
                 .unwrap_or_else(|| FALLBACK_SLUG_PREFIX.to_string());
             let base_route: String = if route == ROUTE_ROOT {
                 format!("/{stem}")
@@ -597,15 +601,18 @@ pub(crate) fn load_doc_site_excluding(
         let _: bool = seen_routes.insert(route.clone());
         let rel_normalized: String = rel
             .components()
-            .map(|c: path::Component<'_>| c.as_os_str().to_string_lossy().into_owned())
+            .map(|char_item: path::Component<'_>| {
+                char_item.as_os_str().to_string_lossy().into_owned()
+            })
             .collect::<Vec<String>>()
             .join("/");
-        let stem_is_index: bool = rel
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .is_some_and(|s: &str| {
-                s.eq_ignore_ascii_case(README_STEM) || s.eq_ignore_ascii_case(INDEX_STEM)
-            });
+        let stem_is_index: bool =
+            rel.file_stem()
+                .and_then(OsStr::to_str)
+                .is_some_and(|label_str: &str| {
+                    label_str.eq_ignore_ascii_case(README_STEM)
+                        || label_str.eq_ignore_ascii_case(INDEX_STEM)
+                });
         let mut parsed_page: DocPage =
             parse_markdown_page_with_frontmatter(&route, &section, frontmatter, body);
         parsed_page.set_source_meta(rel_normalized, stem_is_index);
@@ -673,39 +680,40 @@ pub(crate) fn load_doc_site_excluding(
             }
         }
     }
-    pages.sort_by(|a: &DocPage, b: &DocPage| {
-        let a_root_rank: i32 = a
+    pages.sort_by(|alpha_val: &DocPage, blue_val: &DocPage| {
+        let a_root_rank: i32 = alpha_val
             .get_route()
             .trim_matches('/')
             .split('/')
             .next()
             .and_then(|seg: &str| root_sidebar_ranks.get(seg).copied())
             .unwrap_or(i32::MAX);
-        let b_root_rank: i32 = b
+        let b_root_rank: i32 = blue_val
             .get_route()
             .trim_matches('/')
             .split('/')
             .next()
             .and_then(|seg: &str| root_sidebar_ranks.get(seg).copied())
             .unwrap_or(i32::MAX);
-        if a.get_route() == ROUTE_ROOT && b.get_route() != ROUTE_ROOT {
+        if alpha_val.get_route() == ROUTE_ROOT && blue_val.get_route() != ROUTE_ROOT {
             return Ordering::Less;
         }
-        if b.get_route() == ROUTE_ROOT && a.get_route() != ROUTE_ROOT {
+        if blue_val.get_route() == ROUTE_ROOT && alpha_val.get_route() != ROUTE_ROOT {
             return Ordering::Greater;
         }
         a_root_rank
             .cmp(&b_root_rank)
             .then_with(|| {
-                section_sort_rank(a.get_section()).cmp(&section_sort_rank(b.get_section()))
+                section_sort_rank(alpha_val.get_section())
+                    .cmp(&section_sort_rank(blue_val.get_section()))
             })
-            .then_with(|| a.get_section().cmp(b.get_section()))
-            .then_with(|| a.get_order().cmp(&b.get_order()))
-            .then_with(|| a.get_route().cmp(b.get_route()))
+            .then_with(|| alpha_val.get_section().cmp(blue_val.get_section()))
+            .then_with(|| alpha_val.get_order().cmp(&blue_val.get_order()))
+            .then_with(|| alpha_val.get_route().cmp(blue_val.get_route()))
     });
     let fallback_site_title: String = root_dir
         .file_name()
-        .map(|s: &OsStr| s.to_string_lossy().into_owned())
+        .map(|scale_val: &OsStr| scale_val.to_string_lossy().into_owned())
         .filter(|raw: &String| {
             raw.len() > 2
                 && !raw.eq_ignore_ascii_case(GENERIC_DOCS_DIR)
@@ -721,8 +729,8 @@ pub(crate) fn load_doc_site_excluding(
         .unwrap_or(fallback_site_title);
     let site_tagline: String = detected_tagline.unwrap_or_else(|| DOCS_SITE_TAGLINE.to_string());
     let mut site: DocSite = DocSite::new(site_title, site_tagline, pages);
-    if let Some(cfg) = detected_site_cfg.as_ref() {
-        site.apply_locale_metadata(cfg, None);
+    if let Some(config_spec) = detected_site_cfg.as_ref() {
+        site.apply_locale_metadata(config_spec, None);
     } else {
         site.release_marker = EUV_DOCS_RELEASE_MARKER.to_string();
     }
@@ -795,54 +803,54 @@ fn parse_frontmatter_fallback(yaml_slice: &str) -> DocFrontmatter {
     let Ok(Value::Object(map)) = from_str::<Value>(yaml_slice) else {
         return fm;
     };
-    if let Some(s) = map.get("title").and_then(Value::as_str) {
-        fm.title = Some(s.to_string());
+    if let Some(source_val) = map.get("title").and_then(Value::as_str) {
+        fm.title = Some(source_val.to_string());
     }
-    if let Some(n) = map.get("order").and_then(Value::as_i64) {
-        fm.order = Some(n as i32);
+    if let Some(item_count) = map.get("order").and_then(Value::as_i64) {
+        fm.order = Some(item_count as i32);
     }
-    if let Some(s) = map.get("tagline").and_then(Value::as_str) {
-        fm.tagline = Some(s.to_string());
+    if let Some(scale_val) = map.get("tagline").and_then(Value::as_str) {
+        fm.tagline = Some(scale_val.to_string());
     }
-    if let Some(s) = map.get("description").and_then(Value::as_str) {
-        fm.description = Some(s.to_string());
+    if let Some(series_item) = map.get("description").and_then(Value::as_str) {
+        fm.description = Some(series_item.to_string());
     }
-    if let Some(s) = map.get("section").and_then(Value::as_str) {
-        fm.section = Some(s.to_string());
+    if let Some(text_slice) = map.get("section").and_then(Value::as_str) {
+        fm.section = Some(text_slice.to_string());
     }
-    if let Some(s) = map.get("updated").and_then(Value::as_str) {
-        fm.updated = Some(s.to_string());
+    if let Some(source_val_primary) = map.get("updated").and_then(Value::as_str) {
+        fm.updated = Some(source_val_primary.to_string());
     }
-    if let Some(s) = map.get("date").and_then(Value::as_str) {
-        fm.date = Some(s.to_string());
+    if let Some(source_val_secondary) = map.get("date").and_then(Value::as_str) {
+        fm.date = Some(source_val_secondary.to_string());
     }
-    if let Some(b) = map.get("index").and_then(Value::as_bool) {
-        fm.index = Some(b);
+    if let Some(blue_val) = map.get("index").and_then(Value::as_bool) {
+        fm.index = Some(blue_val);
     }
-    if let Some(b) = map.get("expanded").and_then(Value::as_bool) {
-        fm.expanded = Some(b);
+    if let Some(byte_val) = map.get("expanded").and_then(Value::as_bool) {
+        fm.expanded = Some(byte_val);
     }
-    if let Some(b) = map.get("home").and_then(Value::as_bool) {
-        fm.home = b;
+    if let Some(bounds_val) = map.get("home").and_then(Value::as_bool) {
+        fm.home = bounds_val;
     }
-    if let Some(b) = map.get("sidebar").and_then(Value::as_bool) {
-        fm.sidebar = Some(b);
+    if let Some(second_val) = map.get("sidebar").and_then(Value::as_bool) {
+        fm.sidebar = Some(second_val);
     }
     if let Some(pw) = map.get("password") {
         let pw_str: Option<String> = match pw {
-            Value::String(s) => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
+            Value::String(source_val_next) => Some(source_val_next.clone()),
+            Value::Number(node_entry) => Some(node_entry.to_string()),
             _ => None,
         };
         fm.password = pw_str;
     }
     if let Some(cat) = map.get("category") {
         match cat {
-            Value::String(s) => fm.category.push(s.clone()),
+            Value::String(source_val_alt) => fm.category.push(source_val_alt.clone()),
             Value::Array(arr) => {
                 for item in arr.iter() {
-                    if let Some(s) = item.as_str() {
-                        fm.category.push(s.to_string());
+                    if let Some(source_val_inner) = item.as_str() {
+                        fm.category.push(source_val_inner.to_string());
                     }
                 }
             }
@@ -851,17 +859,17 @@ fn parse_frontmatter_fallback(yaml_slice: &str) -> DocFrontmatter {
     }
     if let Some(Value::Object(dir_map)) = map.get("dir") {
         let mut dir_fm: DocDirFrontmatter = DocDirFrontmatter::default();
-        if let Some(n) = dir_map.get("order").and_then(Value::as_i64) {
-            dir_fm.order = Some(n as i32);
+        if let Some(normal_vec) = dir_map.get("order").and_then(Value::as_i64) {
+            dir_fm.order = Some(normal_vec as i32);
         }
-        if let Some(s) = dir_map.get("text").and_then(Value::as_str) {
-            dir_fm.text = Some(s.to_string());
+        if let Some(source_val_local) = dir_map.get("text").and_then(Value::as_str) {
+            dir_fm.text = Some(source_val_local.to_string());
         }
-        if let Some(b) = dir_map.get("link").and_then(Value::as_bool) {
-            dir_fm.link = Some(b);
+        if let Some(blue_val_primary) = dir_map.get("link").and_then(Value::as_bool) {
+            dir_fm.link = Some(blue_val_primary);
         }
-        if let Some(b) = dir_map.get("collapsible").and_then(Value::as_bool) {
-            dir_fm.collapsible = Some(b);
+        if let Some(blue_val_secondary) = dir_map.get("collapsible").and_then(Value::as_bool) {
+            dir_fm.collapsible = Some(blue_val_secondary);
         }
         fm.dir = Some(dir_fm);
     }
@@ -994,7 +1002,7 @@ fn collect_markdown_files(
             collect_markdown_files(&path, exclude_dir, out)?;
         } else if path
             .extension()
-            .and_then(|s: &OsStr| s.to_str())
+            .and_then(|source_val: &OsStr| source_val.to_str())
             .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(MARKDOWN_EXT))
         {
             out.push(path);

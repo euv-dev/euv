@@ -114,6 +114,9 @@ pub fn create_showcase_app_with_viewport(
         app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
     }
     let enable_bg_workers: bool = !headless && cfg!(not(target_arch = "wasm32"));
+    if enable_bg_workers {
+        precompile_shaders_async(default_native_gpu_backend());
+    }
     let state: ShowcaseState =
         ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
@@ -290,12 +293,16 @@ fn dump_rgba_frame(
         }
         let _: FrameStats = app.step_game_frame(1.0 / 60.0)?;
     }
-    if let Some(fb) = app.get_renderer().framebuffer() {
+    if let Some(frame_pixels) = app.get_renderer().framebuffer() {
         let file_name: String = format!("{name}.rgba");
         let file_path: PathBuf = out_dir.join(&file_name);
-        fs::write(&file_path, fb.get_pixels().as_slice())
+        fs::write(&file_path, frame_pixels.get_pixels().as_slice())
             .map_err(|err: Error| PlatformError::SurfaceError(err.to_string()))?;
-        manifest.push_str(&format!("{name} {} {}\n", fb.get_width(), fb.get_height()));
+        manifest.push_str(&format!(
+            "{name} {} {}\n",
+            frame_pixels.get_width(),
+            frame_pixels.get_height()
+        ));
         *count += 1;
     }
     Ok(())
@@ -553,7 +560,7 @@ pub fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) ->
         .iter()
         .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str());
     let is_dynamic: bool = hub
-        .map(|h: &DynamicUpdateHub| h.has_dynamic_page(&candidate))
+        .map(|height_val: &DynamicUpdateHub| height_val.has_dynamic_page(&candidate))
         .unwrap_or(false);
     if is_static || is_dynamic {
         candidate
@@ -630,7 +637,7 @@ pub fn euv_web_boot() {
         Reflect::get(&global(), &JsValue::from_str(HOST_GLOBAL_MODE_KEY))
             .ok()
             .and_then(|val: JsValue| val.as_string())
-            .map(|s: String| !s.is_empty())
+            .map(|text_value: String| !text_value.is_empty())
             .unwrap_or(false);
     if external_host_mode {
         return;
@@ -656,16 +663,17 @@ pub fn euv_web_boot() {
     let _: bool = web_refresh_cached_viewport(&win, &canvas);
     let _: bool = web_apply_cached_viewport(&canvas);
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            let ptype: String = ev.pointer_type();
+        Closure::wrap(Box::new(move |point_coords: web_sys::PointerEvent| {
+            let ptype: String = point_coords.pointer_type();
             if ptype == WEB_PTR_TYPE_TOUCH {
-                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
-            } else if ev.buttons() == 0
-                && (ev.time_stamp() - WEB_LAST_TOUCH_TS_MS.with(Cell::get)).abs() < 600.0
+                WEB_LAST_TOUCH_TS_MS
+                    .with(|char_item: &Cell<f64>| char_item.set(point_coords.time_stamp()));
+            } else if point_coords.buttons() == 0
+                && (point_coords.time_stamp() - WEB_LAST_TOUCH_TS_MS.with(Cell::get)).abs() < 600.0
             {
                 return;
             }
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, None);
+            let ptr: PointerEvent = web_pointer_from_dom(&point_coords, None);
             web_queue_pointer_move_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(canvas.add_event_listener_with_callback(
@@ -675,12 +683,13 @@ pub fn euv_web_boot() {
     on_move.forget();
     let canvas_down: HtmlCanvasElement = canvas.clone();
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
-                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+        Closure::wrap(Box::new(move |cursor_point: web_sys::PointerEvent| {
+            if cursor_point.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS
+                    .with(|color_item: &Cell<f64>| color_item.set(cursor_point.time_stamp()));
             }
-            drop(canvas_down.set_pointer_capture(ev.pointer_id()));
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(true));
+            drop(canvas_down.set_pointer_capture(cursor_point.pointer_id()));
+            let ptr: PointerEvent = web_pointer_from_dom(&cursor_point, Some(true));
             web_queue_pointer_down_event(ptr);
             if !WEB_IME_ACTIVE.with(Cell::get) {
                 drop(canvas_down.focus());
@@ -693,14 +702,15 @@ pub fn euv_web_boot() {
     on_down.forget();
     let canvas_up: HtmlCanvasElement = canvas.clone();
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            ev.stop_propagation();
-            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
-                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+        Closure::wrap(Box::new(move |sample_point: web_sys::PointerEvent| {
+            sample_point.stop_propagation();
+            if sample_point.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS
+                    .with(|cell_item: &Cell<f64>| cell_item.set(sample_point.time_stamp()));
             }
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
+            let ptr: PointerEvent = web_pointer_from_dom(&sample_point, Some(false));
             web_queue_pointer_up_event(ptr);
-            drop(canvas_up.release_pointer_capture(ev.pointer_id()));
+            drop(canvas_up.release_pointer_capture(sample_point.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(
         canvas
@@ -708,9 +718,9 @@ pub fn euv_web_boot() {
     );
     on_up.forget();
     let on_cancel: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            ev.stop_propagation();
-            web_queue_pointer_cancel(web_pointer_id_from_dom(&ev));
+        Closure::wrap(Box::new(move |ui_event: web_sys::PointerEvent| {
+            ui_event.stop_propagation();
+            web_queue_pointer_cancel(web_pointer_id_from_dom(&ui_event));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(canvas.add_event_listener_with_callback(
         WEB_EVENT_POINTER_CANCEL,
@@ -722,11 +732,13 @@ pub fn euv_web_boot() {
     ));
     on_cancel.forget();
     let on_win_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
-                WEB_LAST_TOUCH_TS_MS.with(|c: &Cell<f64>| c.set(ev.time_stamp()));
+        Closure::wrap(Box::new(move |dispatched_event: web_sys::PointerEvent| {
+            if dispatched_event.pointer_type() == WEB_PTR_TYPE_TOUCH {
+                WEB_LAST_TOUCH_TS_MS.with(|component_val: &Cell<f64>| {
+                    component_val.set(dispatched_event.time_stamp())
+                });
             }
-            let ptr: PointerEvent = web_pointer_from_dom(&ev, Some(false));
+            let ptr: PointerEvent = web_pointer_from_dom(&dispatched_event, Some(false));
             web_queue_pointer_up_event(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(win.add_event_listener_with_callback(
@@ -735,8 +747,8 @@ pub fn euv_web_boot() {
     ));
     on_win_up.forget();
     let on_win_cancel: Closure<dyn FnMut(web_sys::PointerEvent)> =
-        Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-            web_queue_pointer_cancel(web_pointer_id_from_dom(&ev));
+        Closure::wrap(Box::new(move |event_item: web_sys::PointerEvent| {
+            web_queue_pointer_cancel(web_pointer_id_from_dom(&event_item));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_POINTER_CANCEL,
@@ -762,24 +774,25 @@ pub fn euv_web_boot() {
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
     web_attach_system_event_listeners(&win, &doc, &canvas);
-    let on_wheel: Closure<dyn FnMut(WheelEvent)> = Closure::wrap(Box::new(move |ev: WheelEvent| {
-        ev.prevent_default();
-        let (left, top, _, _, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
-        let x: f32 = (ev.client_x() as f64 - left) as f32;
-        let y: f32 = (ev.client_y() as f64 - top) as f32;
-        let mult: f32 = match ev.delta_mode() {
-            1 => 20.0,
-            2 => 320.0,
-            _ => 1.0,
-        };
-        web_queue_scroll_at(
-            x,
-            y,
-            (ev.delta_x() as f32) * mult,
-            (ev.delta_y() as f32) * mult,
-        );
-    })
-        as Box<dyn FnMut(WheelEvent)>);
+    let on_wheel: Closure<dyn FnMut(WheelEvent)> =
+        Closure::wrap(Box::new(move |ui_event_primary: WheelEvent| {
+            ui_event_primary.prevent_default();
+            let (left, top, _, _, _): (f64, f64, f64, f64, f32) =
+                WEB_CACHED_VIEWPORT.with(Cell::get);
+            let pos_x: f32 = (ui_event_primary.client_x() as f64 - left) as f32;
+            let pos_y: f32 = (ui_event_primary.client_y() as f64 - top) as f32;
+            let mult: f32 = match ui_event_primary.delta_mode() {
+                1 => 20.0,
+                2 => 320.0,
+                _ => 1.0,
+            };
+            web_queue_scroll_at(
+                pos_x,
+                pos_y,
+                (ui_event_primary.delta_x() as f32) * mult,
+                (ui_event_primary.delta_y() as f32) * mult,
+            );
+        }) as Box<dyn FnMut(WheelEvent)>);
     web_add_non_passive_listener(
         canvas.as_ref(),
         WEB_EVENT_WHEEL,
@@ -787,16 +800,24 @@ pub fn euv_web_boot() {
     );
     on_wheel.forget();
     let on_key: Closure<dyn FnMut(KeyboardEvent)> =
-        Closure::wrap(Box::new(move |ev: KeyboardEvent| {
-            let key: String = ev.key();
+        Closure::wrap(Box::new(move |ui_event_secondary: KeyboardEvent| {
+            let key: String = ui_event_secondary.key();
             if WEB_IME_COMPOSING.with(Cell::get)
-                || web_is_ime_composition_key(ev.is_composing(), &key, ev.key_code())
+                || web_is_ime_composition_key(
+                    ui_event_secondary.is_composing(),
+                    &key,
+                    ui_event_secondary.key_code(),
+                )
             {
                 return;
             }
-            let code_str: String = ev.code();
-            let mods: Modifiers =
-                Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
+            let code_str: String = ui_event_secondary.code();
+            let mods: Modifiers = Modifiers::new(
+                ui_event_secondary.shift_key(),
+                ui_event_secondary.ctrl_key(),
+                ui_event_secondary.alt_key(),
+                ui_event_secondary.meta_key(),
+            );
             let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
             let cmd_or_ctrl: bool = mods.get_ctrl() || mods.get_meta();
             let is_nav_or_edit_key: bool = matches!(
@@ -822,42 +843,46 @@ pub fn euv_web_boot() {
                     || key.as_str() == WEB_KEY_SPACE
             };
             if should_prevent {
-                ev.prevent_default();
+                ui_event_secondary.prevent_default();
             }
-            web_queue_key_down(&key, &code_str, mods, ev.repeat());
+            web_queue_key_down(&key, &code_str, mods, ui_event_secondary.repeat());
         }) as Box<dyn FnMut(KeyboardEvent)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_KEY_DOWN, on_key.as_ref().unchecked_ref()));
     on_key.forget();
     let on_key_up: Closure<dyn FnMut(KeyboardEvent)> =
-        Closure::wrap(Box::new(move |ev: KeyboardEvent| {
-            let key: String = ev.key();
-            let code_str: String = ev.code();
-            let mods: Modifiers =
-                Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
+        Closure::wrap(Box::new(move |ui_event_next: KeyboardEvent| {
+            let key: String = ui_event_next.key();
+            let code_str: String = ui_event_next.code();
+            let mods: Modifiers = Modifiers::new(
+                ui_event_next.shift_key(),
+                ui_event_next.ctrl_key(),
+                ui_event_next.alt_key(),
+                ui_event_next.meta_key(),
+            );
             web_queue_key_up(&key, &code_str, mods);
         }) as Box<dyn FnMut(KeyboardEvent)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_KEY_UP, on_key_up.as_ref().unchecked_ref()),
     );
     on_key_up.forget();
-    let on_paste: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
-        if let Some(pasted) = web_extract_paste_text(&ev)
+    let on_paste: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event_alt: Event| {
+        if let Some(pasted) = web_extract_paste_text(&ui_event_alt)
             && !pasted.is_empty()
         {
-            ev.prevent_default();
+            ui_event_alt.prevent_default();
             web_queue_text_input(pasted);
         }
     }) as Box<dyn FnMut(Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
     on_paste.forget();
-    let on_copy: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
-        if web_is_copy_proxy_event(&ev) {
+    let on_copy: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event_inner: Event| {
+        if web_is_copy_proxy_event(&ui_event_inner) {
             return;
         }
         if let Some(selected) = web_selected_text_snapshot()
-            && web_write_copy_event_text(&ev, &selected)
+            && web_write_copy_event_text(&ui_event_inner, &selected)
         {
-            ev.prevent_default();
+            ui_event_inner.prevent_default();
         }
     }) as Box<dyn FnMut(Event)>);
     drop(doc.add_event_listener_with_callback(WEB_EVENT_COPY, on_copy.as_ref().unchecked_ref()));
@@ -911,7 +936,7 @@ pub fn euv_web_boot() {
     let canvas_raf: HtmlCanvasElement = canvas.clone();
     WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
-            *guard = Some(Closure::wrap(Box::new(move |ts: f64| {
+            *guard = Some(Closure::wrap(Box::new(move |timestamp_val: f64| {
                 WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
                 if !web_should_pump_frames() {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
@@ -919,11 +944,12 @@ pub fn euv_web_boot() {
                     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
                     return;
                 }
-                let prev_ts: f64 = WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.replace(ts));
+                let prev_ts: f64 =
+                    WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.replace(timestamp_val));
                 let mut dt: f32 = 1.0 / 60.0;
                 let mut valid_step: bool = false;
                 if prev_ts > 0.0 {
-                    let raw_dt: f32 = ((ts - prev_ts) / 1000.0) as f32;
+                    let raw_dt: f32 = ((timestamp_val - prev_ts) / 1000.0) as f32;
                     if (0.001..=0.1).contains(&raw_dt) {
                         valid_step = true;
                     }
@@ -936,7 +962,8 @@ pub fn euv_web_boot() {
                         let measured_hz: f32 = (next_frames as f32) / next_secs;
                         WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(0.0));
                         WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
-                        WEB_RAF_CALIBRATED.with(|c: &Cell<bool>| c.set(true));
+                        WEB_RAF_CALIBRATED
+                            .with(|char_item_primary: &Cell<bool>| char_item_primary.set(true));
                         web_report_host_refresh_rate(measured_hz);
                     } else {
                         WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(next_secs));
@@ -1119,9 +1146,9 @@ fn web_start_raf_pump(win: &Window) {
     }
     WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
         if let Ok(cb_ref) = slot.try_borrow()
-            && let Some(cb) = cb_ref.as_ref()
+            && let Some(callback_fn) = cb_ref.as_ref()
         {
-            let func: &Function = cb.as_ref().unchecked_ref();
+            let func: &Function = callback_fn.as_ref().unchecked_ref();
             if let Ok(req_id) = win.request_animation_frame(func) {
                 WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(Some(req_id)));
             }
@@ -1186,9 +1213,12 @@ fn web_dispatch_system_event(event: SystemEvent) {
 ///
 /// - `Option<String>` - Plain text payload when available and non-empty.
 #[cfg(target_arch = "wasm32")]
-fn web_extract_paste_text(ev: &Event) -> Option<String> {
-    let data: JsValue =
-        Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)).ok()?;
+fn web_extract_paste_text(ui_event: &Event) -> Option<String> {
+    let data: JsValue = Reflect::get(
+        ui_event.as_ref(),
+        &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
+    )
+    .ok()?;
     if data.is_null() || data.is_undefined() {
         return None;
     }
@@ -1197,7 +1227,9 @@ fn web_extract_paste_text(ev: &Event) -> Option<String> {
     let result: JsValue = get_fn
         .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
         .ok()?;
-    result.as_string().filter(|s: &String| !s.is_empty())
+    result
+        .as_string()
+        .filter(|text_value: &String| !text_value.is_empty())
 }
 
 /// Checks whether a DOM `copy` event originated from `euv-core`'s offscreen copy proxy `<textarea>`.
@@ -1210,8 +1242,8 @@ fn web_extract_paste_text(ev: &Event) -> Option<String> {
 ///
 /// - `bool` - `true` when the event target carries `data-euv-copy-proxy="1"`.
 #[cfg(target_arch = "wasm32")]
-fn web_is_copy_proxy_event(ev: &Event) -> bool {
-    let Some(target) = ev.target() else {
+fn web_is_copy_proxy_event(ui_event: &Event) -> bool {
+    let Some(target) = ui_event.target() else {
         return false;
     };
     let Ok(el) = target.dyn_into::<Element>() else {
@@ -1234,7 +1266,7 @@ fn web_selected_text_snapshot() -> Option<String> {
         let (app, _): &(App, ShowcaseState) = guard.as_ref()?;
         app.get_scene()
             .get_selected_text()
-            .filter(|s: &String| !s.is_empty())
+            .filter(|text_value: &String| !text_value.is_empty())
     })
 }
 
@@ -1249,8 +1281,11 @@ fn web_selected_text_snapshot() -> Option<String> {
 ///
 /// - `bool` - `true` when `clipboardData.setData` succeeded.
 #[cfg(target_arch = "wasm32")]
-fn web_write_copy_event_text(ev: &Event, text: &str) -> bool {
-    let Ok(data) = Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)) else {
+fn web_write_copy_event_text(ui_event: &Event, text: &str) -> bool {
+    let Ok(data) = Reflect::get(
+        ui_event.as_ref(),
+        &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
+    ) else {
         return false;
     };
     if data.is_null() || data.is_undefined() {
@@ -1319,7 +1354,7 @@ fn web_doc_is_fullscreen(doc: &Document) -> bool {
         &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
     )
     .ok()
-    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .map(|item_val: JsValue| !item_val.is_null() && !item_val.is_undefined())
     .unwrap_or(false)
 }
 
@@ -1363,8 +1398,8 @@ fn web_ensure_visible_foreground() {
         return;
     }
     let is_hidden: bool = window()
-        .and_then(|w: Window| w.document())
-        .map(|d: Document| d.hidden())
+        .and_then(|width_val: Window| width_val.document())
+        .map(|delta_val: Document| delta_val.hidden())
         .unwrap_or(false);
     if !is_hidden {
         web_dispatch_system_event(SystemEvent::Foreground);
@@ -1630,12 +1665,12 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
             let inner_h: f32 = win_vv
                 .inner_height()
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
+                .and_then(|item_val: JsValue| item_val.as_f64())
                 .unwrap_or(0.0) as f32;
             let h_key: JsValue = JsValue::from_str(WEB_PROP_HEIGHT);
             let vv_h: f32 = Reflect::get(&vv_obj, &h_key)
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
+                .and_then(|tex_v: JsValue| tex_v.as_f64())
                 .unwrap_or(inner_h as f64) as f32;
             let kb_delta: f32 = (inner_h - vv_h).max(0.0);
             let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
@@ -1752,8 +1787,10 @@ fn web_mark_needs_frame() {
 ///
 /// - `u64` - Stable non-zero pointer identifier.
 #[cfg(target_arch = "wasm32")]
-fn web_pointer_id_from_dom(ev: &web_sys::PointerEvent) -> u64 {
-    (ev.pointer_id() as i64).unsigned_abs().saturating_add(1)
+fn web_pointer_id_from_dom(point_coords: &web_sys::PointerEvent) -> u64 {
+    (point_coords.pointer_id() as i64)
+        .unsigned_abs()
+        .saturating_add(1)
 }
 
 /// Converts a browser DOM `PointerEvent` into an `euv::PointerEvent` using cached canvas coordinates without triggering DOM layout reflow.
@@ -1767,12 +1804,15 @@ fn web_pointer_id_from_dom(ev: &web_sys::PointerEvent) -> u64 {
 ///
 /// - `PointerEvent` - Cross-platform pointer event.
 #[cfg(target_arch = "wasm32")]
-fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>) -> PointerEvent {
+fn web_pointer_from_dom(
+    point_coords: &web_sys::PointerEvent,
+    force_pressed: Option<bool>,
+) -> PointerEvent {
     let (left, top, _, _, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
-    let x: f32 = (ev.client_x() as f64 - left) as f32;
-    let y: f32 = (ev.client_y() as f64 - top) as f32;
-    let pid: u64 = web_pointer_id_from_dom(ev);
-    let ptype: String = ev.pointer_type();
+    let pos_x: f32 = (point_coords.client_x() as f64 - left) as f32;
+    let pos_y: f32 = (point_coords.client_y() as f64 - top) as f32;
+    let pid: u64 = web_pointer_id_from_dom(point_coords);
+    let ptype: String = point_coords.pointer_type();
     let device: PointerDevice = if ptype == WEB_PTR_TYPE_TOUCH {
         PointerDevice::Touch
     } else if ptype == WEB_PTR_TYPE_PEN {
@@ -1780,15 +1820,19 @@ fn web_pointer_from_dom(ev: &web_sys::PointerEvent, force_pressed: Option<bool>)
     } else {
         PointerDevice::Mouse
     };
-    let is_pressed: bool =
-        force_pressed.unwrap_or_else(|| ev.buttons() != 0 || device == PointerDevice::Touch);
+    let is_pressed: bool = force_pressed
+        .unwrap_or_else(|| point_coords.buttons() != 0 || device == PointerDevice::Touch);
     let pressure: f32 = if is_pressed { 1.0 } else { 0.0 };
-    let mods: Modifiers =
-        Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
+    let mods: Modifiers = Modifiers::new(
+        point_coords.shift_key(),
+        point_coords.ctrl_key(),
+        point_coords.alt_key(),
+        point_coords.meta_key(),
+    );
     PointerEvent::new(
         pid,
         device,
-        Point::new(x, y),
+        Point::new(pos_x, pos_y),
         PointerButton::Primary,
         pressure,
         mods,
@@ -1913,7 +1957,7 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
 /// - `f32` - Horizontal scroll delta.
 /// - `f32` - Vertical scroll delta.
 #[cfg(target_arch = "wasm32")]
-fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
+fn web_queue_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) {
     web_ensure_visible_foreground();
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -1921,7 +1965,10 @@ fn web_queue_scroll_at(x: f32, y: f32, dx: f32, dy: f32) {
             && let Some((app, _)) = borrow.as_mut()
         {
             let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(pos_x, pos_y),
+            ));
             app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
             queued = true;
         }
@@ -2003,9 +2050,10 @@ fn web_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
     let el_text: Option<String> = Reflect::get(el.as_ref(), &key)
         .ok()
         .and_then(|val: JsValue| val.as_string())
-        .filter(|s: &String| !s.is_empty());
+        .filter(|text_value: &String| !text_value.is_empty());
     let _: Result<bool, JsValue> = Reflect::set(el.as_ref(), &key, &JsValue::from_str(""));
-    let committed: Option<String> = el_text.or_else(|| fallback.filter(|s: &String| !s.is_empty()));
+    let committed: Option<String> =
+        el_text.or_else(|| fallback.filter(|label_str: &String| !label_str.is_empty()));
     if let Some(text) = committed {
         web_queue_text_input(text);
     }
@@ -2021,8 +2069,8 @@ fn web_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
 ///
 /// - `bool` - `true` while an OS/browser IME composition is still in progress.
 #[cfg(target_arch = "wasm32")]
-fn web_event_is_composing(ev: &Event) -> bool {
-    Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_IS_COMPOSING))
+fn web_event_is_composing(ui_event: &Event) -> bool {
+    Reflect::get(ui_event.as_ref(), &JsValue::from_str(WEB_PROP_IS_COMPOSING))
         .ok()
         .and_then(|val: JsValue| val.as_bool())
         .unwrap_or(false)
@@ -2038,11 +2086,11 @@ fn web_event_is_composing(ev: &Event) -> bool {
 ///
 /// - `Option<String>` - Committed composition string if present and non-empty.
 #[cfg(target_arch = "wasm32")]
-fn web_event_data_string(ev: &Event) -> Option<String> {
-    Reflect::get(ev.as_ref(), &JsValue::from_str(WEB_PROP_DATA))
+fn web_event_data_string(ui_event: &Event) -> Option<String> {
+    Reflect::get(ui_event.as_ref(), &JsValue::from_str(WEB_PROP_DATA))
         .ok()
         .and_then(|val: JsValue| val.as_string())
-        .filter(|s: &String| !s.is_empty())
+        .filter(|text_value: &String| !text_value.is_empty())
 }
 
 /// Attaches a visually hidden DOM `<input>` element so mobile browsers and CJK IMEs open native keyboards on input focus.
@@ -2071,7 +2119,7 @@ fn web_attach_ime_proxy(doc: &Document) {
         drop(body.append_child(&html_el));
     }
     let on_ime_focus: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(true));
+        WEB_IME_ACTIVE.with(|alpha_val: &Cell<bool>| alpha_val.set(true));
     }) as Box<dyn FnMut(Event)>);
     drop(
         html_el.add_event_listener_with_callback(
@@ -2081,7 +2129,7 @@ fn web_attach_ime_proxy(doc: &Document) {
     );
     on_ime_focus.forget();
     let comp_start: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(true));
+        WEB_IME_COMPOSING.with(|char_item: &Cell<bool>| char_item.set(true));
     }) as Box<dyn FnMut(Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_START,
@@ -2089,7 +2137,7 @@ fn web_attach_ime_proxy(doc: &Document) {
     ));
     comp_start.forget();
     let comp_update: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(true));
+        WEB_IME_COMPOSING.with(|color_item: &Cell<bool>| color_item.set(true));
     }) as Box<dyn FnMut(Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_UPDATE,
@@ -2097,9 +2145,9 @@ fn web_attach_ime_proxy(doc: &Document) {
     ));
     comp_update.forget();
     let comp_el: HtmlElement = html_el.clone();
-    let comp_end: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
-        WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(false));
-        let fallback: Option<String> = web_event_data_string(&ev);
+    let comp_end: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event: Event| {
+        WEB_IME_COMPOSING.with(|cell_item: &Cell<bool>| cell_item.set(false));
+        let fallback: Option<String> = web_event_data_string(&ui_event);
         web_flush_ime_element(&comp_el, fallback);
     }) as Box<dyn FnMut(Event)>);
     drop(html_el.add_event_listener_with_callback(
@@ -2108,19 +2156,20 @@ fn web_attach_ime_proxy(doc: &Document) {
     ));
     comp_end.forget();
     let inp_el: HtmlElement = html_el.clone();
-    let on_input: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
-        if !WEB_IME_COMPOSING.with(Cell::get) && !web_event_is_composing(&ev) {
-            web_flush_ime_element(&inp_el, None);
-        }
-    }) as Box<dyn FnMut(Event)>);
+    let on_input: Closure<dyn FnMut(Event)> =
+        Closure::wrap(Box::new(move |dispatched_event: Event| {
+            if !WEB_IME_COMPOSING.with(Cell::get) && !web_event_is_composing(&dispatched_event) {
+                web_flush_ime_element(&inp_el, None);
+            }
+        }) as Box<dyn FnMut(Event)>);
     drop(
         html_el
             .add_event_listener_with_callback(WEB_EVENT_INPUT, on_input.as_ref().unchecked_ref()),
     );
     on_input.forget();
     let on_ime_blur: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(false));
-        WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(false));
+        WEB_IME_ACTIVE.with(|first_val: &Cell<bool>| first_val.set(false));
+        WEB_IME_COMPOSING.with(|component_val: &Cell<bool>| component_val.set(false));
         WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
             if let Ok(mut borrow) = slot.try_borrow_mut()
                 && let Some((app, _)) = borrow.as_mut()
@@ -2192,7 +2241,7 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
             return false;
         };
         if arg1 == WEB_IME_ACTION_SHOW {
-            WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(true));
+            WEB_IME_ACTIVE.with(|alpha_val: &Cell<bool>| alpha_val.set(true));
             let already_focused: bool = window()
                 .and_then(|win: Window| win.document())
                 .and_then(|doc: Document| doc.active_element())
@@ -2203,8 +2252,8 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
             }
             true
         } else if arg1 == WEB_IME_ACTION_HIDE {
-            WEB_IME_ACTIVE.with(|a: &Cell<bool>| a.set(false));
-            WEB_IME_COMPOSING.with(|c: &Cell<bool>| c.set(false));
+            WEB_IME_ACTIVE.with(|first_val: &Cell<bool>| first_val.set(false));
+            WEB_IME_COMPOSING.with(|char_item: &Cell<bool>| char_item.set(false));
             let key: JsValue = JsValue::from_str(WEB_PROP_VALUE);
             let _: Result<bool, JsValue> = Reflect::set(el.as_ref(), &key, &JsValue::from_str(""));
             drop(el.blur());
@@ -2252,20 +2301,22 @@ fn web_read_window_css_viewport(win: &Window) -> (f64, f64) {
     {
         let vv_scale: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_SCALE))
             .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .and_then(|item_val: JsValue| item_val.as_f64())
+            .filter(|tex_v: &f64| tex_v.is_finite() && *tex_v > 0.0)
             .unwrap_or(1.0);
         if vv_scale <= WEB_PINCH_ZOOM_THRESHOLD {
             let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
-                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+                .and_then(|bary_v: JsValue| bary_v.as_f64())
+                .filter(|sample_val: &f64| sample_val.is_finite() && *sample_val >= 64.0);
             let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
-                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-            if let (Some(w), Some(h)) = (vw, vh) {
-                return (w, h);
+                .and_then(|item_val_primary: JsValue| item_val_primary.as_f64())
+                .filter(|item_val_secondary: &f64| {
+                    item_val_secondary.is_finite() && *item_val_secondary >= 64.0
+                });
+            if let (Some(width_val), Some(height_val)) = (vw, vh) {
+                return (width_val, height_val);
             }
         }
     }
@@ -2279,19 +2330,19 @@ fn web_read_window_css_viewport(win: &Window) -> (f64, f64) {
             return (cw, ch);
         }
     }
-    let w: f64 = win
+    let weight_val: f64 = win
         .inner_width()
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|w: &f64| w.is_finite() && *w >= 64.0)
+        .and_then(|item_val_next: JsValue| item_val_next.as_f64())
+        .filter(|span_width: &f64| span_width.is_finite() && *span_width >= 64.0)
         .unwrap_or(SHOWCASE_WINDOW_WIDTH as f64);
-    let h: f64 = win
+    let half_extent: f64 = win
         .inner_height()
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|h: &f64| h.is_finite() && *h >= 64.0)
+        .and_then(|item_val_alt: JsValue| item_val_alt.as_f64())
+        .filter(|span_height: &f64| span_height.is_finite() && *span_height >= 64.0)
         .unwrap_or(SHOWCASE_WINDOW_HEIGHT as f64);
-    (w, h)
+    (weight_val, half_extent)
 }
 
 /// Queries browser `<canvas>` geometry and `devicePixelRatio` once before constructing `App` so Frame 1 renders directly at exact physical pixels.
@@ -2578,15 +2629,15 @@ pub fn euv_example_web_start() -> u64 {
             let hub_watch: DynamicUpdateHub = state.get_dynamic_hub().clone();
             let (hash_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let r: String = route_watch.get();
+                    let text_value: String = route_watch.get();
                     if WEB_SYNCING_FROM_HISTORY.with(Cell::get) {
                         return;
                     }
                     if let Some(win) = window() {
                         let cur_raw: String = win.location().hash().unwrap_or_default();
                         let cur_norm: String = resolve_web_hash_route(&cur_raw, Some(&hub_watch));
-                        if cur_norm != r {
-                            let target_hash: String = format!("#{r}");
+                        if cur_norm != text_value {
+                            let target_hash: String = format!("#{text_value}");
                             let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
                         }
                     }
@@ -2665,7 +2716,7 @@ pub fn euv_example_render_route(route: &str) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn euv_web_pointer_move(x: f32, y: f32) -> u64 {
+pub fn euv_web_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -2675,7 +2726,10 @@ pub fn euv_web_pointer_move(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -2694,7 +2748,7 @@ pub fn euv_web_pointer_move(x: f32, y: f32) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn euv_web_pointer_down(x: f32, y: f32) -> u64 {
+pub fn euv_web_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -2704,7 +2758,10 @@ pub fn euv_web_pointer_down(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -2723,7 +2780,7 @@ pub fn euv_web_pointer_down(x: f32, y: f32) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub fn euv_web_pointer_up(x: f32, y: f32) -> u64 {
+pub fn euv_web_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -2733,7 +2790,10 @@ pub fn euv_web_pointer_up(x: f32, y: f32) -> u64 {
             return 0;
         };
         let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(x, y)));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -2878,24 +2938,30 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         let Some((app, _)) = borrow.as_mut() else {
             return 0;
         };
-        let w: u32 = width.max(64);
-        let h: u32 = height.max(64);
+        let width_val: u32 = width.max(64);
+        let height_val: u32 = height.max(64);
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
             dpr.clamp(WEB_DPR_MIN, WEB_DPR_MAX)
         } else {
             1.0
         };
-        let phys_w: u32 = ((w as f64) * (scale as f64))
+        let phys_w: u32 = ((width_val as f64) * (scale as f64))
             .round()
             .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
-        let phys_h: u32 = ((h as f64) * (scale as f64))
+        let phys_h: u32 = ((height_val as f64) * (scale as f64))
             .round()
             .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
         WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
         let (prev_l, prev_t, _, _, _): (f64, f64, f64, f64, f32) =
             WEB_CACHED_VIEWPORT.with(Cell::get);
         WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
-            cell.set((prev_l, prev_t, f64::from(w), f64::from(h), scale));
+            cell.set((
+                prev_l,
+                prev_t,
+                f64::from(width_val),
+                f64::from(height_val),
+                scale,
+            ));
         });
         WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
         if let Some(win) = window()
@@ -3055,8 +3121,8 @@ fn host_json_escape(raw: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push(' '),
-            c => out.push(c),
+            char_item if (char_item as u32) < 0x20 => out.push(' '),
+            color_item => out.push(color_item),
         }
     }
     out
@@ -3153,9 +3219,9 @@ fn host_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
 fn host_mark_dirty() {
     HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some(rt) = borrow.as_mut()
+            && let Some(runtime_ref) = borrow.as_mut()
         {
-            rt.set_dirty(true);
+            runtime_ref.set_dirty(true);
         }
     });
 }
@@ -3167,23 +3233,30 @@ fn host_mark_dirty() {
 /// - `&mut HostCanvasRuntime` - Active zero-DOM host runtime.
 /// - `bool` - When `true`, forces full framebuffer damage bounds.
 #[cfg(target_arch = "wasm32")]
-fn host_sync_dirty_rect(rt: &mut HostCanvasRuntime, force_full: bool) {
-    let (phys_w, phys_h): (u32, u32) = rt
+fn host_sync_dirty_rect(runtime_ref: &mut HostCanvasRuntime, force_full: bool) {
+    let (phys_w, phys_h): (u32, u32) = runtime_ref
         .get_app()
         .get_renderer()
         .framebuffer()
-        .map(|fb: &Framebuffer| (fb.get_width(), fb.get_height()))
+        .map(|target_framebuffer: &Framebuffer| {
+            (
+                target_framebuffer.get_width(),
+                target_framebuffer.get_height(),
+            )
+        })
         .unwrap_or((0, 0));
     if phys_w == 0 || phys_h == 0 {
-        rt.set_dirty_x(0)
+        runtime_ref
+            .set_dirty_x(0)
             .set_dirty_y(0)
             .set_dirty_w(0)
             .set_dirty_h(0);
         return;
     }
-    let damage: DamageRegion = rt.get_app().last_frame_damage();
-    if force_full || rt.get_force_full_dirty() || damage.get_full_damage() {
-        rt.set_force_full_dirty(false)
+    let damage: DamageRegion = runtime_ref.get_app().last_frame_damage();
+    if force_full || runtime_ref.get_force_full_dirty() || damage.get_full_damage() {
+        runtime_ref
+            .set_force_full_dirty(false)
             .set_dirty_x(0)
             .set_dirty_y(0)
             .set_dirty_w(phys_w)
@@ -3192,7 +3265,8 @@ fn host_sync_dirty_rect(rt: &mut HostCanvasRuntime, force_full: bool) {
     }
     let rects: Vec<PixelDirtyRect> = damage_region_to_pixel_dirty_rects(damage, phys_w, phys_h);
     if rects.is_empty() {
-        rt.set_dirty_x(0)
+        runtime_ref
+            .set_dirty_x(0)
             .set_dirty_y(0)
             .set_dirty_w(phys_w)
             .set_dirty_h(phys_h);
@@ -3221,12 +3295,14 @@ fn host_sync_dirty_rect(rt: &mut HostCanvasRuntime, force_full: bool) {
         }
     }
     if max_x <= min_x || max_y <= min_y {
-        rt.set_dirty_x(0)
+        runtime_ref
+            .set_dirty_x(0)
             .set_dirty_y(0)
             .set_dirty_w(phys_w)
             .set_dirty_h(phys_h);
     } else {
-        rt.set_dirty_x(min_x)
+        runtime_ref
+            .set_dirty_x(min_x)
             .set_dirty_y(min_y)
             .set_dirty_w(max_x - min_x)
             .set_dirty_h(max_y - min_y);
@@ -3364,10 +3440,10 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return 0;
         };
-        if rt.get_paused() && !force_render {
+        if runtime_ref.get_paused() && !force_render {
             return 0;
         }
         let dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
@@ -3375,27 +3451,27 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
         } else {
             1.0 / 60.0
         };
-        let cur_route: String = rt.get_state().get_route().get_untracked();
-        let on_game: bool =
-            cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
-        let animating: bool = rt.get_app().has_active_animations();
+        let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
+        let on_2d_or_3d_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
+        let on_game: bool = on_2d_or_3d_game || cur_route == ROUTE_WATER;
+        let animating: bool = runtime_ref.get_app().has_active_animations();
+        let host_needs_frame: bool = force_render || runtime_ref.get_dirty();
         let active_motion: bool = on_game || animating;
-        let forced_or_dirty: bool = force_render || rt.get_dirty();
-        let needs_frame: bool = forced_or_dirty || active_motion;
+        let needs_frame: bool = host_needs_frame || active_motion;
         if !needs_frame {
             return 0;
         }
         let res: Result<FrameStats, PlatformError> = if on_game || animating {
-            rt.get_mut_app().step_game_frame(dt)
+            runtime_ref.get_mut_app().step_game_frame(dt)
         } else {
-            rt.get_mut_app().step_frame()
+            runtime_ref.get_mut_app().step_frame()
         };
         match res {
             Ok(stats) => {
-                rt.set_dirty(false);
-                rt.set_frame_count(rt.get_frame_count().saturating_add(1));
-                rt.set_last_frame_hash(stats.get_frame_hash());
-                host_sync_dirty_rect(rt, force_render);
+                runtime_ref.set_dirty(false);
+                runtime_ref.set_frame_count(runtime_ref.get_frame_count().saturating_add(1));
+                runtime_ref.set_last_frame_hash(stats.get_frame_hash());
+                host_sync_dirty_rect(runtime_ref, force_render);
                 1
             }
             Err(_) => 0,
@@ -3415,11 +3491,12 @@ pub fn euv_host_framebuffer_ptr() -> u32 {
         slot.try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
-                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
-                    rt.get_app()
-                        .get_renderer()
-                        .framebuffer()
-                        .map(|fb: &Framebuffer| fb.get_pixels().as_ptr() as usize as u32)
+                guard.as_ref().and_then(|runtime_ref: &HostCanvasRuntime| {
+                    runtime_ref.get_app().get_renderer().framebuffer().map(
+                        |target_framebuffer: &Framebuffer| {
+                            target_framebuffer.get_pixels().as_ptr() as usize as u32
+                        },
+                    )
                 })
             })
             .unwrap_or(0)
@@ -3438,11 +3515,12 @@ pub fn euv_host_framebuffer_len() -> u32 {
         slot.try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
-                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
-                    rt.get_app()
-                        .get_renderer()
-                        .framebuffer()
-                        .map(|fb: &Framebuffer| fb.get_pixels().len() as u32)
+                guard.as_ref().and_then(|runtime_ref: &HostCanvasRuntime| {
+                    runtime_ref.get_app().get_renderer().framebuffer().map(
+                        |target_framebuffer: &Framebuffer| {
+                            target_framebuffer.get_pixels().len() as u32
+                        },
+                    )
                 })
             })
             .unwrap_or(0)
@@ -3461,8 +3539,9 @@ pub fn euv_host_framebuffer_width() -> u32 {
         slot.try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
-                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
-                    rt.get_app()
+                guard.as_ref().and_then(|runtime_ref: &HostCanvasRuntime| {
+                    runtime_ref
+                        .get_app()
                         .get_renderer()
                         .framebuffer()
                         .map(Framebuffer::get_width)
@@ -3484,8 +3563,9 @@ pub fn euv_host_framebuffer_height() -> u32 {
         slot.try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
-                guard.as_ref().and_then(|rt: &HostCanvasRuntime| {
-                    rt.get_app()
+                guard.as_ref().and_then(|runtime_ref: &HostCanvasRuntime| {
+                    runtime_ref
+                        .get_app()
                         .get_renderer()
                         .framebuffer()
                         .map(Framebuffer::get_height)
@@ -3587,36 +3667,36 @@ pub fn euv_host_touch(phase: i32, pointer_id: i32, logical_x: f32, logical_y: f3
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         let android_action: i32 = match phase {
             0 => ANDROID_ACTION_DOWN,
             1 => ANDROID_ACTION_MOVE,
             2 => ANDROID_ACTION_UP,
             _ => ANDROID_ACTION_CANCEL,
         };
-        let x: f32 = if logical_x.is_finite() {
+        let pos_x: f32 = if logical_x.is_finite() {
             logical_x
         } else {
             0.0
         };
-        let y: f32 = if logical_y.is_finite() {
+        let pos_y: f32 = if logical_y.is_finite() {
             logical_y
         } else {
             0.0
         };
-        let events: Vec<WindowEvent> = rt.get_mut_touch_tracker().handle_android_motion(
+        let events: Vec<WindowEvent> = runtime_ref.get_mut_touch_tracker().handle_android_motion(
             wid,
             android_action,
             0,
-            &[(pointer_id, x, y)],
+            &[(pointer_id, pos_x, pos_y)],
         );
-        for ev in events {
-            rt.get_mut_app().dispatch_window_event(ev);
+        for ui_event in events {
+            runtime_ref.get_mut_app().dispatch_window_event(ui_event);
         }
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -3641,18 +3721,20 @@ pub fn euv_host_scroll(logical_x: f32, logical_y: f32, dx: f32, dy: f32) -> bool
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
-        rt.get_mut_app()
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::PointerMove(
                 wid,
                 PointerEvent::mouse(logical_x, logical_y),
             ));
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -3676,24 +3758,26 @@ pub fn euv_host_resize(logical_w: u32, logical_h: u32, dpr: f32) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let w: u32 = logical_w.max(HOST_MIN_VIEWPORT_DIM);
-        let h: u32 = logical_h.max(HOST_MIN_VIEWPORT_DIM);
+        let width_val: u32 = logical_w.max(HOST_MIN_VIEWPORT_DIM);
+        let height_val: u32 = logical_h.max(HOST_MIN_VIEWPORT_DIM);
         let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
             dpr.clamp(0.5, 4.5)
         } else {
-            rt.get_dpr()
+            runtime_ref.get_dpr()
         };
-        let phys_w: u32 = ((w as f64) * (scale as f64)).round().max(1.0) as u32;
-        let phys_h: u32 = ((h as f64) * (scale as f64)).round().max(1.0) as u32;
-        rt.set_logical_width(w)
-            .set_logical_height(h)
+        let phys_w: u32 = ((width_val as f64) * (scale as f64)).round().max(1.0) as u32;
+        let phys_h: u32 = ((height_val as f64) * (scale as f64)).round().max(1.0) as u32;
+        runtime_ref
+            .set_logical_width(width_val)
+            .set_logical_height(height_val)
             .set_dpr(scale)
             .set_dirty(true)
             .set_force_full_dirty(true);
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .set_exact_physical_viewport(phys_w, phys_h, scale);
         true
     })
@@ -3719,17 +3803,19 @@ pub fn euv_host_safe_area(top: f32, right: f32, bottom: f32, left: f32) -> bool 
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         let safe: SafeAreaInsets =
             SafeAreaInsets::new(top.max(0.0), right.max(0.0), bottom.max(0.0), left.max(0.0));
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe)));
-        rt.set_dirty(true).set_force_full_dirty(true);
+        runtime_ref.set_dirty(true).set_force_full_dirty(true);
         true
     })
 }
@@ -3752,75 +3838,89 @@ pub fn euv_host_lifecycle(tag: i32, payload: &str) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         match tag {
             1 => {
-                rt.set_paused(false).set_dirty(true);
+                runtime_ref.set_paused(false).set_dirty(true);
                 if !payload.trim().is_empty() {
-                    rt.get_mut_app().dispatch_window_event(WindowEvent::System(
-                        SystemEvent::DeepLink(payload.trim().to_string()),
-                    ));
+                    runtime_ref
+                        .get_mut_app()
+                        .dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+                            payload.trim().to_string(),
+                        )));
                 }
                 true
             }
             2 => {
-                rt.set_paused(false)
+                runtime_ref
+                    .set_paused(false)
                     .set_dirty(true)
                     .set_force_full_dirty(true);
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Appear));
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
                 if !payload.trim().is_empty() {
-                    rt.get_mut_app().dispatch_window_event(WindowEvent::System(
-                        SystemEvent::DeepLink(payload.trim().to_string()),
-                    ));
+                    runtime_ref
+                        .get_mut_app()
+                        .dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+                            payload.trim().to_string(),
+                        )));
                 }
                 true
             }
             3 => {
-                rt.set_paused(true);
-                let cancels: Vec<WindowEvent> =
-                    rt.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
-                for ev in cancels {
-                    rt.get_mut_app().dispatch_window_event(ev);
+                runtime_ref.set_paused(true);
+                let cancels: Vec<WindowEvent> = runtime_ref
+                    .get_mut_touch_tracker()
+                    .cancel_all_on_focus_loss(wid);
+                for ui_event in cancels {
+                    runtime_ref.get_mut_app().dispatch_window_event(ui_event);
                 }
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Disappear));
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Background));
                 true
             }
             4 => {
-                rt.set_paused(true);
-                let cancels: Vec<WindowEvent> =
-                    rt.get_mut_touch_tracker().cancel_all_on_focus_loss(wid);
-                for ev in cancels {
-                    rt.get_mut_app().dispatch_window_event(ev);
+                runtime_ref.set_paused(true);
+                let cancels: Vec<WindowEvent> = runtime_ref
+                    .get_mut_touch_tracker()
+                    .cancel_all_on_focus_loss(wid);
+                for dispatched_event in cancels {
+                    runtime_ref
+                        .get_mut_app()
+                        .dispatch_window_event(dispatched_event);
                 }
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Terminate));
                 true
             }
             5 => {
                 let dismissed_overlay: bool = EuvOverlayStack::dismiss_all() > 0;
-                let exited_fs: bool = if rt.get_app().is_immersive_fullscreen()
+                let exited_fs: bool = if runtime_ref.get_app().is_immersive_fullscreen()
                     || is_fullscreen_active()
                     || EuvOverlayStack::has_fullscreen()
                 {
                     let _: usize = sync_external_fullscreen_exit();
-                    rt.get_mut_app().set_immersive_fullscreen(false);
+                    runtime_ref.get_mut_app().set_immersive_fullscreen(false);
                     true
                 } else {
                     false
                 };
-                let cur_route: String = rt.get_state().get_route().get_untracked();
+                let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
                 let popped_route: bool =
                     if !dismissed_overlay && !exited_fs && cur_route != ROUTE_OVERVIEW {
-                        let _: bool = rt
+                        let _: bool = runtime_ref
                             .get_state()
                             .get_route()
                             .set_if_changed(ROUTE_OVERVIEW.to_string());
@@ -3828,15 +3928,18 @@ pub fn euv_host_lifecycle(tag: i32, payload: &str) -> bool {
                     } else {
                         false
                     };
-                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
-                    wid,
-                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
-                ));
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
+                    .dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                    ));
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::BackPressed));
-                rt.set_dirty(true);
-                let handled_modal: bool = dismissed_overlay || exited_fs;
-                handled_modal || popped_route
+                runtime_ref.set_dirty(true);
+                let closed_modal_or_fs: bool = dismissed_overlay || exited_fs;
+                closed_modal_or_fs || popped_route
             }
             _ => false,
         }
@@ -3861,23 +3964,27 @@ pub fn euv_host_ime(text: &str, confirmed: bool) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         if !text.is_empty() {
-            rt.get_mut_app()
+            runtime_ref
+                .get_mut_app()
                 .dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit(text.to_string())));
-            rt.get_mut_app()
+            runtime_ref
+                .get_mut_app()
                 .dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
         }
         if confirmed {
-            rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
-                wid,
-                KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
-            ));
+            runtime_ref
+                .get_mut_app()
+                .dispatch_window_event(WindowEvent::KeyDown(
+                    wid,
+                    KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+                ));
         }
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -3899,10 +4006,10 @@ pub fn euv_host_key(key: &str) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         let code: KeyCode = match key {
             WEB_KEY_ENTER => KeyCode::Enter,
             WEB_KEY_BACKSPACE => KeyCode::Backspace,
@@ -3920,11 +4027,16 @@ pub fn euv_host_key(key: &str) -> bool {
                 .map(KeyCode::Character)
                 .unwrap_or(KeyCode::Unknown),
         };
-        let ev: WindowEvent =
+        let window_event: WindowEvent =
             WindowEvent::KeyDown(wid, KeyEvent::new(code, Modifiers::default(), false));
-        rt.get_state().get_game_host().ingest_event(&ev);
-        rt.get_mut_app().dispatch_window_event(ev);
-        rt.set_dirty(true);
+        runtime_ref
+            .get_state()
+            .get_game_host()
+            .ingest_event(&window_event);
+        runtime_ref
+            .get_mut_app()
+            .dispatch_window_event(window_event);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -3946,21 +4058,27 @@ pub fn euv_host_theme(is_dark: bool) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         let theme: ThemeMode = if is_dark {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
         };
-        let _: bool = rt.get_state().get_theme().get_mode().set_if_changed(theme);
-        rt.get_mut_app()
+        let _: bool = runtime_ref
+            .get_state()
+            .get_theme()
+            .get_mode()
+            .set_if_changed(theme);
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::ThemeChanged(wid, theme));
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::ThemeChanged(theme)));
-        rt.set_dirty(true).set_force_full_dirty(true);
+        runtime_ref.set_dirty(true).set_force_full_dirty(true);
         true
     })
 }
@@ -3982,13 +4100,14 @@ pub fn euv_host_memory_warning(level: i32) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
         let pressure: MemoryPressure = miniapp_memory_level_to_pressure(level);
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::MemoryWarning(pressure)));
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -4010,21 +4129,23 @@ pub fn euv_host_keyboard_height(height_dp: f32) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let h: f32 = if height_dp.is_finite() {
+        let height_val: f32 = if height_dp.is_finite() {
             height_dp.max(0.0)
         } else {
             0.0
         };
-        rt.get_mut_app().dispatch_window_event(WindowEvent::System(
-            SystemEvent::KeyboardVisibilityChanged {
-                visible: h > 0.0,
-                height: h,
-            },
-        ));
-        rt.set_dirty(true);
+        runtime_ref
+            .get_mut_app()
+            .dispatch_window_event(WindowEvent::System(
+                SystemEvent::KeyboardVisibilityChanged {
+                    visible: height_val > 0.0,
+                    height: height_val,
+                },
+            ));
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -4046,7 +4167,7 @@ pub fn euv_host_network(status: &str) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
         let lower: String = status.trim().to_ascii_lowercase();
@@ -4059,9 +4180,10 @@ pub fn euv_host_network(status: &str) -> bool {
         } else {
             NetworkStatus::Unknown
         };
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::NetworkStatusChanged(net)));
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -4084,20 +4206,20 @@ pub fn euv_host_crown(detents: f32, mode: i32) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
         if !detents.is_finite() || detents.abs() < 1e-4 {
             return false;
         }
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
-        let cx: f32 = (rt.get_logical_width() as f32) * 0.5;
-        let cy: f32 = (rt.get_logical_height() as f32) * 0.5;
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
+        let cx: f32 = (runtime_ref.get_logical_width() as f32) * 0.5;
+        let cy: f32 = (runtime_ref.get_logical_height() as f32) * 0.5;
         match mode {
             1 | 2 => {
-                let total: f32 = rt.get_crown_remainder() + detents;
+                let total: f32 = runtime_ref.get_crown_remainder() + detents;
                 let steps: i32 = total.trunc() as i32;
-                rt.set_crown_remainder(total - (steps as f32));
+                runtime_ref.set_crown_remainder(total - (steps as f32));
                 for _ in 0..steps.unsigned_abs() {
                     let (code, shift): (KeyCode, bool) = if mode == 1 {
                         (KeyCode::Tab, steps < 0)
@@ -4107,24 +4229,28 @@ pub fn euv_host_crown(detents: f32, mode: i32) -> bool {
                         (KeyCode::ArrowUp, false)
                     };
                     let mods: Modifiers = Modifiers::new(shift, false, false, false);
-                    rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
-                        wid,
-                        KeyEvent::new(code, mods, false),
-                    ));
+                    runtime_ref
+                        .get_mut_app()
+                        .dispatch_window_event(WindowEvent::KeyDown(
+                            wid,
+                            KeyEvent::new(code, mods, false),
+                        ));
                 }
             }
             _ => {
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::PointerMove(
                         wid,
                         PointerEvent::mouse(cx, cy),
                     ));
                 let dy: f32 = detents * WEARABLE_CROWN_PIXELS_PER_DETENT;
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
             }
         }
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -4146,13 +4272,15 @@ pub fn euv_host_ambient(is_ambient: bool) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        rt.set_ambient(is_ambient).set_dirty(true);
-        rt.get_mut_app().dispatch_window_event(WindowEvent::System(
-            SystemEvent::LowPowerModeChanged(is_ambient),
-        ));
+        runtime_ref.set_ambient(is_ambient).set_dirty(true);
+        runtime_ref
+            .get_mut_app()
+            .dispatch_window_event(WindowEvent::System(SystemEvent::LowPowerModeChanged(
+                is_ambient,
+            )));
         true
     })
 }
@@ -4174,46 +4302,58 @@ pub fn euv_host_hardware_gesture(gesture_tag: i32) -> bool {
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let wid: WindowId = rt.get_app().get_window_state().get_id();
+        let wid: WindowId = runtime_ref.get_app().get_window_state().get_id();
         match gesture_tag {
             0 => {
-                rt.set_paused(false).set_ambient(false).set_dirty(true);
-                rt.get_mut_app()
+                runtime_ref
+                    .set_paused(false)
+                    .set_ambient(false)
+                    .set_dirty(true);
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
                 true
             }
             1 => {
-                rt.set_ambient(true).set_dirty(true);
-                rt.get_mut_app().dispatch_window_event(WindowEvent::System(
-                    SystemEvent::LowPowerModeChanged(true),
-                ));
+                runtime_ref.set_ambient(true).set_dirty(true);
+                runtime_ref
+                    .get_mut_app()
+                    .dispatch_window_event(WindowEvent::System(SystemEvent::LowPowerModeChanged(
+                        true,
+                    )));
                 true
             }
             2 => {
-                rt.set_paused(true).set_ambient(false);
-                rt.get_mut_app()
+                runtime_ref.set_paused(true).set_ambient(false);
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::Background));
                 true
             }
             3 => {
-                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
-                    wid,
-                    KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
-                ));
-                rt.set_dirty(true);
+                runtime_ref
+                    .get_mut_app()
+                    .dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+                    ));
+                runtime_ref.set_dirty(true);
                 true
             }
             4 => {
-                rt.get_mut_app().dispatch_window_event(WindowEvent::KeyDown(
-                    wid,
-                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
-                ));
-                rt.get_mut_app()
+                runtime_ref
+                    .get_mut_app()
+                    .dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+                    ));
+                runtime_ref
+                    .get_mut_app()
                     .dispatch_window_event(WindowEvent::System(SystemEvent::BackPressed));
-                rt.set_dirty(true);
+                runtime_ref.set_dirty(true);
                 true
             }
             _ => false,
@@ -4243,7 +4383,7 @@ pub fn euv_host_device_motion(ax: f32, ay: f32, az: f32, gx: f32, gy: f32, gz: f
             Ok(guard) => guard,
             Err(_) => return false,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
         let sample: DeviceMotionSample = DeviceMotionSample::from_vectors(
@@ -4254,9 +4394,10 @@ pub fn euv_host_device_motion(ax: f32, ay: f32, az: f32, gx: f32, gy: f32, gz: f
             0,
             true,
         );
-        rt.get_mut_app()
+        runtime_ref
+            .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(sample)));
-        rt.set_dirty(true);
+        runtime_ref.set_dirty(true);
         true
     })
 }
@@ -4278,19 +4419,22 @@ pub fn euv_host_navigate(route: &str) -> u64 {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some(rt) = borrow.as_mut() else {
+        let Some(runtime_ref) = borrow.as_mut() else {
             return 0;
         };
         let normalized: String =
-            resolve_web_hash_route(route, Some(rt.get_state().get_dynamic_hub()));
-        let _: bool = rt.get_state().get_route().set_if_changed(normalized);
-        rt.set_force_full_dirty(true);
-        match rt.get_mut_app().step_frame() {
+            resolve_web_hash_route(route, Some(runtime_ref.get_state().get_dynamic_hub()));
+        let _: bool = runtime_ref
+            .get_state()
+            .get_route()
+            .set_if_changed(normalized);
+        runtime_ref.set_force_full_dirty(true);
+        match runtime_ref.get_mut_app().step_frame() {
             Ok(stats) => {
-                rt.set_dirty(false);
-                rt.set_frame_count(rt.get_frame_count().saturating_add(1));
-                rt.set_last_frame_hash(stats.get_frame_hash());
-                host_sync_dirty_rect(rt, true);
+                runtime_ref.set_dirty(false);
+                runtime_ref.set_frame_count(runtime_ref.get_frame_count().saturating_add(1));
+                runtime_ref.set_last_frame_hash(stats.get_frame_hash());
+                host_sync_dirty_rect(runtime_ref, true);
                 stats.get_frame_hash()
             }
             Err(_) => 0,
@@ -4310,9 +4454,9 @@ pub fn euv_host_current_route() -> String {
         slot.try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
-                guard
-                    .as_ref()
-                    .map(|rt: &HostCanvasRuntime| rt.get_state().get_route().get_untracked())
+                guard.as_ref().map(|runtime_ref: &HostCanvasRuntime| {
+                    runtime_ref.get_state().get_route().get_untracked()
+                })
             })
             .unwrap_or_default()
     })
@@ -4347,32 +4491,32 @@ pub fn euv_host_stats_json() -> String {
         let Ok(guard) = slot.try_borrow() else {
             return "{}".to_string();
         };
-        let Some(rt) = guard.as_ref() else {
+        let Some(runtime_ref) = guard.as_ref() else {
             return "{}".to_string();
         };
-        let vendor: String = host_json_escape(rt.get_vendor());
-        let route: String = host_json_escape(&rt.get_state().get_route().get_untracked());
-        let (pw, ph): (u32, u32) = rt
+        let vendor: String = host_json_escape(runtime_ref.get_vendor());
+        let route: String = host_json_escape(&runtime_ref.get_state().get_route().get_untracked());
+        let (pw, ph): (u32, u32) = runtime_ref
             .get_app()
             .get_renderer()
             .framebuffer()
-            .map(|fb: &Framebuffer| (fb.get_width(), fb.get_height()))
+            .map(|target_framebuffer: &Framebuffer| (target_framebuffer.get_width(), target_framebuffer.get_height()))
             .unwrap_or((0, 0));
         format!(
             "{{\"vendor\":\"{vendor}\",\"platform\":\"{:?}\",\"route\":\"{route}\",\"logicalWidth\":{},\"logicalHeight\":{},\"physicalWidth\":{pw},\"physicalHeight\":{ph},\"dpr\":{:.2},\"frames\":{},\"paused\":{},\"ambient\":{},\"dark\":{},\"dirty\":[{},{},{},{}],\"hash\":{}}}",
-            rt.get_platform_kind(),
-            rt.get_logical_width(),
-            rt.get_logical_height(),
-            rt.get_dpr(),
-            rt.get_frame_count(),
-            rt.get_paused(),
-            rt.get_ambient(),
-            rt.get_state().get_theme().get_mode().get_untracked() == ThemeMode::Dark,
-            rt.get_dirty_x(),
-            rt.get_dirty_y(),
-            rt.get_dirty_w(),
-            rt.get_dirty_h(),
-            rt.get_last_frame_hash(),
+            runtime_ref.get_platform_kind(),
+            runtime_ref.get_logical_width(),
+            runtime_ref.get_logical_height(),
+            runtime_ref.get_dpr(),
+            runtime_ref.get_frame_count(),
+            runtime_ref.get_paused(),
+            runtime_ref.get_ambient(),
+            runtime_ref.get_state().get_theme().get_mode().get_untracked() == ThemeMode::Dark,
+            runtime_ref.get_dirty_x(),
+            runtime_ref.get_dirty_y(),
+            runtime_ref.get_dirty_w(),
+            runtime_ref.get_dirty_h(),
+            runtime_ref.get_last_frame_hash(),
         )
     })
 }

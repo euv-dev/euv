@@ -1,7 +1,7 @@
 use super::*;
 
 /// Default unobservable state ensuring missing metrics never initialize as fake zero.
-impl<T> Default for ObservableMetric<T> {
+impl<ValueType> Default for ObservableMetric<ValueType> {
     /// Creates an explicitly unobservable metric placeholder.
     ///
     /// # Returns
@@ -13,25 +13,26 @@ impl<T> Default for ObservableMetric<T> {
 }
 
 /// Truthful JSON serialization emitting explicit `status`, `value` (`null` when unobservable), and `reason`.
-impl<T> Serialize for ObservableMetric<T>
+impl<ValueType> Serialize for ObservableMetric<ValueType>
 where
-    T: Serialize,
+    ValueType: Serialize,
 {
     /// Serializes this metric without ever replacing unobservable data with fake zero.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Metric reference.
-    /// - `S` - Active serializer.
+    /// - `TextValue` - Active serializer.
     ///
     /// # Returns
     ///
-    /// - `Result<S::Ok, S::Error>` - Serialized object representation.
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    /// - `Result<TextValue::Ok, TextValue::Error>` - Serialized object representation.
+    fn serialize<TextValue>(&self, serializer: TextValue) -> Result<TextValue::Ok, TextValue::Error>
     where
-        S: Serializer,
+        TextValue: Serializer,
     {
-        let mut state: S::SerializeStruct = serializer.serialize_struct(METRIC_STRUCT_NAME, 3)?;
+        let mut state: TextValue::SerializeStruct =
+            serializer.serialize_struct(METRIC_STRUCT_NAME, 3)?;
         match self {
             Self::Measured(val) => {
                 state.serialize_field(METRIC_FIELD_STATUS, METRIC_STATUS_MEASURED)?;
@@ -47,7 +48,7 @@ where
             }
             Self::Unobservable(reason) => {
                 state.serialize_field(METRIC_FIELD_STATUS, METRIC_STATUS_UNOBSERVABLE)?;
-                let none_value: Option<&T> = None;
+                let none_value: Option<&ValueType> = None;
                 state.serialize_field(METRIC_FIELD_VALUE, &none_value)?;
                 state.serialize_field(METRIC_FIELD_REASON, reason)?;
             }
@@ -57,7 +58,7 @@ where
 }
 
 /// Inspection helpers for `ObservableMetric<T>`.
-impl<T> ObservableMetric<T> {
+impl<ValueType> ObservableMetric<ValueType> {
     /// Returns `true` when this metric holds a directly measured sample.
     ///
     /// # Arguments
@@ -126,9 +127,9 @@ impl<T> ObservableMetric<T> {
     ///
     /// # Returns
     ///
-    /// - `Option<&T>` - Inner value reference when available.
+    /// - `Option<&ValueType>` - Inner value reference when available.
     #[must_use]
-    pub const fn value_ref(&self) -> Option<&T> {
+    pub const fn value_ref(&self) -> Option<&ValueType> {
         match self {
             Self::Measured(val) | Self::Proxy(val) => Some(val),
             Self::Unobservable(_) => None,
@@ -143,9 +144,9 @@ impl<T> ObservableMetric<T> {
     ///
     /// # Returns
     ///
-    /// - `Option<&T>` - Directly measured value reference.
+    /// - `Option<&ValueType>` - Directly measured value reference.
     #[must_use]
-    pub const fn measured_ref(&self) -> Option<&T> {
+    pub const fn measured_ref(&self) -> Option<&ValueType> {
         match self {
             Self::Measured(val) => Some(val),
             Self::Proxy(_) | Self::Unobservable(_) => None,

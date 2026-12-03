@@ -158,13 +158,13 @@ pub struct OhBufferHandle {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OhRegionRect {
     /// Left pixel coordinate.
-    pub(crate) x: i32,
+    pub(crate) origin_x: i32,
     /// Top pixel coordinate.
-    pub(crate) y: i32,
+    pub(crate) origin_y: i32,
     /// Rectangle width in pixels.
-    pub(crate) w: u32,
+    pub(crate) width: u32,
     /// Rectangle height in pixels.
-    pub(crate) h: u32,
+    pub(crate) height: u32,
 }
 
 /// OpenHarmony `Region` damage descriptor passed to `OH_NativeWindow_NativeWindowFlushBuffer`.

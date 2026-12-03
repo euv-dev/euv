@@ -194,105 +194,116 @@ fn reduction_pct(baseline: f64, candidate: f64) -> f64 {
 #[must_use]
 fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, NodeId)>)> {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).ok()?;
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).ok()?;
     app.set_partial_layout_damage(partial_enabled);
     app.set_telemetry_enabled(true);
     let mut row_handles: Vec<(NodeId, NodeId)> = Vec::with_capacity(24);
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let root_style: Style = Style::default()
-            .column()
-            .width(Length::Px(1280.0))
-            .height(Length::Px(720.0))
-            .padding(Edges::all(SPACE_MD))
-            .gap(SPACE_SM)
-            .background(p.get_background());
+        let root_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(1280.0))
+            Height(Length::Px(720.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Background(palette.get_background())
+        };
         let root: NodeId = ctx.view(root_style);
-        let header_style: Style = Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(56.0))
-            .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            .align(AlignItems::Center)
-            .justify(JustifyContent::SpaceBetween)
-            .background(p.get_card())
-            .border(g.get_border_width(), p.get_border())
-            .radius(g.get_radius_md());
+        let header_style: Style = style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            Height(Length::Px(56.0))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_md())
+        };
         let header: NodeId = ctx.view(header_style);
         let title_node: NodeId = ctx.text(
             format!("{BENCH_TITLE} — Partial Layout A/B Matrix"),
-            Style::default()
-                .font_size(16.0)
-                .font_weight(FontWeight::Bold)
-                .color(p.get_foreground()),
+            style! {
+                FontSize(16.0)
+                FontWeight::Bold
+                TextColor(palette.get_foreground())
+            },
         );
         let subtitle_node: NodeId = ctx.text(
             BENCH_SUBTITLE.to_string(),
-            Style::default()
-                .font_size(12.0)
-                .color(p.get_muted_foreground()),
+            style! {
+                FontSize(12.0)
+                TextColor(palette.get_muted_foreground())
+            },
         );
         ctx.append(header, title_node);
         ctx.append(header, subtitle_node);
         ctx.append(root, header);
-        let grid_style: Style = Style::default()
-            .grid(2)
-            .width(Length::Percent(100.0))
-            .gap(SPACE_SM);
+        let grid_style: Style = style! {
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         let grid: NodeId = ctx.view(grid_style);
         for idx in 0..24usize {
-            let row_card_style: Style = Style::default()
-                .row()
-                .width(Length::Px(612.0))
-                .height(Length::Px(46.0))
-                .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-                .align(AlignItems::Center)
-                .justify(JustifyContent::SpaceBetween)
-                .overflow(Overflow::Hidden)
-                .background(p.get_card())
-                .border(g.get_border_width(), p.get_border())
-                .radius(g.get_radius_sm());
+            let row_card_style: Style = style! {
+                FlexDirection::Row
+                Width(Length::Px(612.0))
+                Height(Length::Px(46.0))
+                Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+                Overflow::Hidden
+                Background(palette.get_card())
+                Border::new(geometry.get_border_width(), palette.get_border())
+                Radius(geometry.get_radius_sm())
+            };
             let card: NodeId = ctx.view(row_card_style);
             let label_node: NodeId = ctx.text(
                 format!("Worker Lane #{idx:02} — Telemetry Stream"),
-                Style::default().font_size(13.0).color(p.get_foreground()),
+                style! {
+                    FontSize(13.0)
+                    TextColor(palette.get_foreground())
+                },
             );
-            let right_cluster: NodeId = ctx.view(
-                Style::default()
-                    .row()
-                    .width(Length::Px(220.0))
-                    .height(Length::Px(30.0))
-                    .align(AlignItems::Center)
-                    .justify(JustifyContent::End)
-                    .gap(SPACE_SM),
-            );
-            let badge_box: NodeId = ctx.view(
-                Style::default()
-                    .row()
-                    .width(Length::Px(72.0))
-                    .height(Length::Px(24.0))
-                    .align(AlignItems::Center)
-                    .justify(JustifyContent::Center)
-                    .background(p.get_primary())
-                    .radius(g.get_radius_sm()),
-            );
+            let right_cluster: NodeId = ctx.view(style! {
+                FlexDirection::Row
+                Width(Length::Px(220.0))
+                Height(Length::Px(30.0))
+                AlignItems::Center
+                JustifyContent::End
+                Gap(SPACE_SM)
+            });
+            let badge_box: NodeId = ctx.view(style! {
+                FlexDirection::Row
+                Width(Length::Px(72.0))
+                Height(Length::Px(24.0))
+                AlignItems::Center
+                JustifyContent::Center
+                Background(palette.get_primary())
+                Radius(geometry.get_radius_sm())
+            });
             let badge_txt: NodeId = ctx.text(
                 BENCH_BADGE.to_string(),
-                Style::default()
-                    .font_size(11.0)
-                    .font_weight(FontWeight::Bold)
-                    .color(p.get_primary_foreground()),
+                style! {
+                    FontSize(11.0)
+                    FontWeight::Bold
+                    TextColor(palette.get_primary_foreground())
+                },
             );
             ctx.append(badge_box, badge_txt);
             let value_node: NodeId = ctx.text(
                 format!("v=0000.{idx:02}"),
-                Style::default().font_size(13.0).color(p.get_foreground()),
+                style! {
+                    FontSize(13.0)
+                    TextColor(palette.get_foreground())
+                },
             );
             ctx.append(right_cluster, badge_box);
             ctx.append(right_cluster, value_node);
@@ -329,8 +340,10 @@ fn step_single_row_mutation(
     let next_val: String = format!("v={:04}.{:02}", step + 1, (step * 7) % 100);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let _: bool = tree.mutate_style(badge_box, |st: &mut Style| {
-                let _: &mut LayoutStyle = st.get_mut_layout().set_width(Length::Px(next_badge_w));
+            let _: bool = tree.mutate_style(badge_box, |computed_style: &mut Style| {
+                let _: &mut LayoutStyle = computed_style
+                    .get_mut_layout()
+                    .set_width(Length::Px(next_badge_w));
             });
             tree.set_text(value_node, next_val);
         },
@@ -514,13 +527,13 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return StressMatrixEntry::new(
             STRESS_VIRTUAL_LIST_TAIL_NAME.to_string(),
             LatencyDistribution::default(),
@@ -537,24 +550,26 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
                 let mut label_node: NodeId = NodeId::default();
                 let mut row_label: String = String::with_capacity(32);
                 row_label.push_str(BENCH_ROW_LABEL);
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(36.0))
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Border::new(geometry.get_border_width(), palette.get_border())
+                };
+                let text_fifth_style: Style = style! {
+                    Width(Length::Px(220.0))
+                    Height(Length::Px(18.0))
+                    FontSize(13.0)
+                    TextColor(palette.get_foreground())
+                };
                 let row_node: NodeId = view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(36.0)
-                            padding: Edges::symmetric(SPACE_XS, SPACE_MD)
-                            align: AlignItems::Center
-                            justify: JustifyContent::SpaceBetween
-                            border: (g.get_border_width(), p.get_border())
-                        }
+                        style: row_style
                         text {
                             node_ref: label_node
-                            style: {
-                                width: Length::Px(220.0)
-                                height: Length::Px(18.0)
-                                font_size: 13.0
-                                color: p.get_foreground()
-                            }
+                            style: text_fifth_style
                             { row_label }
                         }
                     }
@@ -628,13 +643,13 @@ pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let Ok(mut app) = App::headless(config_spec) else {
         return StressMatrixEntry::new(
             STRESS_WINDOW_RESIZE_NAME.to_string(),
             LatencyDistribution::default(),
@@ -643,52 +658,57 @@ pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
     };
     app.set_telemetry_enabled(true);
     let shell_node: NodeId = app.mount(|| {
+        let column_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Background(palette.get_background())
+        };
+        let grid_quaternary_style: Style = style! {
+            GridColumns(3)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let column_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_md())
+        };
+        let text_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(palette.get_foreground())
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.0)
+            TextColor(palette.get_muted_foreground())
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                    background: p.get_background()
-                }
+                style: column_quaternary_style
                 EuvHeader {
                     title: BENCH_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
                     tokens: tokens
                 }
                 grid {
-                    style: {
-                        columns: 3
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_quaternary_style
                     for idx in 0..12usize {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                                overflow: Overflow::Hidden
-                                background: p.get_card()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
-                            }
+                            style: column_fifth_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.0
-                                    color: p.get_foreground()
-                                }
+                                style: text_tertiary_style
                                 { format!("{BENCH_CELL_LABEL} #{idx:02} — Responsive Card") }
                             }
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 11.0
-                                    color: p.get_muted_foreground()
-                                }
+                                style: text_quaternary_style
                                 { BENCH_CARD_WRAP_COPY }
                             }
                         }
@@ -770,24 +790,31 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let container: NodeId = tree.create_view(Style::default().column());
+    let container: NodeId = tree.create_view(style! {
+        FlexDirection::Column
+    });
     let header: NodeId = tree.create_text(
         String::from(STRESS_TUI_HEADER),
-        Style::default()
-            .font_weight(FontWeight::Bold)
-            .color(Color::rgb(96, 165, 250)),
+        style! {
+            FontWeight::Bold
+            TextColor(Color::rgb(96, 165, 250))
+        },
     );
     tree.append_child(container, header);
     for idx in 0..24usize {
         let row_txt: NodeId = tree.create_text(
             format!("Service #{idx:02}  status=OK  latency=120us  queue=0"),
-            Style::default().color(Color::rgb(226, 232, 240)),
+            style! {
+                TextColor(Color::rgb(226, 232, 240))
+            },
         );
         tree.append_child(container, row_txt);
     }
     let counter_node: NodeId = tree.create_text(
         String::from(STRESS_TUI_TICK_ZERO),
-        Style::default().color(Color::rgb(52, 211, 153)),
+        style! {
+            TextColor(Color::rgb(52, 211, 153))
+        },
     );
     tree.append_child(container, counter_node);
     tree.append_child(root, container);
@@ -865,17 +892,17 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(480.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_SCROLL_240HZ_NAME.to_string(),
             LatencyDistribution::default(),
@@ -886,83 +913,82 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Px(1280.0))
-                .height(Length::Px(720.0))
-                .background(p.get_background()),
-        );
-        let header: NodeId = ctx.view(
-            Style::default()
-                .row()
-                .width(Length::Percent(100.0))
-                .height(Length::Px(56.0))
-                .padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-                .align(AlignItems::Center)
-                .justify(JustifyContent::SpaceBetween)
-                .background(p.get_card())
-                .border(g.get_border_width(), p.get_border()),
-        );
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Px(1280.0))
+            Height(Length::Px(720.0))
+            Background(palette.get_background())
+        });
+        let header: NodeId = ctx.view(style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            Height(Length::Px(56.0))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+        });
         let title_node: NodeId = ctx.text(
             format!("{BENCH_TITLE} — 240Hz/360Hz/480Hz Scroll Stability"),
-            Style::default()
-                .font_size(15.0)
-                .font_weight(FontWeight::Bold)
-                .color(p.get_foreground()),
+            style! {
+                FontSize(15.0)
+                FontWeight::Bold
+                TextColor(palette.get_foreground())
+            },
         );
         ctx.append(header, title_node);
         ctx.append(root, header);
-        let scroller: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Px(1280.0))
-                .height(Length::Px(664.0))
-                .padding(Edges::all(SPACE_MD))
-                .gap(SPACE_SM)
-                .overflow(Overflow::Scroll),
-        );
+        let scroller: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Px(1280.0))
+            Height(Length::Px(664.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Scroll
+        });
         scroll_id = scroller;
         for idx in 0..80usize {
-            let card: NodeId = ctx.view(
-                Style::default()
-                    .column()
-                    .width(Length::Px(1248.0))
-                    .height(Length::Px(82.0))
-                    .padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                    .gap(SPACE_XS)
-                    .overflow(Overflow::Hidden)
-                    .background(p.get_card())
-                    .border(g.get_border_width(), p.get_border())
-                    .radius(g.get_radius_md()),
-            );
-            let top_row: NodeId = ctx.view(
-                Style::default()
-                    .row()
-                    .width(Length::Percent(100.0))
-                    .align(AlignItems::Center)
-                    .justify(JustifyContent::SpaceBetween),
-            );
+            let card: NodeId = ctx.view(style! {
+                FlexDirection::Column
+                Width(Length::Px(1248.0))
+                Height(Length::Px(82.0))
+                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Gap(SPACE_XS)
+                Overflow::Hidden
+                Background(palette.get_card())
+                Border::new(geometry.get_border_width(), palette.get_border())
+                Radius(geometry.get_radius_md())
+            });
+            let top_row: NodeId = ctx.view(style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                AlignItems::Center
+                JustifyContent::SpaceBetween
+            });
             let card_title: NodeId = ctx.text(
                 format!("{STRESS_SCROLL_CARD_TITLE} #{idx:02}"),
-                Style::default()
-                    .font_size(14.0)
-                    .font_weight(FontWeight::SemiBold)
-                    .color(p.get_foreground()),
+                style! {
+                    FontSize(14.0)
+                    FontWeight::SemiBold
+                    TextColor(palette.get_foreground())
+                },
             );
             let badge: NodeId = ctx.text(
                 format!("lane={idx:02} | 480Hz"),
-                Style::default()
-                    .font_size(11.0)
-                    .font_weight(FontWeight::Bold)
-                    .color(p.get_primary()),
+                style! {
+                    FontSize(11.0)
+                    FontWeight::Bold
+                    TextColor(palette.get_primary())
+                },
             );
             let card_desc: NodeId = ctx.text(
                 STRESS_SCROLL_CARD_COPY.to_string(),
-                Style::default()
-                    .width(Length::Percent(100.0))
-                    .font_size(12.0)
-                    .color(p.get_muted_foreground()),
+                style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    TextColor(palette.get_muted_foreground())
+                },
             );
             ctx.append(top_row, card_title);
             ctx.append(top_row, badge);
@@ -1012,7 +1038,9 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
         let cur_y: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(scroll_id)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .map(|scene_node: &SceneNode| {
+                        scene_node.get_layout_box().get_scroll_offset().get_y()
+                    })
                     .unwrap_or(0.0)
             },
             0.0,
@@ -1055,17 +1083,17 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(480.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_IDLE_ANIM_480HZ_NAME.to_string(),
             LatencyDistribution::default(),
@@ -1075,16 +1103,42 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
     app.set_telemetry_enabled(true);
     let mut pulse_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Background(palette.get_background())
+        };
+        let view_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(14.0))
+            Radius(7.0)
+            Background(palette.get_primary())
+        };
+        let grid_tertiary_style: Style = style! {
+            GridColumns(4)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_md())
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(palette.get_foreground())
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                    background: p.get_background()
-                }
+                style: column_secondary_style
                 EuvHeader {
                     title: STRESS_IDLE_ANIM_TITLE.to_string()
                     subtitle: BENCH_SUBTITLE.to_string()
@@ -1092,36 +1146,15 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
                 }
                 view {
                     node_ref: pulse_node
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(14.0)
-                        radius: 7.0
-                        background: p.get_primary()
-                    }
+                    style: view_style
                 }
                 grid {
-                    style: {
-                        columns: 4
-                        width: Length::Percent(100.0)
-                        gap: SPACE_SM
-                    }
+                    style: grid_tertiary_style
                     for idx in 0..8usize {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                gap: SPACE_XS
-                                overflow: Overflow::Hidden
-                                background: p.get_card()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: g.get_radius_md()
-                            }
+                            style: column_tertiary_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 13.0
-                                    color: p.get_foreground()
-                                }
+                                style: text_secondary_style
                                 { format!("{BENCH_TITLE} #{idx}") }
                             }
                             EuvProgress {
@@ -1144,8 +1177,8 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
         let phase: f32 = ((step as f32) * 0.08).sin().mul_add(0.25, 0.75);
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let _: bool = tree.mutate_style(pulse_node, |st: &mut Style| {
-                    let _: &mut PaintStyle = st.get_mut_paint().set_opacity(phase);
+                let _: bool = tree.mutate_style(pulse_node, |computed_style: &mut Style| {
+                    let _: &mut PaintStyle = computed_style.get_mut_paint().set_opacity(phase);
                 });
             },
             (),
@@ -1193,17 +1226,17 @@ pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEnt
     reset_reactive_runtime();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(480.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_POINTER_MOVE_480HZ_NAME.to_string(),
             LatencyDistribution::default(),
@@ -1212,36 +1245,39 @@ pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEnt
     };
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
+        let grid_secondary_style: Style = style! {
+            GridColumns(5)
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(palette.get_background())
+        };
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(76.0))
+            Padding(Edges::all(SPACE_XS))
+            Gap(2.0)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_sm())
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(palette.get_foreground())
+        };
         view! {
             grid {
-                style: {
-                    columns: 5
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_XS
-                    overflow: Overflow::Hidden
-                    background: p.get_background()
-                }
+                style: grid_secondary_style
                 for idx in 0..40usize {
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(76.0)
-                            padding: Edges::all(SPACE_XS)
-                            gap: 2.0
-                            overflow: Overflow::Hidden
-                            cursor: CursorIcon::Pointer
-                            background: p.get_card()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_sm()
-                        }
+                        style: column_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 12.0
-                                color: p.get_foreground()
-                            }
+                            style: text_style
                             { format!("{STRESS_POINTER_CARD_TITLE} #{idx:02}") }
                         }
                     }
@@ -1312,13 +1348,13 @@ pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 520).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(240.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME2D_240HZ_NAME.to_string(),
             LatencyDistribution::default(),
@@ -1330,11 +1366,10 @@ pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     app.attach_game_host(host.clone());
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
-        mount_host.mount_viewport(
-            Style::default()
-                .width(Length::Px(800.0))
-                .height(Length::Px(520.0)),
-        )
+        mount_host.mount_viewport(style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(520.0))
+        })
     });
     for _ in 0..8usize {
         let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
@@ -1387,13 +1422,13 @@ pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 520).set_render(RenderConfig::hardware());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(480.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME2D_480HZ_PACING_NAME.to_string(),
             LatencyDistribution::default(),
@@ -1405,11 +1440,10 @@ pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
     app.attach_game_host(host.clone());
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
-        mount_host.mount_viewport(
-            Style::default()
-                .width(Length::Px(800.0))
-                .height(Length::Px(520.0)),
-        )
+        mount_host.mount_viewport(style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(520.0))
+        })
     });
     let mut pacing: FramePacingController = FramePacingController::new(480.0, true, None, 1);
     let mut ts_ns: u64 = STRESS_PERIOD_480HZ_NS;
@@ -1478,7 +1512,8 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
     let mut ref_renderer: Renderer3D = Renderer3D::default();
-    let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
     let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
     let actions: ActionMap = ActionMap::default();
     let mut input: InputState = InputState::new();
@@ -1509,7 +1544,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             &snapshots,
             0.5,
             (800, 450),
-            &cfg,
+            &config_spec,
             (&pool, warm_i),
         ) {
             let mut game_ctx: GameRenderContext<'_> =
@@ -1543,7 +1578,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             &snapshots,
             alpha,
             (800, 450),
-            &cfg,
+            &config_spec,
             (&pool, fence_id),
         );
         if let Some(lease) = lease_opt {
@@ -1569,7 +1604,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             &snapshots,
             0.5,
             (800, 450),
-            &cfg,
+            &config_spec,
             (&pool, fence_id + 1000),
         ),
         ref_renderer.render_world_interpolated_into_pool(
@@ -1577,7 +1612,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
             &snapshots,
             0.5,
             (800, 450),
-            &cfg,
+            &config_spec,
             (&pool, fence_id + 1001),
         ),
     ) {
@@ -1607,6 +1642,113 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     StressMatrixEntry::new(STRESS_GAME3D_240HZ_CPU_NAME.to_string(), latency, detail)
 }
 
+/// Stress-tests UE5 dense open-world scalability (`300+` skyscrapers, Hi-Z occlusion culling, Lumen radiance cache, clustered neon lights, TSR `0.67x->800x450`) with frame-time stability and A/B Hi-Z telemetry.
+///
+/// # Arguments
+///
+/// - `usize` - Number of dense-world frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latency (`p50`/`p99.9`), jitter, Hi-Z culling gain, reprojection hits, and determinism parity.
+#[must_use]
+pub fn stress_game3d_ue5_dense_city_240hz(iterations: usize) -> StressMatrixEntry {
+    let count: usize = iterations.max(1);
+    let mut world: World3D = World3D::create_dense_open_world_city(3);
+    world.ensure_bvh();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::High);
+    config_spec
+        .set_resolution_scale(0.67)
+        .set_upscaler(UpscalerMode::Tsr)
+        .set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    let mut config_no_hiz: RenderQualityConfig = config_spec;
+    config_no_hiz.set_occlusion_culling(false);
+    let mut no_hiz_renderer: Renderer3D = Renderer3D::default();
+    let _: ImageBuffer = no_hiz_renderer.render_world(&mut world, 800, 450, &config_no_hiz);
+    let tris_no_hiz: usize = no_hiz_renderer.get_last_stats().get_triangles_drawn();
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
+    pool.preallocate(800, 450);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let mut fence_id: u64 = 0;
+    for _ in 0..4usize {
+        fence_id += 1;
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        if let Some(lease) = renderer.render_world_tsr_into_pool(
+            &mut world,
+            (800, 450),
+            &config_spec,
+            (&pool, fence_id),
+        ) {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+    }
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let mut total_hiz: usize = 0;
+    let mut total_reproj: usize = 0;
+    let mut total_tris: usize = 0;
+    let mut total_rays: usize = 0;
+    for step in 0..count {
+        if step.is_multiple_of(2) {
+            world.step_simulation(1.0 / 60.0, &input, &actions);
+            world.ensure_bvh();
+        }
+        fence_id += 1;
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        if let Some(lease) = renderer.render_world_tsr_into_pool(
+            &mut world,
+            (800, 450),
+            &config_spec,
+            (&pool, fence_id),
+        ) {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        accum.record_frame(elapsed_us, alloc_delta);
+        let stats: RenderStats3D = renderer.get_last_stats();
+        total_hiz += stats.get_hiz_culled_objects();
+        total_reproj += stats.get_probe_reproj_hits();
+        total_tris += stats.get_triangles_drawn();
+        total_rays += stats.get_rays_traced();
+    }
+    let mut ref_world: World3D = world.clone();
+    let mut parity_a: Renderer3D = Renderer3D::default();
+    let mut parity_b: Renderer3D = Renderer3D::default();
+    let img_a: ImageBuffer = parity_a.render_world_tsr(&mut world, 800, 450, &config_spec);
+    let img_b: ImageBuffer = parity_b.render_world_tsr(&mut ref_world, 800, 450, &config_spec);
+    let parity_ok: bool = img_a.get_pixels() == img_b.get_pixels();
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "800x450 DenseCity({}) TSR+HiZ jitter={:.1}us fps={:.0} hiz_culled={} tris={}(vs_no_hiz={}) rays={} reproj={} bytes={:.0}B/f parity={parity_ok}",
+        world.get_objects().len(),
+        latency.get_jitter_us(),
+        latency.get_effective_fps(),
+        total_hiz / count,
+        total_tris / count,
+        tris_no_hiz,
+        total_rays / count,
+        total_reproj / count,
+        latency.get_mean_bytes_per_frame(),
+    );
+    StressMatrixEntry::new(
+        STRESS_GAME3D_UE5_DENSE_HIZ_NAME.to_string(),
+        latency,
+        detail,
+    )
+}
+
 /// Stress-tests 3D game GPU direct-draw and `GpuCompositeTarget` HUD-overlay path at 240Hz/360Hz/480Hz with zero CPU RGBA upload bytes.
 ///
 /// # Arguments
@@ -1623,13 +1765,13 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 450)
         .set_render(RenderConfig::hardware_direct());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(480.0),
     );
-    let Ok(mut app) = App::with_platform(cfg, backend) else {
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME3D_240HZ_GPU_NAME.to_string(),
             LatencyDistribution::default(),
@@ -1641,11 +1783,10 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
     app.attach_game_host(host.clone());
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
-        mount_host.mount_viewport(
-            Style::default()
-                .width(Length::Px(800.0))
-                .height(Length::Px(450.0)),
-        )
+        mount_host.mount_viewport(style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(450.0))
+        })
     });
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::KeyDown(
@@ -1710,7 +1851,8 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
     let mut world: World3D = World3D::create_open_world_city();
     world.ensure_bvh();
     let mut renderer: Renderer3D = Renderer3D::default();
-    let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
     let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
     let actions: ActionMap = ActionMap::default();
     let mut input: InputState = InputState::new();
@@ -1748,7 +1890,7 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
             &snapshots,
             0.5,
             (800, 450),
-            &cfg,
+            &config_spec,
             (&pool, fence_id),
         ) {
             let mut game_ctx: GameRenderContext<'_> =
@@ -1835,7 +1977,7 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
                 &snapshots,
                 alpha,
                 (800, 450),
-                &cfg,
+                &config_spec,
                 (&pool, fence_id),
             );
             if let Some(lease) = lease_opt {
@@ -2043,6 +2185,11 @@ pub fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
     if matches_stress_filter(STRESS_GAME3D_480HZ_CITY_HUD_NAME, filter) {
         entries.push(stress_game3d_480hz_city_hud_pacing(
             STRESS_GAME3D_480HZ_CITY_HUD_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_GAME3D_UE5_DENSE_HIZ_NAME, filter) {
+        entries.push(stress_game3d_ue5_dense_city_240hz(
+            STRESS_GAME3D_UE5_DENSE_DEFAULT_ITERS,
         ));
     }
     if matches_stress_filter(STRESS_COLD_START_TTFF_NAME, filter) {

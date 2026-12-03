@@ -56,12 +56,12 @@ impl AudioBus {
     ///
     /// - `Vec<AudioCommand>` - Ordered commands emitted since the previous drain.
     pub fn drain(&mut self) -> Vec<AudioCommand> {
-        let q: &mut Vec<AudioCommand> = self.get_mut_queue();
-        if q.is_empty() {
+        let query_val: &mut Vec<AudioCommand> = self.get_mut_queue();
+        if query_val.is_empty() {
             return Vec::new();
         }
-        let out: Vec<AudioCommand> = q.clone();
-        q.clear();
+        let out: Vec<AudioCommand> = query_val.clone();
+        query_val.clear();
         out
     }
 
@@ -73,9 +73,9 @@ impl AudioBus {
     /// - `&mut Vec<AudioCommand>` - Reusable destination buffer cleared and populated in place.
     pub fn drain_into(&mut self, out: &mut Vec<AudioCommand>) {
         out.clear();
-        let q: &mut Vec<AudioCommand> = self.get_mut_queue();
-        out.extend_from_slice(q.as_slice());
-        q.clear();
+        let query_val: &mut Vec<AudioCommand> = self.get_mut_queue();
+        out.extend_from_slice(query_val.as_slice());
+        query_val.clear();
     }
 
     /// Clears all queued audio commands in place while preserving allocated capacity.

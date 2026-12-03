@@ -59,12 +59,12 @@ fn build_mermaid_family_row(
         let on_pick = move |_: &UiEvent| {
             let _: bool = family_sig.set_if_changed(idx);
         };
-        let btn: NodeId = if active_fam == idx {
+        let node_id: NodeId = if active_fam == idx {
             view! {
                 EuvButton {
                     label: label.to_string()
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_pick
                 }
             }
@@ -74,12 +74,12 @@ fn build_mermaid_family_row(
                     label: label.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_pick
                 }
             }
         };
-        row = row.child(btn);
+        row = row.child(node_id);
     }
     row.mount()
 }
@@ -103,7 +103,10 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
         let cur_fam: usize = family_sig.get_untracked();
-        let pos: usize = list.iter().position(|&i: &usize| i == cur_fam).unwrap_or(0);
+        let pos: usize = list
+            .iter()
+            .position(|&item_index: &usize| item_index == cur_fam)
+            .unwrap_or(0);
         let prev_pos: usize = if pos == 0 { list.len() - 1 } else { pos - 1 };
         let _: bool = family_sig.set_if_changed(list[prev_pos]);
     };
@@ -111,7 +114,10 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
         let cur_fam: usize = family_sig.get_untracked();
-        let pos: usize = list.iter().position(|&i: &usize| i == cur_fam).unwrap_or(0);
+        let pos: usize = list
+            .iter()
+            .position(|&outer_index: &usize| outer_index == cur_fam)
+            .unwrap_or(0);
         let next_pos: usize = (pos + 1) % list.len();
         let _: bool = family_sig.set_if_changed(list[next_pos]);
     };
@@ -140,23 +146,25 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let summary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_primary())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_primary())
+        }
     };
     let build_family_bar = move || -> Vec<NodeId> {
-        let c: usize = cat_sig.get();
+        let char_item: usize = cat_sig.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        vec![build_mermaid_family_row(c, family_sig, live_tok)]
+        vec![build_mermaid_family_row(char_item, family_sig, live_tok)]
     };
     let build_diagram_slot = move || -> Vec<NodeId> {
         let idx: usize = family_sig.get().min(MERMAID_FAMILY_COUNT - 1);
@@ -166,7 +174,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let cb_log: Signal<String> = copy_log;
         let diagram_node: NodeId = EuvMermaid::new(src.to_string(), live_tok)
             .style(style! {
-                max_height: Length::Px(MERMAID_INLINE_MAX_HEIGHT)
+                MaxHeight(Length::Px(MERMAID_INLINE_MAX_HEIGHT))
             })
             .on_copy(move |raw: &str| {
                 let _: bool = cb_log.set(format!("Copied {} bytes ({label})", raw.len()));
@@ -194,6 +202,9 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             .mount();
         vec![code_node]
     };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let main_col: NodeId = view! {
         EuvCard {
             title: MERMAID_CANVAS_TITLE.to_string()
@@ -204,27 +215,27 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 { active_summary_text }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_quaternary_style
                 bind_children: build_diagram_slot
             }
         }
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let rail_col: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_secondary_style
             EuvCard {
                 title: MERMAID_SOURCE_TITLE.to_string()
                 tokens: tokens
                 subtitle: MERMAID_SOURCE_SUB
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_tertiary_style
                     bind_children: build_source_slot
                 }
             }
@@ -240,6 +251,9 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let studio_node: NodeId = mount_studio_layout(main_col, rail_col);
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let page_node: NodeId = view! {
         EuvPage {
             title: MERMAID_TITLE.to_string()
@@ -260,9 +274,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     tokens: tokens
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_style
                     bind_children: build_family_bar
                 }
                 EuvActionRow {
@@ -270,13 +282,13 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                         label: MERMAID_BTN_PREV.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_prev
                     }
                     EuvButton {
                         label: MERMAID_BTN_NEXT.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_next
                     }
                 }
@@ -286,8 +298,8 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let (cat_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let c: usize = cat_sig.get();
-            let list: &'static [usize] = mermaid_category_indices(c);
+            let color_item: usize = cat_sig.get();
+            let list: &'static [usize] = mermaid_category_indices(color_item);
             let cur: usize = family_sig.get_untracked();
             if !list.contains(&cur)
                 && let Some(&first) = list.first()

@@ -125,6 +125,25 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if (in.pos.x < in.clip_rect.x || in.pos.y < in.clip_rect.y || in.pos.x > in.clip_rect.z || in.pos.y > in.clip_rect.w) {
         discard;
     }
+    let clip_corners = (in.kind_flags >> 6u) & 0xFu;
+    var clip_cov = 1.0;
+    if (clip_corners != 0u) {
+        let clip_r_px = f32((in.kind_flags >> 10u) & 0x3Fu) * 0.5;
+        let clip_center = (in.clip_rect.xy + in.clip_rect.zw) * 0.5;
+        let clip_half = max((in.clip_rect.zw - in.clip_rect.xy) * 0.5, vec2<f32>(0.5, 0.5));
+        let clip_p = in.pos.xy - clip_center;
+        let cr_tl = select(0.0, clip_r_px, (clip_corners & 1u) != 0u);
+        let cr_tr = select(0.0, clip_r_px, (clip_corners & 2u) != 0u);
+        let cr_br = select(0.0, clip_r_px, (clip_corners & 4u) != 0u);
+        let cr_bl = select(0.0, clip_r_px, (clip_corners & 8u) != 0u);
+        let cr_top = select(cr_tr, cr_tl, clip_p.x < 0.0);
+        let cr_bot = select(cr_br, cr_bl, clip_p.x < 0.0);
+        let cr_active = select(cr_bot, cr_top, clip_p.y < 0.0);
+        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active));
+        if (clip_cov <= 0.0001) {
+            discard;
+        }
+    }
     let kind = in.kind_flags & 0xFu;
     let sub_kind = (in.kind_flags >> 4u) & 0x3u;
     let r_top = select(in.radii.y, in.radii.x, in.local_pos.x < 0.0);
@@ -139,7 +158,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let lin0 = in.color.rgb * in.color.rgb;
         let lin1 = in.aux_color.rgb * in.aux_color.rgb;
         let grad_rgb = sqrt(clamp(mix(lin0, lin1, t), vec3<f32>(0.0), vec3<f32>(1.0)));
-        let grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box;
+        let grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return vec4<f32>(grad_rgb, grad_a);
     }
     if (kind == 2u) {
@@ -147,19 +166,19 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let sdist = sdf_box(in.local_pos, caster_half, r_quad);
         let sa = in.color.a * gaussian_falloff(sdist, in.params.x);
         let d = ign_dither(in.pos.xy) * (1.0 / 255.0);
-        return vec4<f32>(clamp(in.color.rgb + vec3<f32>(d, d, d), vec3<f32>(0.0), vec3<f32>(1.0)), clamp(sa + d * 0.5, 0.0, 1.0));
+        return vec4<f32>(clamp(in.color.rgb + vec3<f32>(d, d, d), vec3<f32>(0.0), vec3<f32>(1.0)), clamp(sa + d * 0.5, 0.0, 1.0) * clip_cov);
     }
     if (kind == 3u) {
         let glyph_cov = textureSample(glyph_atlas_r8, u_sampler, in.uv).r;
-        return vec4<f32>(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0, 1.0));
+        return vec4<f32>(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0, 1.0) * clip_cov);
     }
     if (kind == 4u) {
         let emoji = textureSample(glyph_atlas_rgba8, u_sampler, in.uv);
-        return vec4<f32>(emoji.rgb, emoji.a * in.color.a);
+        return vec4<f32>(emoji.rgb, emoji.a * in.color.a * clip_cov);
     }
     if (kind == 5u) {
         let texel = textureSample(image_tex, u_sampler, in.uv);
-        return vec4<f32>(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box);
+        return vec4<f32>(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box * clip_cov);
     }
     if (kind == 6u) {
         var shape_cov = 0.0;
@@ -176,11 +195,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             let p2 = (in.uv_raw.zw - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
             shape_cov = unit_cov(sdf_triangle(in.local_pos, p0, p1, p2));
         }
-        return vec4<f32>(in.color.rgb, in.color.a * shape_cov);
+        return vec4<f32>(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
     if (kind == 7u) {
         let ext_texel = textureSample(external_tex, u_sampler, in.uv);
-        return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box);
+        return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box * clip_cov);
     }
     let outer_cov = cov_box;
     let bw = in.params.x;
@@ -195,7 +214,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let safe_a = max(total_a, 0.0001);
     let lin_rgb = (in.color.rgb * in.color.rgb * fill_a + in.aux_color.rgb * in.aux_color.rgb * border_a) / safe_a;
     let rgb = sqrt(clamp(lin_rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
-    return vec4<f32>(rgb, total_a);
+    return vec4<f32>(rgb, total_a * clip_cov);
 }
 "#;
 
@@ -376,6 +395,25 @@ fragment float4 euv_ui_fragment(
         in.position.x > in.clip_rect.z || in.position.y > in.clip_rect.w) {
         discard_fragment();
     }
+    uint clip_corners = (in.kind_flags >> 6u) & 0xFu;
+    float clip_cov = 1.0f;
+    if (clip_corners != 0u) {
+        float clip_r_px = float((in.kind_flags >> 10u) & 0x3Fu) * 0.5f;
+        float2 clip_center = (in.clip_rect.xy + in.clip_rect.zw) * 0.5f;
+        float2 clip_half = max((in.clip_rect.zw - in.clip_rect.xy) * 0.5f, float2(0.5f));
+        float2 clip_p = in.position.xy - clip_center;
+        float cr_tl = ((clip_corners & 1u) != 0u) ? clip_r_px : 0.0f;
+        float cr_tr = ((clip_corners & 2u) != 0u) ? clip_r_px : 0.0f;
+        float cr_br = ((clip_corners & 4u) != 0u) ? clip_r_px : 0.0f;
+        float cr_bl = ((clip_corners & 8u) != 0u) ? clip_r_px : 0.0f;
+        float cr_top = (clip_p.x < 0.0f) ? cr_tl : cr_tr;
+        float cr_bot = (clip_p.x < 0.0f) ? cr_bl : cr_br;
+        float cr_active = (clip_p.y < 0.0f) ? cr_top : cr_bot;
+        clip_cov = euv_unit_cov(euv_sdf_box(clip_p, clip_half, cr_active));
+        if (clip_cov <= 0.0001f) {
+            discard_fragment();
+        }
+    }
     constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
     uint kind = in.kind_flags & 0xFu;
     uint sub_kind = (in.kind_flags >> 4u) & 0x3u;
@@ -391,7 +429,7 @@ fragment float4 euv_ui_fragment(
         float3 lin0 = in.color.rgb * in.color.rgb;
         float3 lin1 = in.aux_color.rgb * in.aux_color.rgb;
         float3 grad_rgb = sqrt(clamp(mix(lin0, lin1, t), 0.0f, 1.0f));
-        float grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box;
+        float grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }
     if (kind == 2u) {
@@ -399,19 +437,19 @@ fragment float4 euv_ui_fragment(
         float sdist = euv_sdf_box(in.local_pos, caster_half, r_quad);
         float sa = in.color.a * euv_gaussian_falloff(sdist, in.params.x);
         float d = euv_ign_dither(in.position.xy) * (1.0f / 255.0f);
-        return float4(clamp(in.color.rgb + d, 0.0f, 1.0f), clamp(sa + d * 0.5f, 0.0f, 1.0f));
+        return float4(clamp(in.color.rgb + d, 0.0f, 1.0f), clamp(sa + d * 0.5f, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 3u) {
         float glyph_cov = glyph_atlas_r8.sample(linear_sampler, in.uv).r;
-        return float4(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0f, 1.0f));
+        return float4(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 4u) {
         float4 emoji = glyph_atlas_rgba8.sample(linear_sampler, in.uv);
-        return float4(emoji.rgb, emoji.a * in.color.a);
+        return float4(emoji.rgb, emoji.a * in.color.a * clip_cov);
     }
     if (kind == 5u) {
         float4 texel = image_tex.sample(linear_sampler, in.uv);
-        return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box);
+        return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box * clip_cov);
     }
     if (kind == 6u) {
         float shape_cov = 0.0f;
@@ -428,11 +466,11 @@ fragment float4 euv_ui_fragment(
             float2 p2 = (in.uv_raw.zw - 0.5f) * (in.half_size * 2.0f);
             shape_cov = euv_unit_cov(euv_sdf_triangle(in.local_pos, p0, p1, p2));
         }
-        return float4(in.color.rgb, in.color.a * shape_cov);
+        return float4(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
     if (kind == 7u) {
         float4 ext_texel = external_tex.sample(linear_sampler, in.uv);
-        return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box);
+        return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box * clip_cov);
     }
     float outer_cov = cov_box;
     float bw = in.params.x;
@@ -453,7 +491,7 @@ fragment float4 euv_ui_fragment(
     }
     float3 lin_rgb = (in.color.rgb * in.color.rgb * fill_a + in.aux_color.rgb * in.aux_color.rgb * border_a) / total_a;
     float3 rgb = sqrt(clamp(lin_rgb, 0.0f, 1.0f));
-    return float4(rgb, total_a);
+    return float4(rgb, total_a * clip_cov);
 }
 "#;
 
@@ -645,6 +683,25 @@ void main() {
         frag_top.x > v_clip_rect.z || frag_top.y > v_clip_rect.w) {
         discard;
     }
+    uint clip_corners = (v_kind_flags >> 6u) & 0xFu;
+    float clip_cov = 1.0;
+    if (clip_corners != 0u) {
+        float clip_r_px = float((v_kind_flags >> 10u) & 0x3Fu) * 0.5;
+        vec2 clip_center = (v_clip_rect.xy + v_clip_rect.zw) * 0.5;
+        vec2 clip_half = max((v_clip_rect.zw - v_clip_rect.xy) * 0.5, vec2(0.5));
+        vec2 clip_p = frag_top - clip_center;
+        float cr_tl = ((clip_corners & 1u) != 0u) ? clip_r_px : 0.0;
+        float cr_tr = ((clip_corners & 2u) != 0u) ? clip_r_px : 0.0;
+        float cr_br = ((clip_corners & 4u) != 0u) ? clip_r_px : 0.0;
+        float cr_bl = ((clip_corners & 8u) != 0u) ? clip_r_px : 0.0;
+        float cr_top = (clip_p.x < 0.0) ? cr_tl : cr_tr;
+        float cr_bot = (clip_p.x < 0.0) ? cr_bl : cr_br;
+        float cr_active = (clip_p.y < 0.0) ? cr_top : cr_bot;
+        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active));
+        if (clip_cov <= 0.0001) {
+            discard;
+        }
+    }
     uint kind = v_kind_flags & 0xFu;
     uint sub_kind = (v_kind_flags >> 4u) & 0x3u;
     float r_top = (v_local_pos.x < 0.0) ? v_radii.x : v_radii.y;
@@ -659,7 +716,7 @@ void main() {
         vec3 lin0 = v_color.rgb * v_color.rgb;
         vec3 lin1 = v_aux_color.rgb * v_aux_color.rgb;
         vec3 grad_rgb = sqrt(clamp(mix(lin0, lin1, t), 0.0, 1.0));
-        float grad_a = mix(v_color.a, v_aux_color.a, t) * cov_box;
+        float grad_a = mix(v_color.a, v_aux_color.a, t) * cov_box * clip_cov;
         frag_color = vec4(grad_rgb, grad_a);
         return;
     }
@@ -668,22 +725,22 @@ void main() {
         float sdist = sdf_box(v_local_pos, caster_half, r_quad);
         float sa = v_color.a * gaussian_falloff(sdist, v_params.x);
         float d = ign_dither(gl_FragCoord.xy) * (1.0 / 255.0);
-        frag_color = vec4(clamp(v_color.rgb + vec3(d), 0.0, 1.0), clamp(sa + d * 0.5, 0.0, 1.0));
+        frag_color = vec4(clamp(v_color.rgb + vec3(d), 0.0, 1.0), clamp(sa + d * 0.5, 0.0, 1.0) * clip_cov);
         return;
     }
     if (kind == 3u) {
         float glyph_cov = texture(u_glyph_r8, v_uv).r;
-        frag_color = vec4(v_color.rgb, clamp(v_color.a * glyph_cov, 0.0, 1.0));
+        frag_color = vec4(v_color.rgb, clamp(v_color.a * glyph_cov, 0.0, 1.0) * clip_cov);
         return;
     }
     if (kind == 4u) {
         vec4 emoji = texture(u_glyph_rgba8, v_uv);
-        frag_color = vec4(emoji.rgb, emoji.a * v_color.a);
+        frag_color = vec4(emoji.rgb, emoji.a * v_color.a * clip_cov);
         return;
     }
     if (kind == 5u) {
         vec4 texel = texture(u_image_tex, v_uv);
-        frag_color = vec4(texel.rgb * v_color.rgb, texel.a * v_color.a * cov_box);
+        frag_color = vec4(texel.rgb * v_color.rgb, texel.a * v_color.a * cov_box * clip_cov);
         return;
     }
     if (kind == 6u) {
@@ -701,12 +758,12 @@ void main() {
             vec2 p2 = (v_uv_raw.zw - 0.5) * (v_half_size * 2.0);
             shape_cov = unit_cov(sdf_triangle(v_local_pos, p0, p1, p2));
         }
-        frag_color = vec4(v_color.rgb, v_color.a * shape_cov);
+        frag_color = vec4(v_color.rgb, v_color.a * shape_cov * clip_cov);
         return;
     }
     if (kind == 7u) {
         vec4 ext_texel = texture(u_external_tex, v_uv);
-        frag_color = vec4(ext_texel.rgb * v_color.rgb, ext_texel.a * v_color.a * cov_box);
+        frag_color = vec4(ext_texel.rgb * v_color.rgb, ext_texel.a * v_color.a * cov_box * clip_cov);
         return;
     }
     float outer_cov = cov_box;
@@ -729,7 +786,7 @@ void main() {
     }
     vec3 lin_rgb = (v_color.rgb * v_color.rgb * fill_a + v_aux_color.rgb * v_aux_color.rgb * border_a) / total_a;
     vec3 rgb = sqrt(clamp(lin_rgb, 0.0, 1.0));
-    frag_color = vec4(rgb, total_a);
+    frag_color = vec4(rgb, total_a * clip_cov);
 }
 "#;
 
@@ -892,6 +949,25 @@ float4 PSMain(PSInput input) : SV_TARGET {
         input.pos.x > input.clip_rect.z || input.pos.y > input.clip_rect.w) {
         discard;
     }
+    uint clip_corners = (input.kind_flags >> 6u) & 0xFu;
+    float clip_cov = 1.0;
+    if (clip_corners != 0u) {
+        float clip_r_px = float((input.kind_flags >> 10u) & 0x3Fu) * 0.5;
+        float2 clip_center = (input.clip_rect.xy + input.clip_rect.zw) * 0.5;
+        float2 clip_half = max((input.clip_rect.zw - input.clip_rect.xy) * 0.5, float2(0.5, 0.5));
+        float2 clip_p = input.pos.xy - clip_center;
+        float cr_tl = ((clip_corners & 1u) != 0u) ? clip_r_px : 0.0;
+        float cr_tr = ((clip_corners & 2u) != 0u) ? clip_r_px : 0.0;
+        float cr_br = ((clip_corners & 4u) != 0u) ? clip_r_px : 0.0;
+        float cr_bl = ((clip_corners & 8u) != 0u) ? clip_r_px : 0.0;
+        float cr_top = (clip_p.x < 0.0) ? cr_tl : cr_tr;
+        float cr_bot = (clip_p.x < 0.0) ? cr_bl : cr_br;
+        float cr_active = (clip_p.y < 0.0) ? cr_top : cr_bot;
+        clip_cov = UnitCov(SdfBox(clip_p, clip_half, cr_active));
+        if (clip_cov <= 0.0001) {
+            discard;
+        }
+    }
     uint kind = input.kind_flags & 0xFu;
     uint sub_kind = (input.kind_flags >> 4u) & 0x3u;
     float r_top = (input.local_pos.x < 0.0) ? input.radii.x : input.radii.y;
@@ -906,7 +982,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float3 lin0 = input.color.rgb * input.color.rgb;
         float3 lin1 = input.aux_color.rgb * input.aux_color.rgb;
         float3 grad_rgb = sqrt(saturate(lerp(lin0, lin1, t)));
-        float grad_a = lerp(input.color.a, input.aux_color.a, t) * cov_box;
+        float grad_a = lerp(input.color.a, input.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }
     if (kind == 2u) {
@@ -914,19 +990,19 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float sdist = SdfBox(input.local_pos, caster_half, r_quad);
         float sa = input.color.a * GaussianFalloff(sdist, input.params.x);
         float d = IgnDither(input.pos.xy) * (1.0 / 255.0);
-        return float4(saturate(input.color.rgb + d), saturate(sa + d * 0.5));
+        return float4(saturate(input.color.rgb + d), saturate(sa + d * 0.5) * clip_cov);
     }
     if (kind == 3u) {
         float glyph_cov = GlyphAtlasR8.Sample(LinearSampler, input.uv);
-        return float4(input.color.rgb, saturate(input.color.a * glyph_cov));
+        return float4(input.color.rgb, saturate(input.color.a * glyph_cov) * clip_cov);
     }
     if (kind == 4u) {
         float4 emoji = GlyphAtlasRgba8.Sample(LinearSampler, input.uv);
-        return float4(emoji.rgb, emoji.a * input.color.a);
+        return float4(emoji.rgb, emoji.a * input.color.a * clip_cov);
     }
     if (kind == 5u) {
         float4 texel = ImageTex.Sample(LinearSampler, input.uv);
-        return float4(texel.rgb * input.color.rgb, texel.a * input.color.a * cov_box);
+        return float4(texel.rgb * input.color.rgb, texel.a * input.color.a * cov_box * clip_cov);
     }
     if (kind == 6u) {
         float shape_cov = 0.0;
@@ -943,11 +1019,11 @@ float4 PSMain(PSInput input) : SV_TARGET {
             float2 p2 = (input.uv_raw.zw - 0.5) * (input.half_size * 2.0);
             shape_cov = UnitCov(SdfTriangle(input.local_pos, p0, p1, p2));
         }
-        return float4(input.color.rgb, input.color.a * shape_cov);
+        return float4(input.color.rgb, input.color.a * shape_cov * clip_cov);
     }
     if (kind == 7u) {
         float4 ext_texel = ExternalTex.Sample(LinearSampler, input.uv);
-        return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * cov_box);
+        return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * cov_box * clip_cov);
     }
     float outer_cov = cov_box;
     float bw = input.params.x;
@@ -968,7 +1044,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     }
     float3 lin_rgb = (input.color.rgb * input.color.rgb * fill_a + input.aux_color.rgb * input.aux_color.rgb * border_a) / total_a;
     float3 rgb = sqrt(saturate(lin_rgb));
-    return float4(rgb, total_a);
+    return float4(rgb, total_a * clip_cov);
 }
 "#;
 

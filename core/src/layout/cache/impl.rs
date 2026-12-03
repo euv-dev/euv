@@ -239,21 +239,21 @@ impl TextSizeCache {
     /// - `(u64, u64, u32)` - Precomputed `(hash_a, hash_b, text_len)` identity of `text`.
     /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum wrap width in logical pixels.
-    /// - `F` - Closure invoked only on a cache miss to compute exact bounding `Size`.
+    /// - `CallbackFn` - Closure invoked only on a cache miss to compute exact bounding `Size`.
     ///
     /// # Returns
     ///
     /// - `TextSizeMeasurement` - Measured bounding size, unwrapped interval flag, and cache-hit flag.
-    pub(crate) fn get_or_measure_hashed<F>(
+    pub(crate) fn get_or_measure_hashed<CallbackFn>(
         &mut self,
         text: &str,
         text_key: (u64, u64, u32),
         style: TextStyle,
         max_width: Option<f32>,
-        mut measure_fn: F,
+        mut measure_fn: CallbackFn,
     ) -> TextSizeMeasurement
     where
-        F: FnMut(&str, TextStyle, Option<f32>) -> Size,
+        CallbackFn: FnMut(&str, TextStyle, Option<f32>) -> Size,
     {
         if text.is_empty() {
             let line_h: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
@@ -305,11 +305,11 @@ impl TextSizeCache {
         }
         let entry: &mut TextSizeEntry = &mut entries[base];
         let effective_limit: Option<f32> = match max_width {
-            Some(w) if w.is_nan() => Some(0.0),
+            Some(width_val) if width_val.is_nan() => Some(0.0),
             other => other,
         };
         let max_w_bits: u32 = match effective_limit {
-            Some(w) => Self::normalize_f32_bits(w),
+            Some(span_width) => Self::normalize_f32_bits(span_width),
             None => TEXT_SIZE_MAX_WIDTH_NONE_BITS,
         };
         match style.get_overflow() {
@@ -380,7 +380,8 @@ impl TextSizeCache {
                 }
             }
             TextOverflow::Wrap => {
-                let active_limit: Option<f32> = effective_limit.filter(|w: &f32| *w > 0.0);
+                let active_limit: Option<f32> =
+                    effective_limit.filter(|weight_val: &f32| *weight_val > 0.0);
                 let Some(limit) = active_limit else {
                     if (entry.entry_flags & TEXT_SIZE_ENTRY_HAS_NONE) != 0 {
                         return TextSizeMeasurement {
@@ -588,8 +589,8 @@ impl TextSizeCache {
             return 1;
         }
         let mut count: usize = 1;
-        for &b in bytes.iter() {
-            if b == b'\n' {
+        for &blue_val in bytes.iter() {
+            if blue_val == b'\n' {
                 count += 1;
             }
         }
@@ -738,9 +739,9 @@ impl MeasureCacheSlot {
             return false;
         }
         if (*dep_flags & LAYOUT_DEP_VIEWPORT) != 0 {
-            let vp: Size = space.get_viewport();
-            if (*viewport_w - vp.get_width()).abs() > 0.01
-                || (*viewport_h - vp.get_height()).abs() > 0.01
+            let box_size: Size = space.get_viewport();
+            if (*viewport_w - box_size.get_width()).abs() > 0.01
+                || (*viewport_h - box_size.get_height()).abs() > 0.01
             {
                 return false;
             }
@@ -956,15 +957,15 @@ impl SplitLayoutCache {
     ) {
         let (size, dep_flags, min_avail_w): (Size, u8, f32) = result;
         let (known_w, known_h): (f32, f32) = space.known_dimensions();
-        let vp: Size = space.get_viewport();
+        let box_size: Size = space.get_viewport();
         let new_slot: MeasureCacheSlot = MeasureCacheSlot {
             occupied: true,
             known_w,
             known_h,
             avail_w: space.get_width(),
             avail_h: space.get_height(),
-            viewport_w: vp.get_width(),
-            viewport_h: vp.get_height(),
+            viewport_w: box_size.get_width(),
+            viewport_h: box_size.get_height(),
             min_avail_w,
             run_mode,
             content_gen,

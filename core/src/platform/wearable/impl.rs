@@ -560,9 +560,9 @@ impl WearablePlatform {
         if let Some(rec) = self.get_mut_windows().get_mut(&wid) {
             rec.set_ambient_tick_count(rec.get_ambient_tick_count().saturating_add(1));
         }
-        let ev: WindowEvent = WindowEvent::RedrawRequested(wid);
-        self.get_mut_pending_events().push(ev.clone());
-        Some(ev)
+        let window_event: WindowEvent = WindowEvent::RedrawRequested(wid);
+        self.get_mut_pending_events().push(window_event.clone());
+        Some(window_event)
     }
 
     /// Transitions the watch into full `ScreenOff` background freeze (0% CPU/GPU).
@@ -706,15 +706,15 @@ impl WindowController for WearablePlatform {
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let s: f32 = rec.get_state().get_scale_factor();
+                    let source_val: f32 = rec.get_state().get_scale_factor();
                     rec.get_mut_config().set_size(width.max(1), height.max(1));
                     rec.get_mut_state()
                         .set_logical_width(width.max(1) as f32)
                         .set_logical_height(height.max(1) as f32)
-                        .set_physical_width(((width.max(1) as f32) * s).round() as u32)
-                        .set_physical_height(((height.max(1) as f32) * s).round() as u32)
+                        .set_physical_width(((width.max(1) as f32) * source_val).round() as u32)
+                        .set_physical_height(((height.max(1) as f32) * source_val).round() as u32)
                         .set_safe_area(safe);
-                    s
+                    source_val
                 };
                 self.get_mut_pending_events().push(WindowEvent::Resized(
                     id,

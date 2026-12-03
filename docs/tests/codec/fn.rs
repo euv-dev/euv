@@ -69,9 +69,9 @@ fn codec_achieves_strong_ratio_on_realistic_multipage_markdown_json() {
 fn codec_roundtrip_handles_multiblock_and_high_entropy_streams() {
     let mut payload: Vec<u8> = Vec::with_capacity(200_000);
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
-    for i in 0..140_000usize {
-        if (i % 1024) < 256 {
-            payload.push((i % 13) as u8 + b'a');
+    for item_index in 0..140_000usize {
+        if (item_index % 1024) < 256 {
+            payload.push((item_index % 13) as u8 + b'a');
         } else {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)

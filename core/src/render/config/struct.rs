@@ -1,6 +1,6 @@
 use super::*;
 
-/// Complete rendering pipeline configuration shared across all 7 platforms.
+/// Complete rendering pipeline configuration shared across all target platforms.
 #[derive(Clone, Copy, Data, Debug, Eq, Hash, PartialEq)]
 pub struct RenderConfig {
     /// Requested rendering mode (`Auto`, `Software`, `Hardware`, `Hybrid`).

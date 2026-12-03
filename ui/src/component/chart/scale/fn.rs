@@ -141,17 +141,17 @@ pub fn build_axis_scale(
         EuvChartAxisType::Category => {
             let all_cats: &[String] = axis.get_categories().as_slice();
             let len: usize = all_cats.len();
-            let (start_i, end_i, win_start, win_span): (usize, usize, f32, f32) = if let Some(z) =
+            let (start_i, end_i, win_start, win_span): (usize, usize, f32, f32) = if let Some(pos_z) =
                 zoom
                 && len > 0
             {
                 let len_f: f32 = len as f32;
-                let sf: f32 = z.get_start_f().clamp(0.0, (len_f - 1.0).max(0.0));
-                let ef: f32 = z.get_end_f().clamp((sf + 1.0).min(len_f), len_f);
-                let s: usize = z.get_start_index().min(len);
-                let e: usize = z.get_end_index().clamp(s, len);
-                if s < e {
-                    (s, e, sf, (ef - sf).max(1.0))
+                let sf: f32 = pos_z.get_start_f().clamp(0.0, (len_f - 1.0).max(0.0));
+                let ef: f32 = pos_z.get_end_f().clamp((sf + 1.0).min(len_f), len_f);
+                let source_val: usize = pos_z.get_start_index().min(len);
+                let event_ref: usize = pos_z.get_end_index().clamp(source_val, len);
+                if source_val < event_ref {
+                    (source_val, event_ref, sf, (ef - sf).max(1.0))
                 } else {
                     (0, len, 0.0, len_f)
                 }
@@ -161,8 +161,8 @@ pub fn build_axis_scale(
             let visible_cats: Vec<String> = all_cats[start_i..end_i].to_vec();
             let count: usize = visible_cats.len();
             let mut ticks: Vec<f32> = Vec::with_capacity(count);
-            for i in start_i..end_i {
-                ticks.push(i as f32);
+            for item_index in start_i..end_i {
+                ticks.push(item_index as f32);
             }
             let max_idx: f32 = if end_i > 0 { (end_i - 1) as f32 } else { 1.0 };
             EuvChartAxisScale {
@@ -190,9 +190,12 @@ pub fn build_axis_scale(
             let mut labels: Vec<String> = Vec::new();
             let mut exp: i32 = min_exp;
             while exp <= max_exp && ticks.len() < 16 {
-                let v: f32 = 10.0_f32.powi(exp);
-                ticks.push(v);
-                labels.push(format_chart_number(v, axis.get_unit_suffix().as_str()));
+                let item_val: f32 = 10.0_f32.powi(exp);
+                ticks.push(item_val);
+                labels.push(format_chart_number(
+                    item_val,
+                    axis.get_unit_suffix().as_str(),
+                ));
                 exp += 1;
             }
             EuvChartAxisScale {
@@ -232,10 +235,10 @@ pub fn build_axis_scale(
                 lo -= pad;
                 hi += pad;
             }
-            if let Some(z) = zoom {
+            if let Some(coord_z) = zoom {
                 let span_full: f32 = hi - lo;
-                let z_lo: f32 = lo + span_full * (z.get_start_pct() * 0.01);
-                let z_hi: f32 = lo + span_full * (z.get_end_pct() * 0.01);
+                let z_lo: f32 = lo + span_full * (coord_z.get_start_pct() * 0.01);
+                let z_hi: f32 = lo + span_full * (coord_z.get_end_pct() * 0.01);
                 if z_hi - z_lo > 1e-5 {
                     lo = z_lo;
                     hi = z_hi;
@@ -257,15 +260,15 @@ pub fn build_axis_scale(
             let mut labels: Vec<String> = Vec::new();
             let is_time: bool = axis.get_axis_type() == EuvChartAxisType::Time;
             let count_steps: usize = ((span / step).round() as usize).clamp(1, 14);
-            for i in 0..=count_steps {
-                let tv: f32 = nice_min + (i as f32) * (span / (count_steps as f32));
+            for outer_index in 0..=count_steps {
+                let tv: f32 = nice_min + (outer_index as f32) * (span / (count_steps as f32));
                 ticks.push(tv);
-                let lbl: String = if is_time {
+                let text_value: String = if is_time {
                     format_chart_time(tv, span)
                 } else {
                     format_chart_number(tv, axis.get_unit_suffix().as_str())
                 };
-                labels.push(lbl);
+                labels.push(text_value);
             }
             EuvChartAxisScale {
                 axis_type: axis.get_axis_type(),
@@ -347,21 +350,21 @@ pub(crate) fn build_smooth_value_axis_scale(
     let last_k: i64 = (smooth_max / step).floor() as i64;
     let mut ticks: Vec<f32> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
-    let mut k: i64 = first_k;
-    while k <= last_k && ticks.len() < 16 {
-        let tv: f32 = (k as f32) * step;
+    let mut entry_index: i64 = first_k;
+    while entry_index <= last_k && ticks.len() < 16 {
+        let tv: f32 = (entry_index as f32) * step;
         if tv >= smooth_min - step * 1e-4 && tv <= smooth_max + step * 1e-4 {
             ticks.push(tv);
             labels.push(format_chart_number(tv, axis.get_unit_suffix().as_str()));
         }
-        k += 1;
+        entry_index += 1;
     }
     if ticks.len() < 2 {
         ticks.clear();
         labels.clear();
         let fallback_steps: usize = split_count.clamp(2, 6);
-        for i in 0..=fallback_steps {
-            let tv: f32 = smooth_min + (i as f32) * (span / (fallback_steps as f32));
+        for item_index in 0..=fallback_steps {
+            let tv: f32 = smooth_min + (item_index as f32) * (span / (fallback_steps as f32));
             ticks.push(tv);
             labels.push(format_chart_number(tv, axis.get_unit_suffix().as_str()));
         }
@@ -445,7 +448,10 @@ pub fn build_visual_evaluator(
         ThemeMode::Light => &ECHART_VISUAL_RAMP_LIGHT,
         ThemeMode::Dark => &ECHART_VISUAL_RAMP_DARK,
     };
-    let default_stops: Vec<Color> = default_ramp.iter().map(|&h: &u32| Color::hex(h)).collect();
+    let default_stops: Vec<Color> = default_ramp
+        .iter()
+        .map(|&height_val: &u32| Color::hex(height_val))
+        .collect();
     if let Some(vm) = visual_map {
         let stops: Vec<Color> = if vm.get_in_range_colors().is_empty() {
             default_stops
@@ -500,8 +506,8 @@ pub fn dataset_extract_labels(dataset: &EuvChartDataset, dim: &str) -> Vec<Strin
     let mut out: Vec<String> = Vec::with_capacity(dataset.get_rows().len());
     for row in dataset.get_rows().iter() {
         let cell_str: String = match row.get(col) {
-            Some(EuvChartCell::Text(s)) => s.clone(),
-            Some(EuvChartCell::Number(v)) => format_chart_number(*v, ""),
+            Some(EuvChartCell::Text(source_val)) => source_val.clone(),
+            Some(EuvChartCell::Number(item_val)) => format_chart_number(*item_val, ""),
             Some(EuvChartCell::Null) | None => String::new(),
         };
         out.push(cell_str);
@@ -527,7 +533,7 @@ pub fn dataset_extract_numbers(dataset: &EuvChartDataset, dim: &str) -> Vec<Opti
     let mut out: Vec<Option<f32>> = Vec::with_capacity(dataset.get_rows().len());
     for row in dataset.get_rows().iter() {
         let val: Option<f32> = match row.get(col) {
-            Some(EuvChartCell::Number(v)) if v.is_finite() => Some(*v),
+            Some(EuvChartCell::Number(item_val)) if item_val.is_finite() => Some(*item_val),
             _ => None,
         };
         out.push(val);
@@ -553,48 +559,54 @@ pub fn dataset_extract_scatter(
     default_size: f32,
 ) -> Vec<EuvChartScatterPoint> {
     let x_vals: Vec<Option<f32>> = encode
-        .x_opt()
-        .map(|d: &str| dataset_extract_numbers(dataset, d))
+        .x_dimension_opt()
+        .map(|text_value: &str| dataset_extract_numbers(dataset, text_value))
         .unwrap_or_default();
     let y_vals: Vec<Option<f32>> = encode
-        .y_opt()
+        .y_dimension_opt()
         .or_else(|| encode.value_opt())
-        .map(|d: &str| dataset_extract_numbers(dataset, d))
+        .map(|label_str: &str| dataset_extract_numbers(dataset, label_str))
         .unwrap_or_default();
     let sz_vals: Vec<Option<f32>> = encode
         .size_opt()
-        .map(|d: &str| dataset_extract_numbers(dataset, d))
+        .map(|content_text: &str| dataset_extract_numbers(dataset, content_text))
         .unwrap_or_default();
     let val_vals: Vec<Option<f32>> = encode
         .value_opt()
-        .map(|d: &str| dataset_extract_numbers(dataset, d))
+        .map(|delta_val: &str| dataset_extract_numbers(dataset, delta_val))
         .unwrap_or_default();
     let lbls: Vec<String> = encode
         .item_name_opt()
-        .map(|d: &str| dataset_extract_labels(dataset, d))
+        .map(|distance_val: &str| dataset_extract_labels(dataset, distance_val))
         .unwrap_or_default();
     let row_count: usize = dataset.get_rows().len();
     let mut out: Vec<EuvChartScatterPoint> = Vec::with_capacity(row_count);
-    for i in 0..row_count {
+    for item_index in 0..row_count {
         let xv: f32 = x_vals
-            .get(i)
-            .and_then(|v: &Option<f32>| *v)
-            .unwrap_or(i as f32);
-        let Some(yv) = y_vals.get(i).and_then(|v: &Option<f32>| *v) else {
+            .get(item_index)
+            .and_then(|item_val: &Option<f32>| *item_val)
+            .unwrap_or(item_index as f32);
+        let Some(yv) = y_vals
+            .get(item_index)
+            .and_then(|tex_v: &Option<f32>| *tex_v)
+        else {
             continue;
         };
         let sz: f32 = sz_vals
-            .get(i)
-            .and_then(|v: &Option<f32>| *v)
+            .get(item_index)
+            .and_then(|bary_v: &Option<f32>| *bary_v)
             .unwrap_or(default_size);
-        let mut pt: EuvChartScatterPoint = EuvChartScatterPoint::new(xv, yv).size(sz);
-        if let Some(mv) = val_vals.get(i).and_then(|v: &Option<f32>| *v) {
-            pt = pt.value(mv);
+        let mut point_coords: EuvChartScatterPoint = EuvChartScatterPoint::new(xv, yv).size(sz);
+        if let Some(mv) = val_vals
+            .get(item_index)
+            .and_then(|sample_val: &Option<f32>| *sample_val)
+        {
+            point_coords = point_coords.value(mv);
         }
-        if let Some(lbl) = lbls.get(i) {
-            pt = pt.label(lbl.clone());
+        if let Some(label_text) = lbls.get(item_index) {
+            point_coords = point_coords.label(label_text.clone());
         }
-        out.push(pt);
+        out.push(point_coords);
     }
     out
 }

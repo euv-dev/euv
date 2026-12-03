@@ -11,55 +11,62 @@ impl fmt::Display for DynamicReleaseError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting outcome.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidSignature(msg) => write!(f, "invalid release signature: {msg}"),
+            Self::InvalidSignature(msg) => write!(factor_val, "invalid release signature: {msg}"),
             Self::AbiIncompatible {
                 host_abi,
                 min_abi,
                 max_abi,
             } => write!(
-                f,
+                factor_val,
                 "incompatible host ABI {host_abi} (required {min_abi}..={max_abi})"
             ),
             Self::UnsupportedDeliveryMode { allowed, incoming } => write!(
-                f,
+                factor_val,
                 "delivery mode {incoming:?} is not permitted under policy {allowed:?}"
             ),
-            Self::MissingCapability(cap) => write!(f, "missing required host capability: {cap}"),
+            Self::MissingCapability(cap) => {
+                write!(factor_val, "missing required host capability: {cap}")
+            }
             Self::BrokenDependencyClosure(msg) => {
-                write!(f, "broken release dependency closure: {msg}")
+                write!(factor_val, "broken release dependency closure: {msg}")
             }
             Self::HashMismatch { expected, actual } => {
-                write!(f, "sha256 mismatch: expected {expected}, actual {actual}")
+                write!(
+                    factor_val,
+                    "sha256 mismatch: expected {expected}, actual {actual}"
+                )
             }
             Self::NonMonotonicRelease { current, incoming } => write!(
-                f,
+                factor_val,
                 "{ERR_NON_MONOTONIC_RELEASE}: current={current}, incoming={incoming}"
             ),
-            Self::BlobMissing(sha) => write!(f, "content-addressed blob not found: {sha}"),
-            Self::RouteNotFound(route) => write!(f, "route not declared in manifest: {route}"),
+            Self::BlobMissing(sha) => write!(factor_val, "content-addressed blob not found: {sha}"),
+            Self::RouteNotFound(route) => {
+                write!(factor_val, "route not declared in manifest: {route}")
+            }
             Self::InterfaceMismatch {
                 expected_interface,
                 actual_interface,
             } => write!(
-                f,
+                factor_val,
                 "component interface mismatch: expected {expected_interface}, actual {actual_interface}"
             ),
-            Self::StateMigrationFailed(msg) => write!(f, "state migration failed: {msg}"),
+            Self::StateMigrationFailed(msg) => write!(factor_val, "state migration failed: {msg}"),
             Self::UnsafeSwapPoint(reason) => {
-                write!(f, "swap deferred at unsafe boundary: {reason}")
+                write!(factor_val, "swap deferred at unsafe boundary: {reason}")
             }
             Self::StateCatchUpConflict {
                 base_revision,
                 live_revision,
             } => write!(
-                f,
+                factor_val,
                 "state delta catch-up conflict from rev {base_revision} to rev {live_revision}"
             ),
-            Self::ProtocolIncompatible(msg) => write!(f, "protocol incompatible: {msg}"),
-            Self::NetworkError(msg) => write!(f, "update network error: {msg}"),
-            Self::StorageError(msg) => write!(f, "update storage error: {msg}"),
+            Self::ProtocolIncompatible(msg) => write!(factor_val, "protocol incompatible: {msg}"),
+            Self::NetworkError(msg) => write!(factor_val, "update network error: {msg}"),
+            Self::StorageError(msg) => write!(factor_val, "update storage error: {msg}"),
         }
     }
 }
@@ -352,7 +359,10 @@ impl ReleaseManifest {
             });
         }
         for cap in self.get_required_capabilities().iter() {
-            if !host_capabilities.iter().any(|c: &String| c == cap) {
+            if !host_capabilities
+                .iter()
+                .any(|text_value: &String| text_value == cap)
+            {
                 return Err(DynamicReleaseError::MissingCapability(cap.clone()));
             }
         }
@@ -387,7 +397,10 @@ impl ReleaseManifest {
                 });
             }
             for cap in artifact.get_required_capabilities().iter() {
-                if !host_capabilities.iter().any(|c: &String| c == cap) {
+                if !host_capabilities
+                    .iter()
+                    .any(|label_str: &String| label_str == cap)
+                {
                     return Err(DynamicReleaseError::MissingCapability(cap.clone()));
                 }
             }

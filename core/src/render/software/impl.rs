@@ -395,7 +395,7 @@ impl BandWorkerPool {
     /// - `u32` - Tile grid width (`w.div_ceil(FB_HASH_TILE_W)`).
     pub(crate) fn execute_hash_tiles(
         &self,
-        fb: &Framebuffer,
+        target_framebuffer: &Framebuffer,
         hash_tiles: &mut [u64],
         dirty_bits: Option<&[u64]>,
         tiles_x: u32,
@@ -410,11 +410,11 @@ impl BandWorkerPool {
         let worker_budget: usize = (*worker_count).min(5).min(total_chunks.saturating_sub(1));
         let job: BandJob = BandJob {
             kind: BandJobKind::HashTiles,
-            tasks_ptr: (fb as *const Framebuffer) as usize,
+            tasks_ptr: (target_framebuffer as *const Framebuffer) as usize,
             tasks_len: total_chunks,
             commands_ptr: hash_tiles.as_mut_ptr() as usize,
             commands_len: total_tiles,
-            prepped_ptr: dirty_bits.map_or(0, |b: &[u64]| b.as_ptr() as usize),
+            prepped_ptr: dirty_bits.map_or(0, |blue_val: &[u64]| blue_val.as_ptr() as usize),
             prepped_len: tiles_x as usize,
             glyphs_ptr: 0,
             glyphs_len: 0,
@@ -757,14 +757,19 @@ impl TextLayoutCache {
     /// - `&Self` - Mutable cache reference.
     /// - `u64` - Deterministic text+style hash.
     /// - `u32` - Quantized wrap width key (`u32::MAX` for unbounded lines).
-    /// - `F` - Lazy layout computation invoked only on a cache miss.
+    /// - `CallbackFn` - Lazy layout computation invoked only on a cache miss.
     ///
     /// # Returns
     ///
     /// - `u32` - Stable arena index into `entries()` for the remainder of the current frame.
-    pub(crate) fn get_or_insert_with<F>(&mut self, key_hash: u64, width_key: u32, compute: F) -> u32
+    pub(crate) fn get_or_insert_with<CallbackFn>(
+        &mut self,
+        key_hash: u64,
+        width_key: u32,
+        compute: CallbackFn,
+    ) -> u32
     where
-        F: FnOnce() -> TextLayoutResult,
+        CallbackFn: FnOnce() -> TextLayoutResult,
     {
         let mut empty_slot: Option<usize> = None;
         {
@@ -1242,19 +1247,19 @@ impl PositionedGlyphRunCache {
     /// - `&Self` - Mutable positioned glyph run cache.
     /// - `(u64, u32, u32)` - Tuple `(key_hash, width_bits, phys_scale_milli)`.
     /// - `usize` - Upper-bound glyph count needed for this run (bounded by `POSITIONED_RUN_MAX_TEXT_LEN`).
-    /// - `F` - Builder appending relative `PositionedGlyph` entries directly into `glyph_slab` and returning `(has_fractional_x, max_glyph_slot)`.
+    /// - `CallbackFn` - Builder appending relative `PositionedGlyph` entries directly into `glyph_slab` and returning `(has_fractional_x, max_glyph_slot)`.
     ///
     /// # Returns
     ///
     /// - `(CachedPositionedGlyphRun, &[PositionedGlyph])` - Inserted descriptor and borrowed relative glyph slice.
-    pub(crate) fn insert_with<F>(
+    pub(crate) fn insert_with<CallbackFn>(
         &mut self,
         key: (u64, u32, u32),
         max_glyphs: usize,
-        build_fn: F,
+        build_fn: CallbackFn,
     ) -> (CachedPositionedGlyphRun, &[PositionedGlyph])
     where
-        F: FnOnce(&mut Vec<PositionedGlyph>) -> (bool, u32),
+        CallbackFn: FnOnce(&mut Vec<PositionedGlyph>) -> (bool, u32),
     {
         self.ensure_initialized();
         let needs_evict: bool = {
@@ -1412,7 +1417,7 @@ impl CornerMaskCache {
                     } else if !aa_enabled {
                         if dist <= 0.0 { 16 } else { 0 }
                     } else {
-                        let c: f32 = rounded_box_supersampled_coverage(
+                        let char_item: f32 = rounded_box_supersampled_coverage(
                             px,
                             py,
                             half_extent,
@@ -1421,7 +1426,7 @@ impl CornerMaskCache {
                             0.0,
                         )
                         .0;
-                        (c * 16.0).round() as u8
+                        (char_item * 16.0).round() as u8
                     }
                 } else {
                     let d_sq: f32 = qx * qx + qy * qy;
@@ -1432,7 +1437,7 @@ impl CornerMaskCache {
                     } else if !aa_enabled {
                         if d_sq <= r_sq { 16 } else { 0 }
                     } else {
-                        let c: f32 = rounded_box_supersampled_coverage(
+                        let color_item: f32 = rounded_box_supersampled_coverage(
                             px,
                             py,
                             half_extent,
@@ -1441,7 +1446,7 @@ impl CornerMaskCache {
                             0.0,
                         )
                         .0;
-                        (c * 16.0).round() as u8
+                        (color_item * 16.0).round() as u8
                     }
                 };
                 cov[row_off + mx] = hits;
@@ -1450,13 +1455,13 @@ impl CornerMaskCache {
             let span: CornerMaskRowSpan = if is_left {
                 let dirty_end: usize = row_slice
                     .iter()
-                    .rposition(|&c: &u8| c < 16)
+                    .rposition(|&cell_item: &u8| cell_item < 16)
                     .map(|idx: usize| idx + 1)
                     .unwrap_or(0);
                 let ext_end: usize = row_slice
                     .iter()
                     .take(dirty_end)
-                    .take_while(|&&c: &&u8| c == 0)
+                    .take_while(|&&component_val: &&u8| component_val == 0)
                     .count();
                 CornerMaskRowSpan {
                     ext_start: 0,
@@ -1467,11 +1472,14 @@ impl CornerMaskCache {
                     dirty_end: dirty_end as u16,
                 }
             } else {
-                let dirty_start: usize = row_slice.iter().position(|&c: &u8| c < 16).unwrap_or(dim);
+                let dirty_start: usize = row_slice
+                    .iter()
+                    .position(|&char_item_primary: &u8| char_item_primary < 16)
+                    .unwrap_or(dim);
                 let trailing_zeros: usize = row_slice[dirty_start..]
                     .iter()
                     .rev()
-                    .take_while(|&&c: &&u8| c == 0)
+                    .take_while(|&&char_item_secondary: &&u8| char_item_secondary == 0)
                     .count();
                 let ext_start: usize = dim - trailing_zeros;
                 CornerMaskRowSpan {
@@ -1566,11 +1574,11 @@ impl CornerMaskCache {
             radius.get_bottom_right().min(max_r),
             radius.get_bottom_left().min(max_r),
         ];
-        for (q, r) in radii.into_iter().enumerate() {
-            if r > 0.25 && r + 1.5 < half_w && r + 1.5 < half_h {
-                let dim: u32 = (r + 1.0).ceil() as u32;
+        for (query_val, red_val) in radii.into_iter().enumerate() {
+            if red_val > 0.25 && red_val + 1.5 < half_w && red_val + 1.5 < half_h {
+                let dim: u32 = (red_val + 1.0).ceil() as u32;
                 if dim > 0 && dim <= CORNER_MASK_MAX_DIM {
-                    ids[q] = self.get_or_build(r, q as u8, aa_enabled);
+                    ids[query_val] = self.get_or_build(red_val, query_val as u8, aa_enabled);
                 }
             }
         }
@@ -1726,16 +1734,16 @@ impl SoftwareRenderer {
         if !*hash_tiles_valid || *hash_tiles_w == 0 || *hash_tiles_h == 0 {
             return;
         }
-        let w: u32 = *hash_tiles_w;
-        let h: u32 = *hash_tiles_h;
-        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(w);
-        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(h);
-        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(w);
-        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(h);
+        let width_val: u32 = *hash_tiles_w;
+        let height_val: u32 = *hash_tiles_h;
+        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(width_val);
+        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(height_val);
+        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(width_val);
+        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(height_val);
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
+        let tiles_x: u32 = width_val.div_ceil(FB_HASH_TILE_W);
         let tx0: u32 = x0 / FB_HASH_TILE_W;
         let tx1: u32 = (x1 - 1) / FB_HASH_TILE_W;
         let ty0: u32 = y0 / FB_HASH_TILE_H;
@@ -1773,21 +1781,21 @@ impl SoftwareRenderer {
             hash_tiles_valid,
             ..
         } = self;
-        let Some(fb) = framebuffer.as_ref() else {
+        let Some(frame_pixels) = framebuffer.as_ref() else {
             return EMPTY_FRAMEBUFFER.fnv1a_hash();
         };
-        let w: u32 = fb.get_width();
-        let h: u32 = fb.get_height();
-        if w == 0 || h == 0 || fb.get_pixels().is_empty() {
+        let width_val: u32 = frame_pixels.get_width();
+        let height_val: u32 = frame_pixels.get_height();
+        if width_val == 0 || height_val == 0 || frame_pixels.get_pixels().is_empty() {
             *hash_tiles_valid = false;
-            return fb.fnv1a_hash();
+            return frame_pixels.fnv1a_hash();
         }
-        let tiles_x: u32 = w.div_ceil(FB_HASH_TILE_W);
-        let tiles_y: u32 = h.div_ceil(FB_HASH_TILE_H);
+        let tiles_x: u32 = width_val.div_ceil(FB_HASH_TILE_W);
+        let tiles_y: u32 = height_val.div_ceil(FB_HASH_TILE_H);
         let total_tiles: usize = (tiles_x as usize).saturating_mul(tiles_y as usize);
         if !*hash_tiles_valid
-            || *hash_tiles_w != w
-            || *hash_tiles_h != h
+            || *hash_tiles_w != width_val
+            || *hash_tiles_h != height_val
             || hash_tiles.len() != total_tiles
         {
             hash_tiles.resize(total_tiles, 0);
@@ -1799,7 +1807,7 @@ impl SoftwareRenderer {
                 && BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
                 && let Some(pool) = BAND_WORKER_POOL.get()
             {
-                pool.execute_hash_tiles(fb, hash_tiles.as_mut_slice(), None, tiles_x);
+                pool.execute_hash_tiles(frame_pixels, hash_tiles.as_mut_slice(), None, tiles_x);
                 true
             } else {
                 false
@@ -1810,15 +1818,15 @@ impl SoftwareRenderer {
                 let mut idx: usize = 0;
                 for ty in 0..tiles_y {
                     for tx in 0..tiles_x {
-                        hash_tiles[idx] = fb.hash_tile_fnv1a(tx, ty);
+                        hash_tiles[idx] = frame_pixels.hash_tile_fnv1a(tx, ty);
                         idx += 1;
                     }
                 }
             }
-            *hash_tiles_w = w;
-            *hash_tiles_h = h;
+            *hash_tiles_w = width_val;
+            *hash_tiles_h = height_val;
             *hash_tiles_valid = true;
-            return Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice());
+            return Framebuffer::fold_tile_hashes(width_val, height_val, hash_tiles.as_slice());
         }
         let mut dirty_tile_count: usize = 0;
         for &word in hash_dirty_bits.iter() {
@@ -1830,13 +1838,13 @@ impl SoftwareRenderer {
             && let Some(pool) = BAND_WORKER_POOL.get()
         {
             pool.execute_hash_tiles(
-                fb,
+                frame_pixels,
                 hash_tiles.as_mut_slice(),
                 Some(hash_dirty_bits.as_slice()),
                 tiles_x,
             );
             hash_dirty_bits.fill(0);
-            return Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice());
+            return Framebuffer::fold_tile_hashes(width_val, height_val, hash_tiles.as_slice());
         }
         for (word_idx, word_ref) in hash_dirty_bits.iter_mut().enumerate() {
             let mut word: u64 = *word_ref;
@@ -1852,11 +1860,11 @@ impl SoftwareRenderer {
                 if tile_idx < total_tiles {
                     let ty: u32 = (tile_idx / (tiles_x as usize)) as u32;
                     let tx: u32 = (tile_idx % (tiles_x as usize)) as u32;
-                    hash_tiles[tile_idx] = fb.hash_tile_fnv1a(tx, ty);
+                    hash_tiles[tile_idx] = frame_pixels.hash_tile_fnv1a(tx, ty);
                 }
             }
         }
-        Framebuffer::fold_tile_hashes(w, h, hash_tiles.as_slice())
+        Framebuffer::fold_tile_hashes(width_val, height_val, hash_tiles.as_slice())
     }
 
     /// Returns a reference to the resident RGBA8 framebuffer, or a zero-sized empty sentinel when unallocated.
@@ -1949,14 +1957,14 @@ impl SoftwareRenderer {
     ) -> (&mut Framebuffer, bool) {
         let Self { framebuffer, .. } = self;
         let mut resized: bool = false;
-        let fb: &mut Framebuffer = framebuffer.get_or_insert_with(|| {
+        let target_framebuffer: &mut Framebuffer = framebuffer.get_or_insert_with(|| {
             resized = true;
             Framebuffer::allocate(width, height)
         });
         if !resized {
-            resized = fb.resize(width, height);
+            resized = target_framebuffer.resize(width, height);
         }
-        (fb, resized)
+        (target_framebuffer, resized)
     }
 
     /// Replaces the active native/deterministic font provider and invalidates cached positioned glyph runs.
@@ -2119,7 +2127,7 @@ impl SoftwareRenderer {
             border,
         } = &commands[first.get_cmd_index()]
         {
-            let sa: u8 = color.get_a();
+            let sa: u8 = color.get_alpha();
             if sa > 0 && sa < 255 && radius.max_radius() <= 0.0 && border.get_width() <= 0.0 {
                 let phys: Rect = snap_physical_rect(*rect, scale);
                 if phys.get_x() <= 0.0
@@ -2204,7 +2212,9 @@ impl SoftwareRenderer {
             }
             let union_area: usize = effective_damage
                 .resolve(phys_w, phys_h)
-                .map_or(0, |u: Rect| Self::rect_pixel_area(u, phys_w, phys_h));
+                .map_or(0, |rect_bounds: Rect| {
+                    Self::rect_pixel_area(rect_bounds, phys_w, phys_h)
+                });
             if sum_area.saturating_mul(4) < union_area.saturating_mul(3) {
                 if !has_portals {
                     self.set_base_cache_hash(0);
@@ -2258,7 +2268,9 @@ impl SoftwareRenderer {
             let base_hash: u64 = display_list.base_layer_hash();
             let fb_len: usize = self
                 .framebuffer_opt()
-                .map_or(0, |fb: &Framebuffer| fb.get_pixels().len());
+                .map_or(0, |target_framebuffer: &Framebuffer| {
+                    target_framebuffer.get_pixels().len()
+                });
             let cache_hit: bool = base_hash != 0
                 && self.get_base_cache_hash() == base_hash
                 && self.get_base_cache_width() == phys_w
@@ -2355,8 +2367,8 @@ impl SoftwareRenderer {
                     base_cache_hash,
                     ..
                 } = self;
-                if let Some(fb) = framebuffer.as_ref() {
-                    let src_pixels: &[u8] = fb.get_pixels().as_slice();
+                if let Some(frame_pixels) = framebuffer.as_ref() {
+                    let src_pixels: &[u8] = frame_pixels.get_pixels().as_slice();
                     if base_cache_pixels.len() != src_pixels.len() {
                         base_cache_pixels.resize(src_pixels.len(), 0);
                     }
@@ -2693,9 +2705,9 @@ impl SoftwareRenderer {
         let sx1: u32 = x1.saturating_add(rad).min(fb_w);
         let sy0: u32 = y0.saturating_sub(rad);
         let sy1: u32 = y1.saturating_add(rad).min(fb_h);
-        let sw: u32 = sx1.saturating_sub(sx0);
+        let stroke_width: u32 = sx1.saturating_sub(sx0);
         let sh: u32 = sy1.saturating_sub(sy0);
-        let needed: usize = (sw as usize).saturating_mul(sh as usize);
+        let needed: usize = (stroke_width as usize).saturating_mul(sh as usize);
         if needed == 0 {
             return 0;
         }
@@ -2715,7 +2727,7 @@ impl SoftwareRenderer {
             horiz_len: needed,
             sx0,
             sy0,
-            sw,
+            sw: stroke_width,
             sh,
             x0,
             x1,
@@ -2851,7 +2863,7 @@ impl SoftwareRenderer {
             telemetry_enabled,
             ..
         } = self;
-        let Some(fb) = framebuffer.as_mut() else {
+        let Some(frame_pixels) = framebuffer.as_mut() else {
             return 0;
         };
         let aa: AntialiasingMode = *antialiasing;
@@ -2915,7 +2927,7 @@ impl SoftwareRenderer {
                         empty_restore
                     };
                     total_shaded = total_shaded.saturating_add(Self::execute_prepared_slice(
-                        fb,
+                        frame_pixels,
                         (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
                         (commands, &prepped_slice[chunk_start..pos]),
                         aux,
@@ -2935,7 +2947,7 @@ impl SoftwareRenderer {
                 if let Some(blur_clip) = item.get_active_clip().intersect(root_clip) {
                     total_shaded =
                         total_shaded.saturating_add(Self::execute_backdrop_blur_separable(
-                            fb,
+                            frame_pixels,
                             blur_horiz_scratch,
                             *rect,
                             *radius,
@@ -2954,7 +2966,7 @@ impl SoftwareRenderer {
                 empty_restore
             };
             total_shaded = total_shaded.saturating_add(Self::execute_prepared_slice(
-                fb,
+                frame_pixels,
                 (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
                 (commands, &prepped_slice[chunk_start..]),
                 aux,
@@ -3194,7 +3206,7 @@ impl SoftwareRenderer {
                         if clamped_start == 0
                             && !prepped.is_empty()
                             && rc_len == 0
-                            && clear_color.get_a() == 255
+                            && clear_color.get_alpha() == 255
                             && covers_root
                             && no_open_sentinels
                         {
@@ -3214,7 +3226,7 @@ impl SoftwareRenderer {
                         expand_opt_rect(prepped_bounds, active_clip);
                         let (cut_h, cut_v): (Rect, Rect) = if rc_len == 0
                             && cmd_index + 1 < clamped_end
-                            && clear_color.get_a() == 255
+                            && clear_color.get_alpha() == 255
                         {
                             Self::resolve_opaque_clear_cutout(commands.get(cmd_index + 1), scale)
                         } else {
@@ -3253,7 +3265,7 @@ impl SoftwareRenderer {
                                 vis,
                             );
                             let no_border: bool =
-                                border.get_width() <= 0.0 || border.get_color().get_a() == 0;
+                                border.get_width() <= 0.0 || border.get_color().get_alpha() == 0;
                             let covers_root: bool = vis.get_x() <= root_clip.get_x()
                                 && vis.get_y() <= root_clip.get_y()
                                 && vis.right() >= root_clip.right()
@@ -3264,7 +3276,7 @@ impl SoftwareRenderer {
                             if clamped_start == 0
                                 && !prepped.is_empty()
                                 && rc_len == 0
-                                && color.get_a() == 255
+                                && color.get_alpha() == 255
                                 && radius.max_radius() <= 0.0
                                 && no_border
                                 && covers_root
@@ -3339,7 +3351,7 @@ impl SoftwareRenderer {
                     }
                 }
                 DrawCommand::BoxShadow { rect, shadow, .. } => {
-                    if shadow.get_color().get_a() == 0 {
+                    if shadow.get_color().get_alpha() == 0 {
                         continue;
                     }
                     let spread: f32 = shadow.get_spread_radius() * scale;
@@ -3395,7 +3407,7 @@ impl SoftwareRenderer {
                     }
                 }
                 DrawCommand::TextRun { rect, text, style } => {
-                    if text.is_empty() || style.get_color().get_a() == 0 {
+                    if text.is_empty() || style.get_color().get_alpha() == 0 {
                         continue;
                     }
                     let phys_rect: Rect = Self::scale_rect(*rect, scale);
@@ -3756,11 +3768,11 @@ impl SoftwareRenderer {
                     let mut max_gy: i32 = i32::MIN;
                     let g_s: usize = glyph_run_start as usize;
                     let g_e: usize = g_s.saturating_add(glyph_run_len as usize);
-                    for g in positioned_glyphs[g_s..g_e].iter() {
-                        let gx0: i32 = g.x.max(clip_x0_i);
-                        let gx1: i32 = (g.x + g.width as i32).min(clip_x1_i);
-                        let gy0: i32 = g.y.max(clip_y0_i);
-                        let gy1: i32 = (g.y + g.height as i32).min(clip_y1_i);
+                    for green_val in positioned_glyphs[g_s..g_e].iter() {
+                        let gx0: i32 = green_val.x.max(clip_x0_i);
+                        let gx1: i32 = (green_val.x + green_val.width as i32).min(clip_x1_i);
+                        let gy0: i32 = green_val.y.max(clip_y0_i);
+                        let gy1: i32 = (green_val.y + green_val.height as i32).min(clip_y1_i);
                         if gx0 < gx1 && gy0 < gy1 {
                             min_gx = min_gx.min(gx0);
                             min_gy = min_gy.min(gy0);
@@ -3822,7 +3834,7 @@ impl SoftwareRenderer {
                     color,
                     multiline,
                 } => {
-                    if color.get_a() == 0 {
+                    if color.get_alpha() == 0 {
                         continue;
                     }
                     let phys_content: Rect = Self::scale_rect(*content_rect, scale);
@@ -3835,8 +3847,11 @@ impl SoftwareRenderer {
                         continue;
                     }
                     let (max_w, width_key): (Option<f32>, u32) = if *multiline {
-                        let w: f32 = content_rect.get_width().max(1.0);
-                        (Some(w), ((w * 10.0).round() as u32).min(u32::MAX - 1))
+                        let width_val: f32 = content_rect.get_width().max(1.0);
+                        (
+                            Some(width_val),
+                            ((width_val * 10.0).round() as u32).min(u32::MAX - 1),
+                        )
                     } else {
                         (None, u32::MAX)
                     };
@@ -3929,12 +3944,12 @@ impl SoftwareRenderer {
                     }
                 }
                 DrawCommand::Circle { center, radius, .. } => {
-                    let r: f32 = radius * scale + 1.0;
+                    let red_val: f32 = radius * scale + 1.0;
                     let bounds: Rect = Rect::new(
-                        center.get_x() * scale - r,
-                        center.get_y() * scale - r,
-                        r * 2.0,
-                        r * 2.0,
+                        center.get_x() * scale - red_val,
+                        center.get_y() * scale - red_val,
+                        red_val * 2.0,
+                        red_val * 2.0,
                     );
                     if let Some(vis) = bounds.intersect(active_clip) {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
@@ -4089,12 +4104,12 @@ impl SoftwareRenderer {
                 Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
             }
             DrawCommand::Circle { center, radius, .. } => {
-                let r: f32 = radius * scale + 2.0;
+                let red_val: f32 = radius * scale + 2.0;
                 Rect::new(
-                    center.get_x() * scale - r,
-                    center.get_y() * scale - r,
-                    r * 2.0,
-                    r * 2.0,
+                    center.get_x() * scale - red_val,
+                    center.get_y() * scale - red_val,
+                    red_val * 2.0,
+                    red_val * 2.0,
                 )
             }
             DrawCommand::Triangle { p0, p1, p2, .. } => {
@@ -4135,8 +4150,8 @@ impl SoftwareRenderer {
                 color,
                 radius,
                 border,
-            } if color.get_a() == 255
-                && (border.get_width() <= 0.0 || border.get_color().get_a() == 255) =>
+            } if color.get_alpha() == 255
+                && (border.get_width() <= 0.0 || border.get_color().get_alpha() == 255) =>
             {
                 (*rect, *radius)
             }
@@ -4144,8 +4159,8 @@ impl SoftwareRenderer {
                 rect,
                 gradient,
                 radius,
-            } if gradient.get_start_color().get_a() == 255
-                && gradient.get_end_color().get_a() == 255 =>
+            } if gradient.get_start_color().get_alpha() == 255
+                && gradient.get_end_color().get_alpha() == 255 =>
             {
                 (*rect, *radius)
             }
@@ -4325,11 +4340,11 @@ impl SoftwareRenderer {
         let Some(vis) = rect.intersect(clip) else {
             return 0;
         };
-        let bw: u32 = band.width();
+        let border_width: u32 = band.width();
         let band_y0: u32 = band.y_offset();
         let band_y1: u32 = band.y_end();
-        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(bw);
-        let x1: u32 = (vis.right().ceil().max(0.0) as u32).clamp(x0, bw);
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(border_width);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).clamp(x0, border_width);
         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
         let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(y0, band_y1);
         if x0 >= x1 || y0 >= y1 {
@@ -4337,12 +4352,12 @@ impl SoftwareRenderer {
         }
         let rad: u32 = (blur_radius * 0.5).round().clamp(1.0, 24.0) as u32;
         let sx0: u32 = x0.saturating_sub(rad);
-        let sx1: u32 = x1.saturating_add(rad).min(bw);
+        let sx1: u32 = x1.saturating_add(rad).min(border_width);
         let sy0: u32 = y0.saturating_sub(rad).max(band_y0);
         let sy1: u32 = y1.saturating_add(rad).min(band_y1);
-        let sw: u32 = sx1.saturating_sub(sx0);
+        let stroke_width: u32 = sx1.saturating_sub(sx0);
         let sh: u32 = sy1.saturating_sub(sy0);
-        let needed: usize = (sw as usize).saturating_mul(sh as usize);
+        let needed: usize = (stroke_width as usize).saturating_mul(sh as usize);
         if needed == 0 {
             return 0;
         }
@@ -4372,14 +4387,14 @@ impl SoftwareRenderer {
             fb_ptr: 0,
             #[cfg(not(target_arch = "wasm32"))]
             fb_len: 0,
-            fb_w: bw,
+            fb_w: border_width,
             #[cfg(not(target_arch = "wasm32"))]
             horiz_ptr: 0,
             #[cfg(not(target_arch = "wasm32"))]
             horiz_len: needed,
             sx0,
             sy0: sy0_rel,
-            sw,
+            sw: stroke_width,
             sh,
             x0,
             x1,
@@ -4397,7 +4412,7 @@ impl SoftwareRenderer {
         };
         let horiz_slice: &mut [[u8; 4]] = &mut horiz[..needed];
         blur_horiz_strip_slices(band.pixels, horiz_slice, &desc, (0, sh as usize));
-        let fb_stride: usize = (bw as usize) * 4;
+        let fb_stride: usize = (border_width as usize) * 4;
         let strip_start: usize = (y0_rel as usize).saturating_mul(fb_stride);
         let strip_end: usize = (y1_rel as usize).saturating_mul(fb_stride);
         let shaded: usize = if let Some(fb_strip) = band.pixels.get_mut(strip_start..strip_end) {
@@ -4686,19 +4701,19 @@ impl SoftwareRenderer {
             return (0, 0);
         }
         let run_start: u32 = out_glyphs.len() as u32;
-        for g in cached_glyphs.iter() {
-            let gx0: i32 = base_x + g.get_x();
-            let gw: i32 = g.get_width() as i32;
+        for green_val in cached_glyphs.iter() {
+            let gx0: i32 = base_x + green_val.get_x();
+            let gw: i32 = green_val.get_width() as i32;
             if gx0 + gw > clip_x0 && gx0 < clip_x1 {
-                let gy0: i32 = base_y + g.get_y();
-                let gh: i32 = g.get_height() as i32;
+                let gy0: i32 = base_y + green_val.get_y();
+                let gh: i32 = green_val.get_height() as i32;
                 if gy0 < clip_y1 && gy0 + gh > clip_y0 {
                     out_glyphs.push(PositionedGlyph::new(
-                        g.get_glyph_idx(),
+                        green_val.get_glyph_idx(),
                         gx0,
                         gy0,
-                        g.get_width(),
-                        g.get_height(),
+                        green_val.get_width(),
+                        green_val.get_height(),
                     ));
                 }
             }
@@ -5142,10 +5157,11 @@ impl SoftwareRenderer {
         else {
             return (Rect::default(), Rect::default());
         };
-        if color.get_a() != 255 {
+        if color.get_alpha() != 255 {
             return (Rect::default(), Rect::default());
         }
-        let bw: f32 = if border.get_width() > 0.0 && border.get_color().get_a() < 255 {
+        let border_width: f32 = if border.get_width() > 0.0 && border.get_color().get_alpha() < 255
+        {
             (border.get_width() * scale).max(1.0)
         } else {
             0.0
@@ -5155,7 +5171,7 @@ impl SoftwareRenderer {
             .max_radius()
             .min(phys.get_width() * 0.5)
             .min(phys.get_height() * 0.5);
-        let pad: f32 = 1.5 + bw;
+        let pad: f32 = 1.5 + border_width;
         let h_w: f32 = (phys.get_width() - pad * 2.0).max(0.0);
         let h_h: f32 = (phys.get_height() - (r_max + pad) * 2.0).max(0.0);
         let cut_h: Rect = if h_w > 0.0 && h_h > 0.0 {
@@ -5194,7 +5210,7 @@ impl SoftwareRenderer {
         else {
             return (Rect::default(), Rect::default());
         };
-        if color.get_a() != 255 {
+        if color.get_alpha() != 255 {
             return (Rect::default(), Rect::default());
         }
         let phys: Rect = snap_physical_rect(*rect, scale);
@@ -5258,7 +5274,7 @@ impl SoftwareRenderer {
         let mask_ids: [u32; 4] = mask.get_corner_mask_ids();
         scratch.saved_bytes.clear();
         scratch.saved_rows.clear();
-        for (q, &mask_id) in mask_ids.iter().enumerate() {
+        for (query_val, &mask_id) in mask_ids.iter().enumerate() {
             if mask_id == u32::MAX {
                 continue;
             }
@@ -5266,12 +5282,12 @@ impl SoftwareRenderer {
                 continue;
             };
             let dim_i: i32 = cm.dim as i32;
-            let origin_x: i32 = if q == 0 || q == 3 {
+            let origin_x: i32 = if query_val == 0 || query_val == 3 {
                 rx0_i
             } else {
                 rx1_i - dim_i
             };
-            let origin_y: i32 = if q == 0 || q == 1 {
+            let origin_y: i32 = if query_val == 0 || query_val == 1 {
                 ry0_i
             } else {
                 ry1_i - dim_i
@@ -5294,16 +5310,16 @@ impl SoftwareRenderer {
                 if sx0_i >= sx1_i {
                     continue;
                 }
-                let y: u32 = y_i as u32;
+                let pos_y: u32 = y_i as u32;
                 let sx0: u32 = sx0_i as u32;
                 let sx1: u32 = sx1_i as u32;
-                if let Some(row) = band.row_slice_mut(y) {
+                if let Some(row) = band.row_slice_mut(pos_y) {
                     let b0: usize = (sx0 as usize) * 4;
                     let b1: usize = (sx1 as usize) * 4;
                     let byte_off: usize = scratch.saved_bytes.len();
                     scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
                     scratch.saved_rows.push(SavedCornerRow {
-                        y,
+                        y: pos_y,
                         sx0,
                         sx1,
                         byte_off,
@@ -5477,10 +5493,13 @@ impl SoftwareRenderer {
                     radius.get_bottom_left().min(max_r),
                 ];
                 let ids: [u32; 4] = mask.get_corner_mask_ids();
-                let all_cached: bool = radii
-                    .iter()
-                    .zip(ids.iter())
-                    .all(|(&r, &id): (&f32, &u32)| r <= 0.25 || (id as usize) < corner_masks.len());
+                let all_cached: bool =
+                    radii
+                        .iter()
+                        .zip(ids.iter())
+                        .all(|(&red_val, &id): (&f32, &u32)| {
+                            red_val <= 0.25 || (id as usize) < corner_masks.len()
+                        });
                 if all_cached {
                     if Self::save_single_cached_rounded_corners(
                         band,
@@ -5505,8 +5524,8 @@ impl SoftwareRenderer {
                         for &(bx0, by0, bx1, by1) in scratch.corner_boxes.iter() {
                             let b0: usize = (bx0 as usize) * 4;
                             let b1: usize = (bx1 as usize) * 4;
-                            for y in by0..by1 {
-                                if let Some(row) = band.row_slice_mut(y) {
+                            for pos_y in by0..by1 {
+                                if let Some(row) = band.row_slice_mut(pos_y) {
                                     scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
                                 }
                             }
@@ -5529,8 +5548,8 @@ impl SoftwareRenderer {
                     for &(bx0, by0, bx1, by1) in scratch.corner_boxes.iter() {
                         let b0: usize = (bx0 as usize) * 4;
                         let b1: usize = (bx1 as usize) * 4;
-                        for y in by0..by1 {
-                            if let Some(row) = band.row_slice_mut(y) {
+                        for coord_y in by0..by1 {
+                            if let Some(row) = band.row_slice_mut(coord_y) {
                                 scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
                             }
                         }
@@ -5552,17 +5571,21 @@ impl SoftwareRenderer {
                         let cy1: u32 = (active_clip.bottom().ceil().max(0.0) as u32)
                             .max(band_y0)
                             .min(band_y1);
-                        let rgba: [u8; 4] =
-                            [color.get_r(), color.get_g(), color.get_b(), color.get_a()];
+                        let rgba: [u8; 4] = [
+                            color.get_red(),
+                            color.get_green(),
+                            color.get_blue(),
+                            color.get_alpha(),
+                        ];
                         let mut count: usize = 0;
                         if cx0 < cx1 && cy0 < cy1 {
-                            for y in cy0..cy1 {
+                            for sample_y in cy0..cy1 {
                                 let (cut0, cut1): (u32, u32) =
-                                    Self::shadow_row_cutout(y, cutouts, cx0, cx1);
+                                    Self::shadow_row_cutout(sample_y, cutouts, cx0, cx1);
                                 if cut0 <= cx0 && cut1 >= cx1 {
                                     continue;
                                 }
-                                if let Some(row) = band.row_slice_mut(y) {
+                                if let Some(row) = band.row_slice_mut(sample_y) {
                                     if cut0 < cut1 {
                                         if cx0 < cut0 {
                                             fill_rgba_span_32(
@@ -5608,12 +5631,12 @@ impl SoftwareRenderer {
                 } => {
                     let phys_rect: Rect = snap_physical_rect(*rect, scale);
                     let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    let bw: f32 = if border.get_width() > 0.0 {
+                    let border_width: f32 = if border.get_width() > 0.0 {
                         (border.get_width() * scale).max(1.0)
                     } else {
                         0.0
                     };
-                    let phys_border: Border = Border::new(bw, border.get_color());
+                    let phys_border: Border = Border::new(border_width, border.get_color());
                     Self::raster_rounded_rect(
                         band,
                         phys_rect,
@@ -5776,8 +5799,9 @@ impl SoftwareRenderer {
                     radius,
                     color,
                 } => {
-                    let c: Point = Point::new(center.get_x() * scale, center.get_y() * scale);
-                    Self::raster_circle(band, c, radius * scale, *color, active_clip, aa)
+                    let point_coords: Point =
+                        Point::new(center.get_x() * scale, center.get_y() * scale);
+                    Self::raster_circle(band, point_coords, radius * scale, *color, active_clip, aa)
                 }
                 DrawCommand::Triangle { p0, p1, p2, color } => {
                     let v0: Point = Point::new(p0.get_x() * scale, p0.get_y() * scale);
@@ -5813,12 +5837,12 @@ impl SoftwareRenderer {
                 let saved_bytes: &[u8] = scratch.saved_bytes.as_slice();
                 let mut byte_cursor: usize = 0;
                 for (box_idx, &(bx0, by0, bx1, by1)) in scratch.corner_boxes.iter().enumerate() {
-                    for y in by0..by1 {
-                        let Some(row) = band.row_slice_mut(y) else {
+                    for value_y in by0..by1 {
+                        let Some(row) = band.row_slice_mut(value_y) else {
                             byte_cursor += ((bx1 - bx0) as usize) * 4;
                             continue;
                         };
-                        for x in bx0..bx1 {
+                        for pos_x in bx0..bx1 {
                             let saved_rgba: [u8; 4] = [
                                 saved_bytes[byte_cursor],
                                 saved_bytes[byte_cursor + 1],
@@ -5829,7 +5853,10 @@ impl SoftwareRenderer {
                             if multi_mask
                                 && scratch.corner_boxes[..box_idx].iter().any(
                                     |&(px0, py0, px1, py1): &(u32, u32, u32, u32)| {
-                                        x >= px0 && x < px1 && y >= py0 && y < py1
+                                        pos_x >= px0
+                                            && pos_x < px1
+                                            && value_y >= py0
+                                            && value_y < py1
                                     },
                                 )
                             {
@@ -5837,12 +5864,18 @@ impl SoftwareRenderer {
                             }
                             let mut cov: f32 = 1.0;
                             for mask in item_masks.iter().copied() {
-                                cov *= rounded_clip_coverage_cached(x, y, mask, corner_masks, aa);
+                                cov *= rounded_clip_coverage_cached(
+                                    pos_x,
+                                    value_y,
+                                    mask,
+                                    corner_masks,
+                                    aa,
+                                );
                                 if cov <= 0.0005 {
                                     break;
                                 }
                             }
-                            let dst_off: usize = (x as usize) * 4;
+                            let dst_off: usize = (pos_x as usize) * 4;
                             if cov <= 0.0005 {
                                 row[dst_off..dst_off + 4].copy_from_slice(&saved_rgba);
                             } else if cov < 0.9995 {
@@ -5920,7 +5953,7 @@ impl SoftwareRenderer {
     ///
     /// - `usize` - Number of pixels shaded.
     fn fill_rect_clipped(band: &mut PixelBand<'_>, rect: Rect, color: Color, clip: Rect) -> usize {
-        if color.get_a() == 0 {
+        if color.get_alpha() == 0 {
             return 0;
         }
         let Some(vis) = rect.intersect(clip) else {
@@ -5938,14 +5971,14 @@ impl SoftwareRenderer {
         }
         let span_len: usize = (x1 - x0) as usize;
         let rows: usize = (y1 - y0) as usize;
-        let sa: u8 = color.get_a();
+        let sa: u8 = color.get_alpha();
         if sa == 255 {
             band.fill_rect_opaque_preclipped(
                 x0,
                 x1,
                 y0,
                 y1,
-                [color.get_r(), color.get_g(), color.get_b(), 255],
+                [color.get_red(), color.get_green(), color.get_blue(), 255],
             );
         } else if let Some((rows_buf, row_stride)) = band.rows_slice_mut(y0, y1) {
             let bx0: usize = (x0 as usize) * 4;
@@ -5988,32 +6021,32 @@ impl SoftwareRenderer {
         out: &mut [EdgeBlendSample; ROUNDED_EDGE_STRIP_CAP],
     ) -> (usize, usize) {
         let (x_start, x_end): (u32, u32) = x_span;
-        let (cx, half_w, half_h, bw): (f32, f32, f32, f32) = geom;
+        let (cx, half_w, half_h, border_width): (f32, f32, f32, f32) = geom;
         let (color, border): (Color, Border) = colors;
         let (fill_lin, border_lin): ([f32; 4], [f32; 4]) = lin_colors;
-        let has_border: bool = bw > 0.0 && border.get_color().get_a() > 0;
-        let inner_hw: f32 = (half_w - bw).max(0.0);
-        let inner_hh: f32 = (half_h - bw).max(0.0);
+        let has_border: bool = border_width > 0.0 && border.get_color().get_alpha() > 0;
+        let inner_hw: f32 = (half_w - border_width).max(0.0);
+        let inner_hh: f32 = (half_h - border_width).max(0.0);
         let mut len: usize = 0;
         let mut shaded: usize = 0;
-        for x in x_start..x_end {
-            let px: f32 = (x as f32) + 0.5 - cx;
+        for pos_x in x_start..x_end {
+            let px: f32 = (pos_x as f32) + 0.5 - cx;
             let dist: f32 = px.abs() - half_w;
             if dist > 0.85 {
                 continue;
             }
             if !has_border {
                 if dist < -0.85 {
-                    let sa: u8 = color.get_a();
+                    let sa: u8 = color.get_alpha();
                     if sa > 0 {
-                        let a: f32 = (sa as f32) * (1.0 / 255.0);
+                        let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
                         out[len] = EdgeBlendSample {
-                            x,
-                            rgba: [color.get_r(), color.get_g(), color.get_b(), 255],
-                            sr_a: fill_lin[0] * a,
-                            sg_a: fill_lin[1] * a,
-                            sb_a: fill_lin[2] * a,
-                            inv_a: 1.0 - a,
+                            x: pos_x,
+                            rgba: [color.get_red(), color.get_green(), color.get_blue(), 255],
+                            sr_a: fill_lin[0] * alpha_val,
+                            sg_a: fill_lin[1] * alpha_val,
+                            sb_a: fill_lin[2] * alpha_val,
+                            inv_a: 1.0 - alpha_val,
                             sa_u32: sa as u32,
                             is_opaque: sa == 255,
                         };
@@ -6023,37 +6056,37 @@ impl SoftwareRenderer {
                     continue;
                 }
                 let outer_cov: f32 = sdf_coverage(dist, aa);
-                if outer_cov > 0.0 && color.get_a() > 0 {
-                    let alpha_f: f32 = ((color.get_a() as f32) * (1.0 / 255.0)) * outer_cov;
+                if outer_cov > 0.0 && color.get_alpha() > 0 {
+                    let alpha_f: f32 = ((color.get_alpha() as f32) * (1.0 / 255.0)) * outer_cov;
                     shaded += 1;
                     if alpha_f > 0.0002 {
-                        let a: f32 = alpha_f.clamp(0.0, 1.0);
+                        let first_val: f32 = alpha_f.clamp(0.0, 1.0);
                         out[len] = EdgeBlendSample {
-                            x,
-                            rgba: [color.get_r(), color.get_g(), color.get_b(), 255],
-                            sr_a: fill_lin[0] * a,
-                            sg_a: fill_lin[1] * a,
-                            sb_a: fill_lin[2] * a,
-                            inv_a: 1.0 - a,
-                            sa_u32: (a * 255.0) as u32,
-                            is_opaque: a >= 0.9995,
+                            x: pos_x,
+                            rgba: [color.get_red(), color.get_green(), color.get_blue(), 255],
+                            sr_a: fill_lin[0] * first_val,
+                            sg_a: fill_lin[1] * first_val,
+                            sb_a: fill_lin[2] * first_val,
+                            inv_a: 1.0 - first_val,
+                            sa_u32: (first_val * 255.0) as u32,
+                            is_opaque: first_val >= 0.9995,
                         };
                         len += 1;
                     }
                 }
                 continue;
             }
-            if dist < -(bw + 0.85) {
-                let sa: u8 = color.get_a();
+            if dist < -(border_width + 0.85) {
+                let sa: u8 = color.get_alpha();
                 if sa > 0 {
-                    let a: f32 = (sa as f32) * (1.0 / 255.0);
+                    let area_val: f32 = (sa as f32) * (1.0 / 255.0);
                     out[len] = EdgeBlendSample {
-                        x,
-                        rgba: [color.get_r(), color.get_g(), color.get_b(), 255],
-                        sr_a: fill_lin[0] * a,
-                        sg_a: fill_lin[1] * a,
-                        sb_a: fill_lin[2] * a,
-                        inv_a: 1.0 - a,
+                        x: pos_x,
+                        rgba: [color.get_red(), color.get_green(), color.get_blue(), 255],
+                        sr_a: fill_lin[0] * area_val,
+                        sg_a: fill_lin[1] * area_val,
+                        sb_a: fill_lin[2] * area_val,
+                        inv_a: 1.0 - area_val,
                         sa_u32: sa as u32,
                         is_opaque: sa == 255,
                     };
@@ -6069,15 +6102,15 @@ impl SoftwareRenderer {
             };
             if dist < -0.85 && inner_dist > 0.85 {
                 let bc: Color = border.get_color();
-                let sa: u8 = bc.get_a();
-                let a: f32 = (sa as f32) * (1.0 / 255.0);
+                let sa: u8 = bc.get_alpha();
+                let alpha_val_primary: f32 = (sa as f32) * (1.0 / 255.0);
                 out[len] = EdgeBlendSample {
-                    x,
-                    rgba: [bc.get_r(), bc.get_g(), bc.get_b(), 255],
-                    sr_a: border_lin[0] * a,
-                    sg_a: border_lin[1] * a,
-                    sb_a: border_lin[2] * a,
-                    inv_a: 1.0 - a,
+                    x: pos_x,
+                    rgba: [bc.get_red(), bc.get_green(), bc.get_blue(), 255],
+                    sr_a: border_lin[0] * alpha_val_primary,
+                    sg_a: border_lin[1] * alpha_val_primary,
+                    sb_a: border_lin[2] * alpha_val_primary,
+                    inv_a: 1.0 - alpha_val_primary,
                     sa_u32: sa as u32,
                     is_opaque: sa == 255,
                 };
@@ -6096,16 +6129,16 @@ impl SoftwareRenderer {
             };
             let mixed: Color =
                 composite_fill_and_border_precomputed(fill_lin, border_lin, outer_cov, inner_cov);
-            let sa: u8 = mixed.get_a();
+            let sa: u8 = mixed.get_alpha();
             if sa > 0 {
-                let a: f32 = (sa as f32) * (1.0 / 255.0);
+                let alpha_val_secondary: f32 = (sa as f32) * (1.0 / 255.0);
                 out[len] = EdgeBlendSample {
-                    x,
-                    rgba: [mixed.get_r(), mixed.get_g(), mixed.get_b(), 255],
-                    sr_a: SRGB_TO_LIN_LUT[mixed.get_r() as usize] * a,
-                    sg_a: SRGB_TO_LIN_LUT[mixed.get_g() as usize] * a,
-                    sb_a: SRGB_TO_LIN_LUT[mixed.get_b() as usize] * a,
-                    inv_a: 1.0 - a,
+                    x: pos_x,
+                    rgba: [mixed.get_red(), mixed.get_green(), mixed.get_blue(), 255],
+                    sr_a: SRGB_TO_LIN_LUT[mixed.get_red() as usize] * alpha_val_secondary,
+                    sg_a: SRGB_TO_LIN_LUT[mixed.get_green() as usize] * alpha_val_secondary,
+                    sb_a: SRGB_TO_LIN_LUT[mixed.get_blue() as usize] * alpha_val_secondary,
+                    inv_a: 1.0 - alpha_val_secondary,
                     sa_u32: sa as u32,
                     is_opaque: sa == 255,
                 };
@@ -6143,19 +6176,19 @@ impl SoftwareRenderer {
         let Some(vis) = rect.intersect(clip) else {
             return 0;
         };
-        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_a() > 0;
+        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_alpha() > 0;
         if radius.max_radius() <= 0.0 && !has_border {
             return Self::fill_rect_clipped(band, rect, color, clip);
         }
         if radius.max_radius() <= 0.0 && has_border && aa != AntialiasingMode::Msaa4x {
-            let bw: f32 = border.get_width();
-            let bw_r: f32 = bw.round();
+            let border_width: f32 = border.get_width();
+            let bw_r: f32 = border_width.round();
             let rx: f32 = rect.get_x();
             let ry: f32 = rect.get_y();
             let rw: f32 = rect.get_width();
             let rh: f32 = rect.get_height();
             let int_aligned: bool = bw_r >= 1.0
-                && (bw - bw_r).abs() < 1e-4
+                && (border_width - bw_r).abs() < 1e-4
                 && (rx - rx.round()).abs() < 1e-4
                 && (ry - ry.round()).abs() < 1e-4
                 && (rw - rw.round()).abs() < 1e-4
@@ -6166,10 +6199,10 @@ impl SoftwareRenderer {
                 let bc: Color = border.get_color();
                 let exact_border: Color = if bw_r < 2.0 {
                     let b_lin: [f32; 4] = [
-                        SRGB_TO_LIN_LUT[bc.get_r() as usize],
-                        SRGB_TO_LIN_LUT[bc.get_g() as usize],
-                        SRGB_TO_LIN_LUT[bc.get_b() as usize],
-                        (bc.get_a() as f32) / 255.0,
+                        SRGB_TO_LIN_LUT[bc.get_red() as usize],
+                        SRGB_TO_LIN_LUT[bc.get_green() as usize],
+                        SRGB_TO_LIN_LUT[bc.get_blue() as usize],
+                        (bc.get_alpha() as f32) / 255.0,
                     ];
                     composite_fill_and_border_precomputed([0.0; 4], b_lin, 1.0, 0.0)
                 } else {
@@ -6199,7 +6232,7 @@ impl SoftwareRenderer {
                         clip,
                     );
                     let mid_w: f32 = rw - bw_r * 2.0;
-                    if mid_w > 0.0 && color.get_a() > 0 {
+                    if mid_w > 0.0 && color.get_alpha() > 0 {
                         shaded_fast += Self::fill_rect_clipped(
                             band,
                             Rect::new(rx + bw_r, ry + bw_r, mid_w, mid_h),
@@ -6238,21 +6271,21 @@ impl SoftwareRenderer {
         let has_interior: bool = iy0 < iy1 && ix0 < ix1;
         let has_center_band: bool = cx0 < cx1;
         let fill_lin: [f32; 4] = [
-            SRGB_TO_LIN_LUT[color.get_r() as usize],
-            SRGB_TO_LIN_LUT[color.get_g() as usize],
-            SRGB_TO_LIN_LUT[color.get_b() as usize],
-            (color.get_a() as f32) / 255.0,
+            SRGB_TO_LIN_LUT[color.get_red() as usize],
+            SRGB_TO_LIN_LUT[color.get_green() as usize],
+            SRGB_TO_LIN_LUT[color.get_blue() as usize],
+            (color.get_alpha() as f32) / 255.0,
         ];
         let bc: Color = border.get_color();
         let border_lin: [f32; 4] = [
-            SRGB_TO_LIN_LUT[bc.get_r() as usize],
-            SRGB_TO_LIN_LUT[bc.get_g() as usize],
-            SRGB_TO_LIN_LUT[bc.get_b() as usize],
-            (bc.get_a() as f32) / 255.0,
+            SRGB_TO_LIN_LUT[bc.get_red() as usize],
+            SRGB_TO_LIN_LUT[bc.get_green() as usize],
+            SRGB_TO_LIN_LUT[bc.get_blue() as usize],
+            (bc.get_alpha() as f32) / 255.0,
         ];
         let interior_luts: Option<[[u8; 256]; 4]> = if has_interior
-            && color.get_a() > 0
-            && color.get_a() < 255
+            && color.get_alpha() > 0
+            && color.get_alpha() < 255
             && ((ix1 - ix0) as usize).saturating_mul((iy1 - iy0) as usize) >= 512
         {
             Some(build_linear_blend_luts(color))
@@ -6261,24 +6294,24 @@ impl SoftwareRenderer {
         };
         let mut shaded: usize = 0;
         if has_interior {
-            for y in y0..iy0 {
-                let py: f32 = (y as f32) + 0.5 - cy;
+            for pos_y in y0..iy0 {
+                let py: f32 = (pos_y as f32) + 0.5 - cy;
                 let box_geom: (f32, f32, f32, f32) = (cx, py, half_w, half_h);
                 if has_center_band {
                     shaded += Self::raster_rounded_corner_band_row(
                         band,
-                        y,
+                        pos_y,
                         (x0, cx0, cx1, x1),
                         box_geom,
                         radius,
                         (color, border, fill_lin, border_lin),
                         (interior_luts.as_ref(), aa),
                     );
-                } else if let Some(row) = band.row_slice_mut(y) {
-                    for x in x0..x1 {
+                } else if let Some(row) = band.row_slice_mut(pos_y) {
+                    for pos_x in x0..x1 {
                         shaded += Self::shade_rounded_pixel_row(
                             row,
-                            x,
+                            pos_x,
                             box_geom,
                             radius,
                             (color, border, fill_lin, border_lin),
@@ -6322,9 +6355,10 @@ impl SoftwareRenderer {
                 let right_slice: &[EdgeBlendSample] = &right_strip[..right_len];
                 let edge_shaded: usize = left_shaded + right_shaded;
                 let has_edges: bool = left_len > 0 || right_len > 0;
-                let fill_visible: bool = color.get_a() > 0;
-                let fill_opaque: bool = color.get_a() == 255;
-                let fill_rgba: [u8; 4] = [color.get_r(), color.get_g(), color.get_b(), 255];
+                let fill_visible: bool = color.get_alpha() > 0;
+                let fill_opaque: bool = color.get_alpha() == 255;
+                let fill_rgba: [u8; 4] =
+                    [color.get_red(), color.get_green(), color.get_blue(), 255];
                 let interior_span: usize = (ix1 - ix0) as usize;
                 let ix0_b: usize = (ix0 as usize) * 4;
                 let ix1_b: usize = (ix1 as usize) * 4;
@@ -6352,15 +6386,16 @@ impl SoftwareRenderer {
                     }
                 }
             } else {
-                let fill_visible: bool = color.get_a() > 0;
-                let fill_opaque: bool = color.get_a() == 255;
-                let fill_rgba: [u8; 4] = [color.get_r(), color.get_g(), color.get_b(), 255];
+                let fill_visible: bool = color.get_alpha() > 0;
+                let fill_opaque: bool = color.get_alpha() == 255;
+                let fill_rgba: [u8; 4] =
+                    [color.get_red(), color.get_green(), color.get_blue(), 255];
                 let interior_span: usize = (ix1 - ix0) as usize;
                 let ix0_b: usize = (ix0 as usize) * 4;
                 let ix1_b: usize = (ix1 as usize) * 4;
                 if let Some((rows_buf, row_stride)) = band.rows_slice_mut(iy0, iy1) {
-                    for (y, row) in (iy0..iy1).zip(rows_buf.chunks_exact_mut(row_stride)) {
-                        let py: f32 = (y as f32) + 0.5 - cy;
+                    for (coord_y, row) in (iy0..iy1).zip(rows_buf.chunks_exact_mut(row_stride)) {
+                        let py: f32 = (coord_y as f32) + 0.5 - cy;
                         let box_geom: (f32, f32, f32, f32) = (cx, py, half_w, half_h);
                         if fill_visible {
                             if fill_opaque {
@@ -6372,20 +6407,20 @@ impl SoftwareRenderer {
                             }
                             shaded += interior_span;
                         }
-                        for x in x0..ix0 {
+                        for coord_x in x0..ix0 {
                             shaded += Self::shade_rounded_pixel_row(
                                 row,
-                                x,
+                                coord_x,
                                 box_geom,
                                 radius,
                                 (color, border, fill_lin, border_lin),
                                 aa,
                             );
                         }
-                        for x in ix1..x1 {
+                        for sample_x in ix1..x1 {
                             shaded += Self::shade_rounded_pixel_row(
                                 row,
-                                x,
+                                sample_x,
                                 box_geom,
                                 radius,
                                 (color, border, fill_lin, border_lin),
@@ -6395,24 +6430,24 @@ impl SoftwareRenderer {
                     }
                 }
             }
-            for y in iy1..y1 {
-                let py: f32 = (y as f32) + 0.5 - cy;
+            for sample_y in iy1..y1 {
+                let py: f32 = (sample_y as f32) + 0.5 - cy;
                 let box_geom: (f32, f32, f32, f32) = (cx, py, half_w, half_h);
                 if has_center_band {
                     shaded += Self::raster_rounded_corner_band_row(
                         band,
-                        y,
+                        sample_y,
                         (x0, cx0, cx1, x1),
                         box_geom,
                         radius,
                         (color, border, fill_lin, border_lin),
                         (interior_luts.as_ref(), aa),
                     );
-                } else if let Some(row) = band.row_slice_mut(y) {
-                    for x in x0..x1 {
+                } else if let Some(row) = band.row_slice_mut(sample_y) {
+                    for value_x in x0..x1 {
                         shaded += Self::shade_rounded_pixel_row(
                             row,
-                            x,
+                            value_x,
                             box_geom,
                             radius,
                             (color, border, fill_lin, border_lin),
@@ -6423,24 +6458,24 @@ impl SoftwareRenderer {
             }
             return shaded;
         }
-        for y in y0..y1 {
-            let py: f32 = (y as f32) + 0.5 - cy;
+        for value_y in y0..y1 {
+            let py: f32 = (value_y as f32) + 0.5 - cy;
             let box_geom: (f32, f32, f32, f32) = (cx, py, half_w, half_h);
             if has_center_band {
                 shaded += Self::raster_rounded_corner_band_row(
                     band,
-                    y,
+                    value_y,
                     (x0, cx0, cx1, x1),
                     box_geom,
                     radius,
                     (color, border, fill_lin, border_lin),
                     (interior_luts.as_ref(), aa),
                 );
-            } else if let Some(row) = band.row_slice_mut(y) {
-                for x in x0..x1 {
+            } else if let Some(row) = band.row_slice_mut(value_y) {
+                for pos_x_primary in x0..x1 {
                     shaded += Self::shade_rounded_pixel_row(
                         row,
-                        x,
+                        pos_x_primary,
                         box_geom,
                         radius,
                         (color, border, fill_lin, border_lin),
@@ -6470,7 +6505,7 @@ impl SoftwareRenderer {
     #[inline(always)]
     fn raster_rounded_corner_band_row(
         band: &mut PixelBand<'_>,
-        y: u32,
+        pos_y: u32,
         x_bounds: (u32, u32, u32, u32),
         geom: (f32, f32, f32, f32),
         radius: CornerRadius,
@@ -6478,14 +6513,14 @@ impl SoftwareRenderer {
         opts: (Option<&[[u8; 256]; 4]>, AntialiasingMode),
     ) -> usize {
         let (interior_luts, aa): (Option<&[[u8; 256]; 4]>, AntialiasingMode) = opts;
-        let Some(row) = band.row_slice_mut(y) else {
+        let Some(row) = band.row_slice_mut(pos_y) else {
             return 0;
         };
         let (x0, cx0, cx1, x1): (u32, u32, u32, u32) = x_bounds;
         let (cx, py, half_w, half_h): (f32, f32, f32, f32) = geom;
         let (color, border, fill_lin, border_lin): (Color, Border, [f32; 4], [f32; 4]) =
             style_colors;
-        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_a() > 0;
+        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_alpha() > 0;
         let border_w: f32 = if has_border { border.get_width() } else { 0.0 };
         let inner_thresh: f32 = if has_border {
             -(border_w + 0.85)
@@ -6493,9 +6528,9 @@ impl SoftwareRenderer {
             -0.85
         };
         let py_abs: f32 = py.abs();
-        let fill_visible: bool = color.get_a() > 0;
-        let fill_opaque: bool = color.get_a() == 255;
-        let fill_rgba: [u8; 4] = [color.get_r(), color.get_g(), color.get_b(), 255];
+        let fill_visible: bool = color.get_alpha() > 0;
+        let fill_opaque: bool = color.get_alpha() == 255;
+        let fill_rgba: [u8; 4] = [color.get_red(), color.get_green(), color.get_blue(), 255];
         let mut shaded: usize = 0;
         if x0 < cx0 {
             let pure_left: bool = ((cx0 - 1) as f32) + 0.5 < cx;
@@ -6535,9 +6570,15 @@ impl SoftwareRenderer {
                     } else {
                         cx0
                     };
-                    for x in vis_l0..in_l0 {
-                        shaded +=
-                            Self::shade_rounded_pixel_row(row, x, geom, radius, style_colors, aa);
+                    for pos_x in vis_l0..in_l0 {
+                        shaded += Self::shade_rounded_pixel_row(
+                            row,
+                            pos_x,
+                            geom,
+                            radius,
+                            style_colors,
+                            aa,
+                        );
                     }
                     if in_l0 < cx0 && fill_visible {
                         let b0: usize = (in_l0 as usize) * 4;
@@ -6553,8 +6594,9 @@ impl SoftwareRenderer {
                     }
                 }
             } else {
-                for x in x0..cx0 {
-                    shaded += Self::shade_rounded_pixel_row(row, x, geom, radius, style_colors, aa);
+                for coord_x in x0..cx0 {
+                    shaded +=
+                        Self::shade_rounded_pixel_row(row, coord_x, geom, radius, style_colors, aa);
                 }
             }
         }
@@ -6608,14 +6650,21 @@ impl SoftwareRenderer {
                         }
                         shaded += (in_r1 - cx1) as usize;
                     }
-                    for x in in_r1..vis_r1 {
-                        shaded +=
-                            Self::shade_rounded_pixel_row(row, x, geom, radius, style_colors, aa);
+                    for sample_x in in_r1..vis_r1 {
+                        shaded += Self::shade_rounded_pixel_row(
+                            row,
+                            sample_x,
+                            geom,
+                            radius,
+                            style_colors,
+                            aa,
+                        );
                     }
                 }
             } else {
-                for x in cx1..x1 {
-                    shaded += Self::shade_rounded_pixel_row(row, x, geom, radius, style_colors, aa);
+                for value_x in cx1..x1 {
+                    shaded +=
+                        Self::shade_rounded_pixel_row(row, value_x, geom, radius, style_colors, aa);
                 }
             }
         }
@@ -6634,7 +6683,7 @@ impl SoftwareRenderer {
                 let mixed: Color = composite_fill_and_border_precomputed(
                     fill_lin, border_lin, outer_cov, inner_cov,
                 );
-                if mixed.get_a() > 0 {
+                if mixed.get_alpha() > 0 {
                     fill_span_linear_slice(&mut row[b0..b1], mixed);
                 }
                 shaded += (cx1 - cx0) as usize;
@@ -6670,7 +6719,7 @@ impl SoftwareRenderer {
     #[inline(always)]
     fn shade_rounded_pixel_row(
         row: &mut [u8],
-        x: u32,
+        pos_x: u32,
         geom: (f32, f32, f32, f32),
         radius: CornerRadius,
         style_colors: (Color, Border, [f32; 4], [f32; 4]),
@@ -6680,7 +6729,7 @@ impl SoftwareRenderer {
         let (color, border, fill_lin, border_lin): (Color, Border, [f32; 4], [f32; 4]) =
             style_colors;
         let fill_rgb: [f32; 3] = [fill_lin[0], fill_lin[1], fill_lin[2]];
-        let px: f32 = (x as f32) + 0.5 - cx;
+        let px: f32 = (pos_x as f32) + 0.5 - cx;
         let corner_r: f32 = quadrant_corner_radius(radius, px, py)
             .min(half_w)
             .min(half_h);
@@ -6688,12 +6737,12 @@ impl SoftwareRenderer {
         if dist > 0.85 {
             return 0;
         }
-        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_a() > 0;
-        let bw: f32 = if has_border { border.get_width() } else { 0.0 };
+        let has_border: bool = border.get_width() > 0.0 && border.get_color().get_alpha() > 0;
+        let border_width: f32 = if has_border { border.get_width() } else { 0.0 };
         if !has_border {
             if dist < -0.85 {
-                if color.get_a() > 0 {
-                    blend_row_pixel_linear_precomputed(row, x, color, fill_rgb);
+                if color.get_alpha() > 0 {
+                    blend_row_pixel_linear_precomputed(row, pos_x, color, fill_rgb);
                     return 1;
                 }
                 return 0;
@@ -6707,23 +6756,23 @@ impl SoftwareRenderer {
             } else {
                 sdf_coverage(dist, aa)
             };
-            if outer_cov > 0.0 && color.get_a() > 0 {
-                let alpha_f: f32 = ((color.get_a() as f32) * (1.0 / 255.0)) * outer_cov;
-                blend_row_pixel_f32_precomputed(row, x, color, fill_rgb, alpha_f);
+            if outer_cov > 0.0 && color.get_alpha() > 0 {
+                let alpha_f: f32 = ((color.get_alpha() as f32) * (1.0 / 255.0)) * outer_cov;
+                blend_row_pixel_f32_precomputed(row, pos_x, color, fill_rgb, alpha_f);
                 return 1;
             }
             return 0;
         }
-        if dist < -(bw + 0.85) {
-            if color.get_a() > 0 {
-                blend_row_pixel_linear_precomputed(row, x, color, fill_rgb);
+        if dist < -(border_width + 0.85) {
+            if color.get_alpha() > 0 {
+                blend_row_pixel_linear_precomputed(row, pos_x, color, fill_rgb);
                 return 1;
             }
             return 0;
         }
-        let inner_hw: f32 = (half_w - bw).max(0.0);
-        let inner_hh: f32 = (half_h - bw).max(0.0);
-        let inner_r: f32 = (corner_r - bw).max(0.0);
+        let inner_hw: f32 = (half_w - border_width).max(0.0);
+        let inner_hh: f32 = (half_h - border_width).max(0.0);
+        let inner_r: f32 = (corner_r - border_width).max(0.0);
         let inner_dist: f32 = if inner_hw > 0.0 && inner_hh > 0.0 {
             rounded_box_sdf(px, py, inner_hw, inner_hh, inner_r)
         } else {
@@ -6731,7 +6780,7 @@ impl SoftwareRenderer {
         };
         if dist < -0.85 && inner_dist > 0.85 {
             let border_rgb: [f32; 3] = [border_lin[0], border_lin[1], border_lin[2]];
-            blend_row_pixel_linear_precomputed(row, x, border.get_color(), border_rgb);
+            blend_row_pixel_linear_precomputed(row, pos_x, border.get_color(), border_rgb);
             return 1;
         }
         let in_corner_zone: bool = aa != AntialiasingMode::None
@@ -6739,7 +6788,7 @@ impl SoftwareRenderer {
             && px.abs() > (half_w - corner_r - 1.5)
             && py.abs() > (half_h - corner_r - 1.5);
         let (outer_cov, inner_cov): (f32, f32) = if in_corner_zone {
-            rounded_box_supersampled_coverage(px, py, half_w, half_h, corner_r, bw)
+            rounded_box_supersampled_coverage(px, py, half_w, half_h, corner_r, border_width)
         } else {
             let oc: f32 = sdf_coverage(dist, aa);
             if oc <= 0.0 {
@@ -6757,13 +6806,13 @@ impl SoftwareRenderer {
         }
         let mixed: Color =
             composite_fill_and_border_precomputed(fill_lin, border_lin, outer_cov, inner_cov);
-        if mixed.get_a() > 0 {
+        if mixed.get_alpha() > 0 {
             let mixed_rgb: [f32; 3] = [
-                SRGB_TO_LIN_LUT[mixed.get_r() as usize],
-                SRGB_TO_LIN_LUT[mixed.get_g() as usize],
-                SRGB_TO_LIN_LUT[mixed.get_b() as usize],
+                SRGB_TO_LIN_LUT[mixed.get_red() as usize],
+                SRGB_TO_LIN_LUT[mixed.get_green() as usize],
+                SRGB_TO_LIN_LUT[mixed.get_blue() as usize],
             ];
-            blend_row_pixel_linear_precomputed(row, x, mixed, mixed_rgb);
+            blend_row_pixel_linear_precomputed(row, pos_x, mixed, mixed_rgb);
             return 1;
         }
         0
@@ -6788,26 +6837,26 @@ impl SoftwareRenderer {
         sample: Color,
         cov: f32,
     ) -> usize {
-        let (sx0, sx1, y): (u32, u32, u32) = coords;
+        let (sx0, sx1, pos_y): (u32, u32, u32) = coords;
         if sx0 >= sx1 || cov <= 0.0 {
             return 0;
         }
-        let alpha_f: f32 = ((sample.get_a() as f32) * (1.0 / 255.0)) * cov;
+        let alpha_f: f32 = ((sample.get_alpha() as f32) * (1.0 / 255.0)) * cov;
         if alpha_f >= 0.9995 {
             band.fill_span(
                 sx0,
                 sx1,
-                y,
-                Color::new(sample.get_r(), sample.get_g(), sample.get_b(), 255),
+                pos_y,
+                Color::new(sample.get_red(), sample.get_green(), sample.get_blue(), 255),
             );
         } else if alpha_f > 0.0005 {
-            band.blend_shadow_span_const_alpha(sx0, sx1, y, sample, alpha_f);
+            band.blend_shadow_span_const_alpha(sx0, sx1, pos_y, sample, alpha_f);
         } else if alpha_f > 0.0002
-            && let Some(row) = band.row_slice_mut(y)
+            && let Some(row) = band.row_slice_mut(pos_y)
         {
-            let y_term: f32 = (y as f32) * 0.005_837_15;
-            for x in sx0..sx1 {
-                blend_gradient_row_pixel(row, x, y_term, sample, cov);
+            let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+            for pos_x in sx0..sx1 {
+                blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
             }
         }
         (sx1 - sx0) as usize
@@ -6843,39 +6892,39 @@ impl SoftwareRenderer {
         if byte_end > row.len() {
             return 0;
         }
-        let sr_f: f32 = start_c.get_r() as f32;
-        let sg_f: f32 = start_c.get_g() as f32;
-        let sb_f: f32 = start_c.get_b() as f32;
-        let er_f: f32 = end_c.get_r() as f32;
-        let eg_f: f32 = end_c.get_g() as f32;
-        let eb_f: f32 = end_c.get_b() as f32;
-        let both_opaque: bool = start_c.get_a() == 255 && end_c.get_a() == 255;
+        let sr_f: f32 = start_c.get_red() as f32;
+        let sg_f: f32 = start_c.get_green() as f32;
+        let sb_f: f32 = start_c.get_blue() as f32;
+        let er_f: f32 = end_c.get_red() as f32;
+        let eg_f: f32 = end_c.get_green() as f32;
+        let eb_f: f32 = end_c.get_blue() as f32;
+        let both_opaque: bool = start_c.get_alpha() == 255 && end_c.get_alpha() == 255;
         let mut t_cur: f32 = t_start;
         if both_opaque && cov >= 0.9995 {
             let chunks: &mut [[u8; 4]] = row[byte_start..byte_end].as_chunks_mut::<4>().0;
             for px in chunks.iter_mut() {
-                let f: f32 = t_cur.clamp(0.0, 1.0);
-                let inv: f32 = 1.0 - f;
-                px[0] = (sr_f * inv + er_f * f + 0.5) as u8;
-                px[1] = (sg_f * inv + eg_f * f + 0.5) as u8;
-                px[2] = (sb_f * inv + eb_f * f + 0.5) as u8;
+                let factor_val: f32 = t_cur.clamp(0.0, 1.0);
+                let inv: f32 = 1.0 - factor_val;
+                px[0] = (sr_f * inv + er_f * factor_val + 0.5) as u8;
+                px[1] = (sg_f * inv + eg_f * factor_val + 0.5) as u8;
+                px[2] = (sb_f * inv + eb_f * factor_val + 0.5) as u8;
                 px[3] = 255;
                 t_cur += dt_dx;
             }
             return (sx1 - sx0) as usize;
         }
-        let sa_f: f32 = start_c.get_a() as f32;
-        let ea_f: f32 = end_c.get_a() as f32;
-        for x in sx0..sx1 {
-            let f: f32 = t_cur.clamp(0.0, 1.0);
-            let inv: f32 = 1.0 - f;
+        let sa_f: f32 = start_c.get_alpha() as f32;
+        let ea_f: f32 = end_c.get_alpha() as f32;
+        for pos_x in sx0..sx1 {
+            let callback_ref: f32 = t_cur.clamp(0.0, 1.0);
+            let inv: f32 = 1.0 - callback_ref;
             let sample: Color = Color::new(
-                (sr_f * inv + er_f * f + 0.5) as u8,
-                (sg_f * inv + eg_f * f + 0.5) as u8,
-                (sb_f * inv + eb_f * f + 0.5) as u8,
-                (sa_f * inv + ea_f * f + 0.5) as u8,
+                (sr_f * inv + er_f * callback_ref + 0.5) as u8,
+                (sg_f * inv + eg_f * callback_ref + 0.5) as u8,
+                (sb_f * inv + eb_f * callback_ref + 0.5) as u8,
+                (sa_f * inv + ea_f * callback_ref + 0.5) as u8,
             );
-            blend_gradient_row_pixel(row, x, y_term, sample, cov);
+            blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
             t_cur += dt_dx;
         }
         (sx1 - sx0) as usize
@@ -6948,11 +6997,11 @@ impl SoftwareRenderer {
         let rect_y: f32 = rect.get_y();
         let mut shaded: usize = 0;
         if is_vertical {
-            for y in y0..iy0 {
-                let py: f32 = (y as f32) + 0.5 - cy;
-                let ny: f32 = ((y as f32) - rect_y) * inv_h;
-                let t: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
-                let sample: Color = start_c.lerp(end_c, t);
+            for pos_y in y0..iy0 {
+                let py: f32 = (pos_y as f32) + 0.5 - cy;
+                let ny: f32 = ((pos_y as f32) - rect_y) * inv_h;
+                let blend_factor: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
+                let sample: Color = start_c.lerp(end_c, blend_factor);
                 let dist_y: f32 = py.abs() - half_h;
                 let mid_cov: f32 = if dist_y > 0.85 {
                     0.0
@@ -6963,45 +7012,46 @@ impl SoftwareRenderer {
                 };
                 if cx0 < cx1 && mid_cov > 0.0 {
                     shaded +=
-                        Self::fill_vertical_gradient_span(band, (cx0, cx1, y), sample, mid_cov);
+                        Self::fill_vertical_gradient_span(band, (cx0, cx1, pos_y), sample, mid_cov);
                 }
                 if (x0 < cx0 || cx1 < x1)
-                    && let Some(row) = band.row_slice_mut(y)
+                    && let Some(row) = band.row_slice_mut(pos_y)
                 {
-                    let y_term: f32 = (y as f32) * 0.005_837_15;
-                    for x in x0..cx0 {
-                        let px: f32 = (x as f32) + 0.5 - cx;
+                    let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+                    for pos_x in x0..cx0 {
+                        let px: f32 = (pos_x as f32) + 0.5 - cx;
                         let cov: f32 =
                             gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                         if cov > 0.0 {
-                            blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                            blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
                             shaded += 1;
                         }
                     }
-                    for x in cx1..x1 {
-                        let px: f32 = (x as f32) + 0.5 - cx;
+                    for coord_x in cx1..x1 {
+                        let px: f32 = (coord_x as f32) + 0.5 - cx;
                         let cov: f32 =
                             gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                         if cov > 0.0 {
-                            blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                            blend_gradient_row_pixel(row, coord_x, y_term, sample, cov);
                             shaded += 1;
                         }
                     }
                 }
             }
-            for y in iy0..iy1 {
-                let ny: f32 = ((y as f32) - rect_y) * inv_h;
-                let t: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
-                let sample: Color = start_c.lerp(end_c, t);
+            for coord_y in iy0..iy1 {
+                let ny: f32 = ((coord_y as f32) - rect_y) * inv_h;
+                let time_step: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
+                let sample: Color = start_c.lerp(end_c, time_step);
                 if ix0 < ix1 {
-                    shaded += Self::fill_vertical_gradient_span(band, (ix0, ix1, y), sample, 1.0);
+                    shaded +=
+                        Self::fill_vertical_gradient_span(band, (ix0, ix1, coord_y), sample, 1.0);
                 }
                 if (x0 < ix0 || ix1 < x1)
-                    && let Some(row) = band.row_slice_mut(y)
+                    && let Some(row) = band.row_slice_mut(coord_y)
                 {
-                    let y_term: f32 = (y as f32) * 0.005_837_15;
-                    for x in x0..ix0 {
-                        let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+                    let y_term: f32 = (coord_y as f32) * 0.005_837_15;
+                    for sample_x in x0..ix0 {
+                        let dist: f32 = ((sample_x as f32) + 0.5 - cx).abs() - half_w;
                         if dist <= 0.85 {
                             let cov: f32 = if dist < -0.85 {
                                 1.0
@@ -7009,13 +7059,13 @@ impl SoftwareRenderer {
                                 sdf_coverage(dist, aa)
                             };
                             if cov > 0.0 {
-                                blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                                blend_gradient_row_pixel(row, sample_x, y_term, sample, cov);
                                 shaded += 1;
                             }
                         }
                     }
-                    for x in ix1..x1 {
-                        let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+                    for value_x in ix1..x1 {
+                        let dist: f32 = ((value_x as f32) + 0.5 - cx).abs() - half_w;
                         if dist <= 0.85 {
                             let cov: f32 = if dist < -0.85 {
                                 1.0
@@ -7023,18 +7073,18 @@ impl SoftwareRenderer {
                                 sdf_coverage(dist, aa)
                             };
                             if cov > 0.0 {
-                                blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                                blend_gradient_row_pixel(row, value_x, y_term, sample, cov);
                                 shaded += 1;
                             }
                         }
                     }
                 }
             }
-            for y in iy1..y1 {
-                let py: f32 = (y as f32) + 0.5 - cy;
-                let ny: f32 = ((y as f32) - rect_y) * inv_h;
-                let t: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
-                let sample: Color = start_c.lerp(end_c, t);
+            for sample_y in iy1..y1 {
+                let py: f32 = (sample_y as f32) + 0.5 - cy;
+                let ny: f32 = ((sample_y as f32) - rect_y) * inv_h;
+                let token_val: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
+                let sample: Color = start_c.lerp(end_c, token_val);
                 let dist_y: f32 = py.abs() - half_h;
                 let mid_cov: f32 = if dist_y > 0.85 {
                     0.0
@@ -7044,28 +7094,32 @@ impl SoftwareRenderer {
                     sdf_coverage(dist_y, aa)
                 };
                 if cx0 < cx1 && mid_cov > 0.0 {
-                    shaded +=
-                        Self::fill_vertical_gradient_span(band, (cx0, cx1, y), sample, mid_cov);
+                    shaded += Self::fill_vertical_gradient_span(
+                        band,
+                        (cx0, cx1, sample_y),
+                        sample,
+                        mid_cov,
+                    );
                 }
                 if (x0 < cx0 || cx1 < x1)
-                    && let Some(row) = band.row_slice_mut(y)
+                    && let Some(row) = band.row_slice_mut(sample_y)
                 {
-                    let y_term: f32 = (y as f32) * 0.005_837_15;
-                    for x in x0..cx0 {
-                        let px: f32 = (x as f32) + 0.5 - cx;
+                    let y_term: f32 = (sample_y as f32) * 0.005_837_15;
+                    for pos_x_primary in x0..cx0 {
+                        let px: f32 = (pos_x_primary as f32) + 0.5 - cx;
                         let cov: f32 =
                             gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                         if cov > 0.0 {
-                            blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                            blend_gradient_row_pixel(row, pos_x_primary, y_term, sample, cov);
                             shaded += 1;
                         }
                     }
-                    for x in cx1..x1 {
-                        let px: f32 = (x as f32) + 0.5 - cx;
+                    for pos_x_secondary in cx1..x1 {
+                        let px: f32 = (pos_x_secondary as f32) + 0.5 - cx;
                         let cov: f32 =
                             gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                         if cov > 0.0 {
-                            blend_gradient_row_pixel(row, x, y_term, sample, cov);
+                            blend_gradient_row_pixel(row, pos_x_secondary, y_term, sample, cov);
                             shaded += 1;
                         }
                     }
@@ -7073,14 +7127,14 @@ impl SoftwareRenderer {
             }
             return shaded;
         }
-        for y in y0..iy0 {
-            let Some(row) = band.row_slice_mut(y) else {
+        for value_y in y0..iy0 {
+            let Some(row) = band.row_slice_mut(value_y) else {
                 continue;
             };
-            let py: f32 = (y as f32) + 0.5 - cy;
-            let ny: f32 = ((y as f32) - rect_y) * inv_h;
+            let py: f32 = (value_y as f32) + 0.5 - cy;
+            let ny: f32 = ((value_y as f32) - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (y as f32) * 0.005_837_15;
+            let y_term: f32 = (value_y as f32) * 0.005_837_15;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = if dist_y > 0.85 {
                 0.0
@@ -7098,36 +7152,48 @@ impl SoftwareRenderer {
                     (start_c, end_c),
                 );
             }
-            for x in x0..cx0 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_next in x0..cx0 {
+                let px: f32 = (pos_x_next as f32) + 0.5 - cx;
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                    let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                    blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                    let nx: f32 = ((pos_x_next as f32) - rect_x) * inv_w;
+                    let target_val: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                    blend_gradient_row_pixel(
+                        row,
+                        pos_x_next,
+                        y_term,
+                        start_c.lerp(end_c, target_val),
+                        cov,
+                    );
                     shaded += 1;
                 }
             }
-            for x in cx1..x1 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_alt in cx1..x1 {
+                let px: f32 = (pos_x_alt as f32) + 0.5 - cx;
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                    let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                    blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                    let nx: f32 = ((pos_x_alt as f32) - rect_x) * inv_w;
+                    let blend_factor_primary: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                    blend_gradient_row_pixel(
+                        row,
+                        pos_x_alt,
+                        y_term,
+                        start_c.lerp(end_c, blend_factor_primary),
+                        cov,
+                    );
                     shaded += 1;
                 }
             }
         }
-        for y in iy0..iy1 {
-            let Some(row) = band.row_slice_mut(y) else {
+        for pos_y_primary in iy0..iy1 {
+            let Some(row) = band.row_slice_mut(pos_y_primary) else {
                 continue;
             };
-            let ny: f32 = ((y as f32) - rect_y) * inv_h;
+            let ny: f32 = ((pos_y_primary as f32) - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (y as f32) * 0.005_837_15;
+            let y_term: f32 = (pos_y_primary as f32) * 0.005_837_15;
             if ix0 < ix1 {
                 let t_start: f32 = (((ix0 as f32) - rect_x) * inv_w - 0.5) * dir_x + y_bias;
                 shaded += Self::fill_angled_gradient_span(
@@ -7137,8 +7203,8 @@ impl SoftwareRenderer {
                     (start_c, end_c),
                 );
             }
-            for x in x0..ix0 {
-                let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+            for pos_x_inner in x0..ix0 {
+                let dist: f32 = ((pos_x_inner as f32) + 0.5 - cx).abs() - half_w;
                 if dist <= 0.85 {
                     let cov: f32 = if dist < -0.85 {
                         1.0
@@ -7146,15 +7212,22 @@ impl SoftwareRenderer {
                         sdf_coverage(dist, aa)
                     };
                     if cov > 0.0 {
-                        let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                        let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                        blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                        let nx: f32 = ((pos_x_inner as f32) - rect_x) * inv_w;
+                        let blend_factor_secondary: f32 =
+                            ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                        blend_gradient_row_pixel(
+                            row,
+                            pos_x_inner,
+                            y_term,
+                            start_c.lerp(end_c, blend_factor_secondary),
+                            cov,
+                        );
                         shaded += 1;
                     }
                 }
             }
-            for x in ix1..x1 {
-                let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+            for pos_x_local in ix1..x1 {
+                let dist: f32 = ((pos_x_local as f32) + 0.5 - cx).abs() - half_w;
                 if dist <= 0.85 {
                     let cov: f32 = if dist < -0.85 {
                         1.0
@@ -7162,22 +7235,28 @@ impl SoftwareRenderer {
                         sdf_coverage(dist, aa)
                     };
                     if cov > 0.0 {
-                        let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                        let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                        blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                        let nx: f32 = ((pos_x_local as f32) - rect_x) * inv_w;
+                        let blend_factor_next: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                        blend_gradient_row_pixel(
+                            row,
+                            pos_x_local,
+                            y_term,
+                            start_c.lerp(end_c, blend_factor_next),
+                            cov,
+                        );
                         shaded += 1;
                     }
                 }
             }
         }
-        for y in iy1..y1 {
-            let Some(row) = band.row_slice_mut(y) else {
+        for pos_y_secondary in iy1..y1 {
+            let Some(row) = band.row_slice_mut(pos_y_secondary) else {
                 continue;
             };
-            let py: f32 = (y as f32) + 0.5 - cy;
-            let ny: f32 = ((y as f32) - rect_y) * inv_h;
+            let py: f32 = (pos_y_secondary as f32) + 0.5 - cy;
+            let ny: f32 = ((pos_y_secondary as f32) - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (y as f32) * 0.005_837_15;
+            let y_term: f32 = (pos_y_secondary as f32) * 0.005_837_15;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = if dist_y > 0.85 {
                 0.0
@@ -7195,25 +7274,37 @@ impl SoftwareRenderer {
                     (start_c, end_c),
                 );
             }
-            for x in x0..cx0 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_cur in x0..cx0 {
+                let px: f32 = (pos_x_cur as f32) + 0.5 - cx;
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                    let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                    blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                    let nx: f32 = ((pos_x_cur as f32) - rect_x) * inv_w;
+                    let blend_factor_alt: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                    blend_gradient_row_pixel(
+                        row,
+                        pos_x_cur,
+                        y_term,
+                        start_c.lerp(end_c, blend_factor_alt),
+                        cov,
+                    );
                     shaded += 1;
                 }
             }
-            for x in cx1..x1 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_slot in cx1..x1 {
+                let px: f32 = (pos_x_slot as f32) + 0.5 - cx;
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((x as f32) - rect_x) * inv_w;
-                    let t: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
-                    blend_gradient_row_pixel(row, x, y_term, start_c.lerp(end_c, t), cov);
+                    let nx: f32 = ((pos_x_slot as f32) - rect_x) * inv_w;
+                    let blend_factor_inner: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
+                    blend_gradient_row_pixel(
+                        row,
+                        pos_x_slot,
+                        y_term,
+                        start_c.lerp(end_c, blend_factor_inner),
+                        cov,
+                    );
                     shaded += 1;
                 }
             }
@@ -7234,9 +7325,9 @@ impl SoftwareRenderer {
     ///
     /// - `(u32, u32)` - Opaque X span safely skippable on row `y`.
     #[must_use]
-    fn shadow_row_cutout(y: u32, cutouts: (Rect, Rect), x0: u32, x1: u32) -> (u32, u32) {
+    fn shadow_row_cutout(pos_y: u32, cutouts: (Rect, Rect), x0: u32, x1: u32) -> (u32, u32) {
         let (cut_h, cut_v): (Rect, Rect) = cutouts;
-        let yf: f32 = (y as f32) + 0.5;
+        let yf: f32 = (pos_y as f32) + 0.5;
         if cut_h.get_width() > 0.0
             && cut_h.get_height() > 0.0
             && yf >= cut_h.get_y()
@@ -7263,7 +7354,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
-    /// - `&ShadowRenderCtx` - Shared shadow geometry and color context.
+    /// - `&ShadowRenderContext` - Shared shadow geometry and color context.
     /// - `u32` - Global physical Y row coordinate.
     /// - `(u32, u32)` - Opaque cutout interval `(cut0, cut1)` on row `y`.
     /// - `f32` - Constant middle-span shadow opacity `mid_alpha`.
@@ -7274,8 +7365,8 @@ impl SoftwareRenderer {
     #[inline(always)]
     fn raster_shadow_middle_span(
         band: &mut PixelBand<'_>,
-        ctx: &ShadowRenderCtx,
-        y: u32,
+        ctx: &ShadowRenderContext,
+        pos_y: u32,
         cutout: (u32, u32),
         mid_alpha: f32,
     ) -> usize {
@@ -7289,16 +7380,16 @@ impl SoftwareRenderer {
         if cut0 < cut1 {
             let m0_end: u32 = cut0.min(sx1);
             if sx0 < m0_end {
-                band.blend_shadow_span_const_alpha(sx0, m0_end, y, ctx.color, mid_alpha);
+                band.blend_shadow_span_const_alpha(sx0, m0_end, pos_y, ctx.color, mid_alpha);
                 shaded += (m0_end - sx0) as usize;
             }
             let m1_start: u32 = cut1.max(sx0);
             if m1_start < sx1 {
-                band.blend_shadow_span_const_alpha(m1_start, sx1, y, ctx.color, mid_alpha);
+                band.blend_shadow_span_const_alpha(m1_start, sx1, pos_y, ctx.color, mid_alpha);
                 shaded += (sx1 - m1_start) as usize;
             }
         } else {
-            band.blend_shadow_span_const_alpha(sx0, sx1, y, ctx.color, mid_alpha);
+            band.blend_shadow_span_const_alpha(sx0, sx1, pos_y, ctx.color, mid_alpha);
             shaded += (sx1 - sx0) as usize;
         }
         shaded
@@ -7309,7 +7400,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
-    /// - `&ShadowRenderCtx` - Shared shadow geometry and color context.
+    /// - `&ShadowRenderContext` - Shared shadow geometry and color context.
     /// - `u32` - Global physical Y row coordinate.
     /// - `(Rect, Rect)` - Opaque cutout rectangles `(cut_h, cut_v)`.
     ///
@@ -7318,13 +7409,13 @@ impl SoftwareRenderer {
     /// - `usize` - Shaded pixel count on row `y`.
     fn raster_shadow_corner_row_symmetric(
         band: &mut PixelBand<'_>,
-        ctx: &ShadowRenderCtx,
-        y: u32,
+        ctx: &ShadowRenderContext,
+        pos_y: u32,
         cutouts: (Rect, Rect),
     ) -> usize {
-        let py: f32 = (y as f32) + 0.5 - ctx.cy;
+        let py: f32 = (pos_y as f32) + 0.5 - ctx.cy;
         let py_abs: f32 = py.abs();
-        let (cut0, cut1): (u32, u32) = Self::shadow_row_cutout(y, cutouts, ctx.x0, ctx.x1);
+        let (cut0, cut1): (u32, u32) = Self::shadow_row_cutout(pos_y, cutouts, ctx.x0, ctx.x1);
         let mut shaded: usize = 0;
         if ctx.has_mid_x {
             let dist_y: f32 = py_abs - ctx.half_h;
@@ -7333,7 +7424,7 @@ impl SoftwareRenderer {
             } else {
                 0.0
             };
-            shaded += Self::raster_shadow_middle_span(band, ctx, y, (cut0, cut1), mid_alpha);
+            shaded += Self::raster_shadow_middle_span(band, ctx, pos_y, (cut0, cut1), mid_alpha);
         }
         let (la0, la1): (u32, u32) = active_span_bounds(ctx.x0, ctx.lx1, cut0, cut1);
         let (ra0, ra1): (u32, u32) = active_span_bounds(ctx.rx0, ctx.x1, cut0, cut1);
@@ -7365,12 +7456,12 @@ impl SoftwareRenderer {
                 return shaded;
             }
         }
-        let Some(row) = band.row_slice_mut(y) else {
+        let Some(row) = band.row_slice_mut(pos_y) else {
             return shaded;
         };
         let sdf_geom: (f32, f32, f32, f32) =
             (ctx.half_w, ctx.uniform_r, ctx.cutoff, ctx.cutoff_r_safe_sq);
-        let y_term: f32 = (y as f32) * 0.005_837_15;
+        let y_term: f32 = (pos_y as f32) * 0.005_837_15;
         let x0_i: i32 = ctx.x0 as i32;
         let lx1_i: i32 = ctx.lx1 as i32;
         let rx0_i: i32 = ctx.rx0 as i32;
@@ -7393,8 +7484,8 @@ impl SoftwareRenderer {
             if alpha_f <= 0.0005 {
                 continue;
             }
-            let a: f32 = alpha_f.clamp(0.0, 1.0);
-            if a >= 0.9995 {
+            let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+            if alpha_val >= 0.9995 {
                 if do_l {
                     let off: usize = (xl_i as usize) * 4;
                     row[off] = ctx.color_rgb[0];
@@ -7412,12 +7503,12 @@ impl SoftwareRenderer {
                     shaded += 1;
                 }
             } else {
-                let inv_a: f32 = 1.0 - a;
-                let sa_u32: u32 = (a * 255.0) as u32;
+                let inv_a: f32 = 1.0 - alpha_val;
+                let sa_u32: u32 = (alpha_val * 255.0) as u32;
                 let params: ShadowStripParams = ShadowStripParams {
-                    sr_a: ctx.lin_rgb[0] * a,
-                    sg_a: ctx.lin_rgb[1] * a,
-                    sb_a: ctx.lin_rgb[2] * a,
+                    sr_a: ctx.lin_rgb[0] * alpha_val,
+                    sg_a: ctx.lin_rgb[1] * alpha_val,
+                    sb_a: ctx.lin_rgb[2] * alpha_val,
                     inv_a,
                     sa_u32,
                     inv_a_u32: 255 - sa_u32,
@@ -7441,7 +7532,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
-    /// - `&ShadowRenderCtx` - Shared shadow geometry and color context.
+    /// - `&ShadowRenderContext` - Shared shadow geometry and color context.
     /// - `u32` - Upper global physical Y row coordinate (`y_t < y_b`).
     /// - `u32` - Lower mirrored global physical Y row coordinate (`y_b > y_t`).
     /// - `(Rect, Rect)` - Opaque cutout rectangles `(cut_h, cut_v)`.
@@ -7451,7 +7542,7 @@ impl SoftwareRenderer {
     /// - `usize` - Total shaded pixel count across both rows `y_t` and `y_b`.
     fn raster_shadow_corner_pair_symmetric(
         band: &mut PixelBand<'_>,
-        ctx: &ShadowRenderCtx,
+        ctx: &ShadowRenderContext,
         y_t: u32,
         y_b: u32,
         cutouts: (Rect, Rect),
@@ -7550,8 +7641,8 @@ impl SoftwareRenderer {
             if alpha_f <= 0.0005 {
                 continue;
             }
-            let a: f32 = alpha_f.clamp(0.0, 1.0);
-            if a >= 0.9995 {
+            let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+            if alpha_val >= 0.9995 {
                 if do_lt {
                     let off: usize = (xl_i as usize) * 4;
                     row_t[off] = ctx.color_rgb[0];
@@ -7585,12 +7676,12 @@ impl SoftwareRenderer {
                     shaded += 1;
                 }
             } else {
-                let inv_a: f32 = 1.0 - a;
-                let sa_u32: u32 = (a * 255.0) as u32;
+                let inv_a: f32 = 1.0 - alpha_val;
+                let sa_u32: u32 = (alpha_val * 255.0) as u32;
                 let params: ShadowStripParams = ShadowStripParams {
-                    sr_a: ctx.lin_rgb[0] * a,
-                    sg_a: ctx.lin_rgb[1] * a,
-                    sb_a: ctx.lin_rgb[2] * a,
+                    sr_a: ctx.lin_rgb[0] * alpha_val,
+                    sg_a: ctx.lin_rgb[1] * alpha_val,
+                    sb_a: ctx.lin_rgb[2] * alpha_val,
                     inv_a,
                     sa_u32,
                     inv_a_u32: 255 - sa_u32,
@@ -7622,7 +7713,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
-    /// - `&ShadowRenderCtx` - Shared shadow geometry and color context.
+    /// - `&ShadowRenderContext` - Shared shadow geometry and color context.
     /// - `CornerRadius` - Per-quadrant physical corner radii.
     /// - `u32` - Global physical Y row coordinate.
     /// - `(Rect, Rect)` - Opaque cutout rectangles `(cut_h, cut_v)`.
@@ -7632,14 +7723,14 @@ impl SoftwareRenderer {
     /// - `usize` - Shaded pixel count on row `y`.
     fn raster_shadow_corner_row_general(
         band: &mut PixelBand<'_>,
-        ctx: &ShadowRenderCtx,
+        ctx: &ShadowRenderContext,
         radius: CornerRadius,
-        y: u32,
+        pos_y: u32,
         cutouts: (Rect, Rect),
     ) -> usize {
-        let py: f32 = (y as f32) + 0.5 - ctx.cy;
+        let py: f32 = (pos_y as f32) + 0.5 - ctx.cy;
         let py_abs: f32 = py.abs();
-        let (cut0, cut1): (u32, u32) = Self::shadow_row_cutout(y, cutouts, ctx.x0, ctx.x1);
+        let (cut0, cut1): (u32, u32) = Self::shadow_row_cutout(pos_y, cutouts, ctx.x0, ctx.x1);
         let spans: [(u32, u32); 2] = if cut0 < cut1 {
             [(ctx.x0, cut0), (cut1, ctx.x1)]
         } else {
@@ -7653,12 +7744,12 @@ impl SoftwareRenderer {
             } else {
                 0.0
             };
-            shaded += Self::raster_shadow_middle_span(band, ctx, y, (cut0, cut1), mid_alpha);
+            shaded += Self::raster_shadow_middle_span(band, ctx, pos_y, (cut0, cut1), mid_alpha);
         }
-        let Some(row) = band.row_slice_mut(y) else {
+        let Some(row) = band.row_slice_mut(pos_y) else {
             return shaded;
         };
-        let y_term: f32 = (y as f32) * 0.005_837_15;
+        let y_term: f32 = (pos_y as f32) * 0.005_837_15;
         let r_l: f32 = (if py < 0.0 {
             radius.get_top_left()
         } else {
@@ -7691,8 +7782,8 @@ impl SoftwareRenderer {
             }
             if ctx.has_mid_x {
                 let l_end: u32 = rx1.min(ctx.lx1);
-                for x in rx0..l_end {
-                    let px: f32 = (x as f32) + 0.5 - ctx.cx;
+                for pos_x in rx0..l_end {
+                    let px: f32 = (pos_x as f32) + 0.5 - ctx.cx;
                     let dist: f32 = if px < 0.0 {
                         shadow_corner_dist_fast(px.abs(), qy_l, qy_l_sq, geom_l)
                     } else {
@@ -7704,7 +7795,7 @@ impl SoftwareRenderer {
                         if alpha_f > 0.0005 {
                             blend_shadow_row_pixel(
                                 row,
-                                x,
+                                pos_x,
                                 y_term,
                                 ctx.color_rgb,
                                 ctx.lin_rgb,
@@ -7715,8 +7806,8 @@ impl SoftwareRenderer {
                     }
                 }
                 let r_start: u32 = rx0.max(ctx.rx0);
-                for x in r_start..rx1 {
-                    let px: f32 = (x as f32) + 0.5 - ctx.cx;
+                for coord_x in r_start..rx1 {
+                    let px: f32 = (coord_x as f32) + 0.5 - ctx.cx;
                     let dist: f32 = if px < 0.0 {
                         shadow_corner_dist_fast(px.abs(), qy_l, qy_l_sq, geom_l)
                     } else {
@@ -7728,7 +7819,7 @@ impl SoftwareRenderer {
                         if alpha_f > 0.0005 {
                             blend_shadow_row_pixel(
                                 row,
-                                x,
+                                coord_x,
                                 y_term,
                                 ctx.color_rgb,
                                 ctx.lin_rgb,
@@ -7739,8 +7830,8 @@ impl SoftwareRenderer {
                     }
                 }
             } else {
-                for x in rx0..rx1 {
-                    let px: f32 = (x as f32) + 0.5 - ctx.cx;
+                for sample_x in rx0..rx1 {
+                    let px: f32 = (sample_x as f32) + 0.5 - ctx.cx;
                     let dist: f32 = if px < 0.0 {
                         shadow_corner_dist_fast(px.abs(), qy_l, qy_l_sq, geom_l)
                     } else {
@@ -7752,7 +7843,14 @@ impl SoftwareRenderer {
                     let alpha_f: f32 =
                         ctx.base_alpha * fast_gaussian_shadow_falloff(dist, ctx.inv_sigma);
                     if alpha_f > 0.0005 {
-                        blend_shadow_row_pixel(row, x, y_term, ctx.color_rgb, ctx.lin_rgb, alpha_f);
+                        blend_shadow_row_pixel(
+                            row,
+                            sample_x,
+                            y_term,
+                            ctx.color_rgb,
+                            ctx.lin_rgb,
+                            alpha_f,
+                        );
                         shaded += 1;
                     }
                 }
@@ -7766,7 +7864,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&mut PixelBand<'_>` - Target pixel band.
-    /// - `&ShadowRenderCtx` - Shared shadow geometry and color context.
+    /// - `&ShadowRenderContext` - Shared shadow geometry and color context.
     /// - `(u32, u32)` - Vertical interior row interval `(sy0, sy1)`.
     /// - `(Rect, Rect)` - Opaque cutout rectangles `(cut_h, cut_v)`.
     ///
@@ -7775,7 +7873,7 @@ impl SoftwareRenderer {
     /// - `usize` - Total shaded pixel count across `sy0..sy1`.
     fn raster_shadow_vertical_strips(
         band: &mut PixelBand<'_>,
-        ctx: &ShadowRenderCtx,
+        ctx: &ShadowRenderContext,
         y_span: (u32, u32),
         cutouts: (Rect, Rect),
     ) -> usize {
@@ -7836,13 +7934,14 @@ impl SoftwareRenderer {
                     let l_par_s: &[ShadowStripParams] = left_params.as_slice();
                     let r_hot_s: &mut [ShadowStripHot] = right_hot.as_mut_slice();
                     let r_par_s: &[ShadowStripParams] = right_params.as_slice();
-                    for y in sy0..sy1 {
-                        let Some(row) = band.row_slice_mut(y) else {
+                    for pos_y in sy0..sy1 {
+                        let Some(row) = band.row_slice_mut(pos_y) else {
                             continue;
                         };
-                        let y_term: f32 = (y as f32) * 0.005_837_15;
-                        let (cut0, cut1): (u32, u32) = const_cut
-                            .unwrap_or_else(|| Self::shadow_row_cutout(y, cutouts, ctx.x0, ctx.x1));
+                        let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+                        let (cut0, cut1): (u32, u32) = const_cut.unwrap_or_else(|| {
+                            Self::shadow_row_cutout(pos_y, cutouts, ctx.x0, ctx.x1)
+                        });
                         if l_act0 < l_act1 {
                             if cut0 < cut1 {
                                 let a_end: u32 = cut0.min(l_act1);
@@ -7918,13 +8017,13 @@ impl SoftwareRenderer {
             })
             .is_ok();
         if !ran_tls {
-            for y in sy0..sy1 {
-                let Some(row) = band.row_slice_mut(y) else {
+            for coord_y in sy0..sy1 {
+                let Some(row) = band.row_slice_mut(coord_y) else {
                     continue;
                 };
-                let y_term: f32 = (y as f32) * 0.005_837_15;
+                let y_term: f32 = (coord_y as f32) * 0.005_837_15;
                 let (cut0, cut1): (u32, u32) = const_cut
-                    .unwrap_or_else(|| Self::shadow_row_cutout(y, cutouts, ctx.x0, ctx.x1));
+                    .unwrap_or_else(|| Self::shadow_row_cutout(coord_y, cutouts, ctx.x0, ctx.x1));
                 let spans: [(u32, u32); 2] = if cut0 < cut1 {
                     [(ctx.x0, cut0), (cut1, ctx.x1)]
                 } else {
@@ -7932,15 +8031,15 @@ impl SoftwareRenderer {
                 };
                 for (rx0, rx1) in spans.into_iter() {
                     let left_end: u32 = rx1.min(ctx.lx1);
-                    for x in rx0..left_end {
-                        let dist: f32 = ((x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
+                    for pos_x in rx0..left_end {
+                        let dist: f32 = ((pos_x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
                         if dist < ctx.cutoff {
                             let alpha_f: f32 =
                                 ctx.base_alpha * fast_gaussian_shadow_falloff(dist, ctx.inv_sigma);
                             if alpha_f > 0.0005 {
                                 blend_shadow_row_pixel(
                                     row,
-                                    x,
+                                    pos_x,
                                     y_term,
                                     ctx.color_rgb,
                                     ctx.lin_rgb,
@@ -7951,15 +8050,15 @@ impl SoftwareRenderer {
                         }
                     }
                     let right_start: u32 = rx0.max(ctx.rx0);
-                    for x in right_start..rx1 {
-                        let dist: f32 = ((x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
+                    for coord_x in right_start..rx1 {
+                        let dist: f32 = ((coord_x as f32) + 0.5 - ctx.cx).abs() - ctx.half_w;
                         if dist < ctx.cutoff {
                             let alpha_f: f32 =
                                 ctx.base_alpha * fast_gaussian_shadow_falloff(dist, ctx.inv_sigma);
                             if alpha_f > 0.0005 {
                                 blend_shadow_row_pixel(
                                     row,
-                                    x,
+                                    coord_x,
                                     y_term,
                                     ctx.color_rgb,
                                     ctx.lin_rgb,
@@ -7998,10 +8097,10 @@ impl SoftwareRenderer {
         cutouts: (Rect, Rect),
     ) -> usize {
         let (shadow_rect, caster_rect, clip): (Rect, Rect, Rect) = rects;
-        if color.get_a() == 0 {
+        if color.get_alpha() == 0 {
             return 0;
         }
-        let base_alpha: f32 = (color.get_a() as f32) * (1.0 / 255.0);
+        let base_alpha: f32 = (color.get_alpha() as f32) * (1.0 / 255.0);
         if base_alpha <= 0.0005 {
             return 0;
         }
@@ -8054,13 +8153,13 @@ impl SoftwareRenderer {
         } else {
             (x1, x1)
         };
-        let color_rgb: [u8; 3] = [color.get_r(), color.get_g(), color.get_b()];
+        let color_rgb: [u8; 3] = [color.get_red(), color.get_green(), color.get_blue()];
         let lin_rgb: [f32; 3] = [
             SRGB_TO_LIN_LUT[color_rgb[0] as usize],
             SRGB_TO_LIN_LUT[color_rgb[1] as usize],
             SRGB_TO_LIN_LUT[color_rgb[2] as usize],
         ];
-        let ctx: ShadowRenderCtx = ShadowRenderCtx {
+        let ctx: ShadowRenderContext = ShadowRenderContext {
             color,
             color_rgb,
             lin_rgb,
@@ -8125,16 +8224,19 @@ impl SoftwareRenderer {
                 }
             }
         } else if has_mid_x && has_mid_y {
-            for y in y0..sy0 {
-                shaded += Self::raster_shadow_corner_row_general(band, &ctx, radius, y, cutouts);
+            for pos_y in y0..sy0 {
+                shaded +=
+                    Self::raster_shadow_corner_row_general(band, &ctx, radius, pos_y, cutouts);
             }
             shaded += Self::raster_shadow_vertical_strips(band, &ctx, (sy0, sy1), cutouts);
-            for y in sy1..y1 {
-                shaded += Self::raster_shadow_corner_row_general(band, &ctx, radius, y, cutouts);
+            for coord_y in sy1..y1 {
+                shaded +=
+                    Self::raster_shadow_corner_row_general(band, &ctx, radius, coord_y, cutouts);
             }
         } else {
-            for y in y0..y1 {
-                shaded += Self::raster_shadow_corner_row_general(band, &ctx, radius, y, cutouts);
+            for sample_y in y0..y1 {
+                shaded +=
+                    Self::raster_shadow_corner_row_general(band, &ctx, radius, sample_y, cutouts);
             }
         }
         shaded
@@ -8167,7 +8269,7 @@ impl SoftwareRenderer {
         let clip_y0: i32 = (clip.get_y().ceil().max(0.0) as i32).clamp(band_y0, band_y1);
         let clip_x1: i32 = (clip.right().floor().max(0.0) as i32).min(fb_w);
         let clip_y1: i32 = (clip.bottom().floor().max(0.0) as i32).clamp(band_y0, band_y1);
-        if color.get_a() == 0 || clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+        if color.get_alpha() == 0 || clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
             return 0;
         }
         let mut shaded: usize = 0;
@@ -8236,17 +8338,17 @@ impl SoftwareRenderer {
         let vptr: *const u32 = vrow.as_ptr();
         let dptr: *mut [u8; 4] = dst_chunks.as_mut_ptr();
         let lptr: *const u32 = x_packed.as_ptr();
-        let mut i: usize = 0;
+        let mut item_index: usize = 0;
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             let v256: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(256);
             let v128_round: core::arch::wasm32::v128 = core::arch::wasm32::u16x8_splat(128);
             let alpha_mask: core::arch::wasm32::v128 = core::arch::wasm32::u32x4_splat(0xFF00_0000);
-            while i + 2 <= len {
+            while item_index + 2 <= len {
                 // SAFETY: `i + 1 < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()` for every entry.
                 unsafe {
-                    let e0: u32 = *lptr.add(i);
-                    let e1: u32 = *lptr.add(i + 1);
+                    let e0: u32 = *lptr.add(item_index);
+                    let e1: u32 = *lptr.add(item_index + 1);
                     let sx_a: usize = (e0 >> 9) as usize;
                     let wx_a: u16 = (e0 & 0x1FF) as u16;
                     let sx_b: usize = (e1 >> 9) as usize;
@@ -8280,17 +8382,20 @@ impl SoftwareRenderer {
                         core::arch::wasm32::u8x16_narrow_i16x8(shr, shr),
                         alpha_mask,
                     );
-                    core::arch::wasm32::v128_store64_lane::<0>(packed, dptr.add(i).cast::<u64>());
+                    core::arch::wasm32::v128_store64_lane::<0>(
+                        packed,
+                        dptr.add(item_index).cast::<u64>(),
+                    );
                 }
-                i += 2;
+                item_index += 2;
             }
         }
         #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-        while i + 2 <= len {
+        while item_index + 2 <= len {
             // SAFETY: `i + 1 < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()` for every entry.
             unsafe {
-                let e0: u32 = *lptr.add(i);
-                let e1: u32 = *lptr.add(i + 1);
+                let e0: u32 = *lptr.add(item_index);
+                let e1: u32 = *lptr.add(item_index + 1);
                 let sx_a: usize = (e0 >> 9) as usize;
                 let wx_a: u32 = e0 & 0x1FF;
                 let iwx_a: u32 = 256 - wx_a;
@@ -8304,7 +8409,7 @@ impl SoftwareRenderer {
                 let g_a: u32 =
                     ((((p0_a >> 8) & 0x00FF) * iwx_a + ((p1_a >> 8) & 0x00FF) * wx_a + 128) >> 8)
                         << 8;
-                *dptr.add(i) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
+                *dptr.add(item_index) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
                 let sx_b: usize = (e1 >> 9) as usize;
                 let wx_b: u32 = e1 & 0x1FF;
                 let iwx_b: u32 = 256 - wx_b;
@@ -8318,14 +8423,14 @@ impl SoftwareRenderer {
                 let g_b: u32 =
                     ((((p0_b >> 8) & 0x00FF) * iwx_b + ((p1_b >> 8) & 0x00FF) * wx_b + 128) >> 8)
                         << 8;
-                *dptr.add(i + 1) = (rb_b | g_b | 0xFF00_0000).to_le_bytes();
+                *dptr.add(item_index + 1) = (rb_b | g_b | 0xFF00_0000).to_le_bytes();
             }
-            i += 2;
+            item_index += 2;
         }
-        if i < len {
+        if item_index < len {
             // SAFETY: `i < len == dst_chunks.len()`, and caller validated `sx0 + 1 < vrow.len()`.
             unsafe {
-                let e0: u32 = *lptr.add(i);
+                let e0: u32 = *lptr.add(item_index);
                 let sx_a: usize = (e0 >> 9) as usize;
                 let wx_a: u32 = e0 & 0x1FF;
                 let iwx_a: u32 = 256 - wx_a;
@@ -8339,7 +8444,7 @@ impl SoftwareRenderer {
                 let g_a: u32 =
                     ((((p0_a >> 8) & 0x00FF) * iwx_a + ((p1_a >> 8) & 0x00FF) * wx_a + 128) >> 8)
                         << 8;
-                *dptr.add(i) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
+                *dptr.add(item_index) = (rb_a | g_a | 0xFF00_0000).to_le_bytes();
             }
         }
     }
@@ -8447,8 +8552,9 @@ impl SoftwareRenderer {
             let p1: u32 = u32::from_le_bytes(s1_slice[idx]);
             let rb: u32 = (((p0 & 0x00FF_00FF) * iwy + (p1 & 0x00FF_00FF) * wy + 0x0080_0080) >> 8)
                 & 0x00FF_00FF;
-            let g: u32 = ((((p0 >> 8) & 0x00FF) * iwy + ((p1 >> 8) & 0x00FF) * wy + 128) >> 8) << 8;
-            dst_slice[idx] = (rb | g) | 0xFF00_0000;
+            let green_val: u32 =
+                ((((p0 >> 8) & 0x00FF) * iwy + ((p1 >> 8) & 0x00FF) * wy + 128) >> 8) << 8;
+            dst_slice[idx] = (rb | green_val) | 0xFF00_0000;
             idx += 1;
         }
         vrow[sx_max + 1] = vrow[sx_max];
@@ -8655,9 +8761,9 @@ impl SoftwareRenderer {
         let max_sy: usize = (src_h as usize).saturating_sub(1);
         let has_radius: bool = radius.max_radius() > 0.0;
         x_lut.clear();
-        for x in x0..x1 {
-            let u: f32 = (((x as f32) + 0.5 - rect_x) * inv_dst_w).clamp(0.0, 1.0);
-            let fx: f32 = (u * src_w_f - 0.5).clamp(0.0, max_sx as f32);
+        for pos_x in x0..x1 {
+            let tex_u: f32 = (((pos_x as f32) + 0.5 - rect_x) * inv_dst_w).clamp(0.0, 1.0);
+            let fx: f32 = (tex_u * src_w_f - 0.5).clamp(0.0, max_sx as f32);
             let sx0: usize = (fx.floor() as usize).min(max_sx);
             let sx1: usize = (sx0 + 1).min(max_sx);
             let wx: u32 = ((fx - (sx0 as f32)) * 256.0).round().clamp(0.0, 256.0) as u32;
@@ -8666,10 +8772,12 @@ impl SoftwareRenderer {
         let x_lut_ref: &[(usize, usize, u32)] = x_lut.as_slice();
         if !has_radius {
             let x0_u: usize = x0 as usize;
-            let sx_min: usize = x_lut_ref.first().map_or(0, |e: &(usize, usize, u32)| e.0);
+            let sx_min: usize = x_lut_ref
+                .first()
+                .map_or(0, |event_ref: &(usize, usize, u32)| event_ref.0);
             let sx_max: usize = x_lut_ref
                 .last()
-                .map_or(0, |e: &(usize, usize, u32)| e.1)
+                .map_or(0, |error_val: &(usize, usize, u32)| error_val.1)
                 .min(max_sx);
             let src_row_bytes_len: usize = src_w_usize * 4;
             let can_fast_opaque: bool = !x_lut_ref.is_empty()
@@ -8701,13 +8809,15 @@ impl SoftwareRenderer {
                                         (usize::MAX, usize::MAX, u32::MAX);
                                     let check_start: usize = sx_min * 4;
                                     let check_end: usize = (sx_max + 1) * 4;
-                                    for y in y0..y1 {
-                                        let Some(dst_row) = band.row_slice_mut(y) else {
+                                    for pos_y in y0..y1 {
+                                        let Some(dst_row) = band.row_slice_mut(pos_y) else {
                                             continue;
                                         };
-                                        let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h)
+                                        let item_val: f32 = (((pos_y as f32) + 0.5 - rect_y)
+                                            * inv_dst_h)
                                             .clamp(0.0, 1.0);
-                                        let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+                                        let fy: f32 =
+                                            (item_val * src_h_f - 0.5).clamp(0.0, max_sy as f32);
                                         let sy0: usize = (fy.floor() as usize).min(max_sy);
                                         let sy1: usize = (sy0 + 1).min(max_sy);
                                         let wy: u32 =
@@ -8813,12 +8923,12 @@ impl SoftwareRenderer {
                     return ((x1 - x0) as usize) * ((y1 - y0) as usize);
                 }
             }
-            for y in y0..y1 {
-                let Some(dst_row) = band.row_slice_mut(y) else {
+            for coord_y in y0..y1 {
+                let Some(dst_row) = band.row_slice_mut(coord_y) else {
                     continue;
                 };
-                let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
-                let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+                let tex_v: f32 = (((coord_y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
+                let fy: f32 = (tex_v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
                 let sy0: usize = (fy.floor() as usize).min(max_sy);
                 let sy1: usize = (sy0 + 1).min(max_sy);
                 let wy: u32 = ((fy - (sy0 as f32)) * 256.0).round().clamp(0.0, 256.0) as u32;
@@ -8838,18 +8948,18 @@ impl SoftwareRenderer {
         let cx0: u32 = ((rect_x + r_max + 1.0).ceil().max(0.0) as u32).clamp(x0, x1);
         let cx1: u32 = ((rect.right() - r_max - 1.0).floor().max(0.0) as u32).clamp(cx0, x1);
         let mut shaded: usize = 0;
-        for y in y0..iy0 {
-            let Some(dst_row) = band.row_slice_mut(y) else {
+        for sample_y in y0..iy0 {
+            let Some(dst_row) = band.row_slice_mut(sample_y) else {
                 continue;
             };
-            let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
-            let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+            let bary_v: f32 = (((sample_y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
+            let fy: f32 = (bary_v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
             let sy0: usize = (fy.floor() as usize).min(max_sy);
             let sy1: usize = (sy0 + 1).min(max_sy);
             let wy: u32 = ((fy - (sy0 as f32)) * 256.0).round().clamp(0.0, 256.0) as u32;
             let y_params: (usize, usize, u32, u32) =
                 (sy0 * src_w_usize, sy1 * src_w_usize, wy, 256 - wy);
-            let py: f32 = (y as f32) + 0.5 - cy;
+            let py: f32 = (sample_y as f32) + 0.5 - cy;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = sdf_coverage(dist_y, aa);
             if cx0 < cx1 && mid_cov > 0.0 {
@@ -8864,49 +8974,55 @@ impl SoftwareRenderer {
                         dst_row,
                     );
                 } else {
-                    for x in cx0..cx1 {
+                    for coord_x in cx0..cx1 {
                         let rgba: [u8; 4] = sample_bilinear_fixed(
                             src_bytes,
                             y_params,
-                            x_lut_ref[(x - x0) as usize],
+                            x_lut_ref[(coord_x - x0) as usize],
                         );
-                        let off: usize = (x as usize) * 4;
+                        let off: usize = (coord_x as usize) * 4;
                         blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, mid_cov);
                     }
                 }
                 shaded += (cx1 - cx0) as usize;
             }
-            for x in x0..cx0 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for sample_x in x0..cx0 {
+                let px: f32 = (sample_x as f32) + 0.5 - cx;
                 let cr: f32 = quadrant_corner_radius(radius, px, py);
                 let cov: f32 = sdf_coverage(rounded_box_sdf(px, py, half_w, half_h, cr), aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(sample_x - x0) as usize],
+                    );
+                    let off: usize = (sample_x as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
             }
-            for x in cx1..x1 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for value_x in cx1..x1 {
+                let px: f32 = (value_x as f32) + 0.5 - cx;
                 let cr: f32 = quadrant_corner_radius(radius, px, py);
                 let cov: f32 = sdf_coverage(rounded_box_sdf(px, py, half_w, half_h, cr), aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(value_x - x0) as usize],
+                    );
+                    let off: usize = (value_x as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
             }
         }
-        for y in iy0..iy1 {
-            let Some(dst_row) = band.row_slice_mut(y) else {
+        for value_y in iy0..iy1 {
+            let Some(dst_row) = band.row_slice_mut(value_y) else {
                 continue;
             };
-            let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
-            let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+            let sample_val: f32 = (((value_y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
+            let fy: f32 = (sample_val * src_h_f - 0.5).clamp(0.0, max_sy as f32);
             let sy0: usize = (fy.floor() as usize).min(max_sy);
             let sy1: usize = (sy0 + 1).min(max_sy);
             let wy: u32 = ((fy - (sy0 as f32)) * 256.0).round().clamp(0.0, 256.0) as u32;
@@ -8924,41 +9040,48 @@ impl SoftwareRenderer {
                 );
                 shaded += (ix1 - ix0) as usize;
             }
-            for x in x0..ix0 {
-                let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+            for pos_x_primary in x0..ix0 {
+                let dist: f32 = ((pos_x_primary as f32) + 0.5 - cx).abs() - half_w;
                 let cov: f32 = sdf_coverage(dist, aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(pos_x_primary - x0) as usize],
+                    );
+                    let off: usize = (pos_x_primary as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
             }
-            for x in ix1..x1 {
-                let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+            for pos_x_secondary in ix1..x1 {
+                let dist: f32 = ((pos_x_secondary as f32) + 0.5 - cx).abs() - half_w;
                 let cov: f32 = sdf_coverage(dist, aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(pos_x_secondary - x0) as usize],
+                    );
+                    let off: usize = (pos_x_secondary as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
             }
         }
-        for y in iy1..y1 {
-            let Some(dst_row) = band.row_slice_mut(y) else {
+        for pos_y_primary in iy1..y1 {
+            let Some(dst_row) = band.row_slice_mut(pos_y_primary) else {
                 continue;
             };
-            let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
-            let fy: f32 = (v * src_h_f - 0.5).clamp(0.0, max_sy as f32);
+            let item_val_primary: f32 =
+                (((pos_y_primary as f32) + 0.5 - rect_y) * inv_dst_h).clamp(0.0, 1.0);
+            let fy: f32 = (item_val_primary * src_h_f - 0.5).clamp(0.0, max_sy as f32);
             let sy0: usize = (fy.floor() as usize).min(max_sy);
             let sy1: usize = (sy0 + 1).min(max_sy);
             let wy: u32 = ((fy - (sy0 as f32)) * 256.0).round().clamp(0.0, 256.0) as u32;
             let y_params: (usize, usize, u32, u32) =
                 (sy0 * src_w_usize, sy1 * src_w_usize, wy, 256 - wy);
-            let py: f32 = (y as f32) + 0.5 - cy;
+            let py: f32 = (pos_y_primary as f32) + 0.5 - cy;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = sdf_coverage(dist_y, aa);
             if cx0 < cx1 && mid_cov > 0.0 {
@@ -8973,38 +9096,44 @@ impl SoftwareRenderer {
                         dst_row,
                     );
                 } else {
-                    for x in cx0..cx1 {
+                    for pos_x_next in cx0..cx1 {
                         let rgba: [u8; 4] = sample_bilinear_fixed(
                             src_bytes,
                             y_params,
-                            x_lut_ref[(x - x0) as usize],
+                            x_lut_ref[(pos_x_next - x0) as usize],
                         );
-                        let off: usize = (x as usize) * 4;
+                        let off: usize = (pos_x_next as usize) * 4;
                         blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, mid_cov);
                     }
                 }
                 shaded += (cx1 - cx0) as usize;
             }
-            for x in x0..cx0 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_alt in x0..cx0 {
+                let px: f32 = (pos_x_alt as f32) + 0.5 - cx;
                 let cr: f32 = quadrant_corner_radius(radius, px, py);
                 let cov: f32 = sdf_coverage(rounded_box_sdf(px, py, half_w, half_h, cr), aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(pos_x_alt - x0) as usize],
+                    );
+                    let off: usize = (pos_x_alt as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
             }
-            for x in cx1..x1 {
-                let px: f32 = (x as f32) + 0.5 - cx;
+            for pos_x_inner in cx1..x1 {
+                let px: f32 = (pos_x_inner as f32) + 0.5 - cx;
                 let cr: f32 = quadrant_corner_radius(radius, px, py);
                 let cov: f32 = sdf_coverage(rounded_box_sdf(px, py, half_w, half_h, cr), aa);
                 if cov > 0.0 {
-                    let rgba: [u8; 4] =
-                        sample_bilinear_fixed(src_bytes, y_params, x_lut_ref[(x - x0) as usize]);
-                    let off: usize = (x as usize) * 4;
+                    let rgba: [u8; 4] = sample_bilinear_fixed(
+                        src_bytes,
+                        y_params,
+                        x_lut_ref[(pos_x_inner - x0) as usize],
+                    );
+                    let off: usize = (pos_x_inner as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
                     shaded += 1;
                 }
@@ -9083,11 +9212,11 @@ impl SoftwareRenderer {
             let src_x_off: usize = ((x0 as i32) - rx0_i) as usize;
             let dst_byte0: usize = (x0 as usize) * 4;
             let dst_byte1: usize = (x1 as usize) * 4;
-            for y in y0..y1 {
-                let Some(dst_row) = band.row_slice_mut(y) else {
+            for pos_y in y0..y1 {
+                let Some(dst_row) = band.row_slice_mut(pos_y) else {
                     continue;
                 };
-                let sy: usize = ((y as i32) - ry0_i) as usize;
+                let sy: usize = ((pos_y as i32) - ry0_i) as usize;
                 let src_byte0: usize = (sy * src_w_usize + src_x_off) * 4;
                 let src_byte1: usize = src_byte0 + span_w * 4;
                 if src_byte1 <= src_bytes.len() && dst_byte1 <= dst_row.len() {
@@ -9143,26 +9272,27 @@ impl SoftwareRenderer {
                 .try_with(|cell: &RefCell<Vec<(usize, usize, u32)>>| {
                     if let Ok(mut lut) = cell.try_borrow_mut() {
                         lut.clear();
-                        for x in x0..x1 {
-                            let u: f32 =
-                                (((x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
-                            let sx: usize = ((u * src_w_f).floor() as usize).min(max_sx);
+                        for pos_x in x0..x1 {
+                            let tex_u: f32 =
+                                (((pos_x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
+                            let sx: usize = ((tex_u * src_w_f).floor() as usize).min(max_sx);
                             lut.push((sx, 0, 0));
                         }
                         let lut_ref: &[(usize, usize, u32)] = lut.as_slice();
                         let row_bytes_len: usize = src_w_usize * 4;
                         let mut cached_sy: usize = usize::MAX;
                         let mut cached_opaque: bool = false;
-                        for y in y0..y1 {
-                            let Some(dst_row) = band.row_slice_mut(y) else {
+                        for coord_y in y0..y1 {
+                            let Some(dst_row) = band.row_slice_mut(coord_y) else {
                                 continue;
                             };
                             if dst_b1 > dst_row.len() {
                                 continue;
                             }
-                            let v: f32 =
-                                (((y as f32) + 0.5 - rect.get_y()) * inv_dst_h).clamp(0.0, 1.0);
-                            let sy: usize = ((v * src_h_f).floor() as usize).min(max_sy);
+                            let item_val: f32 = (((coord_y as f32) + 0.5 - rect.get_y())
+                                * inv_dst_h)
+                                .clamp(0.0, 1.0);
+                            let sy: usize = ((item_val * src_h_f).floor() as usize).min(max_sy);
                             let r_off: usize = sy * row_bytes_len;
                             let row_slice: &[u8] = &src_bytes[r_off..(r_off + row_bytes_len)];
                             let is_op: bool = if sy == cached_sy {
@@ -9210,15 +9340,15 @@ impl SoftwareRenderer {
             && (ix1 as i32) <= rx0_i + (src_w as i32)
             && (iy0 as i32) >= ry0_i
             && (iy1 as i32) <= ry0_i + (src_h as i32);
-        for y in y0..y1 {
-            let Some(dst_row) = band.row_slice_mut(y) else {
+        for sample_y in y0..y1 {
+            let Some(dst_row) = band.row_slice_mut(sample_y) else {
                 continue;
             };
-            let v: f32 = (((y as f32) + 0.5 - rect.get_y()) * inv_dst_h).clamp(0.0, 1.0);
-            let py: f32 = (y as f32) + 0.5 - cy;
-            let sy: usize = ((v * (src_h as f32)).floor() as usize).min(max_sy);
+            let tex_v: f32 = (((sample_y as f32) + 0.5 - rect.get_y()) * inv_dst_h).clamp(0.0, 1.0);
+            let py: f32 = (sample_y as f32) + 0.5 - cy;
+            let sy: usize = ((tex_v * (src_h as f32)).floor() as usize).min(max_sy);
             let row: usize = sy * src_w_usize;
-            if has_radius && can_1to1_interior && y >= iy0 && y < iy1 && ix0 < ix1 {
+            if has_radius && can_1to1_interior && sample_y >= iy0 && sample_y < iy1 && ix0 < ix1 {
                 let src_off: usize = (row + (((ix0 as i32) - rx0_i) as usize)) * 4;
                 let span_bytes: usize = ((ix1 - ix0) as usize) * 4;
                 let dst_off: usize = (ix0 as usize) * 4;
@@ -9230,16 +9360,16 @@ impl SoftwareRenderer {
                     );
                 }
                 shaded += (ix1 - ix0) as usize;
-                for x in x0..ix0 {
-                    let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+                for coord_x in x0..ix0 {
+                    let dist: f32 = ((coord_x as f32) + 0.5 - cx).abs() - half_w;
                     let cov: f32 = sdf_coverage(dist, aa);
                     if cov > 0.0 {
-                        let u: f32 =
-                            (((x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
-                        let sx: usize = ((u * (src_w as f32)).floor() as usize).min(max_sx);
+                        let bary_u: f32 =
+                            (((coord_x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
+                        let sx: usize = ((bary_u * (src_w as f32)).floor() as usize).min(max_sx);
                         let idx: usize = (row + sx) * 4;
                         if idx + 4 <= src_bytes.len() {
-                            let off: usize = (x as usize) * 4;
+                            let off: usize = (coord_x as usize) * 4;
                             blend_rgba_pixel_with_cov(
                                 &mut dst_row[off..off + 4],
                                 [
@@ -9254,16 +9384,16 @@ impl SoftwareRenderer {
                         }
                     }
                 }
-                for x in ix1..x1 {
-                    let dist: f32 = ((x as f32) + 0.5 - cx).abs() - half_w;
+                for sample_x in ix1..x1 {
+                    let dist: f32 = ((sample_x as f32) + 0.5 - cx).abs() - half_w;
                     let cov: f32 = sdf_coverage(dist, aa);
                     if cov > 0.0 {
-                        let u: f32 =
-                            (((x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
-                        let sx: usize = ((u * (src_w as f32)).floor() as usize).min(max_sx);
+                        let unit_u: f32 =
+                            (((sample_x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
+                        let sx: usize = ((unit_u * (src_w as f32)).floor() as usize).min(max_sx);
                         let idx: usize = (row + sx) * 4;
                         if idx + 4 <= src_bytes.len() {
-                            let off: usize = (x as usize) * 4;
+                            let off: usize = (sample_x as usize) * 4;
                             blend_rgba_pixel_with_cov(
                                 &mut dst_row[off..off + 4],
                                 [
@@ -9280,9 +9410,9 @@ impl SoftwareRenderer {
                 }
                 continue;
             }
-            for x in x0..x1 {
+            for value_x in x0..x1 {
                 let cov: f32 = if has_radius {
-                    let px: f32 = (x as f32) + 0.5 - cx;
+                    let px: f32 = (value_x as f32) + 0.5 - cx;
                     let cr: f32 = quadrant_corner_radius(radius, px, py);
                     sdf_coverage(rounded_box_sdf(px, py, half_w, half_h, cr), aa)
                 } else {
@@ -9291,11 +9421,12 @@ impl SoftwareRenderer {
                 if cov <= 0.0 {
                     continue;
                 }
-                let u: f32 = (((x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
-                let sx: usize = ((u * (src_w as f32)).floor() as usize).min(max_sx);
+                let upper_val: f32 =
+                    (((value_x as f32) + 0.5 - rect.get_x()) * inv_dst_w).clamp(0.0, 1.0);
+                let sx: usize = ((upper_val * (src_w as f32)).floor() as usize).min(max_sx);
                 let idx: usize = (row + sx) * 4;
                 if idx + 4 <= src_bytes.len() {
-                    let off: usize = (x as usize) * 4;
+                    let off: usize = (value_x as usize) * 4;
                     blend_rgba_pixel_with_cov(
                         &mut dst_row[off..off + 4],
                         [
@@ -9337,7 +9468,7 @@ impl SoftwareRenderer {
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
-        if color.get_a() == 0 {
+        if color.get_alpha() == 0 {
             return 0;
         }
         let half_w: f32 = width * 0.5;
@@ -9377,15 +9508,15 @@ impl SoftwareRenderer {
         } else {
             0.0
         };
-        let base_alpha: f32 = (color.get_a() as f32) * (1.0 / 255.0);
+        let base_alpha: f32 = (color.get_alpha() as f32) * (1.0 / 255.0);
         let lin_rgb: [f32; 3] = [
-            SRGB_TO_LIN_LUT[color.get_r() as usize],
-            SRGB_TO_LIN_LUT[color.get_g() as usize],
-            SRGB_TO_LIN_LUT[color.get_b() as usize],
+            SRGB_TO_LIN_LUT[color.get_red() as usize],
+            SRGB_TO_LIN_LUT[color.get_green() as usize],
+            SRGB_TO_LIN_LUT[color.get_blue() as usize],
         ];
         let mut shaded: usize = 0;
-        for y in y0..y1 {
-            let py: f32 = (y as f32) + 0.5;
+        for pos_y in y0..y1 {
+            let py: f32 = (pos_y as f32) + 0.5;
             let py_off: f32 = py - fy0;
             let (row_x0, row_x1): (u32, u32) = if use_oriented_x {
                 let x_center: f32 = fx0 + py_off * slope_x_per_y;
@@ -9398,15 +9529,15 @@ impl SoftwareRenderer {
             if row_x0 >= row_x1 {
                 continue;
             }
-            let Some(row) = band.row_slice_mut(y) else {
+            let Some(row) = band.row_slice_mut(pos_y) else {
                 continue;
             };
             let py_dy: f32 = py_off * dy;
-            for x in row_x0..row_x1 {
-                let px: f32 = (x as f32) + 0.5;
-                let t: f32 = (((px - fx0) * dx + py_dy) * inv_len_sq).clamp(0.0, 1.0);
-                let dpx: f32 = px - (fx0 + t * dx);
-                let dpy: f32 = py - (fy0 + t * dy);
+            for pos_x in row_x0..row_x1 {
+                let px: f32 = (pos_x as f32) + 0.5;
+                let blend_factor: f32 = (((px - fx0) * dx + py_dy) * inv_len_sq).clamp(0.0, 1.0);
+                let dpx: f32 = px - (fx0 + blend_factor * dx);
+                let dpy: f32 = py - (fy0 + blend_factor * dy);
                 let dist_sq: f32 = dpx * dpx + dpy * dpy;
                 if dist_sq >= outer_r_sq {
                     continue;
@@ -9417,7 +9548,7 @@ impl SoftwareRenderer {
                     sdf_coverage(dist_sq.sqrt() - half_w, aa)
                 };
                 if cov > 0.0 {
-                    blend_row_pixel_f32_precomputed(row, x, color, lin_rgb, base_alpha * cov);
+                    blend_row_pixel_f32_precomputed(row, pos_x, color, lin_rgb, base_alpha * cov);
                     shaded += 1;
                 }
             }
@@ -9447,7 +9578,7 @@ impl SoftwareRenderer {
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
-        if radius <= 0.0 || color.get_a() == 0 {
+        if radius <= 0.0 || color.get_alpha() == 0 {
             return 0;
         }
         let bounds: Rect = Rect::new(
@@ -9484,20 +9615,20 @@ impl SoftwareRenderer {
         let r2: f32 = radius * radius;
         let cx: f32 = center.get_x();
         let cy: f32 = center.get_y();
-        let base_alpha: f32 = (color.get_a() as f32) * (1.0 / 255.0);
+        let base_alpha: f32 = (color.get_alpha() as f32) * (1.0 / 255.0);
         let lin_rgb: [f32; 3] = [
-            SRGB_TO_LIN_LUT[color.get_r() as usize],
-            SRGB_TO_LIN_LUT[color.get_g() as usize],
-            SRGB_TO_LIN_LUT[color.get_b() as usize],
+            SRGB_TO_LIN_LUT[color.get_red() as usize],
+            SRGB_TO_LIN_LUT[color.get_green() as usize],
+            SRGB_TO_LIN_LUT[color.get_blue() as usize],
         ];
-        let interior_luts: Option<[[u8; 256]; 4]> = if color.get_a() < 255 && radius >= 12.0 {
+        let interior_luts: Option<[[u8; 256]; 4]> = if color.get_alpha() < 255 && radius >= 12.0 {
             Some(build_linear_blend_luts(color))
         } else {
             None
         };
         let mut shaded: usize = 0;
-        for y in y0..y1 {
-            let dy: f32 = (y as f32) + 0.5 - cy;
+        for pos_y in y0..y1 {
+            let dy: f32 = (pos_y as f32) + 0.5 - cy;
             let dy2: f32 = dy * dy;
             if dy2 >= outer_r2 {
                 continue;
@@ -9514,17 +9645,17 @@ impl SoftwareRenderer {
                 let in_x1: u32 = ((cx + in_dx).floor().max(0.0) as u32).clamp(in_x0, row_x1);
                 if in_x0 < in_x1 {
                     if let Some(ref luts) = interior_luts {
-                        band.fill_span_linear_luts(in_x0, in_x1, y, luts);
+                        band.fill_span_linear_luts(in_x0, in_x1, pos_y, luts);
                     } else {
-                        band.fill_span_linear(in_x0, in_x1, y, color);
+                        band.fill_span_linear(in_x0, in_x1, pos_y, color);
                     }
                     shaded += (in_x1 - in_x0) as usize;
                 }
                 if (row_x0 < in_x0 || in_x1 < row_x1)
-                    && let Some(row) = band.row_slice_mut(y)
+                    && let Some(row) = band.row_slice_mut(pos_y)
                 {
-                    for x in row_x0..in_x0 {
-                        let dx: f32 = (x as f32) + 0.5 - cx;
+                    for pos_x in row_x0..in_x0 {
+                        let dx: f32 = (pos_x as f32) + 0.5 - cx;
                         let cov: f32 = if aa == AntialiasingMode::None {
                             if dx * dx + dy2 <= r2 { 1.0 } else { 0.0 }
                         } else {
@@ -9533,7 +9664,7 @@ impl SoftwareRenderer {
                         if cov > 0.0 {
                             blend_row_pixel_f32_precomputed(
                                 row,
-                                x,
+                                pos_x,
                                 color,
                                 lin_rgb,
                                 base_alpha * cov,
@@ -9541,8 +9672,8 @@ impl SoftwareRenderer {
                             shaded += 1;
                         }
                     }
-                    for x in in_x1..row_x1 {
-                        let dx: f32 = (x as f32) + 0.5 - cx;
+                    for coord_x in in_x1..row_x1 {
+                        let dx: f32 = (coord_x as f32) + 0.5 - cx;
                         let cov: f32 = if aa == AntialiasingMode::None {
                             if dx * dx + dy2 <= r2 { 1.0 } else { 0.0 }
                         } else {
@@ -9551,7 +9682,7 @@ impl SoftwareRenderer {
                         if cov > 0.0 {
                             blend_row_pixel_f32_precomputed(
                                 row,
-                                x,
+                                coord_x,
                                 color,
                                 lin_rgb,
                                 base_alpha * cov,
@@ -9560,16 +9691,22 @@ impl SoftwareRenderer {
                         }
                     }
                 }
-            } else if let Some(row) = band.row_slice_mut(y) {
-                for x in row_x0..row_x1 {
-                    let dx: f32 = (x as f32) + 0.5 - cx;
+            } else if let Some(row) = band.row_slice_mut(pos_y) {
+                for sample_x in row_x0..row_x1 {
+                    let dx: f32 = (sample_x as f32) + 0.5 - cx;
                     let cov: f32 = if aa == AntialiasingMode::None {
                         if dx * dx + dy2 <= r2 { 1.0 } else { 0.0 }
                     } else {
                         circle_supersampled_coverage(dx, dy, radius)
                     };
                     if cov > 0.0 {
-                        blend_row_pixel_f32_precomputed(row, x, color, lin_rgb, base_alpha * cov);
+                        blend_row_pixel_f32_precomputed(
+                            row,
+                            sample_x,
+                            color,
+                            lin_rgb,
+                            base_alpha * cov,
+                        );
                         shaded += 1;
                     }
                 }
@@ -9601,19 +9738,19 @@ impl SoftwareRenderer {
         let mut s_min: f32 = 0.0;
         let mut s_max: f32 = max_s;
         for idx in 0..3usize {
-            let a: f32 = a_step[idx];
-            let d: f32 = d_base[idx];
-            if a > 1e-6 {
-                let bound: f32 = (thresh - d) / a;
+            let alpha_val: f32 = a_step[idx];
+            let delta_val: f32 = d_base[idx];
+            if alpha_val > 1e-6 {
+                let bound: f32 = (thresh - delta_val) / alpha_val;
                 if bound > s_min {
                     s_min = bound;
                 }
-            } else if a < -1e-6 {
-                let bound: f32 = (thresh - d) / a;
+            } else if alpha_val < -1e-6 {
+                let bound: f32 = (thresh - delta_val) / alpha_val;
                 if bound < s_max {
                     s_max = bound;
                 }
-            } else if d < thresh {
+            } else if delta_val < thresh {
                 return (1.0, 0.0);
             }
         }
@@ -9644,7 +9781,7 @@ impl SoftwareRenderer {
         clip: Rect,
         aa: AntialiasingMode,
     ) -> usize {
-        if color.get_a() == 0 {
+        if color.get_alpha() == 0 {
             return 0;
         }
         let dx0: f32 = p1.get_x() - p0.get_x();
@@ -9678,16 +9815,17 @@ impl SoftwareRenderer {
         if aa == AntialiasingMode::None {
             let edges: [(Point, Point); 3] = [(p0, p1), (p1, p2), (p2, p0)];
             let mut shaded: usize = 0;
-            for y in y0..y1 {
-                let py: f32 = (y as f32) + 0.5;
+            for pos_y in y0..y1 {
+                let py: f32 = (pos_y as f32) + 0.5;
                 let mut min_ix: f32 = f32::INFINITY;
                 let mut max_ix: f32 = f32::NEG_INFINITY;
-                for (a, b) in edges.iter() {
-                    let ay: f32 = a.get_y();
-                    let by: f32 = b.get_y();
+                for (alpha_val, blue_val) in edges.iter() {
+                    let ay: f32 = alpha_val.get_y();
+                    let by: f32 = blue_val.get_y();
                     if (ay <= py && by > py) || (by <= py && ay > py) {
-                        let t: f32 = (py - ay) / (by - ay);
-                        let ix: f32 = a.get_x() + t * (b.get_x() - a.get_x());
+                        let blend_factor: f32 = (py - ay) / (by - ay);
+                        let ix: f32 = alpha_val.get_x()
+                            + blend_factor * (blue_val.get_x() - alpha_val.get_x());
                         min_ix = min_ix.min(ix);
                         max_ix = max_ix.max(ix);
                     }
@@ -9696,7 +9834,7 @@ impl SoftwareRenderer {
                     let sx0: u32 = (min_ix.floor().max(0.0) as u32).clamp(clip_x0, clip_x1);
                     let sx1: u32 = (max_ix.ceil().max(0.0) as u32).clamp(clip_x0, clip_x1);
                     if sx0 < sx1 {
-                        band.fill_span_linear(sx0, sx1, y, color);
+                        band.fill_span_linear(sx0, sx1, pos_y, color);
                         shaded += (sx1 - sx0) as usize;
                     }
                 }
@@ -9709,14 +9847,14 @@ impl SoftwareRenderer {
         let inv_l2: f32 = sign / dx2.hypot(dy2).max(1e-5);
         let a_step: [f32; 3] = [-dy0 * inv_l0, -dy1 * inv_l1, -dy2 * inv_l2];
         let b_step: [f32; 3] = [dx0 * inv_l0, dx1 * inv_l1, dx2 * inv_l2];
-        let base_alpha: f32 = (color.get_a() as f32) * (1.0 / 255.0);
+        let base_alpha: f32 = (color.get_alpha() as f32) * (1.0 / 255.0);
         let lin_rgb: [f32; 3] = [
-            SRGB_TO_LIN_LUT[color.get_r() as usize],
-            SRGB_TO_LIN_LUT[color.get_g() as usize],
-            SRGB_TO_LIN_LUT[color.get_b() as usize],
+            SRGB_TO_LIN_LUT[color.get_red() as usize],
+            SRGB_TO_LIN_LUT[color.get_green() as usize],
+            SRGB_TO_LIN_LUT[color.get_blue() as usize],
         ];
         let interior_luts: Option<[[u8; 256]; 4]> =
-            if color.get_a() < 255 && (area.abs() * 0.5) >= 256.0 {
+            if color.get_alpha() < 255 && (area.abs() * 0.5) >= 256.0 {
                 Some(build_linear_blend_luts(color))
             } else {
                 None
@@ -9732,8 +9870,8 @@ impl SoftwareRenderer {
         let edge_deltas: [(f32, f32); 3] = [(dx0, dy0), (dx1, dy1), (dx2, dy2)];
         let verts: (Point, Point, Point) = (p0, p1, p2);
         let mut shaded: usize = 0;
-        for y in y0..y1 {
-            let py: f32 = (y as f32) + 0.5;
+        for coord_y in y0..y1 {
+            let py: f32 = (coord_y as f32) + 0.5;
             let (out_min, out_max): (f32, f32) =
                 Self::solve_triangle_scanline_interval(d_row, a_step, -0.86, max_s);
             if out_min <= out_max {
@@ -9755,14 +9893,14 @@ impl SoftwareRenderer {
                     };
                     if in_x0 < in_x1 {
                         if let Some(ref luts) = interior_luts {
-                            band.fill_span_linear_luts(in_x0, in_x1, y, luts);
+                            band.fill_span_linear_luts(in_x0, in_x1, coord_y, luts);
                         } else {
-                            band.fill_span_linear(in_x0, in_x1, y, color);
+                            band.fill_span_linear(in_x0, in_x1, coord_y, color);
                         }
                         shaded += (in_x1 - in_x0) as usize;
                     }
                     if (row_x0 < in_x0 || in_x1 < row_x1)
-                        && let Some(row) = band.row_slice_mut(y)
+                        && let Some(row) = band.row_slice_mut(coord_y)
                     {
                         let mut rim_spans: [(u32, u32); 2] = [(row_x0, in_x0), (in_x1, row_x1)];
                         if in_x0 >= in_x1 {
@@ -9776,13 +9914,15 @@ impl SoftwareRenderer {
                             let mut d0: f32 = d_row[0] + a_step[0] * s0;
                             let mut d1: f32 = d_row[1] + a_step[1] * s0;
                             let mut d2: f32 = d_row[2] + a_step[2] * s0;
-                            for x in sx0..sx1 {
+                            for pos_x in sx0..sx1 {
                                 if d0 >= -0.85 && d1 >= -0.85 && d2 >= -0.85 {
                                     if d0 > 0.85 && d1 > 0.85 && d2 > 0.85 {
-                                        blend_row_pixel_linear_precomputed(row, x, color, lin_rgb);
+                                        blend_row_pixel_linear_precomputed(
+                                            row, pos_x, color, lin_rgb,
+                                        );
                                         shaded += 1;
                                     } else {
-                                        let px: f32 = (x as f32) + 0.5;
+                                        let px: f32 = (pos_x as f32) + 0.5;
                                         let cov: f32 = triangle_supersampled_coverage_precomputed(
                                             (px, py),
                                             verts,
@@ -9791,13 +9931,13 @@ impl SoftwareRenderer {
                                         );
                                         if cov >= 0.999 {
                                             blend_row_pixel_linear_precomputed(
-                                                row, x, color, lin_rgb,
+                                                row, pos_x, color, lin_rgb,
                                             );
                                             shaded += 1;
                                         } else if cov > 0.0 {
                                             blend_row_pixel_f32_precomputed(
                                                 row,
-                                                x,
+                                                pos_x,
                                                 color,
                                                 lin_rgb,
                                                 base_alpha * cov,
@@ -9854,10 +9994,10 @@ impl SoftwareRenderer {
             .as_chunks_mut::<4>()
             .0;
         let src_len: usize = src_bytes.len();
-        let tr: u32 = tint.get_r() as u32;
-        let tg: u32 = tint.get_g() as u32;
-        let tb: u32 = tint.get_b() as u32;
-        let ta: u32 = tint.get_a() as u32;
+        let transform_val: u32 = tint.get_red() as u32;
+        let tg: u32 = tint.get_green() as u32;
+        let tb: u32 = tint.get_blue() as u32;
+        let ta: u32 = tint.get_alpha() as u32;
         let mut shaded: usize = 0;
         if wy == 0 {
             for (dp, &(sx0, sx1, wx)) in dst_chunks.iter_mut().zip(x_lut.iter()) {
@@ -9904,29 +10044,29 @@ impl SoftwareRenderer {
                         a_out,
                     )
                 };
-                let rr: u32 = sr_raw * tr + 128;
+                let rr: u32 = sr_raw * transform_val + 128;
                 let gg: u32 = sg_raw * tg + 128;
                 let bb: u32 = sb_raw * tb + 128;
                 let aa_v: u32 = sa_raw * ta + 128;
-                let r: u32 = (rr + (rr >> 8)) >> 8;
-                let g: u32 = (gg + (gg >> 8)) >> 8;
-                let b: u32 = (bb + (bb >> 8)) >> 8;
-                let a: u32 = (aa_v + (aa_v >> 8)) >> 8;
-                if a == 255 {
-                    dp[0] = r as u8;
-                    dp[1] = g as u8;
-                    dp[2] = b as u8;
+                let red_val: u32 = (rr + (rr >> 8)) >> 8;
+                let green_val: u32 = (gg + (gg >> 8)) >> 8;
+                let blue_val: u32 = (bb + (bb >> 8)) >> 8;
+                let alpha_val: u32 = (aa_v + (aa_v >> 8)) >> 8;
+                if alpha_val == 255 {
+                    dp[0] = red_val as u8;
+                    dp[1] = green_val as u8;
+                    dp[2] = blue_val as u8;
                     dp[3] = 255;
-                } else if a > 0 {
-                    let inv_a: u32 = 255 - a;
-                    let vr: u32 = r * a + (dp[0] as u32) * inv_a + 128;
-                    let vg: u32 = g * a + (dp[1] as u32) * inv_a + 128;
-                    let vb: u32 = b * a + (dp[2] as u32) * inv_a + 128;
+                } else if alpha_val > 0 {
+                    let inv_a: u32 = 255 - alpha_val;
+                    let vr: u32 = red_val * alpha_val + (dp[0] as u32) * inv_a + 128;
+                    let vg: u32 = green_val * alpha_val + (dp[1] as u32) * inv_a + 128;
+                    let vb: u32 = blue_val * alpha_val + (dp[2] as u32) * inv_a + 128;
                     let va: u32 = (dp[3] as u32) * inv_a + 128;
                     dp[0] = ((vr + (vr >> 8)) >> 8) as u8;
                     dp[1] = ((vg + (vg >> 8)) >> 8) as u8;
                     dp[2] = ((vb + (vb >> 8)) >> 8) as u8;
-                    dp[3] = (a + ((va + (va >> 8)) >> 8)).min(255) as u8;
+                    dp[3] = (alpha_val + ((va + (va >> 8)) >> 8)).min(255) as u8;
                 }
                 shaded += 1;
             }
@@ -10008,29 +10148,29 @@ impl SoftwareRenderer {
                         a_out,
                     )
                 };
-            let rr: u32 = sr_raw * tr + 128;
+            let rr: u32 = sr_raw * transform_val + 128;
             let gg: u32 = sg_raw * tg + 128;
             let bb: u32 = sb_raw * tb + 128;
             let aa_v: u32 = sa_raw * ta + 128;
-            let r: u32 = (rr + (rr >> 8)) >> 8;
-            let g: u32 = (gg + (gg >> 8)) >> 8;
-            let b: u32 = (bb + (bb >> 8)) >> 8;
-            let a: u32 = (aa_v + (aa_v >> 8)) >> 8;
-            if a == 255 {
-                dp[0] = r as u8;
-                dp[1] = g as u8;
-                dp[2] = b as u8;
+            let radius_val: u32 = (rr + (rr >> 8)) >> 8;
+            let geometry_val: u32 = (gg + (gg >> 8)) >> 8;
+            let byte_val: u32 = (bb + (bb >> 8)) >> 8;
+            let first_val: u32 = (aa_v + (aa_v >> 8)) >> 8;
+            if first_val == 255 {
+                dp[0] = radius_val as u8;
+                dp[1] = geometry_val as u8;
+                dp[2] = byte_val as u8;
                 dp[3] = 255;
-            } else if a > 0 {
-                let inv_a: u32 = 255 - a;
-                let vr: u32 = r * a + (dp[0] as u32) * inv_a + 128;
-                let vg: u32 = g * a + (dp[1] as u32) * inv_a + 128;
-                let vb: u32 = b * a + (dp[2] as u32) * inv_a + 128;
+            } else if first_val > 0 {
+                let inv_a: u32 = 255 - first_val;
+                let vr: u32 = radius_val * first_val + (dp[0] as u32) * inv_a + 128;
+                let vg: u32 = geometry_val * first_val + (dp[1] as u32) * inv_a + 128;
+                let vb: u32 = byte_val * first_val + (dp[2] as u32) * inv_a + 128;
                 let va: u32 = (dp[3] as u32) * inv_a + 128;
                 dp[0] = ((vr + (vr >> 8)) >> 8) as u8;
                 dp[1] = ((vg + (vg >> 8)) >> 8) as u8;
                 dp[2] = ((vb + (vb >> 8)) >> 8) as u8;
-                dp[3] = (a + ((va + (va >> 8)) >> 8)).min(255) as u8;
+                dp[3] = (first_val + ((va + (va >> 8)) >> 8)).min(255) as u8;
             }
             shaded += 1;
         }
@@ -10083,9 +10223,9 @@ impl SoftwareRenderer {
         let min_sy_f: f32 = min_sy as f32;
         let max_sy_f: f32 = max_sy as f32;
         x_lut.clear();
-        for x in x0..x1 {
-            let u: f32 = (((x as f32) + 0.5 - rect_x) * inv_w).clamp(0.0, 1.0);
-            let fx: f32 = (src_x + u * src_w - 0.5).clamp(min_sx_f, max_sx_f);
+        for pos_x in x0..x1 {
+            let tex_u: f32 = (((pos_x as f32) + 0.5 - rect_x) * inv_w).clamp(0.0, 1.0);
+            let fx: f32 = (src_x + tex_u * src_w - 0.5).clamp(min_sx_f, max_sx_f);
             let sx0: u32 = (fx.floor() as u32).clamp(min_sx, max_sx);
             let sx1: u32 = if use_bilinear {
                 (sx0 + 1).min(max_sx)
@@ -10102,12 +10242,12 @@ impl SoftwareRenderer {
         let x_lut_ref: &[(usize, usize, u32)] = x_lut.as_slice();
         let x0_u: usize = x0 as usize;
         let mut shaded: usize = 0;
-        for y in y0..y1 {
-            let Some(dst_row) = band.row_slice_mut(y) else {
+        for pos_y in y0..y1 {
+            let Some(dst_row) = band.row_slice_mut(pos_y) else {
                 continue;
             };
-            let v: f32 = (((y as f32) + 0.5 - rect_y) * inv_h).clamp(0.0, 1.0);
-            let fy: f32 = (src_y + v * src_h - 0.5).clamp(min_sy_f, max_sy_f);
+            let item_val: f32 = (((pos_y as f32) + 0.5 - rect_y) * inv_h).clamp(0.0, 1.0);
+            let fy: f32 = (src_y + item_val * src_h - 0.5).clamp(min_sy_f, max_sy_f);
             let sy0: u32 = (fy.floor() as u32).clamp(min_sy, max_sy);
             let sy1: u32 = if use_bilinear {
                 (sy0 + 1).min(max_sy)
@@ -10164,7 +10304,7 @@ impl SoftwareRenderer {
     ) -> usize {
         if buffer.get_width() == 0
             || buffer.get_height() == 0
-            || tint.get_a() == 0
+            || tint.get_alpha() == 0
             || src_rect.get_width() <= 0.0
             || src_rect.get_height() <= 0.0
         {
@@ -10215,11 +10355,11 @@ impl SoftwareRenderer {
                 let dst_b0: usize = (x0 as usize) * 4;
                 let dst_b1: usize = (x1 as usize) * 4;
                 let src_x0_u: usize = src_x0_i as usize;
-                for y in y0..y1 {
-                    let Some(dst_row) = band.row_slice_mut(y) else {
+                for pos_y in y0..y1 {
+                    let Some(dst_row) = band.row_slice_mut(pos_y) else {
                         continue;
                     };
-                    let sy: usize = (sy0_i + ((y as i32) - ry0_i)) as usize;
+                    let sy: usize = (sy0_i + ((pos_y as i32) - ry0_i)) as usize;
                     let src_b0: usize = (sy * buf_w_u + src_x0_u) * 4;
                     let src_b1: usize = src_b0 + span_w * 4;
                     if src_b1 <= src_bytes.len() && dst_b1 <= dst_row.len() {

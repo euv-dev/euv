@@ -67,7 +67,21 @@ use {
 /// }
 /// ```
 ///
-/// All styling on primitive `view!` elements and custom `#[derive(Props)]` components must converge strictly inside `style: { ... }`, `style: style! { ... }`, or `style: expr`; loose top-level style properties and CSS aliases are rejected at compile time:
+/// Inline style definitions (`style: { ... }`, `style: style! { ... }`, or `style: Style::default()...`) and loose style properties inside `view!` are rejected at compile time — define styles via keyless `style!` functions or pre-bound `Style` variables:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// fn invalid_inline_style() -> NodeId {
+///     view! {
+///         column {
+///             style: {
+///                 Width(Length::Px(100.0))
+///             }
+///         }
+///     }
+/// }
+/// ```
 ///
 /// ```compile_fail
 /// use euv::*;
@@ -106,10 +120,12 @@ use {
 /// impl StyledCard {
 ///     fn render(&self) -> NodeId {
 ///         let Self { title, style } = self;
-///         let st: Style = Style::default().with_overrides(*style);
+///         let card_style: Style = style! {
+///             *style
+///         };
 ///         view! {
 ///             column {
-///                 style: st
+///                 style: card_style
 ///                 text { { title.as_str() } }
 ///             }
 ///         }
@@ -139,24 +155,32 @@ pub fn view(input: TokenStream) -> TokenStream {
     expand_view(parsed).into()
 }
 
-/// Compile-time style macro compiling declarative newline-separated rules directly into typed `Style` constructor functions or inline `Style` expressions.
+/// Keyless compile-time style macro compiling newline-separated typed `StyleApply` structs and enums directly into zero-copy `Style` constructor functions or `Style` expressions.
 ///
-/// Every statement inside `style! { ... }` must occupy its own line without semicolons. Placing two rules on one line is a compile-time error:
+/// Legacy `key: value` entries are rejected at compile time:
 ///
 /// ```compile_fail
 /// use euv::*;
 ///
-/// let _bad: Style = style! {
+/// let _legacy: Style = style! {
+///     width: Length::Px(120.0)
+/// };
+/// ```
+///
+/// Every statement inside `style! { ... }` must occupy its own line without semicolons:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _same_line: Style = style! {
 ///     AlignItems::Center Overflow::Hidden
 /// };
 /// ```
 ///
-/// Trailing semicolons are also rejected in favor of clean newline separation:
-///
 /// ```compile_fail
 /// use euv::*;
 ///
-/// let _bad: Style = style! {
+/// let _semicolons: Style = style! {
 ///     AlignItems::Center;
 ///     Overflow::Hidden;
 /// };
@@ -164,7 +188,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Style rule block tokens.
+/// - `TokenStream` - Keyless typed style rule block tokens.
 ///
 /// # Returns
 ///
@@ -283,23 +307,23 @@ pub fn emit(input: TokenStream) -> TokenStream {
     expand_emit(expr).into()
 }
 
-/// Subscribes a scope-owned listener to a typed cross-component custom event (`on!(MyEvent => |ev| { ... })`).
+/// Subscribes a scope-owned listener to a typed cross-component custom event (`on!(MyEvent => |event_payload| { ... })`).
 ///
 /// ```
 /// use euv::*;
 ///
 /// #[event]
 /// struct PingEvent {
-///     seq: u32,
+///     sequence: u32,
 /// }
 ///
 /// reset_reactive_runtime();
-/// let received: Signal<u32> = Signal::new(0);
-/// let _sub: Effect = on!(PingEvent => move |ev: &PingEvent| {
-///     let _: bool = received.set(ev.seq);
+/// let received_sequence: Signal<u32> = Signal::new(0);
+/// let _subscription: Effect = on!(PingEvent => move |event_payload: &PingEvent| {
+///     let _: bool = received_sequence.set(event_payload.sequence);
 /// });
-/// emit!(PingEvent { seq: 7 });
-/// assert_eq!(received.get_untracked(), 7);
+/// emit!(PingEvent { sequence: 7 });
+/// assert_eq!(received_sequence.get_untracked(), 7);
 /// ```
 ///
 /// # Arguments
@@ -315,7 +339,7 @@ pub fn on(input: TokenStream) -> TokenStream {
     expand_on(parsed).into()
 }
 
-/// Attribute macro turning a struct into a typed app-wide `GlobalState` store with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, `::update_global()`, and `::watch_global()`.
+/// Attribute macro turning a struct into a typed app-wide `GlobalState` store with `.provide()`, `::use_global()`, `::get_global()`, `::set_global()`, and `::watch_global()`.
 ///
 /// ```
 /// use euv::*;
@@ -327,10 +351,10 @@ pub fn on(input: TokenStream) -> TokenStream {
 /// }
 ///
 /// reset_reactive_runtime();
-/// let sig: Signal<CounterStore> = state!(global CounterStore = CounterStore { count: 2 });
+/// let store_signal: Signal<CounterStore> = state!(global CounterStore = CounterStore { count: 2 });
 /// assert_eq!(CounterStore::get_global(), Some(CounterStore { count: 2 }));
-/// let _: bool = CounterStore::update_global(|s: &mut CounterStore| s.count += 3);
-/// assert_eq!(sig.get_untracked().count, 5);
+/// let _: bool = CounterStore::set_global(CounterStore { count: 5 });
+/// assert_eq!(store_signal.get_untracked().count, 5);
 /// ```
 ///
 /// # Arguments

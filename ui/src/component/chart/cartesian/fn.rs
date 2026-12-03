@@ -9,14 +9,14 @@ use super::*;
 /// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
 /// - `ThemeTokens` - Active UI theme tokens.
 pub(crate) fn render_cartesian_grid_backdrop(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     bundle: &CartesianAxesBundle<'_>,
     tokens: ThemeTokens,
 ) {
-    let p: ThemePalette = tokens.get_palette();
-    let grid_col: Color = p.get_border().multiply_alpha(0.55);
-    let area_col: Color = p.get_muted().multiply_alpha(0.35);
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let grid_col: Color = theme_palette.get_border().multiply_alpha(0.55);
+    let area_col: Color = theme_palette.get_muted().multiply_alpha(0.35);
     let x0: f32 = plot.get_x();
     let y0: f32 = plot.get_y();
     let x1: f32 = x0 + plot.get_width();
@@ -29,9 +29,9 @@ pub(crate) fn render_cartesian_grid_backdrop(
                     let ya: f32 = y_scale.map_y(ticks[t_i], plot);
                     let yb: f32 = y_scale.map_y(ticks[t_i + 1], plot);
                     let top_y: f32 = ya.min(yb);
-                    let h: f32 = (ya - yb).abs();
-                    dl.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(x0, top_y, plot.get_width(), h),
+                    let height_val: f32 = (ya - yb).abs();
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: Rect::new(x0, top_y, plot.get_width(), height_val),
                         color: area_col,
                         radius: CornerRadius::all(0.0),
                         border: Border::default(),
@@ -43,7 +43,7 @@ pub(crate) fn render_cartesian_grid_backdrop(
             for &tv in ticks.iter() {
                 let py: f32 = y_scale.map_y(tv, plot);
                 draw_dashed_line(
-                    dl,
+                    display_list,
                     Point::new(x0, py),
                     Point::new(x1, py),
                     grid_col,
@@ -59,7 +59,7 @@ pub(crate) fn render_cartesian_grid_backdrop(
             for &tv in x_scale.get_ticks().iter() {
                 let px: f32 = x_scale.map_x(tv, plot);
                 draw_dashed_line(
-                    dl,
+                    display_list,
                     Point::new(px, y0),
                     Point::new(px, y1),
                     grid_col,
@@ -138,16 +138,16 @@ pub(crate) fn compute_visible_plot_clip(
 /// - `ThemeTokens` - Active UI theme tokens.
 /// - `Color` - Resolved opaque chart card background color for pinned Y-axis backing plates.
 pub(crate) fn render_cartesian_axes_foreground(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     visible_viewport: Rect,
     bundle: &CartesianAxesBundle<'_>,
     tokens: ThemeTokens,
     backing_bg: Color,
 ) {
-    let p: ThemePalette = tokens.get_palette();
-    let axis_col: Color = p.get_border();
-    let label_col: Color = p.get_muted_foreground();
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let axis_col: Color = theme_palette.get_border();
+    let label_col: Color = theme_palette.get_muted_foreground();
     let x0: f32 = plot.get_x();
     let y0: f32 = plot.get_y();
     let x1: f32 = x0 + plot.get_width();
@@ -171,7 +171,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             y1
         };
         if x_axis.get_show_axis_line() && vis_x1 > vis_x0 {
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: Point::new(vis_x0, axis_y),
                 to: Point::new(vis_x1, axis_y),
                 color: axis_col,
@@ -198,7 +198,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 } else {
                     CARTESIAN_TICK_LEN
                 };
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(px, axis_y),
                     to: Point::new(px, axis_y + tick_dy),
                     color: axis_col,
@@ -207,7 +207,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             }
             if x_axis.get_show_axis_label()
                 && (t_i % label_stride == 0 || t_i + 1 == ticks.len())
-                && let Some(lbl) = labels.get(t_i)
+                && let Some(label_text) = labels.get(t_i)
             {
                 let ly: f32 = if side == EuvChartPosition::Top {
                     axis_y - 16.0
@@ -217,9 +217,9 @@ pub(crate) fn render_cartesian_axes_foreground(
                 let slot_w: f32 =
                     (plot.get_width() / (ticks.len().max(1) as f32)).clamp(36.0, 84.0);
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(px - slot_w * 0.5, ly, slot_w, 13.0),
-                    lbl.clone(),
+                    label_text.clone(),
                     9.5,
                     FontWeight::Normal,
                     TextAlign::Center,
@@ -234,7 +234,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 axis_y + 18.0
             };
             draw_label(
-                dl,
+                display_list,
                 Rect::new((vis_x1 - 56.0).max(vis_x0), name_y, 56.0, 12.0),
                 x_axis.get_name().clone(),
                 9.5,
@@ -245,7 +245,7 @@ pub(crate) fn render_cartesian_axes_foreground(
         }
     }
     if bundle.show_border && vis_plot_clip.get_width() > 0.0 && vis_plot_clip.get_height() > 0.0 {
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: vis_plot_clip,
             color: COLOR_TRANSPARENT,
             radius: CornerRadius::all(0.0),
@@ -267,21 +267,23 @@ pub(crate) fn render_cartesian_axes_foreground(
         } else {
             x0
         };
+        let corner_clearance: f32 = tokens.get_geometry().get_radius_lg().max(6.0);
         let strip_top: f32 = (y0 - 18.0).max(visible_viewport.get_y());
-        let strip_bot: f32 = (y1 + 32.0).min(visible_viewport.bottom());
+        let strip_bot: f32 =
+            (y1 + 28.0).min((visible_viewport.bottom() - corner_clearance).max(strip_top + 16.0));
         let strip_h: f32 = (strip_bot - strip_top).max(16.0);
-        if side == EuvChartPosition::Right {
+        if side == EuvChartPosition::Right && right_scrolled {
             let strip_w: f32 = (visible_viewport.right() - axis_x).max(46.0);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(axis_x, strip_top, strip_w, strip_h),
                 color: backing_bg,
                 radius: CornerRadius::all(0.0),
                 border: Border::default(),
             });
-        } else {
+        } else if side != EuvChartPosition::Right && left_scrolled {
             let strip_x: f32 = visible_viewport.get_x().min(axis_x - 46.0);
             let strip_w: f32 = (axis_x - strip_x).max(46.0);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(strip_x, strip_top, strip_w, strip_h),
                 color: backing_bg,
                 radius: CornerRadius::all(0.0),
@@ -289,7 +291,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             });
         }
         if y_axis.get_show_axis_line() {
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: Point::new(axis_x, y0),
                 to: Point::new(axis_x, y1),
                 color: axis_col,
@@ -304,7 +306,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 } else {
                     -CARTESIAN_TICK_LEN
                 };
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(axis_x, py),
                     to: Point::new(axis_x + tick_dx, py),
                     color: axis_col,
@@ -312,7 +314,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 });
             }
             if y_axis.get_show_axis_label()
-                && let Some(lbl) = labels.get(t_i)
+                && let Some(caption_label) = labels.get(t_i)
             {
                 let (lx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
                     (axis_x + 6.0, TextAlign::Left)
@@ -323,9 +325,9 @@ pub(crate) fn render_cartesian_axes_foreground(
                     )
                 };
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(lx, py - 6.0, 38.0, 12.0),
-                    lbl.clone(),
+                    caption_label.clone(),
                     9.5,
                     FontWeight::Normal,
                     align,
@@ -343,7 +345,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 )
             };
             draw_label(
-                dl,
+                display_list,
                 Rect::new(
                     nx,
                     (y0 - 20.0).max(visible_viewport.get_y() + 2.0),
@@ -380,7 +382,7 @@ pub(crate) fn resolve_line_values(
     }
     if let Some(ds) = dataset
         && let Some(enc) = line.encode_opt()
-        && let Some(dim) = enc.y_opt().or_else(|| enc.value_opt())
+        && let Some(dim) = enc.y_dimension_opt().or_else(|| enc.value_opt())
     {
         return dataset_extract_numbers(ds, dim);
     }
@@ -407,7 +409,7 @@ pub(crate) fn resolve_bar_values(
     }
     if let Some(ds) = dataset
         && let Some(enc) = bar.encode_opt()
-        && let Some(dim) = enc.y_opt().or_else(|| enc.value_opt())
+        && let Some(dim) = enc.y_dimension_opt().or_else(|| enc.value_opt())
     {
         return dataset_extract_numbers(ds, dim);
     }
@@ -447,14 +449,14 @@ pub(crate) fn resolve_scatter_points(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartLineSeries` - Line series descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut HashMap<(String, usize), f32>` - Cumulative stack heights keyed by `(stack_key, visible_idx)`.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_line_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     line: &EuvChartLineSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     line_stacks: &mut HashMap<(String, usize), f32>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
@@ -471,12 +473,12 @@ pub(crate) fn render_line_series(
             }
             let px: f32 = ctx.get_x_scale().map_x(xv, ctx.get_plot_rect());
             let py: f32 = ctx.get_y_scale().map_y(yv, ctx.get_plot_rect());
-            let pt: Point = Point::new(px, py);
+            let point_coords: Point = Point::new(px, py);
             let bpt: Point = Point::new(px, base_y);
             let cat: String = format_chart_number(xv, "");
             sample_values.push((xv, yv));
             cur_run.push(LineRunPoint {
-                top: pt,
+                top: point_coords,
                 bot: bpt,
                 idx,
                 cat,
@@ -534,10 +536,16 @@ pub(crate) fn render_line_series(
             runs.push(cur_run);
         }
     }
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for run in runs.iter() {
-        let raw_top: Vec<Point> = run.iter().map(|r: &LineRunPoint| r.top).collect();
-        let raw_bot: Vec<Point> = run.iter().map(|r: &LineRunPoint| r.bot).collect();
+        let raw_top: Vec<Point> = run
+            .iter()
+            .map(|cursor_point: &LineRunPoint| cursor_point.top)
+            .collect();
+        let raw_bot: Vec<Point> = run
+            .iter()
+            .map(|sample_point: &LineRunPoint| sample_point.bot)
+            .collect();
         let (curve_top, curve_bot): (Vec<Point>, Vec<Point>) =
             if line.get_step() != EuvChartStepMode::None {
                 build_step_polyline(&raw_top, &raw_bot, line.get_step())
@@ -553,15 +561,15 @@ pub(crate) fn render_line_series(
             let alpha: f32 = line.get_area_opacity();
             if line.get_area_gradient() {
                 let bands: usize = CARTESIAN_AREA_GRADIENT_BANDS;
-                for b in 0..bands {
-                    let f0: f32 = (b as f32) / (bands as f32);
-                    let f1: f32 = ((b + 1) as f32) / (bands as f32);
+                for blue_val in 0..bands {
+                    let f0: f32 = (blue_val as f32) / (bands as f32);
+                    let f1: f32 = ((blue_val + 1) as f32) / (bands as f32);
                     let band_alpha: f32 = alpha * (1.0 - (f0 + f1) * 0.45).max(0.05);
                     let mut band_top: Vec<Point> = Vec::with_capacity(curve_top.len());
                     let mut band_bot: Vec<Point> = Vec::with_capacity(curve_top.len());
-                    for k in 0..curve_top.len().min(curve_bot.len()) {
-                        let t_pt: Point = curve_top[k];
-                        let b_pt: Point = curve_bot[k];
+                    for entry_index in 0..curve_top.len().min(curve_bot.len()) {
+                        let t_pt: Point = curve_top[entry_index];
+                        let b_pt: Point = curve_bot[entry_index];
                         band_top.push(Point::new(
                             t_pt.get_x(),
                             t_pt.get_y() + (b_pt.get_y() - t_pt.get_y()) * f0,
@@ -572,7 +580,7 @@ pub(crate) fn render_line_series(
                         ));
                     }
                     draw_ribbon_fill(
-                        dl,
+                        display_list,
                         &band_top,
                         &band_bot,
                         meta.get_color().multiply_alpha(band_alpha),
@@ -580,7 +588,7 @@ pub(crate) fn render_line_series(
                 }
             } else {
                 draw_ribbon_fill(
-                    dl,
+                    display_list,
                     &curve_top,
                     &curve_bot,
                     meta.get_color().multiply_alpha(alpha),
@@ -588,19 +596,19 @@ pub(crate) fn render_line_series(
             }
         }
         draw_polyline(
-            dl,
+            display_list,
             &curve_top,
             meta.get_color(),
             line.get_line_width().max(1.0),
             line.get_dashed(),
         );
         for rp in run.iter() {
-            let pt: Point = rp.top;
+            let target_point: Point = rp.top;
             if line.get_symbol() != EuvChartSymbol::None {
                 draw_symbol(
-                    dl,
+                    display_list,
                     line.get_symbol(),
-                    pt,
+                    target_point,
                     line.get_symbol_size(),
                     meta.get_color(),
                     halo,
@@ -608,8 +616,13 @@ pub(crate) fn render_line_series(
             }
             if line.get_show_labels() {
                 draw_label(
-                    dl,
-                    Rect::new(pt.get_x() - 24.0, pt.get_y() - 16.0, 48.0, 12.0),
+                    display_list,
+                    Rect::new(
+                        target_point.get_x() - 24.0,
+                        target_point.get_y() - 16.0,
+                        48.0,
+                        12.0,
+                    ),
                     format_chart_number(rp.val, ""),
                     9.5,
                     FontWeight::Medium,
@@ -621,19 +634,19 @@ pub(crate) fn render_line_series(
                 (meta.get_index(), meta.get_name().to_string(), rp.idx),
                 (rp.cat.clone(), rp.val, format_chart_number(rp.val, "")),
                 meta.get_color(),
-                pt,
+                target_point,
                 (line.get_symbol_size() + 8.0).max(11.0),
             ));
         }
     }
     render_cartesian_annotations(
-        dl,
+        display_list,
         line.get_annotations(),
         &sample_values,
         meta.get_color(),
         ctx,
     );
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Expands paired top/bottom polylines into stepped orthogonal segments for `Start`, `Middle`, or `End` step mode.
@@ -653,19 +666,19 @@ fn build_step_polyline(
     bot: &[Point],
     mode: EuvChartStepMode,
 ) -> (Vec<Point>, Vec<Point>) {
-    let n: usize = top.len().min(bot.len());
-    if n < 2 {
+    let item_count: usize = top.len().min(bot.len());
+    if item_count < 2 {
         return (top.to_vec(), bot.to_vec());
     }
-    let mut out_t: Vec<Point> = Vec::with_capacity(n * 3);
-    let mut out_b: Vec<Point> = Vec::with_capacity(n * 3);
+    let mut out_t: Vec<Point> = Vec::with_capacity(item_count * 3);
+    let mut out_b: Vec<Point> = Vec::with_capacity(item_count * 3);
     out_t.push(top[0]);
     out_b.push(bot[0]);
-    for i in 0..(n - 1) {
-        let t0: Point = top[i];
-        let t1: Point = top[i + 1];
-        let b0: Point = bot[i];
-        let b1: Point = bot[i + 1];
+    for item_index in 0..(item_count - 1) {
+        let t0: Point = top[item_index];
+        let t1: Point = top[item_index + 1];
+        let b0: Point = bot[item_index];
+        let b1: Point = bot[item_index + 1];
         match mode {
             EuvChartStepMode::Start => {
                 out_t.push(Point::new(t0.get_x(), t1.get_y()));
@@ -696,14 +709,14 @@ fn build_step_polyline(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartBarSeries` - Bar series descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut BarSlotLayout` - Shared grouped/stacked bar slot tracker.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_bar_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     bar: &EuvChartBarSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     slots: &mut BarSlotLayout,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
@@ -722,7 +735,7 @@ pub(crate) fn render_bar_series(
     let slot_pos: usize = slots
         .get_slot_keys()
         .iter()
-        .position(|k: &String| k == &slot_key)
+        .position(|entry_index: &String| entry_index == &slot_key)
         .unwrap_or(0);
     let total_slots: usize = slots.get_slot_keys().len().max(1);
     let vis_slots: f32 = if horizontal {
@@ -743,7 +756,7 @@ pub(crate) fn render_bar_series(
     let label_col: Color = ctx.get_frame().get_tokens().get_palette().get_foreground();
     let rad: f32 = bar.get_bar_radius();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (global_i, opt_v) in all_vals.iter().enumerate().take(r_end).skip(r_start) {
         let Some(val) = *opt_v else {
             continue;
@@ -818,7 +831,7 @@ pub(crate) fn render_bar_series(
                 } else {
                     CornerRadius::all(r_bg)
                 };
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(track_x0, top_y, track_w, single_h),
                     color: bg_track,
                     radius: bg_cr,
@@ -840,7 +853,7 @@ pub(crate) fn render_bar_series(
                 }
             };
             let rect: Rect = Rect::new(rx, top_y, rw, single_h);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect,
                 color: fill,
                 radius: cr,
@@ -848,7 +861,7 @@ pub(crate) fn render_bar_series(
             });
             if bar.get_show_labels() {
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(rx + rw + 4.0, top_y, 44.0, single_h.max(12.0)),
                     format_chart_number(val, ""),
                     9.5,
@@ -898,7 +911,7 @@ pub(crate) fn render_bar_series(
                 } else {
                     CornerRadius::all(r_bg)
                 };
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(left_x, track_y0, single_w, track_h),
                     color: bg_track,
                     radius: bg_cr,
@@ -920,7 +933,7 @@ pub(crate) fn render_bar_series(
                 }
             };
             let rect: Rect = Rect::new(left_x, ry, single_w, rh);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect,
                 color: fill,
                 radius: cr,
@@ -928,7 +941,7 @@ pub(crate) fn render_bar_series(
             });
             if bar.get_show_labels() {
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(
                         left_x - 8.0,
                         (ry - 14.0).max(ctx.get_plot_rect().get_y()),
@@ -959,14 +972,14 @@ pub(crate) fn render_bar_series(
     }
     if !horizontal {
         render_cartesian_annotations(
-            dl,
+            display_list,
             bar.get_annotations(),
             &sample_values,
             meta.get_color(),
             ctx,
         );
     }
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders Cartesian `Scatter` or `EffectScatter` (with concentric translucent ripple rings).
@@ -977,14 +990,14 @@ pub(crate) fn render_bar_series(
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartScatterSeries` - Scatter descriptor.
 /// - `bool` - When `true`, draws concentric ripple rings around each marker (`EffectScatter`).
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_scatter_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     scatter: &EuvChartScatterSeries,
     is_effect: bool,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let points: Vec<EuvChartScatterPoint> =
@@ -992,19 +1005,26 @@ pub(crate) fn render_scatter_series(
     let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
     let label_col: Color = ctx.get_frame().get_tokens().get_palette().get_foreground();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
-    for (idx, pt) in points.iter().enumerate() {
-        let px: f32 = ctx.get_x_scale().map_x(pt.get_x(), ctx.get_plot_rect());
-        let py: f32 = ctx.get_y_scale().map_y(pt.get_y(), ctx.get_plot_rect());
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    for (idx, sample_point) in points.iter().enumerate() {
+        let px: f32 = ctx
+            .get_x_scale()
+            .map_x(sample_point.get_x(), ctx.get_plot_rect());
+        let py: f32 = ctx
+            .get_y_scale()
+            .map_y(sample_point.get_y(), ctx.get_plot_rect());
         let center: Point = Point::new(px, py);
-        let r: f32 = if pt.get_size() > 0.5 {
-            pt.get_size().clamp(2.5, 34.0)
+        let red_val: f32 = if sample_point.get_size() > 0.5 {
+            sample_point.get_size().clamp(2.5, 34.0)
         } else {
             scatter.get_default_size().clamp(2.5, 24.0)
         };
-        let fill: Color = match (*ctx.get_frame().try_get_visual_eval(), pt.value_opt()) {
+        let fill: Color = match (
+            *ctx.get_frame().try_get_visual_eval(),
+            sample_point.value_opt(),
+        ) {
             (Some(vm), Some(mv)) => vm.map_color(mv),
-            (Some(vm), None) => vm.map_color(pt.get_y()),
+            (Some(vm), None) => vm.map_color(sample_point.get_y()),
             _ => meta.get_color(),
         };
         if is_effect {
@@ -1012,64 +1032,72 @@ pub(crate) fn render_scatter_series(
             let max_scale: f32 = scatter.get_ripple_scale().clamp(1.4, 4.0);
             for ring in (1..=rings).rev() {
                 let frac: f32 = (ring as f32) / (rings as f32);
-                let rr: f32 = r * (1.0 + (max_scale - 1.0) * frac);
+                let rr: f32 = red_val * (1.0 + (max_scale - 1.0) * frac);
                 let alpha: f32 = (0.34 * (1.0 - frac * 0.72)).max(0.06);
-                draw_arc_stroke(dl, center, rr, 0.0, TAU, fill.multiply_alpha(alpha), 1.6);
+                draw_arc_stroke(
+                    display_list,
+                    center,
+                    rr,
+                    0.0,
+                    TAU,
+                    fill.multiply_alpha(alpha),
+                    1.6,
+                );
             }
         }
         draw_symbol(
-            dl,
+            display_list,
             scatter.get_symbol(),
             center,
-            r,
+            red_val,
             fill.multiply_alpha(0.86),
             halo,
         );
-        if scatter.get_show_labels() && !pt.get_label().is_empty() {
+        if scatter.get_show_labels() && !sample_point.get_label().is_empty() {
             draw_label(
-                dl,
-                Rect::new(px - 34.0, py - r - 14.0, 68.0, 12.0),
-                pt.get_label().clone(),
+                display_list,
+                Rect::new(px - 34.0, py - red_val - 14.0, 68.0, 12.0),
+                sample_point.get_label().clone(),
                 9.5,
                 FontWeight::Medium,
                 TextAlign::Center,
                 label_col,
             );
         }
-        let cat: String = if pt.get_label().is_empty() {
+        let cat: String = if sample_point.get_label().is_empty() {
             format!(
                 "({}, {})",
-                format_chart_number(pt.get_x(), ""),
-                format_chart_number(pt.get_y(), "")
+                format_chart_number(sample_point.get_x(), ""),
+                format_chart_number(sample_point.get_y(), "")
             )
         } else {
-            pt.get_label().clone()
+            sample_point.get_label().clone()
         };
-        sample_values.push((pt.get_x(), pt.get_y()));
+        sample_values.push((sample_point.get_x(), sample_point.get_y()));
         hits.push(EuvChartDatumHit::point_hit(
             (meta.get_index(), meta.get_name().to_string(), idx),
             (
                 cat,
-                pt.value_opt().unwrap_or(pt.get_y()),
+                sample_point.value_opt().unwrap_or(sample_point.get_y()),
                 format!(
                     "x: {}  y: {}",
-                    format_chart_number(pt.get_x(), ""),
-                    format_chart_number(pt.get_y(), "")
+                    format_chart_number(sample_point.get_x(), ""),
+                    format_chart_number(sample_point.get_y(), "")
                 ),
             ),
             fill,
             center,
-            (r + 6.0).max(10.0),
+            (red_val + 6.0).max(10.0),
         ));
     }
     render_cartesian_annotations(
-        dl,
+        display_list,
         scatter.get_annotations(),
         &sample_values,
         meta.get_color(),
         ctx,
     );
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders an OHLC financial `Candlestick` (K-Line) series composable with moving-average line series.
@@ -1079,13 +1107,13 @@ pub(crate) fn render_scatter_series(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartCandlestickSeries` - Candlestick descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_candlestick_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     candle_s: &EuvChartCandlestickSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let all: &[EuvChartOhlcPoint] = candle_s.get_candles().as_slice();
@@ -1099,21 +1127,29 @@ pub(crate) fn render_candlestick_series(
         ctx.get_plot_rect().get_width() / ctx.get_x_scale().visible_slot_count().max(1.0);
     let body_w: f32 = (slot_w * 0.58).clamp(3.0, 24.0);
     let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
-    for (global_i, c) in all.iter().enumerate().take(r_end).skip(r_start) {
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    for (global_i, char_item) in all.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx
             .get_x_scale()
             .map_x(global_i as f32, ctx.get_plot_rect());
-        let y_open: f32 = ctx.get_y_scale().map_y(c.get_open(), ctx.get_plot_rect());
-        let y_close: f32 = ctx.get_y_scale().map_y(c.get_close(), ctx.get_plot_rect());
-        let y_high: f32 = ctx.get_y_scale().map_y(c.get_high(), ctx.get_plot_rect());
-        let y_low: f32 = ctx.get_y_scale().map_y(c.get_low(), ctx.get_plot_rect());
-        let col: Color = if c.get_close() >= c.get_open() {
+        let y_open: f32 = ctx
+            .get_y_scale()
+            .map_y(char_item.get_open(), ctx.get_plot_rect());
+        let y_close: f32 = ctx
+            .get_y_scale()
+            .map_y(char_item.get_close(), ctx.get_plot_rect());
+        let y_high: f32 = ctx
+            .get_y_scale()
+            .map_y(char_item.get_high(), ctx.get_plot_rect());
+        let y_low: f32 = ctx
+            .get_y_scale()
+            .map_y(char_item.get_low(), ctx.get_plot_rect());
+        let col: Color = if char_item.get_close() >= char_item.get_open() {
             bull
         } else {
             bear
         };
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx, y_high),
             to: Point::new(cx, y_low),
             color: col,
@@ -1122,7 +1158,7 @@ pub(crate) fn render_candlestick_series(
         let top_y: f32 = y_open.min(y_close);
         let body_h: f32 = (y_open - y_close).abs().max(CARTESIAN_CANDLE_MIN_BODY);
         let rect: Rect = Rect::new(cx - body_w * 0.5, top_y, body_w, body_h);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect,
             color: col,
             radius: CornerRadius::all(1.0),
@@ -1135,17 +1171,17 @@ pub(crate) fn render_candlestick_series(
             .unwrap_or_else(|| format!("{}", global_i));
         let detail: String = format!(
             "O:{} C:{} L:{} H:{}",
-            format_chart_number(c.get_open(), ""),
-            format_chart_number(c.get_close(), ""),
-            format_chart_number(c.get_low(), ""),
-            format_chart_number(c.get_high(), ""),
+            format_chart_number(char_item.get_open(), ""),
+            format_chart_number(char_item.get_close(), ""),
+            format_chart_number(char_item.get_low(), ""),
+            format_chart_number(char_item.get_high(), ""),
         );
-        sample_values.push((global_i as f32, c.get_close()));
+        sample_values.push((global_i as f32, char_item.get_close()));
         if cx >= ctx.get_plot_rect().get_x() - body_w && cx <= ctx.get_plot_rect().right() + body_w
         {
             hits.push(EuvChartDatumHit::rect_hit(
                 (meta.get_index(), meta.get_name().to_string(), global_i),
-                (cat, c.get_close(), detail),
+                (cat, char_item.get_close(), detail),
                 col,
                 Point::new(cx, y_close),
                 Rect::new(
@@ -1157,8 +1193,14 @@ pub(crate) fn render_candlestick_series(
             ));
         }
     }
-    render_cartesian_annotations(dl, candle_s.get_annotations(), &sample_values, bull, ctx);
-    dl.push(DrawCommand::PopClip);
+    render_cartesian_annotations(
+        display_list,
+        candle_s.get_annotations(),
+        &sample_values,
+        bull,
+        ctx,
+    );
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders a statistical five-number `Boxplot` series with whiskers, IQR boxes, median bars, and outlier dots.
@@ -1168,13 +1210,13 @@ pub(crate) fn render_candlestick_series(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartBoxplotSeries` - Boxplot descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_boxplot_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     box_s: &EuvChartBoxplotSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let items: &[EuvChartBoxplotItem] = box_s.get_items().as_slice();
@@ -1188,7 +1230,7 @@ pub(crate) fn render_boxplot_series(
     let cap_w: f32 = box_w * 0.56;
     let fill_col: Color = meta.get_color().multiply_alpha(0.22);
     let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (idx, item) in items.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
         let y_min: f32 = ctx.get_y_scale().map_y(item.get_min(), ctx.get_plot_rect());
@@ -1198,25 +1240,25 @@ pub(crate) fn render_boxplot_series(
             .map_y(item.get_median(), ctx.get_plot_rect());
         let y_q3: f32 = ctx.get_y_scale().map_y(item.get_q3(), ctx.get_plot_rect());
         let y_max: f32 = ctx.get_y_scale().map_y(item.get_max(), ctx.get_plot_rect());
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx, y_max),
             to: Point::new(cx, y_q3),
             color: meta.get_color(),
             width: 1.5,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx, y_q1),
             to: Point::new(cx, y_min),
             color: meta.get_color(),
             width: 1.5,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - cap_w * 0.5, y_max),
             to: Point::new(cx + cap_w * 0.5, y_max),
             color: meta.get_color(),
             width: 1.6,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - cap_w * 0.5, y_min),
             to: Point::new(cx + cap_w * 0.5, y_min),
             color: meta.get_color(),
@@ -1225,13 +1267,13 @@ pub(crate) fn render_boxplot_series(
         let top_y: f32 = y_q3.min(y_q1);
         let box_h: f32 = (y_q1 - y_q3).abs().max(2.0);
         let rect: Rect = Rect::new(cx - box_w * 0.5, top_y, box_w, box_h);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect,
             color: fill_col,
             radius: CornerRadius::all(2.0),
             border: Border::new(1.6, meta.get_color()),
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - box_w * 0.5, y_med),
             to: Point::new(cx + box_w * 0.5, y_med),
             color: meta.get_color(),
@@ -1239,7 +1281,7 @@ pub(crate) fn render_boxplot_series(
         });
         for &out_v in item.get_outliers().iter() {
             let oy: f32 = ctx.get_y_scale().map_y(out_v, ctx.get_plot_rect());
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, oy),
                 radius: 3.2,
                 color: meta.get_color(),
@@ -1269,13 +1311,13 @@ pub(crate) fn render_boxplot_series(
         ));
     }
     render_cartesian_annotations(
-        dl,
+        display_list,
         box_s.get_annotations(),
         &sample_values,
         meta.get_color(),
         ctx,
     );
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders a Cartesian 2D matrix `Heatmap` colored through `VisualMap`.
@@ -1285,14 +1327,14 @@ pub(crate) fn render_boxplot_series(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartHeatmapSeries` - Heatmap descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&EuvChartVisualEvaluator` - Active color mapper.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_cartesian_heatmap(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     heat: &EuvChartHeatmapSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     visual_eval: &EuvChartVisualEvaluator,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
@@ -1301,7 +1343,7 @@ pub(crate) fn render_cartesian_heatmap(
         .iter()
         .map(EuvChartHeatmapCell::get_x_index)
         .max()
-        .map(|m: usize| m + 1)
+        .map(|matrix_elems: usize| matrix_elems + 1)
         .unwrap_or(1)
         .max(ctx.get_x_scale().get_categories().len());
     let max_y: usize = heat
@@ -1309,13 +1351,13 @@ pub(crate) fn render_cartesian_heatmap(
         .iter()
         .map(EuvChartHeatmapCell::get_y_index)
         .max()
-        .map(|m: usize| m + 1)
+        .map(|metric_val: usize| metric_val + 1)
         .unwrap_or(1)
         .max(ctx.get_y_scale().get_categories().len());
     let cell_w: f32 = ctx.get_plot_rect().get_width() / (max_x as f32);
     let cell_h: f32 = ctx.get_plot_rect().get_height() / (max_y as f32);
     let gap: f32 = heat.get_cell_gap().clamp(0.0, cell_w.min(cell_h) * 0.25);
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (idx, cell) in heat.get_cells().iter().enumerate() {
         let rx: f32 =
             ctx.get_plot_rect().get_x() + (cell.get_x_index() as f32) * cell_w + gap * 0.5;
@@ -1326,7 +1368,7 @@ pub(crate) fn render_cartesian_heatmap(
         let rh: f32 = (cell_h - gap).max(2.0);
         let fill: Color = visual_eval.map_color(cell.get_value());
         let rect: Rect = Rect::new(rx, ry, rw, rh);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect,
             color: fill,
             radius: CornerRadius::all(2.0),
@@ -1339,7 +1381,7 @@ pub(crate) fn render_cartesian_heatmap(
                 cell.get_label().clone()
             };
             draw_label(
-                dl,
+                display_list,
                 Rect::new(rx + 1.0, ry + (rh - 12.0) * 0.5, rw - 2.0, 12.0),
                 txt,
                 9.5,
@@ -1372,7 +1414,7 @@ pub(crate) fn render_cartesian_heatmap(
             rect,
         ));
     }
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders a Calendar week-by-day matrix heatmap with month and weekday captions.
@@ -1387,7 +1429,7 @@ pub(crate) fn render_cartesian_heatmap(
 /// - `&EuvChartVisualEvaluator` - Active visual-map color evaluator.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_calendar_heatmap(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     calendar: &EuvChartCalendar,
     meta: SeriesMeta<'_>,
@@ -1408,7 +1450,7 @@ pub(crate) fn render_calendar_heatmap(
     let label_col: Color = meta.get_color().multiply_alpha(0.75);
     let empty_col: Color = meta.get_color().multiply_alpha(0.12);
     draw_label(
-        dl,
+        display_list,
         Rect::new(plot.get_x(), plot.get_y() + 2.0, left_pad, 14.0),
         format!("{}", calendar.get_year()),
         10.0,
@@ -1420,7 +1462,7 @@ pub(crate) fn render_calendar_heatmap(
         let count: usize = (weeks / 4).clamp(1, 12);
         SCALE_MONTH_NAMES[..count]
             .iter()
-            .map(|m: &&str| (*m).to_string())
+            .map(|matrix_elems: &&str| (*matrix_elems).to_string())
             .collect()
     } else {
         calendar.get_month_labels().clone()
@@ -1428,7 +1470,7 @@ pub(crate) fn render_calendar_heatmap(
     let month_span: f32 = (weeks as f32) * cell_w / (months.len().max(1) as f32);
     for (m_i, m_lbl) in months.iter().enumerate() {
         draw_label(
-            dl,
+            display_list,
             Rect::new(
                 origin_x + (m_i as f32) * month_span,
                 plot.get_y() + 3.0,
@@ -1445,7 +1487,7 @@ pub(crate) fn render_calendar_heatmap(
     for (d_i, day_name) in SCALE_WEEKDAY_NAMES.iter().enumerate() {
         if d_i % 2 == 0 {
             draw_label(
-                dl,
+                display_list,
                 Rect::new(
                     plot.get_x(),
                     origin_y + (d_i as f32) * cell_h,
@@ -1465,25 +1507,29 @@ pub(crate) fn render_calendar_heatmap(
         let _: Option<&EuvChartHeatmapCell> =
             cell_map.insert((cell.get_x_index(), cell.get_y_index() % 7), cell);
     }
-    for w in 0..weeks {
-        for (d, day_name) in SCALE_WEEKDAY_NAMES.iter().enumerate() {
-            let rx: f32 = origin_x + (w as f32) * cell_w + gap * 0.5;
-            let ry: f32 = origin_y + (d as f32) * cell_h + gap * 0.5;
+    for width_val in 0..weeks {
+        for (delta_val, day_name) in SCALE_WEEKDAY_NAMES.iter().enumerate() {
+            let rx: f32 = origin_x + (width_val as f32) * cell_w + gap * 0.5;
+            let ry: f32 = origin_y + (delta_val as f32) * cell_h + gap * 0.5;
             let rw: f32 = (cell_w - gap).max(2.0);
             let rh: f32 = (cell_h - gap).max(2.0);
             let rect: Rect = Rect::new(rx, ry, rw, rh);
-            if let Some(cell) = cell_map.get(&(w, d)) {
+            if let Some(cell) = cell_map.get(&(width_val, delta_val)) {
                 let fill: Color = visual_eval.map_color(cell.get_value());
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect,
                     color: fill,
                     radius: CornerRadius::all(2.5),
                     border: Border::default(),
                 });
                 hits.push(EuvChartDatumHit::rect_hit(
-                    (meta.get_index(), meta.get_name().to_string(), w * 7 + d),
                     (
-                        format!("W{} {}", w + 1, day_name),
+                        meta.get_index(),
+                        meta.get_name().to_string(),
+                        width_val * 7 + delta_val,
+                    ),
+                    (
+                        format!("W{} {}", width_val + 1, day_name),
                         cell.get_value(),
                         format_chart_number(cell.get_value(), ""),
                     ),
@@ -1492,7 +1538,7 @@ pub(crate) fn render_calendar_heatmap(
                     rect,
                 ));
             } else {
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect,
                     color: empty_col,
                     radius: CornerRadius::all(2.5),
@@ -1510,13 +1556,13 @@ pub(crate) fn render_calendar_heatmap(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartPictorialBarSeries` - Pictorial bar descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_pictorial_bar_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     pic: &EuvChartPictorialBarSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let vals: &[f32] = pic.get_values().as_slice();
@@ -1529,7 +1575,7 @@ pub(crate) fn render_pictorial_bar_series(
     let sym_r: f32 = (pic.get_symbol_size() * 0.5).clamp(3.0, 14.0);
     let step_y: f32 = sym_r * 2.25;
     let vis_slots: f32 = ctx.get_x_scale().visible_slot_count().max(1.0);
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (idx, &val) in vals.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
         let top_y: f32 = ctx.get_y_scale().map_y(val, ctx.get_plot_rect());
@@ -1540,13 +1586,20 @@ pub(crate) fn render_pictorial_bar_series(
         if pic.get_symbol_repeat() {
             let count: usize = ((span_h / step_y).round() as usize).clamp(1, 32);
             let dir: f32 = if top_y <= base_y { -1.0 } else { 1.0 };
-            for s in 0..count {
-                let cy: f32 = base_y + dir * (sym_r + (s as f32) * step_y);
-                draw_symbol(dl, pic.get_symbol(), Point::new(cx, cy), sym_r, fill, halo);
+            for source_val in 0..count {
+                let cy: f32 = base_y + dir * (sym_r + (source_val as f32) * step_y);
+                draw_symbol(
+                    display_list,
+                    pic.get_symbol(),
+                    Point::new(cx, cy),
+                    sym_r,
+                    fill,
+                    halo,
+                );
             }
         } else {
             let half_w: f32 = (ctx.get_plot_rect().get_width() / vis_slots * 0.28).clamp(6.0, 26.0);
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: Point::new(cx, top_y),
                 p1: Point::new(cx + half_w, base_y),
                 p2: Point::new(cx - half_w, base_y),
@@ -1567,7 +1620,7 @@ pub(crate) fn render_pictorial_bar_series(
             Rect::new(cx - sym_r * 1.4, top_y.min(base_y), sym_r * 2.8, span_h),
         ));
     }
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Invokes a caller-provided `EuvChartCustomSeries` vector painter hook safely inside the clipped plot region.
@@ -1576,11 +1629,11 @@ pub(crate) fn render_pictorial_bar_series(
 ///
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `&EuvChartCustomSeries` - Custom painter series descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 pub(crate) fn render_custom_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     custom: &EuvChartCustomSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
 ) {
     let Some(painter) = custom.painter_opt() else {
         return;
@@ -1595,9 +1648,9 @@ pub(crate) fn render_custom_series(
         tokens: ctx.get_frame().get_tokens(),
         hover_pos: *ctx.get_frame().try_get_hover_pos(),
     };
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
-    painter(ctx.get_plot_rect(), &draw_ctx, dl);
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    painter(ctx.get_plot_rect(), &draw_ctx, display_list);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders directional quadratic curved `Lines` arcs over Cartesian axes.
@@ -1607,17 +1660,17 @@ pub(crate) fn render_custom_series(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `SeriesMeta<'_>` - Series index, name, and color.
 /// - `&EuvChartLinesSeries` - Lines series descriptor.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_cartesian_lines_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     meta: SeriesMeta<'_>,
     lines: &EuvChartLinesSeries,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
-    dl.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (idx, arc) in lines.get_arcs().iter().enumerate() {
         let p0: Point = Point::new(
             ctx.get_x_scale()
@@ -1637,11 +1690,17 @@ pub(crate) fn render_cartesian_lines_series(
         );
         let stroke: Color = arc.color_opt().unwrap_or(meta.get_color());
         let sampled: Vec<Point> = sample_quad_bezier(p0, ctrl, p2, DRAW_BEZIER_SEGMENTS);
-        draw_polyline(dl, &sampled, stroke, lines.get_line_width().max(1.2), false);
-        draw_symbol(dl, EuvChartSymbol::Circle, p0, 3.0, stroke, halo);
+        draw_polyline(
+            display_list,
+            &sampled,
+            stroke,
+            lines.get_line_width().max(1.2),
+            false,
+        );
+        draw_symbol(display_list, EuvChartSymbol::Circle, p0, 3.0, stroke, halo);
         if lines.get_show_arrows() && sampled.len() >= 2 {
             let approach: Point = sampled[sampled.len() - 2];
-            draw_arrow_head(dl, approach, p2, 8.0, stroke);
+            draw_arrow_head(display_list, approach, p2, 8.0, stroke);
         }
         let mid: Point = sampled[sampled.len() / 2];
         hits.push(EuvChartDatumHit::point_hit(
@@ -1656,7 +1715,7 @@ pub(crate) fn render_cartesian_lines_series(
             12.0,
         ));
     }
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders a centered stacked `ThemeRiver` streamgraph over sorted timestamps.
@@ -1670,7 +1729,7 @@ pub(crate) fn render_cartesian_lines_series(
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_themeriver_series(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     meta: SeriesMeta<'_>,
     river: &EuvChartThemeRiverSeries,
@@ -1683,29 +1742,36 @@ pub(crate) fn render_themeriver_series(
     }
     let mut times: Vec<f32> = Vec::new();
     let mut themes: Vec<String> = Vec::new();
-    for pt in pts.iter() {
+    for sample_point in pts.iter() {
         if !times
             .iter()
-            .any(|&t: &f32| (t - pt.get_time()).abs() < 1e-4)
+            .any(|&blend_factor: &f32| (blend_factor - sample_point.get_time()).abs() < 1e-4)
         {
-            times.push(pt.get_time());
+            times.push(sample_point.get_time());
         }
-        if !themes.iter().any(|th: &String| th == pt.get_theme()) {
-            themes.push(pt.get_theme().clone());
+        if !themes
+            .iter()
+            .any(|th: &String| th == sample_point.get_theme())
+        {
+            themes.push(sample_point.get_theme().clone());
         }
     }
-    times.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    times.sort_by(|alpha_val: &f32, blue_val: &f32| {
+        alpha_val.partial_cmp(blue_val).unwrap_or(Ordering::Equal)
+    });
     if times.len() < 2 || themes.is_empty() {
         return;
     }
     let mut grid: Vec<Vec<f32>> = vec![vec![0.0; times.len()]; themes.len()];
-    for pt in pts.iter() {
+    for target_point in pts.iter() {
         if let Some(ti) = times
             .iter()
-            .position(|&t: &f32| (t - pt.get_time()).abs() < 1e-4)
-            && let Some(thi) = themes.iter().position(|th: &String| th == pt.get_theme())
+            .position(|&time_step: &f32| (time_step - target_point.get_time()).abs() < 1e-4)
+            && let Some(thi) = themes
+                .iter()
+                .position(|th: &String| th == target_point.get_theme())
         {
-            grid[thi][ti] += pt.get_value().max(0.0);
+            grid[thi][ti] += target_point.get_value().max(0.0);
         }
     }
     let mut col_totals: Vec<f32> = vec![0.0; times.len()];
@@ -1725,7 +1791,7 @@ pub(crate) fn render_themeriver_series(
     let usable_h: f32 = plot.get_height() * 0.78;
     let mut running: Vec<f32> = col_totals.iter().map(|&tot: &f32| -tot * 0.5).collect();
     let pal_len: usize = frame.get_palette().len().max(1);
-    dl.push(DrawCommand::PushClip(plot));
+    display_list.push(DrawCommand::PushClip(plot));
     for (th_i, theme_name) in themes.iter().enumerate() {
         let col: Color = frame.get_palette()[th_i % pal_len];
         let mut bot_pts: Vec<Point> = Vec::with_capacity(times.len());
@@ -1764,14 +1830,14 @@ pub(crate) fn render_themeriver_series(
             } else {
                 (top_pts.clone(), bot_pts.clone())
             };
-        draw_ribbon_fill(dl, &draw_top, &draw_bot, col.multiply_alpha(0.84));
+        draw_ribbon_fill(display_list, &draw_top, &draw_bot, col.multiply_alpha(0.84));
         if river.get_show_labels() && !top_pts.is_empty() {
             let mid_idx: usize = times.len() / 2;
             let mid_y: f32 = (top_pts[mid_idx].get_y() + bot_pts[mid_idx].get_y()) * 0.5;
             let band_h: f32 = (bot_pts[mid_idx].get_y() - top_pts[mid_idx].get_y()).abs();
             if band_h >= 14.0 {
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(top_pts[mid_idx].get_x() - 36.0, mid_y - 6.0, 72.0, 12.0),
                     theme_name.clone(),
                     9.5,
@@ -1784,7 +1850,7 @@ pub(crate) fn render_themeriver_series(
     }
     let axis_y: f32 = plot.get_y() + plot.get_height() - 16.0;
     let label_col: Color = frame.get_tokens().get_palette().get_muted_foreground();
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(plot.get_x(), axis_y),
         to: Point::new(plot.get_x() + plot.get_width(), axis_y),
         color: frame.get_tokens().get_palette().get_border(),
@@ -1795,7 +1861,7 @@ pub(crate) fn render_themeriver_series(
         if t_i % stride == 0 || t_i + 1 == times.len() {
             let px: f32 = plot.get_x() + ((tv - x_min) / x_span) * plot.get_width();
             draw_label(
-                dl,
+                display_list,
                 Rect::new(px - 24.0, axis_y + 2.0, 48.0, 12.0),
                 format_chart_number(tv, ""),
                 9.0,
@@ -1805,7 +1871,7 @@ pub(crate) fn render_themeriver_series(
             );
         }
     }
-    dl.push(DrawCommand::PopClip);
+    display_list.push(DrawCommand::PopClip);
 }
 
 /// Renders a 1D `SingleAxis` track and any `Scatter` / `EffectScatter` series bound to `SingleAxis`.
@@ -1820,7 +1886,7 @@ pub(crate) fn render_themeriver_series(
 /// - `&ChartDrawFrame<'_>` - Active chart frame context.
 /// - `&mut Vec<EuvChartDatumHit>` - Hit-test output list.
 pub(crate) fn render_single_axis_system(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     single: &EuvChartSingleAxis,
     series: &[EuvChartSeries],
@@ -1828,21 +1894,21 @@ pub(crate) fn render_single_axis_system(
     frame: &ChartDrawFrame<'_>,
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
-    let p: ThemePalette = frame.get_tokens().get_palette();
+    let theme_palette: ThemePalette = frame.get_tokens().get_palette();
     let cy: f32 = plot.get_y() + plot.get_height() * single.get_center_y_ratio().clamp(0.2, 0.85);
     let mut x_min: f32 = f32::INFINITY;
     let mut x_max: f32 = f32::NEG_INFINITY;
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, source_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        if let EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) =
-            s.get_data()
-            && sc.get_coordinate_system() == EuvChartCoordinateSystem::SingleAxis
+        if let EuvChartSeriesData::Scatter(scale_factor)
+        | EuvChartSeriesData::EffectScatter(scale_factor) = source_val.get_data()
+            && scale_factor.get_coordinate_system() == EuvChartCoordinateSystem::SingleAxis
         {
-            for pt in sc.get_points().iter() {
-                x_min = x_min.min(pt.get_x());
-                x_max = x_max.max(pt.get_x());
+            for sample_point in scale_factor.get_points().iter() {
+                x_min = x_min.min(sample_point.get_x());
+                x_max = x_max.max(sample_point.get_x());
             }
         }
     }
@@ -1851,35 +1917,38 @@ pub(crate) fn render_single_axis_system(
         x_max = 10.0;
     }
     let x_scale: EuvChartAxisScale = build_axis_scale(single.get_axis(), x_min, x_max, false, None);
-    let halo: Color = p.get_card();
+    let halo: Color = theme_palette.get_card();
     let pal_len: usize = frame.get_palette().len().max(1);
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let col: Color = s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]);
-        if let EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) =
-            s.get_data()
-            && sc.get_coordinate_system() == EuvChartCoordinateSystem::SingleAxis
+        let col: Color = scale_val
+            .color_opt()
+            .unwrap_or(frame.get_palette()[s_i % pal_len]);
+        if let EuvChartSeriesData::Scatter(dpi_scale) | EuvChartSeriesData::EffectScatter(dpi_scale) =
+            scale_val.get_data()
+            && dpi_scale.get_coordinate_system() == EuvChartCoordinateSystem::SingleAxis
         {
-            let is_effect: bool = matches!(s.get_data(), EuvChartSeriesData::EffectScatter(_));
-            for (idx, pt) in sc.get_points().iter().enumerate() {
-                let px: f32 = x_scale.map_x(pt.get_x(), plot);
-                let r: f32 = if pt.get_size() > 0.5 {
-                    pt.get_size().clamp(3.0, 26.0)
+            let is_effect: bool =
+                matches!(scale_val.get_data(), EuvChartSeriesData::EffectScatter(_));
+            for (idx, target_point) in dpi_scale.get_points().iter().enumerate() {
+                let px: f32 = x_scale.map_x(target_point.get_x(), plot);
+                let red_val: f32 = if target_point.get_size() > 0.5 {
+                    target_point.get_size().clamp(3.0, 26.0)
                 } else {
-                    sc.get_default_size().clamp(3.0, 20.0)
+                    dpi_scale.get_default_size().clamp(3.0, 20.0)
                 };
-                let fill: Color = match (*frame.try_get_visual_eval(), pt.value_opt()) {
+                let fill: Color = match (*frame.try_get_visual_eval(), target_point.value_opt()) {
                     (Some(vm), Some(mv)) => vm.map_color(mv),
                     _ => col,
                 };
                 let center: Point = Point::new(px, cy);
                 if is_effect {
                     draw_arc_stroke(
-                        dl,
+                        display_list,
                         center,
-                        r * 1.65,
+                        red_val * 1.65,
                         0.0,
                         TAU,
                         fill.multiply_alpha(0.32),
@@ -1887,54 +1956,57 @@ pub(crate) fn render_single_axis_system(
                     );
                 }
                 draw_symbol(
-                    dl,
-                    sc.get_symbol(),
+                    display_list,
+                    dpi_scale.get_symbol(),
                     center,
-                    r,
+                    red_val,
                     fill.multiply_alpha(0.86),
                     halo,
                 );
                 hits.push(EuvChartDatumHit::point_hit(
-                    (s_i, s.get_name().clone(), idx),
+                    (s_i, scale_val.get_name().clone(), idx),
                     (
-                        if pt.get_label().is_empty() {
-                            format_chart_number(pt.get_x(), "")
+                        if target_point.get_label().is_empty() {
+                            format_chart_number(target_point.get_x(), "")
                         } else {
-                            pt.get_label().clone()
+                            target_point.get_label().clone()
                         },
-                        pt.value_opt().unwrap_or(pt.get_y()),
-                        format_chart_number(pt.value_opt().unwrap_or(pt.get_y()), ""),
+                        target_point.value_opt().unwrap_or(target_point.get_y()),
+                        format_chart_number(
+                            target_point.value_opt().unwrap_or(target_point.get_y()),
+                            "",
+                        ),
                     ),
                     fill,
                     center,
-                    (r + 6.0).max(10.0),
+                    (red_val + 6.0).max(10.0),
                 ));
             }
         }
     }
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(plot.get_x(), cy),
         to: Point::new(plot.get_x() + plot.get_width(), cy),
-        color: p.get_border(),
+        color: theme_palette.get_border(),
         width: 1.2,
     });
-    for (i, &tv) in x_scale.get_ticks().iter().enumerate() {
+    for (item_index, &tv) in x_scale.get_ticks().iter().enumerate() {
         let px: f32 = x_scale.map_x(tv, plot);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(px, cy - 4.0),
             to: Point::new(px, cy + 4.0),
-            color: p.get_border(),
+            color: theme_palette.get_border(),
             width: 1.0,
         });
-        if let Some(lbl) = x_scale.get_labels().get(i) {
+        if let Some(label_text) = x_scale.get_labels().get(item_index) {
             draw_label(
-                dl,
+                display_list,
                 Rect::new(px - 26.0, cy + 8.0, 52.0, 12.0),
-                lbl.clone(),
+                label_text.clone(),
                 9.5,
                 FontWeight::Normal,
                 TextAlign::Center,
-                p.get_muted_foreground(),
+                theme_palette.get_muted_foreground(),
             );
         }
     }
@@ -1948,13 +2020,13 @@ pub(crate) fn render_single_axis_system(
 /// - `&EuvChartAnnotations` - Series mark annotations.
 /// - `&[(f32, f32)]` - Observed `(x, y)` series coordinates for `Min`/`Max`/`Average` evaluation.
 /// - `Color` - Default series color.
-/// - `&CartesianRenderCtx<'_>` - Active Cartesian projection context.
+/// - `&CartesianRenderContext<'_>` - Active Cartesian projection context.
 pub(crate) fn render_cartesian_annotations(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     ann: &EuvChartAnnotations,
     samples: &[(f32, f32)],
     series_color: Color,
-    ctx: &CartesianRenderCtx<'_>,
+    ctx: &CartesianRenderContext<'_>,
 ) {
     let plot: Rect = ctx.get_plot_rect();
     let mut deferred_area_labels: Vec<(Rect, String, Color)> = Vec::new();
@@ -1962,23 +2034,23 @@ pub(crate) fn render_cartesian_annotations(
         let (sx, ex, sy, ey): (Option<f32>, Option<f32>, Option<f32>, Option<f32>) =
             area.bounds_opt();
         let x0: f32 = sx
-            .map(|v: f32| ctx.get_x_scale().map_x(v, plot))
+            .map(|item_val: f32| ctx.get_x_scale().map_x(item_val, plot))
             .unwrap_or(plot.get_x());
         let x1: f32 = ex
-            .map(|v: f32| ctx.get_x_scale().map_x(v, plot))
+            .map(|tex_v: f32| ctx.get_x_scale().map_x(tex_v, plot))
             .unwrap_or(plot.get_x() + plot.get_width());
         let y0: f32 = sy
-            .map(|v: f32| ctx.get_y_scale().map_y(v, plot))
+            .map(|bary_v: f32| ctx.get_y_scale().map_y(bary_v, plot))
             .unwrap_or(plot.get_y());
         let y1: f32 = ey
-            .map(|v: f32| ctx.get_y_scale().map_y(v, plot))
+            .map(|sample_val: f32| ctx.get_y_scale().map_y(sample_val, plot))
             .unwrap_or(plot.get_y() + plot.get_height());
         let rx: f32 = x0.min(x1);
         let ry: f32 = y0.min(y1);
         let rw: f32 = (x1 - x0).abs().max(2.0);
         let rh: f32 = (y1 - y0).abs().max(2.0);
         let tint: Color = area.color_opt().unwrap_or(series_color);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(rx, ry, rw, rh),
             color: tint.multiply_alpha(0.14),
             radius: CornerRadius::all(2.0),
@@ -2045,10 +2117,16 @@ pub(crate) fn render_cartesian_annotations(
             }
             other => {
                 let yv_opt: Option<f32> = match other {
-                    EuvChartMarkLineKind::Average => stats.map(|s: SampleExtrema| s.mean_y),
-                    EuvChartMarkLineKind::Min => stats.map(|s: SampleExtrema| s.min_pt.1),
-                    EuvChartMarkLineKind::Max => stats.map(|s: SampleExtrema| s.max_pt.1),
-                    EuvChartMarkLineKind::YAxis(v) => Some(v),
+                    EuvChartMarkLineKind::Average => {
+                        stats.map(|source_val: SampleExtrema| source_val.mean_y)
+                    }
+                    EuvChartMarkLineKind::Min => {
+                        stats.map(|scale_val: SampleExtrema| scale_val.min_pt.1)
+                    }
+                    EuvChartMarkLineKind::Max => {
+                        stats.map(|series_item: SampleExtrema| series_item.max_pt.1)
+                    }
+                    EuvChartMarkLineKind::YAxis(item_val_primary) => Some(item_val_primary),
                     EuvChartMarkLineKind::XAxis(_) => None,
                 };
                 if let Some(yv) = yv_opt {
@@ -2095,14 +2173,16 @@ pub(crate) fn render_cartesian_annotations(
     let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
     for mpt in ann.get_mark_points().iter() {
         let target: Option<(f32, f32)> = match mpt.get_kind() {
-            EuvChartMarkPointKind::Min => stats.map(|s: SampleExtrema| s.min_pt),
-            EuvChartMarkPointKind::Max => stats.map(|s: SampleExtrema| s.max_pt),
+            EuvChartMarkPointKind::Min => stats.map(|text_slice: SampleExtrema| text_slice.min_pt),
+            EuvChartMarkPointKind::Max => {
+                stats.map(|source_val_primary: SampleExtrema| source_val_primary.max_pt)
+            }
             EuvChartMarkPointKind::Average => {
-                if let Some(s) = stats
+                if let Some(source_val_secondary) = stats
                     && !samples.is_empty()
                 {
                     let mid_x: f32 = samples[samples.len() / 2].0;
-                    Some((mid_x, s.mean_y))
+                    Some((mid_x, source_val_secondary.mean_y))
                 } else {
                     None
                 }
@@ -2189,14 +2269,14 @@ fn compute_sample_extrema(samples: &[(f32, f32)]) -> Option<SampleExtrema> {
     let mut min_pt: (f32, f32) = first;
     let mut max_pt: (f32, f32) = first;
     let mut sum_y: f32 = 0.0;
-    for &(x, y) in samples.iter() {
-        if y < min_pt.1 {
-            min_pt = (x, y);
+    for &(pos_x, pos_y) in samples.iter() {
+        if pos_y < min_pt.1 {
+            min_pt = (pos_x, pos_y);
         }
-        if y > max_pt.1 {
-            max_pt = (x, y);
+        if pos_y > max_pt.1 {
+            max_pt = (pos_x, pos_y);
         }
-        sum_y += y;
+        sum_y += pos_y;
     }
     Some(SampleExtrema {
         min_pt,

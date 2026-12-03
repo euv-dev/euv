@@ -79,7 +79,7 @@ pub(crate) struct ChartPointerWiring {
 }
 
 /// Cached static base-layer `DrawCommand` snapshot reused across chart hover frames.
-#[derive(Clone, Data, Debug, New)]
+#[derive(Clone, Data, Debug)]
 pub(crate) struct ChartPaintCache {
     /// Logical bounds associated with this cached display list.
     #[get(type(copy))]
@@ -95,6 +95,9 @@ pub(crate) struct ChartPaintCache {
     /// Monotonic reactive option revision when cached.
     #[get(type(copy))]
     pub(crate) rev: u64,
+    /// IEEE-754 bit pattern of the physical DPI `scale_factor` active when cached.
+    #[get(type(copy))]
+    pub(crate) scale_bits: u32,
     /// Cached static base-layer vector drawing commands.
     pub(crate) base_commands: Vec<DrawCommand>,
     /// Cached static base-layer render result holding datum and legend hit boxes.

@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `proc_macro2::TokenStream` - Original struct plus `CustomEvent` impl and ergonomic dispatch helpers.
 pub(crate) fn expand_event_attr(item: ItemStruct) -> proc_macro2::TokenStream {
-    let ident: &Ident = &item.ident;
+    let struct_ident: &Ident = &item.ident;
     let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
     let has_clone: bool = struct_has_derive(&item.attrs, "Clone");
     let extra_derive: proc_macro2::TokenStream = if has_clone {
@@ -21,34 +21,31 @@ pub(crate) fn expand_event_attr(item: ItemStruct) -> proc_macro2::TokenStream {
     quote! {
             #extra_derive
             #item
-
-    /// Implements `impl #impl_generics ::euv::CustomEvent for #ident #ty_generics #where_clause {}`.
-            impl #impl_generics ::euv::CustomEvent for #ident #ty_generics #where_clause {}
-
-    /// Implements `impl #impl_generics #ident #ty_generics #where_clause`.
-            impl #impl_generics #ident #ty_generics #where_clause {
-                /// Emits this typed cross-component custom event to all active listeners on `EventBus`.
+    /// Implements `impl #impl_generics ::euv::CustomEvent for #struct_ident #ty_generics #where_clause {}`.
+            impl #impl_generics ::euv::CustomEvent for #struct_ident #ty_generics #where_clause {}
+    /// Implements `impl #impl_generics #struct_ident #ty_generics #where_clause`.
+            impl #impl_generics #struct_ident #ty_generics #where_clause {
+    /// Implements the `emit` operation on [`Self`].
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
                 pub fn emit(self) {
                     ::euv::EventBus::emit(self);
                 }
-
-                /// Subscribes a scope-owned listener invoked whenever this custom event is emitted.
+    /// Implements the `on` operation on [`Self`].
     ///
     /// # Arguments
     ///
-    /// - `__EuvEvF` - A `__EuvEvF` parameter.
+    /// - `EventHandlerFn` - A `EventHandlerFn` parameter.
     ///
     /// # Returns
     ///
     /// - `::euv::Effect` - A `::euv::Effect` value.
                 #[must_use]
                 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                pub fn on<__EuvEvF>(handler: __EuvEvF) -> ::euv::Effect
+                pub fn on<EventHandlerFn>(handler: EventHandlerFn) -> ::euv::Effect
                 where
-                    __EuvEvF: FnMut(&Self) + 'static,
+                    EventHandlerFn: ::core::ops::FnMut(&Self) + 'static,
                 {
-                    ::euv::EventBus::on::<Self, __EuvEvF>(handler)
+                    ::euv::EventBus::on::<Self, EventHandlerFn>(handler)
                 }
             }
         }
@@ -64,15 +61,15 @@ pub(crate) fn expand_event_attr(item: ItemStruct) -> proc_macro2::TokenStream {
 /// # Returns
 ///
 /// - `bool` - `true` when already derived.
-pub(crate) fn struct_has_derive(attrs: &[Attribute], trait_name: &str) -> bool {
-    for attr in attrs.iter() {
-        if attr.path().is_ident("derive")
-            && let Meta::List(list) = &attr.meta
+pub(crate) fn struct_has_derive(attributes: &[Attribute], trait_name: &str) -> bool {
+    for attribute in attributes.iter() {
+        if attribute.path().is_ident("derive")
+            && let Meta::List(meta_list) = &attribute.meta
         {
-            let txt: String = list.tokens.to_string();
-            if txt
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|tok: &str| tok == trait_name)
+            let token_text: String = meta_list.tokens.to_string();
+            if token_text
+                .split(|character: char| !character.is_alphanumeric() && character != '_')
+                .any(|token: &str| token == trait_name)
             {
                 return true;
             }
@@ -90,10 +87,10 @@ pub(crate) fn struct_has_derive(attrs: &[Attribute], trait_name: &str) -> bool {
 /// # Returns
 ///
 /// - `proc_macro2::TokenStream` - Expanded event dispatch expression.
-pub(crate) fn expand_emit(expr: Expr) -> proc_macro2::TokenStream {
-    let span: Span = expr.span();
-    quote_spanned! {span=>
-        ::euv::EventBus::emit(#expr)
+pub(crate) fn expand_emit(event_expr: Expr) -> proc_macro2::TokenStream {
+    let expr_span: Span = event_expr.span();
+    quote_spanned! {expr_span=>
+        ::euv::EventBus::emit(#event_expr)
     }
 }
 
@@ -107,10 +104,10 @@ pub(crate) fn expand_emit(expr: Expr) -> proc_macro2::TokenStream {
 ///
 /// - `proc_macro2::TokenStream` - Expanded scoped event subscription returning `::euv::Effect`.
 pub(crate) fn expand_on(input: OnEventInput) -> proc_macro2::TokenStream {
-    let ty: Type = input.event_type;
-    let handler: Expr = input.handler;
-    let span: Span = handler.span();
-    quote_spanned! {span=>
-        ::euv::EventBus::on::<#ty, _>(#handler)
+    let event_type: Type = input.event_type;
+    let handler_expr: Expr = input.handler;
+    let handler_span: Span = handler_expr.span();
+    quote_spanned! {handler_span=>
+        ::euv::EventBus::on::<#event_type, _>(#handler_expr)
     }
 }

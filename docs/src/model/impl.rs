@@ -11,22 +11,22 @@ impl DocSite {
     /// - `Option<&DocLocaleConfig>` - Optional active locale configuration.
     pub(crate) fn apply_locale_metadata(
         &mut self,
-        cfg: &DocSiteConfig,
+        config_spec: &DocSiteConfig,
         locale: Option<&DocLocaleConfig>,
     ) {
         self.set_release_marker(EUV_DOCS_RELEASE_MARKER.to_string());
-        if let Some(logo) = cfg.get_site().try_get_logo().as_deref()
+        if let Some(logo) = config_spec.get_site().try_get_logo().as_deref()
             && !logo.trim().is_empty()
         {
             self.set_logo(logo.trim().to_string());
         }
-        if let Some(link) = cfg.get_site().try_get_footer_link().as_deref()
+        if let Some(link) = config_spec.get_site().try_get_footer_link().as_deref()
             && !link.trim().is_empty()
         {
             self.set_footer_link(link.trim().to_string());
         }
-        self.set_footer_items(cfg.get_site().get_footer_items().clone());
-        self.set_locales(unique_locales(cfg.get_locales()));
+        self.set_footer_items(config_spec.get_site().get_footer_items().clone());
+        self.set_locales(unique_locales(config_spec.get_locales()));
         if let Some(loc) = locale {
             self.set_lang(if loc.get_lang().trim().is_empty() {
                 DOCS_DEFAULT_LANG.to_string()
@@ -34,10 +34,10 @@ impl DocSite {
                 loc.get_lang().trim().to_string()
             });
             self.set_locale_prefix(loc.get_prefix().clone());
-            if let Some(f) = loc.try_get_footer().as_deref() {
-                self.set_footer(f.to_string());
-            } else if let Some(f) = cfg.get_site().try_get_footer().as_deref() {
-                self.set_footer(f.to_string());
+            if let Some(factor_val) = loc.try_get_footer().as_deref() {
+                self.set_footer(factor_val.to_string());
+            } else if let Some(callback_ref) = config_spec.get_site().try_get_footer().as_deref() {
+                self.set_footer(callback_ref.to_string());
             }
             self.set_toc_label(
                 loc.try_get_toc_label()
@@ -58,8 +58,8 @@ impl DocSite {
         } else {
             self.set_lang(DOCS_DEFAULT_LANG.to_string());
             self.set_locale_prefix("/".to_string());
-            if let Some(f) = cfg.get_site().try_get_footer().as_deref() {
-                self.set_footer(f.to_string());
+            if let Some(formatter_ref) = config_spec.get_site().try_get_footer().as_deref() {
+                self.set_footer(formatter_ref.to_string());
             }
             self.set_toc_label(DOCS_DEFAULT_TOC_LABEL.to_string());
             self.set_prev_label(DOCS_DEFAULT_PREV_LABEL.to_string());
@@ -97,11 +97,11 @@ impl DocSite {
     /// - `&str` - Localized TOC title label.
     #[must_use]
     pub fn resolved_toc_label(&self) -> &str {
-        let lbl: &str = self.get_toc_label().trim();
-        if lbl.is_empty() {
+        let text_value: &str = self.get_toc_label().trim();
+        if text_value.is_empty() {
             DOCS_DEFAULT_TOC_LABEL
         } else {
-            lbl
+            text_value
         }
     }
 
@@ -116,11 +116,11 @@ impl DocSite {
     /// - `&str` - Localized previous-page label.
     #[must_use]
     pub fn resolved_prev_label(&self) -> &str {
-        let lbl: &str = self.get_prev_label().trim();
-        if lbl.is_empty() {
+        let text_value: &str = self.get_prev_label().trim();
+        if text_value.is_empty() {
             DOCS_DEFAULT_PREV_LABEL
         } else {
-            lbl
+            text_value
         }
     }
 
@@ -135,11 +135,11 @@ impl DocSite {
     /// - `&str` - Localized next-page label.
     #[must_use]
     pub fn resolved_next_label(&self) -> &str {
-        let lbl: &str = self.get_next_label().trim();
-        if lbl.is_empty() {
+        let text_value: &str = self.get_next_label().trim();
+        if text_value.is_empty() {
             DOCS_DEFAULT_NEXT_LABEL
         } else {
-            lbl
+            text_value
         }
     }
 
@@ -239,14 +239,14 @@ impl DocSite {
                             excerpt.push_str(text);
                         }
                         DocBlock::Table { headers, rows } => {
-                            for h in headers.iter() {
+                            for height_val in headers.iter() {
                                 if !excerpt.is_empty() {
                                     excerpt.push(' ');
                                 }
-                                excerpt.push_str(h);
+                                excerpt.push_str(height_val);
                             }
-                            for r in rows.iter().take(3) {
-                                for cell in r.iter() {
+                            for red_val in rows.iter().take(3) {
+                                for cell in red_val.iter() {
                                     if !excerpt.is_empty() {
                                         excerpt.push(' ');
                                     }
@@ -520,8 +520,8 @@ impl DocPage {
             let ws_words: usize = body.split_whitespace().count();
             let cjk_chars: usize = body
                 .chars()
-                .filter(|c: &char| {
-                    let cp: u32 = *c as u32;
+                .filter(|char_value: &char| {
+                    let cp: u32 = *char_value as u32;
                     (0x4E00..=0x9FFF).contains(&cp)
                         || (0x3040..=0x30FF).contains(&cp)
                         || (0xAC00..=0xD7AF).contains(&cp)
@@ -542,11 +542,11 @@ impl DocPage {
                     words += code.split_whitespace().count() / 2;
                 }
                 DocBlock::Table { headers, rows } => {
-                    for h in headers.iter() {
-                        words += h.split_whitespace().count();
+                    for height_val in headers.iter() {
+                        words += height_val.split_whitespace().count();
                     }
-                    for r in rows.iter() {
-                        for cell in r.iter() {
+                    for red_val in rows.iter() {
+                        for cell in red_val.iter() {
                             words += cell.split_whitespace().count();
                         }
                     }
@@ -611,9 +611,9 @@ impl DocPage {
                 DocBlock::Code { code, .. } => code.to_ascii_lowercase().contains(needle),
                 DocBlock::Image { alt, .. } => alt.to_ascii_lowercase().contains(needle),
                 DocBlock::Table { headers, rows } => {
-                    let in_headers: bool = headers
-                        .iter()
-                        .any(|h: &String| h.to_ascii_lowercase().contains(needle));
+                    let in_headers: bool = headers.iter().any(|height_val: &String| {
+                        height_val.to_ascii_lowercase().contains(needle)
+                    });
                     let in_rows: bool = rows.iter().any(|row: &Vec<String>| {
                         row.iter()
                             .any(|cell: &String| cell.to_ascii_lowercase().contains(needle))
@@ -659,9 +659,9 @@ impl DocCatalogNode {
     #[must_use]
     pub fn click_target_route(&self) -> Option<&str> {
         if self.get_has_own_content()
-            && let Some(r) = self.try_get_route().as_deref()
+            && let Some(red_val) = self.try_get_route().as_deref()
         {
-            return Some(r);
+            return Some(red_val);
         }
         if !self.get_is_dir() {
             return self.try_get_route().as_deref();
@@ -693,40 +693,44 @@ impl DocCatalogNode {
             let _: &mut Self = self.set_order(min_child_order);
         }
         self.get_mut_children()
-            .sort_by(|a: &DocCatalogNode, b: &DocCatalogNode| {
-                let a_root: bool = a.try_get_route().as_deref() == Some("/");
-                let b_root: bool = b.try_get_route().as_deref() == Some("/");
+            .sort_by(|alpha_val: &DocCatalogNode, blue_val: &DocCatalogNode| {
+                let a_root: bool = alpha_val.try_get_route().as_deref() == Some("/");
+                let b_root: bool = blue_val.try_get_route().as_deref() == Some("/");
                 if a_root && !b_root {
                     return Ordering::Less;
                 }
                 if b_root && !a_root {
                     return Ordering::Greater;
                 }
-                a.get_order()
-                    .cmp(&b.get_order())
+                alpha_val
+                    .get_order()
+                    .cmp(&blue_val.get_order())
                     .then_with(|| {
-                        a.get_title()
+                        alpha_val
+                            .get_title()
                             .to_ascii_lowercase()
-                            .cmp(&b.get_title().to_ascii_lowercase())
+                            .cmp(&blue_val.get_title().to_ascii_lowercase())
                     })
-                    .then_with(|| a.get_key().cmp(b.get_key()))
+                    .then_with(|| alpha_val.get_key().cmp(blue_val.get_key()))
             });
         let first_descendant: Option<String> =
-            self.get_children().iter().find_map(|c: &DocCatalogNode| {
-                if c.get_has_own_content()
-                    && !c.get_index_disabled()
-                    && let Some(r) = c.try_get_route().as_deref()
-                {
-                    return Some(r.to_string());
-                }
-                c.try_get_first_child_route().clone().or_else(|| {
-                    if c.get_has_own_content() {
-                        c.try_get_route().clone()
-                    } else {
-                        None
+            self.get_children()
+                .iter()
+                .find_map(|char_item: &DocCatalogNode| {
+                    if char_item.get_has_own_content()
+                        && !char_item.get_index_disabled()
+                        && let Some(red_val) = char_item.try_get_route().as_deref()
+                    {
+                        return Some(red_val.to_string());
                     }
-                })
-            });
+                    char_item.try_get_first_child_route().clone().or_else(|| {
+                        if char_item.get_has_own_content() {
+                            char_item.try_get_route().clone()
+                        } else {
+                            None
+                        }
+                    })
+                });
         let _: &mut Self = self.set_first_child_route(first_descendant);
     }
 
@@ -764,10 +768,12 @@ impl DocCatalogNode {
     /// - `&mut Vec<String>` - Output ordered route list.
     pub(crate) fn collect_readable_routes(&self, out: &mut Vec<String>) {
         if self.get_has_own_content()
-            && let Some(r) = self.try_get_route().as_deref()
-            && !out.iter().any(|existing: &String| existing.as_str() == r)
+            && let Some(red_val) = self.try_get_route().as_deref()
+            && !out
+                .iter()
+                .any(|existing: &String| existing.as_str() == red_val)
         {
-            out.push(r.to_string());
+            out.push(red_val.to_string());
         }
         for child in self.get_children().iter() {
             child.collect_readable_routes(out);
@@ -918,12 +924,15 @@ impl DocSite {
                     acc_key.push('/');
                 }
                 acc_key.push_str(seg);
-                let pos_opt: Option<usize> = cur_node
-                    .get_children()
-                    .iter()
-                    .position(|c: &DocCatalogNode| c.get_is_dir() && c.get_key() == &acc_key);
+                let pos_opt: Option<usize> =
+                    cur_node
+                        .get_children()
+                        .iter()
+                        .position(|char_item: &DocCatalogNode| {
+                            char_item.get_is_dir() && char_item.get_key() == &acc_key
+                        });
                 let idx: usize = match pos_opt {
-                    Some(i) => i,
+                    Some(item_index) => item_index,
                     None => {
                         let meta_opt: Option<&&DocPage> = dir_index_pages.get(&acc_key);
                         let (title, route, has_content, idx_dis, exp_pref, coll, order, locked): (
@@ -936,17 +945,17 @@ impl DocSite {
                             i32,
                             bool,
                         ) = if let Some(&dir_page) = meta_opt {
-                            let lbl: String = dir_page
+                            let label_str: String = dir_page
                                 .try_get_dir_text()
                                 .as_deref()
-                                .filter(|s: &&str| !s.trim().is_empty())
-                                .map(|s: &str| s.trim().to_string())
+                                .filter(|source_val: &&str| !source_val.trim().is_empty())
+                                .map(|text_value: &str| text_value.trim().to_string())
                                 .unwrap_or_else(|| dir_page.get_title().clone());
                             let readable: bool = dir_page.has_readable_content();
                             let eff_order: i32 =
                                 dir_page.get_dir_order().unwrap_or(dir_page.get_order());
                             (
-                                lbl,
+                                label_str,
                                 Some(dir_page.get_route().clone()),
                                 readable,
                                 dir_page.get_index_disabled(),
@@ -1008,10 +1017,13 @@ impl DocSite {
                         acc_key.push('/');
                     }
                     acc_key.push_str(seg);
-                    if let Some(pos) = parent
-                        .children
-                        .iter()
-                        .position(|c: &DocCatalogNode| c.get_is_dir() && c.get_key() == &acc_key)
+                    if let Some(pos) =
+                        parent
+                            .children
+                            .iter()
+                            .position(|char_item: &DocCatalogNode| {
+                                char_item.get_is_dir() && char_item.get_key() == &acc_key
+                            })
                     {
                         parent = &mut parent.children[pos];
                     }
@@ -1019,10 +1031,10 @@ impl DocSite {
             }
             let readable: bool = page.has_readable_content();
             let route_str: String = page.get_route().clone();
-            let exists_dir_same_route: bool = parent
-                .children
-                .iter()
-                .any(|c: &DocCatalogNode| c.try_get_route().as_deref() == Some(route_str.as_str()));
+            let exists_dir_same_route: bool =
+                parent.children.iter().any(|color_item: &DocCatalogNode| {
+                    color_item.try_get_route().as_deref() == Some(route_str.as_str())
+                });
             if !exists_dir_same_route {
                 parent.children.push(DocCatalogNode {
                     key: route_str.clone(),
@@ -1057,13 +1069,13 @@ impl DocSite {
     #[must_use]
     pub fn resolve_readable_route(&self, route: &str) -> Option<String> {
         let normalized: String = {
-            let t: &str = route.trim().trim_end_matches('/');
-            if t.is_empty() {
+            let text_value: &str = route.trim().trim_end_matches('/');
+            if text_value.is_empty() {
                 "/".to_string()
-            } else if t.starts_with('/') {
-                t.to_string()
+            } else if text_value.starts_with('/') {
+                text_value.to_string()
             } else {
-                format!("/{t}")
+                format!("/{text_value}")
             }
         };
         let tree: Vec<DocCatalogNode> = self.catalog_tree();
@@ -1071,18 +1083,18 @@ impl DocSite {
             if let Some(node) = root.find_by_route_or_key(&normalized) {
                 if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled())
                 {
-                    if let Some(r) = node.try_get_route().as_deref() {
-                        return Some(r.to_string());
+                    if let Some(red_val) = node.try_get_route().as_deref() {
+                        return Some(red_val.to_string());
                     }
                 } else if let Some(first) = node.try_get_first_child_route().as_deref() {
                     return Some(first.to_string());
-                } else if let Some(r) = node.try_get_route().as_deref() {
-                    return Some(r.to_string());
+                } else if let Some(radius_val) = node.try_get_route().as_deref() {
+                    return Some(radius_val.to_string());
                 }
             }
         }
         self.find_by_route(&normalized)
-            .map(|p: &DocPage| p.get_route().clone())
+            .map(|point_val: &DocPage| point_val.get_route().clone())
     }
 
     /// Returns all visible readable routes in canonical depth-first directory catalog order.

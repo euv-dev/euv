@@ -40,8 +40,8 @@ impl fmt::Display for UiAnomalyRule {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.code())
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
+        factor_val.write_str(self.code())
     }
 }
 
@@ -77,8 +77,8 @@ impl fmt::Display for UiAnomalySeverity {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.label())
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
+        factor_val.write_str(self.label())
     }
 }
 
@@ -129,43 +129,43 @@ impl fmt::Display for UiAnomalyFinding {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let b: AiRect = self.get_bounds();
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
+        let rect_bounds: AiRect = self.get_bounds();
         match (self.node_index(), self.related_node_index()) {
             (Some(nid), Some(rid)) => write!(
-                f,
+                factor_val,
                 "[{}] {} (node #{}, related #{}, rect=({:.1},{:.1},{:.1}x{:.1})): {}",
                 self.get_severity(),
                 self.get_rule(),
                 nid,
                 rid,
-                b.get_x(),
-                b.get_y(),
-                b.get_width(),
-                b.get_height(),
+                rect_bounds.get_x(),
+                rect_bounds.get_y(),
+                rect_bounds.get_width(),
+                rect_bounds.get_height(),
                 self.get_message()
             ),
             (Some(nid), None) => write!(
-                f,
+                factor_val,
                 "[{}] {} (node #{}, rect=({:.1},{:.1},{:.1}x{:.1})): {}",
                 self.get_severity(),
                 self.get_rule(),
                 nid,
-                b.get_x(),
-                b.get_y(),
-                b.get_width(),
-                b.get_height(),
+                rect_bounds.get_x(),
+                rect_bounds.get_y(),
+                rect_bounds.get_width(),
+                rect_bounds.get_height(),
                 self.get_message()
             ),
             (None, _) => write!(
-                f,
+                factor_val,
                 "[{}] {} (rect=({:.1},{:.1},{:.1}x{:.1})): {}",
                 self.get_severity(),
                 self.get_rule(),
-                b.get_x(),
-                b.get_y(),
-                b.get_width(),
-                b.get_height(),
+                rect_bounds.get_x(),
+                rect_bounds.get_y(),
+                rect_bounds.get_width(),
+                rect_bounds.get_height(),
                 self.get_message()
             ),
         }
@@ -212,9 +212,9 @@ impl UiAnomalyAuditConfig {
     /// - `Self` - Strict audit configuration.
     #[must_use]
     pub fn strict() -> Self {
-        let mut cfg: Self = Self::default();
-        cfg.set_fail_on_warnings(true);
-        cfg
+        let mut config_spec: Self = Self::default();
+        config_spec.set_fail_on_warnings(true);
+        config_spec
     }
 
     /// Overrides the minimum nested card inset threshold for Rule 1 (`EdgeFlushInset`).
@@ -371,7 +371,7 @@ impl UiAnomalyReport {
     pub fn has_rule(&self, rule: UiAnomalyRule) -> bool {
         self.get_findings()
             .iter()
-            .any(|f: &UiAnomalyFinding| f.get_rule() == rule)
+            .any(|factor_val: &UiAnomalyFinding| factor_val.get_rule() == rule)
     }
 
     /// Returns all findings belonging to `rule`.
@@ -388,7 +388,7 @@ impl UiAnomalyReport {
     pub fn findings_for_rule(&self, rule: UiAnomalyRule) -> Vec<UiAnomalyFinding> {
         self.get_findings()
             .iter()
-            .filter(|f: &&UiAnomalyFinding| f.get_rule() == rule)
+            .filter(|factor_val: &&UiAnomalyFinding| factor_val.get_rule() == rule)
             .cloned()
             .collect()
     }
@@ -409,7 +409,9 @@ impl UiAnomalyReport {
         let details: Vec<String> = self
             .get_findings()
             .iter()
-            .filter(|f: &&UiAnomalyFinding| f.get_severity() == UiAnomalySeverity::Error)
+            .filter(|factor_val: &&UiAnomalyFinding| {
+                factor_val.get_severity() == UiAnomalySeverity::Error
+            })
             .map(ToString::to_string)
             .collect();
         Err(AutomationError::AssertionFailed(format!(
@@ -532,8 +534,8 @@ impl fmt::Display for UiAnomalyReport {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.summary())
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
+        factor_val.write_str(&self.summary())
     }
 }
 
@@ -582,11 +584,11 @@ impl UiAnomalyAuditor {
                 (app.get_last_rendered_revision(), 0, Vec::new()),
             );
         if config.get_check_display_list_z_order() {
-            let dl: &DisplayList = app.get_renderer().get_display_list();
-            if !dl.is_empty() {
+            let draw_commands: &DisplayList = app.get_renderer().get_display_list();
+            if !draw_commands.is_empty() {
                 let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
                 let z_findings: Vec<UiAnomalyFinding> =
-                    Self::audit_text_not_occluded_by_later_fills(dl, region);
+                    Self::audit_text_not_occluded_by_later_fills(draw_commands, region);
                 findings.extend(z_findings);
             }
         }
@@ -678,7 +680,7 @@ impl UiAnomalyAuditor {
         }
         let mut findings: Vec<UiAnomalyFinding> = Vec::new();
         let wid: WindowId = app.get_window_state().get_id();
-        let vp: Rect = Rect::new(
+        let rect_bounds: Rect = Rect::new(
             0.0,
             0.0,
             app.get_window_state().get_logical_width(),
@@ -698,7 +700,7 @@ impl UiAnomalyAuditor {
             .step_frame()
             .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
         let probe_down_rect: Option<Rect> =
-            Self::visible_node_probe_rect(app, inner_scroll_node, outer_scroll_node, vp);
+            Self::visible_node_probe_rect(app, inner_scroll_node, outer_scroll_node, rect_bounds);
         if let Some(vis_rect) = probe_down_rect {
             let cx: f32 = vis_rect.get_x() + vis_rect.get_width() * 0.5;
             let cy: f32 = vis_rect.get_y() + vis_rect.get_height() * 0.5;
@@ -747,8 +749,12 @@ impl UiAnomalyAuditor {
             let _: FrameStats = app
                 .step_frame()
                 .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
-            let probe_up_rect: Option<Rect> =
-                Self::visible_node_probe_rect(app, inner_scroll_node, outer_scroll_node, vp);
+            let probe_up_rect: Option<Rect> = Self::visible_node_probe_rect(
+                app,
+                inner_scroll_node,
+                outer_scroll_node,
+                rect_bounds,
+            );
             if let Some(vis_rect) = probe_up_rect {
                 let cx: f32 = vis_rect.get_x() + vis_rect.get_width() * 0.5;
                 let cy: f32 = vis_rect.get_y() + vis_rect.get_height() * 0.5;
@@ -811,18 +817,18 @@ impl UiAnomalyAuditor {
         click_pt: Point,
     ) -> Result<Vec<UiAnomalyFinding>, AutomationError> {
         let wid: WindowId = app.get_window_state().get_id();
-        let ev: PointerEvent = PointerEvent::mouse(click_pt.get_x(), click_pt.get_y());
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+        let point_coords: PointerEvent = PointerEvent::mouse(click_pt.get_x(), click_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, point_coords));
         let _: FrameStats = app
             .step_frame()
             .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
         let (before_hash, before_pixels): (u64, Vec<u8>) = {
-            let Some(fb) = app.get_renderer().framebuffer() else {
+            let Some(frame_pixels) = app.get_renderer().framebuffer() else {
                 return Err(AutomationError::RuntimeError(
                     ERR_NO_FRAMEBUFFER.to_string(),
                 ));
             };
-            let px: &[u8] = fb.get_pixels();
+            let px: &[u8] = frame_pixels.get_pixels();
             (Self::fnv1a_bytes(px), px.to_vec())
         };
         let before_rev: u64 = app
@@ -847,18 +853,18 @@ impl UiAnomalyAuditor {
                 AiRect::new(click_pt.get_x(), click_pt.get_y(), 1.0, 1.0),
             ),
         );
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
         let _: FrameStats = app
             .step_frame()
             .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
         let (after_hash, changed_pixels): (u64, usize) = {
-            let Some(fb) = app.get_renderer().framebuffer() else {
+            let Some(framebuffer_primary) = app.get_renderer().framebuffer() else {
                 return Err(AutomationError::RuntimeError(
                     ERR_NO_FRAMEBUFFER.to_string(),
                 ));
             };
-            let px: &[u8] = fb.get_pixels();
+            let px: &[u8] = framebuffer_primary.get_pixels();
             let diff: usize = Self::count_changed_rgba_pixels(&before_pixels, px);
             (Self::fnv1a_bytes(px), diff)
         };
@@ -953,7 +959,7 @@ impl UiAnomalyAuditor {
                 .get_node(id)
                 .and_then(|node: &SceneNode| node.parent_id());
         }
-        let mut eff_bg: Color = if clear_color.get_a() == 0 {
+        let mut eff_bg: Color = if clear_color.get_alpha() == 0 {
             COLOR_WHITE
         } else {
             clear_color.with_alpha(255)
@@ -982,7 +988,7 @@ impl UiAnomalyAuditor {
     /// - `f32` - WCAG 2.1 contrast ratio in `[1.0, 21.0]`.
     #[must_use]
     pub fn wcag_contrast_ratio(fg: Color, bg: Color) -> f32 {
-        let opaque_bg: Color = if bg.get_a() == 255 {
+        let opaque_bg: Color = if bg.get_alpha() == 255 {
             bg
         } else {
             bg.blend_over(COLOR_WHITE)
@@ -1015,7 +1021,7 @@ impl UiAnomalyAuditor {
         nodes_scanned: &mut usize,
         findings: &mut Vec<UiAnomalyFinding>,
     ) {
-        let base_bg: Color = if clear_color.get_a() == 0 {
+        let base_bg: Color = if clear_color.get_alpha() == 0 {
             COLOR_WHITE
         } else {
             clear_color.with_alpha(255)
@@ -1082,7 +1088,9 @@ impl UiAnomalyAuditor {
             matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let is_dialog_role: bool = a11y_opt
-            .map(|a: &A11yProps| matches!(a.get_role(), A11yRole::Dialog | A11yRole::Alert))
+            .map(|alpha_val: &A11yProps| {
+                matches!(alpha_val.get_role(), A11yRole::Dialog | A11yRole::Alert)
+            })
             .unwrap_or(false);
         let overlay_flags: [bool; 3] = [state.in_overlay_layer, is_top_layer, is_dialog_role];
         let node_in_overlay: bool = overlay_flags.into_iter().any(|flag: bool| flag);
@@ -1116,8 +1124,8 @@ impl UiAnomalyAuditor {
         } else {
             state.ancestor_scroll
         };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
         let screen: Rect = Rect::new(
             raw_b.get_x() - eff_scroll.get_x(),
             raw_b.get_y() - eff_scroll.get_y(),
@@ -1131,7 +1139,7 @@ impl UiAnomalyAuditor {
         let node_disabled: bool = state.ancestor_disabled
             || a11y_opt.map(A11yProps::get_disabled).unwrap_or(false)
             || match node.get_kind() {
-                NodeKind::Input(inp) => inp.get_disabled(),
+                NodeKind::Input(input_state) => input_state.get_disabled(),
                 _ => false,
             };
         let is_scroll_view: bool = matches!(node.get_kind(), NodeKind::ScrollView)
@@ -1229,8 +1237,8 @@ impl UiAnomalyAuditor {
             return;
         }
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         if child_count >= 2 && visible {
             if config.get_check_sibling_overlap() {
@@ -1261,12 +1269,17 @@ impl UiAnomalyAuditor {
         let child_parent_card: Option<ParentCardContext> = if is_scroll_view {
             None
         } else if visible && Self::is_bordered_rounded_card(node, &paint, screen) {
-            let bw: f32 = paint.get_border().get_width();
-            let inner_w: f32 = (screen.get_width() - bw * 2.0).max(0.0);
-            let inner_h: f32 = (screen.get_height() - bw * 2.0).max(0.0);
+            let border_width: f32 = paint.get_border().get_width();
+            let inner_w: f32 = (screen.get_width() - border_width * 2.0).max(0.0);
+            let inner_h: f32 = (screen.get_height() - border_width * 2.0).max(0.0);
             Some(ParentCardContext {
                 node_index: node_id.get_index(),
-                inner_rect: Rect::new(screen.get_x() + bw, screen.get_y() + bw, inner_w, inner_h),
+                inner_rect: Rect::new(
+                    screen.get_x() + border_width,
+                    screen.get_y() + border_width,
+                    inner_w,
+                    inner_h,
+                ),
             })
         } else {
             eff_parent_card
@@ -1349,9 +1362,11 @@ impl UiAnomalyAuditor {
             {
                 let c_lay: LayoutStyle = cn.style_ref().get_layout();
                 let c_z: i32 = c_lay.get_z_index();
-                let cb: Rect = cn.get_layout_box().get_bounds();
-                let cx: f32 = cb.get_x() - child_scroll.get_x() + cb.get_width() * 0.5;
-                let cy: f32 = cb.get_y() - child_scroll.get_y() + cb.get_height() * 0.5;
+                let rect_bounds: Rect = cn.get_layout_box().get_bounds();
+                let cx: f32 =
+                    rect_bounds.get_x() - child_scroll.get_x() + rect_bounds.get_width() * 0.5;
+                let cy: f32 =
+                    rect_bounds.get_y() - child_scroll.get_y() + rect_bounds.get_height() * 0.5;
                 for &(bd_id, bd_z, bd_rect, bd_bg) in positioned_backdrops.iter() {
                     if bd_id != child_id
                         && bd_z < c_z
@@ -1402,20 +1417,20 @@ impl UiAnomalyAuditor {
         }
         let eff_opacity: f32 = parent_opacity * paint.get_opacity().clamp(0.0, 1.0);
         let eff_bg: Color = Self::composite_node_background(&paint, eff_opacity, parent_bg);
-        let tr: Transform2D = paint.get_transform();
+        let transform_val: Transform2D = paint.get_transform();
         let child_scroll: Point = Point::new(
-            scroll.get_x() - tr.get_translate_x(),
-            scroll.get_y() - tr.get_translate_y(),
+            scroll.get_x() - transform_val.get_translate_x(),
+            scroll.get_y() - transform_val.get_translate_y(),
         );
         if let Some(bg) = paint.background_color()
-            && bg.get_a() > 0
+            && bg.get_alpha() > 0
         {
-            let cb: Rect = node.get_layout_box().get_bounds();
+            let rect_bounds: Rect = node.get_layout_box().get_bounds();
             let screen: Rect = Rect::new(
-                cb.get_x() - child_scroll.get_x(),
-                cb.get_y() - child_scroll.get_y(),
-                cb.get_width(),
-                cb.get_height(),
+                rect_bounds.get_x() - child_scroll.get_x(),
+                rect_bounds.get_y() - child_scroll.get_y(),
+                rect_bounds.get_width(),
+                rect_bounds.get_height(),
             );
             if screen.get_width() > 0.0 && screen.get_height() > 0.0 {
                 out.push((owner_id, owner_z, screen, eff_bg));
@@ -1584,7 +1599,7 @@ impl UiAnomalyAuditor {
             return;
         }
         let is_text: bool = match node.get_kind() {
-            NodeKind::Text(t) => !t.trim().is_empty(),
+            NodeKind::Text(blend_factor) => !blend_factor.trim().is_empty(),
             _ => false,
         };
         if !is_text && !Self::is_interactive_node(node) {
@@ -1592,7 +1607,7 @@ impl UiAnomalyAuditor {
         }
         let eff_rect: Rect = match visible_clip {
             Some(clip) => match clip.intersect(screen) {
-                Some(r) => r,
+                Some(red_val) => red_val,
                 None => return,
             },
             None => screen,
@@ -1702,7 +1717,7 @@ impl UiAnomalyAuditor {
         }
         let raw_b: Rect = node.get_layout_box().get_bounds();
         let is_text: bool = match node.get_kind() {
-            NodeKind::Text(t) => !t.trim().is_empty(),
+            NodeKind::Text(blend_factor) => !blend_factor.trim().is_empty(),
             _ => false,
         };
         if raw_b.get_width() > 0.0
@@ -1778,25 +1793,25 @@ impl UiAnomalyAuditor {
         }
         let tol: f32 = config.get_sibling_overlap_tolerance();
         let count: usize = entries.len();
-        for i in 0..count {
-            let a: SiblingAuditEntry = entries[i];
-            for b in entries.iter().skip(i + 1) {
-                if let Some(ov) = a.rect.intersect(b.rect)
-                    && ov.get_width() > tol
-                    && ov.get_height() > tol
+        for item_index in 0..count {
+            let alpha_val: SiblingAuditEntry = entries[item_index];
+            for blue_val in entries.iter().skip(item_index + 1) {
+                if let Some(overflow_mode) = alpha_val.rect.intersect(blue_val.rect)
+                    && overflow_mode.get_width() > tol
+                    && overflow_mode.get_height() > tol
                 {
                     findings.push(UiAnomalyFinding::new(
                         UiAnomalyRule::SiblingOverlap,
                         UiAnomalySeverity::Error,
-                        Some(b.node_index),
-                        Some(a.node_index),
-                        AiRect::from_rect(b.rect),
+                        Some(blue_val.node_index),
+                        Some(alpha_val.node_index),
+                        AiRect::from_rect(blue_val.rect),
                         format!(
                             "In-flow siblings #{} and #{} overlap by {:.1}x{:.1}px (tolerance {:.1}px)",
-                            a.node_index,
-                            b.node_index,
-                            ov.get_width(),
-                            ov.get_height(),
+                            alpha_val.node_index,
+                            blue_val.node_index,
+                            overflow_mode.get_width(),
+                            overflow_mode.get_height(),
                             tol
                         ),
                     ));
@@ -1854,12 +1869,12 @@ impl UiAnomalyAuditor {
                     Self::truncate_preview(content),
                     ratio,
                     config.get_min_contrast_error(),
-                    fg.get_r(),
-                    fg.get_g(),
-                    fg.get_b(),
-                    eff_bg.get_r(),
-                    eff_bg.get_g(),
-                    eff_bg.get_b()
+                    fg.get_red(),
+                    fg.get_green(),
+                    fg.get_blue(),
+                    eff_bg.get_red(),
+                    eff_bg.get_green(),
+                    eff_bg.get_blue()
                 ),
             ));
         } else if !is_large_text && ratio < config.get_min_contrast_normal_text() {
@@ -1875,12 +1890,12 @@ impl UiAnomalyAuditor {
                     Self::truncate_preview(content),
                     ratio,
                     config.get_min_contrast_normal_text(),
-                    fg.get_r(),
-                    fg.get_g(),
-                    fg.get_b(),
-                    eff_bg.get_r(),
-                    eff_bg.get_g(),
-                    eff_bg.get_b()
+                    fg.get_red(),
+                    fg.get_green(),
+                    fg.get_blue(),
+                    eff_bg.get_red(),
+                    eff_bg.get_green(),
+                    eff_bg.get_blue()
                 ),
             ));
         }
@@ -1937,22 +1952,22 @@ impl UiAnomalyAuditor {
         }
         let max_delta: f32 = config.get_max_control_height_delta();
         if controls.len() == 2 {
-            let a: SiblingAuditEntry = controls[0];
-            let b: SiblingAuditEntry = controls[1];
-            let diff: f32 = (a.rect.get_height() - b.rect.get_height()).abs();
+            let alpha_val: SiblingAuditEntry = controls[0];
+            let blue_val: SiblingAuditEntry = controls[1];
+            let diff: f32 = (alpha_val.rect.get_height() - blue_val.rect.get_height()).abs();
             if diff > max_delta {
                 findings.push(UiAnomalyFinding::new(
                     UiAnomalyRule::SiblingControlHeightParity,
                     UiAnomalySeverity::Error,
-                    Some(b.node_index),
-                    Some(a.node_index),
-                    AiRect::from_rect(b.rect),
+                    Some(blue_val.node_index),
+                    Some(alpha_val.node_index),
+                    AiRect::from_rect(blue_val.rect),
                     format!(
                         "Sibling row controls #{} ({:.1}px) and #{} ({:.1}px) diverge by {:.1}px > {:.1}px",
-                        a.node_index,
-                        a.rect.get_height(),
-                        b.node_index,
-                        b.rect.get_height(),
+                        alpha_val.node_index,
+                        alpha_val.rect.get_height(),
+                        blue_val.node_index,
+                        blue_val.rect.get_height(),
                         diff,
                         max_delta
                     ),
@@ -2012,10 +2027,10 @@ impl UiAnomalyAuditor {
         let mut texts: Vec<RecordedTextRun> = Vec::new();
         for (idx, cmd) in cmds.iter().enumerate().take(end).skip(start) {
             match cmd {
-                DrawCommand::PushClip(r) => {
+                DrawCommand::PushClip(red_val) => {
                     let next_clip: Rect = match clip_stack.last().copied() {
-                        Some(top) => top.intersect(*r).unwrap_or_default(),
-                        None => *r,
+                        Some(top) => top.intersect(*red_val).unwrap_or_default(),
+                        None => *red_val,
                     };
                     clip_stack.push(next_clip);
                 }
@@ -2030,7 +2045,7 @@ impl UiAnomalyAuditor {
                     let _: Option<Rect> = clip_stack.pop();
                 }
                 DrawCommand::TextRun { rect, text, style } => {
-                    if text.trim().is_empty() || style.get_color().get_a() == 0 {
+                    if text.trim().is_empty() || style.get_color().get_alpha() == 0 {
                         continue;
                     }
                     let clipped: Option<Rect> =
@@ -2057,9 +2072,9 @@ impl UiAnomalyAuditor {
                         if txt.flagged {
                             continue;
                         }
-                        if let Some(ov) = txt.visible_rect.intersect(fill_vis)
-                            && ov.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
-                            && ov.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                        if let Some(overflow_mode) = txt.visible_rect.intersect(fill_vis)
+                            && overflow_mode.get_width() > ANOMALY_Z_ORDER_OVERLAP_TOL
+                            && overflow_mode.get_height() > ANOMALY_Z_ORDER_OVERLAP_TOL
                         {
                             txt.flagged = true;
                             findings.push(UiAnomalyFinding::new(
@@ -2074,8 +2089,8 @@ impl UiAnomalyAuditor {
                                     txt.text_preview,
                                     fill_label,
                                     idx,
-                                    ov.get_width(),
-                                    ov.get_height()
+                                    overflow_mode.get_width(),
+                                    overflow_mode.get_height()
                                 ),
                             ));
                         }
@@ -2098,15 +2113,15 @@ impl UiAnomalyAuditor {
     fn opaque_occluder_bounds(cmd: &DrawCommand) -> Option<(Rect, &'static str)> {
         match cmd {
             DrawCommand::FillRoundedRect { rect, color, .. }
-                if color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA =>
+                if color.get_alpha() >= ANOMALY_OPAQUE_FILL_ALPHA =>
             {
                 Some((*rect, CMD_LABEL_FILL_ROUNDED_RECT))
             }
             DrawCommand::LinearGradientRect { rect, gradient, .. }
                 if gradient
                     .get_start_color()
-                    .get_a()
-                    .max(gradient.get_end_color().get_a())
+                    .get_alpha()
+                    .max(gradient.get_end_color().get_alpha())
                     >= ANOMALY_OPAQUE_FILL_ALPHA =>
             {
                 Some((*rect, CMD_LABEL_LINEAR_GRADIENT_RECT))
@@ -2115,7 +2130,7 @@ impl UiAnomalyAuditor {
                 center,
                 radius,
                 color,
-            } if *radius > 0.0 && color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA => Some((
+            } if *radius > 0.0 && color.get_alpha() >= ANOMALY_OPAQUE_FILL_ALPHA => Some((
                 Rect::new(
                     center.get_x() - *radius,
                     center.get_y() - *radius,
@@ -2125,7 +2140,7 @@ impl UiAnomalyAuditor {
                 CMD_LABEL_CIRCLE,
             )),
             DrawCommand::Triangle { p0, p1, p2, color }
-                if color.get_a() >= ANOMALY_OPAQUE_FILL_ALPHA =>
+                if color.get_alpha() >= ANOMALY_OPAQUE_FILL_ALPHA =>
             {
                 let min_x: f32 = p0.get_x().min(p1.get_x()).min(p2.get_x());
                 let min_y: f32 = p0.get_y().min(p1.get_y()).min(p2.get_y());
@@ -2157,7 +2172,7 @@ impl UiAnomalyAuditor {
     #[must_use]
     fn clip_rect_with_region(rect: Rect, active_clip: Option<Rect>, region: Rect) -> Option<Rect> {
         let clipped: Rect = match active_clip {
-            Some(c) => rect.intersect(c)?,
+            Some(char_item) => rect.intersect(char_item)?,
             None => rect,
         };
         clipped.intersect(region)
@@ -2207,9 +2222,9 @@ impl UiAnomalyAuditor {
         let paint: &PaintStyle = node.style_ref().paint_ref();
         let role_interactive: bool = node
             .a11y_props_ref()
-            .map(|a: &A11yProps| {
+            .map(|alpha_val: &A11yProps| {
                 matches!(
-                    a.get_role(),
+                    alpha_val.get_role(),
                     A11yRole::Button
                         | A11yRole::TextInput
                         | A11yRole::Checkbox
@@ -2241,7 +2256,7 @@ impl UiAnomalyAuditor {
     #[must_use]
     fn is_auditable_content_or_control(node: &SceneNode) -> bool {
         match node.get_kind() {
-            NodeKind::Text(t) => !t.trim().is_empty(),
+            NodeKind::Text(blend_factor) => !blend_factor.trim().is_empty(),
             NodeKind::Input(_) | NodeKind::Image(_) | NodeKind::Canvas(_) => true,
             NodeKind::View | NodeKind::ScrollView => {
                 let paint: &PaintStyle = node.style_ref().paint_ref();
@@ -2268,9 +2283,9 @@ impl UiAnomalyAuditor {
     fn is_toolbar_control(node: &SceneNode, height: f32) -> bool {
         let explicit_role: bool = node
             .a11y_props_ref()
-            .map(|a: &A11yProps| {
+            .map(|alpha_val: &A11yProps| {
                 matches!(
-                    a.get_role(),
+                    alpha_val.get_role(),
                     A11yRole::Button | A11yRole::Tab | A11yRole::Switch | A11yRole::Checkbox
                 )
             })
@@ -2307,7 +2322,7 @@ impl UiAnomalyAuditor {
     #[must_use]
     fn composite_node_background(paint: &PaintStyle, opacity: f32, dst_bg: Color) -> Color {
         if let Some(bg) = paint.background_color()
-            && bg.get_a() > 0
+            && bg.get_alpha() > 0
         {
             return bg.multiply_alpha(opacity).blend_over(dst_bg);
         }
@@ -2316,7 +2331,7 @@ impl UiAnomalyAuditor {
                 .get_start_color()
                 .lerp(grad.get_end_color(), 0.5)
                 .multiply_alpha(opacity);
-            if mid.get_a() > 0 {
+            if mid.get_alpha() > 0 {
                 return mid.blend_over(dst_bg);
             }
         }
@@ -2334,10 +2349,10 @@ impl UiAnomalyAuditor {
     /// - `f64` - Relative luminance in `[0.0, 1.0]`.
     #[must_use]
     fn relative_luminance(color: Color) -> f64 {
-        let r: f64 = Self::srgb_channel_to_linear(color.get_r());
-        let g: f64 = Self::srgb_channel_to_linear(color.get_g());
-        let b: f64 = Self::srgb_channel_to_linear(color.get_b());
-        0.2126 * r + 0.7152 * g + 0.0722 * b
+        let red_val: f64 = Self::srgb_channel_to_linear(color.get_red());
+        let green_val: f64 = Self::srgb_channel_to_linear(color.get_green());
+        let blue_val: f64 = Self::srgb_channel_to_linear(color.get_blue());
+        0.2126 * red_val + 0.7152 * green_val + 0.0722 * blue_val
     }
 
     /// Converts an 8-bit sRGB channel to linear light per WCAG 2.1.
@@ -2351,11 +2366,11 @@ impl UiAnomalyAuditor {
     /// - `f64` - Linear channel value in `[0.0, 1.0]`.
     #[must_use]
     fn srgb_channel_to_linear(channel: u8) -> f64 {
-        let s: f64 = (channel as f64) / 255.0;
-        if s <= 0.04045 {
-            s / 12.92
+        let source_val: f64 = (channel as f64) / 255.0;
+        if source_val <= 0.04045 {
+            source_val / 12.92
         } else {
-            ((s + 0.055) / 1.055).powf(2.4)
+            ((source_val + 0.055) / 1.055).powf(2.4)
         }
     }
 
@@ -2370,12 +2385,12 @@ impl UiAnomalyAuditor {
     /// - `f32` - Maximum vertical scroll distance (`>= 0.0`).
     #[must_use]
     fn node_max_scroll_y(node: &SceneNode) -> f32 {
-        let lbox: LayoutBox = node.get_layout_box();
-        let std_max: f32 = (lbox.get_content_size().get_height()
-            - lbox.get_content_bounds().get_height())
+        let layout_box: LayoutBox = node.get_layout_box();
+        let std_max: f32 = (layout_box.get_content_size().get_height()
+            - layout_box.get_content_bounds().get_height())
         .max(0.0);
         if let Some((_, v_content_h)) = node.virtual_scroll_metrics() {
-            let v_max: f32 = (v_content_h - lbox.get_content_bounds().get_height()).max(0.0);
+            let v_max: f32 = (v_content_h - layout_box.get_content_bounds().get_height()).max(0.0);
             std_max.max(v_max)
         } else {
             std_max
@@ -2397,7 +2412,9 @@ impl UiAnomalyAuditor {
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(node_id)
-                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .map(|scene_node: &SceneNode| {
+                        scene_node.get_layout_box().get_scroll_offset().get_y()
+                    })
                     .unwrap_or(0.0)
             },
             0.0,
@@ -2421,13 +2438,13 @@ impl UiAnomalyAuditor {
         app: &App,
         inner_id: NodeId,
         outer_id: NodeId,
-        vp: Rect,
+        rect_bounds: Rect,
     ) -> Option<Rect> {
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 let inner_r: Rect = tree.node_screen_bounds(inner_id)?;
                 let outer_r: Rect = tree.node_screen_bounds(outer_id)?;
-                inner_r.intersect(outer_r)?.intersect(vp)
+                inner_r.intersect(outer_r)?.intersect(rect_bounds)
             },
             None,
         )
@@ -2515,8 +2532,9 @@ impl UiAnomalyAuditor {
     /// - `f32` - Maximum horizontal scroll travel (`>= 0.0`).
     #[must_use]
     fn node_max_scroll_x(node: &SceneNode) -> f32 {
-        let lbox: LayoutBox = node.get_layout_box();
-        (lbox.get_content_size().get_width() - lbox.get_content_bounds().get_width()).max(0.0)
+        let layout_box: LayoutBox = node.get_layout_box();
+        (layout_box.get_content_size().get_width() - layout_box.get_content_bounds().get_width())
+            .max(0.0)
     }
 
     /// Returns whether `root` or any visible direct/nested child renders a `NodeKind::Canvas` (such as a chart viewport).
@@ -2533,15 +2551,15 @@ impl UiAnomalyAuditor {
     fn subtree_has_visible_canvas(tree: &SceneTree, root: NodeId) -> bool {
         let mut stack: Vec<NodeId> = vec![root];
         while let Some(cur) = stack.pop() {
-            let Some(n) = tree.get_node(cur) else {
+            let Some(item_count) = tree.get_node(cur) else {
                 continue;
             };
-            let lay: LayoutStyle = n.style_ref().get_layout();
-            let pnt: PaintStyle = n.style_ref().get_paint();
+            let lay: LayoutStyle = item_count.style_ref().get_layout();
+            let pnt: PaintStyle = item_count.style_ref().get_paint();
             if lay.get_display() == Display::None || pnt.get_opacity() <= 0.0 {
                 continue;
             }
-            if matches!(n.get_kind(), NodeKind::Canvas(_)) {
+            if matches!(item_count.get_kind(), NodeKind::Canvas(_)) {
                 return true;
             }
             for cid in tree.children_iter(cur) {
@@ -2604,12 +2622,12 @@ impl UiAnomalyAuditor {
         if scrollers.len() < 2 {
             return;
         }
-        for i in 0..scrollers.len() {
-            for j in (i + 1)..scrollers.len() {
+        for item_index in 0..scrollers.len() {
+            for inner_index in (item_index + 1)..scrollers.len() {
                 let (id_a, rect_a, mx_a, my_a, canvas_a): (u32, Rect, f32, f32, bool) =
-                    scrollers[i];
+                    scrollers[item_index];
                 let (id_b, rect_b, mx_b, my_b, canvas_b): (u32, Rect, f32, f32, bool) =
-                    scrollers[j];
+                    scrollers[inner_index];
                 let x_overlap: f32 =
                     rect_a.right().min(rect_b.right()) - rect_a.get_x().max(rect_b.get_x());
                 if x_overlap <= 8.0 {

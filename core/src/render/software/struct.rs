@@ -775,7 +775,7 @@ pub(crate) struct BandShadowScratch {
 
 /// Precomputed geometry and hoisted linear tint constants shared across rows of one `raster_shadow` invocation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ShadowRenderCtx {
+pub(crate) struct ShadowRenderContext {
     /// Shadow tint RGBA color passed to `blend_shadow_span_const_alpha`.
     pub(crate) color: Color,
     /// Shadow tint sRGB RGB bytes `[r, g, b]`.

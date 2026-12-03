@@ -2,7 +2,7 @@ use super::*;
 
 /// Parser for `StyleBlockInput`.
 impl Parse for StyleBlockInput {
-    /// Parses either named `vis name[(params...)] { stmt\n ... }` definitions or an inline `style! { stmt\n ... }` expression.
+    /// Parses either named `vis [fn] [const] name[(params...)] { expr\n ... }` definitions or an inline `style! { expr\n ... }` expression.
     ///
     /// # Arguments
     ///
@@ -10,7 +10,7 @@ impl Parse for StyleBlockInput {
     ///
     /// # Returns
     ///
-    /// - `Result<Self>` - Parsed style block with one-rule-per-line syntax enforced (no semicolons).
+    /// - `Result<Self>` - Parsed keyless style block with one-rule-per-line syntax enforced.
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         if input.is_empty() {
             return Ok(Self::Inline(Vec::new()));
@@ -20,6 +20,7 @@ impl Parse for StyleBlockInput {
             while !input.is_empty() {
                 let vis: Visibility = input.parse()?;
                 let _: Option<Token![const]> = input.parse()?;
+                let _: Option<Token![fn]> = input.parse()?;
                 let name: Ident = input.parse()?;
                 let params: Vec<FnArg> = if input.peek(Paren) {
                     let param_buf: ParseBuffer<'_>;
@@ -30,9 +31,13 @@ impl Parse for StyleBlockInput {
                 } else {
                     Vec::new()
                 };
+                if input.peek(Token![->]) {
+                    let _: Token![->] = input.parse()?;
+                    let _: Type = input.parse()?;
+                }
                 let body: ParseBuffer<'_>;
                 braced!(body in input);
-                let stmts: Vec<StyleStmt> = parse_style_stmts(&body)?;
+                let stmts: Vec<Expr> = parse_style_stmts(&body)?;
                 defs.push(StyleDef {
                     vis,
                     name,
@@ -42,7 +47,7 @@ impl Parse for StyleBlockInput {
             }
             return Ok(Self::Defs(defs));
         }
-        let stmts: Vec<StyleStmt> = parse_style_stmts(input)?;
+        let stmts: Vec<Expr> = parse_style_stmts(input)?;
         Ok(Self::Inline(stmts))
     }
 }

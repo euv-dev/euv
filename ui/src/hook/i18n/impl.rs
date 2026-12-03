@@ -46,7 +46,7 @@ impl I18nCatalog {
     ///
     /// - `String` - Localized string.
     #[must_use]
-    pub fn t(&self, key: &str) -> String {
+    pub fn translate(&self, key: &str) -> String {
         let active: String = self.get_locale().get();
         if let Some(found) = self
             .get_tables()

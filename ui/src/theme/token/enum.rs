@@ -21,3 +21,27 @@ pub enum SurfaceRole {
     /// Warning surface (`warning` / `warning_foreground`).
     Warning,
 }
+
+/// Canonical interactive state-machine role guaranteeing identical hover/press/active color pairing logic across all 34 themes.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum InteractionRole {
+    /// Solid brand-primary action control (`EuvButtonVariant::Primary`).
+    #[default]
+    SolidPrimary,
+    /// Solid destructive action control (`EuvButtonVariant::Destructive`).
+    SolidDestructive,
+    /// Subtle filled secondary control (`EuvButtonVariant::Secondary`).
+    SecondarySurface,
+    /// Hairline-bordered card control (`EuvButtonVariant::Outline`, `EuvDocPager`, `EuvToggle`).
+    OutlineSurface,
+    /// Transparent surface control revealing `Accent` on hover (`EuvButtonVariant::Ghost`, `EuvAccordion` header).
+    GhostSurface,
+    /// Brand-colored text link control revealing `Accent` pill on hover (`EuvButtonVariant::Link`).
+    LinkSurface,
+    /// Segmented/tab pill seated inside a `Muted` track (`EuvTabs`, `EuvSegmented`).
+    SegmentedPill,
+    /// Navigation / TOC / breadcrumb row transitioning `muted_foreground -> accent_fg` on hover (`EuvSidebarNav`, `EuvToc`, `EuvDocToc`, `EuvDocSectionNav`, `EuvBreadcrumb`).
+    NavItem,
+    /// Select / dropdown / combobox / context-menu option item (`EuvSelect`, `EuvDropdown`, `EuvCombobox`, `EuvContextMenu`).
+    OptionItem,
+}

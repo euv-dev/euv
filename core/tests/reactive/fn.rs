@@ -113,8 +113,8 @@ fn scope_freeze_and_resume_coalesce_cross_page_updates() {
     assert_eq!(last.get(), 0);
     scope.freeze();
     assert!(scope.is_frozen());
-    for v in 1..=50 {
-        let _: bool = shared.set(v);
+    for item_val in 1..=50 {
+        let _: bool = shared.set(item_val);
     }
     assert_eq!(runs.get(), 1);
     assert_eq!(last.get(), 0);
@@ -154,8 +154,8 @@ fn local_state_global_state_and_event_bus_respect_scope_freeze_and_cleanup() {
                 global_seen_c.set(next.0);
             },
         );
-        let _: Effect = EventBus::on::<TestCustomPing, _>(move |ev: &TestCustomPing| {
-            event_seen_c.set(ev.0);
+        let _: Effect = EventBus::on::<TestCustomPing, _>(move |ui_event: &TestCustomPing| {
+            event_seen_c.set(ui_event.0);
         });
         local
     });
@@ -252,9 +252,9 @@ fn sbo_inline_copy_drop_zst_and_spilled_types_drop_cleanly_with_zero_leaks() {
     assert_eq!(vec_sig.get(), vec![1, 2, 3]);
     assert_eq!(exact24_sig.try_get(), Some([7u8; 24]));
     assert_eq!(spill25_sig.try_get(), Some([9u8; 25]));
-    let _: bool = str_sig.update(|s: &mut String| {
-        s.push_str("-updated");
-    });
+    let mut next_str: String = str_sig.get_untracked();
+    next_str.push_str("-updated");
+    let _: bool = str_sig.set(next_str);
     assert_eq!(str_sig.get(), "hello-sbo-updated");
     let inline_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let inline_sig: Signal<InlineDrop> = Signal::new(InlineDrop {
@@ -270,13 +270,14 @@ fn sbo_inline_copy_drop_zst_and_spilled_types_drop_cleanly_with_zero_leaks() {
         drops: inline_drops.clone(),
     });
     assert_eq!(inline_drops.get(), 1);
-    let _: bool = inline_sig.update(|v: &mut InlineDrop| {
-        v.value += 50;
-    });
-    assert_eq!(inline_sig.with_ref(|v: &InlineDrop| v.value), 250);
-    assert_eq!(inline_drops.get(), 1);
-    inline_sig.dispose();
+    if let Some(mut next_inline) = inline_sig.try_get_untracked() {
+        next_inline.value += 50;
+        let _: bool = inline_sig.set(next_inline);
+    }
+    assert_eq!(inline_sig.with_ref(|tex_v: &InlineDrop| tex_v.value), 250);
     assert_eq!(inline_drops.get(), 2);
+    inline_sig.dispose();
+    assert_eq!(inline_drops.get(), 3);
     assert_eq!(inline_sig.try_get(), None);
     let spilled_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let spilled_sig: Signal<SpilledDrop> = Signal::new(SpilledDrop {
@@ -290,13 +291,17 @@ fn sbo_inline_copy_drop_zst_and_spilled_types_drop_cleanly_with_zero_leaks() {
         drops: spilled_drops.clone(),
     });
     assert_eq!(spilled_drops.get(), 1);
-    let _: bool = spilled_sig.update(|v: &mut SpilledDrop| {
-        v.payload[0] = 99;
-    });
-    assert_eq!(spilled_sig.with_ref(|v: &SpilledDrop| v.payload[0]), 99);
-    assert_eq!(spilled_drops.get(), 1);
-    spilled_sig.dispose();
+    if let Some(mut next_spilled) = spilled_sig.try_get_untracked() {
+        next_spilled.payload[0] = 99;
+        let _: bool = spilled_sig.set(next_spilled);
+    }
+    assert_eq!(
+        spilled_sig.with_ref(|bary_v: &SpilledDrop| bary_v.payload[0]),
+        99
+    );
     assert_eq!(spilled_drops.get(), 2);
+    spilled_sig.dispose();
+    assert_eq!(spilled_drops.get(), 3);
     assert_eq!(spilled_sig.try_get(), None);
     let aligned_drops: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let aligned_sig: Signal<OverAlignedDrop> = Signal::new(OverAlignedDrop {
@@ -304,9 +309,9 @@ fn sbo_inline_copy_drop_zst_and_spilled_types_drop_cleanly_with_zero_leaks() {
         drops: aligned_drops.clone(),
     });
     assert!(!aligned_sig.is_inline());
-    let addr: usize = aligned_sig.with_ref(|v: &OverAlignedDrop| {
-        assert_eq!(v.value, 77);
-        v as *const OverAlignedDrop as usize
+    let addr: usize = aligned_sig.with_ref(|item_val: &OverAlignedDrop| {
+        assert_eq!(item_val.value, 77);
+        item_val as *const OverAlignedDrop as usize
     });
     assert_eq!(addr % 16, 0);
     aligned_sig.dispose();
@@ -399,9 +404,9 @@ fn ten_thousand_subscribers_attach_notify_and_detach_in_linear_time() {
             let runs_c: Rc<Cell<usize>> = total_runs.clone();
             let sum_c: Rc<Cell<i64>> = last_sum.clone();
             let _: Effect = Effect::new(move || {
-                let v: i32 = shared.get();
+                let item_val: i32 = shared.get();
                 runs_c.set(runs_c.get() + 1);
-                sum_c.set(sum_c.get() + i64::from(v));
+                sum_c.set(sum_c.get() + i64::from(item_val));
             });
         }
     });
@@ -539,15 +544,15 @@ fn mid_effect_signal_disposal_preserves_remaining_edges_and_cursor() {
     let out: Rc<Cell<i32>> = Rc::new(Cell::new(0));
     let out_c: Rc<Cell<i32>> = out.clone();
     let eff: Effect = Effect::new(move || {
-        let t: i32 = trigger.get();
-        let v: i32 = if t == 1 {
+        let blend_factor: i32 = trigger.get();
+        let item_val: i32 = if blend_factor == 1 {
             victim.dispose();
             0
         } else {
             victim.try_get().unwrap_or(0)
         };
-        let s: i32 = survivor.get();
-        out_c.set(t + v + s);
+        let source_val: i32 = survivor.get();
+        out_c.set(blend_factor + item_val + source_val);
     });
     assert_eq!(eff.dependency_count(), 3);
     assert_eq!(out.get(), 110);
@@ -595,9 +600,11 @@ fn with_ref_supports_nested_zero_clone_reads_tracking_and_untracked() {
         text: String::from("ignored"),
         clones: clone_count.clone(),
     });
-    let direct_len: usize = sig_a.with_ref(|a: &CloneTracker| {
-        sig_b.with_ref(|b: &CloneTracker| {
-            sig_c.with_ref(|c: &CloneTracker| a.text.len() + b.text.len() + c.text.len())
+    let direct_len: usize = sig_a.with_ref(|alpha_val: &CloneTracker| {
+        sig_b.with_ref(|blue_val: &CloneTracker| {
+            sig_c.with_ref(|char_item: &CloneTracker| {
+                alpha_val.text.len() + blue_val.text.len() + char_item.text.len()
+            })
         })
     });
     assert_eq!(direct_len, 18);
@@ -608,14 +615,15 @@ fn with_ref_supports_nested_zero_clone_reads_tracking_and_untracked() {
     let seen_c: Rc<Cell<usize>> = seen_len.clone();
     let eff: Effect = Effect::new(move || {
         runs_c.set(runs_c.get() + 1);
-        let combined: usize = sig_a.with_ref(|a: &CloneTracker| {
-            let b_len: usize = sig_b.with_ref(|b: &CloneTracker| {
-                let c_len: usize = sig_c.with_ref(|c: &CloneTracker| c.text.len());
+        let combined: usize = sig_a.with_ref(|first_val: &CloneTracker| {
+            let b_len: usize = sig_b.with_ref(|byte_val: &CloneTracker| {
+                let c_len: usize =
+                    sig_c.with_ref(|color_item: &CloneTracker| color_item.text.len());
                 let u_len: usize =
-                    untracked(|| sig_untracked.with_ref(|u: &CloneTracker| u.text.len()));
-                b.text.len() + c_len + u_len
+                    untracked(|| sig_untracked.with_ref(|tex_u: &CloneTracker| tex_u.text.len()));
+                byte_val.text.len() + c_len + u_len
             });
-            a.text.len() + b_len
+            first_val.text.len() + b_len
         });
         seen_c.set(combined);
     });
@@ -642,7 +650,10 @@ fn with_ref_supports_nested_zero_clone_reads_tracking_and_untracked() {
     assert_eq!(runs.get(), 3);
     assert_eq!(clone_count.get(), 0);
     sig_a.dispose();
-    assert_eq!(sig_a.try_with_ref(|a: &CloneTracker| a.text.len()), None);
+    assert_eq!(
+        sig_a.try_with_ref(|area_val: &CloneTracker| area_val.text.len()),
+        None
+    );
     eff.dispose();
 }
 
@@ -657,22 +668,22 @@ fn with_ref_panic_unwind_and_reentrant_with_update_remain_safe() {
         });
     }));
     assert!(unwind_res.is_err());
-    assert_eq!(sig.with_ref(|s: &String| s.len()), 2);
+    assert_eq!(sig.with_ref(|label_str: &String| label_str.len()), 2);
     let _: bool = sig.set(String::from("recovered"));
-    assert!(sig.with_ref(|s: &String| s.as_str() == "recovered"));
+    assert!(sig.with_ref(|content_text: &String| content_text.as_str() == "recovered"));
     let cascaded: Rc<Cell<i32>> = Rc::new(Cell::new(0));
     let cascaded_c: Rc<Cell<i32>> = cascaded.clone();
     let _eff: Effect = Effect::new(move || {
         cascaded_c.set(other.get());
     });
-    let _: Option<()> = sig.with(|s: &String| {
-        let _: bool = other.set(s.len() as i32);
+    let _: Option<()> = sig.with(|text_value: &String| {
+        let _: bool = other.set(text_value.len() as i32);
     });
     assert_eq!(cascaded.get(), 9);
-    let _: bool = sig.update(|s: &mut String| {
-        s.push('!');
-        let _: bool = other.set(s.len() as i32);
-    });
+    let mut next_sig_text: String = sig.get_untracked();
+    next_sig_text.push('!');
+    let _: bool = other.set(next_sig_text.len() as i32);
+    let _: bool = sig.set(next_sig_text);
     assert_eq!(cascaded.get(), 10);
     assert_eq!(sig.get(), "recovered!");
 }
@@ -698,7 +709,7 @@ fn lazy_memo_evaluates_on_first_read_and_supports_zero_clone_with_ref() {
     let _: bool = source.set(20);
     assert_eq!(evals_a.get(), 0);
     assert_eq!(evals_b.get(), 0);
-    assert_eq!(memo_b.with_ref(|s: &String| s.len()), 6);
+    assert_eq!(memo_b.with_ref(|label_str: &String| label_str.len()), 6);
     assert_eq!(evals_a.get(), 1);
     assert_eq!(evals_b.get(), 1);
     assert_eq!(memo_b.get(), "val=60");
@@ -707,7 +718,7 @@ fn lazy_memo_evaluates_on_first_read_and_supports_zero_clone_with_ref() {
     let _: bool = source.set(25);
     assert_eq!(evals_a.get(), 1);
     assert_eq!(evals_b.get(), 1);
-    assert!(memo_b.with_ref(|s: &String| s.as_str() == "val=75"));
+    assert!(memo_b.with_ref(|content_text: &String| content_text.as_str() == "val=75"));
     assert_eq!(evals_a.get(), 2);
     assert_eq!(evals_b.get(), 2);
     memo_b.dispose();

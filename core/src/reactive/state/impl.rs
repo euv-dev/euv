@@ -1,12 +1,12 @@
 use super::*;
 
 /// Copy handle semantics for `LocalState<T>`.
-impl<T> Copy for LocalState<T> where T: 'static {}
+impl<ValueType> Copy for LocalState<ValueType> where ValueType: 'static {}
 
 /// Clone handle semantics for `LocalState<T>`.
-impl<T> Clone for LocalState<T>
+impl<ValueType> Clone for LocalState<ValueType>
 where
-    T: 'static,
+    ValueType: 'static,
 {
     /// Copies the lightweight `LocalState<T>` handle.
     ///
@@ -23,9 +23,9 @@ where
 }
 
 /// Handle equality comparison for `LocalState<T>`.
-impl<T> PartialEq for LocalState<T>
+impl<ValueType> PartialEq for LocalState<ValueType>
 where
-    T: 'static,
+    ValueType: 'static,
 {
     /// Compares two `LocalState<T>` handles by underlying signal identity.
     ///
@@ -45,24 +45,24 @@ where
 }
 
 /// Full equality marker for `LocalState<T>`.
-impl<T> Eq for LocalState<T> where T: 'static {}
+impl<ValueType> Eq for LocalState<ValueType> where ValueType: 'static {}
 
 /// Scoped local state creation, reading, writing, and change observation for `LocalState<T>`.
-impl<T> LocalState<T>
+impl<ValueType> LocalState<ValueType>
 where
-    T: 'static,
+    ValueType: 'static,
 {
     /// Creates a new reactive `LocalState<T>` owned by the active component or page `Scope`.
     ///
     /// # Arguments
     ///
-    /// - `T` - Initial local state value.
+    /// - `ValueType` - Initial local state value.
     ///
     /// # Returns
     ///
     /// - `Self` - Lightweight handle to the local reactive state.
     #[must_use]
-    pub fn new(initial: T) -> Self {
+    pub fn new(initial: ValueType) -> Self {
         Self {
             signal: Signal::new(initial),
         }
@@ -76,9 +76,9 @@ where
     ///
     /// # Returns
     ///
-    /// - `Signal<T>` - Underlying fine-grained reactive signal.
+    /// - `Signal<ValueType>` - Underlying fine-grained reactive signal.
     #[must_use]
-    pub fn signal(&self) -> Signal<T> {
+    pub fn signal(&self) -> Signal<ValueType> {
         let Self { signal } = *self;
         signal
     }
@@ -91,11 +91,11 @@ where
     ///
     /// # Returns
     ///
-    /// - `T` - Current cloned state value.
+    /// - `ValueType` - Current cloned state value.
     #[must_use]
-    pub fn get(&self) -> T
+    pub fn get(&self) -> ValueType
     where
-        T: Clone + Default,
+        ValueType: Clone + Default,
     {
         self.signal().get()
     }
@@ -108,11 +108,11 @@ where
     ///
     /// # Returns
     ///
-    /// - `T` - Current cloned state value.
+    /// - `ValueType` - Current cloned state value.
     #[must_use]
-    pub fn get_untracked(&self) -> T
+    pub fn get_untracked(&self) -> ValueType
     where
-        T: Clone + Default,
+        ValueType: Clone + Default,
     {
         self.signal().get_untracked()
     }
@@ -122,12 +122,12 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Local state handle.
-    /// - `T` - Replacement value.
+    /// - `ValueType` - Replacement value.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the state slot is still alive.
-    pub fn set(&self, value: T) -> bool {
+    pub fn set(&self, value: ValueType) -> bool {
         self.signal().set(value)
     }
 
@@ -136,34 +136,33 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Local state handle.
-    /// - `T` - Candidate replacement value.
+    /// - `ValueType` - Candidate replacement value.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the value changed and subscribers were notified.
-    pub fn set_if_changed(&self, value: T) -> bool
+    pub fn set_if_changed(&self, value: ValueType) -> bool
     where
-        T: PartialEq,
+        ValueType: PartialEq,
     {
         self.signal().set_if_changed(value)
     }
 
-    /// Mutates the stored local state in place via `updater`.
+    /// Reads the current value without tracking dependencies, returning `None` if disposed.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Local state handle.
-    /// - `F` - In-place mutation closure.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when updated.
-    pub fn update<F>(&self, updater: F) -> bool
+    /// - `Option<ValueType>` - Current cloned state value if alive.
+    #[must_use]
+    pub fn try_get_untracked(&self) -> Option<ValueType>
     where
-        T: Clone,
-        F: FnOnce(&mut T),
+        ValueType: Clone,
     {
-        self.signal().update(updater)
+        self.signal().try_get_untracked()
     }
 
     /// Subscribes a change watcher receiving `(&previous, &next)` whenever this local state mutates.
@@ -171,22 +170,22 @@ where
     /// # Arguments
     ///
     /// - `&Self` - Local state handle.
-    /// - `F` - Change observer invoked on subsequent mutations (skipped during `Scope::freeze()`, coalesced on `Scope::resume()`).
+    /// - `CallbackFn` - Change observer invoked on subsequent mutations (skipped during `Scope::freeze()`, coalesced on `Scope::resume()`).
     ///
     /// # Returns
     ///
     /// - `Effect` - Scope-owned watcher effect handle.
     #[must_use]
-    pub fn watch<F>(&self, mut handler: F) -> Effect
+    pub fn watch<CallbackFn>(&self, mut handler: CallbackFn) -> Effect
     where
-        T: Clone,
-        F: FnMut(&T, &T) + 'static,
+        ValueType: Clone,
+        CallbackFn: FnMut(&ValueType, &ValueType) + 'static,
     {
-        let sig: Signal<T> = self.signal();
-        let prev_cell: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
+        let sig: Signal<ValueType> = self.signal();
+        let prev_cell: Rc<RefCell<Option<ValueType>>> = Rc::new(RefCell::new(None));
         Effect::new(move || {
             if let Some(next) = sig.try_get() {
-                let prev_opt: Option<T> = match prev_cell.try_borrow_mut() {
+                let prev_opt: Option<ValueType> = match prev_cell.try_borrow_mut() {
                     Ok(mut guard) => guard.replace(next.clone()),
                     Err(_) => None,
                 };
@@ -204,17 +203,17 @@ impl GlobalState {
     ///
     /// # Arguments
     ///
-    /// - `T` - Initial or replacement global state value.
+    /// - `ValueType` - Initial or replacement global state value.
     ///
     /// # Returns
     ///
-    /// - `Signal<T>` - Root-lifetime reactive signal bound to global type `T`.
-    pub fn provide<T>(initial: T) -> Signal<T>
+    /// - `Signal<ValueType>` - Root-lifetime reactive signal bound to global type `T`.
+    pub fn provide<ValueType>(initial: ValueType) -> Signal<ValueType>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let (id, should_flush): (SignalId, bool) = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.provide_global_state(initial),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.provide_global_state(initial),
             (SignalId::default(), false),
         );
         if should_flush {
@@ -227,14 +226,14 @@ impl GlobalState {
     ///
     /// # Returns
     ///
-    /// - `Option<Signal<T>>` - Registered global signal if present.
+    /// - `Option<Signal<ValueType>>` - Registered global signal if present.
     #[must_use]
-    pub fn use_state<T>() -> Option<Signal<T>>
+    pub fn use_state<ValueType>() -> Option<Signal<ValueType>>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         with_runtime(
-            |rt: &mut ReactiveRuntime| rt.lookup_global_state::<T>(),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.lookup_global_state::<ValueType>(),
             None,
         )
         .map(Signal::from_raw_id)
@@ -244,19 +243,19 @@ impl GlobalState {
     ///
     /// # Arguments
     ///
-    /// - `F` - Lazy initializer invoked only when global state `T` has not yet been registered.
+    /// - `CallbackFn` - Lazy initializer invoked only when global state `T` has not yet been registered.
     ///
     /// # Returns
     ///
-    /// - `Signal<T>` - Root-lifetime reactive signal for global state `T`.
+    /// - `Signal<ValueType>` - Root-lifetime reactive signal for global state `T`.
     #[must_use]
-    pub fn use_or_init<T, F>(init: F) -> Signal<T>
+    pub fn use_or_init<ValueType, CallbackFn>(init: CallbackFn) -> Signal<ValueType>
     where
-        T: 'static,
-        F: FnOnce() -> T,
+        ValueType: 'static,
+        CallbackFn: FnOnce() -> ValueType,
     {
         let id: SignalId = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.get_or_init_global_state(init),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.get_or_init_global_state(init),
             SignalId::default(),
         );
         Signal::from_raw_id(id)
@@ -266,42 +265,42 @@ impl GlobalState {
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Current global state value if registered.
+    /// - `Option<ValueType>` - Current global state value if registered.
     #[must_use]
-    pub fn get<T>() -> Option<T>
+    pub fn get<ValueType>() -> Option<ValueType>
     where
-        T: Clone + 'static,
+        ValueType: Clone + 'static,
     {
-        Self::use_state::<T>().and_then(|sig: Signal<T>| sig.try_get())
+        Self::use_state::<ValueType>().and_then(|sig: Signal<ValueType>| sig.try_get())
     }
 
     /// Reads the current value of global state `T` without tracking reactive dependencies.
     ///
     /// # Returns
     ///
-    /// - `Option<T>` - Current global state value if registered.
+    /// - `Option<ValueType>` - Current global state value if registered.
     #[must_use]
-    pub fn get_untracked<T>() -> Option<T>
+    pub fn get_untracked<ValueType>() -> Option<ValueType>
     where
-        T: Clone + 'static,
+        ValueType: Clone + 'static,
     {
-        Self::use_state::<T>().and_then(|sig: Signal<T>| sig.try_get_untracked())
+        Self::use_state::<ValueType>().and_then(|sig: Signal<ValueType>| sig.try_get_untracked())
     }
 
     /// Replaces the registered global state `T` and notifies all active observers.
     ///
     /// # Arguments
     ///
-    /// - `T` - Replacement global state value.
+    /// - `ValueType` - Replacement global state value.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when global state `T` existed and was updated.
-    pub fn set<T>(value: T) -> bool
+    pub fn set<ValueType>(value: ValueType) -> bool
     where
-        T: 'static,
+        ValueType: 'static,
     {
-        match Self::use_state::<T>() {
+        match Self::use_state::<ValueType>() {
             Some(sig) => sig.set(value),
             None => false,
         }
@@ -311,37 +310,17 @@ impl GlobalState {
     ///
     /// # Arguments
     ///
-    /// - `T` - Candidate replacement value.
+    /// - `ValueType` - Candidate replacement value.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when the state changed.
-    pub fn set_if_changed<T>(value: T) -> bool
+    pub fn set_if_changed<ValueType>(value: ValueType) -> bool
     where
-        T: PartialEq + 'static,
+        ValueType: PartialEq + 'static,
     {
-        match Self::use_state::<T>() {
+        match Self::use_state::<ValueType>() {
             Some(sig) => sig.set_if_changed(value),
-            None => false,
-        }
-    }
-
-    /// Mutates global state `T` in place via `updater`.
-    ///
-    /// # Arguments
-    ///
-    /// - `F` - Mutation closure.
-    ///
-    /// # Returns
-    ///
-    /// - `bool` - `true` when global state `T` existed and was mutated.
-    pub fn update<T, F>(updater: F) -> bool
-    where
-        T: Clone + 'static,
-        F: FnOnce(&mut T),
-    {
-        match Self::use_state::<T>() {
-            Some(sig) => sig.update(updater),
             None => false,
         }
     }
@@ -350,22 +329,22 @@ impl GlobalState {
     ///
     /// # Arguments
     ///
-    /// - `F` - Change callback (automatically suspended when owning page is frozen and coalesced on resume).
+    /// - `CallbackFn` - Change callback (automatically suspended when owning page is frozen and coalesced on resume).
     ///
     /// # Returns
     ///
     /// - `Option<Effect>` - Watcher effect handle if global state `T` is registered.
     #[must_use]
-    pub fn watch<T, F>(mut handler: F) -> Option<Effect>
+    pub fn watch<ValueType, CallbackFn>(mut handler: CallbackFn) -> Option<Effect>
     where
-        T: Clone + 'static,
-        F: FnMut(&T, &T) + 'static,
+        ValueType: Clone + 'static,
+        CallbackFn: FnMut(&ValueType, &ValueType) + 'static,
     {
-        let sig: Signal<T> = Self::use_state::<T>()?;
-        let prev_cell: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
+        let sig: Signal<ValueType> = Self::use_state::<ValueType>()?;
+        let prev_cell: Rc<RefCell<Option<ValueType>>> = Rc::new(RefCell::new(None));
         Some(Effect::new(move || {
             if let Some(next) = sig.try_get() {
-                let prev_opt: Option<T> = match prev_cell.try_borrow_mut() {
+                let prev_opt: Option<ValueType> = match prev_cell.try_borrow_mut() {
                     Ok(mut guard) => guard.replace(next.clone()),
                     Err(_) => None,
                 };
@@ -381,17 +360,19 @@ impl GlobalState {
     /// # Arguments
     ///
     /// - `&str` - Channel name.
-    /// - `T` - Initial or replacement value.
+    /// - `ValueType` - Initial or replacement value.
     ///
     /// # Returns
     ///
-    /// - `Signal<T>` - Root-lifetime signal handle.
-    pub fn provide_named<T>(name: &str, initial: T) -> Signal<T>
+    /// - `Signal<ValueType>` - Root-lifetime signal handle.
+    pub fn provide_named<ValueType>(name: &str, initial: ValueType) -> Signal<ValueType>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         let (id, should_flush): (SignalId, bool) = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.provide_named_global_state(name, initial),
+            |runtime_ref: &mut ReactiveRuntime| {
+                runtime_ref.provide_named_global_state(name, initial)
+            },
             (SignalId::default(), false),
         );
         if should_flush {
@@ -408,14 +389,14 @@ impl GlobalState {
     ///
     /// # Returns
     ///
-    /// - `Option<Signal<T>>` - Registered signal handle if present.
+    /// - `Option<Signal<ValueType>>` - Registered signal handle if present.
     #[must_use]
-    pub fn use_named<T>(name: &str) -> Option<Signal<T>>
+    pub fn use_named<ValueType>(name: &str) -> Option<Signal<ValueType>>
     where
-        T: 'static,
+        ValueType: 'static,
     {
         with_runtime(
-            |rt: &mut ReactiveRuntime| rt.lookup_named_global_state(name),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.lookup_named_global_state(name),
             None,
         )
         .map(Signal::from_raw_id)
@@ -426,22 +407,22 @@ impl GlobalState {
     /// # Arguments
     ///
     /// - `&str` - Channel name.
-    /// - `F` - Change callback.
+    /// - `CallbackFn` - Change callback.
     ///
     /// # Returns
     ///
     /// - `Option<Effect>` - Watcher effect handle if the named channel exists.
     #[must_use]
-    pub fn watch_named<T, F>(name: &str, mut handler: F) -> Option<Effect>
+    pub fn watch_named<ValueType, CallbackFn>(name: &str, mut handler: CallbackFn) -> Option<Effect>
     where
-        T: Clone + 'static,
-        F: FnMut(&T, &T) + 'static,
+        ValueType: Clone + 'static,
+        CallbackFn: FnMut(&ValueType, &ValueType) + 'static,
     {
-        let sig: Signal<T> = Self::use_named::<T>(name)?;
-        let prev_cell: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
+        let sig: Signal<ValueType> = Self::use_named::<ValueType>(name)?;
+        let prev_cell: Rc<RefCell<Option<ValueType>>> = Rc::new(RefCell::new(None));
         Some(Effect::new(move || {
             if let Some(next) = sig.try_get() {
-                let prev_opt: Option<T> = match prev_cell.try_borrow_mut() {
+                let prev_opt: Option<ValueType> = match prev_cell.try_borrow_mut() {
                     Ok(mut guard) => guard.replace(next.clone()),
                     Err(_) => None,
                 };

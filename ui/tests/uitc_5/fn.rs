@@ -10,23 +10,23 @@ fn find_a11y_btn_center(app: &App, label: &str, ordinal: usize) -> Option<Point>
     app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut seen: usize = 0;
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
                 if !tree.is_node_visible(nid) {
                     continue;
                 }
-                if let Some(a11y) = n.a11y_props_ref()
+                if let Some(a11y) = item_count.a11y_props_ref()
                     && a11y.get_role() == A11yRole::Button
                     && a11y.get_label() == label
-                    && let Some(b) = tree.node_screen_bounds(nid)
+                    && let Some(blue_val) = tree.node_screen_bounds(nid)
                 {
                     if seen == ordinal {
                         return Some(Point::new(
-                            b.get_x() + b.get_width() * 0.5,
-                            b.get_y() + b.get_height() * 0.5,
+                            blue_val.get_x() + blue_val.get_width() * 0.5,
+                            blue_val.get_y() + blue_val.get_height() * 0.5,
                         ));
                     }
                     seen += 1;
@@ -38,19 +38,19 @@ fn find_a11y_btn_center(app: &App, label: &str, ordinal: usize) -> Option<Point>
     )
 }
 
-fn click_pt(app: &mut App, pt: Point) {
+fn click_pt(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        PointerEvent::mouse(point_coords.get_x(), point_coords.get_y()),
     ));
     let _: FrameStats = app.step_frame().unwrap();
 }
@@ -64,13 +64,13 @@ fn render_canvas_commands(app: &App, canvas_id: NodeId) -> Vec<DrawCommand> {
             let bounds: Rect = tree
                 .node_screen_bounds(canvas_id)
                 .unwrap_or_else(|| Rect::new(0.0, 0.0, 200.0, 12.0));
-            let mut dl: DisplayList = DisplayList::default();
-            if let Some(cb) = node.canvas_callback()
-                && let Ok(mut f) = cb.try_borrow_mut()
+            let mut display_list: DisplayList = DisplayList::default();
+            if let Some(callback_fn) = node.canvas_callback()
+                && let Ok(mut factor_val) = callback_fn.try_borrow_mut()
             {
-                f(bounds, &mut dl);
+                factor_val(bounds, &mut display_list);
             }
-            dl.get_commands().clone()
+            display_list.get_commands().clone()
         },
         Vec::new(),
     )
@@ -84,7 +84,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
             reset_reactive_runtime();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tokens.get_palette();
+            let palette: ThemePalette = tokens.get_palette();
             for tone in [
                 EuvTone::Neutral,
                 EuvTone::Primary,
@@ -92,24 +92,24 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                 EuvTone::Warning,
                 EuvTone::Destructive,
             ] {
-                let (bg, fg): (Color, Color) = tone.colors(p);
-                let eff_bg: Color = blend_over(bg, p.get_background());
+                let (bg, fg): (Color, Color) = tone.colors(palette);
+                let eff_bg: Color = blend_over(bg, palette.get_background());
                 assert!(
                     contrast_ratio(fg, eff_bg) >= CONTRAST_MIN_TEXT,
                     "tone {tone:?} failed contrast in {scheme:?} {mode:?}"
                 );
             }
-            let (sel_bg, sel_fg): (Color, Color) = EuvTree::row_colors(p, true);
-            let eff_sel: Color = blend_over(sel_bg, p.get_card());
+            let (sel_bg, sel_fg): (Color, Color) = EuvTree::row_colors(palette, true);
+            let eff_sel: Color = blend_over(sel_bg, palette.get_card());
             assert!(
                 contrast_ratio(sel_fg, eff_sel) >= CONTRAST_MIN_TEXT,
                 "EuvTree selected fg failed contrast in {scheme:?} {mode:?}"
             );
             let mut win: WindowConfig = WindowConfig::default();
             win.set_size(420, 680).set_render(RenderConfig::software());
-            let mut cfg: AppConfig = AppConfig::default();
-            cfg.set_window(win);
-            let mut app: App = App::headless(cfg).unwrap();
+            let mut config_spec: AppConfig = AppConfig::default();
+            config_spec.set_window(win);
+            let mut app: App = App::headless(config_spec).unwrap();
             let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let tag_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let avatar_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -132,7 +132,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                 let avatar: NodeId = EuvAvatar::new("EV".to_string(), 36.0, tokens).mount();
                 let progress: NodeId = EuvProgress::new(0.5, tokens)
                     .style(style! {
-                        height: Length::Px(10.0)
+                        Height(Length::Px(10.0))
                     })
                     .mount();
                 let spinner: NodeId = EuvSpinner::new(24.0, tokens).mount();
@@ -168,13 +168,14 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                 s_c.set(spinner);
                 tl_c.set(timeline);
                 tr_c.set(tree);
+                let column_ninth_style: Style = style! {
+                    Width(Length::Px(420.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_SM)
+                };
                 view! {
                     column {
-                        style: {
-                            width: Length::Px(420.0)
-                            padding: Edges::all(SPACE_MD)
-                            gap: SPACE_SM
-                        }
+                        style: column_ninth_style
                         { badge }
                         { tag }
                         { avatar }
@@ -197,13 +198,13 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                         progress_slot.get(),
                         spinner_slot.get(),
                     ] {
-                        let r: CornerRadius = tree
+                        let red_val: CornerRadius = tree
                             .get_node(pill_id)
                             .unwrap()
                             .style_ref()
                             .get_paint()
                             .get_radius();
-                        assert_eq!(r, CornerRadius::all(RADIUS_PILL));
+                        assert_eq!(red_val, CornerRadius::all(RADIUS_PILL));
                     }
                     let tl_row: NodeId = tree.children_iter(timeline_slot.get()).next().unwrap();
                     let tl_dot: NodeId = tree.children_iter(tl_row).next().unwrap();
@@ -244,9 +245,9 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     let init_tokens: ThemeTokens = theme_state.current_tokens();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 600).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let p0_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let p50_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let p100_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -263,17 +264,17 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     let _: NodeId = app.mount(move || {
         let p0: NodeId = EuvProgress::new(0.0, init_tokens)
             .style(style! {
-                height: Length::Px(10.0)
+                Height(Length::Px(10.0))
             })
             .mount();
         let p50: NodeId = EuvProgress::new(0.5, init_tokens)
             .style(style! {
-                height: Length::Px(10.0)
+                Height(Length::Px(10.0))
             })
             .mount();
         let p100: NodeId = EuvProgress::new(1.0, init_tokens)
             .style(style! {
-                height: Length::Px(10.0)
+                Height(Length::Px(10.0))
             })
             .mount();
         let spin: NodeId = EuvSpinner::new(28.0, init_tokens).mount();
@@ -291,13 +292,14 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
         p100_c.set(p100);
         sp_c.set(spin);
         tr_c.set(tree);
-        let r: NodeId = view! {
+        let column_eighth_style: Style = style! {
+            Width(Length::Px(400.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let node_id: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(400.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 { p0 }
                 { p50 }
                 { p100 }
@@ -305,8 +307,8 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
                 { tree }
             }
         };
-        rt_c.set(r);
-        r
+        rt_c.set(node_id);
+        node_id
     });
     let _: FrameStats = app.step_frame().unwrap();
     let init_p: ThemePalette = init_tokens.get_palette();
@@ -411,21 +413,22 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
     let init_tokens: ThemeTokens = theme_state.current_tokens();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(460, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
     let audio_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let a_c: Rc<Cell<NodeId>> = Rc::clone(&audio_slot);
     let _: NodeId = app.mount(move || {
         let player: NodeId = EuvAudioPlayer::new(audio_sig, init_tokens).mount();
         a_c.set(player);
+        let column_seventh_style: Style = style! {
+            Width(Length::Px(460.0))
+            Padding(Edges::all(SPACE_MD))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(460.0)
-                    padding: Edges::all(SPACE_MD)
-                }
+                style: column_seventh_style
                 { player }
             }
         }
@@ -435,16 +438,24 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
     theme_state.toggle_mode();
     let next_tokens: ThemeTokens = theme_state.current_tokens();
     let next_p: ThemePalette = next_tokens.get_palette();
-    let _: bool = audio_sig.update(|tr: &mut AudioTrack| {
-        tr.seek(3.0);
-    });
+    let _: bool = {
+        if let Some(mut updated_value) = audio_sig.try_get_untracked() {
+            {
+                let transform_val: &mut AudioTrack = &mut updated_value;
+                transform_val.seek(3.0);
+            }
+            audio_sig.set(updated_value)
+        } else {
+            false
+        }
+    };
     let _: FrameStats = app.step_frame().unwrap();
     let waveform_canvas: NodeId = app.get_scene().with_read(
         |tree: &SceneTree| {
             for cid in tree.children_iter(audio_slot.get()) {
-                if let Some(n) = tree.get_node(cid)
-                    && matches!(n.get_kind(), NodeKind::Canvas(_))
-                    && matches!(n.style_ref().get_layout().get_height(), Length::Px(h) if (h - 56.0).abs() < 0.5)
+                if let Some(item_count) = tree.get_node(cid)
+                    && matches!(item_count.get_kind(), NodeKind::Canvas(_))
+                    && matches!(item_count.style_ref().get_layout().get_height(), Length::Px(height_val) if (height_val - 56.0).abs() < 0.5)
                 {
                     return cid;
                 }
@@ -475,9 +486,9 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
     let ctrl_sm: f32 = tokens.get_geometry().get_control_sm();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let table_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let mermaid_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -493,7 +504,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             tokens,
         )
         .mount();
-        let cb: NodeId = EuvCodeBlock::new("fn ok() {}".to_string(), tokens)
+        let node_id: NodeId = EuvCodeBlock::new("fn ok() {}".to_string(), tokens)
             .language("rust")
             .mount();
         let mm: NodeId = EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
@@ -511,24 +522,25 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             ));
         let ch: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                height: Length::Px(140.0)
+                Height(Length::Px(140.0))
             })
             .mount();
         t_c.set(tbl);
-        c_c.set(cb);
+        c_c.set(node_id);
         m_c.set(mm);
         ch_c.set(ch);
+        let scroll_secondary_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(480.0))
+            Height(Length::Px(720.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_SM)
+        };
         view! {
             scroll {
-                style: {
-                    Style::default().column()
-                    width: Length::Px(480.0)
-                    height: Length::Px(720.0)
-                    padding: Edges::all(SPACE_SM)
-                    gap: SPACE_SM
-                }
+                style: scroll_secondary_style
                 { tbl }
-                { cb }
+                { node_id }
                 { mm }
                 { ch }
             }
@@ -546,12 +558,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
                 let mut stack: Vec<NodeId> = vec![root_id];
                 let mut btn_count: usize = 0;
                 while let Some(nid) = stack.pop() {
-                    if let Some(n) = tree.get_node(nid) {
-                        if let Some(a11y) = n.a11y_props_ref()
+                    if let Some(item_count) = tree.get_node(nid) {
+                        if let Some(a11y) = item_count.a11y_props_ref()
                             && a11y.get_role() == A11yRole::Button
                         {
                             assert_eq!(
-                                n.style_ref().get_layout().get_height(),
+                                item_count.style_ref().get_layout().get_height(),
                                 Length::Px(ctrl_sm)
                             );
                             btn_count += 1;
@@ -564,12 +576,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         },
         (),
     );
-    fn find_fs_portal_of(a: &App, parent_root: NodeId) -> NodeId {
-        a.get_scene().with_read(
+    fn find_fs_portal_of(alpha_val: &App, parent_root: NodeId) -> NodeId {
+        alpha_val.get_scene().with_read(
             |tree: &SceneTree| {
                 for cid in tree.children_iter(parent_root) {
-                    if let Some(n) = tree.get_node(cid)
-                        && matches!(n.get_kind(), NodeKind::Portal)
+                    if let Some(node_entry) = tree.get_node(cid)
+                        && matches!(node_entry.get_kind(), NodeKind::Portal)
                     {
                         return cid;
                     }
@@ -593,9 +605,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         assert!(is_fullscreen_active());
         app.get_scene().with_read(
             |tree: &SceneTree| {
-                let st: Style = tree.get_node(portal_id).unwrap().get_style();
-                assert_eq!(st.get_layout().get_display(), Display::Flex);
-                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::Auto);
+                let computed_style: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(computed_style.get_layout().get_display(), Display::Flex);
+                assert_eq!(
+                    computed_style.get_paint().get_pointer_events(),
+                    PointerEvents::Auto
+                );
             },
             (),
         );
@@ -604,9 +619,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         assert!(!is_fullscreen_active());
         app.get_scene().with_read(
             |tree: &SceneTree| {
-                let st: Style = tree.get_node(portal_id).unwrap().get_style();
-                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
-                assert_eq!(st.get_layout().get_display(), Display::None);
+                let element_style: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(
+                    element_style.get_paint().get_pointer_events(),
+                    PointerEvents::None
+                );
+                assert_eq!(element_style.get_layout().get_display(), Display::None);
             },
             (),
         );
@@ -614,9 +632,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         assert!(is_fullscreen_active());
         app.get_scene().with_read(
             |tree: &SceneTree| {
-                let st: Style = tree.get_node(portal_id).unwrap().get_style();
-                assert_eq!(st.get_layout().get_display(), Display::Flex);
-                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::Auto);
+                let resolved_style: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(resolved_style.get_layout().get_display(), Display::Flex);
+                assert_eq!(
+                    resolved_style.get_paint().get_pointer_events(),
+                    PointerEvents::Auto
+                );
             },
             (),
         );
@@ -625,9 +646,12 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         step_close_animation(&mut app, 12);
         app.get_scene().with_read(
             |tree: &SceneTree| {
-                let st: Style = tree.get_node(portal_id).unwrap().get_style();
-                assert_eq!(st.get_layout().get_display(), Display::None);
-                assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+                let node_style: Style = tree.get_node(portal_id).unwrap().get_style();
+                assert_eq!(node_style.get_layout().get_display(), Display::None);
+                assert_eq!(
+                    node_style.get_paint().get_pointer_events(),
+                    PointerEvents::None
+                );
             },
             (),
         );
@@ -642,25 +666,27 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(390, 844).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
+        let column_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         let sidebar: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 text { "Sidebar Item" }
             }
         };
+        let column_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(400.0))
+        };
         let body: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(400.0)
-                }
+                style: column_fifth_style
                 text { "Body" }
             }
         };
@@ -675,13 +701,13 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
             let mut found_portal: NodeId = NodeId::default();
             let mut found_grabber: NodeId = NodeId::default();
             let mut found_panel: NodeId = NodeId::default();
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                if matches!(n.get_kind(), NodeKind::Portal)
-                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                if matches!(item_count.get_kind(), NodeKind::Portal)
+                    && item_count.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
                 {
                     found_portal = nid;
                     let children: Vec<NodeId> = tree.children_vec(nid);
@@ -732,9 +758,12 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
     step_close_animation(&mut app, 14);
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).unwrap().get_style();
-            assert_eq!(st.get_layout().get_display(), Display::None);
-            assert_eq!(st.get_paint().get_pointer_events(), PointerEvents::None);
+            let computed_style: Style = tree.get_node(portal_id).unwrap().get_style();
+            assert_eq!(computed_style.get_layout().get_display(), Display::None);
+            assert_eq!(
+                computed_style.get_paint().get_pointer_events(),
+                PointerEvents::None
+            );
         },
         (),
     );
@@ -754,32 +783,34 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
     let l_c: Rc<Cell<NodeId>> = Rc::clone(&live_slot);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 900).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let pdf_node: NodeId = EuvPdfViewer::new(pdf_sig, tokens).mount();
         let live_node: NodeId = EuvLivePhoto::new(live_sig, tokens).mount();
         p_c.set(pdf_node);
         l_c.set(live_node);
+        let column_quaternary_style: Style = style! {
+            Width(Length::Px(360.0))
+            Padding(Edges::all(12.0))
+            Gap(12.0)
+        };
         let wrap: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(360.0)
-                    padding: Edges::all(12.0)
-                    gap: 12.0
-                }
+                style: column_quaternary_style
                 { pdf_node }
                 { live_node }
             }
         };
         w_c.set(wrap);
+        let row_tertiary_style: Style = style! {
+            Width(Length::Px(800.0))
+            Height(Length::Px(900.0))
+        };
         view! {
             row {
-                style: {
-                    width: Length::Px(800.0)
-                    height: Length::Px(900.0)
-                }
+                style: row_tertiary_style
                 { wrap }
             }
         }
@@ -793,16 +824,17 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
         .get_scene()
         .node_screen_bounds(live_slot.get())
         .expect("live bounds");
-    fn make_gesture(kind: GestureEventKind, pt: Point, seq: u64) -> GestureEvent {
-        let mut ev: GestureEvent = GestureEvent::default();
-        ev.set_sequence(seq)
+    fn make_gesture(kind: GestureEventKind, point_coords: Point, seq: u64) -> GestureEvent {
+        let mut ui_event: GestureEvent = GestureEvent::default();
+        ui_event
+            .set_sequence(seq)
             .set_kind(kind)
-            .set_origin(pt)
-            .set_position(pt)
+            .set_origin(point_coords)
+            .set_position(point_coords)
             .set_scale(1.0)
             .set_pointer_count(1)
             .set_device(PointerDevice::Touch);
-        ev
+        ui_event
     }
     let initial_page: usize = pdf_sig.get_untracked().get_current_page();
     let gesture_sig: Signal<Option<GestureEvent>> = app.get_context().get_gesture();
@@ -822,8 +854,9 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
     assert!(!live_sig.get_untracked().get_active_motion());
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(wrap_slot.get()) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(wrap_slot.get()) {
+                item_count
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::None);
                 tree.mark_dirty(wrap_slot.get(), DIRTY_LAYOUT | DIRTY_PAINT);
@@ -855,8 +888,9 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
     assert!(!live_sig.get_untracked().get_active_motion());
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(wrap_slot.get()) {
-                n.get_mut_style()
+            if let Some(node_entry) = tree.get_node_mut(wrap_slot.get()) {
+                node_entry
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::Flex);
                 tree.mark_dirty(wrap_slot.get(), DIRTY_LAYOUT | DIRTY_PAINT);
@@ -913,9 +947,9 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
     let r_c: Rc<Cell<NodeId>> = Rc::clone(&res_slot);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let num_node: NodeId = EuvNumberInput::new(num_sig, tokens)
             .range(10, 5)
@@ -927,13 +961,14 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
         let right: NodeId = view! { text { "R" } };
         let res_node: NodeId = EuvResizable::new(left, right, split_sig, tokens).mount();
         r_c.set(res_node);
+        let column_tertiary_style: Style = style! {
+            Width(Length::Px(640.0))
+            Padding(Edges::all(12.0))
+            Gap(12.0)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(640.0)
-                    padding: Edges::all(12.0)
-                    gap: 12.0
-                }
+                style: column_tertiary_style
                 { num_node }
                 { time_node }
                 { page_node }
@@ -976,10 +1011,10 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
 fn uitc_node_center(app: &App, id: NodeId) -> Point {
     app.get_scene().with_read(
         |tree: &SceneTree| -> Point {
-            let b: Rect = tree.node_screen_bounds(id).unwrap_or_default();
+            let rect_bounds: Rect = tree.node_screen_bounds(id).unwrap_or_default();
             Point::new(
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
+                rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -1013,26 +1048,29 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     let modal_c: Rc<Cell<NodeId>> = Rc::clone(&modal_slot);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 640).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let short_area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
-                height: Length::Px(100.0)
+                Height(Length::Px(100.0))
             })
             .child(view! { text { "S" } })
             .mount();
         let mut long_area_comp: EuvScrollArea = EuvScrollArea::new(tokens).style(style! {
-            height: Length::Px(80.0)
+            Height(Length::Px(80.0))
         });
         for _ in 0..10 {
-            long_area_comp = long_area_comp.child(view! {
-                row {
-                    style: {
-                        height: Length::Px(24.0)
+            long_area_comp = long_area_comp.child({
+                let row_secondary_style: Style = style! {
+                    Height(Length::Px(24.0))
+                };
+                view! {
+                    row {
+                        style: row_secondary_style
+                        text { "Row" }
                     }
-                    text { "Row" }
                 }
             });
         }
@@ -1041,27 +1079,30 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
         let modal_node: NodeId =
             EuvModal::new(modal_open, "D".to_string(), modal_body, tokens).mount();
         let mut page_id: NodeId = NodeId::default();
+        let column_secondary_style: Style = style! {
+            Width(Length::Px(640.0))
+            Height(Length::Px(640.0))
+        };
+        let scroll_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(640.0))
+            Height(Length::Px(400.0))
+            Gap(SPACE_SM)
+        };
+        let view_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(1200.0))
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Px(640.0)
-                    height: Length::Px(640.0)
-                }
+                style: column_secondary_style
                 scroll {
                     node_ref: page_id
-                    style: {
-                        Style::default().column()
-                        width: Length::Px(640.0)
-                        height: Length::Px(400.0)
-                        gap: SPACE_SM
-                    }
+                    style: scroll_style
                     { short_area }
                     { long_area }
                     view {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(1200.0)
-                        }
+                        style: view_style
                     }
                 }
                 { modal_node }
@@ -1124,29 +1165,31 @@ fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
     let seg_sig: Signal<usize> = Signal::new(0);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(960, 720).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let root_id: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
             EuvNavItem::new("/overview".to_string(), "Overview".to_string()).section("CORE"),
             EuvNavItem::new("/controls".to_string(), "Controls".to_string()).section("CORE"),
         ];
+        let column_style: Style = style! {
+            Width(Length::Px(800.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+        };
+        let row_style: Style = style! {
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Px(800.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 row {
-                    style: {
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
-                    EuvButton { label: "Small Btn".to_string() tokens: tokens sm() }
+                    style: row_style
+                    EuvButton { label: "Small Btn".to_string() tokens: tokens small() }
                     EuvButton { label: "Default Btn".to_string() tokens: tokens }
-                    EuvButton { label: "Large Btn".to_string() tokens: tokens lg() }
+                    EuvButton { label: "Large Btn".to_string() tokens: tokens large() }
                     EuvBadge { label: "Badge Pill".to_string() tokens: tokens }
                     EuvTag { label: "Tag Pill".to_string() tokens: tokens }
                     EuvKbd { key: "Cmd+K".to_string() tokens: tokens }
@@ -1236,26 +1279,26 @@ fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
     let bounds: Rect = Rect::new(0.0, 0.0, 24.0, 24.0);
     let fg: Color = Color::rgb(24, 24, 27);
     for icon in icon_names {
-        let mut dl: DisplayList = DisplayList::default();
-        dl.reset(Size::new(24.0, 24.0), 2.0);
-        draw_euv_icon(icon, bounds, &mut dl, fg);
+        let mut display_list: DisplayList = DisplayList::default();
+        display_list.reset(Size::new(24.0, 24.0), 2.0);
+        draw_euv_icon(icon, bounds, &mut display_list, fg);
         assert!(
-            !dl.is_empty(),
+            !display_list.is_empty(),
             "EuvIconName::{icon:?} must emit vector commands"
         );
-        for cmd in dl.get_commands().iter() {
+        for cmd in display_list.get_commands().iter() {
             match cmd {
                 DrawCommand::Line {
                     from, to, width, ..
                 } => {
                     assert!(*width >= 1.2);
-                    for pt in [*from, *to] {
+                    for sample_point in [*from, *to] {
                         assert!(
-                            pt.get_x() >= 0.0
-                                && pt.get_x() <= 24.0
-                                && pt.get_y() >= 0.0
-                                && pt.get_y() <= 24.0,
-                            "icon {icon:?} line point out of bounds: {pt:?}"
+                            sample_point.get_x() >= 0.0
+                                && sample_point.get_x() <= 24.0
+                                && sample_point.get_y() >= 0.0
+                                && sample_point.get_y() <= 24.0,
+                            "icon {icon:?} line point out of bounds: {sample_point:?}"
                         );
                     }
                 }
@@ -1272,16 +1315,16 @@ fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
             }
         }
         let gpu_batch: DirectGpuFrameBatch =
-            compile_display_list_direct_gpu_batch(&dl, None, None, 0);
+            compile_display_list_direct_gpu_batch(&display_list, None, None, 0);
         assert!(
             !gpu_batch.get_primitives().is_empty(),
             "icon {icon:?} must compile into GPU primitives"
         );
         for prim in gpu_batch.get_primitives().iter() {
-            let r: [f32; 4] = prim.get_rect();
+            let red_val: [f32; 4] = prim.get_rect();
             assert!(
-                r[2] >= 2.0 && r[3] >= 2.0,
-                "icon {icon:?} GPU primitive quad must have padded dimensions: {r:?}"
+                red_val[2] >= 2.0 && red_val[3] >= 2.0,
+                "icon {icon:?} GPU primitive quad must have padded dimensions: {red_val:?}"
             );
         }
     }

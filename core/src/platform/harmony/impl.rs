@@ -652,8 +652,8 @@ impl HarmonyPlatform {
     ) -> Vec<WindowEvent> {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
         let scale: f32 = self.get_profile().get_density().max(0.75);
-        let x: f32 = phys_x / scale;
-        let y: f32 = phys_y / scale;
+        let pos_x: f32 = phys_x / scale;
+        let pos_y: f32 = phys_y / scale;
         let action_mapped: i32 = match touch_type {
             HARMONY_TOUCH_DOWN => ANDROID_ACTION_DOWN,
             HARMONY_TOUCH_MOVE => ANDROID_ACTION_MOVE,
@@ -664,7 +664,7 @@ impl HarmonyPlatform {
         let events: Vec<WindowEvent> = self
             .get_mut_lifecycle()
             .touch_tracker_mut()
-            .handle_android_motion(wid, action_mapped, 0, &[(raw_id, x, y)]);
+            .handle_android_motion(wid, action_mapped, 0, &[(raw_id, pos_x, pos_y)]);
         self.get_mut_pending_events().extend(events.clone());
         events
     }
@@ -741,13 +741,13 @@ impl HarmonyPlatform {
         }
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
         let kev: KeyEvent = KeyEvent::new(code, mods, repeat);
-        let ev: WindowEvent = if down {
+        let window_event: WindowEvent = if down {
             WindowEvent::KeyDown(wid, kev)
         } else {
             WindowEvent::KeyUp(wid, kev)
         };
-        self.get_mut_pending_events().push(ev.clone());
-        Some(ev)
+        self.get_mut_pending_events().push(window_event.clone());
+        Some(window_event)
     }
 
     /// Returns `true` when this `HarmonyPlatform` targets HarmonyOS PC / 2-in-1 desktop environments.
@@ -801,19 +801,25 @@ impl HarmonyPlatform {
         let scale: f32 = self.get_profile().get_density().max(0.75);
         let lx: f32 = phys_x / scale;
         let ly: f32 = phys_y / scale;
-        let btn: PointerButton = harmony_mouse_button_to_euv(button);
+        let point_coords: PointerButton = harmony_mouse_button_to_euv(button);
         let mods: Modifiers = self.get_active_modifiers();
-        let ptr: PointerEvent =
-            PointerEvent::new(0, PointerDevice::Mouse, Point::new(lx, ly), btn, 1.0, mods);
-        let ev: WindowEvent = match action {
+        let ptr: PointerEvent = PointerEvent::new(
+            0,
+            PointerDevice::Mouse,
+            Point::new(lx, ly),
+            point_coords,
+            1.0,
+            mods,
+        );
+        let window_event: WindowEvent = match action {
             HARMONY_MOUSE_PRESS => WindowEvent::PointerDown(wid, ptr),
             HARMONY_MOUSE_RELEASE => WindowEvent::PointerUp(wid, ptr),
             HARMONY_MOUSE_MOVE => WindowEvent::PointerMove(wid, ptr),
             HARMONY_MOUSE_CANCEL => WindowEvent::PointerCancel(wid, 0),
             _ => return Vec::new(),
         };
-        self.get_mut_pending_events().push(ev.clone());
-        vec![ev]
+        self.get_mut_pending_events().push(window_event.clone());
+        vec![window_event]
     }
 
     /// Translates a HarmonyOS PC mouse-wheel or trackpad two-finger scroll delta into `WindowEvent::Scroll`.
@@ -831,9 +837,9 @@ impl HarmonyPlatform {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
         let dx: f32 = if delta_x.is_finite() { delta_x } else { 0.0 };
         let dy: f32 = if delta_y.is_finite() { delta_y } else { 0.0 };
-        let ev: WindowEvent = WindowEvent::Scroll(wid, Point::new(dx, dy));
-        self.get_mut_pending_events().push(ev.clone());
-        ev
+        let window_event: WindowEvent = WindowEvent::Scroll(wid, Point::new(dx, dy));
+        self.get_mut_pending_events().push(window_event.clone());
+        window_event
     }
 
     /// Translates a HarmonyOS Watch digital crown rotation delta into vertical scroll events.
@@ -960,14 +966,14 @@ impl WindowController for HarmonyPlatform {
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let s: f32 = rec.get_state().get_scale_factor();
+                    let source_val: f32 = rec.get_state().get_scale_factor();
                     rec.get_mut_config().set_size(clamped_w, clamped_h);
                     rec.get_mut_state()
                         .set_logical_width(clamped_w as f32)
                         .set_logical_height(clamped_h as f32)
-                        .set_physical_width(((clamped_w as f32) * s).round() as u32)
-                        .set_physical_height(((clamped_h as f32) * s).round() as u32);
-                    s
+                        .set_physical_width(((clamped_w as f32) * source_val).round() as u32)
+                        .set_physical_height(((clamped_h as f32) * source_val).round() as u32);
+                    source_val
                 };
                 self.get_mut_outbound_commands()
                     .push(HarmonyHostCommand::SetWindowSize {
@@ -1283,11 +1289,11 @@ impl PlatformBackend for HarmonyPlatform {
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
         let nw: usize = rec.get_native_window();
-        let mut sw: u32 = rec.get_surface_width();
+        let mut stroke_width: u32 = rec.get_surface_width();
         let mut sh: u32 = rec.get_surface_height();
         let res: Result<(), PlatformError> =
-            harmony_present_native_window(nw, framebuffer, &mut sw, &mut sh, dirty_rect);
-        rec.set_surface_width(sw);
+            harmony_present_native_window(nw, framebuffer, &mut stroke_width, &mut sh, dirty_rect);
+        rec.set_surface_width(stroke_width);
         rec.set_surface_height(sh);
         if capture {
             rec.set_last_frame(framebuffer.clone());

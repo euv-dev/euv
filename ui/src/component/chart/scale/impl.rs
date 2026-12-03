@@ -82,11 +82,11 @@ impl EuvChartAxisScale {
     /// - `f32` - Logical Y pixel coordinate.
     #[must_use]
     pub fn map_y(&self, value: f32, plot_rect: Rect) -> f32 {
-        let t: f32 = self.normalize(value);
+        let blend_factor: f32 = self.normalize(value);
         match self.get_axis_type() {
-            EuvChartAxisType::Category => plot_rect.get_y() + t * plot_rect.get_height(),
+            EuvChartAxisType::Category => plot_rect.get_y() + blend_factor * plot_rect.get_height(),
             EuvChartAxisType::Value | EuvChartAxisType::Time | EuvChartAxisType::Log => {
-                plot_rect.get_y() + (1.0 - t) * plot_rect.get_height()
+                plot_rect.get_y() + (1.0 - blend_factor) * plot_rect.get_height()
             }
         }
     }
@@ -202,13 +202,13 @@ impl EuvChartZoomSlice {
         if total_len == 0 {
             return (0, 0);
         }
-        let s: usize = (self.get_start_f().floor() as usize)
+        let source_val: usize = (self.get_start_f().floor() as usize)
             .saturating_sub(1)
             .min(total_len.saturating_sub(1));
-        let e: usize = ((self.get_end_f().ceil() as usize) + 1)
+        let event_ref: usize = ((self.get_end_f().ceil() as usize) + 1)
             .min(total_len)
-            .max((s + 1).min(total_len));
-        (s, e)
+            .max((source_val + 1).min(total_len));
+        (source_val, event_ref)
     }
 
     /// Computes the smooth fractional overlap weight in `[0.0, 1.0]` of sample slot `[idx, idx + 1]` against `[start_f, end_f]`.
@@ -223,9 +223,10 @@ impl EuvChartZoomSlice {
     /// - `f32` - Smoothstep visibility weight in `[0.0, 1.0]`.
     #[must_use]
     pub fn sample_visibility_weight(&self, idx: usize) -> f32 {
-        let a: f32 = idx as f32;
-        let b: f32 = a + 1.0;
-        let overlap: f32 = (b.min(self.get_end_f()) - a.max(self.get_start_f())).clamp(0.0, 1.0);
+        let alpha_val: f32 = idx as f32;
+        let blue_val: f32 = alpha_val + 1.0;
+        let overlap: f32 =
+            (blue_val.min(self.get_end_f()) - alpha_val.max(self.get_start_f())).clamp(0.0, 1.0);
         overlap * overlap * (3.0 - 2.0 * overlap)
     }
 }
@@ -264,8 +265,8 @@ impl EuvChartVisualEvaluator {
             return stops[0];
         }
         let span: f32 = (self.get_max() - self.get_min()).max(1e-6);
-        let t: f32 = ((value - self.get_min()) / span).clamp(0.0, 1.0);
-        let scaled: f32 = t * ((stops.len() - 1) as f32);
+        let blend_factor: f32 = ((value - self.get_min()) / span).clamp(0.0, 1.0);
+        let scaled: f32 = blend_factor * ((stops.len() - 1) as f32);
         let idx: usize = (scaled.floor() as usize).min(stops.len() - 2);
         let local_t: f32 = (scaled - (idx as f32)).clamp(0.0, 1.0);
         stops[idx].lerp(stops[idx + 1], local_t)

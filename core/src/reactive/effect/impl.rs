@@ -6,17 +6,17 @@ impl Effect {
     ///
     /// # Arguments
     ///
-    /// - `F` - Effect callback executed initially and on every tracked dependency change.
+    /// - `CallbackFn` - Effect callback executed initially and on every tracked dependency change.
     ///
     /// # Returns
     ///
     /// - `Self` - Handle to the registered effect.
-    pub fn new<F>(callback: F) -> Self
+    pub fn new<CallbackFn>(callback: CallbackFn) -> Self
     where
-        F: FnMut() + 'static,
+        CallbackFn: FnMut() + 'static,
     {
         let id: EffectId = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.create_effect(callback),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.create_effect(callback),
             EffectId::default(),
         );
         run_effect(id);
@@ -50,7 +50,10 @@ impl Effect {
     #[must_use]
     pub fn dependency_count(&self) -> usize {
         let id: EffectId = self.id();
-        with_runtime_ref(|rt: &ReactiveRuntime| rt.effect_dependency_count(id), 0)
+        with_runtime_ref(
+            |runtime_ref: &ReactiveRuntime| runtime_ref.effect_dependency_count(id),
+            0,
+        )
     }
 
     /// Returns an ordered snapshot of `(edge_index, source_tag)` pairs currently linked to this effect.
@@ -66,7 +69,7 @@ impl Effect {
     pub fn dependency_edge_snapshot(&self) -> Vec<(u32, u32)> {
         let id: EffectId = self.id();
         with_runtime_ref(
-            |rt: &ReactiveRuntime| rt.effect_edge_snapshot(id),
+            |runtime_ref: &ReactiveRuntime| runtime_ref.effect_edge_snapshot(id),
             Vec::new(),
         )
     }
@@ -79,8 +82,8 @@ impl Effect {
     pub fn dispose(&self) {
         let id: EffectId = self.id();
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.dispose_effect(id);
+            |runtime_ref: &mut ReactiveRuntime| {
+                runtime_ref.dispose_effect(id);
             },
             (),
         );

@@ -115,7 +115,7 @@ fn main() {
     if generate_mode {
         let has_locales: bool = !force_static_html
             && load_site_config(&resolved_src)
-                .is_some_and(|cfg: DocSiteConfig| !cfg.get_locales().is_empty());
+                .is_some_and(|config_spec: DocSiteConfig| !config_spec.get_locales().is_empty());
         if has_locales {
             match build_multilocale_wasm_site(
                 &resolved_src,

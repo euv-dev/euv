@@ -44,22 +44,22 @@ pub(crate) fn contains_ascii_lowered_needle(haystack: &[u8], needle_lower: &[u8]
 /// - `bool` - `true` when `needle` occurs inside `haystack` ignoring ASCII letter case.
 #[must_use]
 pub(crate) fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
-    let h: &[u8] = haystack.as_bytes();
-    let n: &[u8] = needle.as_bytes();
-    let n_len: usize = n.len();
+    let height_val: &[u8] = haystack.as_bytes();
+    let item_count: &[u8] = needle.as_bytes();
+    let n_len: usize = item_count.len();
     if n_len == 0 {
         return true;
     }
-    if n_len > h.len() {
+    if n_len > height_val.len() {
         return false;
     }
-    let first: u8 = n[0].to_ascii_lowercase();
-    let tail: &[u8] = &n[1..];
-    let limit: usize = h.len() - n_len;
+    let first: u8 = item_count[0].to_ascii_lowercase();
+    let tail: &[u8] = &item_count[1..];
+    let limit: usize = height_val.len() - n_len;
     let mut pos: usize = 0;
     while pos <= limit {
-        if h[pos].to_ascii_lowercase() == first
-            && h[pos + 1..pos + n_len].eq_ignore_ascii_case(tail)
+        if height_val[pos].to_ascii_lowercase() == first
+            && height_val[pos + 1..pos + n_len].eq_ignore_ascii_case(tail)
         {
             return true;
         }
@@ -97,7 +97,7 @@ pub(crate) fn compute_data_table_column_widths(
     for ci in 0..col_count {
         let mut max_w: f32 = headers
             .get(ci)
-            .map(|h: &String| estimate_data_cell_width(h.as_str(), 12.0, true))
+            .map(|height_val: &String| estimate_data_cell_width(height_val.as_str(), 12.0, true))
             .unwrap_or(0.0);
         for row in rows.iter() {
             if let Some(cell) = row.get(ci) {
@@ -130,7 +130,7 @@ fn estimate_data_cell_width(text: &str, font_size: f32, is_bold: bool) -> f32 {
     let weight_scale: f32 = if is_bold { 1.08 } else { 1.0 };
     let mut best_w: f32 = 0.0;
     for line in text.split('\n') {
-        let mut w: f32 = 0.0;
+        let mut width_val: f32 = 0.0;
         for ch in line.chars() {
             let factor: f32 = if !ch.is_ascii() {
                 1.15
@@ -144,10 +144,10 @@ fn estimate_data_cell_width(text: &str, font_size: f32, is_bold: bool) -> f32 {
             } else {
                 0.60
             };
-            w += font_size * factor * weight_scale;
+            width_val += font_size * factor * weight_scale;
         }
-        if w > best_w {
-            best_w = w;
+        if width_val > best_w {
+            best_w = width_val;
         }
     }
     best_w
@@ -183,7 +183,7 @@ fn parse_sortable_number(raw: &str) -> Option<f64> {
     } else {
         stripped.parse::<f64>().ok()
     };
-    parsed.filter(|v: &f64| v.is_finite())
+    parsed.filter(|item_val: &f64| item_val.is_finite())
 }
 
 /// Compares two `EuvDataTable` cell strings using numeric-aware, case-insensitive ordering.
@@ -197,33 +197,36 @@ fn parse_sortable_number(raw: &str) -> Option<f64> {
 ///
 /// - `Ordering` - Deterministic ordering between the two cells.
 #[must_use]
-pub(crate) fn compare_data_table_cells(a: &str, b: &str) -> Ordering {
-    if let (Some(na), Some(nb)) = (parse_sortable_number(a), parse_sortable_number(b)) {
+pub(crate) fn compare_data_table_cells(text_value: &str, label_str: &str) -> Ordering {
+    if let (Some(na), Some(nb)) = (
+        parse_sortable_number(text_value),
+        parse_sortable_number(label_str),
+    ) {
         let num_ord: Ordering = na.total_cmp(&nb);
         if num_ord != Ordering::Equal {
             return num_ord;
         }
     }
-    if a.is_ascii() && b.is_ascii() {
-        for (ba, bb) in a.bytes().zip(b.bytes()) {
+    if text_value.is_ascii() && label_str.is_ascii() {
+        for (ba, bb) in text_value.bytes().zip(label_str.bytes()) {
             let ord: Ordering = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
             if ord != Ordering::Equal {
                 return ord;
             }
         }
-        let len_ord: Ordering = a.len().cmp(&b.len());
+        let len_ord: Ordering = text_value.len().cmp(&label_str.len());
         if len_ord != Ordering::Equal {
             return len_ord;
         }
-        return a.cmp(b);
+        return text_value.cmp(label_str);
     }
-    let la: String = a.to_lowercase();
-    let lb: String = b.to_lowercase();
+    let la: String = text_value.to_lowercase();
+    let lb: String = label_str.to_lowercase();
     let ord: Ordering = la.cmp(&lb);
     if ord != Ordering::Equal {
         return ord;
     }
-    a.cmp(b)
+    text_value.cmp(label_str)
 }
 
 /// Maps `EuvTone` to the matching contrast-guaranteed `SurfaceRole`.

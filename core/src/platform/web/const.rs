@@ -207,7 +207,7 @@ pub(crate) const ERR_WEB_WINDOW_MISSING: &str = "browser window or document unav
 pub(crate) const ERR_WEB_CANVAS_CREATE: &str = "failed to create HTMLCanvasElement";
 
 /// Error message when `CanvasRenderingContext2d` cannot be acquired.
-pub(crate) const ERR_WEB_CTX2D_MISSING: &str = "failed to acquire 2d canvas rendering context";
+pub(crate) const ERR_WEB_CONTEXT_2D_MISSING: &str = "failed to acquire 2d canvas rendering context";
 
 /// Error message when `ImageData` creation or `putImageData` fails.
 pub(crate) const ERR_WEB_PRESENT_FAILED: &str = "failed to blit ImageData to canvas";
@@ -316,6 +316,12 @@ pub(crate) const WEB_DEG_TO_RAD: f32 = PI / 180.0;
 
 /// Exponential low-pass filter factor used to separate gravity when `DeviceMotionEvent.acceleration` is null.
 pub(crate) const WEB_GRAVITY_LPF_ALPHA: f32 = 0.22;
+
+/// Stationary linear acceleration noise deadzone in `m/s²` suppressing MEMS bias/jitter on untouched devices.
+pub(crate) const WEB_LINEAR_ACCEL_DEADZONE_MPS2: f32 = 0.30;
+
+/// Stationary gyroscope angular rate deadzone in `rad/s` suppressing zero-rate drift on untouched devices.
+pub(crate) const WEB_GYRO_DEADZONE_RAD_S: f32 = 0.04;
 
 /// Minimum dot-product magnitude between orientation gravity and accelerometer gravity to auto-detect Safari vs W3C sign convention.
 pub(crate) const WEB_GRAVITY_SIGN_DOT_THRESHOLD: f32 = 12.0;

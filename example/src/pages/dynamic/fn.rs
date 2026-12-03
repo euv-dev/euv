@@ -41,14 +41,15 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
                         ))
                         .with_allow_downgrade(true);
                 match mgr.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-                    Ok(v) => {
+                    Ok(item_val) => {
                         let _: bool = status_sig.set(format!(
-                            "Downloaded {} bytes over real HTTP ({url}) -> executed & mounted .wasm v{v} natively!",
+                            "Downloaded {} bytes over real HTTP ({url}) -> executed & mounted .wasm v{item_val} natively!",
                             bytes.len()
                         ));
                     }
-                    Err(e) => {
-                        let _: bool = status_sig.set(format!("HTTP .wasm download failed: {e}"));
+                    Err(event_ref) => {
+                        let _: bool =
+                            status_sig.set(format!("HTTP .wasm download failed: {event_ref}"));
                     }
                 }
             }
@@ -69,13 +70,13 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
         .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
         .with_allow_downgrade(true);
         match mgr.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
+            Ok(tex_v) => {
                 let _: bool = status_sig.set(format!(
-                    "Fetched & executed .wasm v{v} natively in browser sandbox"
+                    "Fetched & executed .wasm v{tex_v} natively in browser sandbox"
                 ));
             }
-            Err(e) => {
-                let _: bool = status_sig.set(format!("WASM fetch failed: {e}"));
+            Err(error_val) => {
+                let _: bool = status_sig.set(format!("WASM fetch failed: {error_val}"));
             }
         }
     }
@@ -105,27 +106,29 @@ pub(crate) fn mount_dynamic_native_banner(
             format!("native-v{next_v}"),
         ));
     };
+    let row_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        Padding(Edges::all(SPACE_MD))
+        Gap(SPACE_MD)
+        AlignItems::Center
+        Background(Color::hex(0x064E3B))
+        Radius(8.0)
+        Overflow::Hidden
+    };
+    let text_twelfth_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        FontSize(14.0)
+        FontWeight::Bold
+        TextColor(Color::hex(0xECFDF5))
+    };
     view! {
         row {
-            style: {
-                width: Length::Percent(100.0)
-                flex_wrap: FlexWrap::Wrap
-                padding: Edges::all(SPACE_MD)
-                gap: SPACE_MD
-                align: AlignItems::Center
-                background: Color::hex(0x064E3B)
-                radius: 8.0
-                overflow: Overflow::Hidden
-            }
+            style: row_quaternary_style
             text {
-                style: {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    font_size: 14.0
-                    font_weight: FontWeight::Bold
-                    color: Color::hex(0xECFDF5)
-                }
+                style: text_twelfth_style
                 { banner_title }
             }
             EuvButton {
@@ -151,8 +154,8 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
     state: &ShowcaseState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let wasm_mgr: WasmDynamicManager = state.get_wasm_manager().clone();
     let wasm_reg: RegistryWasmFetcher = state.get_wasm_registry().clone();
     let wasm_offline_sig: Signal<bool> = state.get_wasm_offline();
@@ -182,13 +185,13 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
         .with_allow_downgrade(true);
         match m_p1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
+            Ok(item_val) => {
                 let _: bool = wasm_status_sig.set(format!(
-                    "Mounted Partial .wasm v{v} natively (verified checksum + signature)"
+                    "Mounted Partial .wasm v{item_val} natively (verified checksum + signature)"
                 ));
             }
-            Err(e) => {
-                let _: bool = wasm_status_sig.set(format!("Partial v1 failed: {e}"));
+            Err(event_ref) => {
+                let _: bool = wasm_status_sig.set(format!("Partial v1 failed: {event_ref}"));
             }
         }
     };
@@ -203,13 +206,13 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         .with_signature(compute_wasm_signature(&bytes, 2, WASM_SHOWCASE_SIGNING_KEY))
         .with_allow_downgrade(true);
         match m_p2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
+            Ok(tex_v) => {
                 let _: bool = wasm_status_sig.set(format!(
-                    "Hot-swapped Partial .wasm v{v} natively (sibling UI untouched)"
+                    "Hot-swapped Partial .wasm v{tex_v} natively (sibling UI untouched)"
                 ));
             }
-            Err(e) => {
-                let _: bool = wasm_status_sig.set(format!("Partial v2 failed: {e}"));
+            Err(error_val) => {
+                let _: bool = wasm_status_sig.set(format!("Partial v2 failed: {error_val}"));
             }
         }
     };
@@ -227,11 +230,12 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
     let on_rollback_partial = move |_: &UiEvent| match m_prb
         .rollback_partial(SLOT_WASM_WIDGET, DYNAMIC_ROLLBACK_REASON)
     {
-        Ok(v) => {
-            let _: bool = wasm_status_sig.set(format!("Rolled back partial WASM slot to v{v}"));
+        Ok(bary_v) => {
+            let _: bool =
+                wasm_status_sig.set(format!("Rolled back partial WASM slot to v{bary_v}"));
         }
-        Err(e) => {
-            let _: bool = wasm_status_sig.set(format!("Rollback: {e}"));
+        Err(entry_ref) => {
+            let _: bool = wasm_status_sig.set(format!("Rollback: {entry_ref}"));
         }
     };
     let on_unmount = move |_: &UiEvent| {
@@ -239,11 +243,11 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         let _: bool = wasm_status_sig.set(DYNAMIC_UNMOUNT_MSG.to_string());
     };
     let wasm_tel_text = move || -> String {
-        let st: WasmLoadState = partial_state_sig.get();
+        let node_style: WasmLoadState = partial_state_sig.get();
         let gst: WasmLoadState = global_state_sig.get();
         let tel: WasmDynamicTelemetry = wasm_tel_sig.get();
         format!(
-            "Partial={st:?} | Global={gst:?} | OK={}/{} Cache={} Retries={} Rollbacks={} Traps={} FuelStops={} Rejects={} Events={}",
+            "Partial={node_style:?} | Global={gst:?} | OK={}/{} Cache={} Retries={} Rollbacks={} Traps={} FuelStops={} Rejects={} Events={}",
             tel.get_downloads_succeeded(),
             tel.get_downloads_started(),
             tel.get_cache_hits(),
@@ -255,16 +259,36 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
             tel.get_events_handled()
         )
     };
+    let column_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let row_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_eleventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: DYNAMIC_PARTIAL_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: DYNAMIC_PARTIAL_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_eighth_style
                 EuvActionRow {
                     EuvButton {
                         label: DYNAMIC_BTN_HTTP_WASM.to_string()
@@ -305,31 +329,15 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
                 slot {
                     id: SLOT_WASM_WIDGET
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_tertiary_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_tenth_style
                             { DYNAMIC_SLOT_WASM_FALLBACK }
                         }
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_eleventh_style
                     { wasm_tel_text }
                 }
             }
@@ -348,7 +356,7 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
 ///
 /// - `NodeId` - Mounted global WASM takeover card node.
 pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let wasm_mgr: WasmDynamicManager = state.get_wasm_manager().clone();
     let wasm_status_sig: Signal<String> = state.get_wasm_fault_status();
     let m_g1: WasmDynamicManager = wasm_mgr.clone();
@@ -363,12 +371,13 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
                 .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
                 .with_allow_downgrade(true);
         match m_g1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
-                let _: bool = wasm_status_sig
-                    .set(format!("Global .wasm v{v} took over root shell natively!"));
+            Ok(item_val) => {
+                let _: bool = wasm_status_sig.set(format!(
+                    "Global .wasm v{item_val} took over root shell natively!"
+                ));
             }
-            Err(e) => {
-                let _: bool = wasm_status_sig.set(format!("Global v1 failed: {e}"));
+            Err(event_ref) => {
+                let _: bool = wasm_status_sig.set(format!("Global v1 failed: {event_ref}"));
             }
         }
     };
@@ -380,24 +389,25 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
                 .with_signature(compute_wasm_signature(&bytes, 2, WASM_SHOWCASE_SIGNING_KEY))
                 .with_allow_downgrade(true);
         match m_g2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
+            Ok(tex_v) => {
                 let _: bool =
-                    wasm_status_sig.set(format!("Upgraded Global .wasm to v{v} atomically"));
+                    wasm_status_sig.set(format!("Upgraded Global .wasm to v{tex_v} atomically"));
             }
-            Err(e) => {
-                let _: bool = wasm_status_sig.set(format!("Global v2 failed: {e}"));
+            Err(error_val) => {
+                let _: bool = wasm_status_sig.set(format!("Global v2 failed: {error_val}"));
             }
         }
     };
     let on_gbad = move |_: &UiEvent| {
         let req: WasmDownloadRequest = WasmDownloadRequest::global(URL_WASM_TRAP.to_string(), 99);
         match m_gbad.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
-                let _: bool = wasm_status_sig.set(format!("Unexpected global mount v{v}"));
+            Ok(bary_v) => {
+                let _: bool = wasm_status_sig.set(format!("Unexpected global mount v{bary_v}"));
             }
-            Err(e) => {
-                let _: bool =
-                    wasm_status_sig.set(format!("Global fault isolated & LKG preserved: {e}"));
+            Err(entry_ref) => {
+                let _: bool = wasm_status_sig.set(format!(
+                    "Global fault isolated & LKG preserved: {entry_ref}"
+                ));
             }
         }
     };
@@ -406,16 +416,23 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
         let _: bool = wasm_status_sig.set(STATUS_RESTORED_NATIVE_SHELL.to_string());
     };
     let status_text = move || -> String { wasm_status_sig.get() };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(palette.get_primary())
+    };
     view! {
         EuvCard {
             title: DYNAMIC_GLOBAL_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: DYNAMIC_GLOBAL_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_seventh_style
                 EuvActionRow {
                     EuvButton {
                         label: DYNAMIC_BTN_GLOBAL_V1.to_string()
@@ -442,12 +459,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
-                    }
+                    style: text_ninth_style
                     { status_text }
                 }
             }
@@ -466,7 +478,7 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
 ///
 /// - `NodeId` - Mounted fault matrix card node.
 pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let wasm_mgr: WasmDynamicManager = state.get_wasm_manager().clone();
     let wasm_status_sig: Signal<String> = state.get_wasm_fault_status();
     let m_retry: WasmDynamicManager = wasm_mgr.clone();
@@ -478,12 +490,13 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         )
         .with_allow_downgrade(true);
         match m_retry.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
-            Ok(v) => {
-                let _: bool =
-                    wasm_status_sig.set(format!("PASS Timeout->Retry recovered and mounted v{v}!"));
+            Ok(item_val) => {
+                let _: bool = wasm_status_sig.set(format!(
+                    "PASS Timeout->Retry recovered and mounted v{item_val}!"
+                ));
             }
-            Err(e) => {
-                let _: bool = wasm_status_sig.set(format!("Retry failed: {e}"));
+            Err(event_ref) => {
+                let _: bool = wasm_status_sig.set(format!("Retry failed: {event_ref}"));
             }
         }
     };
@@ -593,43 +606,50 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
                     label: label.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_fault
                 }
             }
         })
         .collect();
     let status_text = move || -> String { wasm_status_sig.get() };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(palette.get_primary())
+    };
     view! {
         EuvCard {
             title: DYNAMIC_FAULT_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: DYNAMIC_FAULT_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_sixth_style
                 EuvActionRow {
                     EuvButton {
                         label: DYNAMIC_BTN_FAULT_RETRY.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_retry
                     }
                     EuvButton {
                         label: DYNAMIC_BTN_FAULT_TAMPER.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_tamper
                     }
                     EuvButton {
                         label: DYNAMIC_BTN_FAULT_SIG.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sig
                     }
                     ..standard_btns
@@ -637,17 +657,12 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
                         label: DYNAMIC_BTN_FAULT_CANCEL.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_cancel
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_primary()
-                    }
+                    style: text_eighth_style
                     { status_text }
                 }
             }
@@ -666,8 +681,8 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
 ///
 /// - `NodeId` - Mounted component slots card node.
 pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let hub: DynamicUpdateHub = state.get_dynamic_hub().clone();
     let sibling_counter: Signal<i32> = state.get_sibling_counter();
     let hub_v1: DynamicUpdateHub = hub.clone();
@@ -680,7 +695,7 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
         format!("Sibling State Preserved: count={count}")
     };
     let on_inc_sibling = move |_: &UiEvent| {
-        let _: bool = sibling_counter.update(|v: &mut i32| *v += 1);
+        let _: bool = sibling_counter.set(sibling_counter.get_untracked() + 1);
     };
     let on_push_banner_v1 = move |_: &UiEvent| {
         let next_v: u64 = hub_v1
@@ -759,16 +774,41 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
     let on_rollback_metrics = move |_: &UiEvent| {
         let _: Result<u64, DynamicUpdateError> = hub_mrb.rollback_component(SLOT_METRICS_WIDGET);
     };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let row_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_foreground())
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: DYNAMIC_COMP_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: DYNAMIC_COMP_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_fifth_style
                 EuvActionRow {
                     EuvButton {
                         label: BTN_INC_SIBLING.to_string()
@@ -778,12 +818,7 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_fifth_style
                     { sibling_text }
                 }
                 EuvActionRow {
@@ -808,20 +843,9 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
                 slot {
                     id: SLOT_PROMO_BANNER
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_secondary_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_foreground()
-                            }
+                            style: text_sixth_style
                             { DYNAMIC_SLOT_BANNER_FALLBACK }
                         }
                     }
@@ -842,20 +866,9 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
                 slot {
                     id: SLOT_METRICS_WIDGET
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_secondary_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_seventh_style
                             { DYNAMIC_SLOT_METRICS_FALLBACK }
                         }
                     }
@@ -876,8 +889,8 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
 ///
 /// - `NodeId` - Mounted page-level dynamic updates card node.
 pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let hub: DynamicUpdateHub = state.get_dynamic_hub().clone();
     let action_log: Signal<String> = state.get_dynamic_action_log();
     let route_sig: Signal<String> = state.get_route();
@@ -985,16 +998,36 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
             action_log.get(),
         )
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_foreground())
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: DYNAMIC_PAGE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: DYNAMIC_PAGE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_tertiary_style
                 EuvActionRow {
                     EuvButton {
                         label: BTN_UPDATE_PAGE_V1.to_string()
@@ -1023,31 +1056,15 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
                 page_slot {
                     route: ROUTE_DYNAMIC_PANEL
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_MD)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_md()
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_quaternary_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 13.0
-                                color: p.get_foreground()
-                            }
+                            style: text_tertiary_style
                             { DYNAMIC_PAGE_FALLBACK }
                         }
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_quaternary_style
                     { versions_text }
                 }
             }
@@ -1423,8 +1440,8 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     state: &ShowcaseState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let hub: DynamicUpdateHub = state.get_dynamic_hub().clone();
     let live_status_sig: Signal<HotUpdateLiveStatus> = hub.hot_update_status_signal();
     let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
@@ -1500,7 +1517,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             } else {
                 Some(prx.trim().to_string())
             };
-            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let config_spec: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 srv,
                 prx_opt,
                 None,
@@ -1509,7 +1526,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 DEFAULT_POLL_FALLBACK_SECS,
             )
             .with_cache_dir(cache_pull.clone());
-            let client_cfg: UpdateClientConfig = cfg.to_client_config(
+            let client_cfg: UpdateClientConfig = config_spec.to_client_config(
                 DYNAMIC_PROXY_PROJECT.to_string(),
                 WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
             );
@@ -1532,7 +1549,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             } else {
                 Some(prx.trim().to_string())
             };
-            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let active_config: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 srv,
                 prx_opt,
                 None,
@@ -1540,7 +1557,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
             );
-            spawn_web_hot_update_pull(hub_pull.clone(), cfg, detail_sig);
+            spawn_web_hot_update_pull(hub_pull.clone(), active_config, detail_sig);
         }
     };
     let hub_rb: DynamicUpdateHub = hub.clone();
@@ -1671,7 +1688,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             } else {
                 Some(prx.trim().to_string())
             };
-            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let config_spec_primary: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 srv,
                 prx_opt.clone(),
                 None,
@@ -1682,7 +1699,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             .with_cache_dir(cache_cb.clone());
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let client_cfg: UpdateClientConfig = cfg.to_client_config(
+                let client_cfg: UpdateClientConfig = config_spec_primary.to_client_config(
                     DYNAMIC_PROXY_PROJECT.to_string(),
                     WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
                 );
@@ -1690,7 +1707,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                     Ok(()) => {
                         let _: bool = detail_sig.set(format!(
                             "{}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events",
-                            cfg.get_server_url()
+                            config_spec_primary.get_server_url()
                         ));
                     }
                     Err(err) => {
@@ -1700,14 +1717,14 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let web_base: String = cfg.effective_web_base_url();
+                let web_base: String = config_spec_primary.effective_web_base_url();
                 let events_url: String = format!(
                     "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={DYNAMIC_HOST_ABI_V1}&mode={WEB_OTA_MODE_QUERY}"
                 );
                 match EventSource::new(&events_url) {
                     Ok(es) => {
                         let hub_ev: DynamicUpdateHub = hub_cb.clone();
-                        let cfg_ev: HotUpdateProxyConfig = cfg.clone();
+                        let cfg_ev: HotUpdateProxyConfig = config_spec_primary.clone();
                         let on_release: Closure<dyn FnMut(MessageEvent)> =
                             Closure::new(move |_: MessageEvent| {
                                 spawn_web_hot_update_pull(
@@ -1730,14 +1747,14 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                         let _: &mut HotUpdateLiveStatus = st
                             .set_connected(true)
                             .set_sse_live(true)
-                            .set_server_url(cfg.get_server_url().clone())
+                            .set_server_url(config_spec_primary.get_server_url().clone())
                             .set_proxy_url(prx_opt.unwrap_or_default())
                             .set_channel(ch_cb.clone())
                             .set_last_error(String::new());
                         hub_cb.update_hot_update_status(st);
                         let _: bool =
                             detail_sig.set(format!("{WEB_OTA_SSE_CONNECTED_PREFIX} {events_url}"));
-                        spawn_web_hot_update_pull(hub_cb.clone(), cfg, detail_sig);
+                        spawn_web_hot_update_pull(hub_cb.clone(), config_spec_primary, detail_sig);
                     }
                     Err(err) => {
                         let _: bool = detail_sig.set(format!("{WEB_OTA_SSE_ERR_PREFIX} {err:?}"));
@@ -1746,9 +1763,9 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             }
         };
         let btn_fill: Style = style! {
-            width: Length::Percent(100.0)
+            Width(Length::Percent(100.0))
         };
-        let btn: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvButton {
                 label: label
                 tokens: tokens
@@ -1756,7 +1773,57 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 on_click: on_toggle_click
             }
         };
-        vec![btn]
+        vec![node_id]
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+        Overflow::Hidden
+    };
+    let row_style: Style = style! {
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignItems::Center
+    };
+    let live_slot_label_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_muted_foreground())
+    };
+    let live_slot_box_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_sm())
+        Overflow::Hidden
+    };
+    let live_slot_text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_foreground())
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_sm())
+        Overflow::Hidden
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontWeight::SemiBold
+        FontFamily::Monospace
+        TextColor(palette.get_foreground())
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1764,67 +1831,29 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             tokens: tokens
             subtitle: DYNAMIC_PROXY_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                    overflow: Overflow::Hidden
-                }
+                style: column_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 11.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_muted_foreground()
-                    }
+                    style: live_slot_label_style
                     { DYNAMIC_PROXY_LIVE_SLOT_LABEL }
                 }
                 slot {
                     id: SLOT_PROMO_BANNER
                     column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_SM)
-                            background: p.get_muted()
-                            border: (g.get_border_width(), p.get_border())
-                            radius: g.get_radius_sm()
-                            overflow: Overflow::Hidden
-                        }
+                        style: live_slot_box_style
                         text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 12.5
-                                color: p.get_foreground()
-                            }
+                            style: live_slot_text_style
                             { DYNAMIC_SLOT_BANNER_FALLBACK }
                         }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_secondary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_weight: FontWeight::SemiBold
-                            font_family: FontFamily::Monospace
-                            color: p.get_foreground()
-                        }
+                        style: text_style
                         { status_badge_text }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_secondary_style
                         { detail_text }
                     }
                 }
@@ -1840,11 +1869,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 }
                 EuvActionRow {
                     row {
-                        style: {
-                            flex_grow: 1.0
-                            min_width: Length::Px(0.0)
-                            align: AlignItems::Center
-                        }
+                        style: row_style
                         bind_children: connect_btn_slot
                     }
                     EuvButton {

@@ -19,7 +19,7 @@ pub(crate) struct BarSlotLayout {
 
 /// Shared rendering context passed into Cartesian series painters.
 #[derive(Clone, Copy, Data, Debug, New)]
-pub(crate) struct CartesianRenderCtx<'a> {
+pub(crate) struct CartesianRenderContext<'a> {
     /// Active plot rectangle in logical pixels.
     #[get(type(copy))]
     pub(crate) plot_rect: Rect,

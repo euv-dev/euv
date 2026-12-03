@@ -740,15 +740,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure returning current route string.
+    /// - `CallbackFn` - Closure returning current route string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_route<F>(mut self, getter: F) -> Self
+    pub fn on_route<CallbackFn>(mut self, getter: CallbackFn) -> Self
     where
-        F: Fn() -> String + 'static,
+        CallbackFn: Fn() -> String + 'static,
     {
         let Self { route_getter, .. } = &mut self;
         *route_getter = Some(Rc::new(getter));
@@ -760,15 +760,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure returning active scheme name.
+    /// - `CallbackFn` - Closure returning active scheme name.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_scheme<F>(mut self, getter: F) -> Self
+    pub fn on_scheme<CallbackFn>(mut self, getter: CallbackFn) -> Self
     where
-        F: Fn() -> String + 'static,
+        CallbackFn: Fn() -> String + 'static,
     {
         let Self { scheme_getter, .. } = &mut self;
         *scheme_getter = Some(Rc::new(getter));
@@ -780,15 +780,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure returning structured JSON value.
+    /// - `CallbackFn` - Closure returning structured JSON value.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_game_stats<F>(mut self, getter: F) -> Self
+    pub fn on_game_stats<CallbackFn>(mut self, getter: CallbackFn) -> Self
     where
-        F: Fn() -> Value + 'static,
+        CallbackFn: Fn() -> Value + 'static,
     {
         let Self {
             game_stats_getter, ..
@@ -802,15 +802,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure accepting route string and returning `Result<(), String>`.
+    /// - `CallbackFn` - Closure accepting route string and returning `Result<(), String>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_navigate<F>(mut self, handler: F) -> Self
+    pub fn on_navigate<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: FnMut(&str) -> Result<(), String> + 'static,
+        CallbackFn: FnMut(&str) -> Result<(), String> + 'static,
     {
         let Self {
             navigate_handler, ..
@@ -824,15 +824,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure accepting `(Option<&str>, Option<&str>)` scheme and mode.
+    /// - `CallbackFn` - Closure accepting `(Option<&str>, Option<&str>)` scheme and mode.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_set_theme<F>(mut self, handler: F) -> Self
+    pub fn on_set_theme<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: FnMut(Option<&str>, Option<&str>) -> Result<(), String> + 'static,
+        CallbackFn: FnMut(Option<&str>, Option<&str>) -> Result<(), String> + 'static,
     {
         let Self { theme_handler, .. } = &mut self;
         *theme_handler = Some(Rc::new(RefCell::new(handler)));
@@ -844,15 +844,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure accepting `(command, payload)` and returning `Result<Value, String>`.
+    /// - `CallbackFn` - Closure accepting `(command, payload)` and returning `Result<Value, String>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_game_control<F>(mut self, handler: F) -> Self
+    pub fn on_game_control<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
+        CallbackFn: FnMut(&str, &Value) -> Result<Value, String> + 'static,
     {
         let Self {
             game_control_handler,
@@ -867,15 +867,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure accepting `(key, value)` and returning `Result<Value, String>`.
+    /// - `CallbackFn` - Closure accepting `(key, value)` and returning `Result<Value, String>`.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_set_config<F>(mut self, handler: F) -> Self
+    pub fn on_set_config<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        F: FnMut(&str, &Value) -> Result<Value, String> + 'static,
+        CallbackFn: FnMut(&str, &Value) -> Result<Value, String> + 'static,
     {
         let Self { config_handler, .. } = &mut self;
         *config_handler = Some(Rc::new(RefCell::new(handler)));
@@ -887,15 +887,15 @@ impl AiAppHooks {
     /// # Arguments
     ///
     /// - `Self` - Source hooks builder.
-    /// - `F` - Closure accepting requested key slice (empty = all) and returning structured JSON.
+    /// - `CallbackFn` - Closure accepting requested key slice (empty = all) and returning structured JSON.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated hooks builder.
     #[must_use]
-    pub fn on_get_config<F>(mut self, reader: F) -> Self
+    pub fn on_get_config<CallbackFn>(mut self, reader: CallbackFn) -> Self
     where
-        F: FnMut(&[String]) -> Value + 'static,
+        CallbackFn: FnMut(&[String]) -> Value + 'static,
     {
         let Self { config_reader, .. } = &mut self;
         *config_reader = Some(Rc::new(RefCell::new(reader)));
@@ -914,7 +914,9 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_route(&self) -> Option<String> {
         let Self { route_getter, .. } = self;
-        route_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
+        route_getter
+            .as_ref()
+            .map(|label_str: &Rc<dyn Fn() -> String>| label_str())
     }
 
     /// Invokes the scheme getter if registered.
@@ -929,7 +931,9 @@ impl AiAppHooks {
     #[must_use]
     pub(crate) fn read_scheme(&self) -> Option<String> {
         let Self { scheme_getter, .. } = self;
-        scheme_getter.as_ref().map(|f: &Rc<dyn Fn() -> String>| f())
+        scheme_getter
+            .as_ref()
+            .map(|label_str: &Rc<dyn Fn() -> String>| label_str())
     }
 
     /// Invokes the game telemetry getter if registered.
@@ -948,7 +952,7 @@ impl AiAppHooks {
         } = self;
         game_stats_getter
             .as_ref()
-            .map(|f: &Rc<dyn Fn() -> Value>| f())
+            .map(|factor_val: &Rc<dyn Fn() -> Value>| factor_val())
     }
 
     /// Executes the registered route navigation hook.
@@ -1076,8 +1080,8 @@ impl AiAppHooks {
     pub(crate) fn read_config(&self, keys: &[String]) -> Option<Value> {
         let Self { config_reader, .. } = self;
         let reader: &AiConfigReader = config_reader.as_ref()?;
-        let mut f = reader.try_borrow_mut().ok()?;
-        Some(f(keys))
+        let mut factor_val = reader.try_borrow_mut().ok()?;
+        Some(factor_val(keys))
     }
 }
 
@@ -1196,20 +1200,20 @@ impl AiSchemaProtocol {
     /// - `String` - Hex RGBA string.
     #[must_use]
     fn color_to_hex(color: Color) -> String {
-        let r: u8 = color.get_r();
-        let g: u8 = color.get_g();
-        let b: u8 = color.get_b();
-        let a: u8 = color.get_a();
+        let red_val: u8 = color.get_red();
+        let green_val: u8 = color.get_green();
+        let blue_val: u8 = color.get_blue();
+        let alpha_val: u8 = color.get_alpha();
         let buf: [u8; 9] = [
             ASCII_HASH_BYTE,
-            HEX_LOWER_DIGITS[(r >> 4) as usize],
-            HEX_LOWER_DIGITS[(r & 0x0f) as usize],
-            HEX_LOWER_DIGITS[(g >> 4) as usize],
-            HEX_LOWER_DIGITS[(g & 0x0f) as usize],
-            HEX_LOWER_DIGITS[(b >> 4) as usize],
-            HEX_LOWER_DIGITS[(b & 0x0f) as usize],
-            HEX_LOWER_DIGITS[(a >> 4) as usize],
-            HEX_LOWER_DIGITS[(a & 0x0f) as usize],
+            HEX_LOWER_DIGITS[(red_val >> 4) as usize],
+            HEX_LOWER_DIGITS[(red_val & 0x0f) as usize],
+            HEX_LOWER_DIGITS[(green_val >> 4) as usize],
+            HEX_LOWER_DIGITS[(green_val & 0x0f) as usize],
+            HEX_LOWER_DIGITS[(blue_val >> 4) as usize],
+            HEX_LOWER_DIGITS[(blue_val & 0x0f) as usize],
+            HEX_LOWER_DIGITS[(alpha_val >> 4) as usize],
+            HEX_LOWER_DIGITS[(alpha_val & 0x0f) as usize],
         ];
         from_utf8(&buf).unwrap_or_default().to_string()
     }
@@ -1363,8 +1367,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical breakpoint label.
     #[must_use]
-    fn breakpoint_label(bp: Breakpoint) -> &'static str {
-        match bp {
+    fn breakpoint_label(breakpoint_tier: Breakpoint) -> &'static str {
+        match breakpoint_tier {
             Breakpoint::Compact => BREAKPOINT_COMPACT,
             Breakpoint::Medium => BREAKPOINT_MEDIUM,
             Breakpoint::Expanded => BREAKPOINT_EXPANDED,
@@ -1507,8 +1511,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical label.
     #[must_use]
-    fn justify_content_label(jc: JustifyContent) -> &'static str {
-        match jc {
+    fn justify_content_label(justify_mode: JustifyContent) -> &'static str {
+        match justify_mode {
             JustifyContent::Start => JUSTIFY_START,
             JustifyContent::Center => JUSTIFY_CENTER,
             JustifyContent::End => JUSTIFY_END,
@@ -1528,8 +1532,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical label.
     #[must_use]
-    fn align_items_label(ai: AlignItems) -> &'static str {
-        match ai {
+    fn align_items_label(align_items_mode: AlignItems) -> &'static str {
+        match align_items_mode {
             AlignItems::Stretch => ALIGN_STRETCH,
             AlignItems::Start => ALIGN_START,
             AlignItems::Center => ALIGN_CENTER,
@@ -1547,8 +1551,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical label.
     #[must_use]
-    fn align_self_label(als: AlignSelf) -> &'static str {
-        match als {
+    fn align_self_label(align_self_mode: AlignSelf) -> &'static str {
+        match align_self_mode {
             AlignSelf::Auto => ALIGN_AUTO,
             AlignSelf::Stretch => ALIGN_STRETCH,
             AlignSelf::Start => ALIGN_START,
@@ -1603,8 +1607,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical label.
     #[must_use]
-    fn text_overflow_label(ov: TextOverflow) -> &'static str {
-        match ov {
+    fn text_overflow_label(overflow_mode: TextOverflow) -> &'static str {
+        match overflow_mode {
             TextOverflow::Wrap => TEXT_OVERFLOW_WRAP,
             TextOverflow::Clip => TEXT_OVERFLOW_CLIP,
             TextOverflow::Ellipsis => TEXT_OVERFLOW_ELLIPSIS,
@@ -1621,8 +1625,8 @@ impl AiSchemaProtocol {
     ///
     /// - `&'static str` - Canonical label.
     #[must_use]
-    fn pointer_events_label(pe: PointerEvents) -> &'static str {
-        match pe {
+    fn pointer_events_label(point_coords: PointerEvents) -> &'static str {
+        match point_coords {
             PointerEvents::Auto => POINTER_EVENTS_AUTO,
             PointerEvents::None => POINTER_EVENTS_NONE,
         }
@@ -1641,11 +1645,11 @@ impl AiSchemaProtocol {
     fn format_length(len: Length) -> String {
         match len {
             Length::Auto => LENGTH_AUTO_LABEL.to_string(),
-            Length::Px(v) => format!("{v:.1}px"),
-            Length::Percent(v) => format!("{v:.1}%"),
-            Length::Fraction(v) => format!("{v:.2}fr"),
-            Length::ViewportWidth(v) => format!("{v:.1}vw"),
-            Length::ViewportHeight(v) => format!("{v:.1}vh"),
+            Length::Px(item_val) => format!("{item_val:.1}px"),
+            Length::Percent(tex_v) => format!("{tex_v:.1}%"),
+            Length::Fraction(bary_v) => format!("{bary_v:.2}fr"),
+            Length::ViewportWidth(sample_val) => format!("{sample_val:.1}vw"),
+            Length::ViewportHeight(item_val_primary) => format!("{item_val_primary:.1}vh"),
         }
     }
 
@@ -1699,20 +1703,20 @@ impl AiSchemaProtocol {
     /// - `bool` - Whether `needle` occurs case-insensitively inside `haystack`.
     #[must_use]
     fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
-        let h: &[u8] = haystack.as_bytes();
-        let n: &[u8] = needle.as_bytes();
-        if n.is_empty() {
+        let height_val: &[u8] = haystack.as_bytes();
+        let item_count: &[u8] = needle.as_bytes();
+        if item_count.is_empty() {
             return true;
         }
-        if h.len() < n.len() {
+        if height_val.len() < item_count.len() {
             return false;
         }
-        let first: u8 = n[0];
-        let limit: usize = h.len() - n.len();
+        let first: u8 = item_count[0];
+        let limit: usize = height_val.len() - item_count.len();
         let mut idx: usize = 0;
         while idx <= limit {
-            if h[idx].to_ascii_lowercase() == first
-                && h[idx..(idx + n.len())].eq_ignore_ascii_case(n)
+            if height_val[idx].to_ascii_lowercase() == first
+                && height_val[idx..(idx + item_count.len())].eq_ignore_ascii_case(item_count)
             {
                 return true;
             }
@@ -1775,7 +1779,7 @@ impl AiSchemaProtocol {
     /// - `bool` - True when the node declares unmeasured/unmounted state.
     #[must_use]
     fn has_unmeasured_hint(a11y_opt: Option<&A11yProps>) -> bool {
-        let Some(hint) = a11y_opt.map(|a: &A11yProps| a.get_hint().as_str()) else {
+        let Some(hint) = a11y_opt.map(|alpha_val: &A11yProps| alpha_val.get_hint().as_str()) else {
             return false;
         };
         for part in hint.split(';') {
@@ -1802,25 +1806,34 @@ impl AiSchemaProtocol {
         raw_key: Option<&'a str>,
         a11y_opt: Option<&'a A11yProps>,
     ) -> [Option<&'a str>; 5] {
-        let clean_key: Option<&'a str> = raw_key.map(str::trim).filter(|s: &&str| !s.is_empty());
+        let clean_key: Option<&'a str> = raw_key
+            .map(str::trim)
+            .filter(|source_val: &&str| !source_val.is_empty());
         let hint_str: Option<&'a str> = a11y_opt
-            .map(|a: &'a A11yProps| a.get_hint().trim())
-            .filter(|s: &&str| !s.is_empty());
-        let hint_test_id: Option<&'a str> =
-            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, TEST_ID_HINT_PREFIX));
-        let hint_key: Option<&'a str> =
-            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, KEY_HINT_PREFIX));
-        let component_key: Option<&'a str> =
-            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, COMPONENT_HINT_PREFIX));
-        let explicit_row_key: Option<&'a str> =
-            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, ROW_KEY_HINT_PREFIX));
+            .map(|alpha_val: &'a A11yProps| alpha_val.get_hint().trim())
+            .filter(|scale_val: &&str| !scale_val.is_empty());
+        let hint_test_id: Option<&'a str> = hint_str.and_then(|height_val: &'a str| {
+            Self::resolve_hint_directive(height_val, TEST_ID_HINT_PREFIX)
+        });
+        let hint_key: Option<&'a str> = hint_str.and_then(|span_height: &'a str| {
+            Self::resolve_hint_directive(span_height, KEY_HINT_PREFIX)
+        });
+        let component_key: Option<&'a str> = hint_str.and_then(|half_extent: &'a str| {
+            Self::resolve_hint_directive(half_extent, COMPONENT_HINT_PREFIX)
+        });
+        let explicit_row_key: Option<&'a str> = hint_str.and_then(|height_val_primary: &'a str| {
+            Self::resolve_hint_directive(height_val_primary, ROW_KEY_HINT_PREFIX)
+        });
         let source_location: Option<&'a str> =
-            hint_str.and_then(|h: &'a str| Self::resolve_hint_directive(h, SOURCE_HINT_PREFIX));
-        let key_as_test_id: Option<&'a str> = clean_key.map(|k: &'a str| {
-            k.strip_prefix(TEST_ID_HINT_PREFIX)
+            hint_str.and_then(|height_val_secondary: &'a str| {
+                Self::resolve_hint_directive(height_val_secondary, SOURCE_HINT_PREFIX)
+            });
+        let key_as_test_id: Option<&'a str> = clean_key.map(|entry_index: &'a str| {
+            entry_index
+                .strip_prefix(TEST_ID_HINT_PREFIX)
                 .map(str::trim)
-                .filter(|s: &&str| !s.is_empty())
-                .unwrap_or(k)
+                .filter(|series_item: &&str| !series_item.is_empty())
+                .unwrap_or(entry_index)
         });
         let test_id: Option<&'a str> = hint_test_id.or(key_as_test_id);
         let inferred_row_key: Option<&'a str> = test_id.and_then(|tid: &'a str| {
@@ -1829,8 +1842,8 @@ impl AiSchemaProtocol {
         });
         let row_key: Option<&'a str> = explicit_row_key.or(inferred_row_key);
         let a11y_label: Option<&'a str> = a11y_opt
-            .map(|a: &'a A11yProps| a.get_label().trim())
-            .filter(|s: &&str| !s.is_empty());
+            .map(|first_val: &'a A11yProps| first_val.get_label().trim())
+            .filter(|text_slice: &&str| !text_slice.is_empty());
         let stable_key: Option<&'a str> = clean_key.or(hint_key).or(hint_test_id).or(a11y_label);
         [stable_key, test_id, component_key, row_key, source_location]
     }
@@ -1898,10 +1911,10 @@ impl AiSchemaProtocol {
             if !node.get_alive() {
                 continue;
             }
-            if let Some(k) = node.get_mut_key().as_deref()
-                && !k.trim().is_empty()
+            if let Some(entry_index) = node.get_mut_key().as_deref()
+                && !entry_index.trim().is_empty()
             {
-                let _: Option<String> = keys.insert(idx as u32, k.to_string());
+                let _: Option<String> = keys.insert(idx as u32, entry_index.to_string());
             }
         }
         keys
@@ -1929,11 +1942,11 @@ impl AiSchemaProtocol {
         let key_sensitive: bool = raw_key.is_some_and(Self::is_sensitive_identifier)
             || test_id.is_some_and(Self::is_sensitive_identifier);
         match node.get_kind() {
-            NodeKind::Input(inp) => {
-                inp.get_password()
+            NodeKind::Input(input_state) => {
+                input_state.get_password()
                     || key_sensitive
                     || a11y_label.is_some_and(Self::is_sensitive_identifier)
-                    || Self::is_sensitive_identifier(inp.get_placeholder())
+                    || Self::is_sensitive_identifier(input_state.get_placeholder())
             }
             NodeKind::Text(_) => key_sensitive,
             _ => false,
@@ -2030,8 +2043,8 @@ impl AiSchemaProtocol {
                     let (_, test_id): (Option<&str>, Option<&str>) =
                         Self::resolve_node_identity_refs(raw_key, a11y_opt);
                     let a11y_label: Option<&str> = a11y_opt
-                        .map(|a: &A11yProps| a.get_label().as_str())
-                        .filter(|s: &&str| !s.is_empty());
+                        .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+                        .filter(|source_val: &&str| !source_val.is_empty());
                     if Self::is_sensitive_node(node, raw_key, test_id, a11y_label) {
                         let is_text: bool = matches!(node.get_kind(), NodeKind::Text(_));
                         let _: Option<bool> = map.insert(u_idx, is_text);
@@ -2044,9 +2057,9 @@ impl AiSchemaProtocol {
         let a11y: A11yTree = app.a11y_tree();
         a11y.get_nodes()
             .iter()
-            .map(|n: &A11yNode| {
-                let props: &A11yProps = n.get_props();
-                let node_idx: u32 = n.get_id().get_index();
+            .map(|item_count: &A11yNode| {
+                let props: &A11yProps = item_count.get_props();
+                let node_idx: u32 = item_count.get_id().get_index();
                 let sensitive_kind: Option<bool> = sensitive_nodes.get(&node_idx).copied();
                 let safe_label: String =
                     if sensitive_kind == Some(true) && !props.get_label().is_empty() {
@@ -2060,7 +2073,7 @@ impl AiSchemaProtocol {
                     } else {
                         props.get_value().clone()
                     };
-                let child_indices: Vec<u32> = n
+                let child_indices: Vec<u32> = item_count
                     .get_children()
                     .iter()
                     .map(|cid: &NodeId| cid.get_index())
@@ -2073,9 +2086,9 @@ impl AiSchemaProtocol {
                     value: safe_value,
                     checked: props.checked_state(),
                     disabled: props.get_disabled(),
-                    focused: n.get_focused(),
+                    focused: item_count.get_focused(),
                     heading_level: props.get_heading_level(),
-                    bounds: AiRect::from_rect(n.get_bounds()),
+                    bounds: AiRect::from_rect(item_count.get_bounds()),
                     children: child_indices,
                 }
             })
@@ -2126,8 +2139,8 @@ impl AiSchemaProtocol {
             scroll_offset
         };
         let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let unmeasured_hint: bool = Self::has_unmeasured_hint(a11y_opt);
         let self_displayed: bool = ancestor_visible && layout.get_display() != Display::None;
@@ -2155,10 +2168,11 @@ impl AiSchemaProtocol {
                 ),
             )
         };
-        let max_scroll_x: f32 =
-            (lbox.get_content_size().get_width() - lbox.get_content_bounds().get_width()).max(0.0);
-        let max_scroll_y: f32 = (lbox.get_content_size().get_height()
-            - lbox.get_content_bounds().get_height())
+        let max_scroll_x: f32 = (layout_box.get_content_size().get_width()
+            - layout_box.get_content_bounds().get_width())
+        .max(0.0);
+        let max_scroll_y: f32 = (layout_box.get_content_size().get_height()
+            - layout_box.get_content_bounds().get_height())
         .max(0.0);
         let self_visible: bool = self_displayed && paint.get_opacity() > 0.0;
         let my_paint_order: u32 = if self_visible {
@@ -2173,7 +2187,7 @@ impl AiSchemaProtocol {
             && screen_b.get_width() > 0.0
             && screen_b.get_height() > 0.0;
         let clipped_out: bool = match eff_clip {
-            Some(c) if visible => c.intersect(screen_b).is_none(),
+            Some(char_item) if visible => char_item.intersect(screen_b).is_none(),
             _ => false,
         };
         let hit_testable: bool = visible
@@ -2188,12 +2202,12 @@ impl AiSchemaProtocol {
                 .handler_for(&UiEventKind::Click(Point::default()))
                 .is_some();
         let a11y_label_ref: Option<&str> = a11y_opt
-            .map(|a: &A11yProps| a.get_label().as_str())
-            .filter(|s: &&str| !s.is_empty());
+            .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+            .filter(|source_val: &&str| !source_val.is_empty());
         let a11y_label: Option<String> = a11y_label_ref.map(str::to_string);
         let a11y_hint: Option<String> = a11y_opt
-            .map(|a: &A11yProps| a.get_hint().as_str())
-            .filter(|s: &&str| !s.is_empty())
+            .map(|first_val: &A11yProps| first_val.get_hint().as_str())
+            .filter(|scale_val: &&str| !scale_val.is_empty())
             .map(str::to_string);
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         let [stable_key, test_id, component_key, row_key, source_location]: [Option<String>; 5] =
@@ -2201,7 +2215,7 @@ impl AiSchemaProtocol {
         let sensitive: bool =
             Self::is_sensitive_node(node, raw_key, test_id.as_deref(), a11y_label_ref);
         let input_disabled: bool = match node.get_kind() {
-            NodeKind::Input(inp) => inp.get_disabled(),
+            NodeKind::Input(input_state) => input_state.get_disabled(),
             _ => false,
         };
         let disabled: bool =
@@ -2214,8 +2228,8 @@ impl AiSchemaProtocol {
             Option<String>,
         ) = match node.get_kind() {
             NodeKind::View => (KIND_VIEW, None, None, None),
-            NodeKind::Text(t) => {
-                if sensitive && !t.is_empty() {
+            NodeKind::Text(blend_factor) => {
+                if sensitive && !blend_factor.is_empty() {
                     was_redacted = true;
                     (
                         KIND_TEXT,
@@ -2224,15 +2238,15 @@ impl AiSchemaProtocol {
                         None,
                     )
                 } else {
-                    (KIND_TEXT, Some(t.clone()), None, None)
+                    (KIND_TEXT, Some(blend_factor.clone()), None, None)
                 }
             }
-            NodeKind::Input(inp) => {
-                let safe_val: String = if sensitive && !inp.get_value().is_empty() {
+            NodeKind::Input(input_element) => {
+                let safe_val: String = if sensitive && !input_element.get_value().is_empty() {
                     was_redacted = true;
                     AI_SCHEMA_REDACTED_VALUE.to_string()
                 } else {
-                    inp.get_value().clone()
+                    input_element.get_value().clone()
                 };
                 if sensitive {
                     was_redacted = true;
@@ -2240,7 +2254,7 @@ impl AiSchemaProtocol {
                 (
                     KIND_INPUT,
                     None,
-                    Some(inp.get_placeholder().clone()),
+                    Some(input_element.get_placeholder().clone()),
                     Some(safe_val),
                 )
             }
@@ -2254,8 +2268,8 @@ impl AiSchemaProtocol {
             *redacted_count = redacted_count.saturating_add(1);
         }
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         let next_clip: Option<Rect> = if layout_state == AiLayoutState::Measured
             && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll)
@@ -2395,11 +2409,11 @@ impl AiSchemaProtocol {
             content_size: AiRect::new(
                 0.0,
                 0.0,
-                lbox.get_content_size().get_width(),
-                lbox.get_content_size().get_height(),
+                layout_box.get_content_size().get_width(),
+                layout_box.get_content_size().get_height(),
             ),
-            scroll_x: lbox.get_scroll_offset().get_x(),
-            scroll_y: lbox.get_scroll_offset().get_y(),
+            scroll_x: layout_box.get_scroll_offset().get_x(),
+            scroll_y: layout_box.get_scroll_offset().get_y(),
             max_scroll_x,
             max_scroll_y,
             visible,
@@ -2441,26 +2455,26 @@ impl AiSchemaProtocol {
     ) -> bool {
         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let a11y_label: Option<&str> = a11y_opt
-            .map(|a: &A11yProps| a.get_label().as_str())
-            .filter(|s: &&str| !s.is_empty());
+            .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+            .filter(|source_val: &&str| !source_val.is_empty());
         match selector {
             UiSelector::ByText(expected) => {
                 let (_, test_id): (Option<&str>, Option<&str>) =
                     Self::resolve_node_identity_refs(raw_key, a11y_opt);
                 let sensitive: bool = Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
                 match node.get_kind() {
-                    NodeKind::Text(t) => {
-                        if sensitive && !t.is_empty() {
+                    NodeKind::Text(blend_factor) => {
+                        if sensitive && !blend_factor.is_empty() {
                             expected.as_str() == AI_SCHEMA_REDACTED_VALUE
                         } else {
-                            t == expected
+                            blend_factor == expected
                         }
                     }
-                    NodeKind::Input(inp) => {
-                        if sensitive && !inp.get_value().is_empty() {
+                    NodeKind::Input(input_state) => {
+                        if sensitive && !input_state.get_value().is_empty() {
                             expected.as_str() == AI_SCHEMA_REDACTED_VALUE
                         } else {
-                            inp.get_value() == expected
+                            input_state.get_value() == expected
                         }
                     }
                     _ => false,
@@ -2471,48 +2485,49 @@ impl AiSchemaProtocol {
                     Self::resolve_node_identity_refs(raw_key, a11y_opt);
                 let sensitive: bool = Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
                 let text_match: bool = match node.get_kind() {
-                    NodeKind::Text(t) => {
-                        if sensitive && !t.is_empty() {
+                    NodeKind::Text(time_step) => {
+                        if sensitive && !time_step.is_empty() {
                             AI_SCHEMA_REDACTED_VALUE.contains(sub.as_str())
                         } else {
-                            t.contains(sub.as_str())
+                            time_step.contains(sub.as_str())
                         }
                     }
-                    NodeKind::Input(inp) => {
-                        let val_match: bool = if sensitive && !inp.get_value().is_empty() {
+                    NodeKind::Input(input_element) => {
+                        let val_match: bool = if sensitive && !input_element.get_value().is_empty()
+                        {
                             AI_SCHEMA_REDACTED_VALUE.contains(sub.as_str())
                         } else {
-                            inp.get_value().contains(sub.as_str())
+                            input_element.get_value().contains(sub.as_str())
                         };
-                        val_match || inp.get_placeholder().contains(sub.as_str())
+                        val_match || input_element.get_placeholder().contains(sub.as_str())
                     }
                     _ => false,
                 };
                 text_match
                     || a11y_label
-                        .map(|lbl: &str| lbl.contains(sub.as_str()))
+                        .map(|label_str: &str| label_str.contains(sub.as_str()))
                         .unwrap_or(false)
             }
             UiSelector::ByPlaceholder(expected) => match node.get_kind() {
-                NodeKind::Input(inp) => inp.get_placeholder() == expected,
+                NodeKind::Input(input_val) => input_val.get_placeholder() == expected,
                 _ => false,
             },
             UiSelector::ByInputValue(expected) => match node.get_kind() {
-                NodeKind::Input(inp) => {
+                NodeKind::Input(input_state_primary) => {
                     let (_, test_id): (Option<&str>, Option<&str>) =
                         Self::resolve_node_identity_refs(raw_key, a11y_opt);
                     let sensitive: bool =
                         Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
-                    if sensitive && !inp.get_value().is_empty() {
+                    if sensitive && !input_state_primary.get_value().is_empty() {
                         expected.as_str() == AI_SCHEMA_REDACTED_VALUE
                     } else {
-                        inp.get_value() == expected
+                        input_state_primary.get_value() == expected
                     }
                 }
                 _ => false,
             },
             UiSelector::ByA11yLabel(expected) => a11y_label
-                .map(|lbl: &str| lbl.eq_ignore_ascii_case(expected))
+                .map(|content_text: &str| content_text.eq_ignore_ascii_case(expected))
                 .unwrap_or(false),
             UiSelector::ByRole(role_name) => {
                 Self::infer_role_label(node).eq_ignore_ascii_case(role_name)
@@ -2554,9 +2569,9 @@ impl AiSchemaProtocol {
             UiSelector::Nth { inner, .. } => {
                 Self::matches_scene_node(inner, node, node_id, raw_key)
             }
-            UiSelector::All(preds) => preds
-                .iter()
-                .all(|p: &UiSelector| Self::matches_scene_node(p, node, node_id, raw_key)),
+            UiSelector::All(preds) => preds.iter().all(|point_val: &UiSelector| {
+                Self::matches_scene_node(point_val, node, node_id, raw_key)
+            }),
         }
     }
 
@@ -2608,8 +2623,8 @@ impl AiSchemaProtocol {
             scroll_offset
         };
         let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
         let unmeasured_hint: bool = Self::has_unmeasured_hint(node.a11y_props_ref());
         let visible: bool = !unmeasured_hint && raw_b.get_width() > 0.0 && raw_b.get_height() > 0.0;
         let screen_b: Rect = Rect::new(
@@ -2640,8 +2655,8 @@ impl AiSchemaProtocol {
             }
         }
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         let next_clip: Option<Rect> =
             if visible && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll) {
@@ -2872,17 +2887,18 @@ impl AiSchemaProtocol {
         } else {
             scroll_offset
         };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
-        let b: AiRect = AiRect::new(
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
+        let rect_bounds: AiRect = AiRect::new(
             raw_b.get_x() - eff_scroll.get_x(),
             raw_b.get_y() - eff_scroll.get_y(),
             raw_b.get_width(),
             raw_b.get_height(),
         );
-        let visible: bool = displayed && b.get_width() > 0.0 && b.get_height() > 0.0;
+        let visible: bool =
+            displayed && rect_bounds.get_width() > 0.0 && rect_bounds.get_height() > 0.0;
         let kind_str: &'static str = Self::node_kind_label(node);
-        if visible && !ancestor_scroll_clipped && b.right() > viewport_w + 2.0 {
+        if visible && !ancestor_scroll_clipped && rect_bounds.right() > viewport_w + 2.0 {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::HorizontalOverflow,
                 node_id.get_index(),
@@ -2890,13 +2906,13 @@ impl AiSchemaProtocol {
                     "Node #{} ({}) overflows viewport right edge ({:.1} > {:.1})",
                     node_id.get_index(),
                     kind_str,
-                    b.right(),
+                    rect_bounds.right(),
                     viewport_w
                 ),
-                b,
+                rect_bounds,
             ));
         }
-        if visible && !ancestor_scroll_clipped && b.get_x() < -2.0 {
+        if visible && !ancestor_scroll_clipped && rect_bounds.get_x() < -2.0 {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::NegativeBounds,
                 node_id.get_index(),
@@ -2904,17 +2920,20 @@ impl AiSchemaProtocol {
                     "Node #{} ({}) extends past viewport left edge (x={:.1})",
                     node_id.get_index(),
                     kind_str,
-                    b.get_x()
+                    rect_bounds.get_x()
                 ),
-                b,
+                rect_bounds,
             ));
         }
         let is_content_node: bool = match node.get_kind() {
             NodeKind::Input(_) | NodeKind::Canvas(_) | NodeKind::Image(_) => true,
-            NodeKind::Text(t) => !t.trim().is_empty(),
+            NodeKind::Text(blend_factor) => !blend_factor.trim().is_empty(),
             _ => false,
         };
-        if displayed && is_content_node && (b.get_width() <= 0.0 || b.get_height() <= 0.0) {
+        if displayed
+            && is_content_node
+            && (rect_bounds.get_width() <= 0.0 || rect_bounds.get_height() <= 0.0)
+        {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::ZeroSizeVisible,
                 node_id.get_index(),
@@ -2922,10 +2941,10 @@ impl AiSchemaProtocol {
                     "Displayed {} node #{} collapsed to {:.1}x{:.1}px",
                     kind_str,
                     node_id.get_index(),
-                    b.get_width(),
-                    b.get_height()
+                    rect_bounds.get_width(),
+                    rect_bounds.get_height()
                 ),
-                b,
+                rect_bounds,
             ));
         }
         let child_count: usize = tree.child_count(node_id);
@@ -2933,8 +2952,8 @@ impl AiSchemaProtocol {
             return;
         }
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         if child_count >= 2 {
             let mark: usize = text_scratch.len();
@@ -2942,38 +2961,38 @@ impl AiSchemaProtocol {
                 if let Some(child) = tree.get_node(child_id)
                     && matches!(child.get_kind(), NodeKind::Text(_))
                 {
-                    let cstyle: &Style = child.style_ref();
-                    let clayout: LayoutStyle = cstyle.get_layout();
-                    let cdisp: bool = displayed
-                        && clayout.get_display() != Display::None
-                        && cstyle.get_paint().get_opacity() > 0.0;
-                    if cdisp {
+                    let computed_style: &Style = child.style_ref();
+                    let layout_style: LayoutStyle = computed_style.get_layout();
+                    let flag_value: bool = displayed
+                        && layout_style.get_display() != Display::None
+                        && computed_style.get_paint().get_opacity() > 0.0;
+                    if flag_value {
                         let cb_raw: Rect = child.get_layout_box().get_bounds();
-                        let cs: Point = if clayout.get_position() == Position::Fixed {
+                        let cs: Point = if layout_style.get_position() == Position::Fixed {
                             Point::new(0.0, 0.0)
                         } else {
                             child_scroll
                         };
-                        let cb: AiRect = AiRect::new(
+                        let region_bounds: AiRect = AiRect::new(
                             cb_raw.get_x() - cs.get_x(),
                             cb_raw.get_y() - cs.get_y(),
                             cb_raw.get_width(),
                             cb_raw.get_height(),
                         );
-                        if cb.get_width() > 0.0 && cb.get_height() > 0.0 {
-                            text_scratch.push((child_id.get_index(), cb));
+                        if region_bounds.get_width() > 0.0 && region_bounds.get_height() > 0.0 {
+                            text_scratch.push((child_id.get_index(), region_bounds));
                         }
                     }
                 }
             }
             let end: usize = text_scratch.len();
-            for i in mark..end {
-                let (idx_a, a): (u32, AiRect) = text_scratch[i];
-                for &(idx_c, c) in text_scratch[(i + 1)..end].iter() {
-                    let ix0: f32 = a.get_x().max(c.get_x());
-                    let iy0: f32 = a.get_y().max(c.get_y());
-                    let ix1: f32 = a.right().min(c.right());
-                    let iy1: f32 = a.bottom().min(c.bottom());
+            for item_index in mark..end {
+                let (idx_a, alpha_val): (u32, AiRect) = text_scratch[item_index];
+                for &(idx_c, char_item) in text_scratch[(item_index + 1)..end].iter() {
+                    let ix0: f32 = alpha_val.get_x().max(char_item.get_x());
+                    let iy0: f32 = alpha_val.get_y().max(char_item.get_y());
+                    let ix1: f32 = alpha_val.right().min(char_item.right());
+                    let iy1: f32 = alpha_val.bottom().min(char_item.bottom());
                     if (ix1 - ix0) > 2.0 && (iy1 - iy0) > 2.0 {
                         out.push(AiLayoutAnomaly::new(
                             AiAnomalyKind::TextOverlap,
@@ -2985,7 +3004,7 @@ impl AiSchemaProtocol {
                                 ix1 - ix0,
                                 iy1 - iy0
                             ),
-                            c,
+                            char_item,
                         ));
                     }
                 }
@@ -2994,9 +3013,9 @@ impl AiSchemaProtocol {
         }
         let next_scroll_clipped: bool = ancestor_scroll_clipped
             || (layout.get_overflow() == Overflow::Scroll
-                && b.get_width() > 0.0
-                && b.right() <= viewport_w + 2.0
-                && b.get_x() >= -2.0);
+                && rect_bounds.get_width() > 0.0
+                && rect_bounds.right() <= viewport_w + 2.0
+                && rect_bounds.get_x() >= -2.0);
         for child_id in tree.children_iter(node_id) {
             Self::detect_anomalies_direct(
                 tree,
@@ -3026,11 +3045,12 @@ impl AiSchemaProtocol {
         ancestor_scroll_clipped: bool,
         out: &mut Vec<AiLayoutAnomaly>,
     ) {
-        let b: AiRect = node.get_screen_bounds();
+        let rect_bounds: AiRect = node.get_screen_bounds();
         let style: &AiStyleSummary = node.get_style();
         let displayed: bool =
             ancestor_displayed && style.get_display() != DISPLAY_NONE && style.get_opacity() > 0.0;
-        if node.get_visible() && !ancestor_scroll_clipped && b.right() > viewport_w + 2.0 {
+        if node.get_visible() && !ancestor_scroll_clipped && rect_bounds.right() > viewport_w + 2.0
+        {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::HorizontalOverflow,
                 node.get_node_index(),
@@ -3038,13 +3058,13 @@ impl AiSchemaProtocol {
                     "Node #{} ({}) overflows viewport right edge ({:.1} > {:.1})",
                     node.get_node_index(),
                     node.get_kind(),
-                    b.right(),
+                    rect_bounds.right(),
                     viewport_w
                 ),
-                b,
+                rect_bounds,
             ));
         }
-        if node.get_visible() && !ancestor_scroll_clipped && b.get_x() < -2.0 {
+        if node.get_visible() && !ancestor_scroll_clipped && rect_bounds.get_x() < -2.0 {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::NegativeBounds,
                 node.get_node_index(),
@@ -3052,9 +3072,9 @@ impl AiSchemaProtocol {
                     "Node #{} ({}) extends past viewport left edge (x={:.1})",
                     node.get_node_index(),
                     node.get_kind(),
-                    b.get_x()
+                    rect_bounds.get_x()
                 ),
-                b,
+                rect_bounds,
             ));
         }
         let is_content_node: bool = node.get_kind() == KIND_INPUT
@@ -3063,9 +3083,12 @@ impl AiSchemaProtocol {
             || (node.get_kind() == KIND_TEXT
                 && node
                     .text_value()
-                    .map(|t: &str| !t.trim().is_empty())
+                    .map(|label_str: &str| !label_str.trim().is_empty())
                     .unwrap_or(false));
-        if displayed && is_content_node && (b.get_width() <= 0.0 || b.get_height() <= 0.0) {
+        if displayed
+            && is_content_node
+            && (rect_bounds.get_width() <= 0.0 || rect_bounds.get_height() <= 0.0)
+        {
             out.push(AiLayoutAnomaly::new(
                 AiAnomalyKind::ZeroSizeVisible,
                 node.get_node_index(),
@@ -3073,38 +3096,40 @@ impl AiSchemaProtocol {
                     "Displayed {} node #{} collapsed to {:.1}x{:.1}px",
                     node.get_kind(),
                     node.get_node_index(),
-                    b.get_width(),
-                    b.get_height()
+                    rect_bounds.get_width(),
+                    rect_bounds.get_height()
                 ),
-                b,
+                rect_bounds,
             ));
         }
         if node.get_children().len() >= 2 {
             let text_children: Vec<&AiLayoutNode> = node
                 .get_children()
                 .iter()
-                .filter(|c: &&AiLayoutNode| c.get_visible() && c.get_kind() == KIND_TEXT)
+                .filter(|char_item: &&AiLayoutNode| {
+                    char_item.get_visible() && char_item.get_kind() == KIND_TEXT
+                })
                 .collect();
-            for i in 0..text_children.len() {
-                let a: AiRect = text_children[i].get_screen_bounds();
-                for j in (i + 1)..text_children.len() {
-                    let c: AiRect = text_children[j].get_screen_bounds();
-                    let ix0: f32 = a.get_x().max(c.get_x());
-                    let iy0: f32 = a.get_y().max(c.get_y());
-                    let ix1: f32 = a.right().min(c.right());
-                    let iy1: f32 = a.bottom().min(c.bottom());
+            for item_index in 0..text_children.len() {
+                let region_bounds: AiRect = text_children[item_index].get_screen_bounds();
+                for inner_index in (item_index + 1)..text_children.len() {
+                    let color_item: AiRect = text_children[inner_index].get_screen_bounds();
+                    let ix0: f32 = region_bounds.get_x().max(color_item.get_x());
+                    let iy0: f32 = region_bounds.get_y().max(color_item.get_y());
+                    let ix1: f32 = region_bounds.right().min(color_item.right());
+                    let iy1: f32 = region_bounds.bottom().min(color_item.bottom());
                     if (ix1 - ix0) > 2.0 && (iy1 - iy0) > 2.0 {
                         out.push(AiLayoutAnomaly::new(
                             AiAnomalyKind::TextOverlap,
-                            text_children[j].get_node_index(),
+                            text_children[inner_index].get_node_index(),
                             format!(
                                 "Sibling text nodes #{} and #{} overlap by {:.1}x{:.1}px",
-                                text_children[i].get_node_index(),
-                                text_children[j].get_node_index(),
+                                text_children[item_index].get_node_index(),
+                                text_children[inner_index].get_node_index(),
                                 ix1 - ix0,
                                 iy1 - iy0
                             ),
-                            c,
+                            color_item,
                         ));
                     }
                 }
@@ -3112,9 +3137,9 @@ impl AiSchemaProtocol {
         }
         let next_scroll_clipped: bool = ancestor_scroll_clipped
             || (style.get_overflow() == OVERFLOW_SCROLL
-                && b.get_width() > 0.0
-                && b.right() <= viewport_w + 2.0
-                && b.get_x() >= -2.0);
+                && rect_bounds.get_width() > 0.0
+                && rect_bounds.right() <= viewport_w + 2.0
+                && rect_bounds.get_x() >= -2.0);
         for child in node.get_children().iter() {
             Self::detect_anomalies(child, viewport_w, displayed, next_scroll_clipped, out);
         }
@@ -3237,9 +3262,15 @@ impl AiSchemaProtocol {
         );
         let ptr_pos: Point = app.get_input_state().get_pointer_position();
         let interaction: AiInteractionInfo = AiInteractionInfo::new(
-            focus_mgr.hovered_node().map(|n: NodeId| n.get_index()),
-            focus_mgr.focused_node().map(|n: NodeId| n.get_index()),
-            focus_mgr.pressed_node().map(|n: NodeId| n.get_index()),
+            focus_mgr
+                .hovered_node()
+                .map(|target_node_id: NodeId| target_node_id.get_index()),
+            focus_mgr
+                .focused_node()
+                .map(|element_id: NodeId| element_id.get_index()),
+            focus_mgr
+                .pressed_node()
+                .map(|item_count: NodeId| item_count.get_index()),
             Self::cursor_icon_label(app.get_last_cursor()).to_string(),
             ptr_pos.get_x(),
             ptr_pos.get_y(),
@@ -3251,7 +3282,7 @@ impl AiSchemaProtocol {
             .get_protocols()
             .get_registrations()
             .iter()
-            .map(|r: &ProtocolRegistration| r.get_scheme().clone())
+            .map(|red_val: &ProtocolRegistration| red_val.get_scheme().clone())
             .collect();
         let runtime_meta: AiRuntimeMeta = AiRuntimeMeta::new(
             Self::platform_kind_label(app.platform_kind()).to_string(),
@@ -3411,7 +3442,7 @@ impl AiSchemaProtocol {
             Self::resolve_extended_identity(raw_key, a11y_opt);
         let children_indices: Vec<u32> = tree
             .children_iter(node_id)
-            .map(|c: NodeId| c.get_index())
+            .map(|target_node_id: NodeId| target_node_id.get_index())
             .collect();
         out.push(AiLogicalNode {
             node_index: node_id.get_index(),
@@ -3509,8 +3540,8 @@ impl AiSchemaProtocol {
             scroll_offset
         };
         let eff_clip: Option<Rect> = if is_top_layer { None } else { parent_clip };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
         let unmeasured: bool = Self::has_unmeasured_hint(node.a11y_props_ref());
         let screen_b: Rect = if unmeasured {
             Rect::default()
@@ -3528,14 +3559,14 @@ impl AiSchemaProtocol {
             !unmeasured && screen_b.get_width() > 0.0 && screen_b.get_height() > 0.0;
         let visible_after_clip: bool = positive
             && match eff_clip {
-                Some(c) => c.intersect(screen_b).is_some(),
+                Some(char_item) => char_item.intersect(screen_b).is_some(),
                 None => true,
             };
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let a11y_label: Option<&str> = a11y_opt
-            .map(|a: &A11yProps| a.get_label().as_str())
-            .filter(|s: &&str| !s.is_empty());
+            .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+            .filter(|source_val: &&str| !source_val.is_empty());
         let (_, test_id): (Option<&str>, Option<&str>) =
             Self::resolve_node_identity_refs(raw_key, a11y_opt);
         let redacted: bool = Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
@@ -3552,8 +3583,8 @@ impl AiSchemaProtocol {
             redacted,
         });
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         let next_clip: Option<Rect> =
             if positive && matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll) {
@@ -3646,12 +3677,12 @@ impl AiSchemaProtocol {
         } else {
             scroll_offset
         };
-        let lbox: LayoutBox = node.get_layout_box();
-        let raw_b: Rect = lbox.get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
         let a11y_label: Option<&str> = a11y_opt
-            .map(|a: &A11yProps| a.get_label().as_str())
-            .filter(|s: &&str| !s.is_empty());
+            .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+            .filter(|source_val: &&str| !source_val.is_empty());
         let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
         let (stable_key, test_id): (Option<&str>, Option<&str>) =
             Self::resolve_node_identity_refs(raw_key, a11y_opt);
@@ -3667,7 +3698,9 @@ impl AiSchemaProtocol {
             let logical: AiRect = AiRect::new(lx, ly, lw, lh);
             let physical: AiRect = AiRect::new(lx * dpr, ly * dpr, lw * dpr, lh * dpr);
             let reason: &'static str = match node.get_kind() {
-                NodeKind::Input(inp) if inp.get_password() => REDACTION_REASON_PASSWORD,
+                NodeKind::Input(input_state) if input_state.get_password() => {
+                    REDACTION_REASON_PASSWORD
+                }
                 _ => REDACTION_REASON_SENSITIVE_KEY,
             };
             out.push(AiRedactedRegion::new(
@@ -3680,8 +3713,8 @@ impl AiSchemaProtocol {
             ));
         }
         let child_scroll: Point = Point::new(
-            eff_scroll.get_x() + lbox.get_scroll_offset().get_x(),
-            eff_scroll.get_y() + lbox.get_scroll_offset().get_y(),
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         for child_id in tree.children_iter(node_id) {
             Self::collect_redacted_regions_inner(
@@ -3723,10 +3756,10 @@ impl AiSchemaProtocol {
             if x0 >= x1 || y0 >= y1 {
                 continue;
             }
-            for y in y0..y1 {
-                let row_start: usize = (y as usize) * stride;
-                for x in x0..x1 {
-                    let off: usize = row_start + (x as usize) * 4;
+            for pos_y in y0..y1 {
+                let row_start: usize = (pos_y as usize) * stride;
+                for pos_x in x0..x1 {
+                    let off: usize = row_start + (pos_x as usize) * 4;
                     if off + 4 <= pixels.len() {
                         pixels[off..off + 4].copy_from_slice(&REDACTION_MASK_RGBA);
                     }
@@ -3746,11 +3779,21 @@ impl AiSchemaProtocol {
     /// - `Option<(Vec<u8>, u32, u32, Vec<AiRedactedRegion>)>` - `(redacted_rgba, width, height, masked_regions)` when framebuffer exists.
     #[must_use]
     pub fn capture_redacted_rgba(app: &App) -> Option<(Vec<u8>, u32, u32, Vec<AiRedactedRegion>)> {
-        let fb: &Framebuffer = app.get_renderer().framebuffer()?;
+        let target_framebuffer: &Framebuffer = app.get_renderer().framebuffer()?;
         let regions: Vec<AiRedactedRegion> = Self::collect_redacted_regions(app);
-        let mut pixels: Vec<u8> = fb.get_pixels().clone();
-        Self::mask_rgba_regions(&mut pixels, fb.get_width(), fb.get_height(), &regions);
-        Some((pixels, fb.get_width(), fb.get_height(), regions))
+        let mut pixels: Vec<u8> = target_framebuffer.get_pixels().clone();
+        Self::mask_rgba_regions(
+            &mut pixels,
+            target_framebuffer.get_width(),
+            target_framebuffer.get_height(),
+            &regions,
+        );
+        Some((
+            pixels,
+            target_framebuffer.get_width(),
+            target_framebuffer.get_height(),
+            regions,
+        ))
     }
 
     /// Computes a deterministic asset/font/scale version hash bound to `app`'s current frame.
@@ -3767,8 +3810,8 @@ impl AiSchemaProtocol {
         let ws: WindowState = app.get_window_state();
         let mut hash: u64 = FNV1A_OFFSET_BASIS_64;
         let scale_bits: u32 = ws.get_scale_factor().to_bits();
-        for b in scale_bits.to_le_bytes() {
-            hash ^= b as u64;
+        for blue_val in scale_bits.to_le_bytes() {
+            hash ^= blue_val as u64;
             hash = hash.wrapping_mul(FNV1A_PRIME_64);
         }
         let fallback: u64 = hash;
@@ -3786,9 +3829,9 @@ impl AiSchemaProtocol {
                             hash = hash.wrapping_mul(FNV1A_PRIME_64);
                         }
                         NodeKind::Text(_) | NodeKind::Input(_) => {
-                            let ts: TextStyle = node.style_ref().get_text();
-                            let ftag: u64 =
-                                (ts.get_font_size().to_bits() as u64) ^ (ts.get_family() as u64);
+                            let node_text_style: TextStyle = node.style_ref().get_text();
+                            let ftag: u64 = (node_text_style.get_font_size().to_bits() as u64)
+                                ^ (node_text_style.get_family() as u64);
                             hash ^= ftag;
                             hash = hash.wrapping_mul(FNV1A_PRIME_64);
                         }
@@ -3832,7 +3875,9 @@ impl AiSchemaProtocol {
                 let kids: Vec<Value> = node
                     .get_children()
                     .iter()
-                    .map(|c: &AiLayoutNode| Self::project_node_value(c, fields, true))
+                    .map(|char_item: &AiLayoutNode| {
+                        Self::project_node_value(char_item, fields, true)
+                    })
                     .collect();
                 let _: Option<Value> = projected.insert(key.to_string(), Value::Array(kids));
             } else if let Some(val) = map.remove(key) {
@@ -3889,7 +3934,7 @@ impl AiSchemaProtocol {
         };
         sliced
             .into_iter()
-            .map(|n: AiLayoutNode| Self::project_node_value(&n, fields, false))
+            .map(|item_count: AiLayoutNode| Self::project_node_value(&item_count, fields, false))
             .collect()
     }
 
@@ -4191,7 +4236,7 @@ impl AiSchemaProtocol {
         };
         let (rgba_fnv1a, raw_source_kind): (Option<u64>, AiCaptureSource) = if include_rgba_hash {
             match app.get_renderer().framebuffer() {
-                Some(fb) => {
+                Some(frame_pixels) => {
                     let src_kind: AiCaptureSource = match app.get_renderer().get_active_mode() {
                         RenderMode::Software | RenderMode::Hybrid => {
                             AiCaptureSource::SoftwareBuffer
@@ -4199,13 +4244,13 @@ impl AiSchemaProtocol {
                         RenderMode::Hardware | RenderMode::Auto => AiCaptureSource::GpuReadback,
                     };
                     let digest: u64 = if masked_regions.is_empty() {
-                        fb.fnv1a_hash()
+                        frame_pixels.fnv1a_hash()
                     } else {
-                        let mut masked: Vec<u8> = fb.get_pixels().clone();
+                        let mut masked: Vec<u8> = frame_pixels.get_pixels().clone();
                         Self::mask_rgba_regions(
                             &mut masked,
-                            fb.get_width(),
-                            fb.get_height(),
+                            frame_pixels.get_width(),
+                            frame_pixels.get_height(),
                             &masked_regions,
                         );
                         Self::fnv1a_bytes_64(&masked)
@@ -4258,10 +4303,10 @@ impl AiSchemaProtocol {
     ///
     /// - `AiHitTestResult` - Hit node metadata and ancestor chain.
     #[must_use]
-    pub fn hit_test_at(app: &App, x: f32, y: f32) -> AiHitTestResult {
+    pub fn hit_test_at(app: &App, pos_x: f32, pos_y: f32) -> AiHitTestResult {
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let hit: Option<NodeId> = hit_test(tree, Point::new(x, y));
+                let hit: Option<NodeId> = hit_test(tree, Point::new(pos_x, pos_y));
                 let mut ancestors: Vec<u32> = Vec::new();
                 let mut cursor: Option<NodeId> = hit;
                 while let Some(nid) = cursor {
@@ -4277,25 +4322,25 @@ impl AiSchemaProtocol {
                     Some(node) => {
                         let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
                         let a11y_label: Option<&str> = a11y_opt
-                            .map(|a: &A11yProps| a.get_label().as_str())
-                            .filter(|s: &&str| !s.is_empty());
+                            .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str())
+                            .filter(|source_val: &&str| !source_val.is_empty());
                         let (_, test_id): (Option<&str>, Option<&str>) =
                             Self::resolve_node_identity_refs(raw_key.as_deref(), a11y_opt);
                         let sensitive: bool =
                             Self::is_sensitive_node(node, raw_key.as_deref(), test_id, a11y_label);
                         let txt: Option<String> = match node.get_kind() {
-                            NodeKind::Text(t) => {
-                                if sensitive && !t.is_empty() {
+                            NodeKind::Text(blend_factor) => {
+                                if sensitive && !blend_factor.is_empty() {
                                     Some(AI_SCHEMA_REDACTED_VALUE.to_string())
                                 } else {
-                                    Some(t.clone())
+                                    Some(blend_factor.clone())
                                 }
                             }
-                            NodeKind::Input(i) => {
-                                if sensitive && !i.get_value().is_empty() {
+                            NodeKind::Input(item_index) => {
+                                if sensitive && !item_index.get_value().is_empty() {
                                     Some(AI_SCHEMA_REDACTED_VALUE.to_string())
                                 } else {
-                                    Some(i.get_value().clone())
+                                    Some(item_index.get_value().clone())
                                 }
                             }
                             _ => None,
@@ -4304,7 +4349,12 @@ impl AiSchemaProtocol {
                     }
                     None => (None, None),
                 };
-                AiHitTestResult::new(hit.map(|n: NodeId| n.get_index()), role, text, ancestors)
+                AiHitTestResult::new(
+                    hit.map(|target_node_id: NodeId| target_node_id.get_index()),
+                    role,
+                    text,
+                    ancestors,
+                )
             },
             AiHitTestResult::new(None, None, None, Vec::new()),
         )
@@ -4372,7 +4422,7 @@ impl AiSchemaProtocol {
                 let snap: AiRuntimeSnapshot =
                     Self::snapshot_with_hooks(app, include_layout_tree, hooks);
                 match to_value(snap) {
-                    Ok(v) => AiSchemaResponse::success(v),
+                    Ok(item_val) => AiSchemaResponse::success(item_val),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4383,25 +4433,25 @@ impl AiSchemaProtocol {
                 let capture: AiSameFrameCapture =
                     Self::capture_same_frame(app, include_layout_tree, include_rgba_hash, hooks);
                 match to_value(capture) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(tex_v) => AiSchemaResponse::success_v2(tex_v),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
             AiSchemaRequest::AccessibilityTree => {
                 let nodes: Vec<AiA11yNode> = Self::accessibility_tree(app);
                 match to_value(nodes) {
-                    Ok(v) => AiSchemaResponse::success(v),
+                    Ok(bary_v) => AiSchemaResponse::success(bary_v),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
             AiSchemaRequest::GetConfig { keys } => {
-                let cfg: Value = Self::read_config(app, &keys, hooks);
-                AiSchemaResponse::success_v2(cfg)
+                let config_spec: Value = Self::read_config(app, &keys, hooks);
+                AiSchemaResponse::success_v2(config_spec)
             }
             AiSchemaRequest::QueryNodes { selector } => {
                 let matches: Vec<AiLayoutNode> = Self::query_nodes_direct(app, &selector);
                 match to_value(matches) {
-                    Ok(v) => AiSchemaResponse::success(v),
+                    Ok(sample_val) => AiSchemaResponse::success(sample_val),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4414,7 +4464,7 @@ impl AiSchemaProtocol {
                 let matches: Vec<Value> =
                     Self::query_nodes_projected(app, &selector, &fields, offset, limit);
                 match to_value(matches) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_primary) => AiSchemaResponse::success_v2(item_val_primary),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4426,7 +4476,7 @@ impl AiSchemaProtocol {
                 let subtree: AiSubtreeResult =
                     Self::query_subtree(app, &root_selector, max_depth, &fields);
                 match to_value(subtree) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_secondary) => AiSchemaResponse::success_v2(item_val_secondary),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4454,21 +4504,21 @@ impl AiSchemaProtocol {
                     }
                 };
                 match to_value(delta) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_next) => AiSchemaResponse::success_v2(item_val_next),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
             AiSchemaRequest::CheckActionable { selector } => {
                 let report: AiActionabilityReport = Self::check_actionable(app, &selector);
                 match to_value(report) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_alt) => AiSchemaResponse::success_v2(item_val_alt),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
-            AiSchemaRequest::HitTest { x, y } => {
-                let res: AiHitTestResult = Self::hit_test_at(app, x, y);
+            AiSchemaRequest::HitTest { x: pos_x, y: pos_y } => {
+                let res: AiHitTestResult = Self::hit_test_at(app, pos_x, pos_y);
                 match to_value(res) {
-                    Ok(v) => AiSchemaResponse::success(v),
+                    Ok(item_val_inner) => AiSchemaResponse::success(item_val_inner),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4477,14 +4527,14 @@ impl AiSchemaProtocol {
                     Ok((custom_result, _)) => {
                         let snap: AiRuntimeSnapshot = Self::snapshot_with_hooks(app, false, hooks);
                         match to_value(snap) {
-                            Ok(mut v) => {
+                            Ok(mut item_val_local) => {
                                 if let Some(extra) = custom_result
-                                    && let Some(obj) = v.as_object_mut()
+                                    && let Some(obj) = item_val_local.as_object_mut()
                                 {
                                     let _: Option<Value> =
                                         obj.insert(CONTROL_RESULT_FIELD.to_string(), extra);
                                 }
-                                AiSchemaResponse::success(v)
+                                AiSchemaResponse::success(item_val_local)
                             }
                             Err(err) => AiSchemaResponse::failure(err.to_string()),
                         }
@@ -4500,7 +4550,7 @@ impl AiSchemaProtocol {
                 let report: AiBatchReport =
                     Self::execute_batch(app, actions, step_after_each, include_snapshot, hooks);
                 match to_value(report) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_cur) => AiSchemaResponse::success_v2(item_val_cur),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4508,7 +4558,7 @@ impl AiSchemaProtocol {
                 let mut auto: UiAutomator<'_> = UiAutomator::new(app);
                 let report: UiTestReport = auto.run_script(&script);
                 match to_value(report) {
-                    Ok(v) => AiSchemaResponse::success(v),
+                    Ok(item_val_slot) => AiSchemaResponse::success(item_val_slot),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4530,7 +4580,7 @@ impl AiSchemaProtocol {
                 let replayer: UiE2eReplayer = UiE2eReplayer::for_build(eff_build);
                 let result: UiE2eResultV1 = replayer.replay_once(app, &flow, eff_run_id);
                 match to_value(result) {
-                    Ok(v) => AiSchemaResponse::success_v2(v),
+                    Ok(item_val_2) => AiSchemaResponse::success_v2(item_val_2),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
@@ -4560,12 +4610,21 @@ impl AiSchemaProtocol {
                 None => Value::Null,
             },
         );
-        let mut vp: Map<String, Value> = Map::new();
-        let _: Option<Value> = vp.insert("width".to_string(), Value::from(ws.get_logical_width()));
+        let mut label_str: Map<String, Value> = Map::new();
+        let _: Option<Value> = label_str.insert(
+            CONFIG_FIELD_WIDTH.to_string(),
+            Value::from(ws.get_logical_width()),
+        );
+        let _: Option<Value> = label_str.insert(
+            CONFIG_FIELD_HEIGHT.to_string(),
+            Value::from(ws.get_logical_height()),
+        );
+        let _: Option<Value> = label_str.insert(
+            CONFIG_FIELD_SCALE.to_string(),
+            Value::from(ws.get_scale_factor()),
+        );
         let _: Option<Value> =
-            vp.insert("height".to_string(), Value::from(ws.get_logical_height()));
-        let _: Option<Value> = vp.insert("scale".to_string(), Value::from(ws.get_scale_factor()));
-        let _: Option<Value> = out.insert(CONFIG_KEY_VIEWPORT.to_string(), Value::Object(vp));
+            out.insert(CONFIG_KEY_VIEWPORT.to_string(), Value::Object(label_str));
         let _: Option<Value> = out.insert(
             CONFIG_KEY_THEME_MODE.to_string(),
             Value::String(
@@ -4592,10 +4651,11 @@ impl AiSchemaProtocol {
             let _: Option<Value> =
                 out.insert(CONFIG_KEY_THEME_SCHEME.to_string(), Value::String(scheme));
         }
-        if let Some(Value::Object(host_map)) = hooks.and_then(|h: &AiAppHooks| h.read_config(keys))
+        if let Some(Value::Object(host_map)) =
+            hooks.and_then(|height_val: &AiAppHooks| height_val.read_config(keys))
         {
-            for (k, v) in host_map.into_iter() {
-                let _: Option<Value> = out.insert(k, v);
+            for (entry_index, item_val) in host_map.into_iter() {
+                let _: Option<Value> = out.insert(entry_index, item_val);
             }
         }
         if keys.is_empty() {
@@ -4603,9 +4663,9 @@ impl AiSchemaProtocol {
         }
         let wanted: HashSet<&str> = keys.iter().map(String::as_str).collect();
         let mut filtered: Map<String, Value> = Map::new();
-        for (k, v) in out.into_iter() {
-            if wanted.contains(k.as_str()) {
-                let _: Option<Value> = filtered.insert(k, v);
+        for (axis_index, tex_v) in out.into_iter() {
+            if wanted.contains(axis_index.as_str()) {
+                let _: Option<Value> = filtered.insert(axis_index, tex_v);
             }
         }
         Value::Object(filtered)
@@ -4632,11 +4692,15 @@ impl AiSchemaProtocol {
         if key == CONFIG_KEY_FPS_LIMIT {
             let limit: Option<u32> = if value.is_null() {
                 None
-            } else if let Some(n) = value.as_u64() {
-                if n == 0 { None } else { Some(n as u32) }
+            } else if let Some(item_count) = value.as_u64() {
+                if item_count == 0 {
+                    None
+                } else {
+                    Some(item_count as u32)
+                }
             } else {
                 return Err(AutomationError::RuntimeError(
-                    "fps_limit expects null or unsigned integer".to_string(),
+                    ERR_FPS_LIMIT_TYPE.to_string(),
                 ));
             };
             app.set_fps_limit(limit);
@@ -4647,27 +4711,19 @@ impl AiSchemaProtocol {
         }
         if key == CONFIG_KEY_VIEWPORT {
             let width: u32 = value
-                .get("width")
+                .get(CONFIG_FIELD_WIDTH)
                 .and_then(Value::as_u64)
-                .map(|w: u64| w as u32)
-                .ok_or_else(|| {
-                    AutomationError::RuntimeError(
-                        "viewport expects object with numeric width and height".to_string(),
-                    )
-                })?;
+                .map(|width_val: u64| width_val as u32)
+                .ok_or_else(|| AutomationError::RuntimeError(ERR_VIEWPORT_TYPE.to_string()))?;
             let height: u32 = value
-                .get("height")
+                .get(CONFIG_FIELD_HEIGHT)
                 .and_then(Value::as_u64)
-                .map(|h: u64| h as u32)
-                .ok_or_else(|| {
-                    AutomationError::RuntimeError(
-                        "viewport expects object with numeric width and height".to_string(),
-                    )
-                })?;
+                .map(|height_val: u64| height_val as u32)
+                .ok_or_else(|| AutomationError::RuntimeError(ERR_VIEWPORT_TYPE.to_string()))?;
             let scale: f32 = value
-                .get("scale")
+                .get(CONFIG_FIELD_SCALE)
                 .and_then(Value::as_f64)
-                .map(|s: f64| s as f32)
+                .map(|source_val: f64| source_val as f32)
                 .unwrap_or_else(|| app.get_window_state().get_scale_factor());
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::Resized(
@@ -4677,24 +4733,26 @@ impl AiSchemaProtocol {
                 scale,
             ));
             let mut res: Map<String, Value> = Map::new();
-            let _: Option<Value> = res.insert("width".to_string(), Value::from(width.max(64)));
-            let _: Option<Value> = res.insert("height".to_string(), Value::from(height.max(64)));
-            let _: Option<Value> = res.insert("scale".to_string(), Value::from(scale));
+            let _: Option<Value> =
+                res.insert(CONFIG_FIELD_WIDTH.to_string(), Value::from(width.max(64)));
+            let _: Option<Value> =
+                res.insert(CONFIG_FIELD_HEIGHT.to_string(), Value::from(height.max(64)));
+            let _: Option<Value> = res.insert(CONFIG_FIELD_SCALE.to_string(), Value::from(scale));
             return Ok(Value::Object(res));
         }
-        if let Some(h) = hooks
-            && h.has_config_handler()
+        if let Some(span_height) = hooks
+            && span_height.has_config_handler()
         {
-            return h
+            return span_height
                 .invoke_set_config(key, value)
                 .map_err(AutomationError::RuntimeError);
         }
         if key == CONFIG_KEY_ROUTE {
-            let route: &str = value.as_str().ok_or_else(|| {
-                AutomationError::RuntimeError("route expects a string value".to_string())
-            })?;
+            let route: &str = value
+                .as_str()
+                .ok_or_else(|| AutomationError::RuntimeError(ERR_ROUTE_TYPE.to_string()))?;
             return match hooks {
-                Some(h) => h
+                Some(half_extent) => half_extent
                     .invoke_navigate(route)
                     .map(|()| Value::String(route.to_string()))
                     .map_err(AutomationError::RuntimeError),
@@ -4704,11 +4762,11 @@ impl AiSchemaProtocol {
             };
         }
         if key == CONFIG_KEY_THEME_SCHEME {
-            let scheme: &str = value.as_str().ok_or_else(|| {
-                AutomationError::RuntimeError("theme.scheme expects a string value".to_string())
-            })?;
+            let scheme: &str = value
+                .as_str()
+                .ok_or_else(|| AutomationError::RuntimeError(ERR_THEME_SCHEME_TYPE.to_string()))?;
             return match hooks {
-                Some(h) => h
+                Some(height_val_primary) => height_val_primary
                     .invoke_set_theme(Some(scheme), None)
                     .map(|()| Value::String(scheme.to_string()))
                     .map_err(AutomationError::RuntimeError),
@@ -4716,11 +4774,11 @@ impl AiSchemaProtocol {
             };
         }
         if key == CONFIG_KEY_THEME_MODE {
-            let mode: &str = value.as_str().ok_or_else(|| {
-                AutomationError::RuntimeError("theme.mode expects a string value".to_string())
-            })?;
+            let mode: &str = value
+                .as_str()
+                .ok_or_else(|| AutomationError::RuntimeError(ERR_THEME_MODE_TYPE.to_string()))?;
             return match hooks {
-                Some(h) => h
+                Some(height_val_secondary) => height_val_secondary
                     .invoke_set_theme(None, Some(mode))
                     .map(|()| Value::String(mode.to_string()))
                     .map_err(AutomationError::RuntimeError),
@@ -4763,8 +4821,8 @@ impl AiSchemaProtocol {
             AiAction::Click { selector } => UiAutomator::new(app)
                 .click(&selector)
                 .map(|_: FrameStats| (None, false)),
-            AiAction::ClickAt { x, y } => UiAutomator::new(app)
-                .click_at(x, y)
+            AiAction::ClickAt { x: pos_x, y: pos_y } => UiAutomator::new(app)
+                .click_at(pos_x, pos_y)
                 .map(|_: FrameStats| (None, false)),
             AiAction::DoubleClick { selector } => UiAutomator::new(app)
                 .double_click(&selector)
@@ -4794,13 +4852,13 @@ impl AiSchemaProtocol {
                 .map(|_: FrameStats| (None, false)),
             AiAction::Gesture {
                 gesture,
-                x,
-                y,
+                x: coord_x,
+                y: coord_y,
                 dx,
                 dy,
                 scale,
             } => UiAutomator::new(app)
-                .gesture(gesture, x, y, dx, dy, scale)
+                .gesture(gesture, coord_x, coord_y, dx, dy, scale)
                 .map(|_: FrameStats| (None, false)),
             AiAction::Scroll { selector, dx, dy } => UiAutomator::new(app)
                 .scroll(&selector, dx, dy)
@@ -4845,8 +4903,9 @@ impl AiSchemaProtocol {
                 }
             }
             AiAction::Navigate { route } => match hooks {
-                Some(h) => {
-                    h.invoke_navigate(&route)
+                Some(height_val) => {
+                    height_val
+                        .invoke_navigate(&route)
                         .map_err(AutomationError::RuntimeError)?;
                     if defer_step {
                         Ok((None, true))
@@ -4862,18 +4921,20 @@ impl AiSchemaProtocol {
             },
             AiAction::SetTheme { scheme, mode } => {
                 match hooks {
-                    Some(h) => {
-                        h.invoke_set_theme(scheme.as_deref(), mode.as_deref())
+                    Some(span_height) => {
+                        span_height
+                            .invoke_set_theme(scheme.as_deref(), mode.as_deref())
                             .map_err(AutomationError::RuntimeError)?;
                     }
                     None => {
-                        if let Some(m) = mode.as_deref() {
+                        if let Some(matrix_elems) = mode.as_deref() {
                             let wid: WindowId = app.get_window_state().get_id();
-                            let parsed: ThemeMode = if m.eq_ignore_ascii_case(THEME_MODE_DARK) {
-                                ThemeMode::Dark
-                            } else {
-                                ThemeMode::Light
-                            };
+                            let parsed: ThemeMode =
+                                if matrix_elems.eq_ignore_ascii_case(THEME_MODE_DARK) {
+                                    ThemeMode::Dark
+                                } else {
+                                    ThemeMode::Light
+                                };
                             app.dispatch_window_event(WindowEvent::ThemeChanged(wid, parsed));
                         } else {
                             return Err(AutomationError::RuntimeError(
@@ -4917,7 +4978,7 @@ impl AiSchemaProtocol {
                 }
             }
             AiAction::GameControl { command, payload } => match hooks {
-                Some(h) => h
+                Some(half_extent) => half_extent
                     .invoke_game_control(&command, &payload)
                     .map_err(AutomationError::RuntimeError)
                     .and_then(|val: Value| {
@@ -5071,8 +5132,8 @@ impl AiSchemaProtocol {
     pub fn parse_protocol_uri(uri: &str) -> Option<AiSchemaRequest> {
         let trimmed: &str = uri.trim();
         let rest: &str = trimmed
-            .strip_prefix("euv://automation/")
-            .or_else(|| trimmed.strip_prefix("euv://control/"))?;
+            .strip_prefix(URI_PREFIX_AUTOMATION)
+            .or_else(|| trimmed.strip_prefix(URI_PREFIX_CONTROL))?;
         let (path_part, query_part): (&str, &str) = rest.split_once('?').unwrap_or((rest, ""));
         let command: &str = path_part.trim_matches('/');
         let mut params: BTreeMap<String, String> = BTreeMap::new();
@@ -5080,46 +5141,89 @@ impl AiSchemaProtocol {
             if pair.is_empty() {
                 continue;
             }
-            if let Some((k, v)) = pair.split_once('=') {
-                let dk: String = Self::percent_decode(k);
-                let dv: String = Self::percent_decode(v);
+            if let Some((entry_index, item_val)) = pair.split_once('=') {
+                let dk: String = Self::percent_decode(entry_index);
+                let dv: String = Self::percent_decode(item_val);
                 if !dk.is_empty() {
                     let _: Option<String> = params.insert(dk, dv);
                 }
             }
         }
         match command {
-            "request" => {
-                let raw_json: &String = params.get("json")?;
+            URI_CMD_REQUEST => {
+                let raw_json: &String = params.get(URI_PARAM_JSON)?;
                 from_str::<AiSchemaRequest>(raw_json).ok()
             }
-            "get_config" => {
+            URI_CMD_SNAPSHOT => Some(AiSchemaRequest::Snapshot {
+                include_layout_tree: params
+                    .get(URI_PARAM_INCLUDE_LAYOUT_TREE)
+                    .map(|val: &String| val != URI_BOOL_FALSE && val != URI_BOOL_ZERO)
+                    .unwrap_or(true),
+            }),
+            URI_CMD_SNAPSHOT_V2 => Some(AiSchemaRequest::SnapshotV2 {
+                include_layout_tree: params
+                    .get(URI_PARAM_INCLUDE_LAYOUT_TREE)
+                    .map(|val: &String| val != URI_BOOL_FALSE && val != URI_BOOL_ZERO)
+                    .unwrap_or(true),
+                include_rgba_hash: params
+                    .get(URI_PARAM_INCLUDE_RGBA_HASH)
+                    .map(|val: &String| val == URI_BOOL_TRUE || val == URI_BOOL_ONE)
+                    .unwrap_or(false),
+            }),
+            URI_CMD_QUERY => {
+                let selector: UiSelector = if let Some(tid) = params.get(URI_PARAM_TEST_ID) {
+                    UiSelector::test_id(tid)
+                } else if let Some(skey) = params.get(URI_PARAM_STABLE_KEY) {
+                    UiSelector::stable_key(skey)
+                } else if let Some(label_text) = params.get(URI_PARAM_LABEL) {
+                    UiSelector::a11y_label(label_text)
+                } else {
+                    let txt: &String = params.get(URI_PARAM_TEXT)?;
+                    UiSelector::text(txt)
+                };
+                Some(AiSchemaRequest::QueryNodes { selector })
+            }
+            URI_CMD_CLICK => {
+                let selector: UiSelector = if let Some(tid) = params.get(URI_PARAM_TEST_ID) {
+                    UiSelector::test_id(tid)
+                } else if let Some(skey) = params.get(URI_PARAM_STABLE_KEY) {
+                    UiSelector::stable_key(skey)
+                } else {
+                    let caption_label: &String = params.get(URI_PARAM_LABEL)?;
+                    UiSelector::a11y_label(caption_label)
+                };
+                Some(AiSchemaRequest::ExecuteAction {
+                    action: AiAction::Click { selector },
+                })
+            }
+            URI_CMD_GET_CONFIG => {
                 let keys: Vec<String> = params
-                    .get("keys")
-                    .map(|s: &String| {
-                        s.split(',')
+                    .get(URI_PARAM_KEYS)
+                    .map(|label_str: &String| {
+                        label_str
+                            .split(',')
                             .map(str::trim)
-                            .filter(|k: &&str| !k.is_empty())
+                            .filter(|axis_index: &&str| !axis_index.is_empty())
                             .map(str::to_string)
                             .collect()
                     })
                     .unwrap_or_default();
                 Some(AiSchemaRequest::GetConfig { keys })
             }
-            "navigate" => {
-                let route: String = params.get("route")?.clone();
+            URI_CMD_NAVIGATE => {
+                let route: String = params.get(URI_PARAM_ROUTE)?.clone();
                 Some(AiSchemaRequest::ExecuteAction {
                     action: AiAction::Navigate { route },
                 })
             }
-            "config" => {
+            URI_CMD_CONFIG => {
                 if params.is_empty() {
                     return Some(AiSchemaRequest::GetConfig { keys: Vec::new() });
                 }
                 let mut entries: BTreeMap<String, Value> = BTreeMap::new();
-                for (k, v) in params.into_iter() {
-                    let parsed: Value = from_str::<Value>(&v).unwrap_or(Value::String(v));
-                    let _: Option<Value> = entries.insert(k, parsed);
+                for (key_val, tex_v) in params.into_iter() {
+                    let parsed: Value = from_str::<Value>(&tex_v).unwrap_or(Value::String(tex_v));
+                    let _: Option<Value> = entries.insert(key_val, parsed);
                 }
                 Some(AiSchemaRequest::ExecuteAction {
                     action: AiAction::ApplyConfig { entries },
@@ -5142,27 +5246,27 @@ impl AiSchemaProtocol {
     fn percent_decode(input: &str) -> String {
         let bytes: &[u8] = input.as_bytes();
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-        let mut i: usize = 0;
-        while i < bytes.len() {
-            match bytes[i] {
+        let mut item_index: usize = 0;
+        while item_index < bytes.len() {
+            match bytes[item_index] {
                 b'+' => {
                     out.push(b' ');
-                    i += 1;
+                    item_index += 1;
                 }
-                b'%' if i + 2 < bytes.len() => {
-                    let hi: Option<u8> = Self::hex_nibble(bytes[i + 1]);
-                    let lo: Option<u8> = Self::hex_nibble(bytes[i + 2]);
-                    if let (Some(h), Some(l)) = (hi, lo) {
-                        out.push((h << 4) | l);
-                        i += 3;
+                b'%' if item_index + 2 < bytes.len() => {
+                    let hi: Option<u8> = Self::hex_nibble(bytes[item_index + 1]);
+                    let lo: Option<u8> = Self::hex_nibble(bytes[item_index + 2]);
+                    if let (Some(height_val), Some(line_item)) = (hi, lo) {
+                        out.push((height_val << 4) | line_item);
+                        item_index += 3;
                     } else {
                         out.push(b'%');
-                        i += 1;
+                        item_index += 1;
                     }
                 }
                 other => {
                     out.push(other);
-                    i += 1;
+                    item_index += 1;
                 }
             }
         }
@@ -5179,11 +5283,11 @@ impl AiSchemaProtocol {
     ///
     /// - `Option<u8>` - Numeric value `0..=15` when valid hex.
     #[must_use]
-    fn hex_nibble(b: u8) -> Option<u8> {
-        match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
+    fn hex_nibble(blue_val: u8) -> Option<u8> {
+        match blue_val {
+            b'0'..=b'9' => Some(blue_val - b'0'),
+            b'a'..=b'f' => Some(blue_val - b'a' + 10),
+            b'A'..=b'F' => Some(blue_val - b'A' + 10),
             _ => None,
         }
     }

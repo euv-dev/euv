@@ -12,7 +12,7 @@ use super::*;
 #[must_use]
 pub(crate) fn contrast_ink_for(bg: Color) -> Color {
     let lum: u32 =
-        (bg.get_r() as u32) * 299 + (bg.get_g() as u32) * 587 + (bg.get_b() as u32) * 114;
+        (bg.get_red() as u32) * 299 + (bg.get_green() as u32) * 587 + (bg.get_blue() as u32) * 114;
     if lum < 145_000 {
         Color::hex(0xFFFFFF)
     } else {
@@ -32,7 +32,7 @@ pub(crate) fn contrast_ink_for(bg: Color) -> Color {
 /// - `f32` - Dash length in logical pixels.
 /// - `f32` - Gap length in logical pixels.
 pub(crate) fn draw_dashed_line(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     from: Point,
     to: Point,
     color: Color,
@@ -52,7 +52,7 @@ pub(crate) fn draw_dashed_line(
     let mut dist: f32 = 0.0;
     while dist < total_len {
         let end_d: f32 = (dist + dash).min(total_len);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(from.get_x() + ux * dist, from.get_y() + uy * dist),
             to: Point::new(from.get_x() + ux * end_d, from.get_y() + uy * end_d),
             color,
@@ -72,7 +72,7 @@ pub(crate) fn draw_dashed_line(
 /// - `f32` - Stroke width.
 /// - `bool` - When `true`, strokes with dashes.
 pub(crate) fn draw_polyline(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     pts: &[Point],
     color: Color,
     width: f32,
@@ -81,21 +81,21 @@ pub(crate) fn draw_polyline(
     if pts.len() < 2 {
         return;
     }
-    for i in 0..(pts.len() - 1) {
+    for item_index in 0..(pts.len() - 1) {
         if dashed {
             draw_dashed_line(
-                dl,
-                pts[i],
-                pts[i + 1],
+                display_list,
+                pts[item_index],
+                pts[item_index + 1],
                 color,
                 width,
                 DRAW_DASH_LEN,
                 DRAW_GAP_LEN,
             );
         } else {
-            dl.push(DrawCommand::Line {
-                from: pts[i],
-                to: pts[i + 1],
+            display_list.push(DrawCommand::Line {
+                from: pts[item_index],
+                to: pts[item_index + 1],
                 color,
                 width,
             });
@@ -119,28 +119,36 @@ pub(crate) fn sample_catmull_rom(pts: &[Point], steps: usize) -> Vec<Point> {
         return pts.to_vec();
     }
     let segs: usize = steps.max(2);
-    let n: usize = pts.len();
-    let mut out: Vec<Point> = Vec::with_capacity((n - 1) * segs + 1);
-    for i in 0..(n - 1) {
-        let p0: Point = if i == 0 { pts[0] } else { pts[i - 1] };
-        let p1: Point = pts[i];
-        let p2: Point = pts[i + 1];
-        let p3: Point = if i + 2 < n { pts[i + 2] } else { pts[n - 1] };
-        for s in 0..segs {
-            let t: f32 = (s as f32) / (segs as f32);
-            let t2: f32 = t * t;
-            let t3: f32 = t2 * t;
-            let x: f32 = 0.5
+    let item_count: usize = pts.len();
+    let mut out: Vec<Point> = Vec::with_capacity((item_count - 1) * segs + 1);
+    for item_index in 0..(item_count - 1) {
+        let p0: Point = if item_index == 0 {
+            pts[0]
+        } else {
+            pts[item_index - 1]
+        };
+        let p1: Point = pts[item_index];
+        let p2: Point = pts[item_index + 1];
+        let p3: Point = if item_index + 2 < item_count {
+            pts[item_index + 2]
+        } else {
+            pts[item_count - 1]
+        };
+        for source_val in 0..segs {
+            let blend_factor: f32 = (source_val as f32) / (segs as f32);
+            let t2: f32 = blend_factor * blend_factor;
+            let t3: f32 = t2 * blend_factor;
+            let pos_x: f32 = 0.5
                 * ((2.0 * p1.get_x())
-                    + (-p0.get_x() + p2.get_x()) * t
+                    + (-p0.get_x() + p2.get_x()) * blend_factor
                     + (2.0 * p0.get_x() - 5.0 * p1.get_x() + 4.0 * p2.get_x() - p3.get_x()) * t2
                     + (-p0.get_x() + 3.0 * p1.get_x() - 3.0 * p2.get_x() + p3.get_x()) * t3);
-            let y: f32 = 0.5
+            let pos_y: f32 = 0.5
                 * ((2.0 * p1.get_y())
-                    + (-p0.get_y() + p2.get_y()) * t
+                    + (-p0.get_y() + p2.get_y()) * blend_factor
                     + (2.0 * p0.get_y() - 5.0 * p1.get_y() + 4.0 * p2.get_y() - p3.get_y()) * t2
                     + (-p0.get_y() + 3.0 * p1.get_y() - 3.0 * p2.get_y() + p3.get_y()) * t3);
-            out.push(Point::new(x, y));
+            out.push(Point::new(pos_x, pos_y));
         }
     }
     if let Some(&last) = pts.last() {
@@ -165,12 +173,16 @@ pub(crate) fn sample_catmull_rom(pts: &[Point], steps: usize) -> Vec<Point> {
 pub(crate) fn sample_quad_bezier(p0: Point, ctrl: Point, p2: Point, steps: usize) -> Vec<Point> {
     let segs: usize = steps.max(4);
     let mut out: Vec<Point> = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let t: f32 = (i as f32) / (segs as f32);
-        let u: f32 = 1.0 - t;
-        let x: f32 = u * u * p0.get_x() + 2.0 * u * t * ctrl.get_x() + t * t * p2.get_x();
-        let y: f32 = u * u * p0.get_y() + 2.0 * u * t * ctrl.get_y() + t * t * p2.get_y();
-        out.push(Point::new(x, y));
+    for item_index in 0..=segs {
+        let blend_factor: f32 = (item_index as f32) / (segs as f32);
+        let tex_u: f32 = 1.0 - blend_factor;
+        let pos_x: f32 = tex_u * tex_u * p0.get_x()
+            + 2.0 * tex_u * blend_factor * ctrl.get_x()
+            + blend_factor * blend_factor * p2.get_x();
+        let pos_y: f32 = tex_u * tex_u * p0.get_y()
+            + 2.0 * tex_u * blend_factor * ctrl.get_y()
+            + blend_factor * blend_factor * p2.get_y();
+        out.push(Point::new(pos_x, pos_y));
     }
     out
 }
@@ -198,20 +210,20 @@ pub(crate) fn sample_cubic_bezier(
 ) -> Vec<Point> {
     let segs: usize = steps.max(4);
     let mut out: Vec<Point> = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let t: f32 = (i as f32) / (segs as f32);
-        let u: f32 = 1.0 - t;
-        let u2: f32 = u * u;
-        let t2: f32 = t * t;
-        let x: f32 = u2 * u * p0.get_x()
-            + 3.0 * u2 * t * c1.get_x()
-            + 3.0 * u * t2 * c2.get_x()
-            + t2 * t * p3.get_x();
-        let y: f32 = u2 * u * p0.get_y()
-            + 3.0 * u2 * t * c1.get_y()
-            + 3.0 * u * t2 * c2.get_y()
-            + t2 * t * p3.get_y();
-        out.push(Point::new(x, y));
+    for item_index in 0..=segs {
+        let blend_factor: f32 = (item_index as f32) / (segs as f32);
+        let tex_u: f32 = 1.0 - blend_factor;
+        let u2: f32 = tex_u * tex_u;
+        let t2: f32 = blend_factor * blend_factor;
+        let pos_x: f32 = u2 * tex_u * p0.get_x()
+            + 3.0 * u2 * blend_factor * c1.get_x()
+            + 3.0 * tex_u * t2 * c2.get_x()
+            + t2 * blend_factor * p3.get_x();
+        let pos_y: f32 = u2 * tex_u * p0.get_y()
+            + 3.0 * u2 * blend_factor * c1.get_y()
+            + 3.0 * tex_u * t2 * c2.get_y()
+            + t2 * blend_factor * p3.get_y();
+        out.push(Point::new(pos_x, pos_y));
     }
     out
 }
@@ -223,7 +235,7 @@ pub(crate) fn sample_cubic_bezier(
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `&[Point]` - Closed polygon perimeter vertices.
 /// - `Color` - Interior fill color.
-pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Color) {
+pub(crate) fn draw_polygon_fill(display_list: &mut DisplayList, poly: &[Point], color: Color) {
     if poly.len() < 3 {
         return;
     }
@@ -241,10 +253,11 @@ pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Col
         return;
     }
     let mut signed_area: f32 = 0.0;
-    for i in 0..pts.len() {
-        let a: Point = pts[i];
-        let b: Point = pts[(i + 1) % pts.len()];
-        signed_area += a.get_x() * b.get_y() - b.get_x() * a.get_y();
+    for item_index in 0..pts.len() {
+        let point_coords: Point = pts[item_index];
+        let cursor_point: Point = pts[(item_index + 1) % pts.len()];
+        signed_area += point_coords.get_x() * cursor_point.get_y()
+            - cursor_point.get_x() * point_coords.get_y();
     }
     if signed_area < 0.0 {
         pts.reverse();
@@ -255,18 +268,21 @@ pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Col
         guard += 1;
         let len: usize = pts.len();
         let mut clipped: bool = false;
-        for i in 0..len {
-            let prev: Point = pts[(i + len - 1) % len];
-            let curr: Point = pts[i];
-            let next: Point = pts[(i + 1) % len];
+        for outer_index in 0..len {
+            let prev: Point = pts[(outer_index + len - 1) % len];
+            let curr: Point = pts[outer_index];
+            let next: Point = pts[(outer_index + 1) % len];
             let cross: f32 = (curr.get_x() - prev.get_x()) * (next.get_y() - prev.get_y())
                 - (curr.get_y() - prev.get_y()) * (next.get_x() - prev.get_x());
             if cross <= 1e-5 {
                 continue;
             }
             let mut has_inside: bool = false;
-            for (j, &probe) in pts.iter().enumerate() {
-                if j == i || j == (i + len - 1) % len || j == (i + 1) % len {
+            for (inner_index, &probe) in pts.iter().enumerate() {
+                if inner_index == outer_index
+                    || inner_index == (outer_index + len - 1) % len
+                    || inner_index == (outer_index + 1) % len
+                {
                     continue;
                 }
                 if point_in_triangle(probe, prev, curr, next) {
@@ -275,13 +291,13 @@ pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Col
                 }
             }
             if !has_inside {
-                dl.push(DrawCommand::Triangle {
+                display_list.push(DrawCommand::Triangle {
                     p0: prev,
                     p1: curr,
                     p2: next,
                     color,
                 });
-                let _: Point = pts.remove(i);
+                let _: Point = pts.remove(outer_index);
                 clipped = true;
                 break;
             }
@@ -292,11 +308,11 @@ pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Col
     }
     if pts.len() >= 3 {
         let anchor: Point = pts[0];
-        for i in 1..(pts.len() - 1) {
-            dl.push(DrawCommand::Triangle {
+        for step_index in 1..(pts.len() - 1) {
+            display_list.push(DrawCommand::Triangle {
                 p0: anchor,
-                p1: pts[i],
-                p2: pts[i + 1],
+                p1: pts[step_index],
+                p2: pts[step_index + 1],
                 color,
             });
         }
@@ -316,13 +332,23 @@ pub(crate) fn draw_polygon_fill(dl: &mut DisplayList, poly: &[Point], color: Col
 ///
 /// - `bool` - True if `p` lies within the triangle.
 #[must_use]
-fn point_in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool {
-    let c1: f32 = (b.get_x() - a.get_x()) * (p.get_y() - a.get_y())
-        - (b.get_y() - a.get_y()) * (p.get_x() - a.get_x());
-    let c2: f32 = (c.get_x() - b.get_x()) * (p.get_y() - b.get_y())
-        - (c.get_y() - b.get_y()) * (p.get_x() - b.get_x());
-    let c3: f32 = (a.get_x() - c.get_x()) * (p.get_y() - c.get_y())
-        - (a.get_y() - c.get_y()) * (p.get_x() - c.get_x());
+fn point_in_triangle(
+    point_coords: Point,
+    cursor_point: Point,
+    sample_point: Point,
+    char_item: Point,
+) -> bool {
+    let c1: f32 = (sample_point.get_x() - cursor_point.get_x())
+        * (point_coords.get_y() - cursor_point.get_y())
+        - (sample_point.get_y() - cursor_point.get_y())
+            * (point_coords.get_x() - cursor_point.get_x());
+    let c2: f32 = (char_item.get_x() - sample_point.get_x())
+        * (point_coords.get_y() - sample_point.get_y())
+        - (char_item.get_y() - sample_point.get_y())
+            * (point_coords.get_x() - sample_point.get_x());
+    let c3: f32 = (cursor_point.get_x() - char_item.get_x())
+        * (point_coords.get_y() - char_item.get_y())
+        - (cursor_point.get_y() - char_item.get_y()) * (point_coords.get_x() - char_item.get_x());
     let has_neg: bool = (c1 < -1e-4) || (c2 < -1e-4) || (c3 < -1e-4);
     let has_pos: bool = (c1 > 1e-4) || (c2 > 1e-4) || (c3 > 1e-4);
     !(has_neg && has_pos)
@@ -336,14 +362,19 @@ fn point_in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool {
 /// - `&[Point]` - Closed polygon vertices.
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width in logical pixels.
-pub(crate) fn draw_polygon_stroke(dl: &mut DisplayList, poly: &[Point], color: Color, width: f32) {
+pub(crate) fn draw_polygon_stroke(
+    display_list: &mut DisplayList,
+    poly: &[Point],
+    color: Color,
+    width: f32,
+) {
     if poly.len() < 2 {
         return;
     }
-    for i in 0..poly.len() {
-        dl.push(DrawCommand::Line {
-            from: poly[i],
-            to: poly[(i + 1) % poly.len()],
+    for item_index in 0..poly.len() {
+        display_list.push(DrawCommand::Line {
+            from: poly[item_index],
+            to: poly[(item_index + 1) % poly.len()],
             color,
             width,
         });
@@ -359,27 +390,27 @@ pub(crate) fn draw_polygon_stroke(dl: &mut DisplayList, poly: &[Point], color: C
 /// - `&[Point]` - Lower boundary vertices (same length as `top`).
 /// - `Color` - Ribbon fill color.
 pub(crate) fn draw_ribbon_fill(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     top: &[Point],
     bottom: &[Point],
     color: Color,
 ) {
-    let n: usize = top.len().min(bottom.len());
-    if n < 2 {
+    let item_count: usize = top.len().min(bottom.len());
+    if item_count < 2 {
         return;
     }
-    for i in 0..(n - 1) {
-        let t0: Point = top[i];
-        let t1: Point = top[i + 1];
-        let b0: Point = bottom[i];
-        let b1: Point = bottom[i + 1];
-        dl.push(DrawCommand::Triangle {
+    for item_index in 0..(item_count - 1) {
+        let t0: Point = top[item_index];
+        let t1: Point = top[item_index + 1];
+        let b0: Point = bottom[item_index];
+        let b1: Point = bottom[item_index + 1];
+        display_list.push(DrawCommand::Triangle {
             p0: t0,
             p1: t1,
             p2: b1,
             color,
         });
-        dl.push(DrawCommand::Triangle {
+        display_list.push(DrawCommand::Triangle {
             p0: t0,
             p1: b1,
             p2: b0,
@@ -400,7 +431,7 @@ pub(crate) fn draw_ribbon_fill(
 /// - `f32` - End angle in radians.
 /// - `Color` - Fill color.
 pub(crate) fn draw_annular_sector(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     center: Point,
     inner_r: f32,
     outer_r: f32,
@@ -416,9 +447,9 @@ pub(crate) fn draw_annular_sector(
         .ceil()
         .max(6.0) as usize;
     let r_in: f32 = inner_r.max(0.0);
-    for i in 0..steps {
-        let a0: f32 = start_rad + sweep * ((i as f32) / (steps as f32));
-        let a1: f32 = start_rad + sweep * (((i + 1) as f32) / (steps as f32));
+    for item_index in 0..steps {
+        let a0: f32 = start_rad + sweep * ((item_index as f32) / (steps as f32));
+        let a1: f32 = start_rad + sweep * (((item_index + 1) as f32) / (steps as f32));
         let o0: Point = Point::new(
             center.get_x() + outer_r * a0.cos(),
             center.get_y() + outer_r * a0.sin(),
@@ -428,7 +459,7 @@ pub(crate) fn draw_annular_sector(
             center.get_y() + outer_r * a1.sin(),
         );
         if r_in < 0.5 {
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: center,
                 p1: o0,
                 p2: o1,
@@ -443,13 +474,13 @@ pub(crate) fn draw_annular_sector(
                 center.get_x() + r_in * a1.cos(),
                 center.get_y() + r_in * a1.sin(),
             );
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: i0,
                 p1: o0,
                 p2: o1,
                 color,
             });
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: i0,
                 p1: o1,
                 p2: i1,
@@ -469,21 +500,21 @@ pub(crate) fn draw_annular_sector(
 /// - `Color` - Fill color.
 /// - `Border` - Optional circular stroke border.
 pub(crate) fn draw_exact_circle(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     center: Point,
     radius: f32,
     color: Color,
     border: Border,
 ) {
-    let r: f32 = radius.max(0.0);
-    if r <= 0.25 {
+    let red_val: f32 = radius.max(0.0);
+    if red_val <= 0.25 {
         return;
     }
-    let dia: f32 = r * 2.0;
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(center.get_x() - r, center.get_y() - r, dia, dia),
+    let dia: f32 = red_val * 2.0;
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(center.get_x() - red_val, center.get_y() - red_val, dia, dia),
         color,
-        radius: CornerRadius::all(r),
+        radius: CornerRadius::all(red_val),
         border,
     });
 }
@@ -500,7 +531,7 @@ pub(crate) fn draw_exact_circle(
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width in logical pixels.
 pub(crate) fn draw_arc_stroke(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     center: Point,
     radius: f32,
     start_rad: f32,
@@ -514,7 +545,7 @@ pub(crate) fn draw_arc_stroke(
     }
     if sweep.abs() >= TAU - 1e-3 {
         draw_exact_circle(
-            dl,
+            display_list,
             center,
             radius,
             COLOR_TRANSPARENT,
@@ -529,13 +560,13 @@ pub(crate) fn draw_arc_stroke(
         center.get_x() + radius * start_rad.cos(),
         center.get_y() + radius * start_rad.sin(),
     );
-    for i in 1..=steps {
-        let a: f32 = start_rad + sweep * ((i as f32) / (steps as f32));
+    for item_index in 1..=steps {
+        let alpha_val: f32 = start_rad + sweep * ((item_index as f32) / (steps as f32));
         let cur: Point = Point::new(
-            center.get_x() + radius * a.cos(),
-            center.get_y() + radius * a.sin(),
+            center.get_x() + radius * alpha_val.cos(),
+            center.get_y() + radius * alpha_val.sin(),
         );
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: prev,
             to: cur,
             color,
@@ -556,66 +587,71 @@ pub(crate) fn draw_arc_stroke(
 /// - `Color` - Fill color.
 /// - `Color` - Subtle outline / contrast halo color.
 pub(crate) fn draw_symbol(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     symbol: EuvChartSymbol,
     center: Point,
     radius: f32,
     fill: Color,
     halo: Color,
 ) {
-    let r: f32 = radius.max(1.5);
+    let red_val: f32 = radius.max(1.5);
     let cx: f32 = center.get_x();
     let cy: f32 = center.get_y();
     match symbol {
         EuvChartSymbol::None => {}
         EuvChartSymbol::Circle => {
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center,
-                radius: r + 1.0,
+                radius: red_val + 1.0,
                 color: halo,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center,
-                radius: r,
+                radius: red_val,
                 color: fill,
             });
         }
         EuvChartSymbol::Rect => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(cx - red_val, cy - red_val, red_val * 2.0, red_val * 2.0),
                 color: fill,
                 radius: CornerRadius::all(0.0),
                 border: Border::new(1.0, halo),
             });
         }
         EuvChartSymbol::RoundRect => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(cx - r, cy - r * 0.72, r * 2.0, r * 1.44),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(
+                    cx - red_val,
+                    cy - red_val * 0.72,
+                    red_val * 2.0,
+                    red_val * 1.44,
+                ),
                 color: fill,
-                radius: CornerRadius::all((r * 0.45).max(2.0)),
+                radius: CornerRadius::all((red_val * 0.45).max(2.0)),
                 border: Border::new(1.0, halo),
             });
         }
         EuvChartSymbol::Triangle => {
-            dl.push(DrawCommand::Triangle {
-                p0: Point::new(cx, cy - r * 1.2),
-                p1: Point::new(cx + r * 1.1, cy + r * 0.9),
-                p2: Point::new(cx - r * 1.1, cy + r * 0.9),
+            display_list.push(DrawCommand::Triangle {
+                p0: Point::new(cx, cy - red_val * 1.2),
+                p1: Point::new(cx + red_val * 1.1, cy + red_val * 0.9),
+                p2: Point::new(cx - red_val * 1.1, cy + red_val * 0.9),
                 color: fill,
             });
         }
         EuvChartSymbol::Diamond => {
-            let top: Point = Point::new(cx, cy - r * 1.25);
-            let right: Point = Point::new(cx + r * 1.25, cy);
-            let bottom: Point = Point::new(cx, cy + r * 1.25);
-            let left: Point = Point::new(cx - r * 1.25, cy);
-            dl.push(DrawCommand::Triangle {
+            let top: Point = Point::new(cx, cy - red_val * 1.25);
+            let right: Point = Point::new(cx + red_val * 1.25, cy);
+            let bottom: Point = Point::new(cx, cy + red_val * 1.25);
+            let left: Point = Point::new(cx - red_val * 1.25, cy);
+            display_list.push(DrawCommand::Triangle {
                 p0: top,
                 p1: right,
                 p2: bottom,
                 color: fill,
             });
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: top,
                 p1: bottom,
                 p2: left,
@@ -623,21 +659,21 @@ pub(crate) fn draw_symbol(
             });
         }
         EuvChartSymbol::Pin => {
-            let head: Point = Point::new(cx, cy - r * 1.3);
-            dl.push(DrawCommand::Triangle {
-                p0: Point::new(cx - r * 0.75, cy - r * 0.9),
-                p1: Point::new(cx + r * 0.75, cy - r * 0.9),
+            let head: Point = Point::new(cx, cy - red_val * 1.3);
+            display_list.push(DrawCommand::Triangle {
+                p0: Point::new(cx - red_val * 0.75, cy - red_val * 0.9),
+                p1: Point::new(cx + red_val * 0.75, cy - red_val * 0.9),
                 p2: Point::new(cx, cy),
                 color: fill,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: head,
-                radius: r,
+                radius: red_val,
                 color: fill,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: head,
-                radius: (r * 0.42).max(1.2),
+                radius: (red_val * 0.42).max(1.2),
                 color: halo,
             });
         }
@@ -654,7 +690,7 @@ pub(crate) fn draw_symbol(
 /// - `f32` - Arrowhead barb length in logical pixels.
 /// - `Color` - Fill color.
 pub(crate) fn draw_arrow_head(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     from: Point,
     tip: Point,
     size: f32,
@@ -675,7 +711,7 @@ pub(crate) fn draw_arrow_head(
         tip.get_x() - size * (angle + DRAW_ARROW_ANGLE_RAD).cos(),
         tip.get_y() - size * (angle + DRAW_ARROW_ANGLE_RAD).sin(),
     );
-    dl.push(DrawCommand::Triangle {
+    display_list.push(DrawCommand::Triangle {
         p0: tip,
         p1: left,
         p2: right,
@@ -695,7 +731,7 @@ pub(crate) fn draw_arrow_head(
 /// - `TextAlign` - Horizontal alignment.
 /// - `Color` - Ink color.
 pub(crate) fn draw_label(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     rect: Rect,
     text: String,
     font_size: f32,
@@ -713,7 +749,7 @@ pub(crate) fn draw_label(
         .set_align(align)
         .set_overflow(TextOverflow::Clip)
         .set_color(color);
-    dl.push(DrawCommand::TextRun { rect, text, style });
+    display_list.push(DrawCommand::TextRun { rect, text, style });
 }
 
 /// Emits a crisp compact pill badge centered at `anchor` for mark-line or mark-point labels.
@@ -724,7 +760,12 @@ pub(crate) fn draw_label(
 /// - `Point` - Center anchor point.
 /// - `&str` - Short badge caption.
 /// - `Color` - Pill background color.
-pub(crate) fn draw_pill_badge(dl: &mut DisplayList, anchor: Point, text: &str, bg: Color) {
+pub(crate) fn draw_pill_badge(
+    display_list: &mut DisplayList,
+    anchor: Point,
+    text: &str,
+    bg: Color,
+) {
     if text.is_empty() {
         return;
     }
@@ -736,14 +777,14 @@ pub(crate) fn draw_pill_badge(dl: &mut DisplayList, anchor: Point, text: &str, b
         est_w,
         pill_h,
     );
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect,
         color: bg,
         radius: CornerRadius::all(pill_h * 0.5),
         border: Border::default(),
     });
     draw_label(
-        dl,
+        display_list,
         Rect::new(rect.get_x() + 2.0, rect.get_y() + 2.0, est_w - 4.0, 12.0),
         text.to_string(),
         9.5,

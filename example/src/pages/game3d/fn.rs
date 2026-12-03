@@ -20,25 +20,24 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let import_sig: Signal<u64> = state.get_engine3d_import_queue();
     let status_sig: Signal<String> = state.get_engine3d_import_status();
     let cam_mode_sig: Signal<u8> = state.get_engine3d_camera_mode();
-    let viewport: NodeId = host.mount_viewport(
-        Style::default()
-            .width(Length::Percent(100.0))
-            .height(Length::Percent(100.0)),
-    );
+    let tsr_idx: Signal<usize> = state.get_engine3d_tsr_idx();
+    let atmo_idx: Signal<usize> = state.get_engine3d_atmosphere_idx();
+    let viewport: NodeId = host.mount_viewport(style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    });
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        let h: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(h))
-            .overflow(Overflow::Hidden)
-            .border(
-                live.get_geometry().get_border_width(),
-                live.get_palette().get_border(),
-            )
-            .radius(live.get_geometry().get_radius_md())
+        let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(height_val))
+            Overflow::Hidden
+            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
+            Radius(live.get_geometry().get_radius_md())
+        }
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -82,17 +81,30 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 4 => QualityPreset::Cinematic,
                 _ => QualityPreset::High,
             };
-            let rt: RayTracingMode = match rt_idx.get() {
+            let runtime_ref: RayTracingMode = match rt_idx.get() {
                 0 => RayTracingMode::Off,
                 1 => RayTracingMode::ShadowsOnly,
                 3 => RayTracingMode::FullPathTracedGi,
                 _ => RayTracingMode::ShadowsAndReflections,
             };
             let scale_pct: f32 = res_scale.get();
-            let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(preset);
-            cfg.set_ray_tracing(rt);
-            cfg.set_resolution_scale((scale_pct / 100.0).clamp(0.40, 1.25));
-            let _: bool = quality_sig.set_if_changed(cfg);
+            let t_idx: usize = tsr_idx.get();
+            let mut config_spec: RenderQualityConfig = RenderQualityConfig::from_preset(preset);
+            config_spec.set_ray_tracing(runtime_ref);
+            match t_idx {
+                1 => {
+                    config_spec.set_anti_aliasing(AntiAliasingMode::Tsr);
+                    config_spec.set_resolution_scale(0.67);
+                }
+                2 => {
+                    config_spec.set_anti_aliasing(AntiAliasingMode::Tsr);
+                    config_spec.set_resolution_scale(0.50);
+                }
+                _ => {
+                    config_spec.set_resolution_scale((scale_pct / 100.0).clamp(0.40, 1.25));
+                }
+            }
+            let _: bool = quality_sig.set_if_changed(config_spec);
         })
     });
     let on_switch_cam = move |_: &UiEvent| {
@@ -123,11 +135,12 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_text = move || -> String { status_sig.get() };
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .font_family(FontFamily::Monospace)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let ctrl_left: NodeId =
         mount_game_control_button(BTN_GAME3D_LEFT, &host, KeyCode::ArrowLeft, tokens);
@@ -138,6 +151,10 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let ctrl_right: NodeId =
         mount_game_control_button(BTN_GAME3D_RIGHT, &host, KeyCode::ArrowRight, tokens);
     let mut sync_host_id: NodeId = NodeId::default();
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let main_card: NodeId = view! {
         EuvCard {
             title: GAME3D_CARD_TITLE.to_string()
@@ -145,10 +162,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             subtitle: GAME3D_CARD_SUB
             column {
                 node_ref: sync_host_id
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 { viewport_frame }
                 EuvActionRow {
                     { ctrl_left }
@@ -159,13 +173,13 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                         label: BTN_GAME3D_CAMERA.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_switch_cam
                     }
                     EuvButton {
                         label: BTN_GAME3D_FULLSCREEN.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_open_fs
                     }
                 }
@@ -202,6 +216,25 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 selected: rt_idx
                 tokens: tokens
             }
+            EuvSegmented {
+                options: vec![
+                    GAME3D_TSR_NATIVE.to_string(),
+                    GAME3D_TSR_QUALITY.to_string(),
+                    GAME3D_TSR_PERF.to_string(),
+                ]
+                selected: tsr_idx
+                tokens: tokens
+            }
+            EuvSegmented {
+                options: vec![
+                    GAME3D_ATMO_SUNSET.to_string(),
+                    GAME3D_ATMO_RAIN.to_string(),
+                    GAME3D_ATMO_NOON.to_string(),
+                    GAME3D_ATMO_MIDNIGHT.to_string(),
+                ]
+                selected: atmo_idx
+                tokens: tokens
+            }
             EuvField {
                 label: GAME3D_FIELD_RES.to_string()
                 control: res_slider
@@ -224,27 +257,93 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     label: BTN_GAME3D_IMPORT_OBJ.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_import_obj
                 }
                 EuvButton {
                     label: BTN_GAME3D_IMPORT_GLTF.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_import_gltf
                 }
             }
         }
     };
+    let pso_sig: Signal<Option<ShaderPrecompileReport>> = Signal::new(shader_precompile_status());
+    let on_precompile_3d = move |_: &UiEvent| {
+        let report: ShaderPrecompileReport = precompile_shaders(default_native_gpu_backend());
+        let _: bool = pso_sig.set(Some(report));
+    };
+    let pso_status_text = move || -> String {
+        if let Some(report) = pso_sig.get()
+            && let Some(entry) = report.entry_for(ShaderProgramId::Engine3dPbr)
+        {
+            let compile_ms: f64 = (entry.get_compile_time_us() as f64) / 1000.0;
+            let hit_tag: &str = if report.get_cache_hit() {
+                "Warm Hit"
+            } else {
+                entry.get_state().label()
+            };
+            format!(
+                "3D PBR [{}] · {hit_tag} · {compile_ms:.2}ms · PSO {}/{}",
+                entry.get_language(),
+                report.get_ready_programs(),
+                report.get_total_programs(),
+            )
+        } else {
+            format!(
+                "3D PBR [{}] · Idle — warm pipeline cache below",
+                ShaderProgramId::language_for_backend(default_native_gpu_backend()),
+            )
+        }
+    };
+    let pso_text_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_primary())
+        }
+    };
+    let pso_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let pso_card: NodeId = view! {
+        EuvCard {
+            title: GAME3D_PSO_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: GAME3D_PSO_CARD_SUB
+            column {
+                style: pso_col_style
+                text {
+                    bind_style: pso_text_style
+                    { pso_status_text }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: BTN_GAME3D_PRECOMPILE_PSO.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_precompile_3d
+                    }
+                }
+            }
+        }
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let rail: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_style
             { graphics_card }
             { import_card }
+            { pso_card }
         }
     };
     let studio: NodeId = mount_studio_layout(main_card, rail);

@@ -56,10 +56,13 @@ impl EuvImage {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let inner_radius: f32 = concentric_radius(g.get_radius_lg(), SPACE_MD);
-        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let inner_radius: f32 = concentric_radius(geometry.get_radius_lg(), SPACE_MD);
+        let h_px: f32 = match self
+            .get_style()
+            .map(|computed_style: Style| computed_style.get_layout().get_height())
+        {
             Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
             _ => 160.0,
         };
@@ -73,33 +76,51 @@ impl EuvImage {
         let aspect: f32 =
             (img_buf.get_width().max(1) as f32) / (img_buf.get_height().max(1) as f32);
         let fit_w: f32 = (h_px * aspect).round().max(48.0);
+        let column_twelfth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+        };
+        let row_eleventh_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let text_seventeenth_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(geometry.get_font_body())
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let row_twelfth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(h_px))
+            JustifyContent::Center
+            AlignItems::Center
+            Background(palette.get_media_surface())
+            Radius(inner_radius)
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Overflow::Hidden
+        };
+        let image_fifth_style: Style = style! {
+            Width(Length::Px(fit_w))
+            MaxWidth(Length::Percent(100.0))
+            Height(Length::Px(h_px))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_twelfth_style
                 row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_eleventh_style
                     text {
-                        style: {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: g.get_font_body()
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_seventeenth_style
                         { caption }
                     }
                     EuvBadge {
@@ -109,23 +130,10 @@ impl EuvImage {
                     }
                 }
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(h_px)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        background: p.get_media_surface()
-                        radius: inner_radius
-                        border: (g.get_border_width(), p.get_border())
-                        overflow: Overflow::Hidden
-                    }
+                    style: row_twelfth_style
                     image {
                         source: img_buf
-                        style: {
-                            width: Length::Px(fit_w)
-                            max_width: Length::Percent(100.0)
-                            height: Length::Px(h_px)
-                        }
+                        style: image_fifth_style
                     }
                 }
             }
@@ -172,9 +180,9 @@ impl EuvSvgView {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let inner_radius: f32 = concentric_radius(g.get_radius_lg(), SPACE_MD);
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let inner_radius: f32 = concentric_radius(geometry.get_radius_lg(), SPACE_MD);
         let badge_txt: String = format!(
             "SVG · {}×{} · {} prims",
             self.get_document().get_view_box_width() as u32,
@@ -183,40 +191,61 @@ impl EuvSvgView {
         );
         let label: String = self.get_label().clone();
         let svg_buf: ImageBuffer = self.get_document().get_rasterized().clone();
-        let svg_h: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+        let svg_h: f32 = match self
+            .get_style()
+            .map(|computed_style: Style| computed_style.get_layout().get_height())
+        {
             Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
             _ => 160.0,
         };
         let svg_aspect: f32 =
             (svg_buf.get_width().max(1) as f32) / (svg_buf.get_height().max(1) as f32);
         let svg_fit_w: f32 = (svg_h * svg_aspect).round().max(48.0);
+        let column_eleventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+        };
+        let row_ninth_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let text_sixteenth_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(geometry.get_font_body())
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let row_tenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(svg_h))
+            JustifyContent::Center
+            AlignItems::Center
+            Background(palette.get_media_surface())
+            Radius(inner_radius)
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Overflow::Hidden
+        };
+        let image_quaternary_style: Style = style! {
+            Width(Length::Px(svg_fit_w))
+            MaxWidth(Length::Percent(100.0))
+            Height(Length::Px(svg_h))
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_eleventh_style
                 row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_ninth_style
                     text {
-                        style: {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: g.get_font_body()
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_sixteenth_style
                         { label }
                     }
                     EuvBadge {
@@ -226,23 +255,10 @@ impl EuvSvgView {
                     }
                 }
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(svg_h)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        background: p.get_media_surface()
-                        radius: inner_radius
-                        border: (g.get_border_width(), p.get_border())
-                        overflow: Overflow::Hidden
-                    }
+                    style: row_tenth_style
                     image {
                         source: svg_buf
-                        style: {
-                            width: Length::Px(svg_fit_w)
-                            max_width: Length::Percent(100.0)
-                            height: Length::Px(svg_h)
-                        }
+                        style: image_quaternary_style
                     }
                 }
             }
@@ -291,7 +307,10 @@ impl EuvGifPlayer {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<GifAnimation> = self.get_state();
-        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+        let h_px: f32 = match self
+            .get_style()
+            .map(|computed_style: Style| computed_style.get_layout().get_height())
+        {
             Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
             _ => 150.0,
         };
@@ -320,50 +339,58 @@ impl EuvGifPlayer {
                 let _: bool = sig.set(next);
             };
             vec![
-                view! {
-                    row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                        }
-                        text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: live_g.get_font_body()
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
+                {
+                    let row_eighth_style: Style = style! {
+                        FlexWrap::Wrap
+                        Width(Length::Percent(100.0))
+                        JustifyContent::SpaceBetween
+                        AlignItems::Center
+                        Gap(SPACE_SM)
+                    };
+                    let text_fifteenth_style: Style = style! {
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FontSize(live_g.get_font_body())
+                        FontWeight::SemiBold
+                        TextColor(live_p.get_card_foreground())
+                    };
+                    view! {
+                        row {
+                            style: row_eighth_style
+                            text {
+                                style: text_fifteenth_style
+                                { anim.get_metadata().get_title().clone() }
                             }
-                            { anim.get_metadata().get_title().clone() }
-                        }
-                        EuvBadge {
-                            label: format!("GIF · Frame {cur_f}/{total_f}")
-                            tone: if is_playing { EuvTone::Success } else { EuvTone::Neutral }
-                            tokens: live_tok
+                            EuvBadge {
+                                label: format!("GIF · Frame {cur_f}/{total_f}")
+                                tone: if is_playing { EuvTone::Success } else { EuvTone::Neutral }
+                                tokens: live_tok
+                            }
                         }
                     }
                 },
-                view! {
-                    row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(h_px)
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            background: live_p.get_media_surface()
-                            radius: inner_radius
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            overflow: Overflow::Hidden
-                        }
-                        image {
-                            source: gif_buf
-                            style: {
-                                width: Length::Px(gif_fit_w)
-                                max_width: Length::Percent(100.0)
-                                height: Length::Px(h_px)
+                {
+                    let row_seventh_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Height(Length::Px(h_px))
+                        JustifyContent::Center
+                        AlignItems::Center
+                        Background(live_p.get_media_surface())
+                        Radius(inner_radius)
+                        Border::new(live_g.get_border_width(), live_p.get_border())
+                        Overflow::Hidden
+                    };
+                    let image_tertiary_style: Style = style! {
+                        Width(Length::Px(gif_fit_w))
+                        MaxWidth(Length::Percent(100.0))
+                        Height(Length::Px(h_px))
+                    };
+                    view! {
+                        row {
+                            style: row_seventh_style
+                            image {
+                                source: gif_buf
+                                style: image_tertiary_style
                             }
                         }
                     }
@@ -377,31 +404,32 @@ impl EuvGifPlayer {
                                 LABEL_PLAY_GIF.to_string()
                             }
                             tokens: live_tok
-                            sm()
+                            small()
                             on_click: on_toggle_gif
                         }
                         EuvButton {
                             label: LABEL_NEXT_FRAME.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_next_frame
                         }
                     }
                 },
             ]
         };
+        let column_tenth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_lg())
+            Overflow::Hidden
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_tenth_style
                 bind_children: build_gif_children
             }
         }
@@ -450,7 +478,10 @@ impl EuvLivePhoto {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<LivePhotoAsset> = self.get_state();
-        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+        let h_px: f32 = match self
+            .get_style()
+            .map(|computed_style: Style| computed_style.get_layout().get_height())
+        {
             Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
             _ => 150.0,
         };
@@ -478,33 +509,37 @@ impl EuvLivePhoto {
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let live: LivePhotoAsset = sig.get();
             let active: bool = live.get_active_motion();
-            vec![view! {
-                row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
-                    text {
-                        style: {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: live_g.get_font_body()
-                            font_weight: FontWeight::SemiBold
-                            color: live_p.get_card_foreground()
+            vec![{
+                let row_sixth_style: Style = style! {
+                    FlexWrap::Wrap
+                    Width(Length::Percent(100.0))
+                    JustifyContent::SpaceBetween
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                };
+                let text_fourteenth_style: Style = style! {
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(live_g.get_font_body())
+                    FontWeight::SemiBold
+                    TextColor(live_p.get_card_foreground())
+                };
+                view! {
+                    row {
+                        style: row_sixth_style
+                        text {
+                            style: text_fourteenth_style
+                            { live.get_metadata().get_title().clone() }
                         }
-                        { live.get_metadata().get_title().clone() }
-                    }
-                    EuvBadge {
-                        label: if active {
-                            LABEL_LIVE_PLAYING.to_string()
-                        } else {
-                            LABEL_LIVE_PHOTO.to_string()
+                        EuvBadge {
+                            label: if active {
+                                LABEL_LIVE_PLAYING.to_string()
+                            } else {
+                                LABEL_LIVE_PHOTO.to_string()
+                            }
+                            tone: if active { EuvTone::Warning } else { EuvTone::Primary }
+                            tokens: live_tok
                         }
-                        tone: if active { EuvTone::Warning } else { EuvTone::Primary }
-                        tokens: live_tok
                     }
                 }
             }]
@@ -515,29 +550,27 @@ impl EuvLivePhoto {
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let viewport_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
             let active: bool = sig.get().get_active_motion();
-            Style::default()
-                .row()
-                .width(Length::Percent(100.0))
-                .height(Length::Px(h_px))
-                .padding(Edges::all(border_pad))
-                .justify(JustifyContent::Center)
-                .align(AlignItems::Center)
-                .background(live_p.get_media_surface())
-                .radius(viewport_radius)
-                .border(
-                    if active {
-                        2.0
+            style! {
+                FlexDirection::Row
+                Width(Length::Percent(100.0))
+                Height(Length::Px(h_px))
+                Padding(Edges::all(border_pad))
+                JustifyContent::Center
+                AlignItems::Center
+                Background(live_p.get_media_surface())
+                Radius(viewport_radius)
+                Border::new(if active {
+                    2.0
                     } else {
                         live_g.get_border_width()
-                    },
-                    if active {
+                    }, if active {
                         live_p.get_warning()
                     } else {
                         live_p.get_border()
-                    },
-                )
-                .cursor(CursorIcon::Pointer)
-                .overflow(Overflow::Hidden)
+                })
+                CursorIcon::Pointer
+                Overflow::Hidden
+            }
         };
         let build_live_image = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -550,14 +583,17 @@ impl EuvLivePhoto {
             let inner_h: f32 = (h_px - border_pad * 2.0).max(48.0);
             let live_fit_w: f32 = (inner_h * live_aspect).round().max(48.0);
             let image_radius: f32 = concentric_radius(viewport_radius, border_pad);
-            vec![view! {
-                image {
-                    source: live_buf
-                    style: {
-                        width: Length::Px(live_fit_w)
-                        max_width: Length::Percent(100.0)
-                        height: Length::Px(inner_h)
-                        radius: image_radius
+            vec![{
+                let image_secondary_style: Style = style! {
+                    Width(Length::Px(live_fit_w))
+                    MaxWidth(Length::Percent(100.0))
+                    Height(Length::Px(inner_h))
+                    Radius(image_radius)
+                };
+                view! {
+                    image {
+                        source: live_buf
+                        style: image_secondary_style
                     }
                 }
             }]
@@ -591,7 +627,7 @@ impl EuvLivePhoto {
                             LABEL_TRIGGER_LIVE.to_string()
                         }
                         tokens: live_tok
-                        sm()
+                        small()
                         on_click: on_toggle_live
                     }
                     EuvButton {
@@ -602,28 +638,30 @@ impl EuvLivePhoto {
                         }
                         tokens: live_tok
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_mute
                     }
                 }
             }]
         };
         let mut live_vp: NodeId = NodeId::default();
+        let column_eighth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_lg())
+            Overflow::Hidden
+        };
+        let column_ninth_style: Style = style! {
+            Width(Length::Percent(100.0))
+        };
         let host: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_eighth_style
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_ninth_style
                     bind_children: build_live_header
                 }
                 row {
@@ -634,9 +672,7 @@ impl EuvLivePhoto {
                     bind_children: build_live_image
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_ninth_style
                     bind_children: build_live_controls
                 }
             }
@@ -647,28 +683,29 @@ impl EuvLivePhoto {
             let last_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
                 gesture_sig
                     .get_untracked()
-                    .map(|ev: GestureEvent| ev.get_sequence())
+                    .map(|ui_event: GestureEvent| ui_event.get_sequence())
                     .unwrap_or(0),
             ));
             Effect::new(move || {
-                if let Some(ev) = gesture_sig.get()
-                    && ev.get_sequence() != last_seq.replace(ev.get_sequence())
-                    && ev.get_kind() == GestureEventKind::LongPress
+                if let Some(dispatched_event) = gesture_sig.get()
+                    && dispatched_event.get_sequence()
+                        != last_seq.replace(dispatched_event.get_sequence())
+                    && dispatched_event.get_kind() == GestureEventKind::LongPress
                 {
                     let targets_host: bool = scene_live.with_read(
                         |tree: &SceneTree| {
                             if !tree.is_node_visible(host) {
                                 return false;
                             }
-                            if ev.get_kind() == GestureEventKind::Pinch {
+                            if dispatched_event.get_kind() == GestureEventKind::Pinch {
                                 return true;
                             }
                             if let Some(bounds) = tree.node_screen_bounds(host)
                                 && bounds.get_width() > 0.0
                                 && bounds.get_height() > 0.0
                             {
-                                let orig: Point = ev.get_origin();
-                                let cur: Point = ev.get_position();
+                                let orig: Point = dispatched_event.get_origin();
+                                let cur: Point = dispatched_event.get_position();
                                 let in_orig: bool = orig.get_x() >= bounds.get_x()
                                     && orig.get_x() <= bounds.right()
                                     && orig.get_y() >= bounds.get_y()
@@ -745,7 +782,10 @@ impl EuvVideoPlayer {
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<VideoTrack> = self.get_state();
-        let h_px: f32 = match self.get_style().map(|s: Style| s.get_layout().get_height()) {
+        let h_px: f32 = match self
+            .get_style()
+            .map(|computed_style: Style| computed_style.get_layout().get_height())
+        {
             Some(Length::Px(px)) if px > 0.0 => px.max(48.0),
             _ => 184.0,
         };
@@ -782,14 +822,14 @@ impl EuvVideoPlayer {
             };
             let on_seek_back = move |_: &UiEvent| {
                 let mut next: VideoTrack = sig.get_untracked();
-                let t: f32 = next.get_current_time_secs();
-                next.seek(t - 3.0);
+                let blend_factor: f32 = next.get_current_time_secs();
+                next.seek(blend_factor - 3.0);
                 let _: bool = sig.set(next);
             };
             let on_seek_fwd = move |_: &UiEvent| {
                 let mut next: VideoTrack = sig.get_untracked();
-                let t: f32 = next.get_current_time_secs();
-                next.seek(t + 3.0);
+                let time_step: f32 = next.get_current_time_secs();
+                next.seek(time_step + 3.0);
                 let _: bool = sig.set(next);
             };
             let on_cycle_rate = move |_: &UiEvent| {
@@ -812,62 +852,73 @@ impl EuvVideoPlayer {
                 let _: bool = sig.set(next);
             };
             vec![
-                view! {
-                    row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
+                {
+                    let row_fifth_style: Style = style! {
+                        FlexWrap::Wrap
+                        Width(Length::Percent(100.0))
+                        JustifyContent::SpaceBetween
+                        AlignItems::Center
+                        Gap(SPACE_SM)
+                    };
+                    let text_thirteenth_style: Style = style! {
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FontSize(live_g.get_font_body())
+                        FontWeight::SemiBold
+                        TextColor(live_p.get_card_foreground())
+                    };
+                    view! {
+                        row {
+                            style: row_fifth_style
+                            text {
+                                style: text_thirteenth_style
+                                { track.get_metadata().get_title().clone() }
+                            }
+                            EuvBadge {
+                                label: track.get_metadata().get_format_label().clone()
+                                tone: if playing { EuvTone::Success } else { EuvTone::Primary }
+                                tokens: live_tok
+                            }
                         }
+                    }
+                },
+                {
+                    let row_quaternary_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Height(Length::Px(h_px))
+                        JustifyContent::Center
+                        AlignItems::Center
+                        Background(live_p.get_media_surface())
+                        Radius(inner_radius)
+                        Border::new(live_g.get_border_width(), live_p.get_border())
+                        Overflow::Hidden
+                    };
+                    let image_style: Style = style! {
+                        Width(Length::Px(vid_fit_w))
+                        MaxWidth(Length::Percent(100.0))
+                        Height(Length::Px(h_px))
+                    };
+                    view! {
+                        row {
+                            style: row_quaternary_style
+                            image {
+                                source: vid_buf
+                                style: image_style
+                            }
+                        }
+                    }
+                },
+                {
+                    let text_twelfth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontSize(12.0)
+                        TextColor(live_p.get_muted_foreground())
+                    };
+                    view! {
                         text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: live_g.get_font_body()
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
-                            }
-                            { track.get_metadata().get_title().clone() }
+                            style: text_twelfth_style
+                            { caption_text }
                         }
-                        EuvBadge {
-                            label: track.get_metadata().get_format_label().clone()
-                            tone: if playing { EuvTone::Success } else { EuvTone::Primary }
-                            tokens: live_tok
-                        }
-                    }
-                },
-                view! {
-                    row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(h_px)
-                            justify: JustifyContent::Center
-                            align: AlignItems::Center
-                            background: live_p.get_media_surface()
-                            radius: inner_radius
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            overflow: Overflow::Hidden
-                        }
-                        image {
-                            source: vid_buf
-                            style: {
-                                width: Length::Px(vid_fit_w)
-                                max_width: Length::Percent(100.0)
-                                height: Length::Px(h_px)
-                            }
-                        }
-                    }
-                },
-                view! {
-                    text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: live_p.get_muted_foreground()
-                        }
-                        { caption_text }
                     }
                 },
                 view! {
@@ -885,28 +936,28 @@ impl EuvVideoPlayer {
                                 LABEL_PLAY_VIDEO.to_string()
                             }
                             tokens: live_tok
-                            sm()
+                            small()
                             on_click: on_toggle_play
                         }
                         EuvButton {
                             label: LABEL_SEEK_BACK_3S.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_seek_back
                         }
                         EuvButton {
                             label: LABEL_SEEK_FWD_3S.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_seek_fwd
                         }
                         EuvButton {
                             label: format!("{rate:.1}x")
                             tokens: live_tok
                             outline()
-                            sm()
+                            small()
                             on_click: on_cycle_rate
                         }
                         EuvButton {
@@ -917,24 +968,25 @@ impl EuvVideoPlayer {
                             }
                             tokens: live_tok
                             ghost()
-                            sm()
+                            small()
                             on_click: on_toggle_mute
                         }
                     }
                 },
             ]
         };
+        let column_seventh_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_lg())
+            Overflow::Hidden
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_seventh_style
                 bind_children: build_video_children
             }
         }
@@ -1036,14 +1088,14 @@ impl EuvAudioPlayer {
             };
             let on_seek_back = move |_: &UiEvent| {
                 let mut next: AudioTrack = sig.get_untracked();
-                let t: f32 = next.get_current_time_secs();
-                next.seek(t - 2.0);
+                let blend_factor: f32 = next.get_current_time_secs();
+                next.seek(blend_factor - 2.0);
                 let _: bool = sig.set(next);
             };
             let on_seek_fwd = move |_: &UiEvent| {
                 let mut next: AudioTrack = sig.get_untracked();
-                let t: f32 = next.get_current_time_secs();
-                next.seek(t + 2.0);
+                let time_step: f32 = next.get_current_time_secs();
+                next.seek(time_step + 2.0);
                 let _: bool = sig.set(next);
             };
             let on_toggle_mute = move |_: &UiEvent| {
@@ -1053,42 +1105,49 @@ impl EuvAudioPlayer {
                 let _: bool = sig.set(next);
             };
             vec![
-                view! {
-                    row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                        }
-                        text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: live_g.get_font_body()
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
+                {
+                    let row_tertiary_style: Style = style! {
+                        FlexWrap::Wrap
+                        Width(Length::Percent(100.0))
+                        JustifyContent::SpaceBetween
+                        AlignItems::Center
+                        Gap(SPACE_SM)
+                    };
+                    let text_eleventh_style: Style = style! {
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FontSize(live_g.get_font_body())
+                        FontWeight::SemiBold
+                        TextColor(live_p.get_card_foreground())
+                    };
+                    view! {
+                        row {
+                            style: row_tertiary_style
+                            text {
+                                style: text_eleventh_style
+                                { track.get_metadata().get_title().clone() }
                             }
-                            { track.get_metadata().get_title().clone() }
-                        }
-                        EuvBadge {
-                            label: track.get_metadata().get_format_label().clone()
-                            tone: EuvTone::Primary
-                            tokens: live_tok
+                            EuvBadge {
+                                label: track.get_metadata().get_format_label().clone()
+                                tone: EuvTone::Primary
+                                tokens: live_tok
+                            }
                         }
                     }
                 },
-                view! {
-                    canvas {
-                        style: {
-                            width: Length::Percent(100.0)
-                            height: Length::Px(56.0)
-                            radius: inner_radius
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            overflow: Overflow::Hidden
+                {
+                    let canvas_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Height(Length::Px(56.0))
+                        Radius(inner_radius)
+                        Border::new(live_g.get_border_width(), live_p.get_border())
+                        Overflow::Hidden
+                    };
+                    view! {
+                        canvas {
+                            style: canvas_style
+                            painter: paint_waveform
                         }
-                        painter: paint_waveform
                     }
                 },
                 view! {
@@ -1097,21 +1156,24 @@ impl EuvAudioPlayer {
                         tokens: live_tok
                     }
                 },
-                view! {
-                    text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: live_p.get_muted_foreground()
+                {
+                    let text_tenth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontSize(12.0)
+                        TextColor(live_p.get_muted_foreground())
+                    };
+                    view! {
+                        text {
+                            style: text_tenth_style
+                            { format!(
+                                "{:02}:{:02} / {:02}:{:02} · {} samples",
+                                (cur as u32) / 60,
+                                (cur as u32) % 60,
+                                (dur as u32) / 60,
+                                (dur as u32) % 60,
+                                track.get_samples().len()
+                            ) }
                         }
-                        { format!(
-                            "{:02}:{:02} / {:02}:{:02} · {} samples",
-                            (cur as u32) / 60,
-                            (cur as u32) % 60,
-                            (dur as u32) / 60,
-                            (dur as u32) % 60,
-                            track.get_samples().len()
-                        ) }
                     }
                 },
                 view! {
@@ -1123,21 +1185,21 @@ impl EuvAudioPlayer {
                                 LABEL_PLAY_AUDIO.to_string()
                             }
                             tokens: live_tok
-                            sm()
+                            small()
                             on_click: on_toggle_play
                         }
                         EuvButton {
                             label: LABEL_SEEK_BACK_2S.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_seek_back
                         }
                         EuvButton {
                             label: LABEL_SEEK_FWD_2S.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_seek_fwd
                         }
                         EuvButton {
@@ -1148,24 +1210,25 @@ impl EuvAudioPlayer {
                             }
                             tokens: live_tok
                             outline()
-                            sm()
+                            small()
                             on_click: on_toggle_mute
                         }
                     }
                 },
             ]
         };
+        let column_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_lg())
+            Overflow::Hidden
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_sixth_style
                 bind_children: build_audio_children
             }
         }
@@ -1222,6 +1285,18 @@ impl EuvPdfViewer {
             let zoom_pct: u32 = (doc.get_zoom() * 100.0).round() as u32;
             let heading_size: f32 = (15.0 * doc.get_zoom()).clamp(13.0, 22.0);
             let body_size: f32 = (13.0 * doc.get_zoom()).clamp(11.0, 18.0);
+            let pdf_heading_block_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(heading_size)
+                FontWeight::Bold
+                TextColor(live_p.get_foreground())
+            };
+            let pdf_body_block_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(body_size)
+                FontWeight::Normal
+                TextColor(live_p.get_muted_foreground())
+            };
             let page_blocks: Vec<String> = doc
                 .active_page()
                 .map(|pg: &PdfPage| pg.get_text_blocks().clone())
@@ -1247,35 +1322,39 @@ impl EuvPdfViewer {
                 let _: bool = sig.set(next);
             };
             vec![
-                view! {
-                    row {
-                        style: {
-                            flex_wrap: FlexWrap::Wrap
-                            width: Length::Percent(100.0)
-                            justify: JustifyContent::SpaceBetween
-                            align: AlignItems::Center
-                            gap: SPACE_SM
-                        }
-                        text {
-                            style: {
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: live_g.get_font_body()
-                                font_weight: FontWeight::SemiBold
-                                color: live_p.get_card_foreground()
+                {
+                    let row_secondary_style: Style = style! {
+                        FlexWrap::Wrap
+                        Width(Length::Percent(100.0))
+                        JustifyContent::SpaceBetween
+                        AlignItems::Center
+                        Gap(SPACE_SM)
+                    };
+                    let text_ninth_style: Style = style! {
+                        FlexShrink(1.0)
+                        MinWidth(Length::Px(0.0))
+                        FontSize(live_g.get_font_body())
+                        FontWeight::SemiBold
+                        TextColor(live_p.get_card_foreground())
+                    };
+                    view! {
+                        row {
+                            style: row_secondary_style
+                            text {
+                                style: text_ninth_style
+                                { doc.get_title().clone() }
                             }
-                            { doc.get_title().clone() }
-                        }
-                        EuvBadge {
-                            label: format!(
-                                "PDF {} · Page {}/{} · {}%",
-                                doc.get_version(),
-                                cur_page + 1,
-                                total_pages,
-                                zoom_pct
-                            )
-                            tone: EuvTone::Destructive
-                            tokens: live_tok
+                            EuvBadge {
+                                label: format!(
+                                    "PDF {} · Page {}/{} · {}%",
+                                    doc.get_version(),
+                                    cur_page + 1,
+                                    total_pages,
+                                    zoom_pct
+                                )
+                                tone: EuvTone::Destructive
+                                tokens: live_tok
+                            }
                         }
                     }
                 },
@@ -1285,85 +1364,81 @@ impl EuvPdfViewer {
                             label: LABEL_PREV_PAGE.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_prev_page
                         }
                         EuvButton {
                             label: LABEL_NEXT_PAGE.to_string()
                             tokens: live_tok
                             secondary()
-                            sm()
+                            small()
                             on_click: on_next_page
                         }
                         EuvButton {
                             label: LABEL_ZOOM_OUT.to_string()
                             tokens: live_tok
                             outline()
-                            sm()
+                            small()
                             on_click: on_zoom_out
                         }
                         EuvButton {
                             label: LABEL_ZOOM_IN.to_string()
                             tokens: live_tok
                             outline()
-                            sm()
+                            small()
                             on_click: on_zoom_in
                         }
                     }
                 },
-                view! {
-                    column {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::all(SPACE_LG)
-                            gap: SPACE_SM
-                            background: live_p.get_muted()
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            radius: inner_radius
-                            overflow: Overflow::Hidden
-                        }
-                        for (b_idx, block) in page_blocks.into_iter().enumerate() {
-                            text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: if b_idx == 0 { heading_size } else { body_size }
-                                    font_weight: if b_idx == 0 {
-                                        FontWeight::Bold
+                {
+                    let column_fifth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Padding(Edges::all(SPACE_LG))
+                        Gap(SPACE_SM)
+                        Background(live_p.get_muted())
+                        Border::new(live_g.get_border_width(), live_p.get_border())
+                        Radius(inner_radius)
+                        Overflow::Hidden
+                    };
+                    let text_eighth_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        FontSize(12.0)
+                        TextColor(live_p.get_muted_foreground())
+                    };
+                    view! {
+                        column {
+                            style: column_fifth_style
+                            for (b_idx, block) in page_blocks.into_iter().enumerate() {
+                                text {
+                                    style: if b_idx == 0 {
+                                        pdf_heading_block_style
                                     } else {
-                                        FontWeight::Normal
+                                        pdf_body_block_style
                                     }
-                                    color: if b_idx == 0 {
-                                        live_p.get_foreground()
-                                    } else {
-                                        live_p.get_muted_foreground()
-                                    }
+                                    { block }
                                 }
-                                { block }
                             }
-                        }
-                        text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: 12.0
-                                color: live_p.get_muted_foreground()
+                            text {
+                                style: text_eighth_style
+                                { format!("Author: {} · A4 (595×842 pt)", doc.get_author()) }
                             }
-                            { format!("Author: {} · A4 (595×842 pt)", doc.get_author()) }
                         }
                     }
                 },
             ]
         };
+        let column_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(init_p.get_card())
+            Border::new(init_g.get_border_width(), init_p.get_border())
+            Radius(init_g.get_radius_lg())
+            Overflow::Hidden
+        };
         let host: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: init_p.get_card()
-                    border: (init_g.get_border_width(), init_p.get_border())
-                    radius: init_g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_quaternary_style
                 bind_children: build_pdf_children
             }
         };
@@ -1372,27 +1447,28 @@ impl EuvPdfViewer {
             let last_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
                 gesture_sig
                     .get_untracked()
-                    .map(|ev: GestureEvent| ev.get_sequence())
+                    .map(|ui_event: GestureEvent| ui_event.get_sequence())
                     .unwrap_or(0),
             ));
             Effect::new(move || {
-                if let Some(ev) = gesture_sig.get()
-                    && ev.get_sequence() != last_seq.replace(ev.get_sequence())
+                if let Some(dispatched_event) = gesture_sig.get()
+                    && dispatched_event.get_sequence()
+                        != last_seq.replace(dispatched_event.get_sequence())
                 {
                     let targets_host: bool = scene_pdf.with_read(
                         |tree: &SceneTree| {
                             if !tree.is_node_visible(host) {
                                 return false;
                             }
-                            if ev.get_kind() == GestureEventKind::Pinch {
+                            if dispatched_event.get_kind() == GestureEventKind::Pinch {
                                 return true;
                             }
                             if let Some(bounds) = tree.node_screen_bounds(host)
                                 && bounds.get_width() > 0.0
                                 && bounds.get_height() > 0.0
                             {
-                                let orig: Point = ev.get_origin();
-                                let cur: Point = ev.get_position();
+                                let orig: Point = dispatched_event.get_origin();
+                                let cur: Point = dispatched_event.get_position();
                                 let in_orig: bool = orig.get_x() >= bounds.get_x()
                                     && orig.get_x() <= bounds.right()
                                     && orig.get_y() >= bounds.get_y()
@@ -1410,7 +1486,7 @@ impl EuvPdfViewer {
                     if !targets_host {
                         return;
                     }
-                    match ev.get_kind() {
+                    match dispatched_event.get_kind() {
                         GestureEventKind::SwipeLeft => {
                             let mut next: PdfDocument = sig.get_untracked();
                             next.next_page();
@@ -1423,7 +1499,11 @@ impl EuvPdfViewer {
                         }
                         GestureEventKind::Pinch => {
                             let mut next: PdfDocument = sig.get_untracked();
-                            let delta: f32 = if ev.get_scale() > 1.0 { 0.25 } else { -0.25 };
+                            let delta: f32 = if dispatched_event.get_scale() > 1.0 {
+                                0.25
+                            } else {
+                                -0.25
+                            };
                             next.adjust_zoom(delta);
                             let _: bool = sig.set(next);
                         }
@@ -1468,15 +1548,15 @@ impl EuvHtmlView {
     /// # Arguments
     ///
     /// - `Self` - Builder value.
-    /// - `F` - Closure receiving the clicked hyperlink `href` string.
+    /// - `CallbackFn` - Closure receiving the clicked hyperlink `href` string.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated `EuvHtmlView`.
     #[must_use]
-    pub fn on_link<F>(mut self, callback: F) -> Self
+    pub fn on_link<CallbackFn>(mut self, callback: CallbackFn) -> Self
     where
-        F: FnMut(String) + 'static,
+        CallbackFn: FnMut(String) + 'static,
     {
         self.set_on_link(Some(Rc::new(RefCell::new(callback))));
         self
@@ -1498,41 +1578,103 @@ impl EuvHtmlView {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let inner_radius: f32 = concentric_radius(g.get_radius_lg(), SPACE_MD);
-        let muted_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
-        let code_fg: Color = p.readable_foreground_with(p.get_primary(), muted_surface.get_bg());
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let inner_radius: f32 = concentric_radius(geometry.get_radius_lg(), SPACE_MD);
+        let muted_surface: SurfaceColors = palette.surface(SurfaceRole::Muted);
+        let code_fg: Color =
+            palette.readable_foreground_with(palette.get_primary(), muted_surface.get_bg());
         let Self {
             document, on_link, ..
         } = self;
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_lg())
+            Overflow::Hidden
+        };
+        let row_style: Style = style! {
+            FlexWrap::Wrap
+            Width(Length::Percent(100.0))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        let text_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(geometry.get_font_body())
+            FontWeight::SemiBold
+            TextColor(palette.get_card_foreground())
+        };
+        let html_h1_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(18.0)
+            FontWeight::Bold
+            TextColor(palette.get_foreground())
+        };
+        let html_h2_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(16.0)
+            FontWeight::Bold
+            TextColor(palette.get_foreground())
+        };
+        let html_h3_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.5)
+            FontWeight::Bold
+            TextColor(palette.get_foreground())
+        };
+        let text_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(geometry.get_font_body())
+            TextColor(palette.get_muted_foreground())
+        };
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Background(muted_surface.get_bg())
+            Border::new(geometry.get_border_width(), palette.get_primary())
+            Radius(inner_radius)
+            Overflow::Hidden
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(geometry.get_font_body())
+            TextColor(muted_surface.get_fg())
+        };
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_SM))
+            Background(muted_surface.get_bg())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(inner_radius)
+            Overflow::Hidden
+        };
+        let text_fifth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            TextColor(code_fg)
+        };
+        let text_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(geometry.get_font_body())
+            TextColor(palette.get_card_foreground())
+        };
+        let text_seventh_style: Style = style! {
+            FontSize(12.0)
+            TextColor(palette.get_muted_foreground())
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    padding: Edges::all(SPACE_MD)
-                    background: p.get_card()
-                    border: (g.get_border_width(), p.get_border())
-                    radius: g.get_radius_lg()
-                    overflow: Overflow::Hidden
-                }
+                style: column_style
                 row {
-                    style: {
-                        flex_wrap: FlexWrap::Wrap
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::SpaceBetween
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     text {
-                        style: {
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            font_size: g.get_font_body()
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_card_foreground()
-                        }
+                        style: text_style
                         { document.get_title().clone() }
                     }
                     EuvBadge {
@@ -1548,95 +1690,59 @@ impl EuvHtmlView {
                 for block in document.get_blocks().iter() {
                     match block.get_kind() {
                         HtmlNodeKind::Heading(level) => text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: if level <= 1 {
-                                    18.0
-                                } else if level == 2 {
-                                    16.0
-                                } else {
-                                    14.5
-                                }
-                                font_weight: FontWeight::Bold
-                                color: p.get_foreground()
+                            style: if level <= 1 {
+                                html_h1_style
+                            } else if level == 2 {
+                                html_h2_style
+                            } else {
+                                html_h3_style
                             }
                             { block.get_text().clone() }
                         },
                         HtmlNodeKind::Paragraph => text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: g.get_font_body()
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_tertiary_style
                             { block.get_text().clone() }
                         },
                         HtmlNodeKind::Blockquote => column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_MD)
-                                background: muted_surface.get_bg()
-                                border: (g.get_border_width(), p.get_primary())
-                                radius: inner_radius
-                                overflow: Overflow::Hidden
-                            }
+                            style: column_secondary_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: g.get_font_body()
-                                    color: muted_surface.get_fg()
-                                }
+                                style: text_quaternary_style
                                 { block.get_text().clone() }
                             }
                         },
                         HtmlNodeKind::CodeBlock => column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                padding: Edges::all(SPACE_SM)
-                                background: muted_surface.get_bg()
-                                border: (g.get_border_width(), p.get_border())
-                                radius: inner_radius
-                                overflow: Overflow::Hidden
-                            }
+                            style: column_tertiary_style
                             text {
-                                style: {
-                                    width: Length::Percent(100.0)
-                                    font_size: 12.5
-                                    color: code_fg
-                                }
+                                style: text_fifth_style
                                 { block.get_text().clone() }
                             }
                         },
                         HtmlNodeKind::ListItem => text {
-                            style: {
-                                width: Length::Percent(100.0)
-                                font_size: g.get_font_body()
-                                color: p.get_card_foreground()
-                            }
+                            style: text_sixth_style
                             { format!("• {}", block.get_text()) }
                         },
                         HtmlNodeKind::Link => EuvButton {
                             label: block.get_text().clone()
                             tokens: tokens
                             outline()
-                            sm()
+                            small()
                             on_click: {
                                 let href_str: String =
                                 block.href_url().unwrap_or_else(|| block.get_text().clone());
                                 let cb_opt: Option<HtmlLinkCallback> = on_link.clone();
                                 move |_: &UiEvent| {
-                                    if let Some(cb) = cb_opt.as_ref()
-                                    && let Ok(mut f) = cb.try_borrow_mut()
+                                    if let Some(callback_fn) = cb_opt.as_ref()
+                                    && let Ok(mut handler_fn) = callback_fn.try_borrow_mut()
                                     {
-                                        f(href_str.clone());
+                                        handler_fn(href_str.clone());
+                                    } else {
+                                        let _: bool = open_external_url(&href_str);
                                     }
                                 }
                             }
                         },
                         HtmlNodeKind::Image => text {
-                            style: {
-                                font_size: 12.0
-                                color: p.get_muted_foreground()
-                            }
+                            style: text_seventh_style
                             { format!("[Image: {}]", block.get_text()) }
                         },
                         HtmlNodeKind::HorizontalRule => EuvDivider {

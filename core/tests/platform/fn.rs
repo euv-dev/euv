@@ -180,8 +180,8 @@ fn headless_platform_reports_high_refresh_and_handles_fullscreen_command() {
     )
     .with_refresh_rate_hz(144.0);
     assert!((plat.display_refresh_rate_hz() - 144.0).abs() < 0.01);
-    let cfg: WindowConfig = WindowConfig::default();
-    let state: WindowState = plat.create_window(&cfg).unwrap();
+    let config_spec: WindowConfig = WindowConfig::default();
+    let state: WindowState = plat.create_window(&config_spec).unwrap();
     assert_eq!(state.get_display().get_refresh_rate_hz(), 144);
     assert!((state.get_safe_area().get_top() - 48.0).abs() < 0.01);
     let wid: WindowId = state.get_id();
@@ -329,8 +329,8 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
         win.set_title("Euv Studio".to_string())
             .set_size(390, 844)
             .set_render(RenderConfig::software());
-        let mut cfg: AppConfig = AppConfig::default();
-        cfg.set_window(win);
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
         let backend: Box<dyn PlatformBackend> = Box::new(
             HeadlessPlatform::emulating(
                 PlatformKind::Android,
@@ -339,7 +339,7 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
             )
             .with_refresh_rate_hz(120.0),
         );
-        let mut app: App = App::with_platform(cfg, backend).unwrap();
+        let mut app: App = App::with_platform(config_spec, backend).unwrap();
         let _: NodeId = app.mount(|| {
             let mut ctx: Context = current_context();
             let root: NodeId = ctx.view(
@@ -348,16 +348,16 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
                     .width(Length::Px(390.0))
                     .height(Length::Px(844.0)),
             );
-            let btn: NodeId = ctx.view(
+            let node_id: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Px(160.0))
                     .height(Length::Px(48.0))
                     .background(Color::hex(0x4F46E5)),
             );
-            ctx.on_click(btn, move |_: &UiEvent| {
-                let _: bool = clicked.update(|v: &mut u32| *v += 1);
+            ctx.on_click(node_id, move |_: &UiEvent| {
+                let _: bool = clicked.set(clicked.get_untracked() + 1);
             });
-            ctx.append(root, btn);
+            ctx.append(root, node_id);
             root
         });
         let app_wid: WindowId = app.get_window_state().get_id();
@@ -447,9 +447,9 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     let mut policy: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(360.0, baseline);
     assert!((policy.get_active_cadence_hz() - 360.0).abs() < 0.01);
     let mut stepped_hz: Option<f32> = None;
-    for i in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
+    for item_index in 0..u64::from(FALLBACK_DEFAULT_OVERRUN_STREAK) + 2 {
         if let FallbackAction::AdjustPresentCadence { target_hz } =
-            policy.record_frame_duration_ms(4.5, 100 + i * 5)
+            policy.record_frame_duration_ms(4.5, 100 + item_index * 5)
         {
             stepped_hz = Some(target_hz);
         }
@@ -458,26 +458,26 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
     let backend: Box<dyn PlatformBackend> = Box::new(
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(360.0),
     );
-    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    let mut app: App = App::with_platform(config_spec, backend).unwrap();
     assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
     assert!((app.target_hz() - 360.0).abs() < 0.1);
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
-        let sc: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .column()
                 .width(Length::Px(400.0))
                 .height(Length::Px(320.0))
                 .overflow(Overflow::Scroll),
         );
-        scroll_id = sc;
+        scroll_id = node_id;
         for idx in 0..40usize {
             let row: NodeId = ctx.view(
                 Style::default()
@@ -489,9 +489,9 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
                         Color::rgb(255, 255, 255)
                     }),
             );
-            ctx.append(sc, row);
+            ctx.append(node_id, row);
         }
-        sc
+        node_id
     });
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
@@ -529,9 +529,9 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let cancelled: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancelled_cb: Rc<Cell<u32>> = cancelled.clone();
     let text_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -544,19 +544,19 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
                 .width(Length::Px(480.0))
                 .height(Length::Px(320.0)),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(200.0))
                 .height(Length::Px(80.0)),
         );
-        let cb: Rc<Cell<u32>> = cancelled_cb.clone();
+        let callback_fn: Rc<Cell<u32>> = cancelled_cb.clone();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node_mut(btn) {
+                if let Some(node) = tree.get_node_mut(node_id) {
                     let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {}));
                     let cancel_handler: UiEventHandler =
                         Rc::new(RefCell::new(move |_: &UiEvent| {
-                            cb.set(cb.get().saturating_add(1));
+                            callback_fn.set(callback_fn.get().saturating_add(1));
                         }));
                     node.get_mut_handlers()
                         .set_on_pointer_down(Some(down_handler));
@@ -574,7 +574,7 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
                 .selectable(true),
         );
         text_id_cb.set(txt);
-        ctx.append(root, btn);
+        ctx.append(root, node_id);
         ctx.append(root, txt);
         root
     });
@@ -809,12 +809,12 @@ fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
     };
     let mut swapchain: WaylandShmSwapchain =
         WaylandShmSwapchain::with_format(WL_SHM_FORMAT_XRGB8888);
-    let mut fb: Framebuffer = Framebuffer::allocate(64, 64);
-    fb.clear(Color::rgba(0x12, 0x34, 0x56, 0x80));
+    let mut framebuffer: Framebuffer = Framebuffer::allocate(64, 64);
+    framebuffer.clear(Color::rgba(0x12, 0x34, 0x56, 0x80));
 
     let empty_damage: DamageRegion = DamageRegion::default();
     let skip_tel: LinuxPresentTelemetry = swapchain
-        .present_framebuffer(&fb, empty_damage, &mut ops)
+        .present_framebuffer(&framebuffer, empty_damage, &mut ops)
         .unwrap();
     assert_eq!(
         skip_tel.get_outcome(),
@@ -827,7 +827,7 @@ fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
     assert!(ops.commits.is_empty());
 
     let tel0: LinuxPresentTelemetry = swapchain
-        .present_framebuffer(&fb, DamageRegion::full(), &mut ops)
+        .present_framebuffer(&framebuffer, DamageRegion::full(), &mut ops)
         .unwrap();
     assert_eq!(tel0.get_outcome(), LinuxPresentOutcome::Submitted);
     assert_eq!(tel0.get_mode(), LinuxPresentationMode::WaylandShmSoftware);
@@ -843,12 +843,12 @@ fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
     assert!(ops.commits[0].buffer != 0);
     assert_eq!(ops.commits[0].rects, vec![(0, 0, 64, 64)]);
 
-    fb.clear(Color::rgba(0xAA, 0xBB, 0xCC, 0xFF));
+    framebuffer.clear(Color::rgba(0xAA, 0xBB, 0xCC, 0xFF));
     let mut multi_damage: DamageRegion = DamageRegion::default();
     multi_damage.add_rect(Rect::new(0.0, 0.0, 4.0, 4.0));
     multi_damage.add_rect(Rect::new(48.0, 48.0, 4.0, 4.0));
     let tel1: LinuxPresentTelemetry = swapchain
-        .present_framebuffer(&fb, multi_damage, &mut ops)
+        .present_framebuffer(&framebuffer, multi_damage, &mut ops)
         .unwrap();
     assert_eq!(tel1.get_outcome(), LinuxPresentOutcome::Submitted);
     assert_eq!(tel1.get_committed_buffer_slot(), 1);
@@ -860,19 +860,19 @@ fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
     assert_eq!(ops.commits[1].rects, vec![(0, 0, 4, 4), (48, 48, 4, 4)]);
 
     let busy_err: Result<LinuxPresentTelemetry, PlatformError> =
-        swapchain.present_framebuffer(&fb, DamageRegion::full(), &mut ops);
+        swapchain.present_framebuffer(&framebuffer, DamageRegion::full(), &mut ops);
     assert!(busy_err.is_err());
 
     swapchain.release_slot(0);
     assert!(!swapchain.is_slot_busy(0));
     ops.fail_next_commit = true;
     let flush_err: Result<LinuxPresentTelemetry, PlatformError> =
-        swapchain.present_framebuffer(&fb, DamageRegion::full(), &mut ops);
+        swapchain.present_framebuffer(&framebuffer, DamageRegion::full(), &mut ops);
     assert!(flush_err.is_err());
     assert!(!swapchain.is_slot_busy(0));
 
     let tel2: LinuxPresentTelemetry = swapchain
-        .present_framebuffer(&fb, multi_damage, &mut ops)
+        .present_framebuffer(&framebuffer, multi_damage, &mut ops)
         .unwrap();
     assert_eq!(tel2.get_outcome(), LinuxPresentOutcome::Submitted);
     assert_eq!(tel2.get_committed_buffer_slot(), 0);
@@ -882,7 +882,7 @@ fn wayland_shm_double_buffer_commit_damage_skip_and_fail_contract() {
     let mut swapchain_fail: WaylandShmSwapchain =
         WaylandShmSwapchain::with_format(WL_SHM_FORMAT_ARGB8888);
     let missing_err: Result<LinuxPresentTelemetry, PlatformError> =
-        swapchain_fail.present_framebuffer(&fb, DamageRegion::full(), &mut missing_native);
+        swapchain_fail.present_framebuffer(&framebuffer, DamageRegion::full(), &mut missing_native);
     assert!(missing_err.is_err());
 }
 
@@ -905,12 +905,16 @@ fn macos_metal_direct_and_cpu_mirror_telemetry_contract() {
         MacOsPlatform::select_presentation_path(RenderMode::Auto, false),
         MacOsPresentationPath::SoftwareCgImage
     );
-
     let driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
     assert_eq!(driver.backend(), GraphicsBackend::Metal);
-    assert_ne!(driver.get_device_handle(), 0);
-    assert_ne!(driver.get_pipeline_handle(), 0);
-
+    if driver.get_adapter().get_hardware_verified() {
+        assert_ne!(driver.get_device_handle(), 0);
+        assert_ne!(driver.get_pipeline_handle(), 0);
+    } else {
+        assert_eq!(driver.get_adapter().get_device_name(), GPU_DEVICE_FALLBACK);
+        assert_eq!(driver.get_device_handle(), 0);
+        assert_eq!(driver.get_pipeline_handle(), 0);
+    }
     let plat: MacOsPlatform = MacOsPlatform::default();
     assert!(plat.cpu_mirror_active(WindowId::new(999)));
     assert!(plat.last_present_telemetry(WindowId::new(999)).is_none());

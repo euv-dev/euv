@@ -223,6 +223,12 @@ pub struct Engine3dSignals {
     /// Active 3D camera perspective mode (`0=Chase, 1=Hood, 2=Orbit, 3=Aerial`).
     #[get(type(copy))]
     pub(crate) engine3d_camera_mode: Signal<u8>,
+    /// Active 3D temporal upscaling mode (`0=Native, 1=TSR 67%, 2=TSR 50%`).
+    #[get(type(copy))]
+    pub(crate) engine3d_tsr_idx: Signal<usize>,
+    /// Active 3D atmosphere mood preset (`0=Sunset, 1=Rainy Night, 2=Noon, 3=Midnight`).
+    #[get(type(copy))]
+    pub(crate) engine3d_atmosphere_idx: Signal<usize>,
 }
 
 /// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
@@ -438,6 +444,8 @@ pub struct LazyWaterScene {
     pub(crate) scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
     /// Shared lazy cell holding `/water` control and telemetry signals.
     pub(crate) signals_cell: Rc<Cell<Option<WaterSignals>>>,
+    /// Frame counter throttling steady-state timing-only telemetry signal notifications to eliminate redundant per-frame UI text re-layout.
+    pub(crate) stats_throttle_tick: Rc<Cell<u8>>,
 }
 
 /// Reactive application state powering the cross-platform showcase with minimal boot signals and lazy route-scoped signal groups.
@@ -699,11 +707,15 @@ pub struct DemoOpenWorld3DScene {
     /// Last applied 3D camera mode for instant discontinuity-safe camera-cut detection.
     #[get(type(copy))]
     pub(crate) last_camera_mode: u8,
+    /// Last applied 3D atmosphere preset index so manual time-of-day slider drags are preserved.
+    #[get(type(copy))]
+    pub(crate) last_atmosphere_idx: usize,
     /// Monotonic fixed simulation tick counter for 3D snapshot commits.
     #[get(type(copy))]
     pub(crate) ticks: u64,
-    /// Cached rendered 3D world frame reused across HUD-only overlay updates without re-ray-tracing.
-    pub(crate) cached_world_frame: Option<ImageBuffer>,
+    /// Zero-copy cached rendered 3D world frame handle reused across HUD-only overlay updates without memcpy or re-ray-tracing.
+    #[get(skip)]
+    pub(crate) cached_world_frame: Option<PooledFrameRef>,
     /// World revision matching `cached_world_frame`.
     #[get(type(copy))]
     pub(crate) cached_world_rev: u64,
@@ -716,4 +728,7 @@ pub struct DemoOpenWorld3DScene {
     /// Active quality configuration matching `cached_world_frame`.
     #[get(type(copy))]
     pub(crate) cached_quality: RenderQualityConfig,
+    /// Measured render duration of the most recent active 3D world frame in milliseconds for closed-loop frame pacing.
+    #[get(type(copy))]
+    pub(crate) last_render_ms: f32,
 }

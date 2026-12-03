@@ -120,3 +120,36 @@ pub struct EuvLoading {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Bottom half-sheet embedded WebView drawer controlled by reactive `open` and `url` signals.
+#[derive(Clone, Data, New, Props)]
+pub struct EuvWebViewSheet {
+    /// Reactive sheet open state.
+    #[get(type(copy))]
+    pub(crate) open: Signal<bool>,
+    /// Reactive target URL loaded inside the half-sheet WebView.
+    #[get(type(copy))]
+    pub(crate) url: Signal<String>,
+    /// Drawer header title.
+    pub(crate) title: String,
+    /// Active theme tokens.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+}
+
+/// Interactive external hyperlink component launching validated URLs in the system default browser.
+#[derive(Clone, Data, New, Props)]
+pub struct EuvExternalLink {
+    /// Visible hyperlink button/chip label.
+    pub(crate) label: String,
+    /// Validated destination `http://` or `https://` URL.
+    pub(crate) url: String,
+    /// Active theme tokens.
+    #[get(type(copy))]
+    pub(crate) tokens: ThemeTokens,
+    /// Optional callback invoked with `(url, launched_ok)` after dispatching to the system browser.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_open: Option<EuvExternalOpenCallback>,
+}

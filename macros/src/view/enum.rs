@@ -1,13 +1,5 @@
 use super::*;
 
-/// Parsed value of a `name: value` property inside a `view!` element or component block.
-pub(crate) enum ViewPropValue {
-    /// Standard Rust expression value (`prop: expr`).
-    Expr(Box<Expr>),
-    /// Inline newline-separated style block shorthand (`style: { ... }`) compiled via the `style!` parser.
-    StyleBlock(Vec<StyleStmt>),
-}
-
 /// Condition expression for a `ViewIf` branch inside `view!`.
 pub(crate) enum ViewIfCond {
     /// Boolean expression condition (`if cond { ... }`).

@@ -19,12 +19,12 @@ pub struct Vec3 {
 pub struct Mat4 {
     /// Sixteen contiguous matrix elements in column-major order.
     #[get(type(copy))]
-    pub(crate) m: [f32; 16],
+    pub(crate) elements: [f32; 16],
 }
 
 /// Axis-aligned 3D bounding box used for frustum culling, chunk streaming, and BVH acceleration.
 #[derive(Clone, Copy, Data, Debug, New, PartialEq)]
-pub struct Aabb3D {
+pub struct AxisAlignedBox3D {
     /// Minimum corner `(min_x, min_y, min_z)`.
     #[get(type(copy))]
     pub(crate) min: Vec3,
@@ -42,12 +42,12 @@ pub struct Ray3D {
     /// Unit ray direction vector.
     #[get(type(copy))]
     pub(crate) direction: Vec3,
-    /// Precomputed `1.0 / direction` for branchless slab AABB testing.
+    /// Precomputed `1.0 / direction` for branchless slab axis-aligned bounding box testing.
     #[get(type(copy))]
     pub(crate) inv_direction: Vec3,
 }
 
-/// Six-plane view frustum extracted from a view-projection matrix for O(1) AABB culling.
+/// Six-plane view frustum extracted from a view-projection matrix for O(1) axis-aligned bounding box culling.
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct Frustum3D {
     /// Six normalized plane equations `(a, b, c, d)` where `ax + by + cz + d >= 0` is inside.

@@ -148,7 +148,7 @@ impl WindowController for HeadlessPlatform {
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let s: f32 = record.get_state().get_scale_factor();
+                    let source_val: f32 = record.get_state().get_scale_factor();
                     record.get_mut_config().set_width(width.max(1));
                     record.get_mut_config().set_height(height.max(1));
                     record
@@ -159,21 +159,21 @@ impl WindowController for HeadlessPlatform {
                         .set_logical_height(height.max(1) as f32);
                     record
                         .get_mut_state()
-                        .set_physical_width(((width.max(1) as f32) * s).round() as u32);
+                        .set_physical_width(((width.max(1) as f32) * source_val).round() as u32);
                     record
                         .get_mut_state()
-                        .set_physical_height(((height.max(1) as f32) * s).round() as u32);
-                    s
+                        .set_physical_height(((height.max(1) as f32) * source_val).round() as u32);
+                    source_val
                 };
                 self.push_event(WindowEvent::Resized(id, width.max(1), height.max(1), scale));
                 Ok(())
             }
-            WindowCommand::SetPosition(id, x, y) => {
+            WindowCommand::SetPosition(id, pos_x, pos_y) => {
                 let record: &mut HeadlessWindowRecord = self
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                record.get_mut_config().set_position(Some((x, y)));
+                record.get_mut_config().set_position(Some((pos_x, pos_y)));
                 Ok(())
             }
             WindowCommand::SetResizable(id, resizable) => {

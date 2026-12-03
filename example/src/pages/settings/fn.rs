@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `NodeId` - Mounted appearance card node.
 pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let initial_mode_idx: usize = match mode_sig.get_untracked() {
@@ -52,69 +52,72 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
     let menu_r: f32 = init_g.get_radius_lg();
     let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
     let on_toggle_scheme_select = move |_: &UiEvent| {
-        let _: bool = scheme_open_sig.update(|v: &mut bool| *v = !*v);
+        let _: bool = scheme_open_sig.set(!scheme_open_sig.get_untracked());
     };
     let trigger_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let bg_s: SurfaceColors = live_p.surface(SurfaceRole::Background);
-        Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(live_g.get_control_md()))
-            .padding(Edges::symmetric(0.0, SPACE_MD))
-            .justify(JustifyContent::SpaceBetween)
-            .align(AlignItems::Center)
-            .gap(SPACE_SM)
-            .background(bg_s.get_bg())
-            .border(live_g.get_border_width(), bg_s.get_border())
-            .radius(live_g.get_radius_md())
-            .overflow(Overflow::Hidden)
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            Height(Length::Px(live_g.get_control_md()))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(bg_s.get_bg())
+            Border::new(live_g.get_border_width(), bg_s.get_border())
+            Radius(live_g.get_radius_md())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        }
     };
     let trigger_dot_style = move || -> Style {
         let cur: DesignScheme = scheme_sig.get();
         let mode: ThemeMode = mode_sig.get();
         let preview: ThemePalette = ThemeTokens::resolve(cur, mode).get_palette();
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .width(Length::Px(12.0))
-            .height(Length::Px(12.0))
-            .flex_shrink(0.0)
-            .background(preview.get_primary())
-            .border(1.0, live_p.get_border())
-            .radius(PILL_RADIUS)
+        style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+            FlexShrink(0.0)
+            Background(preview.get_primary())
+            Border::new(1.0, live_p.get_border())
+            Radius(PILL_RADIUS)
+        }
     };
     let trigger_label_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
-        Style::default()
-            .flex_grow(1.0)
-            .flex_shrink(1.0)
-            .min_width(Length::Px(0.0))
-            .font_size(13.5)
-            .font_weight(FontWeight::Medium)
-            .color(live_p.surface(SurfaceRole::Background).get_fg())
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.5)
+            FontWeight::Medium
+            TextColor(live_p.surface(SurfaceRole::Background).get_fg())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
     };
     let trigger_label_text = move || -> String {
         let cur: DesignScheme = scheme_sig.get();
         scheme_display_label(cur).to_string()
     };
-    let paint_select_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_select_chevron = move |bounds: Rect, display_list: &mut DisplayList| {
         let chevron_color: Color = live_tokens_untracked(tokens)
             .get_palette()
             .get_muted_foreground();
         let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
         let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx - 4.0, cy - 2.0),
             to: Point::new(cx, cy + 2.5),
             color: chevron_color,
             width: 1.6,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx, cy + 2.5),
             to: Point::new(cx + 4.0, cy - 2.0),
             color: chevron_color,
@@ -151,17 +154,18 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 } else {
                     COLOR_TRANSPARENT
                 };
-                Style::default()
-                    .row()
-                    .width(Length::Percent(100.0))
-                    .height(Length::Px(live.get_geometry().get_control_sm()))
-                    .padding(Edges::symmetric(0.0, SPACE_SM))
-                    .align(AlignItems::Center)
-                    .gap(SPACE_SM)
-                    .overflow(Overflow::Hidden)
-                    .background(bg)
-                    .radius(item_r)
-                    .cursor(CursorIcon::Pointer)
+                style! {
+                    FlexDirection::Row
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(live.get_geometry().get_control_sm()))
+                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Overflow::Hidden
+                    Background(bg)
+                    Radius(item_r)
+                    CursorIcon::Pointer
+                }
             };
             let dot_style = move || -> Style {
                 let mode: ThemeMode = mode_sig.get();
@@ -176,13 +180,14 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 } else {
                     live_p.get_border()
                 };
-                Style::default()
-                    .width(Length::Px(12.0))
-                    .height(Length::Px(12.0))
-                    .flex_shrink(0.0)
-                    .background(preview.get_primary())
-                    .border(1.0, border_c)
-                    .radius(PILL_RADIUS)
+                style! {
+                    Width(Length::Px(12.0))
+                    Height(Length::Px(12.0))
+                    FlexShrink(0.0)
+                    Background(preview.get_primary())
+                    Border::new(1.0, border_c)
+                    Radius(PILL_RADIUS)
+                }
             };
             let lbl_style = move || -> Style {
                 let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
@@ -195,28 +200,34 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 } else {
                     live_p.surface(SurfaceRole::Card).get_fg()
                 };
-                Style::default()
-                    .flex_grow(1.0)
-                    .flex_shrink(1.0)
-                    .min_width(Length::Px(0.0))
-                    .font_size(13.0)
-                    .font_weight(if active {
+                style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(13.0)
+                    if active {
                         FontWeight::SemiBold
                     } else {
                         FontWeight::Normal
-                    })
-                    .color(fg)
-                    .overflow(Overflow::Hidden)
-                    .text_overflow(TextOverflow::Ellipsis)
+                    }
+                    TextColor(fg)
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                }
             };
-            let paint_chk = move |bounds: Rect, dl: &mut DisplayList| {
+            let paint_chk = move |bounds: Rect, draw_commands: &mut DisplayList| {
                 if scheme_sig.get_untracked() == scheme {
                     let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
                     let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                    draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+                    draw_euv_icon(EuvIconName::Check, bounds, draw_commands, fg);
                 }
             };
             let mut chk_id: NodeId = NodeId::default();
+            let canvas_secondary_style: Style = style! {
+                Width(Length::Px(13.0))
+                Height(Length::Px(13.0))
+                FlexShrink(0.0)
+            };
             let row_node: NodeId = view! {
                 row {
                     bind_style: opt_style
@@ -234,11 +245,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                     canvas {
                         node_ref: chk_id
-                        style: {
-                            width: Length::Px(13.0)
-                            height: Length::Px(13.0)
-                            flex_shrink: 0.0
-                        }
+                        style: canvas_secondary_style
                         painter: paint_chk
                     }
                 }
@@ -253,34 +260,56 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         let live_g: ThemeGeometry = live.get_geometry();
         let card_s: SurfaceColors = live_p.surface(SurfaceRole::Card);
         let is_open: bool = scheme_open_sig.get();
-        Style::default()
-            .column()
-            .display(if is_open {
+        style! {
+            FlexDirection::Column
+            if is_open {
                 Display::Flex
             } else {
                 Display::None
-            })
-            .pointer_events(if is_open {
+            }
+            if is_open {
                 PointerEvents::Auto
             } else {
                 PointerEvents::None
-            })
-            .width(Length::Percent(100.0))
-            .padding(Edges::all(CONTROL_INSET))
-            .background(card_s.get_bg())
-            .border(live_g.get_border_width(), card_s.get_border())
-            .radius(live_g.get_radius_lg())
-            .shadow(live_g.get_shadow_md())
-            .overflow(Overflow::Hidden)
-            .z_index(Z_INDEX_FLOATING)
+            }
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(CONTROL_INSET))
+            Background(card_s.get_bg())
+            Border::new(live_g.get_border_width(), card_s.get_border())
+            Radius(live_g.get_radius_lg())
+            live_g.get_shadow_md()
+            Overflow::Hidden
+            ZIndex(Z_INDEX_FLOATING)
+        }
     };
     let mut scheme_select_trigger: NodeId = NodeId::default();
+    let column_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_XS)
+    };
+    let row_secondary_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Overflow::Hidden
+    };
+    let canvas_style: Style = style! {
+        Width(Length::Px(12.0))
+        Height(Length::Px(12.0))
+        FlexShrink(0.0)
+    };
+    let scroll_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        Height(Length::Px(SETTINGS_SCHEME_MENU_MAX_H))
+        MaxHeight(Length::Px(SETTINGS_SCHEME_MENU_MAX_H))
+        Gap(CONTROL_INSET)
+    };
     let scheme_dropdown_node: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_XS
-            }
+            style: column_ninth_style
             row {
                 node_ref: scheme_select_trigger
                 bind_style: trigger_style
@@ -288,14 +317,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
                 on_click: on_toggle_scheme_select
                 row {
-                    style: {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                        overflow: Overflow::Hidden
-                    }
+                    style: row_secondary_style
                     view {
                         bind_style: trigger_dot_style
                     }
@@ -305,11 +327,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                 }
                 canvas {
-                    style: {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_select_chevron
                 }
@@ -319,13 +337,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 role: A11yRole::Menu
                 a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
                 scroll {
-                    style: {
-                        Style::default().column()
-                        width: Length::Percent(100.0)
-                        height: Length::Px(SETTINGS_SCHEME_MENU_MAX_H)
-                        max_height: Length::Px(SETTINGS_SCHEME_MENU_MAX_H)
-                        gap: CONTROL_INSET
-                    }
+                    style: scroll_style
                     ..scheme_option_nodes
                 }
             }
@@ -353,9 +365,12 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         })
     });
     let mut s_ctx_key: Context = current_context();
-    s_ctx_key.on_key(scheme_select_trigger, move |ev: &UiEvent| {
-        let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
-            || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+    s_ctx_key.on_key(scheme_select_trigger, move |ui_event: &UiEvent| {
+        let is_esc: bool =
+            matches!(
+                ui_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Escape, _)
+            ) || matches!(ui_event.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
         if is_esc && scheme_open_sig.get_untracked() {
             let _: bool = scheme_open_sig.set_if_changed(false);
         }
@@ -370,30 +385,53 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .padding(Edges::all(SPACE_MD))
-            .gap(SPACE_XS)
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_md())
-            .overflow(Overflow::Hidden)
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_XS)
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_md())
+            Overflow::Hidden
+        }
     };
     let contrast_head_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(13.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(live.get_palette().get_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_foreground())
+        }
     };
     let contrast_body_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let column_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_fourteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_fifteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        Gap(SPACE_SM)
     };
     let card_node: NodeId = view! {
         EuvCard {
@@ -401,73 +439,37 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             tokens: tokens
             subtitle: SETTINGS_APPEARANCE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_fourteenth_style
                     { SETTINGS_MODE_HEADING }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifteenth_style
                     { SETTINGS_MODE_SUB }
                 }
                 { mode_segmented_node }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_fourteenth_style
                     { SETTINGS_SCHEME_HEADING }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifteenth_style
                     { SETTINGS_SCHEME_SUB }
                 }
                 { scheme_dropdown_node }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_eighth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_fourteenth_style
                     { SETTINGS_CONTRAST_TITLE }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifteenth_style
                     { SETTINGS_CONTRAST_SUB }
                 }
                 view {
@@ -482,11 +484,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                 }
                 row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
-                        gap: SPACE_SM
-                    }
+                    style: row_style
                     EuvBadge {
                         label: SETTINGS_BADGE_PREVIEW_PRIMARY.to_string()
                         tone: EuvTone::Primary
@@ -512,19 +510,19 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     EuvButton {
                         label: SETTINGS_BTN_PREVIEW_PRI.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: SETTINGS_BTN_PREVIEW_SEC.to_string()
                         tokens: tokens
                         secondary()
-                        sm()
+                        small()
                     }
                     EuvButton {
                         label: SETTINGS_BTN_PREVIEW_OUT.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                     }
                 }
             }
@@ -551,69 +549,57 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
 ///
 /// - `NodeId` - Mounted chrome settings card node.
 pub(crate) fn mount_settings_chrome_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let auto_hide_sig: Signal<bool> = state.get_auto_hide_chrome();
     let show_fps_sig: Signal<bool> = state.get_show_fps_hud();
     let swipe_sig: Signal<bool> = state.get_swipe_routing();
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_thirteenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: SETTINGS_NAV_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_NAV_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 EuvSwitch {
                     checked: auto_hide_sig
                     label: SETTINGS_AUTO_HIDE_LABEL.to_string()
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_thirteenth_style
                     { SETTINGS_AUTO_HIDE_DESC }
                 }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 EuvSwitch {
                     checked: show_fps_sig
                     label: SETTINGS_SHOW_FPS_LABEL.to_string()
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_thirteenth_style
                     { SETTINGS_SHOW_FPS_DESC }
                 }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_seventh_style
                 EuvSwitch {
                     checked: swipe_sig
                     label: SETTINGS_SWIPE_ROUTING_LABEL.to_string()
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_thirteenth_style
                     { SETTINGS_SWIPE_ROUTING_DESC }
                 }
             }
@@ -632,138 +618,103 @@ pub(crate) fn mount_settings_chrome_card(state: &ShowcaseState, tokens: ThemeTok
 ///
 /// - `NodeId` - Mounted motion & accessibility card node.
 pub(crate) fn mount_settings_motion_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let reduced_motion_sig: Signal<bool> = state.get_reduced_motion();
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_MD))
+        Gap(SPACE_XS)
+        Background(palette.get_background())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let text_eleventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_twelfth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        Italic(true)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: SETTINGS_MOTION_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_MOTION_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 EuvSwitch {
                     checked: reduced_motion_sig
                     label: SETTINGS_REDUCED_MOTION_LABEL.to_string()
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_ninth_style
                     { SETTINGS_REDUCED_MOTION_DESC }
                 }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_tenth_style
                     { SETTINGS_MOTION_RHYTHM_TITLE }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_sixth_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.5
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_primary()
-                        }
+                        style: text_eleventh_style
                         { SETTINGS_MOTION_MICRO_TITLE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_ninth_style
                         { SETTINGS_MOTION_MICRO_DESC }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_sixth_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.5
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_primary()
-                        }
+                        style: text_eleventh_style
                         { SETTINGS_MOTION_STD_TITLE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_ninth_style
                         { SETTINGS_MOTION_STD_DESC }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_MD)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_sixth_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.5
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_primary()
-                        }
+                        style: text_eleventh_style
                         { SETTINGS_MOTION_EMPH_TITLE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_ninth_style
                         { SETTINGS_MOTION_EMPH_DESC }
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 11.5
-                        italic: true
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_twelfth_style
                     { SETTINGS_MOTION_EASING_NOTE }
                 }
             }
@@ -787,16 +738,20 @@ pub(crate) fn mount_settings_runtime_card(
     action_log: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let platform: PlatformKind = current_platform();
     let vp_sig: Signal<Size> = use_viewport_size();
     let safe_area_sig: Signal<SafeAreaInsets> = use_safe_area();
     let state_reset: ShowcaseState = state.clone();
     let platform_line: String = format!("{platform:?}");
     let vp_line = move || -> String {
-        let vp: Size = vp_sig.get();
-        format!("{:.0}x{:.0} px", vp.get_width(), vp.get_height())
+        let box_size: Size = vp_sig.get();
+        format!(
+            "{:.0}x{:.0} px",
+            box_size.get_width(),
+            box_size.get_height()
+        )
     };
     let sa_line = move || -> String {
         let sa: SafeAreaInsets = safe_area_sig.get();
@@ -817,126 +772,85 @@ pub(crate) fn mount_settings_runtime_card(
         state_reset.reset_preferences_to_defaults();
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_RESET.to_string());
     };
+    let grid_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        GridColumns(2)
+        Gap(SPACE_SM)
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_background())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_sm())
+        Overflow::Hidden
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_primary())
+    };
     view! {
         EuvCard {
             title: SETTINGS_RUNTIME_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_RUNTIME_SUB
             grid {
-                style: {
-                    width: Length::Percent(100.0)
-                    columns: 2
-                    gap: SPACE_SM
-                }
+                style: grid_secondary_style
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_sixth_style
                         { SETTINGS_KPI_PLATFORM }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { platform_line }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_sixth_style
                         { SETTINGS_KPI_RENDERER }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { SETTINGS_KPI_RENDERER_VAL }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_sixth_style
                         { SETTINGS_KPI_VIEWPORT }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { vp_line }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_sixth_style
                         { SETTINGS_KPI_SAFE_AREA }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_seventh_style
                         { sa_line }
                     }
                 }
@@ -946,24 +860,19 @@ pub(crate) fn mount_settings_runtime_card(
                     label: SETTINGS_BTN_GITHUB.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_open_github
                 }
                 EuvButton {
                     label: SETTINGS_BTN_RESET.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_reset_defaults
                 }
             }
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 12.0
-                    font_family: FontFamily::Monospace
-                    color: p.get_primary()
-                }
+                style: text_eighth_style
                 { action_log_text }
             }
         }
@@ -984,8 +893,8 @@ pub(crate) fn mount_settings_adaptive_render_card(
     state: &ShowcaseState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let auto_switch_sig: Signal<bool> = state.get_adaptive_auto_switch();
     let active_backend_sig: Signal<String> = state.get_adaptive_active_backend();
     let rec_backend_sig: Signal<String> = state.get_adaptive_recommended_backend();
@@ -1048,262 +957,150 @@ pub(crate) fn mount_settings_adaptive_render_card(
             aborts_sig.get()
         )
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let grid_style: Style = style! {
+        Width(Length::Percent(100.0))
+        GridColumns(2)
+        Gap(SPACE_SM)
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_background())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_sm())
+        Overflow::Hidden
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
     let card_node: NodeId = view! {
         EuvCard {
             title: SETTINGS_ADAPTIVE_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_ADAPTIVE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_secondary_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_secondary_style
                     { SETTINGS_ADAPTIVE_MODE_HEADING }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_tertiary_style
                     { SETTINGS_ADAPTIVE_MODE_SUB }
                 }
                 { switch_segmented }
             }
             grid {
-                style: {
-                    width: Length::Percent(100.0)
-                    columns: 2
-                    gap: SPACE_SM
-                }
+                style: grid_style
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_SWITCH_MODE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { switch_mode_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_ACTIVE_BACKEND }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { active_backend_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_RECOMMENDED_BACKEND }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { rec_backend_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_CPU_MIRROR }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { cpu_mirror_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_TIMING_SOURCE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { timing_src_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_UPLOAD_STRATEGY }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { upload_strat_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_HANDOFFS }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { handoffs_val }
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_background()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_sm()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_tertiary_style
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 11.5
-                            color: p.get_muted_foreground()
-                        }
+                        style: text_quaternary_style
                         { SETTINGS_ADAPTIVE_KPI_EQUIVALENCE }
                     }
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 13.0
-                            font_weight: FontWeight::SemiBold
-                            color: p.get_foreground()
-                        }
+                        style: text_fifth_style
                         { SETTINGS_ADAPTIVE_EQUIVALENCE_VAL }
                     }
                 }
@@ -1331,17 +1128,28 @@ pub(crate) fn mount_settings_adaptive_render_card(
 ///
 /// - `NodeId` - Mounted hot-update status card handle.
 pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let cfg: HotUpdateProxyConfig = resolve_proxy_env();
-    let proxy_label: &str = cfg.proxy_url_str().unwrap_or("Direct (no proxy)");
+    let palette: ThemePalette = tokens.get_palette();
+    let config_spec: HotUpdateProxyConfig = resolve_proxy_env();
+    let proxy_label: &str = config_spec.proxy_url_str().unwrap_or("Direct (no proxy)");
     let summary: String = format!(
         "Server: {}  |  Proxy: {proxy_label}  |  Channel: {}",
-        cfg.get_server_url(),
-        cfg.get_channel()
+        config_spec.get_server_url(),
+        config_spec.get_channel()
     );
     let route_sig: Signal<String> = state.get_route();
     let on_open_dynamic = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+        Overflow::Hidden
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1349,18 +1157,9 @@ pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: Them
             tokens: tokens
             subtitle: SETTINGS_HOT_UPDATE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                }
+                style: column_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { summary }
                 }
                 EuvActionRow {

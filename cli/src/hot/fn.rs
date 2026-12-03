@@ -531,7 +531,9 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
     }
     if path_only == DEV_STATUS_ENDPOINT {
         let payload: String = match hub.current_event() {
-            Some(ev) => to_string_pretty(&ev).unwrap_or_else(|_| EMPTY_JSON_OBJECT.to_string()),
+            Some(ui_event) => {
+                to_string_pretty(&ui_event).unwrap_or_else(|_| EMPTY_JSON_OBJECT.to_string())
+            }
             None => format!("{{\"revision\":{}}}", hub.revision()),
         };
         write_http_response(&mut stream, MIME_JSON, payload.as_bytes(), head_only);
@@ -567,13 +569,13 @@ fn serve_sse_stream(mut stream: TcpStream, hub: &Arc<HmrHub>) {
         if cur_rev != last_sent_rev {
             last_sent_rev = cur_rev;
             idle_ticks = 0;
-            if let Some(ev) = hub.current_event() {
-                let ev_name: &str = match ev.get_kind() {
+            if let Some(ui_event) = hub.current_event() {
+                let ev_name: &str = match ui_event.get_kind() {
                     HmrEventKind::Reload => HMR_EVENT_RELOAD,
                     HmrEventKind::OtaUpdate => HMR_EVENT_OTA,
                     HmrEventKind::BuildError => HMR_EVENT_ERROR,
                 };
-                let data: String = to_string_pretty(&ev)
+                let data: String = to_string_pretty(&ui_event)
                     .unwrap_or_else(|_| format!("{{\"revision\":{cur_rev}}}"))
                     .replace('\n', " ");
                 let frame: String = format!("event: {ev_name}\ndata: {data}\n\n");
@@ -652,18 +654,21 @@ fn percent_decode_path(input: &str) -> String {
     }
     let bytes: &[u8] = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i: usize = 0;
-    while i < bytes.len() {
-        if bytes[i] == ASCII_PERCENT
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+    let mut item_index: usize = 0;
+    while item_index < bytes.len() {
+        if bytes[item_index] == ASCII_PERCENT
+            && item_index + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                hex_nibble(bytes[item_index + 1]),
+                hex_nibble(bytes[item_index + 2]),
+            )
         {
             out.push((hi << 4) | lo);
-            i += 3;
+            item_index += 3;
             continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        out.push(bytes[item_index]);
+        item_index += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| input.to_string())
 }
@@ -735,7 +740,10 @@ fn resolve_static_file(out_dir: &Path, url_path: &str) -> Option<PathBuf> {
 /// - `&'static str` - Appropriate MIME type string.
 #[must_use]
 pub fn mime_type_for_path(path: &Path) -> &'static str {
-    let Some(ext) = path.extension().and_then(|s: &OsStr| s.to_str()) else {
+    let Some(ext) = path
+        .extension()
+        .and_then(|source_val: &OsStr| source_val.to_str())
+    else {
         return MIME_OCTET;
     };
     if ext.eq_ignore_ascii_case(EXT_HTML) {
@@ -898,7 +906,7 @@ fn should_skip_watch_dir(name: &str) -> bool {
 /// - `bool` - Whether the file should be watched.
 fn has_allowed_extension(path: &Path, allowed_exts: &[&str]) -> bool {
     path.extension()
-        .and_then(|s: &OsStr| s.to_str())
+        .and_then(|source_val: &OsStr| source_val.to_str())
         .is_some_and(|ext: &str| {
             allowed_exts
                 .iter()
@@ -919,8 +927,8 @@ fn stamp_from_metadata(meta: &Metadata) -> FileStamp {
     let nanos: u128 = meta
         .modified()
         .ok()
-        .and_then(|t: SystemTime| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d: Duration| d.as_nanos())
+        .and_then(|blend_factor: SystemTime| blend_factor.duration_since(UNIX_EPOCH).ok())
+        .map(|delta_val: Duration| delta_val.as_nanos())
         .unwrap_or(0);
     FileStamp::new(nanos, meta.len())
 }

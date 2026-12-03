@@ -12,15 +12,18 @@ impl fmt::Display for DynamicUpdateError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting result.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyTargetId => write!(f, "dynamic update target ID or route cannot be empty"),
+            Self::EmptyTargetId => write!(
+                factor_val,
+                "dynamic update target ID or route cannot be empty"
+            ),
             Self::ChecksumMismatch {
                 target,
                 expected,
                 actual,
             } => write!(
-                f,
+                factor_val,
                 "checksum mismatch for `{target}`: expected {expected:#018x}, computed {actual:#018x}"
             ),
             Self::VersionRegression {
@@ -28,13 +31,15 @@ impl fmt::Display for DynamicUpdateError {
                 current,
                 incoming,
             } => write!(
-                f,
+                factor_val,
                 "version regression for `{target}`: active v{current}, incoming v{incoming}"
             ),
-            Self::InvalidJson(msg) => write!(f, "invalid dynamic update JSON manifest: {msg}"),
+            Self::InvalidJson(msg) => {
+                write!(factor_val, "invalid dynamic update JSON manifest: {msg}")
+            }
             Self::NoHistoryToRollback(target) => {
                 write!(
-                    f,
+                    factor_val,
                     "no dynamic update history available to rollback for `{target}`"
                 )
             }
@@ -208,25 +213,25 @@ impl DynamicStyleSpec {
         if self.get_full_width() {
             style.get_mut_layout().set_width(Length::Percent(100.0));
         }
-        if let Some(w) = self.width_px() {
-            style.get_mut_layout().set_width(Length::Px(w));
+        if let Some(width_val) = self.width_px() {
+            style.get_mut_layout().set_width(Length::Px(width_val));
         }
-        if let Some(h) = self.height_px() {
-            style.get_mut_layout().set_height(Length::Px(h));
+        if let Some(height_val) = self.height_px() {
+            style.get_mut_layout().set_height(Length::Px(height_val));
         }
-        if let Some(p) = self.padding_px() {
-            style.get_mut_layout().set_padding(Edges::all(p));
+        if let Some(point_val) = self.padding_px() {
+            style.get_mut_layout().set_padding(Edges::all(point_val));
         }
-        if let Some(g) = self.gap_px() {
-            let clamped: f32 = g.max(0.0);
+        if let Some(green_val) = self.gap_px() {
+            let clamped: f32 = green_val.max(0.0);
             let layout: &mut LayoutStyle = style.get_mut_layout();
             layout.set_row_gap(clamped);
             layout.set_column_gap(clamped);
         }
-        if let Some(r) = self.radius_px() {
+        if let Some(red_val) = self.radius_px() {
             style
                 .get_mut_paint()
-                .set_radius(CornerRadius::all(r.max(0.0)));
+                .set_radius(CornerRadius::all(red_val.max(0.0)));
         }
         if let Some(sz) = self.font_size_px() {
             style.get_mut_text().set_font_size(sz.max(6.0));
@@ -240,10 +245,10 @@ impl DynamicStyleSpec {
         if let Some(fg) = self.color_hex_value() {
             style.get_mut_text().set_color(Color::hex(fg));
         }
-        if let (Some(bw), Some(bc)) = (self.border_width_px(), self.border_hex_value()) {
+        if let (Some(bloom_width), Some(bc)) = (self.border_width_px(), self.border_hex_value()) {
             style
                 .get_mut_paint()
-                .set_border(Border::new(bw.max(0.0), Color::hex(bc)));
+                .set_border(Border::new(bloom_width.max(0.0), Color::hex(bc)));
         }
         if self.get_flex_grow() > 0.0 {
             style.get_mut_layout().set_flex_grow(self.get_flex_grow());
@@ -750,12 +755,32 @@ impl DynamicUpdateHub {
             Ok((sig, tel_sig, tel)) => {
                 if tel_sig.has_subscribers() {
                     batch(|| {
-                        let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                        let _: bool = {
+                            if let Some(mut updated_value) = sig.try_get_untracked() {
+                                {
+                                    let item_val: &mut u64 = &mut updated_value;
+                                    *item_val = item_val.wrapping_add(1);
+                                }
+                                sig.set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
                         let _: bool = tel_sig.set(tel);
                     });
                 } else {
                     let _: bool = tel_sig.set(tel);
-                    let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                    let _: bool = {
+                        if let Some(mut updated_value) = sig.try_get_untracked() {
+                            {
+                                let tex_v: &mut u64 = &mut updated_value;
+                                *tex_v = tex_v.wrapping_add(1);
+                            }
+                            sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                 }
                 Ok(incoming_ver)
             }
@@ -794,19 +819,19 @@ impl DynamicUpdateHub {
     /// - `&Self` - Hub reference.
     /// - `String` - Target component slot ID.
     /// - `u64` - Monotonic version number.
-    /// - `F` - Zero-context native Rust UI builder closure.
+    /// - `CallbackFn` - Zero-context native Rust UI builder closure.
     ///
     /// # Returns
     ///
     /// - `Result<u64, DynamicUpdateError>` - Newly active component version on success.
-    pub fn swap_component_builder<F>(
+    pub fn swap_component_builder<CallbackFn>(
         &self,
         id: String,
         version: u64,
-        builder: F,
+        builder: CallbackFn,
     ) -> Result<u64, DynamicUpdateError>
     where
-        F: Fn() -> NodeId + 'static,
+        CallbackFn: Fn() -> NodeId + 'static,
     {
         let trimmed: String = id.trim().to_string();
         if trimmed.is_empty() {
@@ -853,7 +878,17 @@ impl DynamicUpdateHub {
         match res {
             Ok((sig, tel_sig, tel)) => {
                 batch(|| {
-                    let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                    let _: bool = {
+                        if let Some(mut updated_value) = sig.try_get_untracked() {
+                            {
+                                let item_val: &mut u64 = &mut updated_value;
+                                *item_val = item_val.wrapping_add(1);
+                            }
+                            sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                     let _: bool = tel_sig.set(tel);
                 });
                 Ok(version)
@@ -915,12 +950,32 @@ impl DynamicUpdateHub {
         ) = res?;
         if tel_sig.has_subscribers() {
             batch(|| {
-                let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                let _: bool = {
+                    if let Some(mut updated_value) = sig.try_get_untracked() {
+                        {
+                            let item_val: &mut u64 = &mut updated_value;
+                            *item_val = item_val.wrapping_add(1);
+                        }
+                        sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
                 let _: bool = tel_sig.set(tel);
             });
         } else {
             let _: bool = tel_sig.set(tel);
-            let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = sig.try_get_untracked() {
+                    {
+                        let tex_v: &mut u64 = &mut updated_value;
+                        *tex_v = tex_v.wrapping_add(1);
+                    }
+                    sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
         }
         Ok(next_ver)
     }
@@ -1003,9 +1058,29 @@ impl DynamicUpdateHub {
                 is_new_route,
             }) => {
                 batch(|| {
-                    let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                    let _: bool = {
+                        if let Some(mut updated_value) = page_sig.try_get_untracked() {
+                            {
+                                let item_val: &mut u64 = &mut updated_value;
+                                *item_val = item_val.wrapping_add(1);
+                            }
+                            page_sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                     if is_new_route {
-                        let _: bool = routes_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                        let _: bool = {
+                            if let Some(mut updated_value) = routes_sig.try_get_untracked() {
+                                {
+                                    let tex_v: &mut u64 = &mut updated_value;
+                                    *tex_v = tex_v.wrapping_add(1);
+                                }
+                                routes_sig.set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
                     }
                     let _: bool = tel_sig.set(tel);
                 });
@@ -1047,20 +1122,20 @@ impl DynamicUpdateHub {
     /// - `String` - Target route path.
     /// - `String` - Page title.
     /// - `u64` - Monotonic page version number.
-    /// - `F` - Zero-context native Rust page builder closure.
+    /// - `CallbackFn` - Zero-context native Rust page builder closure.
     ///
     /// # Returns
     ///
     /// - `Result<u64, DynamicUpdateError>` - Newly active page version on success.
-    pub fn swap_page_builder<F>(
+    pub fn swap_page_builder<CallbackFn>(
         &self,
         route: String,
         title: String,
         version: u64,
-        builder: F,
+        builder: CallbackFn,
     ) -> Result<u64, DynamicUpdateError>
     where
-        F: Fn() -> NodeId + 'static,
+        CallbackFn: Fn() -> NodeId + 'static,
     {
         let normalized: String = normalize_dynamic_route(&route);
         if normalized.is_empty() {
@@ -1122,9 +1197,29 @@ impl DynamicUpdateHub {
                 is_new_route,
             }) => {
                 batch(|| {
-                    let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                    let _: bool = {
+                        if let Some(mut updated_value) = page_sig.try_get_untracked() {
+                            {
+                                let item_val: &mut u64 = &mut updated_value;
+                                *item_val = item_val.wrapping_add(1);
+                            }
+                            page_sig.set(updated_value)
+                        } else {
+                            false
+                        }
+                    };
                     if is_new_route {
-                        let _: bool = routes_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                        let _: bool = {
+                            if let Some(mut updated_value) = routes_sig.try_get_untracked() {
+                                {
+                                    let tex_v: &mut u64 = &mut updated_value;
+                                    *tex_v = tex_v.wrapping_add(1);
+                                }
+                                routes_sig.set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
                     }
                     let _: bool = tel_sig.set(tel);
                 });
@@ -1190,9 +1285,29 @@ impl DynamicUpdateHub {
             route_removed,
         } = res?;
         batch(|| {
-            let _: bool = page_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = page_sig.try_get_untracked() {
+                    {
+                        let item_val: &mut u64 = &mut updated_value;
+                        *item_val = item_val.wrapping_add(1);
+                    }
+                    page_sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
             if route_removed {
-                let _: bool = routes_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                let _: bool = {
+                    if let Some(mut updated_value) = routes_sig.try_get_untracked() {
+                        {
+                            let tex_v: &mut u64 = &mut updated_value;
+                            *tex_v = tex_v.wrapping_add(1);
+                        }
+                        routes_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
             }
             let _: bool = tel_sig.set(tel);
         });
@@ -1235,8 +1350,8 @@ impl DynamicUpdateHub {
                         state
                             .components
                             .get(&id)
-                            .and_then(|s: &Vec<DynamicSlotRecord>| s.last())
-                            .map(|r: &DynamicSlotRecord| r.version)
+                            .and_then(|source_val: &Vec<DynamicSlotRecord>| source_val.last())
+                            .map(|red_val: &DynamicSlotRecord| red_val.version)
                             .unwrap_or(0)
                     });
                     if !comp.get_allow_downgrade() && comp.get_version() <= cur {
@@ -1269,8 +1384,8 @@ impl DynamicUpdateHub {
                         state
                             .pages
                             .get(&route)
-                            .and_then(|s: &Vec<DynamicSlotRecord>| s.last())
-                            .map(|r: &DynamicSlotRecord| r.version)
+                            .and_then(|scale_val: &Vec<DynamicSlotRecord>| scale_val.last())
+                            .map(|radius_val: &DynamicSlotRecord| radius_val.version)
                             .unwrap_or(0)
                     });
                     if !page.get_allow_downgrade() && page.get_version() <= cur {
@@ -1308,7 +1423,7 @@ impl DynamicUpdateHub {
                     let is_new: bool = state
                         .pages
                         .get(&route)
-                        .map(|s: &Vec<DynamicSlotRecord>| s.is_empty())
+                        .map(|series_item: &Vec<DynamicSlotRecord>| series_item.is_empty())
                         .unwrap_or(true);
                     if is_new {
                         added_route = true;
@@ -1345,10 +1460,30 @@ impl DynamicUpdateHub {
             }) => {
                 batch(|| {
                     for sig in dirty_signals.into_iter() {
-                        let _: bool = sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                        let _: bool = {
+                            if let Some(mut updated_value) = sig.try_get_untracked() {
+                                {
+                                    let item_val: &mut u64 = &mut updated_value;
+                                    *item_val = item_val.wrapping_add(1);
+                                }
+                                sig.set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
                     }
                     if added_route {
-                        let _: bool = routes_sig.update(|v: &mut u64| *v = v.wrapping_add(1));
+                        let _: bool = {
+                            if let Some(mut updated_value) = routes_sig.try_get_untracked() {
+                                {
+                                    let tex_v: &mut u64 = &mut updated_value;
+                                    *tex_v = tex_v.wrapping_add(1);
+                                }
+                                routes_sig.set(updated_value)
+                            } else {
+                                false
+                            }
+                        };
                     }
                     let _: bool = tel_sig.set(tel);
                 });
@@ -1387,14 +1522,14 @@ impl DynamicUpdateHub {
     /// # Arguments
     ///
     /// - `&Self` - Hub reference.
-    /// - `F` - Action callback receiving `&DynamicActionEvent`.
-    pub fn on_action<F>(&self, handler: F)
+    /// - `CallbackFn` - Action callback receiving `&DynamicActionEvent`.
+    pub fn on_action<CallbackFn>(&self, handler: CallbackFn)
     where
-        F: FnMut(&DynamicActionEvent) + 'static,
+        CallbackFn: FnMut(&DynamicActionEvent) + 'static,
     {
-        let cb: DynamicActionCallback = Rc::new(RefCell::new(handler));
+        let callback_fn: DynamicActionCallback = Rc::new(RefCell::new(handler));
         self.with_state_mut(|state: &mut DynamicHubState| {
-            state.action_handlers.push(cb);
+            state.action_handlers.push(callback_fn);
         });
     }
 
@@ -1424,8 +1559,8 @@ impl DynamicUpdateHub {
             let _: bool = last_sig.set(Some(event.clone()));
             let _: bool = tel_sig.set(next_tel);
         });
-        for cb in handlers.into_iter() {
-            if let Ok(mut func) = cb.try_borrow_mut() {
+        for callback_fn in handlers.into_iter() {
+            if let Ok(mut func) = callback_fn.try_borrow_mut() {
                 func(&event);
             }
         }
@@ -1661,16 +1796,16 @@ impl DynamicUpdateHub {
     ///
     /// - `&Self` - Hub reference.
     /// - `&str` - Component slot identifier.
-    /// - `&Rc<dyn Fn() -> NodeId>` - Compiled fallback builder closure.
+    /// - `&DynamicSlotFallback` - Compiled fallback builder closure.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted native scene node handle.
     #[must_use]
-    pub fn mount_component_or_fallback(&self, id: &str, fb: &Rc<dyn Fn() -> NodeId>) -> NodeId {
+    pub fn mount_component_or_fallback(&self, id: &str, node_id: &DynamicSlotFallback) -> NodeId {
         let key: &str = id.trim();
         let Self { inner, .. } = self;
-        let native_builder: Option<Rc<dyn Fn() -> NodeId>> = if let Ok(state) = inner.try_borrow() {
+        let native_builder: Option<DynamicSlotFallback> = if let Ok(state) = inner.try_borrow() {
             match state
                 .components
                 .get(key)
@@ -1689,7 +1824,7 @@ impl DynamicUpdateHub {
         if let Some(builder) = native_builder {
             builder()
         } else {
-            fb()
+            node_id()
         }
     }
 
@@ -1699,13 +1834,13 @@ impl DynamicUpdateHub {
     ///
     /// - `&Self` - Hub reference.
     /// - `&str` - Target route path.
-    /// - `&Rc<dyn Fn() -> NodeId>` - Compiled fallback page builder closure.
+    /// - `&DynamicSlotFallback` - Compiled fallback page builder closure.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted native page node handle.
     #[must_use]
-    pub fn mount_page_or_fallback(&self, route: &str, fallback: &Rc<dyn Fn() -> NodeId>) -> NodeId {
+    pub fn mount_page_or_fallback(&self, route: &str, fallback: &DynamicSlotFallback) -> NodeId {
         let trimmed: &str = route.trim();
         let owned_key: String = if trimmed.is_empty() || trimmed.starts_with('/') {
             String::new()
@@ -1758,20 +1893,20 @@ impl DynamicUpdateHub {
     /// # Arguments
     ///
     /// - `&Self` - Hub reference.
-    /// - `F` - Reader closure.
+    /// - `CallbackFn` - Reader closure.
     ///
     /// # Returns
     ///
-    /// - `R` - Closure return value or `R::default()` if re-entrantly borrowed.
-    fn with_state<F, R>(&self, operation: F) -> R
+    /// - `ReturnValue` - Closure return value or `R::default()` if re-entrantly borrowed.
+    fn with_state<CallbackFn, ReturnValue>(&self, operation: CallbackFn) -> ReturnValue
     where
-        F: FnOnce(&DynamicHubState) -> R,
-        R: Default,
+        CallbackFn: FnOnce(&DynamicHubState) -> ReturnValue,
+        ReturnValue: Default,
     {
         let Self { inner, .. } = self;
         match inner.try_borrow() {
             Ok(guard) => operation(&guard),
-            Err(_) => R::default(),
+            Err(_) => ReturnValue::default(),
         }
     }
 
@@ -1780,14 +1915,14 @@ impl DynamicUpdateHub {
     /// # Arguments
     ///
     /// - `&Self` - Hub reference.
-    /// - `F` - Mutator closure.
+    /// - `CallbackFn` - Mutator closure.
     ///
     /// # Returns
     ///
-    /// - `R` - Closure return value.
-    fn with_state_mut<F, R>(&self, operation: F) -> R
+    /// - `ReturnValue` - Closure return value.
+    fn with_state_mut<CallbackFn, ReturnValue>(&self, operation: CallbackFn) -> ReturnValue
     where
-        F: FnOnce(&mut DynamicHubState) -> R,
+        CallbackFn: FnOnce(&mut DynamicHubState) -> ReturnValue,
     {
         let Self { inner, .. } = self;
         if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -1835,7 +1970,7 @@ impl Component for DynamicComponentSlot {
             id, fallback, hub, ..
         } = self;
         let slot_id: String = id.clone();
-        let fb: Rc<dyn Fn() -> NodeId> = fallback.clone();
+        let node_id: Rc<dyn Fn() -> NodeId> = fallback.clone();
         let active_hub: DynamicUpdateHub =
             hub.clone().unwrap_or_else(|| ctx.get_dynamic_hub().clone());
         let rev_sig: Signal<u64> = active_hub.component_revision_signal(&slot_id);
@@ -1848,11 +1983,11 @@ impl Component for DynamicComponentSlot {
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         ctx.bind_children(host, move || {
             let _: u64 = rev_sig.get();
-            let mounted: NodeId = active_hub.mount_component_or_fallback(&slot_id, &fb);
+            let mounted: NodeId = active_hub.mount_component_or_fallback(&slot_id, &node_id);
             if slot_id == WASM_GLOBAL_ROOT_SLOT && active_hub.component_version(&slot_id) > 0 {
                 let safe: SafeAreaInsets = safe_sig.get();
-                let mut sctx: Context = current_context();
-                let scroller: NodeId = sctx.scroll_view(
+                let mut ui_context: Context = current_context();
+                let scroller: NodeId = ui_context.scroll_view(
                     Style::default()
                         .column()
                         .width(Length::Percent(100.0))
@@ -1866,14 +2001,14 @@ impl Component for DynamicComponentSlot {
                             safe.get_left() + 16.0,
                         )),
                 );
-                let container: NodeId = sctx.view(
+                let container: NodeId = ui_context.view(
                     Style::default()
                         .column()
                         .width(Length::Percent(100.0))
                         .max_width(Length::Px(1040.0)),
                 );
-                sctx.append(container, mounted);
-                sctx.append(scroller, container);
+                ui_context.append(container, mounted);
+                ui_context.append(scroller, container);
                 vec![scroller]
             } else {
                 vec![mounted]
@@ -1907,7 +2042,7 @@ impl Component for DynamicPageSlot {
             ..
         } = self;
         let normalized: String = normalize_dynamic_route(route);
-        let fb: Rc<dyn Fn() -> NodeId> = fallback.clone();
+        let node_id: Rc<dyn Fn() -> NodeId> = fallback.clone();
         let active_hub: DynamicUpdateHub =
             hub.clone().unwrap_or_else(|| ctx.get_dynamic_hub().clone());
         let rev_sig: Signal<u64> = active_hub.page_revision_signal(&normalized);
@@ -1919,7 +2054,7 @@ impl Component for DynamicPageSlot {
         let host: NodeId = ctx.view(effective_style);
         ctx.bind_children(host, move || {
             let _: u64 = rev_sig.get();
-            vec![active_hub.mount_page_or_fallback(&normalized, &fb)]
+            vec![active_hub.mount_page_or_fallback(&normalized, &node_id)]
         });
         host
     }
@@ -1961,8 +2096,8 @@ impl Component for DynamicPageOutlet {
             let _: u64 = page_rev_sig.get();
             let fallback_c: Rc<dyn Fn(&str) -> NodeId> = fb_outer.clone();
             let route_for_fb: String = active_route.clone();
-            let fb: Rc<dyn Fn() -> NodeId> = Rc::new(move || fallback_c(&route_for_fb));
-            let page_node: NodeId = active_hub.mount_page_or_fallback(&active_route, &fb);
+            let node_id: Rc<dyn Fn() -> NodeId> = Rc::new(move || fallback_c(&route_for_fb));
+            let page_node: NodeId = active_hub.mount_page_or_fallback(&active_route, &node_id);
             let should_animate: bool = match prev_route_cell.try_borrow_mut() {
                 Ok(mut slot) => {
                     let changed: bool = slot

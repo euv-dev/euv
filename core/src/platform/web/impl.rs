@@ -221,6 +221,11 @@ impl WebPlatform {
         clear_color: Color,
         batches: &[GpuBatch],
     ) -> Result<WebPresentTelemetry, PlatformError> {
+        if !web_batches_support_gl2_direct(batches) {
+            return Err(PlatformError::SurfaceError(
+                ERR_WEB_GL2_DIRECT_MISSING.to_string(),
+            ));
+        }
         let rec: &mut WebWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
@@ -322,7 +327,7 @@ impl WebPlatform {
         let parent_el: Option<Element> = rec
             .canvas
             .as_ref()
-            .and_then(|c: &HtmlCanvasElement| c.parent_element());
+            .and_then(|char_item: &HtmlCanvasElement| char_item.parent_element());
         let standby_surface: WebCanvasSurface = match web_create_independent_standby_canvas(
             parent_el.as_ref(),
             target_mode,
@@ -400,10 +405,14 @@ impl WebPlatform {
         };
         let warm_res: Result<(), PlatformError> = match standby.target_mode {
             WebPresentationMode::GpuDirect => {
-                if let (Some(gl), Some(prog)) =
+                let slice: &[GpuBatch] = batches.unwrap_or(&[]);
+                if !web_batches_support_gl2_direct(slice) {
+                    Err(PlatformError::SurfaceError(
+                        ERR_WEB_GL2_DIRECT_MISSING.to_string(),
+                    ))
+                } else if let (Some(gl), Some(prog)) =
                     (standby.gl2.as_ref(), standby.gl2_direct_program.as_ref())
                 {
-                    let slice: &[GpuBatch] = batches.unwrap_or(&[]);
                     let _: u32 = web_draw_gl2_direct_batches(
                         gl,
                         prog,
@@ -423,7 +432,7 @@ impl WebPlatform {
                 }
             }
             WebPresentationMode::GpuUpload => {
-                if let Some(fb) = framebuffer {
+                if let Some(frame_pixels) = framebuffer {
                     let mut tmp: WebWindowRecord = WebWindowRecord {
                         config: WindowConfig::default(),
                         state: rec_state,
@@ -450,7 +459,7 @@ impl WebPlatform {
                         resize_observer: None,
                     };
                     let uploaded: Option<u64> =
-                        web_present_gl2_region(&mut tmp, fb, DamageRegion::full())?;
+                        web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
                     standby.gl2_tex_width = tmp.get_gl2_tex_width();
                     standby.gl2_tex_height = tmp.get_gl2_tex_height();
                     if uploaded.is_some() {
@@ -467,17 +476,19 @@ impl WebPlatform {
                 }
             }
             WebPresentationMode::Software => {
-                if let (Some(ctx2d), Some(fb)) = (standby.ctx2d.as_ref(), framebuffer) {
+                if let (Some(ctx2d), Some(framebuffer_primary)) =
+                    (standby.ctx2d.as_ref(), framebuffer)
+                {
                     let _: u64 = web_present_image_data_region(
                         Some(&standby.canvas),
                         ctx2d,
-                        fb,
+                        framebuffer_primary,
                         DamageRegion::full(),
                     )?;
                     Ok(())
                 } else {
                     Err(PlatformError::SurfaceError(
-                        ERR_WEB_CTX2D_MISSING.to_string(),
+                        ERR_WEB_CONTEXT_2D_MISSING.to_string(),
                     ))
                 }
             }
@@ -523,11 +534,11 @@ impl WebPlatform {
         let WebWindowRecord { standby_canvas, .. } = rec;
         let is_valid: bool = standby_canvas
             .as_ref()
-            .map(|s: &WebStandbyCanvasTarget| {
-                s.ready
-                    && s.ready_width == expected_width.max(1)
-                    && s.ready_height == expected_height.max(1)
-                    && s.ready_scene_version == expected_scene_version
+            .map(|source_val: &WebStandbyCanvasTarget| {
+                source_val.ready
+                    && source_val.ready_width == expected_width.max(1)
+                    && source_val.ready_height == expected_height.max(1)
+                    && source_val.ready_scene_version == expected_scene_version
             })
             .unwrap_or(false);
         if !is_valid {
@@ -681,7 +692,7 @@ impl WindowController for WebPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                if let Some(doc) = window().and_then(|w: Window| w.document()) {
+                if let Some(doc) = window().and_then(|width_val: Window| width_val.document()) {
                     doc.set_title(&title);
                 }
                 rec.get_mut_config().set_title(title);
@@ -692,11 +703,11 @@ impl WindowController for WebPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let w: u32 = width.max(1);
-                let h: u32 = height.max(1);
+                let span_width: u32 = width.max(1);
+                let height_val: u32 = height.max(1);
                 let live_dpr: f32 = window()
-                    .map(|bw: Window| {
-                        let raw: f64 = bw.device_pixel_ratio();
+                    .map(|border_width: Window| {
+                        let raw: f64 = border_width.device_pixel_ratio();
                         if raw.is_finite() && raw > 0.0 {
                             (raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
                         } else {
@@ -716,15 +727,15 @@ impl WindowController for WebPlatform {
                         let rect: DomRect = el.get_bounding_client_rect();
                         if rect.width() >= 1.0
                             && rect.height() >= 1.0
-                            && (rect.width() - (w as f64)).abs() <= 1.5
-                            && (rect.height() - (h as f64)).abs() <= 1.5
+                            && (rect.width() - (span_width as f64)).abs() <= 1.5
+                            && (rect.height() - (height_val as f64)).abs() <= 1.5
                         {
                             (rect.width(), rect.height())
                         } else {
-                            (w as f64, h as f64)
+                            (span_width as f64, height_val as f64)
                         }
                     } else {
-                        (w as f64, h as f64)
+                        (span_width as f64, height_val as f64)
                     }
                 };
                 let phys_w: u32 = (css_w * dpr_f64)
@@ -746,8 +757,8 @@ impl WindowController for WebPlatform {
                     );
                     drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
                 }
-                rec.get_mut_config().set_width(w);
-                rec.get_mut_config().set_height(h);
+                rec.get_mut_config().set_width(span_width);
+                rec.get_mut_config().set_height(height_val);
                 rec.get_mut_state()
                     .set_logical_width((phys_w as f32) / live_dpr);
                 rec.get_mut_state()

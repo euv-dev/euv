@@ -12,12 +12,12 @@ impl fmt::Display for AutomationError {
     /// # Returns
     ///
     /// - `fmt::Result` - Formatting status.
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, factor_val: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NodeNotFound(msg) => write!(f, "NodeNotFound: {msg}"),
-            Self::AssertionFailed(msg) => write!(f, "AssertionFailed: {msg}"),
-            Self::RuntimeError(msg) => write!(f, "RuntimeError: {msg}"),
-            Self::Timeout(msg) => write!(f, "Timeout: {msg}"),
+            Self::NodeNotFound(msg) => write!(factor_val, "NodeNotFound: {msg}"),
+            Self::AssertionFailed(msg) => write!(factor_val, "AssertionFailed: {msg}"),
+            Self::RuntimeError(msg) => write!(factor_val, "RuntimeError: {msg}"),
+            Self::Timeout(msg) => write!(factor_val, "Timeout: {msg}"),
         }
     }
 }
@@ -196,13 +196,13 @@ impl<'a> UiAutomator<'a> {
     /// # Returns
     ///
     /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
-    pub fn click_at(&mut self, x: f32, y: f32) -> Result<FrameStats, AutomationError> {
+    pub fn click_at(&mut self, pos_x: f32, pos_y: f32) -> Result<FrameStats, AutomationError> {
         let Self { app } = self;
         let wid: WindowId = app.get_window_state().get_id();
-        let ev: PointerEvent = PointerEvent::mouse(x, y);
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+        let point_coords: PointerEvent = PointerEvent::mouse(pos_x, pos_y);
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, point_coords));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
         self.step()
     }
 
@@ -289,15 +289,15 @@ impl<'a> UiAutomator<'a> {
         let node_id: NodeId = NodeId::new(target.get_node_index(), target.get_generation());
         let char_count: usize = self.app_ref().get_scene().with_read(
             |tree: &SceneTree| match tree.get_node(node_id).map(SceneNode::get_kind) {
-                Some(NodeKind::Input(inp)) => inp.get_value().chars().count(),
+                Some(NodeKind::Input(input_state)) => input_state.get_value().chars().count(),
                 _ => target
                     .input_value()
-                    .map(|v: &str| v.chars().count())
+                    .map(|label_str: &str| label_str.chars().count())
                     .unwrap_or(0),
             },
             target
                 .input_value()
-                .map(|v: &str| v.chars().count())
+                .map(|content_text: &str| content_text.chars().count())
                 .unwrap_or(0),
         );
         let _: FrameStats = self.click(selector)?;
@@ -347,9 +347,9 @@ impl<'a> UiAutomator<'a> {
             PointerEvent::mouse(from_x, from_y),
         ));
         for step_idx in 1..=4 {
-            let t: f32 = (step_idx as f32) * 0.25;
-            let px: f32 = from_x + (to_x - from_x) * t;
-            let py: f32 = from_y + (to_y - from_y) * t;
+            let blend_factor: f32 = (step_idx as f32) * 0.25;
+            let px: f32 = from_x + (to_x - from_x) * blend_factor;
+            let py: f32 = from_y + (to_y - from_y) * blend_factor;
             app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(px, py)));
         }
         app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(to_x, to_y)));
@@ -423,8 +423,8 @@ impl<'a> UiAutomator<'a> {
     pub fn gesture(
         &mut self,
         kind: AiGestureKind,
-        x: f32,
-        y: f32,
+        pos_x: f32,
+        pos_y: f32,
         dx: f32,
         dy: f32,
         scale: f32,
@@ -433,34 +433,38 @@ impl<'a> UiAutomator<'a> {
         let wid: WindowId = app.get_window_state().get_id();
         match kind {
             AiGestureKind::Tap => {
-                let ev: PointerEvent = Self::make_touch_event(1, x, y);
-                app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-                app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+                let point_coords: PointerEvent = Self::make_touch_event(1, pos_x, pos_y);
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
                 self.step()
             }
             AiGestureKind::DoubleTap => {
-                let ev: PointerEvent = Self::make_touch_event(1, x, y);
-                app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-                app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
-                app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-                app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+                let cursor_point: PointerEvent = Self::make_touch_event(1, pos_x, pos_y);
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, cursor_point));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, cursor_point));
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, cursor_point));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, cursor_point));
                 self.step()
             }
             AiGestureKind::Swipe => {
                 app.dispatch_window_event(WindowEvent::PointerDown(
                     wid,
-                    Self::make_touch_event(1, x, y),
+                    Self::make_touch_event(1, pos_x, pos_y),
                 ));
                 for step_idx in 1..=4 {
-                    let t: f32 = (step_idx as f32) * 0.25;
+                    let blend_factor: f32 = (step_idx as f32) * 0.25;
                     app.dispatch_window_event(WindowEvent::PointerMove(
                         wid,
-                        Self::make_touch_event(1, x + dx * t, y + dy * t),
+                        Self::make_touch_event(
+                            1,
+                            pos_x + dx * blend_factor,
+                            pos_y + dy * blend_factor,
+                        ),
                     ));
                 }
                 app.dispatch_window_event(WindowEvent::PointerUp(
                     wid,
-                    Self::make_touch_event(1, x + dx, y + dy),
+                    Self::make_touch_event(1, pos_x + dx, pos_y + dy),
                 ));
                 self.step()
             }
@@ -470,37 +474,37 @@ impl<'a> UiAutomator<'a> {
                 let half_end: f32 = (half_start * factor).clamp(8.0, 240.0);
                 app.dispatch_window_event(WindowEvent::PointerDown(
                     wid,
-                    Self::make_touch_event(1, x - half_start, y),
+                    Self::make_touch_event(1, pos_x - half_start, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::PointerDown(
                     wid,
-                    Self::make_touch_event(2, x + half_start, y),
+                    Self::make_touch_event(2, pos_x + half_start, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::PointerMove(
                     wid,
-                    Self::make_touch_event(1, x - half_end, y),
+                    Self::make_touch_event(1, pos_x - half_end, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::PointerMove(
                     wid,
-                    Self::make_touch_event(2, x + half_end, y),
+                    Self::make_touch_event(2, pos_x + half_end, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::PointerUp(
                     wid,
-                    Self::make_touch_event(1, x - half_end, y),
+                    Self::make_touch_event(1, pos_x - half_end, pos_y),
                 ));
                 app.dispatch_window_event(WindowEvent::PointerUp(
                     wid,
-                    Self::make_touch_event(2, x + half_end, y),
+                    Self::make_touch_event(2, pos_x + half_end, pos_y),
                 ));
                 self.step()
             }
             AiGestureKind::LongPress => {
-                let ev: PointerEvent = Self::make_touch_event(1, x, y);
-                app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+                let sample_point: PointerEvent = Self::make_touch_event(1, pos_x, pos_y);
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, sample_point));
                 let _: FrameStats = app
                     .step_game_frame(0.5)
                     .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
-                app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, sample_point));
                 self.step()
             }
         }
@@ -709,12 +713,16 @@ impl<'a> UiAutomator<'a> {
     /// - `Result<(), AutomationError>` - Ok when zero horizontal overflows exist.
     pub fn assert_no_horizontal_overflow(&self) -> Result<(), AutomationError> {
         let snap: AiRuntimeSnapshot = AiSchemaProtocol::snapshot(self.app_ref(), false);
-        let overflow: Option<&AiLayoutAnomaly> = snap
-            .get_anomalies()
-            .iter()
-            .find(|a: &&AiLayoutAnomaly| a.get_kind() == AiAnomalyKind::HorizontalOverflow);
+        let overflow: Option<&AiLayoutAnomaly> =
+            snap.get_anomalies()
+                .iter()
+                .find(|alpha_val: &&AiLayoutAnomaly| {
+                    alpha_val.get_kind() == AiAnomalyKind::HorizontalOverflow
+                });
         match overflow {
-            Some(a) => Err(AutomationError::AssertionFailed(a.get_message().clone())),
+            Some(first_val) => Err(AutomationError::AssertionFailed(
+                first_val.get_message().clone(),
+            )),
             None => Ok(()),
         }
     }
@@ -730,12 +738,16 @@ impl<'a> UiAutomator<'a> {
     /// - `Result<(), AutomationError>` - Ok when zero sibling text overlaps exist.
     pub fn assert_no_text_overlap(&self) -> Result<(), AutomationError> {
         let snap: AiRuntimeSnapshot = AiSchemaProtocol::snapshot(self.app_ref(), false);
-        let overlap: Option<&AiLayoutAnomaly> = snap
-            .get_anomalies()
-            .iter()
-            .find(|a: &&AiLayoutAnomaly| a.get_kind() == AiAnomalyKind::TextOverlap);
+        let overlap: Option<&AiLayoutAnomaly> =
+            snap.get_anomalies()
+                .iter()
+                .find(|alpha_val: &&AiLayoutAnomaly| {
+                    alpha_val.get_kind() == AiAnomalyKind::TextOverlap
+                });
         match overlap {
-            Some(a) => Err(AutomationError::AssertionFailed(a.get_message().clone())),
+            Some(first_val) => Err(AutomationError::AssertionFailed(
+                first_val.get_message().clone(),
+            )),
             None => Ok(()),
         }
     }
@@ -814,8 +826,8 @@ impl<'a> UiAutomator<'a> {
     /// - `UiAnomalyReport` - Structured report of all detected UI logic anomalies.
     #[must_use]
     pub fn audit_ui_anomalies_default(&self) -> UiAnomalyReport {
-        let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-        UiAnomalyAuditor::audit_app(self.app_ref(), &cfg)
+        let config_spec: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+        UiAnomalyAuditor::audit_app(self.app_ref(), &config_spec)
     }
 
     /// Runs `audit_ui_anomalies` and asserts cleanliness per `config` (`assert_clean_for`).
@@ -929,7 +941,9 @@ impl<'a> UiAutomator<'a> {
             let started: Instant = Instant::now();
             let outcome: Result<(), AutomationError> = match step {
                 UiTestStep::Click { selector } => self.click(selector).map(|_: FrameStats| ()),
-                UiTestStep::ClickAt { x, y } => self.click_at(*x, *y).map(|_: FrameStats| ()),
+                UiTestStep::ClickAt { x: pos_x, y: pos_y } => {
+                    self.click_at(*pos_x, *pos_y).map(|_: FrameStats| ())
+                }
                 UiTestStep::DoubleClick { selector } => {
                     self.double_click(selector).map(|_: FrameStats| ())
                 }
@@ -944,13 +958,13 @@ impl<'a> UiAutomator<'a> {
                 UiTestStep::Drag { from, to } => self.drag(from, to).map(|_: FrameStats| ()),
                 UiTestStep::Gesture {
                     gesture,
-                    x,
-                    y,
+                    x: coord_x,
+                    y: coord_y,
                     dx,
                     dy,
                     scale,
                 } => self
-                    .gesture(*gesture, *x, *y, *dx, *dy, *scale)
+                    .gesture(*gesture, *coord_x, *coord_y, *dx, *dy, *scale)
                     .map(|_: FrameStats| ()),
                 UiTestStep::PressKey { key } => self.press_key_name(key).map(|_: FrameStats| ()),
                 UiTestStep::Scroll { selector, dx, dy } => {

@@ -1,17 +1,17 @@
 use super::*;
 
-fn snapshot_rect_rgba(fb: &Framebuffer, rect: Rect, scale: f32) -> Vec<u8> {
-    let w: u32 = fb.get_width();
-    let h: u32 = fb.get_height();
-    let x0: u32 = ((rect.get_x() * scale).floor().max(0.0) as u32).min(w);
-    let y0: u32 = ((rect.get_y() * scale).floor().max(0.0) as u32).min(h);
-    let x1: u32 = ((rect.right() * scale).ceil().max(0.0) as u32).min(w);
-    let y1: u32 = ((rect.bottom() * scale).ceil().max(0.0) as u32).min(h);
+fn snapshot_rect_rgba(target_framebuffer: &Framebuffer, rect: Rect, scale: f32) -> Vec<u8> {
+    let width_val: u32 = target_framebuffer.get_width();
+    let height_val: u32 = target_framebuffer.get_height();
+    let x0: u32 = ((rect.get_x() * scale).floor().max(0.0) as u32).min(width_val);
+    let y0: u32 = ((rect.get_y() * scale).floor().max(0.0) as u32).min(height_val);
+    let x1: u32 = ((rect.right() * scale).ceil().max(0.0) as u32).min(width_val);
+    let y1: u32 = ((rect.bottom() * scale).ceil().max(0.0) as u32).min(height_val);
     let mut out: Vec<u8> = Vec::new();
-    let pixels: &[u8] = fb.get_pixels().as_slice();
-    for y in y0..y1 {
-        let row_start: usize = ((y * w + x0) as usize) * 4;
-        let row_end: usize = ((y * w + x1) as usize) * 4;
+    let pixels: &[u8] = target_framebuffer.get_pixels().as_slice();
+    for pos_y in y0..y1 {
+        let row_start: usize = ((pos_y * width_val + x0) as usize) * 4;
+        let row_end: usize = ((pos_y * width_val + x1) as usize) * 4;
         if row_end <= pixels.len() {
             out.extend_from_slice(&pixels[row_start..row_end]);
         }
@@ -19,10 +19,10 @@ fn snapshot_rect_rgba(fb: &Framebuffer, rect: Rect, scale: f32) -> Vec<u8> {
     out
 }
 
-fn pixel_rgba_at(fb: &Framebuffer, x: u32, y: u32) -> [u8; 4] {
-    let w: u32 = fb.get_width();
-    let idx: usize = ((y * w + x) as usize) * 4;
-    let pixels: &[u8] = fb.get_pixels().as_slice();
+fn pixel_rgba_at(target_framebuffer: &Framebuffer, pos_x: u32, pos_y: u32) -> [u8; 4] {
+    let width_val: u32 = target_framebuffer.get_width();
+    let idx: usize = ((pos_y * width_val + pos_x) as usize) * 4;
+    let pixels: &[u8] = target_framebuffer.get_pixels().as_slice();
     [
         pixels[idx],
         pixels[idx + 1],
@@ -35,9 +35,9 @@ fn make_software_app(width: u32, height: u32) -> App {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(width, height)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).unwrap()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).unwrap()
 }
 
 #[test]
@@ -99,15 +99,16 @@ fn reentrant_signal_write_during_scene_read_and_write_updates_scene_and_pixels()
     let _: FrameStats = app.step_frame().unwrap();
     let after_read_text: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(text_id).map(SceneNode::get_kind) {
-            Some(NodeKind::Text(s)) => s.clone(),
+            Some(NodeKind::Text(source_val)) => source_val.clone(),
             _ => String::new(),
         },
         String::new(),
     );
     let after_read_bg: Option<Color> = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_node(swatch_id)
-                .and_then(|n: &SceneNode| n.style_ref().paint_ref().background_color())
+            tree.get_node(swatch_id).and_then(|scene_node: &SceneNode| {
+                scene_node.style_ref().paint_ref().background_color()
+            })
         },
         None,
     );
@@ -125,7 +126,7 @@ fn reentrant_signal_write_during_scene_read_and_write_updates_scene_and_pixels()
     let _: FrameStats = app.step_frame().unwrap();
     let after_write_text: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(text_id).map(SceneNode::get_kind) {
-            Some(NodeKind::Text(s)) => s.clone(),
+            Some(NodeKind::Text(scale_val)) => scale_val.clone(),
             _ => String::new(),
         },
         String::new(),
@@ -170,8 +171,8 @@ fn retained_static_canvas_mark_dirty_invalidates_paint_fragment_cache_and_update
                 .width(Length::Px(40.0))
                 .height(Length::Px(40.0)),
             CanvasCaching::RetainedStatic,
-            move |bounds: Rect, dl: &mut DisplayList| {
-                dl.push(DrawCommand::FillRoundedRect {
+            move |bounds: Rect, display_list: &mut DisplayList| {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
                     color: fill_c.get(),
                     radius: CornerRadius::all(4.0),
@@ -286,14 +287,14 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
                 let on: bool = checked.get();
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(track) {
-                            let st: &mut Style = n.get_mut_style();
-                            st.get_mut_layout().set_justify_content(if on {
+                        if let Some(item_count) = tree.get_node_mut(track) {
+                            let computed_style: &mut Style = item_count.get_mut_style();
+                            computed_style.get_mut_layout().set_justify_content(if on {
                                 JustifyContent::End
                             } else {
                                 JustifyContent::Start
                             });
-                            st.get_mut_paint().set_background(Some(if on {
+                            computed_style.get_mut_paint().set_background(Some(if on {
                                 Color::hex(0x2563EB)
                             } else {
                                 Color::hex(0x94A3B8)
@@ -456,13 +457,15 @@ fn hidden_ancestor_with_stale_dirty_bits_still_propagates_layout_and_paint_to_ro
     let _: FrameStats = app.step_frame().unwrap();
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(wrapper_id) {
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(wrapper_id) {
+                item_count
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_display(Display::Flex);
             }
-            if let Some(n) = tree.get_node_mut(inner_id) {
-                n.get_mut_style()
+            if let Some(node_entry) = tree.get_node_mut(inner_id) {
+                node_entry
+                    .get_mut_style()
                     .get_mut_layout()
                     .set_justify_content(JustifyContent::End);
             }
@@ -531,15 +534,17 @@ fn lingering_dirty_paint_bit_not_in_queue_still_repaints_pixels_when_marked_dirt
     );
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(box_id) {
-                n.get_mut_dirty().insert(DIRTY_PAINT);
-                n.get_mut_style()
+            if let Some(item_count) = tree.get_node_mut(box_id) {
+                item_count.get_mut_dirty().insert(DIRTY_PAINT);
+                item_count
+                    .get_mut_style()
                     .get_mut_paint()
                     .set_background(Some(Color::hex(0x00AAFF)));
             }
             tree.mark_dirty(box_id, DIRTY_PAINT);
-            if let Some(s) = tree.get_node_mut(sibling_id) {
-                s.get_mut_style()
+            if let Some(source_val) = tree.get_node_mut(sibling_id) {
+                source_val
+                    .get_mut_style()
                     .get_mut_paint()
                     .set_background(Some(Color::hex(0x33AA33)));
             }
@@ -636,16 +641,18 @@ fn direct_reentrant_scene_mutate_drains_on_borrow_exit_in_fifo_order() {
     handle.with_read(
         |_: &SceneTree| {
             handle_inner.mutate(move |tree: &mut SceneTree| {
-                if let Some(n) = tree.get_node_mut(target_id) {
-                    n.get_mut_style()
+                if let Some(item_count) = tree.get_node_mut(target_id) {
+                    item_count
+                        .get_mut_style()
                         .get_mut_paint()
                         .set_background(Some(Color::hex(0xFF0000)));
                 }
                 tree.mark_dirty(target_id, DIRTY_PAINT);
             });
             handle_inner.mutate(move |tree: &mut SceneTree| {
-                if let Some(n) = tree.get_node_mut(target_id) {
-                    n.get_mut_style()
+                if let Some(node_entry) = tree.get_node_mut(target_id) {
+                    node_entry
+                        .get_mut_style()
                         .get_mut_paint()
                         .set_background(Some(Color::hex(0x00BB66)));
                 }

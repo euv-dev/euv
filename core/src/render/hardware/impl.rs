@@ -13,11 +13,11 @@ impl GpuPrimitiveInstance {
     /// - `u32` - Packed RGBA8 color word (`R` in low byte, `A` in high byte).
     #[must_use]
     pub fn pack_rgba8_f32(rgba: [f32; 4]) -> u32 {
-        let r: u32 = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let g: u32 = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let b: u32 = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
-        let a: u32 = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
-        r | (g << 8) | (b << 16) | (a << 24)
+        let red_val: u32 = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let green_val: u32 = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let blue_val: u32 = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
+        let alpha_val: u32 = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+        red_val | (green_val << 8) | (blue_val << 16) | (alpha_val << 24)
     }
 
     /// Packs a `Color` into little-endian RGBA8 `u32`.
@@ -31,10 +31,10 @@ impl GpuPrimitiveInstance {
     /// - `u32` - Packed RGBA8 color word.
     #[must_use]
     pub fn pack_color_rgba8(color: Color) -> u32 {
-        (color.get_r() as u32)
-            | ((color.get_g() as u32) << 8)
-            | ((color.get_b() as u32) << 16)
-            | ((color.get_a() as u32) << 24)
+        (color.get_red() as u32)
+            | ((color.get_green() as u32) << 8)
+            | ((color.get_blue() as u32) << 16)
+            | ((color.get_alpha() as u32) << 24)
     }
 
     /// Packs a non-negative physical pixel radius into Q12.4 unsigned fixed-point (`1/16` px).
@@ -176,6 +176,116 @@ impl GpuPrimitiveInstance {
         ((self.get_kind_flags() >> 4) & 0xFFF) as u16
     }
 
+    /// Encodes a 10-bit per-corner rounded-clip descriptor (`bits[0..4]` = active `TL/TR/BR/BL` corner mask, `bits[4..10]` = quantized physical radius in `0.5px` units) across nested rectangular and rounded clips.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Parent active physical scissor rectangle.
+    /// - `u16` - Parent encoded 10-bit rounded-clip descriptor.
+    /// - `Rect` - Intersected child physical scissor rectangle.
+    /// - `Rect` - Newly pushed physical clip rectangle.
+    /// - `Option<CornerRadius>` - Newly pushed physical corner radii (`None` for rectangular `PushClip`).
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Encoded 10-bit rounded-clip descriptor (`0` when no rounded corner touches `next_scissor`).
+    #[must_use]
+    pub fn encode_rounded_clip_bits(
+        parent_scissor: Rect,
+        parent_bits: u16,
+        next_scissor: Rect,
+        pushed_rect: Rect,
+        pushed_radius_phys: Option<CornerRadius>,
+    ) -> u16 {
+        if next_scissor.get_width() <= 0.0 || next_scissor.get_height() <= 0.0 {
+            return 0;
+        }
+        let parent_mask: u16 = parent_bits & 0xF;
+        let parent_q_rad: u16 = (parent_bits >> 4) & 0x3F;
+        let mut mask: u16 = 0;
+        if parent_mask != 0 && parent_q_rad > 0 {
+            let same_left: bool = (next_scissor.get_x() - parent_scissor.get_x()).abs() <= 0.5;
+            let same_top: bool = (next_scissor.get_y() - parent_scissor.get_y()).abs() <= 0.5;
+            let same_right: bool = (next_scissor.right() - parent_scissor.right()).abs() <= 0.5;
+            let same_bottom: bool = (next_scissor.bottom() - parent_scissor.bottom()).abs() <= 0.5;
+            if (parent_mask & 1) != 0 && same_left && same_top {
+                mask |= 1;
+            }
+            if (parent_mask & 2) != 0 && same_right && same_top {
+                mask |= 2;
+            }
+            if (parent_mask & 4) != 0 && same_right && same_bottom {
+                mask |= 4;
+            }
+            if (parent_mask & 8) != 0 && same_left && same_bottom {
+                mask |= 8;
+            }
+        }
+        let mut q_rad: u16 = if mask != 0 { parent_q_rad } else { 0 };
+        if let Some(rad) = pushed_radius_phys {
+            let cap_r: f32 = (pushed_rect.get_width() * 0.5)
+                .min(pushed_rect.get_height() * 0.5)
+                .max(0.0);
+            let r_tl: f32 = rad.get_top_left().min(cap_r);
+            let r_tr: f32 = rad.get_top_right().min(cap_r);
+            let r_br: f32 = rad.get_bottom_right().min(cap_r);
+            let r_bl: f32 = rad.get_bottom_left().min(cap_r);
+            let max_pushed_r: f32 = r_tl.max(r_tr).max(r_br).max(r_bl);
+            let pushed_q_rad: u16 = (max_pushed_r * 2.0).round().clamp(0.0, 63.0) as u16;
+            if pushed_q_rad > 0 {
+                let touch_left: bool = (next_scissor.get_x() - pushed_rect.get_x()).abs() <= 0.5;
+                let touch_top: bool = (next_scissor.get_y() - pushed_rect.get_y()).abs() <= 0.5;
+                let touch_right: bool = (next_scissor.right() - pushed_rect.right()).abs() <= 0.5;
+                let touch_bottom: bool =
+                    (next_scissor.bottom() - pushed_rect.bottom()).abs() <= 0.5;
+                let mut pushed_mask: u16 = 0;
+                if r_tl > 0.25 && touch_left && touch_top {
+                    pushed_mask |= 1;
+                }
+                if r_tr > 0.25 && touch_right && touch_top {
+                    pushed_mask |= 2;
+                }
+                if r_br > 0.25 && touch_right && touch_bottom {
+                    pushed_mask |= 4;
+                }
+                if r_bl > 0.25 && touch_left && touch_bottom {
+                    pushed_mask |= 8;
+                }
+                if pushed_mask != 0 {
+                    mask |= pushed_mask;
+                    q_rad = q_rad.max(pushed_q_rad);
+                }
+            }
+        }
+        if mask == 0 || q_rad == 0 {
+            0
+        } else {
+            (mask & 0xF) | ((q_rad & 0x3F) << 4)
+        }
+    }
+
+    /// Attaches a 10-bit rounded-clip descriptor into `kind_flags` bits `[6..16]`, preserving `PrimKind` (`bits[0..4]`) and `VectorSubKind` (`bits[4..6]`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source primitive instance.
+    /// - `u16` - Encoded 10-bit rounded-clip descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated primitive instance.
+    #[inline(always)]
+    #[must_use]
+    pub fn with_rounded_clip_bits(mut self, rounded_clip_bits: u16) -> Self {
+        if rounded_clip_bits != 0 {
+            let current_flags: u32 = self.get_kind_flags();
+            let next_flags: u32 =
+                (current_flags & !(0x3FF_u32 << 6)) | (((rounded_clip_bits as u32) & 0x3FF) << 6);
+            let _: &mut Self = self.set_kind_flags(next_flags);
+        }
+        self
+    }
+
     /// Returns the texture slot index stored in `kind_flags` bits `[16..24]`.
     ///
     /// # Returns
@@ -241,12 +351,12 @@ impl GpuPrimitiveInstance {
             6 => {
                 let inv_w: f32 = 1.0 / rect[2].max(1.0);
                 let inv_h: f32 = 1.0 / rect[3].max(1.0);
-                let r: [f32; 4] = quad.get_radii();
+                let red_val: [f32; 4] = quad.get_radii();
                 uv_rect = [
-                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((red_val[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                 ];
                 radii_border = [0; 4];
                 (PrimKind::VectorShape, VectorSubKind::Line as u16)
@@ -255,7 +365,7 @@ impl GpuPrimitiveInstance {
                 let inv_w: f32 = 1.0 / rect[2].max(1.0);
                 let inv_h: f32 = 1.0 / rect[3].max(1.0);
                 let p0: [f32; 4] = quad.get_secondary_color();
-                let r: [f32; 4] = quad.get_radii();
+                let radius_val: [f32; 4] = quad.get_radii();
                 aux_color_rgba = Self::pack_rgba8_f32([
                     ((p0[0] - rect[0]) * inv_w).clamp(0.0, 1.0),
                     ((p0[1] - rect[1]) * inv_h).clamp(0.0, 1.0),
@@ -263,10 +373,10 @@ impl GpuPrimitiveInstance {
                     1.0,
                 ]);
                 uv_rect = [
-                    (((r[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
-                    (((r[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                    (((radius_val[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                 ];
                 radii_border = [0; 4];
                 (PrimKind::VectorShape, VectorSubKind::Triangle as u16)
@@ -417,9 +527,11 @@ impl GpuDriver for RecordingGpuDriver {
         batches: &[GpuBatch],
     ) -> Result<usize, PlatformError> {
         let count: usize = batches.len();
-        let instances: usize = batches.iter().fold(0_usize, |acc: usize, b: &GpuBatch| {
-            acc + b.get_instances().len()
-        });
+        let instances: usize = batches
+            .iter()
+            .fold(0_usize, |acc: usize, blue_val: &GpuBatch| {
+                acc + blue_val.get_instances().len()
+            });
         self.set_last_clear(clear_color);
         self.set_last_instance_count(instances);
         self.set_total_draw_calls(self.get_total_draw_calls().saturating_add(count));
@@ -514,6 +626,21 @@ impl HardwareRenderer {
             active_layer_id: 0,
             last_uploaded_primitive_bytes: 0,
         }
+    }
+
+    /// Updates the native system font provider forwarded to the internal glyph atlas and CPU readback backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `NativeSystemFont` - Host font rasterizer provider.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable hardware renderer for chaining.
+    pub fn set_font_provider(&mut self, font_provider: NativeSystemFont) -> &mut Self {
+        let _: &mut SoftwareRenderer = self.get_mut_readback().set_font_provider(font_provider);
+        self
     }
 
     /// Captures an on-demand CPU reference framebuffer readback without enabling steady-state CPU mirroring.
@@ -615,13 +742,13 @@ impl HardwareRenderer {
         let active: usize = self.get_active_batches().min(self.get_batches().len());
         for batch in self.get_batches()[..active].iter() {
             for inst in batch.get_instances().iter() {
-                for v in inst
+                for item_val in inst
                     .get_rect()
                     .iter()
                     .chain(inst.get_color().iter())
                     .chain(inst.get_radii().iter())
                 {
-                    hash ^= v.to_bits() as u64;
+                    hash ^= item_val.to_bits() as u64;
                     hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
                 }
             }
@@ -742,6 +869,7 @@ impl HardwareRenderer {
         let full_entry: GpuClipEntry = GpuClipEntry {
             scissor: full_clip,
             safe_inner: full_clip,
+            rounded_clip_bits: 0,
         };
         let Self {
             driver,
@@ -787,22 +915,36 @@ impl HardwareRenderer {
             let clip_entry: GpuClipEntry = clip_stack.last().copied().unwrap_or(full_entry);
             let active_clip: Rect = clip_entry.scissor;
             match cmd {
-                DrawCommand::Clear(c) => {
-                    clear_color = *c;
+                DrawCommand::Clear(color_item) => {
+                    clear_color = *color_item;
                 }
                 DrawCommand::PushClip(rect) => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
                     let next_safe: Rect = clip_entry.safe_inner.intersect(phys).unwrap_or_default();
+                    let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                        active_clip,
+                        clip_entry.rounded_clip_bits,
+                        next_scissor,
+                        phys,
+                        None,
+                    );
                     clip_stack.push(GpuClipEntry {
                         scissor: next_scissor,
                         safe_inner: next_safe,
+                        rounded_clip_bits: next_bits,
                     });
                 }
                 DrawCommand::PushRoundedClip { rect, radius } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     let next_scissor: Rect = active_clip.intersect(phys).unwrap_or_default();
-                    let max_r: f32 = (radius.max_radius() * scale).ceil();
+                    let phys_radius: CornerRadius = CornerRadius::new(
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    );
+                    let max_r: f32 = phys_radius.max_radius().ceil();
                     let inset_w: f32 = (phys.get_width() - max_r * 2.0).max(0.0);
                     let inset_h: f32 = (phys.get_height() - max_r * 2.0).max(0.0);
                     let rounded_safe: Rect =
@@ -811,9 +953,17 @@ impl HardwareRenderer {
                         .safe_inner
                         .intersect(rounded_safe)
                         .unwrap_or_default();
+                    let next_bits: u16 = GpuPrimitiveInstance::encode_rounded_clip_bits(
+                        active_clip,
+                        clip_entry.rounded_clip_bits,
+                        next_scissor,
+                        phys,
+                        Some(phys_radius),
+                    );
                     clip_stack.push(GpuClipEntry {
                         scissor: next_scissor,
                         safe_inner: next_safe,
+                        rounded_clip_bits: next_bits,
                     });
                 }
                 DrawCommand::PopClip => {
@@ -838,7 +988,7 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let bw: f32 = if border.get_width() > 0.0 {
+                    let border_width: f32 = if border.get_width() > 0.0 {
                         (border.get_width() * scale).max(1.0)
                     } else {
                         0.0
@@ -859,7 +1009,7 @@ impl HardwareRenderer {
                             radius.get_bottom_right() * scale,
                             radius.get_bottom_left() * scale,
                         ],
-                        stroke_or_blur: bw,
+                        stroke_or_blur: border_width,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::RoundedRect as u32,
                         reserved: 0,
@@ -1045,27 +1195,30 @@ impl HardwareRenderer {
                     uploaded_instances += 1;
                 }
                 DrawCommand::TextRun { rect, text, style } => {
-                    let quad: [f32; 4] = [
+                    let run_quad: [f32; 4] = [
                         rect.get_x() * scale,
                         rect.get_y() * scale,
                         rect.get_width() * scale,
                         rect.get_height() * scale,
                     ];
-                    if !Self::quad_intersects_clip(quad, active_clip) {
+                    if !Self::quad_intersects_clip(run_quad, active_clip) {
                         culled_instances += 1;
                         continue;
                     }
                     let glyph_count: usize = if text.is_ascii() {
                         text.as_bytes()
                             .iter()
-                            .filter(|b: &&u8| **b != b' ')
+                            .filter(|byte_item: &&u8| **byte_item != b' ')
                             .count()
                             .max(1)
                     } else {
-                        text.chars().filter(|c: &char| *c != ' ').count().max(1)
+                        text.chars()
+                            .filter(|char_item: &char| *char_item != ' ')
+                            .count()
+                            .max(1)
                     };
-                    let inst: GpuQuadInstance = GpuQuadInstance {
-                        rect: quad,
+                    let text_instance: GpuQuadInstance = GpuQuadInstance {
+                        rect: run_quad,
                         clip: [
                             active_clip.get_x(),
                             active_clip.get_y(),
@@ -1085,7 +1238,7 @@ impl HardwareRenderer {
                         active_batches,
                         &mut tail_state,
                         clip_entry,
-                        inst,
+                        text_instance,
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
@@ -1124,9 +1277,9 @@ impl HardwareRenderer {
                             } else {
                                 let key: GlyphKey =
                                     GlyphKey::from_text_style(ch, phys_font_px, *style);
-                                let g: &RasterizedGlyph =
+                                let green_val: &RasterizedGlyph =
                                     atlas.get_or_rasterize_with(key, &font_provider);
-                                acc += (g.get_advance() as f32).max(1.0) + letter_sp;
+                                acc += (green_val.get_advance() as f32).max(1.0) + letter_sp;
                             }
                         }
                         acc
@@ -1236,9 +1389,9 @@ impl HardwareRenderer {
                     radius,
                     color,
                 } => {
-                    let r: f32 = radius * scale;
+                    let red_val: f32 = radius * scale;
                     let pad: f32 = 1.5;
-                    let extent: f32 = r + pad;
+                    let extent: f32 = red_val + pad;
                     let quad: [f32; 4] = [
                         center.get_x() * scale - extent,
                         center.get_y() * scale - extent,
@@ -1259,8 +1412,8 @@ impl HardwareRenderer {
                         ],
                         color: color.to_f32_array(),
                         secondary_color: [0.0; 4],
-                        radii: [r; 4],
-                        stroke_or_blur: r,
+                        radii: [red_val; 4],
+                        stroke_or_blur: red_val,
                         angle_rad: 0.0,
                         kind: GpuPrimitiveKind::Circle as u32,
                         reserved: 0,
@@ -1488,8 +1641,13 @@ impl HardwareRenderer {
         let is_blur: bool = instance.kind == GpuPrimitiveKind::BackdropBlur as u32;
         let inst_unclipped: bool =
             !is_blur && Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
-        let prim: GpuPrimitiveInstance =
+        let base_prim: GpuPrimitiveInstance =
             GpuPrimitiveInstance::from_quad_instance(&instance, 0, tail_state.layer_id);
+        let prim: GpuPrimitiveInstance = if inst_unclipped {
+            base_prim
+        } else {
+            base_prim.with_rounded_clip_bits(clip_entry.rounded_clip_bits)
+        };
         let count: usize = *active_batches;
         if count > 0 {
             let last: &mut GpuBatch = &mut batches[count - 1];

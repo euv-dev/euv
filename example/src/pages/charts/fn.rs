@@ -10,7 +10,10 @@ use super::*;
 ///
 /// - `Vec<String>` - Owned category labels.
 fn owned_labels(labels: &[&str]) -> Vec<String> {
-    labels.iter().map(|s: &&str| (*s).to_string()).collect()
+    labels
+        .iter()
+        .map(|source_val: &&str| (*source_val).to_string())
+        .collect()
 }
 
 /// Builds Card 1 option: Line series with smooth stacked area, dashed step line, Marks, DataZoom, Cross AxisPointer, and full Toolbox.
@@ -119,7 +122,11 @@ fn build_bar_dataset_option() -> EuvChartOption {
                     .axes(0, 0)
                     .stack(STACK_REV)
                     .show_background(true)
-                    .encode(EuvChartEncode::default().x(DIM_MONTH).y(DIM_REVENUE)),
+                    .encode(
+                        EuvChartEncode::default()
+                            .x_dimension(DIM_MONTH)
+                            .y_dimension(DIM_REVENUE),
+                    ),
             ),
         ))
         .add_series(EuvChartSeries::new(
@@ -128,7 +135,11 @@ fn build_bar_dataset_option() -> EuvChartOption {
                 EuvChartBarSeries::default()
                     .axes(0, 0)
                     .stack(STACK_REV)
-                    .encode(EuvChartEncode::default().x(DIM_MONTH).y(DIM_PROFIT)),
+                    .encode(
+                        EuvChartEncode::default()
+                            .x_dimension(DIM_MONTH)
+                            .y_dimension(DIM_PROFIT),
+                    ),
             ),
         ))
         .add_series(EuvChartSeries::new(
@@ -137,7 +148,11 @@ fn build_bar_dataset_option() -> EuvChartOption {
                 EuvChartLineSeries::default()
                     .axes(0, 1)
                     .smooth(true)
-                    .encode(EuvChartEncode::default().x(DIM_MONTH).y(DIM_MARGIN)),
+                    .encode(
+                        EuvChartEncode::default()
+                            .x_dimension(DIM_MONTH)
+                            .y_dimension(DIM_MARGIN),
+                    ),
             ),
         ))
 }
@@ -287,8 +302,8 @@ fn build_heatmap_option() -> EuvChartOption {
     ];
     let mut cells: Vec<EuvChartHeatmapCell> = Vec::with_capacity(24);
     for (y_i, row) in vals.iter().enumerate() {
-        for (x_i, &v) in row.iter().enumerate() {
-            cells.push(EuvChartHeatmapCell::new(x_i, y_i, v));
+        for (x_i, &item_val) in row.iter().enumerate() {
+            cells.push(EuvChartHeatmapCell::new(x_i, y_i, item_val));
         }
     }
     EuvChartOption::new()
@@ -311,10 +326,10 @@ fn build_heatmap_option() -> EuvChartOption {
 /// - `EuvChartOption` - Configured Calendar Heatmap chart option.
 fn build_calendar_heatmap_option() -> EuvChartOption {
     let mut cells: Vec<EuvChartHeatmapCell> = Vec::with_capacity(96);
-    for w in 0..16usize {
-        for d in 0..7usize {
-            let v: f32 = (((w * 7 + d * 5 + 3) % 21) + 1) as f32;
-            cells.push(EuvChartHeatmapCell::new(w, d, v));
+    for width_val in 0..16usize {
+        for delta_val in 0..7usize {
+            let item_val: f32 = (((width_val * 7 + delta_val * 5 + 3) % 21) + 1) as f32;
+            cells.push(EuvChartHeatmapCell::new(width_val, delta_val, item_val));
         }
     }
     let piece_vm: EuvChartVisualMap = EuvChartVisualMap::piecewise(vec![
@@ -738,26 +753,27 @@ fn build_themeriver_option() -> EuvChartOption {
 ///
 /// - `EuvChartOption` - Configured PictorialBar + Custom chart option.
 fn build_pictorial_custom_option() -> EuvChartOption {
-    let paint_target = move |rect: Rect, ctx: &EuvChartCustomDrawContext, dl: &mut DisplayList| {
-        let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
-        let cy: f32 = rect.get_y() + 6.0;
-        let col: Color = ctx
-            .get_palette()
-            .get(1)
-            .copied()
-            .unwrap_or_else(|| ctx.get_tokens().get_palette().get_primary());
-        dl.push(DrawCommand::Line {
-            from: Point::new(cx - 12.0, cy),
-            to: Point::new(cx + 12.0, cy),
-            color: col,
-            width: 2.0,
-        });
-        dl.push(DrawCommand::Circle {
-            center: Point::new(cx, cy),
-            radius: 4.5,
-            color: col,
-        });
-    };
+    let paint_target: fn(Rect, &EuvChartCustomDrawContext, &mut DisplayList) =
+        |rect: Rect, ctx: &EuvChartCustomDrawContext, display_list: &mut DisplayList| {
+            let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+            let cy: f32 = rect.get_y() + 6.0;
+            let col: Color = ctx
+                .get_palette()
+                .get(1)
+                .copied()
+                .unwrap_or_else(|| ctx.get_tokens().get_palette().get_primary());
+            display_list.push(DrawCommand::Line {
+                from: Point::new(cx - 12.0, cy),
+                to: Point::new(cx + 12.0, cy),
+                color: col,
+                width: 2.0,
+            });
+            display_list.push(DrawCommand::Circle {
+                center: Point::new(cx, cy),
+                radius: 4.5,
+                color: col,
+            });
+        };
     EuvChartOption::new()
         .title(EuvChartTitle::new(TITLE_PIC_CUSTOM_CHART))
         .legend(EuvChartLegend::at(EuvChartPosition::Top))
@@ -823,6 +839,10 @@ fn build_static_chart_card(
         let msg: String = format!("DataZoom range: {start_pct:.0}% .. {end_pct:.0}%");
         let _: bool = zoom_log.set_if_changed(msg);
     });
+    let euv_e_chart_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(height))
+    };
     view! {
         EuvCard {
             title: title.to_string()
@@ -831,10 +851,7 @@ fn build_static_chart_card(
             EuvEChart {
                 option: option
                 tokens: tokens
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(height)
-                }
+                style: euv_e_chart_tertiary_style
                 on_point_click: on_hit
                 on_legend_change: on_legend
                 on_zoom_change: on_zoom
@@ -895,18 +912,25 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                     label: BTN_GRAPH_FORCE.to_string()
                     variant: v_force
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_force
                 }
                 EuvButton {
                     label: BTN_GRAPH_CIRCULAR.to_string()
                     variant: v_circ
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_circular
                 }
             }
         }]
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
+    let euv_e_chart_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(CHART_CARD_TALL_HEIGHT))
     };
     view! {
         EuvCard {
@@ -914,18 +938,13 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
             tokens: tokens
             subtitle: CARD_GRAPH_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_quaternary_style
                 bind_children: build_toggle_bar
             }
             EuvEChart {
                 option_signal: opt_sig
                 tokens: tokens
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(CHART_CARD_TALL_HEIGHT)
-                }
+                style: euv_e_chart_secondary_style
                 on_point_click: on_hit
             }
         }
@@ -984,18 +1003,25 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                     label: BTN_TREE_ORTHO.to_string()
                     variant: v_ortho
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_ortho
                 }
                 EuvButton {
                     label: BTN_TREE_RADIAL.to_string()
                     variant: v_radial
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_radial
                 }
             }
         }]
+    };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
+    let euv_e_chart_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(CHART_CARD_TALL_HEIGHT))
     };
     view! {
         EuvCard {
@@ -1003,18 +1029,13 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
             tokens: tokens
             subtitle: CARD_TREE_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: column_tertiary_style
                 bind_children: build_toggle_bar
             }
             EuvEChart {
                 option_signal: opt_sig
                 tokens: tokens
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(CHART_CARD_TALL_HEIGHT)
-                }
+                style: euv_e_chart_style
                 on_point_click: on_hit
             }
         }
@@ -1046,12 +1067,12 @@ fn build_category_filter_row(cat_sig: Signal<usize>, tokens: ThemeTokens) -> Nod
         let on_pick = move |_: &UiEvent| {
             let _: bool = cat_sig.set_if_changed(idx);
         };
-        let btn: NodeId = if active_idx == idx {
+        let node_id: NodeId = if active_idx == idx {
             view! {
                 EuvButton {
                     label: label.to_string()
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_pick
                 }
             }
@@ -1061,12 +1082,12 @@ fn build_category_filter_row(cat_sig: Signal<usize>, tokens: ThemeTokens) -> Nod
                     label: label.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_pick
                 }
             }
         };
-        row = row.child(btn);
+        row = row.child(node_id);
     }
     row.mount()
 }
@@ -1276,17 +1297,25 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_text = move || -> String { event_log.get() };
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.5)
-            .font_weight(FontWeight::Medium)
-            .color(live.get_palette().get_primary())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(live.get_palette().get_primary())
+        }
     };
     let build_gallery = move || -> Vec<NodeId> {
         let cat_idx: usize = cat_sig.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cards: Vec<NodeId> = build_filtered_chart_cards(cat_idx, live_tok, event_log);
         vec![mount_responsive_grid(cards, CHARTS_GRID_MAX_COLS)]
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
     };
     view! {
         EuvPage {
@@ -1298,9 +1327,7 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 tokens: tokens
                 subtitle: CHARTS_FILTER_SUBTITLE
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_style
                     bind_children: build_filter_bar
                 }
                 text {
@@ -1309,10 +1336,7 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
             }
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 bind_children: build_gallery
             }
         }

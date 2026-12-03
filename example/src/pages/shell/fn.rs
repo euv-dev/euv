@@ -12,10 +12,10 @@ pub(crate) fn ensure_showcase_routes_registered(state: &ShowcaseState) {
     let mut router: EuvRouter = state.get_router().clone();
     for spec in SHOWCASE_ROUTES.iter() {
         let path: &'static str = spec.get_path();
-        let st: ShowcaseState = state.clone();
+        let node_style: ShowcaseState = state.clone();
         router = router.route_component(path, spec.get_label(), move |_: &EuvRouteMatch| {
-            let tok: ThemeTokens = untracked(|| st.get_theme().get_tokens().get());
-            ShowcasePage::new(path, st.clone(), tok)
+            let tok: ThemeTokens = untracked(|| node_style.get_theme().get_tokens().get());
+            ShowcasePage::new(path, node_style.clone(), tok)
         });
     }
     let _: EuvRouter = router;
@@ -134,14 +134,14 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         let _: SystemEventSubscription = on_foreground(move || {
             fg_state.restore_from_foreground();
         });
-        let _: SystemEventSubscription = on_system_event(move |ev: &SystemEvent| {
-            if matches!(ev, SystemEvent::Terminate) {
+        let _: SystemEventSubscription = on_system_event(move |system_event: &SystemEvent| {
+            if matches!(system_event, SystemEvent::Terminate) {
                 sys_state.freeze_for_background();
                 let _: usize = EuvOverlayStack::dismiss_all();
                 reset_fullscreen_state();
-            } else if matches!(ev, SystemEvent::Foreground) {
+            } else if matches!(system_event, SystemEvent::Foreground) {
                 sys_state.restore_from_foreground();
-            } else if let SystemEvent::DeepLink(raw_uri) = ev {
+            } else if let SystemEvent::DeepLink(raw_uri) = system_event {
                 let stripped: &str = raw_uri
                     .trim()
                     .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
@@ -175,34 +175,51 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
             }
             let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
             let _: bool = sys_count_sig.set(next_seq);
-            let entry: String = format!("#{next_seq}: {ev:?}");
-            let _: bool = sys_log_sig.update(|items: &mut Vec<String>| {
-                items.insert(0, entry);
-                if items.len() > SYS_EVENTS_LOG_LIMIT {
-                    items.truncate(SYS_EVENTS_LOG_LIMIT);
+            let entry: String = format!("#{next_seq}: {system_event:?}");
+            let _: bool = {
+                if let Some(mut updated_value) = sys_log_sig.try_get_untracked() {
+                    {
+                        let items: &mut Vec<String> = &mut updated_value;
+                        items.insert(0, entry);
+                        if items.len() > SYS_EVENTS_LOG_LIMIT {
+                            items.truncate(SYS_EVENTS_LOG_LIMIT);
+                        }
+                    }
+                    sys_log_sig.set(updated_value)
+                } else {
+                    false
                 }
-            });
+            };
         });
         on!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
-            let src: String = ev.get_source().clone();
-            let _: bool = global_banner.update(|b: &mut ShowcaseGlobalBanner| {
-                let next_pulses: u32 = b.get_pulses().saturating_add(1);
-                b.set_pulses(next_pulses);
-                b.set_last_source(src);
-            });
-        })
+                            let src: String = ev.get_source().clone();
+                            let _: bool = {
+                    if let Some(mut updated_value) = global_banner.try_get_untracked() {
+                        {
+        let b: &mut ShowcaseGlobalBanner = &mut updated_value;
+        let next_pulses: u32 = b.get_pulses().saturating_add(1);
+                                b.set_pulses(next_pulses);
+                                b.set_last_source(src);
+        }
+                        global_banner.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+                        })
     });
     let build_root_children = move || -> Vec<NodeId> {
         let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
         let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
+        let column_quaternary_style: Style = style! {
+            Position::Absolute
+            Width(Length::Px(0.0))
+            Height(Length::Px(0.0))
+        };
         let cmd_slot: NodeId = view! {
             column {
-                style: {
-                    position: Position::Absolute
-                    width: Length::Px(0.0)
-                    height: Length::Px(0.0)
-                }
+                style: column_quaternary_style
             }
         };
         let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -252,12 +269,13 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         };
         vec![global_wasm_slot, cmd_slot]
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    };
     let root_node: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-            }
+            style: column_tertiary_style
             bind_children: build_root_children
         }
     };
@@ -294,13 +312,13 @@ pub(crate) fn mount_native_app_shell(
         hub_sidebar
             .registered_routes()
             .into_iter()
-            .filter(|r: &String| r != ROUTE_DYNAMIC_PANEL)
-            .map(|r: String| {
+            .filter(|route_path: &String| route_path != ROUTE_DYNAMIC_PANEL)
+            .map(|route_path: String| {
                 let label: String = hub_sidebar
-                    .page_title(&r)
-                    .filter(|t: &String| !t.is_empty())
-                    .unwrap_or_else(|| r.clone());
-                (r, label)
+                    .page_title(&route_path)
+                    .filter(|title_str: &String| !title_str.is_empty())
+                    .unwrap_or_else(|| route_path.clone());
+                (route_path, label)
             })
             .collect()
     });
@@ -323,11 +341,12 @@ pub(crate) fn mount_native_app_shell(
         };
         vec![sidebar_node]
     };
+    let nav_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let nav: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-            }
+            style: nav_col_style
             bind_children: build_sidebar_children
         }
     };
@@ -366,7 +385,7 @@ pub(crate) fn mount_native_app_shell(
     let router_sync_in: EuvRouter = router.clone();
     let router_path_sig: Signal<String> = router.get_current_path();
     let reduced_motion_sig: Signal<bool> = state_shell.get_reduced_motion();
-    let sctx: Context = current_context();
+    let ui_context: Context = current_context();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let target: String = route_sig.get();
@@ -396,7 +415,7 @@ pub(crate) fn mount_native_app_shell(
         .with_route_order(swipe_order.clone())
         .with_double_back_exit(true)
         .mount();
-    sctx.get_scene().with_write(
+    ui_context.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(page_node, sync_scope);
         },
@@ -434,12 +453,13 @@ pub(crate) fn mount_native_app_shell(
         tokens,
         vec![palette_btn_desk, palette_btn_mob],
     );
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+    };
     view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-            }
+            style: column_secondary_style
             { shell_node }
             { scheme_portal }
         }
@@ -513,14 +533,14 @@ pub(crate) fn showcase_swipe_order() -> Vec<String> {
 ///
 /// - `(f32, f32, f32, f32)` - Tuple `(ox, oy, u, stroke_width)`.
 pub(crate) fn topbar_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
-    let w: f32 = bounds.get_width().max(8.0);
-    let h: f32 = bounds.get_height().max(8.0);
-    let side: f32 = w.min(h);
-    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
-    let u: f32 = side / 24.0;
-    let sw: f32 = (1.75 * u).clamp(1.2, 2.0);
-    (ox, oy, u, sw)
+    let width_val: f32 = bounds.get_width().max(8.0);
+    let height_val: f32 = bounds.get_height().max(8.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let tex_u: f32 = side / 24.0;
+    let stroke_width: f32 = (1.75 * tex_u).clamp(1.2, 2.0);
+    (ox, oy, tex_u, stroke_width)
 }
 
 /// Emits an anti-aliased line segment with precision rounded endcaps into `dl`.
@@ -533,13 +553,13 @@ pub(crate) fn topbar_icon_basis(bounds: Rect) -> (f32, f32, f32, f32) {
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width in logical pixels.
 pub(crate) fn push_rounded_stroke(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     from: Point,
     to: Point,
     color: Color,
     width: f32,
 ) {
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from,
         to,
         color,
@@ -554,21 +574,21 @@ pub(crate) fn push_rounded_stroke(
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn draw_topbar_search_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
-    let lens_d: f32 = 13.6 * u;
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: Rect::new(ox + 4.0 * u, oy + 4.0 * u, lens_d, lens_d),
+pub(crate) fn draw_topbar_search_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let lens_d: f32 = 13.6 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(ox + 4.0 * tex_u, oy + 4.0 * tex_u, lens_d, lens_d),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
     push_rounded_stroke(
-        dl,
-        Point::new(ox + 15.2 * u, oy + 15.2 * u),
-        Point::new(ox + 20.2 * u, oy + 20.2 * u),
+        display_list,
+        Point::new(ox + 15.2 * tex_u, oy + 15.2 * tex_u),
+        Point::new(ox + 20.2 * tex_u, oy + 20.2 * tex_u),
         color,
-        sw,
+        stroke_width,
     );
 }
 
@@ -579,28 +599,28 @@ pub(crate) fn draw_topbar_search_icon(bounds: Rect, dl: &mut DisplayList, color:
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn draw_theme_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let core_r: f32 = 4.2 * u;
-    dl.push(DrawCommand::FillRoundedRect {
+pub(crate) fn draw_theme_sun_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let core_r: f32 = 4.2 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
-    let r_in: f32 = 7.0 * u;
-    let r_out: f32 = 9.4 * u;
+    let r_in: f32 = 7.0 * tex_u;
+    let r_out: f32 = 9.4 * tex_u;
     for idx in 0..8_u8 {
         let ang: f32 = (idx as f32) * (PI * 0.25);
         let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
         push_rounded_stroke(
-            dl,
+            display_list,
             Point::new(cx + r_in * cos_a, cy + r_in * sin_a),
             Point::new(cx + r_out * cos_a, cy + r_out * sin_a),
             color,
-            sw,
+            stroke_width,
         );
     }
 }
@@ -612,8 +632,8 @@ pub(crate) fn draw_theme_sun_icon(bounds: Rect, dl: &mut DisplayList, color: Col
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+pub(crate) fn draw_theme_moon_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
     let c1x: f32 = 11.8;
     let c1y: f32 = 12.4;
     let r1: f32 = 8.2;
@@ -624,8 +644,8 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
     let dy: f32 = c2y - c1y;
     let dist: f32 = (dx * dx + dy * dy).sqrt();
     let base_ang: f32 = dy.atan2(dx);
-    let a: f32 = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
-    let alpha1: f32 = (a / r1).clamp(-1.0, 1.0).acos();
+    let alpha_val: f32 = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
+    let alpha1: f32 = (alpha_val / r1).clamp(-1.0, 1.0).acos();
     let theta1_top: f32 = base_ang - alpha1;
     let theta1_bot: f32 = base_ang + alpha1;
     let theta1_end: f32 = theta1_top + 2.0 * PI;
@@ -633,26 +653,26 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
     let p_top_y: f32 = c1y + r1 * theta1_top.sin();
     let p_bot_x: f32 = c1x + r1 * theta1_bot.cos();
     let p_bot_y: f32 = c1y + r1 * theta1_bot.sin();
-    let p_top: Point = Point::new(ox + p_top_x * u, oy + p_top_y * u);
-    let p_bot: Point = Point::new(ox + p_bot_x * u, oy + p_bot_y * u);
+    let p_top: Point = Point::new(ox + p_top_x * tex_u, oy + p_top_y * tex_u);
+    let p_bot: Point = Point::new(ox + p_bot_x * tex_u, oy + p_bot_y * tex_u);
     let outer_steps: usize = 20;
     let mut prev_outer: Point = p_bot;
     for step in 1..=outer_steps {
         let next_pt: Point = if step == outer_steps {
             p_top
         } else {
-            let t: f32 = (step as f32) / (outer_steps as f32);
-            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * t;
+            let blend_factor: f32 = (step as f32) / (outer_steps as f32);
+            let ang: f32 = theta1_bot + (theta1_end - theta1_bot) * blend_factor;
             Point::new(
-                ox + (c1x + r1 * ang.cos()) * u,
-                oy + (c1y + r1 * ang.sin()) * u,
+                ox + (c1x + r1 * ang.cos()) * tex_u,
+                oy + (c1y + r1 * ang.sin()) * tex_u,
             )
         };
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: prev_outer,
             to: next_pt,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev_outer = next_pt;
     }
@@ -667,34 +687,34 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
         let next_pt: Point = if step == inner_steps {
             p_bot
         } else {
-            let t: f32 = (step as f32) / (inner_steps as f32);
-            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * t;
+            let time_step: f32 = (step as f32) / (inner_steps as f32);
+            let ang: f32 = theta2_top + (theta2_bot - theta2_top) * time_step;
             Point::new(
-                ox + (c2x + r2 * ang.cos()) * u,
-                oy + (c2y + r2 * ang.sin()) * u,
+                ox + (c2x + r2 * ang.cos()) * tex_u,
+                oy + (c2y + r2 * ang.sin()) * tex_u,
             )
         };
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: prev_inner,
             to: next_pt,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev_inner = next_pt;
     }
-    let star_x: f32 = ox + 17.8 * u;
-    let star_y: f32 = oy + 6.4 * u;
-    let star_arm: f32 = 2.1 * u;
-    let star_sw: f32 = (1.45 * u).clamp(1.05, 1.75);
+    let star_x: f32 = ox + 17.8 * tex_u;
+    let star_y: f32 = oy + 6.4 * tex_u;
+    let star_arm: f32 = 2.1 * tex_u;
+    let star_sw: f32 = (1.45 * tex_u).clamp(1.05, 1.75);
     push_rounded_stroke(
-        dl,
+        display_list,
         Point::new(star_x, star_y - star_arm),
         Point::new(star_x, star_y + star_arm),
         color,
         star_sw,
     );
     push_rounded_stroke(
-        dl,
+        display_list,
         Point::new(star_x - star_arm, star_y),
         Point::new(star_x + star_arm, star_y),
         color,
@@ -709,36 +729,36 @@ pub(crate) fn draw_theme_moon_icon(bounds: Rect, dl: &mut DisplayList, color: Co
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn draw_gear_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let body_r: f32 = 6.3 * u;
-    dl.push(DrawCommand::FillRoundedRect {
+pub(crate) fn draw_gear_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let body_r: f32 = 6.3 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(cx - body_r, cy - body_r, body_r * 2.0, body_r * 2.0),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
-    let tooth_in: f32 = 6.0 * u;
-    let tooth_out: f32 = 9.0 * u;
-    let tooth_w: f32 = (sw * 1.35).clamp(1.6, 2.7);
+    let tooth_in: f32 = 6.0 * tex_u;
+    let tooth_out: f32 = 9.0 * tex_u;
+    let tooth_w: f32 = (stroke_width * 1.35).clamp(1.6, 2.7);
     for idx in 0..8_u8 {
         let ang: f32 = (idx as f32) * (PI * 0.25);
         let (cos_a, sin_a): (f32, f32) = (ang.cos(), ang.sin());
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(cx + tooth_in * cos_a, cy + tooth_in * sin_a),
             to: Point::new(cx + tooth_out * cos_a, cy + tooth_out * sin_a),
             color,
             width: tooth_w,
         });
     }
-    let hole_r: f32 = 2.8 * u;
-    dl.push(DrawCommand::FillRoundedRect {
+    let hole_r: f32 = 2.8 * tex_u;
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0),
         color: COLOR_TRANSPARENT,
         radius: CornerRadius::all(RADIUS_PILL),
-        border: Border::new(sw, color),
+        border: Border::new(stroke_width, color),
     });
 }
 
@@ -783,59 +803,65 @@ pub(crate) fn scheme_display_label(scheme: DesignScheme) -> &'static str {
 /// - `Color` - Active theme primary accent color rendered inside the swatch dot.
 pub(crate) fn draw_topbar_palette_icon(
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     color: Color,
     accent: Color,
 ) {
-    let (ox, oy, u, sw): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
-    let cx: f32 = ox + 12.0 * u;
-    let cy: f32 = oy + 12.0 * u;
-    let r: f32 = 8.8 * u;
+    let (ox, oy, tex_u, stroke_width): (f32, f32, f32, f32) = topbar_icon_basis(bounds);
+    let cx: f32 = ox + 12.0 * tex_u;
+    let cy: f32 = oy + 12.0 * tex_u;
+    let red_val: f32 = 8.8 * tex_u;
     let start_ang: f32 = 0.56;
     let end_ang: f32 = 2.0 * PI - 0.12;
-    let p_start: Point = Point::new(cx + r * start_ang.cos(), cy + r * start_ang.sin());
+    let p_start: Point = Point::new(
+        cx + red_val * start_ang.cos(),
+        cy + red_val * start_ang.sin(),
+    );
     let arc_steps: usize = 22;
     let mut prev: Point = p_start;
-    for s in 1..=arc_steps {
-        let t: f32 = (s as f32) / (arc_steps as f32);
-        let a: f32 = start_ang + (end_ang - start_ang) * t;
-        let cur: Point = Point::new(cx + r * a.cos(), cy + r * a.sin());
-        dl.push(DrawCommand::Line {
+    for source_val in 1..=arc_steps {
+        let blend_factor: f32 = (source_val as f32) / (arc_steps as f32);
+        let alpha_val: f32 = start_ang + (end_ang - start_ang) * blend_factor;
+        let cur: Point = Point::new(
+            cx + red_val * alpha_val.cos(),
+            cy + red_val * alpha_val.sin(),
+        );
+        display_list.push(DrawCommand::Line {
             from: prev,
             to: cur,
             color,
-            width: sw,
+            width: stroke_width,
         });
         prev = cur;
     }
     let notch: [Point; 7] = [
         prev,
-        Point::new(ox + 17.6 * u, oy + 11.4 * u),
-        Point::new(ox + 15.6 * u, oy + 12.2 * u),
-        Point::new(ox + 14.8 * u, oy + 13.6 * u),
-        Point::new(ox + 15.6 * u, oy + 15.0 * u),
-        Point::new(ox + 17.4 * u, oy + 15.8 * u),
+        Point::new(ox + 17.6 * tex_u, oy + 11.4 * tex_u),
+        Point::new(ox + 15.6 * tex_u, oy + 12.2 * tex_u),
+        Point::new(ox + 14.8 * tex_u, oy + 13.6 * tex_u),
+        Point::new(ox + 15.6 * tex_u, oy + 15.0 * tex_u),
+        Point::new(ox + 17.4 * tex_u, oy + 15.8 * tex_u),
         p_start,
     ];
-    for i in 0..6usize {
-        dl.push(DrawCommand::Line {
-            from: notch[i],
-            to: notch[i + 1],
+    for item_index in 0..6usize {
+        display_list.push(DrawCommand::Line {
+            from: notch[item_index],
+            to: notch[item_index + 1],
             color,
-            width: sw,
+            width: stroke_width,
         });
     }
-    let dot_r: f32 = (1.35 * u).max(1.0);
+    let dot_r: f32 = (1.35 * tex_u).max(1.0);
     for &(dx, dy) in [(7.6_f32, 10.0_f32), (11.2, 6.8), (15.6, 8.6)].iter() {
-        dl.push(DrawCommand::Circle {
-            center: Point::new(ox + dx * u, oy + dy * u),
+        display_list.push(DrawCommand::Circle {
+            center: Point::new(ox + dx * tex_u, oy + dy * tex_u),
             radius: dot_r,
             color,
         });
     }
-    let swatch_r: f32 = (2.15 * u).max(1.5);
-    dl.push(DrawCommand::Circle {
-        center: Point::new(ox + 9.2 * u, oy + 15.2 * u),
+    let swatch_r: f32 = (2.15 * tex_u).max(1.5);
+    display_list.push(DrawCommand::Circle {
+        center: Point::new(ox + 9.2 * tex_u, oy + 15.2 * tex_u),
         radius: swatch_r,
         color: accent,
     });
@@ -865,10 +891,10 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
-    let p: ThemePalette = init_tok.get_palette();
-    let g: ThemeGeometry = init_tok.get_geometry();
-    let card_s: SurfaceColors = p.surface(SurfaceRole::Card);
-    let menu_r: f32 = g.get_radius_lg();
+    let palette: ThemePalette = init_tok.get_palette();
+    let geometry: ThemeGeometry = init_tok.get_geometry();
+    let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let menu_r: f32 = geometry.get_radius_lg();
     let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
     let init_scheme: DesignScheme = scheme_sig.get_untracked();
@@ -880,7 +906,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     for (idx, scheme) in all_schemes.into_iter().enumerate() {
         let is_sel: bool = scheme == init_scheme;
         let (init_bg, init_fg): (Color, Color) = if is_sel {
-            let ps: SurfaceColors = p.surface(SurfaceRole::Primary);
+            let ps: SurfaceColors = palette.surface(SurfaceRole::Primary);
             (ps.get_bg(), ps.get_fg())
         } else {
             (COLOR_TRANSPARENT, card_s.get_fg())
@@ -893,65 +919,69 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             let _: bool = scheme_sig.set_if_changed(scheme);
             let _: bool = open_sig.set_if_changed(false);
         };
-        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if scheme_sig.get_untracked() == scheme {
                 let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, dl, fg);
+                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut dot_id: NodeId = NodeId::default();
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
+        let row_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(init_bg)
+            Radius(item_r)
+            Overflow::Hidden
+            CursorIcon::Pointer
+            StopEventPropagation(true)
+        };
+        let view_style: Style = style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+            FlexShrink(0.0)
+            Background(init_swatch)
+            Border::new(1.0, palette.get_border())
+            Radius(RADIUS_PILL)
+        };
+        let text_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.0)
+            if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
+            TextColor(init_fg)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let canvas_secondary_style: Style = style! {
+            Width(Length::Px(13.0))
+            Height(Length::Px(13.0))
+            FlexShrink(0.0)
+        };
         let row_id: NodeId = view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT)
-                    padding: Edges::symmetric(0.0, SPACE_SM)
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: init_bg
-                    radius: item_r
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
-                    stop_event_propagation: true
-                }
+                style: row_secondary_style
                 role: A11yRole::MenuItem
                 a11y_label: lbl_str.to_string()
                 on_click: on_pick
                 view {
                     node_ref: dot_id
-                    style: {
-                        width: Length::Px(12.0)
-                        height: Length::Px(12.0)
-                        flex_shrink: 0.0
-                        background: init_swatch
-                        border: (1.0, p.get_border())
-                        radius: RADIUS_PILL
-                    }
+                    style: view_style
                 }
                 text {
                     node_ref: txt_id
-                    style: {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 13.0
-                        font_weight: if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
-                        color: init_fg
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_style
                     { lbl_str }
                 }
                 canvas {
                     node_ref: chk_id
-                    style: {
-                        width: Length::Px(13.0)
-                        height: Length::Px(13.0)
-                        flex_shrink: 0.0
-                    }
+                    style: canvas_secondary_style
                     painter: paint_check
                 }
             }
@@ -969,57 +999,65 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     }
     let mut card: NodeId = NodeId::default();
     let mut scroll_list: NodeId = NodeId::default();
+    let portal_style: Style = style! {
+        Display::None
+        Position::Fixed
+        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width(Length::Percent(100.0))
+        Height(Length::Percent(100.0))
+        Background(COLOR_TRANSPARENT)
+        PointerEvents::None
+        StopScrollPropagation(true)
+        ZIndex(SCHEME_DROPDOWN_Z_INDEX)
+    };
+    let column_style: Style = style! {
+        Position::Absolute
+        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width(Length::Px(SCHEME_DROPDOWN_WIDTH))
+        Padding(Edges::all(CONTROL_INSET))
+        Background(card_s.get_bg())
+        Border::new(geometry.get_border_width(), card_s.get_border())
+        Radius(menu_r)
+        geometry.get_shadow_lg()
+        Overflow::Hidden
+        StopEventPropagation(true)
+    };
+    let scroll_style: Style = style! {
+        FlexDirection::Column
+        Width(Length::Percent(100.0))
+        MaxHeight(Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT))
+        Gap(CONTROL_INSET)
+    };
     let portal: NodeId = view! {
         portal {
-            style: {
-                display: Display::None
-                position: Position::Fixed
-                inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                width: Length::Percent(100.0)
-                height: Length::Percent(100.0)
-                background: COLOR_TRANSPARENT
-                pointer_events: PointerEvents::None
-                stop_scroll_propagation: true
-                z_index: SCHEME_DROPDOWN_Z_INDEX
-            }
+            style: portal_style
             column {
                 node_ref: card
-                style: {
-                    position: Position::Absolute
-                    inset: (Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-                    width: Length::Px(SCHEME_DROPDOWN_WIDTH)
-                    padding: Edges::all(CONTROL_INSET)
-                    background: card_s.get_bg()
-                    border: (g.get_border_width(), card_s.get_border())
-                    radius: menu_r
-                    shadow: g.get_shadow_lg()
-                    overflow: Overflow::Hidden
-                    stop_event_propagation: true
-                }
+                style: column_style
                 role: A11yRole::Menu
                 a11y_label: BTN_SCHEME_A11Y.to_string()
                 scroll {
                     node_ref: scroll_list
-                    style: {
-                        Style::default().column()
-                        width: Length::Percent(100.0)
-                        max_height: Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT)
-                        gap: CONTROL_INSET
-                    }
+                    style: scroll_style
                     ..item_nodes
                 }
             }
         }
     };
-    ctx.on_click(portal, move |ev: &UiEvent| {
-        if ev.get_target() == portal {
+    ctx.on_click(portal, move |ui_event: &UiEvent| {
+        if ui_event.get_target() == portal {
             let _: bool = open_sig.set_if_changed(false);
         }
     });
     for key_target in [portal, card].into_iter() {
-        ctx.on_key(key_target, move |ev: &UiEvent| {
-            let is_esc: bool = matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Escape, _))
-                || matches!(ev.get_kind(), UiEventKind::KeyDown(KeyCode::Back, _));
+        ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+            let is_esc: bool = matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Escape, _)
+            ) || matches!(
+                interaction_event.get_kind(),
+                UiEventKind::KeyDown(KeyCode::Back, _)
+            );
             if is_esc && open_sig.get_untracked() {
                 let _: bool = open_sig.set_if_changed(false);
             }
@@ -1028,17 +1066,17 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let sc_pos: SceneHandle = ctx.get_scene().clone();
     let sc_paint: SceneHandle = sc_pos.clone();
     let owned_nodes: Vec<NodeId> = {
-        let mut v: Vec<NodeId> = Vec::with_capacity(item_handles.len() * 4 + 3);
-        v.push(portal);
-        v.push(card);
-        v.push(scroll_list);
+        let mut node_id: Vec<NodeId> = Vec::with_capacity(item_handles.len() * 4 + 3);
+        node_id.push(portal);
+        node_id.push(card);
+        node_id.push(scroll_list);
         for &(_, rid, did, tid, cid) in item_handles.iter() {
-            v.push(rid);
-            v.push(did);
-            v.push(tid);
-            v.push(cid);
+            node_id.push(rid);
+            node_id.push(did);
+            node_id.push(tid);
+            node_id.push(cid);
         }
-        v
+        node_id
     };
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(
@@ -1048,10 +1086,10 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         );
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
-            let vp: Size = vp_sig.get();
+            let box_size: Size = vp_sig.get();
             let safe: SafeAreaInsets = safe_sig.get();
-            let vp_w: f32 = vp.get_width().max(320.0);
-            let vp_h: f32 = vp.get_height().max(320.0);
+            let vp_w: f32 = box_size.get_width().max(320.0);
+            let vp_h: f32 = box_size.get_height().max(320.0);
             let margin: f32 = SCHEME_DROPDOWN_EDGE_MARGIN;
             let safe_l: f32 = safe.get_left().max(0.0);
             let safe_r: f32 = safe.get_right().max(0.0);
@@ -1063,11 +1101,11 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 |tree: &SceneTree| {
                     for &tid in triggers.iter() {
                         if tree.is_node_visible(tid)
-                            && let Some(r) = tree.node_screen_bounds(tid)
-                            && r.get_width() > 4.0
-                            && r.get_height() > 4.0
+                            && let Some(red_val) = tree.node_screen_bounds(tid)
+                            && red_val.get_width() > 4.0
+                            && red_val.get_height() > 4.0
                         {
-                            return Some(r);
+                            return Some(red_val);
                         }
                     }
                     None
@@ -1075,9 +1113,9 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 None,
             );
             let (raw_left, raw_top): (f32, f32) = match anchor_opt {
-                Some(r) => (
-                    r.get_x() + r.get_width() - menu_w,
-                    r.get_y() + r.get_height() + 6.0,
+                Some(radius_val) => (
+                    radius_val.get_x() + radius_val.get_width() - menu_w,
+                    radius_val.get_y() + radius_val.get_height() + 6.0,
                 ),
                 None => (
                     vp_w - safe_r - menu_w - margin,
@@ -1101,31 +1139,34 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
-                    if let Some(n) = tree.get_node_mut(scroll_list) {
-                        n.get_mut_style()
+                    if let Some(item_count) = tree.get_node_mut(scroll_list) {
+                        item_count
+                            .get_mut_style()
                             .get_mut_layout()
                             .set_max_height(Length::Px(inner_max_h));
                         tree.mark_dirty(scroll_list, dirty_all);
                     }
-                    if let Some(n) = tree.get_node_mut(card) {
-                        let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                    if let Some(node_entry) = tree.get_node_mut(card) {
+                        let lay: &mut LayoutStyle = node_entry.get_mut_style().get_mut_layout();
                         lay.set_left(Some(left))
                             .set_top(Some(top))
                             .set_width(Length::Px(menu_w));
                         tree.mark_dirty(card, dirty_all);
                     }
-                    if let Some(n) = tree.get_node_mut(portal) {
-                        let st: &mut Style = n.get_mut_style();
-                        st.get_mut_layout().set_display(if is_open {
+                    if let Some(normal_vec) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                        computed_style.get_mut_layout().set_display(if is_open {
                             Display::Flex
                         } else {
                             Display::None
                         });
-                        st.get_mut_paint().set_pointer_events(if is_open {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        });
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(if is_open {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            });
                         tree.mark_dirty(portal, dirty_all);
                     }
                 },
@@ -1144,8 +1185,9 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
             sc_paint.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(card) {
-                        n.get_mut_style()
+                    if let Some(total_len) = tree.get_node_mut(card) {
+                        total_len
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(cs.get_bg()))
                             .set_border(Border::new(lg.get_border_width(), cs.get_border()))
@@ -1170,19 +1212,24 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                         } else {
                             lp.get_border()
                         };
-                        if let Some(n) = tree.get_node_mut(rid) {
-                            n.get_mut_style().get_mut_paint().set_background(Some(bg));
+                        if let Some(item_count_primary) = tree.get_node_mut(rid) {
+                            item_count_primary
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
                             tree.mark_dirty(rid, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(did) {
-                            n.get_mut_style()
+                        if let Some(item_count_secondary) = tree.get_node_mut(did) {
+                            item_count_secondary
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(sw_col))
                                 .set_border(Border::new(1.0, sw_border));
                             tree.mark_dirty(did, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(tid) {
-                            n.get_mut_style()
+                        if let Some(item_count_next) = tree.get_node_mut(tid) {
+                            item_count_next
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(fg)
                                 .set_weight(if is_sel {
@@ -1233,44 +1280,50 @@ pub(crate) fn mount_topbar_actions(
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Px(TOPBAR_CONTROL_SIZE))
-            .height(Length::Px(TOPBAR_CONTROL_SIZE))
-            .flex_shrink(0.0)
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_md())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(TOPBAR_CONTROL_SIZE))
+            Height(Length::Px(TOPBAR_CONTROL_SIZE))
+            FlexShrink(0.0)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_md())
+            CursorIcon::Pointer
+        }
     };
-    let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_search = move |bounds: Rect, display_list: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_topbar_search_icon(bounds, dl, live_p.get_foreground());
+        draw_topbar_search_icon(bounds, display_list, live_p.get_foreground());
     };
-    let paint_palette = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_palette = move |bounds: Rect, draw_commands: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_topbar_palette_icon(bounds, dl, live_p.get_foreground(), live_p.get_primary());
+        draw_topbar_palette_icon(
+            bounds,
+            draw_commands,
+            live_p.get_foreground(),
+            live_p.get_primary(),
+        );
     };
-    let paint_mode = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_mode = move |bounds: Rect, command_list: &mut DisplayList| {
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let fg: Color = live_tok.get_palette().get_foreground();
         match live_tok.get_mode() {
-            ThemeMode::Dark => draw_theme_sun_icon(bounds, dl, fg),
-            ThemeMode::Light => draw_theme_moon_icon(bounds, dl, fg),
+            ThemeMode::Dark => draw_theme_sun_icon(bounds, command_list, fg),
+            ThemeMode::Light => draw_theme_moon_icon(bounds, command_list, fg),
         }
     };
-    let paint_settings = move |bounds: Rect, dl: &mut DisplayList| {
+    let paint_settings = move |bounds: Rect, display_list_primary: &mut DisplayList| {
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_gear_icon(bounds, dl, live_p.get_foreground());
+        draw_gear_icon(bounds, display_list_primary, live_p.get_foreground());
     };
     let on_open_cmd = move |_: &UiEvent| {
         let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = cmd_open.set_if_changed(true);
     };
     let on_toggle_scheme = move |_: &UiEvent| {
-        let _: bool = scheme_menu_open.update(|v: &mut bool| *v = !*v);
+        let _: bool = scheme_menu_open.set(!scheme_menu_open.get_untracked());
     };
     let on_toggle_mode = move |_: &UiEvent| {
         st_mode.toggle_theme_mode();
@@ -1280,22 +1333,24 @@ pub(crate) fn mount_topbar_actions(
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
     };
     let mut palette_btn: NodeId = NodeId::default();
+    let row_style: Style = style! {
+        Gap(SPACE_XS)
+        AlignItems::Center
+    };
+    let canvas_style: Style = style! {
+        Width(Length::Px(TOPBAR_ICON_SIZE))
+        Height(Length::Px(TOPBAR_ICON_SIZE))
+    };
     let cluster: NodeId = view! {
         row {
-            style: {
-                gap: SPACE_XS
-                align: AlignItems::Center
-            }
+            style: row_style
             row {
                 bind_style: icon_btn_style
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
                 on_click: on_open_cmd
                 canvas {
-                    style: {
-                        width: Length::Px(TOPBAR_ICON_SIZE)
-                        height: Length::Px(TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_search
                 }
@@ -1307,10 +1362,7 @@ pub(crate) fn mount_topbar_actions(
                 a11y_label: BTN_SCHEME_A11Y.to_string()
                 on_click: on_toggle_scheme
                 canvas {
-                    style: {
-                        width: Length::Px(TOPBAR_ICON_SIZE)
-                        height: Length::Px(TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_palette
                 }
@@ -1321,10 +1373,7 @@ pub(crate) fn mount_topbar_actions(
                 a11y_label: BTN_MODE_A11Y.to_string()
                 on_click: on_toggle_mode
                 canvas {
-                    style: {
-                        width: Length::Px(TOPBAR_ICON_SIZE)
-                        height: Length::Px(TOPBAR_ICON_SIZE)
-                    }
+                    style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_mode
                 }
@@ -1336,10 +1385,7 @@ pub(crate) fn mount_topbar_actions(
                     a11y_label: BTN_SETTINGS_A11Y.to_string()
                     on_click: on_open_settings
                     canvas {
-                        style: {
-                            width: Length::Px(TOPBAR_ICON_SIZE)
-                            height: Length::Px(TOPBAR_ICON_SIZE)
-                        }
+                        style: canvas_style
                         caching: CanvasCaching::RetainedStatic
                         painter: paint_settings
                     }

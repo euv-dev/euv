@@ -252,10 +252,10 @@ impl PhysicsWorld2D {
         let mut next_vel_a: Velocity2D = vel_a;
         let mut next_vel_b: Velocity2D = vel_b;
         if vel_along_normal < 0.0 {
-            let e: f32 = body_a.get_restitution().min(body_b.get_restitution());
-            let j: f32 = -(1.0 + e) * vel_along_normal / inv_sum;
-            let imp_x: f32 = j * nx_n;
-            let imp_y: f32 = j * ny_n;
+            let event_ref: f32 = body_a.get_restitution().min(body_b.get_restitution());
+            let inner_index: f32 = -(1.0 + event_ref) * vel_along_normal / inv_sum;
+            let imp_x: f32 = inner_index * nx_n;
+            let imp_y: f32 = inner_index * ny_n;
             next_vel_a.set_vx(vel_a.get_vx() - imp_x * inv_a);
             next_vel_a.set_vy(vel_a.get_vy() - imp_y * inv_a);
             next_vel_b.set_vx(vel_b.get_vx() + imp_x * inv_b);
@@ -279,14 +279,14 @@ impl PhysicsWorld2D {
     ///
     /// - `&[CollisionEvent]` - Borrowed slice of solid and trigger contacts detected this step.
     pub fn step_in_place(&mut self, world: &mut GameWorld, dt_secs: f32) -> &[CollisionEvent] {
-        let cfg: PhysicsConfig = self.get_config();
-        let gx_dt: f32 = cfg.get_gravity().get_x() * dt_secs;
-        let gy_dt: f32 = cfg.get_gravity().get_y() * dt_secs;
-        let pos_corr: f32 = cfg.get_position_correction();
-        let cell_size: f32 = cfg.get_cell_size().max(8.0);
+        let config_spec: PhysicsConfig = self.get_config();
+        let gx_dt: f32 = config_spec.get_gravity().get_x() * dt_secs;
+        let gy_dt: f32 = config_spec.get_gravity().get_y() * dt_secs;
+        let pos_corr: f32 = config_spec.get_position_correction();
+        let cell_size: f32 = config_spec.get_cell_size().max(8.0);
         let inv_cell: f32 = 1.0 / cell_size;
         let arena_opt: Option<Rect> = {
-            let PhysicsConfig { arena_bounds, .. } = cfg;
+            let PhysicsConfig { arena_bounds, .. } = config_spec;
             arena_bounds
         };
         let Self {
@@ -354,7 +354,7 @@ impl PhysicsWorld2D {
                             let (half_w, half_h): (f32, f32) = match ent.collider_component() {
                                 Some(col) => match col.get_shape() {
                                     ColliderShape::Circle { radius } => (radius, radius),
-                                    ColliderShape::Aabb { width, height } => {
+                                    ColliderShape::AxisAlignedBox { width, height } => {
                                         (width * 0.5, height * 0.5)
                                     }
                                 },
@@ -390,11 +390,11 @@ impl PhysicsWorld2D {
                 }
             }
             if let Some(col) = ent.collider_component() {
-                let aabb: Rect = col.world_aabb(ent.get_transform().get_position());
-                let min_cx: i32 = (aabb.get_x() * inv_cell).floor() as i32;
-                let max_cx: i32 = (aabb.right() * inv_cell).floor() as i32;
-                let min_cy: i32 = (aabb.get_y() * inv_cell).floor() as i32;
-                let max_cy: i32 = (aabb.bottom() * inv_cell).floor() as i32;
+                let bounds_rect: Rect = col.world_bounds(ent.get_transform().get_position());
+                let min_cx: i32 = (bounds_rect.get_x() * inv_cell).floor() as i32;
+                let max_cx: i32 = (bounds_rect.right() * inv_cell).floor() as i32;
+                let min_cy: i32 = (bounds_rect.get_y() * inv_cell).floor() as i32;
+                let max_cy: i32 = (bounds_rect.bottom() * inv_cell).floor() as i32;
                 grid_min_cx = grid_min_cx.min(min_cx);
                 grid_max_cx = grid_max_cx.max(max_cx);
                 grid_min_cy = grid_min_cy.min(min_cy);
@@ -447,11 +447,11 @@ impl PhysicsWorld2D {
                 if cell_cursors.len() < grid_cells {
                     cell_cursors.resize(grid_cells, 0);
                 }
-                for b in body_bounds.iter() {
-                    let rx0: usize = (b.min_cx - grid_min_cx) as usize;
-                    let rx1: usize = (b.max_cx - grid_min_cx) as usize;
-                    let ry0: usize = (b.min_cy - grid_min_cy) as usize;
-                    let ry1: usize = (b.max_cy - grid_min_cy) as usize;
+                for blue_val in body_bounds.iter() {
+                    let rx0: usize = (blue_val.min_cx - grid_min_cx) as usize;
+                    let rx1: usize = (blue_val.max_cx - grid_min_cx) as usize;
+                    let ry0: usize = (blue_val.min_cy - grid_min_cy) as usize;
+                    let ry1: usize = (blue_val.max_cy - grid_min_cy) as usize;
                     for ry in ry0..=ry1 {
                         let row_off: usize = ry * grid_w;
                         for rx in rx0..=rx1 {
@@ -484,12 +484,12 @@ impl PhysicsWorld2D {
                 if cell_items.len() < (running as usize) {
                     cell_items.resize(running as usize, 0);
                 }
-                for (slot_idx, b) in body_bounds.iter().enumerate() {
+                for (slot_idx, byte_val) in body_bounds.iter().enumerate() {
                     let slot_u32: u32 = slot_idx as u32;
-                    let rx0: usize = (b.min_cx - grid_min_cx) as usize;
-                    let rx1: usize = (b.max_cx - grid_min_cx) as usize;
-                    let ry0: usize = (b.min_cy - grid_min_cy) as usize;
-                    let ry1: usize = (b.max_cy - grid_min_cy) as usize;
+                    let rx0: usize = (byte_val.min_cx - grid_min_cx) as usize;
+                    let rx1: usize = (byte_val.max_cx - grid_min_cx) as usize;
+                    let ry0: usize = (byte_val.min_cy - grid_min_cy) as usize;
+                    let ry1: usize = (byte_val.max_cy - grid_min_cy) as usize;
                     for ry in ry0..=ry1 {
                         let row_off: usize = ry * grid_w;
                         for rx in rx0..=rx1 {
@@ -511,10 +511,10 @@ impl PhysicsWorld2D {
                         let start: usize = cell_offsets[cidx] as usize;
                         let end: usize = cell_cursors[cidx] as usize;
                         let bucket: &[u32] = &cell_items[start..end];
-                        let n: usize = bucket.len();
-                        for i in 0..n {
-                            let ba: BodyGridBounds = body_bounds[bucket[i] as usize];
-                            for &sb_u32 in &bucket[(i + 1)..] {
+                        let item_count: usize = bucket.len();
+                        for item_index in 0..item_count {
+                            let ba: BodyGridBounds = body_bounds[bucket[item_index] as usize];
+                            for &sb_u32 in &bucket[(item_index + 1)..] {
                                 let bb: BodyGridBounds = body_bounds[sb_u32 as usize];
                                 if ba.min_cx.max(bb.min_cx) == cx && ba.min_cy.max(bb.min_cy) == cy
                                 {
@@ -563,15 +563,15 @@ impl PhysicsWorld2D {
                 let mask: usize = cap - 1;
                 sparse_nodes.clear();
                 sparse_active.clear();
-                for (slot_idx, b) in body_bounds.iter().enumerate() {
+                for (slot_idx, bounds_val) in body_bounds.iter().enumerate() {
                     let slot_u32: u32 = slot_idx as u32;
-                    for cy in b.min_cy..=b.max_cy {
-                        for cx in b.min_cx..=b.max_cx {
+                    for cy in bounds_val.min_cy..=bounds_val.max_cy {
+                        for cx in bounds_val.min_cx..=bounds_val.max_cx {
                             let key: u64 = Self::pack_cell_key(cx, cy);
-                            let mut h: usize =
+                            let mut height_val: usize =
                                 (key.wrapping_mul(SPARSE_GRID_HASH_MULT) >> 32) as usize & mask;
                             loop {
-                                let cell: &mut SparseGridCell = &mut sparse_table[h];
+                                let cell: &mut SparseGridCell = &mut sparse_table[height_val];
                                 if cell.key == u64::MAX {
                                     cell.key = key;
                                     cell.cx = cx;
@@ -583,7 +583,7 @@ impl PhysicsWorld2D {
                                     });
                                     cell.head = node_idx;
                                     cell.count = 1;
-                                    touched_sparse_slots.push(h);
+                                    touched_sparse_slots.push(height_val);
                                     break;
                                 } else if cell.key == key {
                                     let prev_head: u32 = cell.head;
@@ -595,11 +595,11 @@ impl PhysicsWorld2D {
                                     cell.head = node_idx;
                                     cell.count += 1;
                                     if cell.count == 2 {
-                                        sparse_active.push(h);
+                                        sparse_active.push(height_val);
                                     }
                                     break;
                                 }
-                                h = (h + 1) & mask;
+                                height_val = (height_val + 1) & mask;
                             }
                         }
                     }
@@ -614,10 +614,11 @@ impl PhysicsWorld2D {
                         cur = node.next;
                     }
                     sparse_bucket_scratch.reverse();
-                    let n: usize = sparse_bucket_scratch.len();
-                    for i in 0..n {
-                        let ba: BodyGridBounds = body_bounds[sparse_bucket_scratch[i] as usize];
-                        for &sb_u32 in &sparse_bucket_scratch[(i + 1)..] {
+                    let node_entry: usize = sparse_bucket_scratch.len();
+                    for outer_index in 0..node_entry {
+                        let ba: BodyGridBounds =
+                            body_bounds[sparse_bucket_scratch[outer_index] as usize];
+                        for &sb_u32 in &sparse_bucket_scratch[(outer_index + 1)..] {
                             let bb: BodyGridBounds = body_bounds[sb_u32 as usize];
                             if ba.min_cx.max(bb.min_cx) == cell.cx
                                 && ba.min_cy.max(bb.min_cy) == cell.cy
@@ -779,11 +780,11 @@ impl PhysicsWorld2D {
             let start: usize = cell_offsets[cidx] as usize;
             let end: usize = cell_cursors[cidx] as usize;
             for &body_slot in &cell_items[start..end] {
-                let b: BodyGridBounds = body_bounds[body_slot as usize];
-                if (b.layer & layer_mask) == 0 {
+                let blue_val: BodyGridBounds = body_bounds[body_slot as usize];
+                if (blue_val.layer & layer_mask) == 0 {
                     continue;
                 }
-                let Some(ent) = entities.get(b.entity_idx as usize) else {
+                let Some(ent) = entities.get(blue_val.entity_idx as usize) else {
                     continue;
                 };
                 if !ent.get_alive() {
@@ -797,7 +798,7 @@ impl PhysicsWorld2D {
                     ColliderShape::Circle { radius } => {
                         Self::ray_vs_circle(origin, (dx, dy), pos, radius, best_t)
                     }
-                    ColliderShape::Aabb { width, height } => Self::ray_vs_aabb(
+                    ColliderShape::AxisAlignedBox { width, height } => Self::ray_vs_box(
                         origin,
                         (dx, dy),
                         Rect::new(
@@ -809,13 +810,15 @@ impl PhysicsWorld2D {
                         best_t,
                     ),
                 };
-                if let Some((t, normal)) = hit_opt
-                    && t < best_t
+                if let Some((blend_factor, normal)) = hit_opt
+                    && blend_factor < best_t
                 {
-                    best_t = t;
-                    let hit_pt: Point =
-                        Point::new(origin.get_x() + dx * t, origin.get_y() + dy * t);
-                    closest = Some(RaycastHit::new(ent.get_id(), hit_pt, normal, t));
+                    best_t = blend_factor;
+                    let hit_pt: Point = Point::new(
+                        origin.get_x() + dx * blend_factor,
+                        origin.get_y() + dy * blend_factor,
+                    );
+                    closest = Some(RaycastHit::new(ent.get_id(), hit_pt, normal, blend_factor));
                 }
             }
             if t_max_x < t_max_y {
@@ -876,7 +879,7 @@ impl PhysicsWorld2D {
                 ColliderShape::Circle { radius } => {
                     Self::ray_vs_circle(origin, (dx, dy), pos, radius, best_t)
                 }
-                ColliderShape::Aabb { width, height } => Self::ray_vs_aabb(
+                ColliderShape::AxisAlignedBox { width, height } => Self::ray_vs_box(
                     origin,
                     (dx, dy),
                     Rect::new(
@@ -888,12 +891,15 @@ impl PhysicsWorld2D {
                     best_t,
                 ),
             };
-            if let Some((t, normal)) = hit_opt
-                && t < best_t
+            if let Some((blend_factor, normal)) = hit_opt
+                && blend_factor < best_t
             {
-                best_t = t;
-                let hit_pt: Point = Point::new(origin.get_x() + dx * t, origin.get_y() + dy * t);
-                closest = Some(RaycastHit::new(ent.get_id(), hit_pt, normal, t));
+                best_t = blend_factor;
+                let hit_pt: Point = Point::new(
+                    origin.get_x() + dx * blend_factor,
+                    origin.get_y() + dy * blend_factor,
+                );
+                closest = Some(RaycastHit::new(ent.get_id(), hit_pt, normal, blend_factor));
             }
         }
         closest
@@ -956,11 +962,11 @@ impl PhysicsWorld2D {
                 }
             }
             (
-                ColliderShape::Aabb {
+                ColliderShape::AxisAlignedBox {
                     width: wa,
                     height: ha,
                 },
-                ColliderShape::Aabb {
+                ColliderShape::AxisAlignedBox {
                     width: wb,
                     height: hb,
                 },
@@ -983,37 +989,43 @@ impl PhysicsWorld2D {
                     Some((Point::new(0.0, ny), oy))
                 }
             }
-            (ColliderShape::Circle { radius }, ColliderShape::Aabb { width, height }) => {
-                Self::circle_vs_aabb(pos_a, radius, pos_b, width, height)
+            (ColliderShape::Circle { radius }, ColliderShape::AxisAlignedBox { width, height }) => {
+                Self::circle_vs_box(pos_a, radius, pos_b, width, height)
             }
-            (ColliderShape::Aabb { width, height }, ColliderShape::Circle { radius }) => {
-                Self::circle_vs_aabb(pos_b, radius, pos_a, width, height)
-                    .map(|(n, pen): (Point, f32)| (Point::new(-n.get_x(), -n.get_y()), pen))
+            (ColliderShape::AxisAlignedBox { width, height }, ColliderShape::Circle { radius }) => {
+                Self::circle_vs_box(pos_b, radius, pos_a, width, height).map(
+                    |(point_coords, pen): (Point, f32)| {
+                        (
+                            Point::new(-point_coords.get_x(), -point_coords.get_y()),
+                            pen,
+                        )
+                    },
+                )
             }
         }
     }
 
-    /// Narrow-phase Circle-vs-AABB overlap test returning normal pointing from circle to box.
+    /// Narrow-phase Circle-vs-axis-aligned bounding box overlap test returning normal pointing from circle to box.
     ///
     /// # Arguments
     ///
     /// - `Point` - Circle center.
     /// - `f32` - Circle radius.
-    /// - `Point` - AABB center.
-    /// - `f32` - AABB full width.
-    /// - `f32` - AABB full height.
+    /// - `Point` - axis-aligned bounding box center.
+    /// - `f32` - axis-aligned bounding box full width.
+    /// - `f32` - axis-aligned bounding box full height.
     ///
     /// # Returns
     ///
     /// - `Option<(Point, f32)>` - Contact normal and penetration depth.
-    fn circle_vs_aabb(
+    fn circle_vs_box(
         c_pos: Point,
         radius: f32,
         b_pos: Point,
-        bw: f32,
+        border_width: f32,
         bh: f32,
     ) -> Option<(Point, f32)> {
-        let half_w: f32 = bw * 0.5;
+        let half_w: f32 = border_width * 0.5;
         let half_h: f32 = bh * 0.5;
         let rel_x: f32 = c_pos.get_x() - b_pos.get_x();
         let rel_y: f32 = c_pos.get_y() - b_pos.get_y();
@@ -1063,26 +1075,26 @@ impl PhysicsWorld2D {
     ) -> Option<(f32, Point)> {
         let oc_x: f32 = origin.get_x() - center.get_x();
         let oc_y: f32 = origin.get_y() - center.get_y();
-        let b: f32 = oc_x * dir.0 + oc_y * dir.1;
-        let c: f32 = oc_x * oc_x + oc_y * oc_y - radius * radius;
-        let disc: f32 = b * b - c;
+        let blue_val: f32 = oc_x * dir.0 + oc_y * dir.1;
+        let char_item: f32 = oc_x * oc_x + oc_y * oc_y - radius * radius;
+        let disc: f32 = blue_val * blue_val - char_item;
         if disc < 0.0 {
             return None;
         }
-        let t: f32 = -b - disc.sqrt();
-        if t < 0.0 || t > max_dist {
+        let blend_factor: f32 = -blue_val - disc.sqrt();
+        if blend_factor < 0.0 || blend_factor > max_dist {
             return None;
         }
-        let hx: f32 = origin.get_x() + dir.0 * t;
-        let hy: f32 = origin.get_y() + dir.1 * t;
+        let hx: f32 = origin.get_x() + dir.0 * blend_factor;
+        let hy: f32 = origin.get_y() + dir.1 * blend_factor;
         let inv_r: f32 = 1.0 / radius.max(1e-5);
         Some((
-            t,
+            blend_factor,
             Point::new((hx - center.get_x()) * inv_r, (hy - center.get_y()) * inv_r),
         ))
     }
 
-    /// Ray-vs-AABB slab intersection test.
+    /// Ray-vs-axis-aligned bounding box slab intersection test.
     ///
     /// # Arguments
     ///
@@ -1094,7 +1106,7 @@ impl PhysicsWorld2D {
     /// # Returns
     ///
     /// - `Option<(f32, Point)>` - Hit distance and outward surface normal.
-    fn ray_vs_aabb(
+    fn ray_vs_box(
         origin: Point,
         dir: (f32, f32),
         rect: Rect,

@@ -51,7 +51,7 @@ pub fn is_fullscreen_active() -> bool {
 ///
 /// - `&Context` - Live application context handle.
 pub fn bind_fullscreen_context(ctx: &Context) {
-    FULLSCREEN_CTX_HANDLE.with(|slot: &RefCell<Option<Context>>| {
+    FULLSCREEN_CONTEXT_HANDLE.with(|slot: &RefCell<Option<Context>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(ctx.clone());
         }
@@ -110,7 +110,7 @@ pub fn bind_fullscreen_context(ctx: &Context) {
 ///
 /// - `Option<Context>` - Bound live context, or `None` if unbound or disposed.
 fn live_fullscreen_context() -> Option<Context> {
-    FULLSCREEN_CTX_HANDLE.with(|slot: &RefCell<Option<Context>>| {
+    FULLSCREEN_CONTEXT_HANDLE.with(|slot: &RefCell<Option<Context>>| {
         let candidate: Option<Context> = slot
             .try_borrow()
             .ok()
@@ -254,7 +254,7 @@ pub fn reset_fullscreen_state() {
     if let Some(ctx) = live_fullscreen_context() {
         ctx.set_immersive_fullscreen(false);
     }
-    FULLSCREEN_CTX_HANDLE.with(|slot: &RefCell<Option<Context>>| {
+    FULLSCREEN_CONTEXT_HANDLE.with(|slot: &RefCell<Option<Context>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = None;
         }
@@ -395,24 +395,27 @@ pub fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
 ///
 /// - `Option<Color>` - Remapped color preserving original alpha if matched.
 fn remap_color_from_pairs(color: Color, pairs: &[(Color, Color)]) -> Option<Color> {
-    if color.get_a() == 0 {
+    if color.get_alpha() == 0 {
         return None;
     }
-    let r: u8 = color.get_r();
-    let g: u8 = color.get_g();
-    let b: u8 = color.get_b();
-    let a: u8 = color.get_a();
+    let red_val: u8 = color.get_red();
+    let green_val: u8 = color.get_green();
+    let blue_val: u8 = color.get_blue();
+    let alpha_val: u8 = color.get_alpha();
     for &(old_c, new_c) in pairs.iter() {
-        if old_c.get_r() == r && old_c.get_g() == g && old_c.get_b() == b {
-            let next_a: u8 = if old_c.get_a() == a && old_c.get_a() != 255 {
-                new_c.get_a()
+        if old_c.get_red() == red_val
+            && old_c.get_green() == green_val
+            && old_c.get_blue() == blue_val
+        {
+            let next_a: u8 = if old_c.get_alpha() == alpha_val && old_c.get_alpha() != 255 {
+                new_c.get_alpha()
             } else {
-                a
+                alpha_val
             };
             return Some(Color::rgba(
-                new_c.get_r(),
-                new_c.get_g(),
-                new_c.get_b(),
+                new_c.get_red(),
+                new_c.get_green(),
+                new_c.get_blue(),
                 next_a,
             ));
         }
@@ -450,7 +453,7 @@ fn remap_color_or_keep(color: Color, pairs: &[(Color, Color)]) -> Color {
 /// - `Color` - Remapped foreground / icon color (unchanged when `from == to` or no token matches).
 #[must_use]
 pub fn remap_theme_color(color: Color, from: ThemeTokens, to: ThemeTokens) -> Color {
-    if from == to || color.get_a() == 0 {
+    if from == to || color.get_alpha() == 0 {
         return color;
     }
     let pairs: ThemeRemapPairs = build_theme_remap_pairs(from, to);
@@ -695,7 +698,7 @@ fn has_theme_paint(paint: &PaintStyle, text: Color) -> bool {
         || paint.get_border().get_width() > 0.0
         || paint.box_shadow().is_some()
         || paint.focus_ring_border().is_some()
-        || text.get_a() > 0
+        || text.get_alpha() > 0
 }
 
 /// Copies every theme-dependent color property from `themed` onto `target`, preserving radii and dynamic non-theme state.
@@ -808,7 +811,9 @@ pub fn remap_subtree_theme_excluding(
 ///
 /// - `bool` - `true` when red, green, and blue channels match.
 fn rgb_eq(lhs: Color, rhs: Color) -> bool {
-    lhs.get_r() == rhs.get_r() && lhs.get_g() == rhs.get_g() && lhs.get_b() == rhs.get_b()
+    lhs.get_red() == rhs.get_red()
+        && lhs.get_green() == rhs.get_green()
+        && lhs.get_blue() == rhs.get_blue()
 }
 
 /// Composites an optional node background fill over its inherited opaque ancestor background.
@@ -823,7 +828,7 @@ fn rgb_eq(lhs: Color, rhs: Color) -> bool {
 /// - `Color` - Resulting opaque effective background.
 fn effective_bg_over(bg: Option<Color>, parent_bg: Color) -> Color {
     match bg {
-        Some(fill) if fill.get_a() > 0 => blend_over(fill, parent_bg),
+        Some(fill) if fill.get_alpha() > 0 => blend_over(fill, parent_bg),
         _ => parent_bg,
     }
 }
@@ -880,10 +885,10 @@ fn resolve_root_ancestor_bgs(
             break;
         };
         if let Some(bg) = pnode.style_ref().get_paint().background_color()
-            && bg.get_a() > 0
+            && bg.get_alpha() > 0
         {
             chain.push(bg);
-            if bg.get_a() == 255 {
+            if bg.get_alpha() == 255 {
                 break;
             }
         }
@@ -931,7 +936,7 @@ fn remap_contextual_text(
     pairs: &ThemeRemapPairs,
     enforce_contrast: bool,
 ) -> Color {
-    if origin_text.get_a() == 0 {
+    if origin_text.get_alpha() == 0 {
         return origin_text;
     }
     let op: ThemePalette = from.get_palette();
@@ -1007,7 +1012,7 @@ fn remap_contextual_text(
     }
     let ThemeRemapPairs { text, .. } = pairs;
     let candidate: Color = match contextual {
-        Some(matched) => matched.with_alpha(origin_text.get_a()),
+        Some(matched) => matched.with_alpha(origin_text.get_alpha()),
         None => remap_color_or_keep(origin_text, text),
     };
     if !enforce_contrast {
@@ -1026,8 +1031,8 @@ fn remap_contextual_text(
         return candidate;
     }
     let safe: Color = np.readable_foreground_on(new_eff_bg);
-    if origin_text.get_a() < 255 {
-        let preserved: Color = safe.with_alpha(origin_text.get_a());
+    if origin_text.get_alpha() < 255 {
+        let preserved: Color = safe.with_alpha(origin_text.get_alpha());
         if contrast_ratio(preserved, new_eff_bg) >= min_ratio {
             return preserved;
         }
@@ -1058,7 +1063,7 @@ fn remap_safe_hover(
     hover.map(|paint: PaintStyle| {
         let mut next: PaintStyle = remap_theme_paint(paint, pairs);
         if let Some(hover_bg) = next.background_color()
-            && hover_bg.get_a() > 0
+            && hover_bg.get_alpha() > 0
         {
             let eff_hover: Color = blend_over(hover_bg, parent_new_bg);
             let resting_fg: Color = np.readable_foreground_on(resting_new_bg);
@@ -1130,7 +1135,7 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         if tree.is_theme_owned(nid) {
             let op: ThemePalette = old_tokens.get_palette();
             let (owned_old_bg, owned_new_bg): (Color, Color) = match cur_paint.background_color() {
-                Some(bg) if bg.get_a() > 0 => {
+                Some(bg) if bg.get_alpha() > 0 => {
                     if is_palette_surface(bg, np) && !is_palette_surface(bg, op) {
                         let rev_pairs: ThemeRemapPairs =
                             cached_remap_pairs(&mut pair_cache, new_tokens, old_tokens);
@@ -1231,10 +1236,10 @@ pub(crate) fn remap_subtree_theme_excluding_nodes(
         let mut paint_dirty: bool = is_canvas;
         if let Some(node) = tree.get_node_mut(nid) {
             if paint_changed {
-                let mut st: Style = node.get_style();
-                apply_theme_paint(st.get_mut_paint(), &next_paint);
-                st.get_mut_text().set_color(next_text);
-                node.set_style(st);
+                let mut computed_style: Style = node.get_style();
+                apply_theme_paint(computed_style.get_mut_paint(), &next_paint);
+                computed_style.get_mut_text().set_color(next_text);
+                node.set_style(computed_style);
                 paint_dirty = true;
             }
             if hover_changed {

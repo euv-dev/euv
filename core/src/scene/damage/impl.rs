@@ -191,8 +191,8 @@ impl DirtyRectSet {
         let cand_area: f32 = candidate.get_width() * candidate.get_height();
         for (idx, existing) in rects.iter().take(*len).enumerate() {
             let ex_area: f32 = existing.get_width() * existing.get_height();
-            let u: Rect = existing.union(candidate);
-            let u_area: f32 = u.get_width() * u.get_height();
+            let rect_bounds: Rect = existing.union(candidate);
+            let u_area: f32 = rect_bounds.get_width() * rect_bounds.get_height();
             let waste: f32 = (u_area - (ex_area + cand_area)).max(0.0);
             if waste < best_waste {
                 best_waste = waste;
@@ -222,15 +222,15 @@ impl DirtyRectSet {
     ///
     /// - `bool` - `true` when the rectangles overlap or touch.
     #[must_use]
-    fn rects_overlap_or_touch(a: Rect, b: Rect, pad_px: f32) -> bool {
-        let a_right: f32 = a.get_x() + a.get_width() + pad_px;
-        let a_bottom: f32 = a.get_y() + a.get_height() + pad_px;
-        let b_right: f32 = b.get_x() + b.get_width() + pad_px;
-        let b_bottom: f32 = b.get_y() + b.get_height() + pad_px;
-        a.get_x() <= b_right
-            && b.get_x() <= a_right
-            && a.get_y() <= b_bottom
-            && b.get_y() <= a_bottom
+    fn rects_overlap_or_touch(rect_bounds: Rect, clip_bounds: Rect, pad_px: f32) -> bool {
+        let a_right: f32 = rect_bounds.get_x() + rect_bounds.get_width() + pad_px;
+        let a_bottom: f32 = rect_bounds.get_y() + rect_bounds.get_height() + pad_px;
+        let b_right: f32 = clip_bounds.get_x() + clip_bounds.get_width() + pad_px;
+        let b_bottom: f32 = clip_bounds.get_y() + clip_bounds.get_height() + pad_px;
+        rect_bounds.get_x() <= b_right
+            && clip_bounds.get_x() <= a_right
+            && rect_bounds.get_y() <= b_bottom
+            && clip_bounds.get_y() <= a_bottom
     }
 
     /// Computes the union bounding box spanning all active dirty rectangles.
@@ -378,7 +378,7 @@ impl DirtyRectSet {
         }
         self.rects()
             .iter()
-            .any(|r: &Rect| r.intersect(region).is_some())
+            .any(|rect_bounds: &Rect| rect_bounds.intersect(region).is_some())
     }
 
     /// Converts this `DirtyRectSet` into a `DamageRegion` honoring `strategy` without collapsing disjoint `MultiRect` regions into a single giant bbox.
@@ -406,8 +406,9 @@ impl DirtyRectSet {
             DirtyRectStrategy::MergedBbox => {
                 let mut out: DamageRegion = DamageRegion::default();
                 if let Some(bbox) = self.merged_bbox() {
-                    let vp: Rect = Rect::new(0.0, 0.0, viewport_w as f32, viewport_h as f32);
-                    if let Some(clamped) = bbox.intersect(vp) {
+                    let rect_bounds: Rect =
+                        Rect::new(0.0, 0.0, viewport_w as f32, viewport_h as f32);
+                    if let Some(clamped) = bbox.intersect(rect_bounds) {
                         out.add_rect(clamped);
                     }
                 }
@@ -415,9 +416,9 @@ impl DirtyRectSet {
             }
             DirtyRectStrategy::MultiRect => {
                 let mut out: DamageRegion = DamageRegion::default();
-                let vp: Rect = Rect::new(0.0, 0.0, viewport_w as f32, viewport_h as f32);
+                let clip_bounds: Rect = Rect::new(0.0, 0.0, viewport_w as f32, viewport_h as f32);
                 for rect in self.rects() {
-                    if let Some(clamped) = rect.intersect(vp) {
+                    if let Some(clamped) = rect.intersect(clip_bounds) {
                         out.add_rect(clamped);
                     }
                 }

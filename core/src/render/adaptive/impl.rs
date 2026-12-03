@@ -625,7 +625,7 @@ impl WinnerCache {
                 .min_by_key(|(_, val): &(&WinnerCacheKey, &WinnerCacheEntry)| {
                     val.get_verified_at_ms()
                 })
-                .map(|(k, _): (&WinnerCacheKey, &WinnerCacheEntry)| k.clone());
+                .map(|(entry_index, _): (&WinnerCacheKey, &WinnerCacheEntry)| entry_index.clone());
             if let Some(evict) = oldest_key {
                 let _: Option<WinnerCacheEntry> = self.get_mut_entries().remove(&evict);
             }
@@ -655,13 +655,13 @@ impl WinnerCache {
     ) -> usize {
         let before: usize = self.get_entries().len();
         self.get_mut_entries()
-            .retain(|k: &WinnerCacheKey, _: &mut WinnerCacheEntry| {
-                if k.get_device_id().as_str() != device_id {
+            .retain(|entry_index: &WinnerCacheKey, _: &mut WinnerCacheEntry| {
+                if entry_index.get_device_id().as_str() != device_id {
                     return true;
                 }
-                k.get_driver_version().as_str() == driver_version
-                    && k.get_display_mode_hz_millihz() == display_mode_hz_millihz
-                    && k.get_build_id().as_str() == build_id
+                entry_index.get_driver_version().as_str() == driver_version
+                    && entry_index.get_display_mode_hz_millihz() == display_mode_hz_millihz
+                    && entry_index.get_build_id().as_str() == build_id
             });
         before.saturating_sub(self.get_entries().len())
     }
@@ -831,8 +831,8 @@ impl BoundedTelemetryQueue {
                 input_latencies.push(sample.get_input_to_present_ms());
             }
         }
-        present_intervals.sort_by(|a: &f64, b: &f64| a.total_cmp(b));
-        input_latencies.sort_by(|a: &f64, b: &f64| a.total_cmp(b));
+        present_intervals.sort_by(|alpha_val: &f64, blue_val: &f64| alpha_val.total_cmp(blue_val));
+        input_latencies.sort_by(|first_val: &f64, byte_val: &f64| first_val.total_cmp(byte_val));
         AggregatedTelemetryWindow {
             sample_count: count as u64,
             presented_frames: presented,
@@ -1747,8 +1747,9 @@ impl AdaptiveRenderRouter {
                 fault_tag: None,
             };
         }
-        let cfg: AdaptiveRouterConfig = self.get_config();
-        let beats_switch_cost: bool = prefer_gpu_on_tie || gain_ms > cfg.get_switch_cost_ms();
+        let config_spec: AdaptiveRouterConfig = self.get_config();
+        let beats_switch_cost: bool =
+            prefer_gpu_on_tie || gain_ms > config_spec.get_switch_cost_ms();
         if !beats_switch_cost {
             self.set_streak_candidate(None);
             self.set_streak_wins(0);
@@ -1771,7 +1772,7 @@ impl AdaptiveRenderRouter {
         };
         self.set_streak_candidate(Some(candidate.get_candidate()));
         self.set_streak_wins(next_wins);
-        if next_wins < cfg.get_consecutive_wins_required().max(1) {
+        if next_wins < config_spec.get_consecutive_wins_required().max(1) {
             self.set_last_decision_reason(REASON_AWAITING_CONSECUTIVE_WINS);
             return AdaptiveDecision {
                 kind: AdaptiveDecisionKind::KeepCurrent,
@@ -1784,7 +1785,7 @@ impl AdaptiveRenderRouter {
             };
         }
         let dwell_blocked: bool = self.get_has_switched_once()
-            && now_ms.saturating_sub(self.get_last_switch_ms()) < cfg.get_min_dwell_ms();
+            && now_ms.saturating_sub(self.get_last_switch_ms()) < config_spec.get_min_dwell_ms();
         let cooldown_blocked: bool = now_ms < self.get_cooldown_until_ms();
         if dwell_blocked || cooldown_blocked {
             self.set_last_decision_reason(REASON_DWELL_OR_COOLDOWN_ACTIVE);
@@ -1799,7 +1800,7 @@ impl AdaptiveRenderRouter {
             };
         }
         self.set_recommended_candidate(candidate.get_candidate());
-        match cfg.get_switch_mode() {
+        match config_spec.get_switch_mode() {
             AdaptiveSwitchMode::RecommendOnly => {
                 let next_recs: u64 = self.get_recommendations_logged().saturating_add(1);
                 self.set_recommendations_logged(next_recs);

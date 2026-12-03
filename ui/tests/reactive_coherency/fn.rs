@@ -1,17 +1,17 @@
 use super::*;
 
-fn snapshot_rect_rgba(fb: &Framebuffer, rect: Rect, scale: f32) -> Vec<u8> {
-    let w: u32 = fb.get_width();
-    let h: u32 = fb.get_height();
-    let x0: u32 = ((rect.get_x() * scale).floor().max(0.0) as u32).min(w);
-    let y0: u32 = ((rect.get_y() * scale).floor().max(0.0) as u32).min(h);
-    let x1: u32 = ((rect.right() * scale).ceil().max(0.0) as u32).min(w);
-    let y1: u32 = ((rect.bottom() * scale).ceil().max(0.0) as u32).min(h);
+fn snapshot_rect_rgba(target_framebuffer: &Framebuffer, rect: Rect, scale: f32) -> Vec<u8> {
+    let width_val: u32 = target_framebuffer.get_width();
+    let height_val: u32 = target_framebuffer.get_height();
+    let x0: u32 = ((rect.get_x() * scale).floor().max(0.0) as u32).min(width_val);
+    let y0: u32 = ((rect.get_y() * scale).floor().max(0.0) as u32).min(height_val);
+    let x1: u32 = ((rect.right() * scale).ceil().max(0.0) as u32).min(width_val);
+    let y1: u32 = ((rect.bottom() * scale).ceil().max(0.0) as u32).min(height_val);
     let mut out: Vec<u8> = Vec::new();
-    let pixels: &[u8] = fb.get_pixels().as_slice();
-    for y in y0..y1 {
-        let row_start: usize = ((y * w + x0) as usize) * 4;
-        let row_end: usize = ((y * w + x1) as usize) * 4;
+    let pixels: &[u8] = target_framebuffer.get_pixels().as_slice();
+    for pos_y in y0..y1 {
+        let row_start: usize = ((pos_y * width_val + x0) as usize) * 4;
+        let row_end: usize = ((pos_y * width_val + x1) as usize) * 4;
         if row_end <= pixels.len() {
             out.extend_from_slice(&pixels[row_start..row_end]);
         }
@@ -23,17 +23,17 @@ fn make_ui_app(width: u32, height: u32) -> App {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(width, height)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).unwrap()
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).unwrap()
 }
 
-fn click_point(app: &mut App, x: f32, y: f32) {
+fn click_point(app: &mut App, pos_x: f32, pos_y: f32) {
     let wid: WindowId = app.get_window_state().get_id();
-    let ev: PointerEvent = PointerEvent::mouse(x, y);
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let point_coords: PointerEvent = PointerEvent::mouse(pos_x, pos_y);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, point_coords));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, point_coords));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, point_coords));
 }
 
 fn move_pointer_away(app: &mut App) {
@@ -63,24 +63,23 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
     let switch_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sw_c: Rc<Cell<NodeId>> = switch_cell.clone();
     let _: NodeId = app.mount(move || {
-        let sw: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvSwitch {
                 checked: checked
                 label: "Enable Turbo".to_string()
                 tokens: tokens
             }
         };
-        sw_c.set(sw);
+        sw_c.set(node_id);
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(20.0))
-                .background(tokens.get_palette().get_background()),
-        );
-        ctx.append(root, sw);
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(20.0))
+            Background(tokens.get_palette().get_background())
+        });
+        ctx.append(root, node_id);
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
@@ -149,46 +148,42 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
     let sc_c: Rc<Cell<NodeId>> = scroll_cell.clone();
     let sw_c: Rc<Cell<NodeId>> = switch_cell.clone();
     let _: NodeId = app.mount(move || {
-        let sw: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvSwitch {
                 checked: checked
                 label: "Scrolled Toggle".to_string()
                 tokens: tokens
             }
         };
-        sw_c.set(sw);
+        sw_c.set(node_id);
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .background(tokens.get_palette().get_background()),
-        );
-        let scroll: NodeId = ctx.scroll_view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(12.0))
-                .gap(8.0),
-        );
-        let top_spacer: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Px(260.0))
-                .height(Length::Px(280.0))
-                .flex_shrink(0.0)
-                .background(tokens.get_palette().get_card()),
-        );
-        let bottom_spacer: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Px(260.0))
-                .height(Length::Px(320.0))
-                .flex_shrink(0.0)
-                .background(tokens.get_palette().get_card()),
-        );
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Background(tokens.get_palette().get_background())
+        });
+        let scroll: NodeId = ctx.scroll_view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(12.0))
+            Gap(8.0)
+        });
+        let top_spacer: NodeId = ctx.view(style! {
+            Width(Length::Px(260.0))
+            Height(Length::Px(280.0))
+            FlexShrink(0.0)
+            Background(tokens.get_palette().get_card())
+        });
+        let bottom_spacer: NodeId = ctx.view(style! {
+            Width(Length::Px(260.0))
+            Height(Length::Px(320.0))
+            FlexShrink(0.0)
+            Background(tokens.get_palette().get_card())
+        });
         ctx.append(scroll, top_spacer);
-        ctx.append(scroll, sw);
+        ctx.append(scroll, node_id);
         ctx.append(scroll, bottom_spacer);
         ctx.append(root, scroll);
         sc_c.set(scroll);
@@ -257,35 +252,35 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
     let mut app: App = make_ui_app(420, 240);
     let _: NodeId = app.mount(move || {
         router_c
-            .outlet(move |m: &EuvRouteMatch| {
-                if m.get_path() == "/" {
-                    let sw: NodeId = view! {
+            .outlet(move |matrix_elems: &EuvRouteMatch| {
+                if matrix_elems.get_path() == "/" {
+                    let node_id: NodeId = view! {
                         EuvSwitch {
                             checked: checked
                             label: "Route Switch".to_string()
                             tokens: tokens_init
                         }
                     };
-                    sw_c.set(sw);
+                    sw_c.set(node_id);
                     let mut ctx: Context = current_context();
-                    let page: NodeId = ctx.view(
-                        Style::default()
-                            .column()
-                            .width(Length::Percent(100.0))
-                            .height(Length::Percent(100.0))
-                            .padding(Edges::all(20.0))
-                            .background(tokens_init.get_palette().get_background()),
-                    );
-                    ctx.append(page, sw);
+                    let page: NodeId = ctx.view(style! {
+                        FlexDirection::Column
+                        Width(Length::Percent(100.0))
+                        Height(Length::Percent(100.0))
+                        Padding(Edges::all(20.0))
+                        Background(tokens_init.get_palette().get_background())
+                    });
+                    ctx.append(page, node_id);
                     page
                 } else {
+                    let column_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Height(Length::Percent(100.0))
+                        Padding(Edges::all(20.0))
+                    };
                     view! {
                         column {
-                            style: {
-                                width: Length::Percent(100.0)
-                                height: Length::Percent(100.0)
-                                padding: Edges::all(20.0)
-                            }
+                            style: column_style
                             text { "Other Page" }
                         }
                     }
@@ -351,24 +346,23 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
     let switch_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sw_c: Rc<Cell<NodeId>> = switch_cell.clone();
     let _: NodeId = app.mount(move || {
-        let sw: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvSwitch {
                 checked: checked
                 label: "Reentrant".to_string()
                 tokens: tokens
             }
         };
-        sw_c.set(sw);
+        sw_c.set(node_id);
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(20.0))
-                .background(tokens.get_palette().get_background()),
-        );
-        ctx.append(root, sw);
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(20.0))
+            Background(tokens.get_palette().get_background())
+        });
+        ctx.append(root, node_id);
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
@@ -451,7 +445,7 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
     let slider_c: Rc<Cell<NodeId>> = slider_cell.clone();
     let mut app: App = make_ui_app(460, 400);
     let _: NodeId = app.mount(move || {
-        let cb: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvCheckbox {
                 checked: cb_checked
                 label: "Accept Terms".to_string()
@@ -482,26 +476,26 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
         };
         let mut ctx: Context = current_context();
         let status_node: NodeId = ctx.reactive_text(
-            Style::default()
-                .font_size(14.0)
-                .color(tokens.get_palette().get_foreground()),
+            style! {
+                FontSize(14.0)
+                TextColor(tokens.get_palette().get_foreground())
+            },
             move || status_sig.get(),
         );
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(16.0))
-                .gap(12.0)
-                .background(tokens.get_palette().get_background()),
-        );
-        ctx.append(root, cb);
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(16.0))
+            Gap(12.0)
+            Background(tokens.get_palette().get_background())
+        });
+        ctx.append(root, node_id);
         ctx.append(root, radio);
         ctx.append(root, tabs);
         ctx.append(root, slider);
         ctx.append(root, status_node);
-        cb_c.set(cb);
+        cb_c.set(node_id);
         radio_c.set(radio);
         tab_c.set(tabs);
         slider_c.set(slider);
@@ -575,30 +569,29 @@ fn checkbox_inside_cached_card_updates_retained_static_checkmark_pixels() {
     let cb_c: Rc<Cell<NodeId>> = cb_cell.clone();
     let mut app: App = make_ui_app(360, 220);
     let _: NodeId = app.mount(move || {
-        let cb: NodeId = view! {
+        let node_id: NodeId = view! {
             EuvCheckbox {
                 checked: cb_checked
                 label: "Cached Card Checkbox".to_string()
                 tokens: tokens
             }
         };
-        cb_c.set(cb);
+        cb_c.set(node_id);
         let card: NodeId = view! {
             EuvCard {
                 title: "Settings".to_string()
                 tokens: tokens
-                { cb }
+                { node_id }
             }
         };
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0))
-                .padding(Edges::all(16.0))
-                .background(tokens.get_palette().get_background()),
-        );
+        let root: NodeId = ctx.view(style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(Edges::all(16.0))
+            Background(tokens.get_palette().get_background())
+        });
         ctx.append(root, card);
         root
     });

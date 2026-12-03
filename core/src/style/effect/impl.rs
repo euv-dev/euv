@@ -483,12 +483,12 @@ impl CompactPaintStyle {
     #[must_use]
     #[inline(always)]
     pub fn corner_radius(&self) -> CornerRadius {
-        let q: [u16; 4] = self.get_radii_q4();
+        let query_val: [u16; 4] = self.get_radii_q4();
         CornerRadius::new(
-            q[0] as f32 * COMPACT_RADIUS_INV_SCALE,
-            q[1] as f32 * COMPACT_RADIUS_INV_SCALE,
-            q[2] as f32 * COMPACT_RADIUS_INV_SCALE,
-            q[3] as f32 * COMPACT_RADIUS_INV_SCALE,
+            query_val[0] as f32 * COMPACT_RADIUS_INV_SCALE,
+            query_val[1] as f32 * COMPACT_RADIUS_INV_SCALE,
+            query_val[2] as f32 * COMPACT_RADIUS_INV_SCALE,
+            query_val[3] as f32 * COMPACT_RADIUS_INV_SCALE,
         )
     }
 

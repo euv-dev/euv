@@ -10,8 +10,11 @@ use super::*;
 ///
 /// - `io::Result<()>` - `Ok(())` when safe, or `InvalidInput`.
 pub fn validate_store_identifier(ident: &str) -> io::Result<()> {
-    let all_allowed: bool = ident.bytes().all(|b: u8| {
-        b.is_ascii_alphanumeric() || b == ASCII_HYPHEN || b == ASCII_UNDERSCORE || b == ASCII_DOT
+    let all_allowed: bool = ident.bytes().all(|blue_val: u8| {
+        blue_val.is_ascii_alphanumeric()
+            || blue_val == ASCII_HYPHEN
+            || blue_val == ASCII_UNDERSCORE
+            || blue_val == ASCII_DOT
     });
     if ident.is_empty()
         || ident == "."
@@ -53,8 +56,8 @@ pub fn resolve_proxy_base_url(
         return Some(explicit.to_string());
     }
     let clean_prefix: String = fwd_prefix
-        .map(|p: &str| {
-            let trimmed: &str = p.trim().trim_end_matches('/');
+        .map(|text_value: &str| {
+            let trimmed: &str = text_value.trim().trim_end_matches('/');
             if trimmed.is_empty() {
                 String::new()
             } else if trimmed.starts_with('/') {
@@ -73,9 +76,9 @@ pub fn resolve_proxy_base_url(
             .trim_end_matches('/');
         if !host.is_empty() {
             let proto: &str = fwd_proto
-                .and_then(|p: &str| p.split(',').next())
+                .and_then(|label_str: &str| label_str.split(',').next())
                 .map(str::trim)
-                .filter(|p: &&str| !p.is_empty())
+                .filter(|point_val: &&str| !point_val.is_empty())
                 .unwrap_or("http");
             return Some(format!("{proto}://{host}{clean_prefix}"));
         }
@@ -194,7 +197,7 @@ pub(crate) fn atomic_write_synced(target: &Path, bytes: &[u8]) -> io::Result<()>
     let pid: u32 = process::id();
     let file_name: String = target
         .file_name()
-        .map(|n: &OsStr| n.to_string_lossy().into_owned())
+        .map(|item_count: &OsStr| item_count.to_string_lossy().into_owned())
         .unwrap_or_else(|| "tmp".to_string());
     let tmp_path: PathBuf = target.with_file_name(format!(".{file_name}.tmp.{pid}.{seq}"));
     {
@@ -224,7 +227,7 @@ pub(crate) fn atomic_write_synced(target: &Path, bytes: &[u8]) -> io::Result<()>
 pub(crate) fn current_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d: Duration| d.as_secs())
+        .map(|delta_val: Duration| delta_val.as_secs())
         .unwrap_or(0)
 }
 
@@ -289,7 +292,7 @@ pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServe
         UpdateServerState::new(store, sse_config).with_proxy_base(config.get_proxy_base().clone()),
     );
     state.sync_store_events_to_sse();
-    let rt: runtime::Runtime = runtime::Builder::new_multi_thread()
+    let runtime_ref: runtime::Runtime = runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
@@ -303,7 +306,7 @@ pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServe
         server_cfg.set_address(candidate_addr.to_string());
         let mut server: Server = Server::from(server_cfg);
         register_update_routes(&mut server, Arc::clone(&state));
-        match rt.block_on(async move { server.run().await }) {
+        match runtime_ref.block_on(async move { server.run().await }) {
             Ok(control) => {
                 bound_pair = Some((candidate_addr, control));
                 break;
@@ -322,14 +325,14 @@ pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServe
     };
     let watcher_state: Arc<UpdateServerState> = Arc::clone(&state);
     let poll_ms: u64 = config.get_watch_poll_ms().max(20);
-    let _: task::JoinHandle<()> = rt.spawn(async move {
+    let _: task::JoinHandle<()> = runtime_ref.spawn(async move {
         run_pointer_watcher_task(watcher_state, poll_ms).await;
     });
     Ok(UpdateServerHandle {
         address: resolved_addr,
         state,
         control: Some(control),
-        runtime: Some(rt),
+        runtime: Some(runtime_ref),
     })
 }
 
@@ -519,10 +522,10 @@ pub(crate) async fn serve_release_sse_stream(
     let mut last_sent_seq: u64 = 0;
     for rec in replay_events.into_iter() {
         if let Ok(json) = to_string(rec.get_event()) {
-            let ev: SseEvent = SseEvent::new(json)
+            let ui_event: SseEvent = SseEvent::new(json)
                 .with_id(rec.get_event_id().to_string())
                 .with_event(SSE_EVENT_RELEASE_ACTIVATED);
-            SseStream::send_event_buffered(stream, &ev, &mut scratch).await?;
+            SseStream::send_event_buffered(stream, &ui_event, &mut scratch).await?;
             if rec.get_event_id() > last_sent_seq {
                 last_sent_seq = rec.get_event_id();
             }
@@ -536,7 +539,7 @@ pub(crate) async fn serve_release_sse_stream(
                     let ev_seq: u64 = event
                         .get_id()
                         .as_deref()
-                        .and_then(|s: &str| s.parse::<u64>().ok())
+                        .and_then(|text_value: &str| text_value.parse::<u64>().ok())
                         .unwrap_or(u64::MAX);
                     if ev_seq <= last_sent_seq {
                         continue;

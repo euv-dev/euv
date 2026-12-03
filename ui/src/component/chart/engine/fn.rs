@@ -19,9 +19,9 @@ pub fn render_echart_to_display_list(
     state: &EuvChartState,
     bounds: Rect,
     tokens: ThemeTokens,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
 ) -> EuvChartRenderResult {
-    render_echart_in_viewport(option, state, bounds, bounds, tokens, dl)
+    render_echart_in_viewport(option, state, bounds, bounds, tokens, display_list)
 }
 
 /// Renders a complete declarative `EuvChartOption` inside `bounds` while pinning chrome (title, legend, Y-axis strips, DataZoom slider, and floating tooltip) to `visible_viewport`.
@@ -45,7 +45,7 @@ pub fn render_echart_in_viewport(
     bounds: Rect,
     visible_viewport: Rect,
     tokens: ThemeTokens,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
 ) -> EuvChartRenderResult {
     let mut result: EuvChartRenderResult = EuvChartRenderResult::default();
     if bounds.get_width() < 16.0 || bounds.get_height() < 16.0 {
@@ -68,20 +68,27 @@ pub fn render_echart_in_viewport(
         .max(16.0)
         .min(bounds.get_height());
     let vis: Rect = Rect::new(vis_x, vis_y, vis_w, vis_h);
-    let p: ThemePalette = tokens.get_palette();
-    let bg: Color = option.background_opt().unwrap_or_else(|| p.get_card());
-    dl.push(DrawCommand::FillRoundedRect {
-        rect: bounds,
-        color: bg,
-        radius: CornerRadius::all(0.0),
-        border: Border::default(),
-    });
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let bg: Color = option
+        .background_opt()
+        .unwrap_or_else(|| theme_palette.get_card());
+    if let Some(explicit_background) = option.background_opt() {
+        let bottom_radius: f32 = tokens.get_geometry().get_radius_lg();
+        let chart_corner_radius: CornerRadius =
+            CornerRadius::new(0.0, 0.0, bottom_radius, bottom_radius);
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: bounds,
+            color: explicit_background,
+            radius: chart_corner_radius,
+            border: Border::default(),
+        });
+    }
     let palette: Vec<Color> = option.resolved_palette(tokens);
     let effective_series: Vec<EuvChartSeries> =
         apply_magic_type(option.get_series(), state.get_magic_type());
     let visible: Vec<bool> = effective_series
         .iter()
-        .map(|s: &EuvChartSeries| state.is_series_visible(s.get_name().as_str()))
+        .map(|source_val: &EuvChartSeries| state.is_series_visible(source_val.get_name().as_str()))
         .collect();
     let mut content: Rect = Rect::new(
         bounds.get_x() + ENGINE_CANVAS_PAD,
@@ -177,7 +184,7 @@ pub fn render_echart_in_viewport(
         && let Some(eval) = visual_eval.as_ref()
     {
         let vm_area: Rect = Rect::new(chrome_x, content.get_y(), chrome_w, content.get_height());
-        let next_vm: Rect = render_visual_map_chrome(dl, vm_area, vm, eval, tokens);
+        let next_vm: Rect = render_visual_map_chrome(display_list, vm_area, vm, eval, tokens);
         content = Rect::new(
             content.get_x(),
             next_vm.get_y(),
@@ -197,7 +204,7 @@ pub fn render_echart_in_viewport(
     let mut cartesian_rendered: bool = false;
     if let Some(geo) = option.geo_opt() {
         render_geo_system(
-            dl,
+            display_list,
             plot_rect,
             geo,
             &effective_series,
@@ -205,13 +212,12 @@ pub fn render_echart_in_viewport(
             &frame,
             result.get_mut_hits(),
         );
-    } else if effective_series
-        .iter()
-        .any(|s: &EuvChartSeries| matches!(s.get_data(), EuvChartSeriesData::GeoMap(_)))
-    {
+    } else if effective_series.iter().any(|scale_val: &EuvChartSeries| {
+        matches!(scale_val.get_data(), EuvChartSeriesData::GeoMap(_))
+    }) {
         let default_geo: EuvChartGeo = EuvChartGeo::world();
         render_geo_system(
-            dl,
+            display_list,
             plot_rect,
             &default_geo,
             &effective_series,
@@ -222,7 +228,7 @@ pub fn render_echart_in_viewport(
     }
     if let Some(radar) = option.radar_opt() {
         render_radar_system(
-            dl,
+            display_list,
             plot_rect,
             radar,
             &effective_series,
@@ -233,7 +239,7 @@ pub fn render_echart_in_viewport(
     }
     if let Some(polar) = option.polar_opt() {
         render_polar_system(
-            dl,
+            display_list,
             plot_rect,
             polar,
             &effective_series,
@@ -244,7 +250,7 @@ pub fn render_echart_in_viewport(
     }
     if let Some(single) = option.single_axis_opt() {
         render_single_axis_system(
-            dl,
+            display_list,
             plot_rect,
             single,
             &effective_series,
@@ -257,20 +263,22 @@ pub fn render_echart_in_viewport(
         let eval_fallback: EuvChartVisualEvaluator = visual_eval
             .clone()
             .unwrap_or_else(|| build_visual_evaluator(None, vm_min, vm_max, tokens));
-        for (s_i, s) in effective_series.iter().enumerate() {
+        for (s_i, series_item) in effective_series.iter().enumerate() {
             if !visible[s_i] {
                 continue;
             }
-            if let EuvChartSeriesData::Heatmap(hm) = s.get_data()
+            if let EuvChartSeriesData::Heatmap(hm) = series_item.get_data()
                 && hm.get_coordinate_system() == EuvChartCoordinateSystem::Calendar
             {
                 let meta: SeriesMeta<'_> = SeriesMeta::new(
                     s_i,
-                    s.get_name().as_str(),
-                    s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
+                    series_item.get_name().as_str(),
+                    series_item
+                        .color_opt()
+                        .unwrap_or(palette[s_i % palette.len().max(1)]),
                 );
                 render_calendar_heatmap(
-                    dl,
+                    display_list,
                     plot_rect,
                     cal,
                     meta,
@@ -281,45 +289,117 @@ pub fn render_echart_in_viewport(
             }
         }
     }
-    for (s_i, s) in effective_series.iter().enumerate() {
+    for (s_i, text_slice) in effective_series.iter().enumerate() {
         if !visible[s_i] {
             continue;
         }
         let meta: SeriesMeta<'_> = SeriesMeta::new(
             s_i,
-            s.get_name().as_str(),
-            s.color_opt().unwrap_or(palette[s_i % palette.len().max(1)]),
+            text_slice.get_name().as_str(),
+            text_slice
+                .color_opt()
+                .unwrap_or(palette[s_i % palette.len().max(1)]),
         );
-        match s.get_data() {
+        match text_slice.get_data() {
             EuvChartSeriesData::Pie(pie) => {
-                render_pie_series(dl, plot_rect, meta, pie, &frame, result.get_mut_hits());
+                render_pie_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    pie,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
-            EuvChartSeriesData::Gauge(g) => {
-                render_gauge_series(dl, plot_rect, meta, g, &frame, result.get_mut_hits());
+            EuvChartSeriesData::Gauge(green_val) => {
+                render_gauge_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    green_val,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Sunburst(sun) => {
-                render_sunburst_series(dl, plot_rect, meta, sun, &frame, result.get_mut_hits());
+                render_sunburst_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    sun,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Funnel(fun) => {
-                render_funnel_series(dl, plot_rect, meta, fun, &frame, result.get_mut_hits());
+                render_funnel_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    fun,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Treemap(tm) => {
-                render_treemap_series(dl, plot_rect, meta, tm, &frame, result.get_mut_hits());
+                render_treemap_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    tm,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Sankey(sk) => {
-                render_sankey_series(dl, plot_rect, meta, sk, &frame, result.get_mut_hits());
+                render_sankey_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    sk,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Graph(gr) => {
-                render_graph_series(dl, plot_rect, meta, gr, &frame, result.get_mut_hits());
+                render_graph_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    gr,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
-            EuvChartSeriesData::Tree(tr) => {
-                render_tree_series(dl, plot_rect, meta, tr, &frame, result.get_mut_hits());
+            EuvChartSeriesData::Tree(transform_val) => {
+                render_tree_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    transform_val,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Parallel(pr) => {
-                render_parallel_series(dl, plot_rect, meta, pr, &frame, result.get_mut_hits());
+                render_parallel_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    pr,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
-            EuvChartSeriesData::ThemeRiver(tr) => {
-                render_themeriver_series(dl, plot_rect, meta, tr, &frame, result.get_mut_hits());
+            EuvChartSeriesData::ThemeRiver(object_transform) => {
+                render_themeriver_series(
+                    display_list,
+                    plot_rect,
+                    meta,
+                    object_transform,
+                    &frame,
+                    result.get_mut_hits(),
+                );
             }
             _ => {}
         }
@@ -334,7 +414,7 @@ pub fn render_echart_in_viewport(
             visible_viewport: vis,
             backing_bg: bg,
         };
-        plot_rect = render_cartesian_subplots(dl, content, sub_in, &frame, &mut result);
+        plot_rect = render_cartesian_subplots(display_list, content, sub_in, &frame, &mut result);
     }
     result.set_plot_rect(plot_rect);
     if let Some((t_rect, _used_h, has_sub)) = title_draw_rect
@@ -346,17 +426,17 @@ pub fn render_echart_in_viewport(
             EuvChartAlign::Right => TextAlign::Right,
         };
         draw_label(
-            dl,
+            display_list,
             Rect::new(t_rect.get_x(), t_rect.get_y(), t_rect.get_width(), 16.0),
             title.get_text().clone(),
             13.5,
             FontWeight::SemiBold,
             align,
-            p.get_foreground(),
+            theme_palette.get_foreground(),
         );
         if has_sub {
             draw_label(
-                dl,
+                display_list,
                 Rect::new(
                     t_rect.get_x(),
                     t_rect.get_y() + 17.0,
@@ -367,13 +447,13 @@ pub fn render_echart_in_viewport(
                 10.5,
                 FontWeight::Normal,
                 align,
-                p.get_muted_foreground(),
+                theme_palette.get_muted_foreground(),
             );
         }
     }
     if let Some((leg_rect, legend)) = deferred_legend {
         let _: Rect = render_legend_chrome(
-            dl,
+            display_list,
             leg_rect,
             legend,
             (&effective_series, &visible),
@@ -385,12 +465,12 @@ pub fn render_echart_in_viewport(
         let preview_vals: Vec<f32> =
             extract_primary_preview_values(&effective_series, &visible, option.dataset_opt());
         let slider_geom: EuvChartSliderRects =
-            render_data_zoom_slider(dl, s_rect, state, &preview_vals, tokens);
+            render_data_zoom_slider(display_list, s_rect, state, &preview_vals, tokens);
         result.set_slider_rects(Some(slider_geom));
     }
     result.set_cartesian_rendered(cartesian_rendered);
     let matched: Vec<EuvChartDatumHit> =
-        render_echart_hover_overlay(option, state, &result, vis, tokens, dl);
+        render_echart_hover_overlay(option, state, &result, vis, tokens, display_list);
     if !matched.is_empty() {
         result.set_active_tooltip_hits(matched);
     }
@@ -417,7 +497,7 @@ pub(crate) fn render_echart_hover_overlay(
     base_res: &EuvChartRenderResult,
     vis: Rect,
     tokens: ThemeTokens,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
 ) -> Vec<EuvChartDatumHit> {
     let Some(hover) = state.hover_pos_opt() else {
         return Vec::new();
@@ -447,7 +527,7 @@ pub(crate) fn render_echart_hover_overlay(
             let ptr_clip: Rect = base_res.get_plot_rect().intersect(vis).unwrap_or(vis);
             if ptr_clip.get_width() > 0.5 && ptr_clip.get_height() > 0.5 {
                 render_axis_pointer(
-                    dl,
+                    display_list,
                     ptr_clip,
                     hover,
                     &matched,
@@ -456,7 +536,7 @@ pub(crate) fn render_echart_hover_overlay(
                 );
             }
         }
-        render_tooltip_card(dl, vis, hover, &matched, tokens);
+        render_tooltip_card(display_list, vis, hover, &matched, tokens);
     }
     matched
 }
@@ -480,37 +560,37 @@ pub fn apply_magic_type(
         return series.to_vec();
     }
     let mut out: Vec<EuvChartSeries> = Vec::with_capacity(series.len());
-    for s in series.iter() {
-        let mut next: EuvChartSeries = s.clone();
-        match (magic, s.get_data()) {
-            (EuvChartMagicType::Line, EuvChartSeriesData::Bar(b))
-                if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+    for source_val in series.iter() {
+        let mut next: EuvChartSeries = source_val.clone();
+        match (magic, source_val.get_data()) {
+            (EuvChartMagicType::Line, EuvChartSeriesData::Bar(blue_val))
+                if blue_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
                 let mut line: EuvChartLineSeries =
-                    EuvChartLineSeries::from_nullable(b.get_values().clone())
-                        .axes(b.get_x_axis_index(), b.get_y_axis_index());
-                if let Some(enc) = b.encode_opt() {
+                    EuvChartLineSeries::from_nullable(blue_val.get_values().clone())
+                        .axes(blue_val.get_x_axis_index(), blue_val.get_y_axis_index());
+                if let Some(enc) = blue_val.encode_opt() {
                     line = line.encode(enc.clone());
                 }
                 next.set_data(EuvChartSeriesData::Line(line));
             }
-            (EuvChartMagicType::Bar, EuvChartSeriesData::Line(l))
-                if l.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
-                    && l.get_xy_points().is_empty() =>
+            (EuvChartMagicType::Bar, EuvChartSeriesData::Line(line_item))
+                if line_item.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
+                    && line_item.get_xy_points().is_empty() =>
             {
                 let mut bar: EuvChartBarSeries = EuvChartBarSeries::default();
-                bar.set_values(l.get_values().clone());
-                bar.set_x_axis_index(l.get_x_axis_index());
-                bar.set_y_axis_index(l.get_y_axis_index());
-                if let Some(enc) = l.encode_opt() {
+                bar.set_values(line_item.get_values().clone());
+                bar.set_x_axis_index(line_item.get_x_axis_index());
+                bar.set_y_axis_index(line_item.get_y_axis_index());
+                if let Some(enc) = line_item.encode_opt() {
                     bar = bar.encode(enc.clone());
                 }
                 next.set_data(EuvChartSeriesData::Bar(bar));
             }
-            (EuvChartMagicType::Stack, EuvChartSeriesData::Line(l))
-                if l.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            (EuvChartMagicType::Stack, EuvChartSeriesData::Line(left_val))
+                if left_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                let mut stacked: EuvChartLineSeries = l.clone();
+                let mut stacked: EuvChartLineSeries = left_val.clone();
                 if stacked.stack_opt().is_none() {
                     stacked.set_stack(Some(ENGINE_MAGIC_STACK_KEY.to_string()));
                 }
@@ -519,10 +599,10 @@ pub fn apply_magic_type(
                 }
                 next.set_data(EuvChartSeriesData::Line(stacked));
             }
-            (EuvChartMagicType::Stack, EuvChartSeriesData::Bar(b))
-                if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            (EuvChartMagicType::Stack, EuvChartSeriesData::Bar(byte_val))
+                if byte_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                let mut stacked: EuvChartBarSeries = b.clone();
+                let mut stacked: EuvChartBarSeries = byte_val.clone();
                 if stacked.stack_opt().is_none() {
                     stacked.set_stack(Some(ENGINE_MAGIC_STACK_KEY.to_string()));
                 }
@@ -572,7 +652,7 @@ pub fn hit_test_chart(
                     }
                 }
             }
-            best.map(|(_, h): (f32, &EuvChartDatumHit)| vec![h.clone()])
+            best.map(|(_, height_val): (f32, &EuvChartDatumHit)| vec![height_val.clone()])
                 .unwrap_or_default()
         }
         EuvChartTooltipTrigger::Axis => {
@@ -629,9 +709,9 @@ pub fn extract_data_view_table(
         for row in ds.get_rows().iter() {
             let cells: Vec<String> = row
                 .iter()
-                .map(|c: &EuvChartCell| match c {
-                    EuvChartCell::Text(s) => s.clone(),
-                    EuvChartCell::Number(v) => format_chart_number(*v, ""),
+                .map(|char_item: &EuvChartCell| match char_item {
+                    EuvChartCell::Text(source_val) => source_val.clone(),
+                    EuvChartCell::Number(item_val) => format_chart_number(*item_val, ""),
                     EuvChartCell::Null => "-".to_string(),
                 })
                 .collect();
@@ -648,27 +728,30 @@ pub fn extract_data_view_table(
         .map(|ax: &EuvChartAxis| ax.get_categories().clone())
         .unwrap_or_default();
     let mut cat_series_indices: Vec<usize> = Vec::new();
-    for (i, s) in series.iter().enumerate() {
-        if !state.is_series_visible(s.get_name().as_str()) {
+    for (item_index, scale_val) in series.iter().enumerate() {
+        if !state.is_series_visible(scale_val.get_name().as_str()) {
             continue;
         }
         if matches!(
-            s.get_data(),
+            scale_val.get_data(),
             EuvChartSeriesData::Line(_)
                 | EuvChartSeriesData::Bar(_)
                 | EuvChartSeriesData::PictorialBar(_)
         ) {
-            headers.push(s.get_name().clone());
-            cat_series_indices.push(i);
+            headers.push(scale_val.get_name().clone());
+            cat_series_indices.push(item_index);
         }
     }
     if !cat_series_indices.is_empty() {
         let mut max_len: usize = x_cats.len();
         for &si in cat_series_indices.iter() {
             let len: usize = match series[si].get_data() {
-                EuvChartSeriesData::Line(l) => l.get_values().len().max(l.get_xy_points().len()),
-                EuvChartSeriesData::Bar(b) => b.get_values().len(),
-                EuvChartSeriesData::PictorialBar(p) => p.get_values().len(),
+                EuvChartSeriesData::Line(line_item) => line_item
+                    .get_values()
+                    .len()
+                    .max(line_item.get_xy_points().len()),
+                EuvChartSeriesData::Bar(blue_val) => blue_val.get_values().len(),
+                EuvChartSeriesData::PictorialBar(point_val) => point_val.get_values().len(),
                 _ => 0,
             };
             max_len = max_len.max(len);
@@ -683,23 +766,30 @@ pub fn extract_data_view_table(
             );
             for &si in cat_series_indices.iter() {
                 let cell: String = match series[si].get_data() {
-                    EuvChartSeriesData::Line(l) => l
+                    EuvChartSeriesData::Line(left_val) => left_val
                         .get_values()
                         .get(r_i)
-                        .and_then(|v: &Option<f32>| *v)
-                        .or_else(|| l.get_xy_points().get(r_i).map(|p: &(f32, f32)| p.1))
-                        .map(|v: f32| format_chart_number(v, ""))
+                        .and_then(|tex_v: &Option<f32>| *tex_v)
+                        .or_else(|| {
+                            left_val
+                                .get_xy_points()
+                                .get(r_i)
+                                .map(|palette_val: &(f32, f32)| palette_val.1)
+                        })
+                        .map(|bary_v: f32| format_chart_number(bary_v, ""))
                         .unwrap_or_else(|| "-".to_string()),
-                    EuvChartSeriesData::Bar(b) => b
+                    EuvChartSeriesData::Bar(byte_val) => byte_val
                         .get_values()
                         .get(r_i)
-                        .and_then(|v: &Option<f32>| *v)
-                        .map(|v: f32| format_chart_number(v, ""))
+                        .and_then(|sample_val: &Option<f32>| *sample_val)
+                        .map(|item_val_primary: f32| format_chart_number(item_val_primary, ""))
                         .unwrap_or_else(|| "-".to_string()),
-                    EuvChartSeriesData::PictorialBar(p) => p
+                    EuvChartSeriesData::PictorialBar(pixel_slice) => pixel_slice
                         .get_values()
                         .get(r_i)
-                        .map(|v: &f32| format_chart_number(*v, ""))
+                        .map(|item_val_secondary: &f32| {
+                            format_chart_number(*item_val_secondary, "")
+                        })
                         .unwrap_or_else(|| "-".to_string()),
                     _ => "-".to_string(),
                 };
@@ -714,78 +804,83 @@ pub fn extract_data_view_table(
         ENGINE_COL_CATEGORY.to_string(),
         ENGINE_COL_VALUE.to_string(),
     ];
-    for s in series.iter() {
-        if !state.is_series_visible(s.get_name().as_str()) {
+    for series_item in series.iter() {
+        if !state.is_series_visible(series_item.get_name().as_str()) {
             continue;
         }
-        match s.get_data() {
+        match series_item.get_data() {
             EuvChartSeriesData::Pie(pie) => {
                 for sl in pie.get_slices().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
+                        series_item.get_name().clone(),
                         sl.get_name().clone(),
                         format_chart_number(sl.get_value(), ""),
                     ]);
                 }
             }
             EuvChartSeriesData::Funnel(fun) => {
-                for st in fun.get_stages().iter() {
+                for node_style in fun.get_stages().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
-                        st.get_name().clone(),
-                        format_chart_number(st.get_value(), ""),
+                        series_item.get_name().clone(),
+                        node_style.get_name().clone(),
+                        format_chart_number(node_style.get_value(), ""),
                     ]);
                 }
             }
-            EuvChartSeriesData::Gauge(g) => {
+            EuvChartSeriesData::Gauge(green_val) => {
                 rows.push(vec![
-                    s.get_name().clone(),
-                    g.get_title().clone(),
-                    format!("{}{}", format_chart_number(g.get_value(), ""), g.get_unit()),
+                    series_item.get_name().clone(),
+                    green_val.get_title().clone(),
+                    format!(
+                        "{}{}",
+                        format_chart_number(green_val.get_value(), ""),
+                        green_val.get_unit()
+                    ),
                 ]);
             }
             EuvChartSeriesData::GeoMap(gm) => {
-                for d in gm.get_data().iter() {
+                for delta_val in gm.get_data().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
-                        d.get_region_name().clone(),
-                        format_chart_number(d.get_value(), ""),
+                        series_item.get_name().clone(),
+                        delta_val.get_region_name().clone(),
+                        format_chart_number(delta_val.get_value(), ""),
                     ]);
                 }
             }
             EuvChartSeriesData::Candlestick(cs) => {
-                for (i, c) in cs.get_candles().iter().enumerate() {
-                    let lbl: String = x_cats
-                        .get(i)
+                for (outer_index, color_item) in cs.get_candles().iter().enumerate() {
+                    let text_value: String = x_cats
+                        .get(outer_index)
                         .cloned()
-                        .unwrap_or_else(|| format!("{}", i + 1));
+                        .unwrap_or_else(|| format!("{}", outer_index + 1));
                     rows.push(vec![
-                        s.get_name().clone(),
-                        lbl,
+                        series_item.get_name().clone(),
+                        text_value,
                         format!(
                             "O:{} C:{} L:{} H:{}",
-                            format_chart_number(c.get_open(), ""),
-                            format_chart_number(c.get_close(), ""),
-                            format_chart_number(c.get_low(), ""),
-                            format_chart_number(c.get_high(), ""),
+                            format_chart_number(color_item.get_open(), ""),
+                            format_chart_number(color_item.get_close(), ""),
+                            format_chart_number(color_item.get_low(), ""),
+                            format_chart_number(color_item.get_high(), ""),
                         ),
                     ]);
                 }
             }
-            EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) => {
-                for (i, pt) in sc.get_points().iter().enumerate() {
-                    let lbl: String = if pt.get_label().is_empty() {
-                        format!("#{}", i + 1)
+            EuvChartSeriesData::Scatter(scale_factor)
+            | EuvChartSeriesData::EffectScatter(scale_factor) => {
+                for (step_index, sample_point) in scale_factor.get_points().iter().enumerate() {
+                    let label_str: String = if sample_point.get_label().is_empty() {
+                        format!("#{}", step_index + 1)
                     } else {
-                        pt.get_label().clone()
+                        sample_point.get_label().clone()
                     };
                     rows.push(vec![
-                        s.get_name().clone(),
-                        lbl,
+                        series_item.get_name().clone(),
+                        label_str,
                         format!(
                             "({}, {})",
-                            format_chart_number(pt.get_x(), ""),
-                            format_chart_number(pt.get_y(), "")
+                            format_chart_number(sample_point.get_x(), ""),
+                            format_chart_number(sample_point.get_y(), "")
                         ),
                     ]);
                 }
@@ -794,7 +889,7 @@ pub fn extract_data_view_table(
                 for item in rs.get_items().iter() {
                     let sum: f32 = item.get_values().iter().copied().sum();
                     rows.push(vec![
-                        s.get_name().clone(),
+                        series_item.get_name().clone(),
                         item.get_name().clone(),
                         format_chart_number(sum, ""),
                     ]);
@@ -803,7 +898,7 @@ pub fn extract_data_view_table(
             EuvChartSeriesData::Treemap(tm) => {
                 for node in tm.get_nodes().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
+                        series_item.get_name().clone(),
                         node.get_name().clone(),
                         format_chart_number(node.total_value(), ""),
                     ]);
@@ -812,7 +907,7 @@ pub fn extract_data_view_table(
             EuvChartSeriesData::Sunburst(sb) => {
                 for node in sb.get_nodes().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
+                        series_item.get_name().clone(),
                         node.get_name().clone(),
                         format_chart_number(node.total_value(), ""),
                     ]);
@@ -821,14 +916,18 @@ pub fn extract_data_view_table(
             EuvChartSeriesData::Sankey(sk) => {
                 for lk in sk.get_links().iter() {
                     rows.push(vec![
-                        s.get_name().clone(),
+                        series_item.get_name().clone(),
                         format!("{} -> {}", lk.get_source(), lk.get_target()),
                         format_chart_number(lk.get_value(), ""),
                     ]);
                 }
             }
             _ => {
-                rows.push(vec![s.get_name().clone(), "-".to_string(), "-".to_string()]);
+                rows.push(vec![
+                    series_item.get_name().clone(),
+                    "-".to_string(),
+                    "-".to_string(),
+                ]);
             }
         }
     }
@@ -846,16 +945,17 @@ pub fn extract_data_view_table(
 /// - `bool` - True when Cartesian axes should be computed and rendered.
 #[must_use]
 fn has_cartesian_series(series: &[EuvChartSeries]) -> bool {
-    for s in series.iter() {
-        let is_cart: bool = match s.get_data() {
-            EuvChartSeriesData::Line(l) => {
-                l.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
+    for source_val in series.iter() {
+        let is_cart: bool = match source_val.get_data() {
+            EuvChartSeriesData::Line(line_item) => {
+                line_item.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
             }
-            EuvChartSeriesData::Bar(b) => {
-                b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
+            EuvChartSeriesData::Bar(blue_val) => {
+                blue_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
             }
-            EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) => {
-                sc.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
+            EuvChartSeriesData::Scatter(scale_factor)
+            | EuvChartSeriesData::EffectScatter(scale_factor) => {
+                scale_factor.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
             }
             EuvChartSeriesData::Heatmap(hm) => {
                 hm.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
@@ -887,9 +987,9 @@ fn has_cartesian_series(series: &[EuvChartSeries]) -> bool {
 /// - `bool` - True when an implicit default visual-map ramp should be built.
 #[must_use]
 fn needs_implicit_visual_map(series: &[EuvChartSeries]) -> bool {
-    series.iter().any(|s: &EuvChartSeries| {
+    series.iter().any(|source_val: &EuvChartSeries| {
         matches!(
-            s.get_data(),
+            source_val.get_data(),
             EuvChartSeriesData::Heatmap(_) | EuvChartSeriesData::GeoMap(_)
         )
     })
@@ -909,35 +1009,36 @@ fn needs_implicit_visual_map(series: &[EuvChartSeries]) -> bool {
 fn compute_visual_data_range(series: &[EuvChartSeries], visible: &[bool]) -> (f32, f32) {
     let mut lo: f32 = f32::INFINITY;
     let mut hi: f32 = f32::NEG_INFINITY;
-    for (i, s) in series.iter().enumerate() {
-        if !visible.get(i).copied().unwrap_or(true) {
+    for (item_index, source_val) in series.iter().enumerate() {
+        if !visible.get(item_index).copied().unwrap_or(true) {
             continue;
         }
-        match s.get_data() {
+        match source_val.get_data() {
             EuvChartSeriesData::Heatmap(hm) => {
-                for c in hm.get_cells().iter() {
-                    lo = lo.min(c.get_value());
-                    hi = hi.max(c.get_value());
+                for char_item in hm.get_cells().iter() {
+                    lo = lo.min(char_item.get_value());
+                    hi = hi.max(char_item.get_value());
                 }
             }
             EuvChartSeriesData::GeoMap(gm) => {
-                for d in gm.get_data().iter() {
-                    lo = lo.min(d.get_value());
-                    hi = hi.max(d.get_value());
+                for delta_val in gm.get_data().iter() {
+                    lo = lo.min(delta_val.get_value());
+                    hi = hi.max(delta_val.get_value());
                 }
             }
-            EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) => {
-                for pt in sc.get_points().iter() {
-                    let v: f32 = pt.value_opt().unwrap_or(pt.get_y());
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+            EuvChartSeriesData::Scatter(scale_factor)
+            | EuvChartSeriesData::EffectScatter(scale_factor) => {
+                for sample_point in scale_factor.get_points().iter() {
+                    let item_val: f32 = sample_point.value_opt().unwrap_or(sample_point.get_y());
+                    lo = lo.min(item_val);
+                    hi = hi.max(item_val);
                 }
             }
             EuvChartSeriesData::Parallel(pr) => {
-                for r in pr.get_rows().iter() {
-                    if let Some(&v) = r.get_values().last() {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
+                for red_val in pr.get_rows().iter() {
+                    if let Some(&tex_v) = red_val.get_values().last() {
+                        lo = lo.min(tex_v);
+                        hi = hi.max(tex_v);
                     }
                 }
             }
@@ -1093,10 +1194,11 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
         let mut bar_groups: usize = 0;
         let mut heatmap_cols: usize = 0;
         let mut heatmap_rows: usize = 0;
-        for s in series.iter() {
-            match s.get_data() {
-                EuvChartSeriesData::Bar(b)
-                    if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+        for source_val in series.iter() {
+            match source_val.get_data() {
+                EuvChartSeriesData::Bar(blue_val)
+                    if blue_val.get_coordinate_system()
+                        == EuvChartCoordinateSystem::Cartesian2d =>
                 {
                     bar_groups += 1;
                 }
@@ -1164,8 +1266,8 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
         let cal_w: f32 = (cal.get_weeks().max(4) as f32) * 18.0 + 60.0;
         min_w = min_w.max(cal_w);
     }
-    for s in series.iter() {
-        match s.get_data() {
+    for scale_val in series.iter() {
+        match scale_val.get_data() {
             EuvChartSeriesData::Sankey(sk) => {
                 min_w = min_w.max(((sk.get_nodes().len() as f32) * 68.0).clamp(380.0, 760.0));
             }
@@ -1211,7 +1313,7 @@ pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
 /// - `Rect` - Remaining content area after reserving legend chrome.
 #[must_use]
 fn render_legend_chrome(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     area: Rect,
     legend: &EuvChartLegend,
     series_vis: (&[EuvChartSeries], &[bool]),
@@ -1225,9 +1327,9 @@ fn render_legend_chrome(
     if entries.is_empty() {
         return area;
     }
-    let p: ThemePalette = tokens.get_palette();
-    let fg: Color = p.get_foreground();
-    let muted: Color = p.get_muted_foreground();
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let fg: Color = theme_palette.get_foreground();
+    let muted: Color = theme_palette.get_muted_foreground();
     let pos: EuvChartPosition = legend.get_position();
     match pos {
         EuvChartPosition::Top | EuvChartPosition::Bottom => {
@@ -1263,14 +1365,14 @@ fn render_legend_chrome(
                 } else {
                     muted.multiply_alpha(0.55)
                 };
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(cx + 2.0, cy + 5.0, 10.0, 8.0),
                     color: sw_col,
                     radius: CornerRadius::all(2.5),
                     border: Border::default(),
                 });
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(cx + 16.0, cy + 3.0, cw - 18.0, 13.0),
                     name.clone(),
                     10.0,
@@ -1279,7 +1381,7 @@ fn render_legend_chrome(
                     txt_col,
                 );
                 if !is_vis {
-                    dl.push(DrawCommand::Line {
+                    display_list.push(DrawCommand::Line {
                         from: Point::new(cx + 16.0, cy + 9.0),
                         to: Point::new(cx + cw - 4.0, cy + 9.0),
                         color: muted.multiply_alpha(0.6),
@@ -1333,14 +1435,14 @@ fn render_legend_chrome(
                 } else {
                     muted.multiply_alpha(0.55)
                 };
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(start_x + 2.0, cy + 5.0, 10.0, 8.0),
                     color: sw_col,
                     radius: CornerRadius::all(2.5),
                     border: Border::default(),
                 });
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(start_x + 16.0, cy + 3.0, (side_w - 18.0).max(20.0), 13.0),
                     name.clone(),
                     10.0,
@@ -1400,28 +1502,37 @@ fn build_legend_entries(
             .get_items()
             .iter()
             .enumerate()
-            .map(|(i, label): (usize, &String)| {
+            .map(|(item_index, label): (usize, &String)| {
                 let vis: bool = series
                     .iter()
                     .enumerate()
-                    .find(|(_, s): &(usize, &EuvChartSeries)| s.get_name() == label)
+                    .find(|(_, source_val): &(usize, &EuvChartSeries)| {
+                        source_val.get_name() == label
+                    })
                     .map(|(si, _): (usize, &EuvChartSeries)| {
                         visible.get(si).copied().unwrap_or(true)
                     })
                     .unwrap_or(true);
-                (i, label.clone(), palette[i % pal_len], vis)
+                (
+                    item_index,
+                    label.clone(),
+                    palette[item_index % pal_len],
+                    vis,
+                )
             })
             .collect();
     }
     let mut out: Vec<(usize, String, Color, bool)> = Vec::new();
-    for (i, s) in series.iter().enumerate() {
-        if !s.get_name().is_empty() {
-            let col: Color = s.color_opt().unwrap_or(palette[i % pal_len]);
+    for (outer_index, scale_val) in series.iter().enumerate() {
+        if !scale_val.get_name().is_empty() {
+            let col: Color = scale_val
+                .color_opt()
+                .unwrap_or(palette[outer_index % pal_len]);
             out.push((
-                i,
-                s.get_name().clone(),
+                outer_index,
+                scale_val.get_name().clone(),
                 col,
-                visible.get(i).copied().unwrap_or(true),
+                visible.get(outer_index).copied().unwrap_or(true),
             ));
         }
     }
@@ -1443,13 +1554,13 @@ fn build_legend_entries(
 /// - `Rect` - Remaining content area after reserving visual-map chrome.
 #[must_use]
 fn render_visual_map_chrome(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     area: Rect,
     vm: &EuvChartVisualMap,
     eval: &EuvChartVisualEvaluator,
     tokens: ThemeTokens,
 ) -> Rect {
-    let p: ThemePalette = tokens.get_palette();
+    let theme_palette: ThemePalette = tokens.get_palette();
     let bar_h: f32 = ENGINE_VISUAL_BAR_HEIGHT;
     let strip_y: f32 = if vm.get_position() == EuvChartPosition::Top {
         area.get_y()
@@ -1463,47 +1574,53 @@ fn render_visual_map_chrome(
             let grad_y: f32 = strip_y + 6.0;
             let steps: usize = 24;
             let seg_w: f32 = grad_w / (steps as f32);
-            for i in 0..steps {
-                let t: f32 = (i as f32) / ((steps - 1) as f32);
-                let v: f32 = eval.get_min() + (eval.get_max() - eval.get_min()) * t;
-                let col: Color = eval.map_color(v);
-                dl.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(grad_x + (i as f32) * seg_w, grad_y, seg_w + 0.6, 10.0),
+            for item_index in 0..steps {
+                let blend_factor: f32 = (item_index as f32) / ((steps - 1) as f32);
+                let item_val: f32 =
+                    eval.get_min() + (eval.get_max() - eval.get_min()) * blend_factor;
+                let col: Color = eval.map_color(item_val);
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(
+                        grad_x + (item_index as f32) * seg_w,
+                        grad_y,
+                        seg_w + 0.6,
+                        10.0,
+                    ),
                     color: col,
                     radius: CornerRadius::all(0.0),
                     border: Border::default(),
                 });
             }
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(grad_x, grad_y, grad_w, 10.0),
                 color: COLOR_TRANSPARENT,
                 radius: CornerRadius::all(3.0),
-                border: Border::new(1.0, p.get_border()),
+                border: Border::new(1.0, theme_palette.get_border()),
             });
             draw_label(
-                dl,
+                display_list,
                 Rect::new((grad_x - 42.0).max(area.get_x()), grad_y - 1.0, 38.0, 12.0),
                 format_chart_number(eval.get_min(), ""),
                 9.0,
                 FontWeight::Medium,
                 TextAlign::Right,
-                p.get_muted_foreground(),
+                theme_palette.get_muted_foreground(),
             );
             draw_label(
-                dl,
+                display_list,
                 Rect::new(grad_x + grad_w + 4.0, grad_y - 1.0, 42.0, 12.0),
                 format_chart_number(eval.get_max(), ""),
                 9.0,
                 FontWeight::Medium,
                 TextAlign::Left,
-                p.get_muted_foreground(),
+                theme_palette.get_muted_foreground(),
             );
         }
         EuvChartVisualMapKind::Piecewise => {
             let mut cx: f32 = area.get_x() + 4.0;
             let cy: f32 = strip_y + 4.0;
             for piece in eval.get_pieces().iter() {
-                let lbl: String = if piece.get_label().is_empty() {
+                let text_value: String = if piece.get_label().is_empty() {
                     format!(
                         "{}..{}",
                         piece
@@ -1518,24 +1635,25 @@ fn render_visual_map_chrome(
                 } else {
                     piece.get_label().clone()
                 };
-                let chip_w: f32 = ((lbl.chars().count() as f32) * 6.0 + 20.0).clamp(40.0, 120.0);
+                let chip_w: f32 =
+                    ((text_value.chars().count() as f32) * 6.0 + 20.0).clamp(40.0, 120.0);
                 if cx + chip_w > area.get_x() + area.get_width() {
                     break;
                 }
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(cx, cy + 3.0, 10.0, 10.0),
                     color: piece.get_color(),
                     radius: CornerRadius::all(2.0),
                     border: Border::default(),
                 });
                 draw_label(
-                    dl,
+                    display_list,
                     Rect::new(cx + 14.0, cy + 2.0, chip_w - 14.0, 12.0),
-                    lbl,
+                    text_value,
                     9.0,
                     FontWeight::Medium,
                     TextAlign::Left,
-                    p.get_muted_foreground(),
+                    theme_palette.get_muted_foreground(),
                 );
                 cx += chip_w + 8.0;
             }
@@ -1573,7 +1691,7 @@ fn render_visual_map_chrome(
 /// - `Rect` - Primary plot area rectangle.
 #[must_use]
 fn render_cartesian_subplots(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     area: Rect,
     input: SubplotRenderInput<'_>,
     frame: &ChartDrawFrame<'_>,
@@ -1631,26 +1749,26 @@ fn render_cartesian_subplots(
     let mut visible_plot_clips: Vec<Rect> = Vec::with_capacity(grid_count);
     let mut subplot_bundles: Vec<DeferredSubplotAxes> = Vec::with_capacity(grid_count);
     let band_h: f32 = area.get_height() / (grid_count as f32);
-    let has_right_y: bool = y_axes.len() > 1
-        || y_axes
-            .iter()
-            .any(|a: &EuvChartAxis| a.position_opt() == Some(EuvChartPosition::Right));
-    for (g_i, g) in grids.iter().enumerate() {
+    let any_right_axis: bool = y_axes
+        .iter()
+        .any(|alpha_val: &EuvChartAxis| alpha_val.position_opt() == Some(EuvChartPosition::Right));
+    let has_right_y: bool = y_axes.len() > 1 || any_right_axis;
+    for (g_i, green_val) in grids.iter().enumerate() {
         let sub_y: f32 = area.get_y() + (g_i as f32) * band_h;
-        let left_m: f32 = if g.get_contain_label() {
-            g.get_left().max(48.0)
+        let left_m: f32 = if green_val.get_contain_label() {
+            green_val.get_left().max(48.0)
         } else {
-            g.get_left()
+            green_val.get_left()
         }
         .min(area.get_width() * 0.28);
         let right_m: f32 = if has_right_y {
-            g.get_right().max(46.0)
+            green_val.get_right().max(46.0)
         } else {
-            g.get_right()
+            green_val.get_right()
         }
         .min(area.get_width() * 0.25);
-        let top_m: f32 = g.get_top().min(band_h * 0.28);
-        let bot_m: f32 = g.get_bottom().max(26.0).min(band_h * 0.34);
+        let top_m: f32 = green_val.get_top().min(band_h * 0.28);
+        let bot_m: f32 = green_val.get_bottom().max(26.0).min(band_h * 0.34);
         let pr: Rect = Rect::new(
             area.get_x() + left_m,
             sub_y + top_m,
@@ -1660,25 +1778,27 @@ fn render_cartesian_subplots(
         plot_rects.push(pr);
         let g_x_axes: Vec<EuvChartAxis> = x_axes
             .iter()
-            .filter(|a: &&EuvChartAxis| a.get_grid_index() == g_i)
+            .filter(|first_val: &&EuvChartAxis| first_val.get_grid_index() == g_i)
             .cloned()
             .collect();
         let g_x_scales: Vec<EuvChartAxisScale> = x_axes
             .iter()
             .enumerate()
-            .filter(|(_, a): &(usize, &EuvChartAxis)| a.get_grid_index() == g_i)
-            .map(|(i, _): (usize, &EuvChartAxis)| x_scales[i].clone())
+            .filter(|(_, area_val): &(usize, &EuvChartAxis)| area_val.get_grid_index() == g_i)
+            .map(|(item_index, _): (usize, &EuvChartAxis)| x_scales[item_index].clone())
             .collect();
         let g_y_axes: Vec<EuvChartAxis> = y_axes
             .iter()
-            .filter(|a: &&EuvChartAxis| a.get_grid_index() == g_i)
+            .filter(|alpha_val_primary: &&EuvChartAxis| alpha_val_primary.get_grid_index() == g_i)
             .cloned()
             .collect();
         let g_y_scales: Vec<EuvChartAxisScale> = y_axes
             .iter()
             .enumerate()
-            .filter(|(_, a): &(usize, &EuvChartAxis)| a.get_grid_index() == g_i)
-            .map(|(i, _): (usize, &EuvChartAxis)| y_scales[i].clone())
+            .filter(|(_, alpha_val_secondary): &(usize, &EuvChartAxis)| {
+                alpha_val_secondary.get_grid_index() == g_i
+            })
+            .map(|(outer_index, _): (usize, &EuvChartAxis)| y_scales[outer_index].clone())
             .collect();
         let vis_clip: Rect = compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes);
         visible_plot_clips.push(vis_clip);
@@ -1687,46 +1807,46 @@ fn render_cartesian_subplots(
             x_scales: &g_x_scales,
             y_axes: &g_y_axes,
             y_scales: &g_y_scales,
-            show_border: g.get_show_border(),
+            show_border: green_val.get_show_border(),
         };
-        dl.push(DrawCommand::PushClip(vis_clip));
-        render_cartesian_grid_backdrop(dl, pr, &bundle, frame.get_tokens());
-        dl.push(DrawCommand::PopClip);
+        display_list.push(DrawCommand::PushClip(vis_clip));
+        render_cartesian_grid_backdrop(display_list, pr, &bundle, frame.get_tokens());
+        display_list.push(DrawCommand::PopClip);
         subplot_bundles.push(DeferredSubplotAxes {
             plot_rect: pr,
             x_axes: g_x_axes,
             x_scales: g_x_scales,
             y_axes: g_y_axes,
             y_scales: g_y_scales,
-            show_border: g.get_show_border(),
+            show_border: green_val.get_show_border(),
         });
     }
     let mut bar_slots: BarSlotLayout = BarSlotLayout::default();
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, source_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        if let EuvChartSeriesData::Bar(b) = s.get_data()
-            && b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
+        if let EuvChartSeriesData::Bar(blue_val) = source_val.get_data()
+            && blue_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d
         {
-            let key: String = b
+            let key: String = blue_val
                 .stack_opt()
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("s_{}", s_i));
             if !bar_slots.get_slot_keys().contains(&key) {
                 bar_slots.get_mut_slot_keys().push(key.clone());
             }
-            if b.stack_opt().is_some() {
-                let vals: Vec<Option<f32>> = resolve_bar_values(b, *frame.try_get_dataset());
+            if blue_val.stack_opt().is_some() {
+                let vals: Vec<Option<f32>> = resolve_bar_values(blue_val, *frame.try_get_dataset());
                 for (cat_i, v_opt) in vals.into_iter().enumerate() {
-                    if let Some(v) = v_opt
-                        && v.is_finite()
+                    if let Some(item_val) = v_opt
+                        && item_val.is_finite()
                     {
-                        if v > 0.0 {
+                        if item_val > 0.0 {
                             let _: Option<usize> = bar_slots
                                 .get_mut_last_pos_series()
                                 .insert((key.clone(), cat_i), s_i);
-                        } else if v < 0.0 {
+                        } else if item_val < 0.0 {
                             let _: Option<usize> = bar_slots
                                 .get_mut_last_neg_series()
                                 .insert((key.clone(), cat_i), s_i);
@@ -1743,17 +1863,21 @@ fn render_cartesian_subplots(
     }
     let mut line_stacks: HashMap<(String, usize), f32> = HashMap::new();
     let pal_len: usize = frame.get_palette().len().max(1);
-    let annotation_overlay: RefCell<DisplayList> = RefCell::new(DisplayList::default());
-    for (s_i, s) in series.iter().enumerate() {
+    let mut initial_overlay: DisplayList = DisplayList::default();
+    initial_overlay.reset(display_list.get_viewport(), display_list.get_scale_factor());
+    let annotation_overlay: RefCell<DisplayList> = RefCell::new(initial_overlay);
+    for (s_i, scale_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
         let meta: SeriesMeta<'_> = SeriesMeta::new(
             s_i,
-            s.get_name().as_str(),
-            s.color_opt().unwrap_or(frame.get_palette()[s_i % pal_len]),
+            scale_val.get_name().as_str(),
+            scale_val
+                .color_opt()
+                .unwrap_or(frame.get_palette()[s_i % pal_len]),
         );
-        let (xi, yi): (usize, usize) = series_axis_indices(s.get_data());
+        let (xi, yi): (usize, usize) = series_axis_indices(scale_val.get_data());
         let x_idx: usize = xi.min(x_scales.len().saturating_sub(1));
         let y_idx: usize = yi.min(y_scales.len().saturating_sub(1));
         let g_idx: usize = x_axes
@@ -1762,7 +1886,7 @@ fn render_cartesian_subplots(
             .unwrap_or(0)
             .min(plot_rects.len().saturating_sub(1));
         let vis_clip: Rect = visible_plot_clips[g_idx];
-        let ctx: CartesianRenderCtx<'_> = CartesianRenderCtx::new(
+        let ctx: CartesianRenderContext<'_> = CartesianRenderContext::new(
             plot_rects[g_idx],
             vis_clip,
             &x_scales[x_idx],
@@ -1771,18 +1895,25 @@ fn render_cartesian_subplots(
             frame,
             &annotation_overlay,
         );
-        dl.push(DrawCommand::PushClip(vis_clip));
-        match s.get_data() {
-            EuvChartSeriesData::Bar(b)
-                if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+        display_list.push(DrawCommand::PushClip(vis_clip));
+        match scale_val.get_data() {
+            EuvChartSeriesData::Bar(byte_val)
+                if byte_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                render_bar_series(dl, meta, b, &ctx, &mut bar_slots, result.get_mut_hits());
+                render_bar_series(
+                    display_list,
+                    meta,
+                    byte_val,
+                    &ctx,
+                    &mut bar_slots,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Candlestick(cs) => {
-                render_candlestick_series(dl, meta, cs, &ctx, result.get_mut_hits());
+                render_candlestick_series(display_list, meta, cs, &ctx, result.get_mut_hits());
             }
             EuvChartSeriesData::Boxplot(bx) => {
-                render_boxplot_series(dl, meta, bx, &ctx, result.get_mut_hits());
+                render_boxplot_series(display_list, meta, bx, &ctx, result.get_mut_hits());
             }
             EuvChartSeriesData::Heatmap(hm)
                 if hm.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
@@ -1791,40 +1922,69 @@ fn render_cartesian_subplots(
                     (*frame.try_get_visual_eval()).cloned().unwrap_or_else(|| {
                         build_visual_evaluator(None, 0.0, 100.0, frame.get_tokens())
                     });
-                render_cartesian_heatmap(dl, meta, hm, &ctx, &fallback, result.get_mut_hits());
+                render_cartesian_heatmap(
+                    display_list,
+                    meta,
+                    hm,
+                    &ctx,
+                    &fallback,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::PictorialBar(pb) => {
-                render_pictorial_bar_series(dl, meta, pb, &ctx, result.get_mut_hits());
+                render_pictorial_bar_series(display_list, meta, pb, &ctx, result.get_mut_hits());
             }
-            EuvChartSeriesData::Line(l)
-                if l.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            EuvChartSeriesData::Line(line_item)
+                if line_item.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                render_line_series(dl, meta, l, &ctx, &mut line_stacks, result.get_mut_hits());
+                render_line_series(
+                    display_list,
+                    meta,
+                    line_item,
+                    &ctx,
+                    &mut line_stacks,
+                    result.get_mut_hits(),
+                );
             }
-            EuvChartSeriesData::Scatter(sc)
-                if sc.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            EuvChartSeriesData::Scatter(scale_factor)
+                if scale_factor.get_coordinate_system()
+                    == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                render_scatter_series(dl, meta, sc, false, &ctx, result.get_mut_hits());
+                render_scatter_series(
+                    display_list,
+                    meta,
+                    scale_factor,
+                    false,
+                    &ctx,
+                    result.get_mut_hits(),
+                );
             }
-            EuvChartSeriesData::EffectScatter(sc)
-                if sc.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            EuvChartSeriesData::EffectScatter(dpi_scale)
+                if dpi_scale.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                render_scatter_series(dl, meta, sc, true, &ctx, result.get_mut_hits());
+                render_scatter_series(
+                    display_list,
+                    meta,
+                    dpi_scale,
+                    true,
+                    &ctx,
+                    result.get_mut_hits(),
+                );
             }
             EuvChartSeriesData::Lines(ln)
                 if ln.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                render_cartesian_lines_series(dl, meta, ln, &ctx, result.get_mut_hits());
+                render_cartesian_lines_series(display_list, meta, ln, &ctx, result.get_mut_hits());
             }
             EuvChartSeriesData::Custom(cs) => {
-                render_custom_series(dl, cs, &ctx);
+                render_custom_series(display_list, cs, &ctx);
             }
             _ => {}
         }
-        dl.push(DrawCommand::PopClip);
+        display_list.push(DrawCommand::PopClip);
     }
-    let mut overlay_dl: DisplayList = annotation_overlay.into_inner();
-    dl.get_mut_commands().append(overlay_dl.get_mut_commands());
+    let overlay_display_list: DisplayList = annotation_overlay.into_inner();
+    display_list.extend_commands(overlay_display_list.get_commands().as_slice());
     for sub in subplot_bundles.iter() {
         let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
             x_axes: sub.x_axes.as_slice(),
@@ -1834,7 +1994,7 @@ fn render_cartesian_subplots(
             show_border: sub.show_border,
         };
         render_cartesian_axes_foreground(
-            dl,
+            display_list,
             sub.plot_rect,
             input.visible_viewport,
             &bundle,
@@ -1859,17 +2019,35 @@ fn render_cartesian_subplots(
 #[must_use]
 fn series_axis_indices(data: &EuvChartSeriesData) -> (usize, usize) {
     match data {
-        EuvChartSeriesData::Line(l) => (l.get_x_axis_index(), l.get_y_axis_index()),
-        EuvChartSeriesData::Bar(b) => (b.get_x_axis_index(), b.get_y_axis_index()),
-        EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc) => {
-            (sc.get_x_axis_index(), sc.get_y_axis_index())
+        EuvChartSeriesData::Line(line_item) => {
+            (line_item.get_x_axis_index(), line_item.get_y_axis_index())
         }
-        EuvChartSeriesData::Candlestick(c) => (c.get_x_axis_index(), c.get_y_axis_index()),
-        EuvChartSeriesData::Boxplot(b) => (b.get_x_axis_index(), b.get_y_axis_index()),
-        EuvChartSeriesData::Heatmap(h) => (h.get_x_axis_index(), h.get_y_axis_index()),
-        EuvChartSeriesData::Lines(l) => (l.get_x_axis_index(), l.get_y_axis_index()),
-        EuvChartSeriesData::PictorialBar(p) => (p.get_x_axis_index(), p.get_y_axis_index()),
-        EuvChartSeriesData::Custom(c) => (c.get_x_axis_index(), c.get_y_axis_index()),
+        EuvChartSeriesData::Bar(blue_val) => {
+            (blue_val.get_x_axis_index(), blue_val.get_y_axis_index())
+        }
+        EuvChartSeriesData::Scatter(scale_factor)
+        | EuvChartSeriesData::EffectScatter(scale_factor) => (
+            scale_factor.get_x_axis_index(),
+            scale_factor.get_y_axis_index(),
+        ),
+        EuvChartSeriesData::Candlestick(char_item) => {
+            (char_item.get_x_axis_index(), char_item.get_y_axis_index())
+        }
+        EuvChartSeriesData::Boxplot(byte_val) => {
+            (byte_val.get_x_axis_index(), byte_val.get_y_axis_index())
+        }
+        EuvChartSeriesData::Heatmap(height_val) => {
+            (height_val.get_x_axis_index(), height_val.get_y_axis_index())
+        }
+        EuvChartSeriesData::Lines(left_val) => {
+            (left_val.get_x_axis_index(), left_val.get_y_axis_index())
+        }
+        EuvChartSeriesData::PictorialBar(point_val) => {
+            (point_val.get_x_axis_index(), point_val.get_y_axis_index())
+        }
+        EuvChartSeriesData::Custom(color_item) => {
+            (color_item.get_x_axis_index(), color_item.get_y_axis_index())
+        }
         _ => (0, 0),
     }
 }
@@ -1898,13 +2076,18 @@ fn build_effective_x_axes(option: &EuvChartOption, series: &[EuvChartSeries]) ->
         }
         return axes;
     }
-    let has_only_xy: bool = series.iter().all(|s: &EuvChartSeries| match s.get_data() {
-        EuvChartSeriesData::Scatter(_)
-        | EuvChartSeriesData::EffectScatter(_)
-        | EuvChartSeriesData::Lines(_) => true,
-        EuvChartSeriesData::Line(l) => !l.get_xy_points().is_empty() && l.get_values().is_empty(),
-        _ => false,
-    });
+    let has_only_xy: bool =
+        series
+            .iter()
+            .all(|source_val: &EuvChartSeries| match source_val.get_data() {
+                EuvChartSeriesData::Scatter(_)
+                | EuvChartSeriesData::EffectScatter(_)
+                | EuvChartSeriesData::Lines(_) => true,
+                EuvChartSeriesData::Line(line_item) => {
+                    !line_item.get_xy_points().is_empty() && line_item.get_values().is_empty()
+                }
+                _ => false,
+            });
     if has_only_xy {
         return vec![EuvChartAxis::value()];
     }
@@ -1917,7 +2100,9 @@ fn build_effective_x_axes(option: &EuvChartOption, series: &[EuvChartSeries]) ->
         ))];
     }
     let len: usize = max_series_category_len(series, option.dataset_opt()).max(1);
-    let cats: Vec<String> = (1..=len).map(|i: usize| format!("{}", i)).collect();
+    let cats: Vec<String> = (1..=len)
+        .map(|item_index: usize| format!("{}", item_index))
+        .collect();
     vec![EuvChartAxis::category(cats)]
 }
 
@@ -1951,14 +2136,14 @@ fn build_effective_y_axes(option: &EuvChartOption) -> Vec<EuvChartAxis> {
 #[must_use]
 fn max_series_category_len(series: &[EuvChartSeries], dataset: Option<&EuvChartDataset>) -> usize {
     let mut max_len: usize = 0;
-    for s in series.iter() {
-        let len: usize = match s.get_data() {
-            EuvChartSeriesData::Line(l) => resolve_line_values(l, dataset).len(),
-            EuvChartSeriesData::Bar(b) => resolve_bar_values(b, dataset).len(),
-            EuvChartSeriesData::Candlestick(c) => c.get_candles().len(),
-            EuvChartSeriesData::Boxplot(b) => b.get_items().len(),
-            EuvChartSeriesData::PictorialBar(p) => p.get_values().len(),
-            EuvChartSeriesData::Custom(c) => c.get_values().len(),
+    for source_val in series.iter() {
+        let len: usize = match source_val.get_data() {
+            EuvChartSeriesData::Line(line_item) => resolve_line_values(line_item, dataset).len(),
+            EuvChartSeriesData::Bar(blue_val) => resolve_bar_values(blue_val, dataset).len(),
+            EuvChartSeriesData::Candlestick(char_item) => char_item.get_candles().len(),
+            EuvChartSeriesData::Boxplot(byte_val) => byte_val.get_items().len(),
+            EuvChartSeriesData::PictorialBar(point_val) => point_val.get_values().len(),
+            EuvChartSeriesData::Custom(color_item) => color_item.get_values().len(),
             _ => 0,
         };
         max_len = max_len.max(len);
@@ -1981,12 +2166,12 @@ fn blend_weighted_y_samples(samples: &[(f32, f32, f32)], lo: &mut f32, hi: &mut 
     let mut core_hi: f32 = f32::NEG_INFINITY;
     let mut best_w: f32 = -1.0;
     let mut best_pair: (f32, f32) = (0.0, 0.0);
-    for &(s_lo, s_hi, w) in samples.iter() {
-        if w > best_w {
-            best_w = w;
+    for &(s_lo, s_hi, width_val) in samples.iter() {
+        if width_val > best_w {
+            best_w = width_val;
             best_pair = (s_lo, s_hi);
         }
-        if w >= 0.999 {
+        if width_val >= 0.999 {
             core_lo = core_lo.min(s_lo);
             core_hi = core_hi.max(s_hi);
         }
@@ -1997,10 +2182,10 @@ fn blend_weighted_y_samples(samples: &[(f32, f32, f32)], lo: &mut f32, hi: &mut 
     }
     let mut eff_lo: f32 = core_lo;
     let mut eff_hi: f32 = core_hi;
-    for &(s_lo, s_hi, w) in samples.iter() {
-        if w > 0.0 && w < 0.999 {
-            eff_lo = eff_lo.min(core_lo + (s_lo - core_lo) * w);
-            eff_hi = eff_hi.max(core_hi + (s_hi - core_hi) * w);
+    for &(s_lo, s_hi, span_width) in samples.iter() {
+        if span_width > 0.0 && span_width < 0.999 {
+            eff_lo = eff_lo.min(core_lo + (s_lo - core_lo) * span_width);
+            eff_hi = eff_hi.max(core_hi + (s_hi - core_hi) * span_width);
         }
     }
     *lo = (*lo).min(eff_lo);
@@ -2045,32 +2230,32 @@ fn compute_axis_domain(
     let mut stack_pos: HashMap<(String, usize), f32> = HashMap::new();
     let mut stack_neg: HashMap<(String, usize), f32> = HashMap::new();
     let mut weighted_samples: Vec<(f32, f32, f32)> = Vec::new();
-    for (s_i, s) in series.iter().enumerate() {
+    for (s_i, source_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
             continue;
         }
-        let (xi, yi): (usize, usize) = series_axis_indices(s.get_data());
+        let (xi, yi): (usize, usize) = series_axis_indices(source_val.get_data());
         let bound_idx: usize = if is_x { xi } else { yi };
         if bound_idx != axis_idx {
             continue;
         }
-        match s.get_data() {
-            EuvChartSeriesData::Line(l)
-                if l.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+        match source_val.get_data() {
+            EuvChartSeriesData::Line(line_item)
+                if line_item.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                if !l.get_xy_points().is_empty() {
-                    for &(xv, yv) in l.get_xy_points().iter() {
-                        let v: f32 = if is_x { xv } else { yv };
-                        if v.is_finite() {
-                            lo = lo.min(v);
-                            hi = hi.max(v);
+                if !line_item.get_xy_points().is_empty() {
+                    for &(xv, yv) in line_item.get_xy_points().iter() {
+                        let item_val: f32 = if is_x { xv } else { yv };
+                        if item_val.is_finite() {
+                            lo = lo.min(item_val);
+                            hi = hi.max(item_val);
                         }
                     }
                 } else if !is_x {
-                    if l.get_area_opacity() > 0.01 {
+                    if line_item.get_area_opacity() > 0.01 {
                         anchor_zero = true;
                     }
-                    let vals: Vec<Option<f32>> = resolve_line_values(l, dataset);
+                    let vals: Vec<Option<f32>> = resolve_line_values(line_item, dataset);
                     let s_i0: usize = zoom.get_start_index().min(vals.len());
                     let e_i0: usize = zoom.get_end_index().clamp(s_i0, vals.len());
                     let use_range: (usize, usize) = if s_i0 < e_i0 {
@@ -2081,35 +2266,36 @@ fn compute_axis_domain(
                     for (global_i, opt_v) in
                         vals.iter().enumerate().take(use_range.1).skip(use_range.0)
                     {
-                        if let Some(v) = *opt_v
-                            && v.is_finite()
+                        if let Some(tex_v) = *opt_v
+                            && tex_v.is_finite()
                         {
-                            let w: f32 = if zoom.is_zoomed() {
+                            let width_val: f32 = if zoom.is_zoomed() {
                                 zoom.sample_visibility_weight(global_i)
                             } else {
                                 1.0
                             };
-                            if w <= 0.0 {
+                            if width_val <= 0.0 {
                                 continue;
                             }
-                            let eff_v: f32 = if let Some(st) = l.stack_opt() {
-                                let acc: &mut f32 =
-                                    stack_pos.entry((st.to_string(), global_i)).or_insert(0.0);
-                                *acc += v;
+                            let eff_v: f32 = if let Some(node_style) = line_item.stack_opt() {
+                                let acc: &mut f32 = stack_pos
+                                    .entry((node_style.to_string(), global_i))
+                                    .or_insert(0.0);
+                                *acc += tex_v;
                                 *acc
                             } else {
-                                v
+                                tex_v
                             };
-                            weighted_samples.push((eff_v, eff_v, w));
+                            weighted_samples.push((eff_v, eff_v, width_val));
                         }
                     }
                 }
             }
-            EuvChartSeriesData::Bar(b)
-                if b.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            EuvChartSeriesData::Bar(blue_val)
+                if blue_val.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
             {
                 anchor_zero = true;
-                let vals: Vec<Option<f32>> = resolve_bar_values(b, dataset);
+                let vals: Vec<Option<f32>> = resolve_bar_values(blue_val, dataset);
                 let s_i0: usize = zoom.get_start_index().min(vals.len());
                 let e_i0: usize = zoom.get_end_index().clamp(s_i0, vals.len());
                 let use_range: (usize, usize) = if s_i0 < e_i0 {
@@ -2119,44 +2305,52 @@ fn compute_axis_domain(
                 };
                 for (global_i, opt_v) in vals.iter().enumerate().take(use_range.1).skip(use_range.0)
                 {
-                    if let Some(v) = *opt_v
-                        && v.is_finite()
+                    if let Some(bary_v) = *opt_v
+                        && bary_v.is_finite()
                     {
-                        let w: f32 = if zoom.is_zoomed() && !is_x {
+                        let span_width: f32 = if zoom.is_zoomed() && !is_x {
                             zoom.sample_visibility_weight(global_i)
                         } else {
                             1.0
                         };
-                        if w <= 0.0 {
+                        if span_width <= 0.0 {
                             continue;
                         }
-                        if let Some(st) = b.stack_opt() {
-                            if v >= 0.0 {
-                                let acc: &mut f32 =
-                                    stack_pos.entry((st.to_string(), global_i)).or_insert(0.0);
-                                *acc += v;
-                                weighted_samples.push((0.0, *acc, w));
+                        if let Some(active_style) = blue_val.stack_opt() {
+                            if bary_v >= 0.0 {
+                                let acc: &mut f32 = stack_pos
+                                    .entry((active_style.to_string(), global_i))
+                                    .or_insert(0.0);
+                                *acc += bary_v;
+                                weighted_samples.push((0.0, *acc, span_width));
                             } else {
-                                let acc: &mut f32 =
-                                    stack_neg.entry((st.to_string(), global_i)).or_insert(0.0);
-                                *acc += v;
-                                weighted_samples.push((*acc, 0.0, w));
+                                let acc: &mut f32 = stack_neg
+                                    .entry((active_style.to_string(), global_i))
+                                    .or_insert(0.0);
+                                *acc += bary_v;
+                                weighted_samples.push((*acc, 0.0, span_width));
                             }
                         } else {
-                            weighted_samples.push((v, v, w));
+                            weighted_samples.push((bary_v, bary_v, span_width));
                         }
                     }
                 }
             }
-            EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc)
-                if sc.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+            EuvChartSeriesData::Scatter(scale_factor)
+            | EuvChartSeriesData::EffectScatter(scale_factor)
+                if scale_factor.get_coordinate_system()
+                    == EuvChartCoordinateSystem::Cartesian2d =>
             {
-                let pts: Vec<EuvChartScatterPoint> = resolve_scatter_points(sc, dataset);
-                for pt in pts.iter() {
-                    let v: f32 = if is_x { pt.get_x() } else { pt.get_y() };
-                    if v.is_finite() {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
+                let pts: Vec<EuvChartScatterPoint> = resolve_scatter_points(scale_factor, dataset);
+                for sample_point in pts.iter() {
+                    let sample_val: f32 = if is_x {
+                        sample_point.get_x()
+                    } else {
+                        sample_point.get_y()
+                    };
+                    if sample_val.is_finite() {
+                        lo = lo.min(sample_val);
+                        hi = hi.max(sample_val);
                     }
                 }
             }
@@ -2169,14 +2363,20 @@ fn compute_axis_domain(
                 } else {
                     (0, all.len())
                 };
-                for (global_i, c) in all.iter().enumerate().take(use_range.1).skip(use_range.0) {
-                    let w: f32 = if zoom.is_zoomed() {
+                for (global_i, char_item) in
+                    all.iter().enumerate().take(use_range.1).skip(use_range.0)
+                {
+                    let weight_val: f32 = if zoom.is_zoomed() {
                         zoom.sample_visibility_weight(global_i)
                     } else {
                         1.0
                     };
-                    if w > 0.0 {
-                        weighted_samples.push((c.get_low(), c.get_high(), w));
+                    if weight_val > 0.0 {
+                        weighted_samples.push((
+                            char_item.get_low(),
+                            char_item.get_high(),
+                            weight_val,
+                        ));
                     }
                 }
             }
@@ -2184,23 +2384,23 @@ fn compute_axis_domain(
                 for item in bx.get_items().iter() {
                     lo = lo.min(item.get_min());
                     hi = hi.max(item.get_max());
-                    for &ov in item.get_outliers().iter() {
-                        lo = lo.min(ov);
-                        hi = hi.max(ov);
+                    for &overflow_mode in item.get_outliers().iter() {
+                        lo = lo.min(overflow_mode);
+                        hi = hi.max(overflow_mode);
                     }
                 }
             }
             EuvChartSeriesData::PictorialBar(pb) if !is_x => {
                 anchor_zero = true;
-                for &v in pb.get_values().iter() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+                for &item_val_primary in pb.get_values().iter() {
+                    lo = lo.min(item_val_primary);
+                    hi = hi.max(item_val_primary);
                 }
             }
             EuvChartSeriesData::Custom(cs) if !is_x => {
-                for &v in cs.get_values().iter() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+                for &item_val_secondary in cs.get_values().iter() {
+                    lo = lo.min(item_val_secondary);
+                    hi = hi.max(item_val_secondary);
                 }
             }
             EuvChartSeriesData::Lines(ln)
@@ -2244,13 +2444,13 @@ fn extract_primary_preview_values(
     visible: &[bool],
     dataset: Option<&EuvChartDataset>,
 ) -> Vec<f32> {
-    for (i, s) in series.iter().enumerate() {
-        if !visible.get(i).copied().unwrap_or(true) {
+    for (item_index, source_val) in series.iter().enumerate() {
+        if !visible.get(item_index).copied().unwrap_or(true) {
             continue;
         }
-        match s.get_data() {
-            EuvChartSeriesData::Line(l) => {
-                let vals: Vec<f32> = resolve_line_values(l, dataset)
+        match source_val.get_data() {
+            EuvChartSeriesData::Line(line_item) => {
+                let vals: Vec<f32> = resolve_line_values(line_item, dataset)
                     .into_iter()
                     .flatten()
                     .collect();
@@ -2258,8 +2458,8 @@ fn extract_primary_preview_values(
                     return vals;
                 }
             }
-            EuvChartSeriesData::Bar(b) => {
-                let vals: Vec<f32> = resolve_bar_values(b, dataset)
+            EuvChartSeriesData::Bar(blue_val) => {
+                let vals: Vec<f32> = resolve_bar_values(blue_val, dataset)
                     .into_iter()
                     .flatten()
                     .collect();
@@ -2267,8 +2467,8 @@ fn extract_primary_preview_values(
                     return vals;
                 }
             }
-            EuvChartSeriesData::Candlestick(c) => {
-                let vals: Vec<f32> = c
+            EuvChartSeriesData::Candlestick(char_item) => {
+                let vals: Vec<f32> = char_item
                     .get_candles()
                     .iter()
                     .map(EuvChartOhlcPoint::get_close)
@@ -2298,42 +2498,42 @@ fn extract_primary_preview_values(
 /// - `EuvChartSliderRects` - Interactive hit rects for left handle, right handle, and window drag.
 #[must_use]
 fn render_data_zoom_slider(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     area: Rect,
     state: &EuvChartState,
     preview: &[f32],
     tokens: ThemeTokens,
 ) -> EuvChartSliderRects {
-    let p: ThemePalette = tokens.get_palette();
+    let theme_palette: ThemePalette = tokens.get_palette();
     let track: Rect = Rect::new(
         area.get_x(),
         area.get_y() + 4.0,
         area.get_width(),
         area.get_height() - 8.0,
     );
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: track,
-        color: p.get_muted(),
+        color: theme_palette.get_muted(),
         radius: CornerRadius::all(4.0),
-        border: Border::new(1.0, p.get_border()),
+        border: Border::new(1.0, theme_palette.get_border()),
     });
     if preview.len() >= 2 {
         let min_v: f32 = preview.iter().copied().fold(f32::INFINITY, f32::min);
         let max_v: f32 = preview.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let span: f32 = (max_v - min_v).max(1e-5);
         let mut pts: Vec<Point> = Vec::with_capacity(preview.len());
-        for (i, &v) in preview.iter().enumerate() {
-            let px: f32 =
-                track.get_x() + track.get_width() * ((i as f32) / ((preview.len() - 1) as f32));
-            let frac: f32 = ((v - min_v) / span).clamp(0.0, 1.0);
+        for (item_index, &item_val) in preview.iter().enumerate() {
+            let px: f32 = track.get_x()
+                + track.get_width() * ((item_index as f32) / ((preview.len() - 1) as f32));
+            let frac: f32 = ((item_val - min_v) / span).clamp(0.0, 1.0);
             let py: f32 =
                 track.get_y() + track.get_height() - 2.0 - frac * (track.get_height() - 4.0);
             pts.push(Point::new(px, py));
         }
         draw_polyline(
-            dl,
+            display_list,
             &pts,
-            p.get_muted_foreground().multiply_alpha(0.5),
+            theme_palette.get_muted_foreground().multiply_alpha(0.5),
             1.2,
             false,
         );
@@ -2341,11 +2541,11 @@ fn render_data_zoom_slider(
     let sx: f32 = track.get_x() + track.get_width() * (state.get_zoom_start_pct() * 0.01);
     let ex: f32 = track.get_x() + track.get_width() * (state.get_zoom_end_pct() * 0.01);
     let win_rect: Rect = Rect::new(sx, track.get_y(), (ex - sx).max(8.0), track.get_height());
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: win_rect,
-        color: p.get_primary().multiply_alpha(0.24),
+        color: theme_palette.get_primary().multiply_alpha(0.24),
         radius: CornerRadius::all(4.0),
-        border: Border::new(1.5, p.get_primary()),
+        border: Border::new(1.5, theme_palette.get_primary()),
     });
     let hw: f32 = ENGINE_SLIDER_HANDLE_W;
     let max_hx: f32 = (track.right() - hw).max(track.get_x());
@@ -2354,16 +2554,16 @@ fn render_data_zoom_slider(
     let left_vis: Rect = Rect::new(left_vis_x, area.get_y() + 1.0, hw, area.get_height() - 2.0);
     let right_vis: Rect = Rect::new(right_vis_x, area.get_y() + 1.0, hw, area.get_height() - 2.0);
     for h_rect in [left_vis, right_vis].into_iter() {
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: h_rect,
-            color: p.get_primary(),
+            color: theme_palette.get_primary(),
             radius: CornerRadius::all(hw * 0.5),
-            border: Border::new(1.5, p.get_card()),
+            border: Border::new(1.5, theme_palette.get_card()),
         });
         let gx: f32 = h_rect.get_x() + h_rect.get_width() * 0.5;
-        let grip_col: Color = p.get_primary_foreground();
+        let grip_col: Color = theme_palette.get_primary_foreground();
         for dx in [-1.8_f32, 1.8_f32].into_iter() {
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: Point::new(gx + dx, h_rect.get_y() + 7.0),
                 to: Point::new(gx + dx, h_rect.get_y() + h_rect.get_height() - 7.0),
                 color: grip_col,
@@ -2414,7 +2614,7 @@ fn render_data_zoom_slider(
 /// - `EuvChartAxisPointerType` - Crosshair guide style.
 /// - `ThemeTokens` - Active UI theme tokens.
 fn render_axis_pointer(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     plot: Rect,
     hover: Point,
     matched: &[EuvChartDatumHit],
@@ -2424,8 +2624,8 @@ fn render_axis_pointer(
     let Some(first) = matched.first() else {
         return;
     };
-    let p: ThemePalette = tokens.get_palette();
-    let guide_col: Color = p.get_muted_foreground().multiply_alpha(0.65);
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let guide_col: Color = theme_palette.get_muted_foreground().multiply_alpha(0.65);
     let snap_x: f32 = first
         .get_anchor()
         .get_x()
@@ -2434,7 +2634,7 @@ fn render_axis_pointer(
         EuvChartAxisPointerType::None => {}
         EuvChartAxisPointerType::Line => {
             draw_dashed_line(
-                dl,
+                display_list,
                 Point::new(snap_x, plot.get_y()),
                 Point::new(snap_x, plot.get_y() + plot.get_height()),
                 guide_col,
@@ -2446,16 +2646,16 @@ fn render_axis_pointer(
         EuvChartAxisPointerType::Shadow => {
             let band_w: f32 = first
                 .hit_rect_opt()
-                .map(|r: Rect| (r.get_width() * 1.45).clamp(16.0, 64.0))
+                .map(|rect_bounds: Rect| (rect_bounds.get_width() * 1.45).clamp(16.0, 64.0))
                 .unwrap_or(28.0);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(
                     (snap_x - band_w * 0.5).max(plot.get_x()),
                     plot.get_y(),
                     band_w.min(plot.get_width()),
                     plot.get_height(),
                 ),
-                color: p.get_primary().multiply_alpha(0.10),
+                color: theme_palette.get_primary().multiply_alpha(0.10),
                 radius: CornerRadius::all(2.0),
                 border: Border::default(),
             });
@@ -2465,7 +2665,7 @@ fn render_axis_pointer(
                 .get_y()
                 .clamp(plot.get_y(), plot.get_y() + plot.get_height());
             draw_dashed_line(
-                dl,
+                display_list,
                 Point::new(snap_x, plot.get_y()),
                 Point::new(snap_x, plot.get_y() + plot.get_height()),
                 guide_col,
@@ -2474,7 +2674,7 @@ fn render_axis_pointer(
                 3.0,
             );
             draw_dashed_line(
-                dl,
+                display_list,
                 Point::new(plot.get_x(), snap_y),
                 Point::new(plot.get_x() + plot.get_width(), snap_y),
                 guide_col,
@@ -2496,7 +2696,7 @@ fn render_axis_pointer(
 /// - `&[EuvChartDatumHit]` - Matched series datums.
 /// - `ThemeTokens` - Active UI theme tokens.
 fn render_tooltip_card(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     bounds: Rect,
     hover: Point,
     matched: &[EuvChartDatumHit],
@@ -2505,8 +2705,8 @@ fn render_tooltip_card(
     if matched.is_empty() {
         return;
     }
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let theme_palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let header: &str = matched[0].get_category_label().as_str();
     let max_rows: usize = matched.len().min(6);
     let mut est_chars: usize = header.chars().count();
@@ -2515,75 +2715,83 @@ fn render_tooltip_card(
             hit.get_series_name().chars().count() + hit.get_detail().chars().count() + 4;
         est_chars = est_chars.max(len);
     }
-    let card_w: f32 = ((est_chars as f32) * 6.4 + 28.0)
-        .clamp(112.0, ENGINE_TOOLTIP_MAX_W)
-        .min((bounds.get_width() - 12.0).max(80.0));
-    let header_h: f32 = if header.is_empty() { 0.0 } else { 17.0 };
-    let card_h: f32 = header_h + (max_rows as f32) * 16.0 + 14.0;
-    let raw_x: f32 = if hover.get_x() + 14.0 + card_w <= bounds.get_x() + bounds.get_width() - 6.0 {
+    let pad_x: f32 = SPACE_MD;
+    let pad_y: f32 = SPACE_SM;
+    let card_w: f32 = ((est_chars as f32) * 6.4 + pad_x * 2.0 + 14.0)
+        .clamp(124.0, ENGINE_TOOLTIP_MAX_W)
+        .min((bounds.get_width() - 24.0).max(96.0));
+    let header_h: f32 = if header.is_empty() { 0.0 } else { 18.0 };
+    let card_h: f32 = header_h + (max_rows as f32) * 16.0 + pad_y * 2.0;
+    let tooltip_margin_x: f32 = 12.0;
+    let tooltip_margin_top: f32 = 10.0;
+    let tooltip_margin_bottom: f32 = 14.0;
+    let raw_x: f32 = if hover.get_x() + 14.0 + card_w <= bounds.right() - tooltip_margin_x {
         hover.get_x() + 14.0
     } else {
         hover.get_x() - card_w - 14.0
     };
     let card_x: f32 = raw_x.clamp(
-        bounds.get_x() + 6.0,
-        (bounds.get_x() + bounds.get_width() - card_w - 6.0).max(bounds.get_x() + 6.0),
+        bounds.get_x() + tooltip_margin_x,
+        (bounds.right() - card_w - tooltip_margin_x).max(bounds.get_x() + tooltip_margin_x),
     );
     let card_y: f32 = (hover.get_y() - card_h * 0.5).clamp(
-        bounds.get_y() + 6.0,
-        (bounds.get_y() + bounds.get_height() - card_h - 6.0).max(bounds.get_y() + 6.0),
+        bounds.get_y() + tooltip_margin_top,
+        (bounds.bottom() - card_h - tooltip_margin_bottom).max(bounds.get_y() + tooltip_margin_top),
     );
     let card_rect: Rect = Rect::new(card_x, card_y, card_w, card_h);
-    let rad: CornerRadius = CornerRadius::all(g.get_radius_md());
-    dl.push(DrawCommand::BoxShadow {
+    let rad: CornerRadius = CornerRadius::all(geometry.get_radius_md());
+    display_list.push(DrawCommand::BoxShadow {
         rect: card_rect,
         radius: rad,
-        shadow: g.get_shadow_md(),
+        shadow: geometry.get_shadow_md(),
     });
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: card_rect,
-        color: p.get_card().multiply_alpha(0.96),
+        color: theme_palette.get_card().multiply_alpha(0.96),
         radius: rad,
-        border: Border::new(1.0, p.get_border()),
+        border: Border::new(geometry.get_border_width(), theme_palette.get_border()),
     });
-    let mut cy: f32 = card_y + 7.0;
+    let inner_w: f32 = (card_w - pad_x * 2.0).max(48.0);
+    let mut cy: f32 = card_y + pad_y;
     if !header.is_empty() {
         draw_label(
-            dl,
-            Rect::new(card_x + 9.0, cy, card_w - 18.0, 14.0),
+            display_list,
+            Rect::new(card_x + pad_x, cy, inner_w, 14.0),
             header.to_string(),
             10.5,
             FontWeight::SemiBold,
             TextAlign::Left,
-            p.get_foreground(),
+            theme_palette.get_foreground(),
         );
         cy += header_h;
     }
+    let dot_offset: f32 = 11.0;
+    let row_text_w: f32 = (inner_w - dot_offset).max(36.0);
     for hit in matched[..max_rows].iter() {
-        dl.push(DrawCommand::Circle {
-            center: Point::new(card_x + 13.0, cy + 6.5),
+        display_list.push(DrawCommand::Circle {
+            center: Point::new(card_x + pad_x + 3.5, cy + 6.5),
             radius: 3.5,
             color: hit.get_color(),
         });
-        let name_w: f32 = ((card_w - 26.0) * 0.56).max(32.0);
-        let val_w: f32 = (card_w - 26.0 - name_w).max(28.0);
+        let name_w: f32 = (row_text_w * 0.56).floor().max(20.0);
+        let val_w: f32 = (row_text_w - name_w).max(16.0);
         draw_label(
-            dl,
-            Rect::new(card_x + 21.0, cy, name_w, 14.0),
+            display_list,
+            Rect::new(card_x + pad_x + dot_offset, cy, name_w, 14.0),
             hit.get_series_name().clone(),
             10.0,
             FontWeight::Normal,
             TextAlign::Left,
-            p.get_muted_foreground(),
+            theme_palette.get_muted_foreground(),
         );
         draw_label(
-            dl,
-            Rect::new(card_x + 21.0 + name_w, cy, val_w, 14.0),
+            display_list,
+            Rect::new(card_x + pad_x + dot_offset + name_w, cy, val_w, 14.0),
             hit.get_detail().clone(),
             10.0,
             FontWeight::SemiBold,
             TextAlign::Right,
-            p.get_foreground(),
+            theme_palette.get_foreground(),
         );
         cy += 16.0;
     }

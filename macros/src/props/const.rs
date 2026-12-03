@@ -13,7 +13,7 @@ pub(crate) const TYPE_NAME_STRING: &str = "String";
 /// Type segment name detected as outer wrapper for `Option<Style>` ergonomic setters.
 pub(crate) const TYPE_NAME_OPTION: &str = "Option";
 
-/// Type segment name detected inside `Option<Style>` to accept `impl Into<Option<Style>>` (including inline `style: { ... }` blocks).
+/// Type segment name detected inside `Option<Style>` to accept `impl Into<Option<Style>>` (accepting pre-bound `Style` values or `Option<Style>`).
 pub(crate) const TYPE_NAME_STYLE: &str = "Style";
 
 /// Compile-time diagnostic when `#[derive(Props)]` is applied to a non-struct or non-named-field struct.

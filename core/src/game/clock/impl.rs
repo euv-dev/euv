@@ -245,14 +245,18 @@ impl FixedTimestep3DSession {
     ///
     /// - `&Self` - Mutable simulation session.
     /// - `u64` - Elapsed presentation interval in integer nanoseconds.
-    /// - `F` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
+    /// - `CallbackFn` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
     ///
     /// # Returns
     ///
     /// - `SimPresentFrame` - Per-present step count, interpolation alpha, and clamp flags.
-    pub fn advance_present_ns<F>(&mut self, present_dt_ns: u64, mut step_sim: F) -> SimPresentFrame
+    pub fn advance_present_ns<CallbackFn>(
+        &mut self,
+        present_dt_ns: u64,
+        mut step_sim: CallbackFn,
+    ) -> SimPresentFrame
     where
-        F: FnMut(f32),
+        CallbackFn: FnMut(f32),
     {
         let fixed_ns: u64 = self
             .get_clock()
@@ -300,14 +304,18 @@ impl FixedTimestep3DSession {
     ///
     /// - `&Self` - Mutable simulation session.
     /// - `f32` - Elapsed presentation interval in seconds.
-    /// - `F` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
+    /// - `CallbackFn` - Fixed-timestep simulation callback invoked once per fixed substep with `fixed_dt_secs`.
     ///
     /// # Returns
     ///
     /// - `SimPresentFrame` - Per-present step count, interpolation alpha, and clamp flags.
-    pub fn advance_present<F>(&mut self, present_dt_secs: f32, step_sim: F) -> SimPresentFrame
+    pub fn advance_present<CallbackFn>(
+        &mut self,
+        present_dt_secs: f32,
+        step_sim: CallbackFn,
+    ) -> SimPresentFrame
     where
-        F: FnMut(f32),
+        CallbackFn: FnMut(f32),
     {
         let dt_ns: u64 = if present_dt_secs.is_finite() && present_dt_secs > 0.0 {
             ((present_dt_secs.min(1.0) as f64) * CLOCK_NS_PER_SEC_F64).round() as u64
@@ -330,11 +338,11 @@ impl FixedTimestep3DSession {
     /// - `f32` - Smoothly interpolated render scalar value.
     #[must_use]
     pub fn interpolate_scalar(prev: f32, next: f32, alpha: f32) -> f32 {
-        let t: f32 = if alpha.is_finite() {
+        let blend_factor: f32 = if alpha.is_finite() {
             alpha.clamp(0.0, 1.0)
         } else {
             1.0
         };
-        prev + (next - prev) * t
+        prev + (next - prev) * blend_factor
     }
 }

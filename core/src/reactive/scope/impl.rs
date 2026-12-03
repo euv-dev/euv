@@ -6,29 +6,29 @@ impl Scope {
     ///
     /// # Arguments
     ///
-    /// - `F` - Closure executed while this scope is active on the scope stack.
+    /// - `CallbackFn` - Closure executed while this scope is active on the scope stack.
     ///
     /// # Returns
     ///
-    /// - `(Self, R)` - The created scope handle and closure result.
+    /// - `(Self, ReturnValue)` - The created scope handle and closure result.
     #[inline]
-    pub fn run<F, R>(body: F) -> (Self, R)
+    pub fn run<CallbackFn, ReturnValue>(body: CallbackFn) -> (Self, ReturnValue)
     where
-        F: FnOnce(Self) -> R,
+        CallbackFn: FnOnce(Self) -> ReturnValue,
     {
         let id: ScopeId = with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                let created: ScopeId = rt.create_scope();
-                rt.get_mut_scope_stack().push(created);
+            |runtime_ref: &mut ReactiveRuntime| {
+                let created: ScopeId = runtime_ref.create_scope();
+                runtime_ref.get_mut_scope_stack().push(created);
                 created
             },
             ScopeId::default(),
         );
         let scope: Self = Self { id };
-        let result: R = body(scope);
+        let result: ReturnValue = body(scope);
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.get_mut_scope_stack().pop();
+            |render_target: &mut ReactiveRuntime| {
+                render_target.get_mut_scope_stack().pop();
             },
             (),
         );
@@ -40,27 +40,27 @@ impl Scope {
     /// # Arguments
     ///
     /// - `&Self` - Target ownership scope.
-    /// - `F` - Closure executed under this scope.
+    /// - `CallbackFn` - Closure executed under this scope.
     ///
     /// # Returns
     ///
-    /// - `R` - Value returned by `body`.
+    /// - `ReturnValue` - Value returned by `body`.
     #[inline]
-    pub fn enter<F, R>(&self, body: F) -> R
+    pub fn enter<CallbackFn, ReturnValue>(&self, body: CallbackFn) -> ReturnValue
     where
-        F: FnOnce() -> R,
+        CallbackFn: FnOnce() -> ReturnValue,
     {
         let id: ScopeId = self.id();
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.get_mut_scope_stack().push(id);
+            |runtime_ref: &mut ReactiveRuntime| {
+                runtime_ref.get_mut_scope_stack().push(id);
             },
             (),
         );
-        let result: R = body();
+        let result: ReturnValue = body();
         with_runtime(
-            |rt: &mut ReactiveRuntime| {
-                rt.get_mut_scope_stack().pop();
+            |render_target: &mut ReactiveRuntime| {
+                render_target.get_mut_scope_stack().pop();
             },
             (),
         );
@@ -92,7 +92,7 @@ impl Scope {
     pub fn dispose(&self) {
         let id: ScopeId = self.id();
         let cleanups: Vec<Box<dyn FnOnce()>> = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.dispose_scope_collect(id),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.dispose_scope_collect(id),
             Vec::new(),
         );
         for cleanup in cleanups.into_iter() {
@@ -109,7 +109,7 @@ impl Scope {
     pub fn freeze(&self) {
         let id: ScopeId = self.id();
         let _: bool = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.set_scope_frozen(id, true),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.set_scope_frozen(id, true),
             false,
         );
     }
@@ -123,7 +123,7 @@ impl Scope {
     pub fn resume(&self) {
         let id: ScopeId = self.id();
         let should_flush: bool = with_runtime(
-            |rt: &mut ReactiveRuntime| rt.set_scope_frozen(id, false),
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.set_scope_frozen(id, false),
             false,
         );
         if should_flush {
@@ -144,6 +144,9 @@ impl Scope {
     #[inline(always)]
     pub fn is_frozen(&self) -> bool {
         let id: ScopeId = self.id();
-        with_runtime_ref(|rt: &ReactiveRuntime| rt.is_scope_frozen(id), false)
+        with_runtime_ref(
+            |runtime_ref: &ReactiveRuntime| runtime_ref.is_scope_frozen(id),
+            false,
+        )
     }
 }

@@ -895,11 +895,14 @@ impl UpdateStore {
                 }
             }
         }
-        pointers.sort_by(|a: &ChannelPointer, b: &ChannelPointer| {
-            a.get_project()
-                .cmp(b.get_project())
-                .then_with(|| a.get_channel().cmp(b.get_channel()))
-        });
+        pointers.sort_by(
+            |point_coords: &ChannelPointer, cursor_point: &ChannelPointer| {
+                point_coords
+                    .get_project()
+                    .cmp(cursor_point.get_project())
+                    .then_with(|| point_coords.get_channel().cmp(cursor_point.get_channel()))
+            },
+        );
         Ok(pointers)
     }
 
@@ -1200,7 +1203,11 @@ impl UpdateServerState {
             let last_sent: u64 = dispatched_seqs
                 .lock()
                 .ok()
-                .and_then(|g: MutexGuard<'_, HashMap<(String, String), u64>>| g.get(&key).copied())
+                .and_then(
+                    |text_value: MutexGuard<'_, HashMap<(String, String), u64>>| {
+                        text_value.get(&key).copied()
+                    },
+                )
                 .unwrap_or(0);
             if ptr.get_active_release_seq() <= last_sent {
                 continue;
@@ -1308,13 +1315,13 @@ impl UpdateServerHandle {
         } = self;
         state.stop();
         unregister_server_state_for_addr(*address);
-        if let (Some(ctrl), Some(rt)) = (control.take(), runtime.take()) {
-            rt.block_on(async move {
+        if let (Some(ctrl), Some(runtime_ref)) = (control.take(), runtime.take()) {
+            runtime_ref.block_on(async move {
                 ctrl.shutdown().await;
             });
-            rt.shutdown_timeout(Duration::from_millis(500));
-        } else if let Some(rt) = runtime.take() {
-            rt.shutdown_timeout(Duration::from_millis(500));
+            runtime_ref.shutdown_timeout(Duration::from_millis(500));
+        } else if let Some(render_target) = runtime.take() {
+            render_target.shutdown_timeout(Duration::from_millis(500));
         }
     }
 }
@@ -1408,12 +1415,12 @@ impl ServerHook for ManifestRouteHook {
         let protocol: u32 = ctx
             .get_request()
             .try_get_query_front(QUERY_KEY_PROTOCOL)
-            .and_then(|v: String| v.parse::<u32>().ok())
+            .and_then(|text_value: String| text_value.parse::<u32>().ok())
             .unwrap_or(DYNAMIC_PROTOCOL_VERSION_V1);
         let host_abi: u32 = ctx
             .get_request()
             .try_get_query_front(QUERY_KEY_ABI)
-            .and_then(|v: String| v.parse::<u32>().ok())
+            .and_then(|label_str: String| label_str.parse::<u32>().ok())
             .unwrap_or(DYNAMIC_HOST_ABI_V1);
         let mode_raw: Option<String> = ctx.get_request().try_get_query_front(QUERY_KEY_MODE);
         let mode: DeliveryChannelMode = parse_delivery_mode_token(mode_raw.as_deref());

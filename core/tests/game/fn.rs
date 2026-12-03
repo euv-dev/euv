@@ -39,9 +39,11 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
     );
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 200).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win).set_clear_color(COLOR_TRANSPARENT);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec
+        .set_window(win)
+        .set_clear_color(COLOR_TRANSPARENT);
+    let mut app: App = App::headless(config_spec).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
@@ -74,9 +76,9 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
     let scrolled_c: Rc<Cell<f32>> = scrolled_dy.clone();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(300, 160).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -86,14 +88,14 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
                 .width(Length::Px(300.0))
                 .height(Length::Px(120.0)),
         );
-        ctx.on_scroll(scroll_id, move |ev: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ev.get_kind() {
+        ctx.on_scroll(scroll_id, move |ui_event: &UiEvent| {
+            if let UiEventKind::Scroll(delta) = ui_event.get_kind() {
                 scrolled_c.set(scrolled_c.get() + delta.get_y());
             }
         });
-        for i in 0..20_u32 {
+        for item_index in 0..20_u32 {
             let row: NodeId = ctx.text(
-                format!("Row #{i}"),
+                format!("Row #{item_index}"),
                 Style::default()
                     .width(Length::Px(280.0))
                     .height(Length::Px(24.0)),
@@ -117,10 +119,10 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
 #[test]
 fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to_end() {
     let mut world: GameWorld = GameWorld::with_capacity(64);
-    let a: EntityId = world.spawn(EntityTag::Player, Point::new(100.0, 100.0));
-    let b: EntityId = world.spawn(EntityTag::Enemy, Point::new(116.0, 100.0));
+    let alpha_val: EntityId = world.spawn(EntityTag::Player, Point::new(100.0, 100.0));
+    let blue_val: EntityId = world.spawn(EntityTag::Enemy, Point::new(116.0, 100.0));
     let temp: EntityId = world.spawn(EntityTag::Projectile, Point::new(200.0, 100.0));
-    if let Some(ent) = world.get_entity_mut(a) {
+    if let Some(ent) = world.get_entity_mut(alpha_val) {
         ent.set_velocity(Velocity2D::new(60.0, 0.0, 0.0));
         ent.set_body(Some(RigidBody2D::dynamic(1.0, 1.0, 0.0)));
         ent.set_collider(Some(Collider2D::circle(
@@ -139,10 +141,10 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
             true,
         )));
     }
-    if let Some(ent) = world.get_entity_mut(b) {
+    if let Some(ent) = world.get_entity_mut(blue_val) {
         ent.set_velocity(Velocity2D::new(-40.0, 0.0, 0.0));
         ent.set_body(Some(RigidBody2D::dynamic(1.0, 1.0, 0.0)));
-        ent.set_collider(Some(Collider2D::aabb(
+        ent.set_collider(Some(Collider2D::axis_aligned_box(
             20.0,
             20.0,
             COLLISION_LAYER_ENEMY,
@@ -162,9 +164,9 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
     if let Some(ent) = world.get_entity_mut(temp) {
         ent.set_ttl_secs(Some(0.01));
     }
-    let mut cfg: PhysicsConfig = PhysicsConfig::default();
-    cfg.set_arena_bounds(Some(Rect::new(0.0, 0.0, 400.0, 300.0)));
-    let mut physics: PhysicsWorld2D = PhysicsWorld2D::with_config(cfg);
+    let mut config_spec: PhysicsConfig = PhysicsConfig::default();
+    config_spec.set_arena_bounds(Some(Rect::new(0.0, 0.0, 400.0, 300.0)));
+    let mut physics: PhysicsWorld2D = PhysicsWorld2D::with_config(config_spec);
     let contacts: Vec<CollisionEvent> = physics.step(&mut world, 1.0 / 60.0);
     assert!(!contacts.is_empty());
     let hit: Option<RaycastHit> = PhysicsWorld2D::raycast(
@@ -188,10 +190,10 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
         1.0 / 60.0,
         Size::new(320.0, 200.0),
     );
-    let vp: Size = Size::new(320.0, 200.0);
+    let box_size: Size = Size::new(320.0, 200.0);
     let world_pt: Point = Point::new(125.0, 110.0);
-    let screen_pt: Point = camera.world_to_screen(world_pt, vp);
-    let unproj: Point = camera.screen_to_world(screen_pt, vp);
+    let screen_pt: Point = camera.world_to_screen(world_pt, box_size);
+    let unproj: Point = camera.screen_to_world(screen_pt, box_size);
     assert!((unproj.get_x() - world_pt.get_x()).abs() < 20.0);
     let mut particles: ParticleSystem = ParticleSystem::with_capacity(64);
     particles.emit_burst(
@@ -226,7 +228,7 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
     assert_eq!(audio.drain().len(), 1);
     assert_eq!(audio.get_total_played(), 1);
     let mut list: DisplayList = DisplayList::default();
-    list.reset(vp, 1.0);
+    list.reset(box_size, 1.0);
     let mut ctx: GameRenderContext<'_> =
         GameRenderContext::new(Rect::new(0.0, 0.0, 320.0, 200.0), &mut list);
     ctx.render_tilemap(&tilemap, &camera);
@@ -236,9 +238,9 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
     ctx.draw_debug_colliders(&world, &camera);
     assert!(drawn_ent >= 2);
     assert!(drawn_part >= 1);
-    let mut sw: SoftwareRenderer =
+    let mut stroke_width: SoftwareRenderer =
         SoftwareRenderer::with_config(320, 200, RenderConfig::software());
-    let (_, shaded): (usize, usize) = sw.render(&list, DamageRegion::full());
+    let (_, shaded): (usize, usize) = stroke_width.render(&list, DamageRegion::full());
     assert!(shaded > 0);
 }
 
@@ -247,9 +249,9 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 300).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -260,14 +262,14 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
                 .padding(Edges::all(16.0))
                 .background(COLOR_WHITE),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(80.0))
                 .height(Length::Px(32.0))
                 .background(Color::hex(0xE4E4E7))
                 .cursor(CursorIcon::Pointer),
         );
-        ctx.append(root, btn);
+        ctx.append(root, node_id);
         root
     });
     let first: FrameStats = app.step_frame().unwrap();
@@ -356,9 +358,9 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
     let fov_50mm: f32 = Camera3D::focal_length_to_fov_deg(50.0, 24.0);
     assert!(fov_50mm > 24.0 && fov_50mm < 30.0);
     let cam: Camera3D = Camera3D::from_lens(Vec3::new(0.0, 4.0, 12.0), -FRAC_PI_2, -0.1, 35.0);
-    let ev: f32 = Camera3D::ev100(2.8, 1.0 / 125.0, 100.0);
-    assert!(ev > 9.0 && ev < 11.0);
-    let exp: f32 = Camera3D::exposure_scale_from_ev100(ev);
+    let ui_event: f32 = Camera3D::ev100(2.8, 1.0 / 125.0, 100.0);
+    assert!(ui_event > 9.0 && ui_event < 11.0);
+    let exp: f32 = Camera3D::exposure_scale_from_ev100(ui_event);
     assert!(exp > 0.0 && exp <= 8.0);
     let mat_chrome: PbrMaterial = PbrMaterial::metallic(Color::hex(0xE2E8F0), 0.08)
         .with_surface_detail(SurfaceDetailMode::None);
@@ -405,7 +407,7 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
     let clip: AnimationClip3D = AnimationClip3D::new("wave", 1.0, true).with_track(track);
     let mats: Vec<Mat4> = rig.sample_world_matrices(&clip, 0.5, Transform3D::default());
     assert_eq!(mats.len(), 2);
-    assert!((mats[1].get_m()[12] - 1.0).abs() < 0.05);
+    assert!((mats[1].get_elements()[12] - 1.0).abs() < 0.05);
     let mut phys3d: PhysicsWorld3D = PhysicsWorld3D::default();
     let b_idx: usize = phys3d.add_body(RigidBody3D::dynamic_box(
         Vec3::new(0.0, 2.0, 0.0),
@@ -424,7 +426,7 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
     let ray: Ray3D = Ray3D::new(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
     let rhit: Option<RayHitPhysics3D> = phys3d.raycast(&ray, 20.0);
     assert_eq!(
-        rhit.map(|h: RayHitPhysics3D| h.get_body_index()),
+        rhit.map(|height_val: RayHitPhysics3D| height_val.get_body_index()),
         Some(b_idx)
     );
     let listener: AudioListener3D = AudioListener3D::from_camera(&cam, Vec3::zero());
@@ -496,7 +498,7 @@ fn game_double_buffered_snapshots_interpolate_continuously_and_skip_discontinuit
         .get_entities()
         .iter()
         .copied()
-        .find(|p: &EntityPose2D| p.get_id() == smooth_id)
+        .find(|point_val: &EntityPose2D| point_val.get_id() == smooth_id)
         .unwrap();
     assert!((smooth_pose.get_transform().get_position().get_x() - 30.0).abs() < 0.01);
     assert!((smooth_pose.get_transform().get_position().get_y() - 40.0).abs() < 0.01);
@@ -505,20 +507,23 @@ fn game_double_buffered_snapshots_interpolate_continuously_and_skip_discontinuit
         .get_entities()
         .iter()
         .copied()
-        .find(|p: &EntityPose2D| p.get_id() == tele_id)
+        .find(|palette_val: &EntityPose2D| palette_val.get_id() == tele_id)
         .unwrap();
     assert!((tele_pose.get_transform().get_position().get_x() - 300.0).abs() < 0.01);
     let fresh_pose: EntityPose2D = mid
         .get_entities()
         .iter()
         .copied()
-        .find(|p: &EntityPose2D| p.get_id() == fresh_id)
+        .find(|pixel_slice: &EntityPose2D| pixel_slice.get_id() == fresh_id)
         .unwrap();
     assert!((fresh_pose.get_transform().get_position().get_x() - 90.0).abs() < 0.01);
     assert!(
         !mid.get_entities()
             .iter()
-            .any(|p: &EntityPose2D| p.get_id() == despawn_id && p.get_alive())
+            .any(
+                |param_entry: &EntityPose2D| param_entry.get_id() == despawn_id
+                    && param_entry.get_alive()
+            )
     );
     assert_eq!(mid.get_discrete_events().len(), 2);
     let mut cam_cut: World2DSnapshot = buf2d.get_curr_state().clone();
@@ -740,27 +745,27 @@ fn game_engine3d_split_static_dynamic_bvh_refit_and_hud_dirty_taa_isolation() {
     assert!(hit.is_some());
     assert!(hit.unwrap().1);
     let mut renderer: Renderer3D = Renderer3D::default();
-    let cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
+    let config_spec: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
     let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
     let lease: PooledFrameLease = renderer
-        .render_world_into_pool(&mut world, 240, 144, &cfg, &pool, 1)
+        .render_world_into_pool(&mut world, 240, 144, &config_spec, &pool, 1)
         .unwrap();
     assert!(lease.get_width() >= 240);
     assert!(lease.get_height() >= 144);
     drop(lease);
     let rev_before: u64 = world.get_world_revision();
     let (_, reused_first): (&[u8], bool) =
-        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &config_spec);
     assert!(!reused_first);
     let taa_before: u32 = renderer.get_taa_accumulated_frames();
     let (_, reused_hud_only): (&[u8], bool) =
-        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &config_spec);
     assert!(reused_hud_only);
     assert_eq!(renderer.get_taa_accumulated_frames(), taa_before);
     assert_eq!(world.get_world_revision(), rev_before);
     world.bump_world_revision();
     let (_, reused_after_world_change): (&[u8], bool) =
-        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &cfg);
+        renderer.render_world_or_reuse_cached(&mut world, 240, 144, &config_spec);
     assert!(!reused_after_world_change);
 }
 
@@ -813,42 +818,46 @@ fn game_frame_pacing_controller_has_zero_false_missed_vsyncs_and_clamps_dt_up_to
         assert!(pacer.should_bypass_software_gate());
         pacer.set_user_fps_cap(Some(60));
         let period_ns: u64 = pacer.display_period_ns();
-        let mut ts: u64 = 10_000_000;
+        let mut timestamp_val: u64 = 10_000_000;
         let mut rendered: u32 = 0;
         for _ in 0..240_u32 {
-            let dec: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, ts);
+            let dec: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, timestamp_val);
             if dec.get_action() == PacingAction::StepAndRender {
                 rendered += 1;
                 assert!(dec.get_sim_dt_ns() <= pacer.get_fixed_step_ns().saturating_mul(2));
                 pacer.notify_present_completed();
             }
-            ts += period_ns;
+            timestamp_val += period_ns;
         }
         let stats: FramePacingStats = pacer.get_stats();
         assert_eq!(stats.get_missed_vsync_intervals(), 0);
         assert!(stats.get_user_cap_skips() > 0);
         assert!(rendered > 0);
     }
-    let mut bp: FramePacingController = FramePacingController::new(240.0, true, None, 2);
-    let p_ns: u64 = bp.display_period_ns();
-    let d0: PacingDecision = bp.evaluate(FramePacingTrigger::Vsync, 10_000_000);
-    let d1: PacingDecision = bp.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns);
-    let d2: PacingDecision = bp.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns * 2);
-    let d3: PacingDecision = bp.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns * 3);
+    let mut breakpoint_tier: FramePacingController =
+        FramePacingController::new(240.0, true, None, 2);
+    let p_ns: u64 = breakpoint_tier.display_period_ns();
+    let d0: PacingDecision = breakpoint_tier.evaluate(FramePacingTrigger::Vsync, 10_000_000);
+    let d1: PacingDecision = breakpoint_tier.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns);
+    let d2: PacingDecision =
+        breakpoint_tier.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns * 2);
+    let d3: PacingDecision =
+        breakpoint_tier.evaluate(FramePacingTrigger::Vsync, 10_000_000 + p_ns * 3);
     assert_eq!(d0.get_action(), PacingAction::StepAndRender);
     assert_eq!(d1.get_action(), PacingAction::StepAndRender);
     assert_eq!(d2.get_action(), PacingAction::WaitInFlight);
     assert_eq!(d3.get_action(), PacingAction::WaitInFlight);
-    assert_eq!(bp.get_stats().get_missed_vsync_intervals(), 0);
-    assert_eq!(bp.get_stats().get_in_flight_waits(), 2);
-    bp.on_display_mode_changed(360.0);
-    assert!((bp.get_display_hz() - 360.0).abs() < 0.01);
-    bp.on_resume();
-    assert_eq!(bp.get_in_flight_frames(), 0);
-    let after_resume: PacingDecision = bp.evaluate(FramePacingTrigger::Vsync, 9_000_000_000);
+    assert_eq!(breakpoint_tier.get_stats().get_missed_vsync_intervals(), 0);
+    assert_eq!(breakpoint_tier.get_stats().get_in_flight_waits(), 2);
+    breakpoint_tier.on_display_mode_changed(360.0);
+    assert!((breakpoint_tier.get_display_hz() - 360.0).abs() < 0.01);
+    breakpoint_tier.on_resume();
+    assert_eq!(breakpoint_tier.get_in_flight_frames(), 0);
+    let after_resume: PacingDecision =
+        breakpoint_tier.evaluate(FramePacingTrigger::Vsync, 9_000_000_000);
     assert_eq!(after_resume.get_action(), PacingAction::StepAndRender);
-    assert_eq!(bp.get_stats().get_missed_vsync_intervals(), 0);
-    assert!(after_resume.get_sim_dt_ns() <= bp.get_fixed_step_ns().saturating_mul(2));
+    assert_eq!(breakpoint_tier.get_stats().get_missed_vsync_intervals(), 0);
+    assert!(after_resume.get_sim_dt_ns() <= breakpoint_tier.get_fixed_step_ns().saturating_mul(2));
 }
 
 #[test]
@@ -870,12 +879,16 @@ fn game_frame_clock_u64_ns_hysteresis_and_dt_invariant_fps_ema_at_high_refresh()
         let mut total_steps: u32 = 0;
         let mut max_steps_single: u32 = 0;
         let frames: u32 = ratio * 120;
-        for i in 0..frames {
-            let jitter: i64 = if (i & 1) == 0 { 18_000 } else { -18_000 };
+        for item_index in 0..frames {
+            let jitter: i64 = if (item_index & 1) == 0 {
+                18_000
+            } else {
+                -18_000
+            };
             let dt_ns: u64 = (nominal_ns as i64 + jitter) as u64;
-            let s: u32 = clock.tick_ns(dt_ns);
-            max_steps_single = max_steps_single.max(s);
-            total_steps += s;
+            let source_val: u32 = clock.tick_ns(dt_ns);
+            max_steps_single = max_steps_single.max(source_val);
+            total_steps += source_val;
         }
         assert!(max_steps_single <= 1);
         assert!((total_steps as i32 - 120).abs() <= 2);
@@ -1015,8 +1028,8 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
             COLLISION_LAYER_ALL,
         );
         assert_eq!(
-            brute.map(|h: RaycastHit| h.get_entity()),
-            dda.map(|h: RaycastHit| h.get_entity())
+            brute.map(|height_val: RaycastHit| height_val.get_entity()),
+            dda.map(|span_height: RaycastHit| span_height.get_entity())
         );
         if let (Some(bh), Some(dh)) = (brute, dda) {
             assert!((bh.get_distance() - dh.get_distance()).abs() < 1e-3);
@@ -1036,9 +1049,9 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     let gpu_host: GameEngineHost = GameEngineHost::new(GpuCompositeProbeScene { tex }, 1.0 / 60.0);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(160, 120).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let host_c: GameEngineHost = gpu_host.clone();
     let _: NodeId = app.mount(move || {
         host_c.mount_viewport(
@@ -1089,18 +1102,27 @@ fn game_engine3d_interpolated_object_space_dynamic_rt_zero_bvh_rebuilds() {
     let rebuilds_before: u64 = world.get_dynamic_bvh_rebuilds();
     let refits_before: u64 = world.get_dynamic_bvh_refits();
     let mut renderer: Renderer3D = Renderer3D::default();
-    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
-    cfg.set_resolution_scale(1.0);
+    let mut config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    config_spec.set_resolution_scale(1.0);
     let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
     let lease_mid: PooledFrameLease = renderer
-        .render_world_interpolated_into_pool(&mut world, &snaps, 0.5, (240, 144), &cfg, (&pool, 1))
+        .render_world_interpolated_into_pool(
+            &mut world,
+            &snaps,
+            0.5,
+            (240, 144),
+            &config_spec,
+            (&pool, 1),
+        )
         .unwrap();
     assert!(!lease_mid.as_slice().is_empty());
     assert_eq!(world.get_dynamic_bvh_rebuilds(), rebuilds_before);
     assert_eq!(world.get_dynamic_bvh_refits(), refits_before);
     drop(lease_mid);
     let mid_tr: Transform3D = Transform3D::new(Vec3::new(5.0, 0.0, -8.0), 0.0, Vec3::splat(1.0));
-    let mid_wb: Aabb3D = Aabb3D::new(Vec3::new(4.0, 0.0, -9.0), Vec3::new(6.0, 2.0, -7.0));
+    let mid_wb: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(4.0, 0.0, -9.0), Vec3::new(6.0, 2.0, -7.0));
     world.override_dynamic_instance_pose(dyn_idx, mid_tr, mid_wb);
     let ray_mid: Ray3D = Ray3D::new(Vec3::new(5.0, 6.0, -8.0), Vec3::new(0.0, -1.0, 0.0));
     let ray_old: Ray3D = Ray3D::new(Vec3::new(0.0, 6.0, -8.0), Vec3::new(0.0, -1.0, 0.0));
@@ -1139,13 +1161,13 @@ fn game_engine3d_bvh4_single_and_packet4_parity_vs_bruteforce() {
     assert!(!tris.is_empty());
     let mut rays: Vec<Ray3D> = Vec::with_capacity(64);
     for idx in 0..64_usize {
-        let f: f32 = idx as f32;
+        let factor_val: f32 = idx as f32;
         let ox: f32 = ((idx % 8) as f32 - 3.5) * 8.0;
         let oy: f32 = 4.0 + ((idx / 8) as f32) * 3.5;
-        let oz: f32 = -5.0 - f * 1.25;
-        let dx: f32 = ((f * 1.7).sin()) * 0.65;
-        let dy: f32 = -0.35 - ((f * 0.9).cos().abs()) * 0.45;
-        let dz: f32 = -0.55 - ((f * 1.3).sin().abs()) * 0.4;
+        let oz: f32 = -5.0 - factor_val * 1.25;
+        let dx: f32 = ((factor_val * 1.7).sin()) * 0.65;
+        let dy: f32 = -0.35 - ((factor_val * 0.9).cos().abs()) * 0.45;
+        let dz: f32 = -0.55 - ((factor_val * 1.3).sin().abs()) * 0.4;
         rays.push(Ray3D::new(Vec3::new(ox, oy, oz), Vec3::new(dx, dy, dz)));
     }
     let t_min: f32 = 0.05;
@@ -1154,8 +1176,8 @@ fn game_engine3d_bvh4_single_and_packet4_parity_vs_bruteforce() {
         let mut ref_t: f32 = t_max;
         let mut ref_hit: bool = false;
         for tri in tris.iter() {
-            if let Some(t) = tri.intersect(ray, t_min, ref_t) {
-                ref_t = t;
+            if let Some(blend_factor) = tri.intersect(ray, t_min, ref_t) {
+                ref_t = blend_factor;
                 ref_hit = true;
             }
         }
@@ -1190,9 +1212,9 @@ fn game_engine3d_bvh4_single_and_packet4_parity_vs_bruteforce() {
 #[test]
 fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor() {
     let mut phys3d: PhysicsWorld3D = PhysicsWorld3D::default();
-    for i in 0..24_usize {
-        let gx: f32 = ((i % 4) as f32) * 1.1;
-        let gz: f32 = ((i / 4) as f32) * 1.1;
+    for item_index in 0..24_usize {
+        let gx: f32 = ((item_index % 4) as f32) * 1.1;
+        let gz: f32 = ((item_index / 4) as f32) * 1.1;
         let mut body: RigidBody3D =
             RigidBody3D::dynamic_box(Vec3::new(gx, 0.5, gz), Vec3::splat(0.6), 1.0);
         body.set_velocity(Vec3::new(0.2, 0.0, -0.1));
@@ -1204,11 +1226,15 @@ fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor(
     let root_j: usize = rig.add_joint("root", None, Transform3D::default());
     let tip_j: usize = rig.add_joint("tip", Some(root_j), Transform3D::default());
     let mut keys: Vec<Keyframe3D> = Vec::with_capacity(32);
-    for k in 0..32_usize {
-        let t: f32 = (k as f32) * 0.1;
+    for entry_index in 0..32_usize {
+        let blend_factor: f32 = (entry_index as f32) * 0.1;
         keys.push(Keyframe3D::new(
-            t,
-            Transform3D::new(Vec3::new(t * 2.0, 0.0, 0.0), 0.0, Vec3::splat(1.0)),
+            blend_factor,
+            Transform3D::new(
+                Vec3::new(blend_factor * 2.0, 0.0, 0.0),
+                0.0,
+                Vec3::splat(1.0),
+            ),
         ));
     }
     let clip: AnimationClip3D =
@@ -1224,27 +1250,27 @@ fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor(
     );
     let mat_ptr: *const Mat4 = mats_scratch.as_ptr();
     assert_eq!(mats_scratch.len(), 2);
-    assert!((mats_scratch[1].get_m()[12] - 3.1).abs() < 0.05);
-    for s in 0..10_u32 {
-        let t: f32 = 0.25 + (s as f32) * 0.2;
+    assert!((mats_scratch[1].get_elements()[12] - 3.1).abs() < 0.05);
+    for source_val in 0..10_u32 {
+        let time_step: f32 = 0.25 + (source_val as f32) * 0.2;
         rig.sample_world_matrices_into(
             &clip,
-            t,
+            time_step,
             Transform3D::default(),
             &mut pose_scratch,
             &mut mats_scratch,
         );
         assert_eq!(mats_scratch.as_ptr(), mat_ptr);
-        assert!((mats_scratch[1].get_m()[12] - t * 2.0).abs() < 0.05);
+        assert!((mats_scratch[1].get_elements()[12] - time_step * 2.0).abs() < 0.05);
     }
     for hz in [240.0_f32, 360.0, 480.0, 1000.0] {
-        let mut cfg: RenderQualityConfig =
+        let mut config_spec: RenderQualityConfig =
             RenderQualityConfig::for_target_hz(QualityPreset::High, hz);
-        assert!(cfg.get_dynamic_resolution());
-        assert!((cfg.get_target_fps() - hz).abs() < 0.01);
-        let s0: f32 = cfg.get_resolution_scale();
-        cfg.adjust_dynamic_resolution(hz * 0.5);
-        assert!(cfg.get_resolution_scale() < s0);
+        assert!(config_spec.get_dynamic_resolution());
+        assert!((config_spec.get_target_fps() - hz).abs() < 0.01);
+        let s0: f32 = config_spec.get_resolution_scale();
+        config_spec.adjust_dynamic_resolution(hz * 0.5);
+        assert!(config_spec.get_resolution_scale() < s0);
     }
     let mut renderer: Renderer3D = Renderer3D::default();
     let gpu_tex: GpuTextureHandle =
@@ -1257,11 +1283,12 @@ fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor(
 #[test]
 fn game_engine3d_temporal_probe_reuse_and_invalidation() {
     let mut world: World3D = World3D::create_open_world_city();
-    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
-    cfg.set_ray_tracing(RayTracingMode::ShadowsAndReflections);
-    cfg.set_resolution_scale(1.0);
+    let mut config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::High);
+    config_spec.set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    config_spec.set_resolution_scale(1.0);
     let mut renderer: Renderer3D = Renderer3D::default();
-    let frame0: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let frame0: ImageBuffer = renderer.render_world(&mut world, 400, 225, &config_spec);
     let rays0: usize = renderer.get_last_stats().get_rays_traced();
     assert!(rays0 > 0);
     assert_eq!(frame0.get_pixels().len(), (400 * 225 * 4) as usize);
@@ -1273,7 +1300,7 @@ fn game_engine3d_temporal_probe_reuse_and_invalidation() {
             .iter()
             .all(|px: &[u8; 4]| px[3] == 255)
     );
-    let frame1: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let frame1: ImageBuffer = renderer.render_world(&mut world, 400, 225, &config_spec);
     let rays1: usize = renderer.get_last_stats().get_rays_traced();
     assert!(rays1 < rays0);
     assert!(
@@ -1287,11 +1314,11 @@ fn game_engine3d_temporal_probe_reuse_and_invalidation() {
     let mut sun: DirectionalLight3D = world.get_sun();
     sun.set_direction(Vec3::new(-0.6, 0.7, 0.35).normalize());
     world.set_sun(sun);
-    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &config_spec);
     let rays_after_sun: usize = renderer.get_last_stats().get_rays_traced();
     assert!(rays_after_sun > rays1);
     renderer.invalidate_taa_history();
-    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &cfg);
+    let _: ImageBuffer = renderer.render_world(&mut world, 400, 225, &config_spec);
     let rays_after_inval: usize = renderer.get_last_stats().get_rays_traced();
     assert!(rays_after_inval > rays1);
 }
@@ -1301,26 +1328,27 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
     let src_w: u32 = 64;
     let src_h: u32 = 36;
     let mut opaque_px: Vec<u8> = Vec::with_capacity((src_w * src_h * 4) as usize);
-    for y in 0..src_h {
-        for x in 0..src_w {
-            opaque_px.push(((x * 255) / (src_w - 1)) as u8);
-            opaque_px.push(((y * 255) / (src_h - 1)) as u8);
+    for pos_y in 0..src_h {
+        for pos_x in 0..src_w {
+            opaque_px.push(((pos_x * 255) / (src_w - 1)) as u8);
+            opaque_px.push(((pos_y * 255) / (src_h - 1)) as u8);
             opaque_px.push(140);
             opaque_px.push(255);
         }
     }
     let opaque_img: ImageBuffer = ImageBuffer::new(src_w, src_h, opaque_px);
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(160.0, 90.0), 1.0);
-    dl.push(DrawCommand::Clear(Color::hex(0x000000)));
-    dl.push(DrawCommand::Image {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(160.0, 90.0), 1.0);
+    display_list.push(DrawCommand::Clear(Color::hex(0x000000)));
+    display_list.push(DrawCommand::Image {
         rect: Rect::new(0.0, 0.0, 160.0, 90.0),
         buffer: opaque_img,
         radius: CornerRadius::default(),
     });
-    let mut sw: SoftwareRenderer = SoftwareRenderer::with_config(160, 90, RenderConfig::software());
-    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
-    let fb_bi: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+    let mut stroke_width: SoftwareRenderer =
+        SoftwareRenderer::with_config(160, 90, RenderConfig::software());
+    let _: (usize, usize) = stroke_width.render(&display_list, DamageRegion::full());
+    let fb_bi: &[u8] = stroke_width.get_framebuffer().get_pixels().as_slice();
     assert_eq!(fb_bi.len(), (160 * 90 * 4) as usize);
     assert!(
         fb_bi
@@ -1341,7 +1369,7 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
     let mut nn_cfg: RenderConfig = RenderConfig::software();
     nn_cfg.set_antialiasing(AntialiasingMode::None);
     let mut sw_nn: SoftwareRenderer = SoftwareRenderer::with_config(160, 90, nn_cfg);
-    let _: (usize, usize) = sw_nn.render(&dl, DamageRegion::full());
+    let _: (usize, usize) = sw_nn.render(&display_list, DamageRegion::full());
     let fb_nn: &[u8] = sw_nn.get_framebuffer().get_pixels().as_slice();
     assert!(
         fb_nn
@@ -1365,9 +1393,9 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
         buffer: semi_img,
         radius: CornerRadius::default(),
     });
-    let _: (usize, usize) = sw.render(&dl_semi, DamageRegion::full());
+    let _: (usize, usize) = stroke_width.render(&dl_semi, DamageRegion::full());
     let mid_off: usize = ((45 * 160) + 80) * 4;
-    let fb_semi: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+    let fb_semi: &[u8] = stroke_width.get_framebuffer().get_pixels().as_slice();
     assert!(fb_semi[mid_off] >= 85 && fb_semi[mid_off] <= 115);
     assert!(fb_semi[mid_off + 2] >= 85 && fb_semi[mid_off + 2] <= 115);
 }
@@ -1438,8 +1466,8 @@ fn fixed_timestep_3d_session_is_invariant_across_60_144_240_hz_and_shared_gpu_ze
     let mut shared: GpuSharedSurface = GpuSharedSurface::new_shared(handle, vp_rect, hud_rect);
     assert!(shared.get_zero_cpu_readback());
     assert!(shared.is_shared_gpu_ready(device_id));
-    let mut dl: DisplayList = DisplayList::default();
-    let mut render_ctx: GameRenderContext<'_> = GameRenderContext::new(vp_rect, &mut dl);
+    let mut display_list: DisplayList = DisplayList::default();
+    let mut render_ctx: GameRenderContext<'_> = GameRenderContext::new(vp_rect, &mut display_list);
     let receipt_1: SharedGpuCompositeReceipt =
         render_ctx.compose_shared_gpu_surface(&mut shared, device_id);
     assert!(receipt_1.get_zero_cpu_readback());
@@ -1460,4 +1488,695 @@ fn fixed_timestep_3d_session_is_invariant_across_60_144_240_hz_and_shared_gpu_ze
     assert_eq!(shared.get_full_frame_uploads(), 0);
     assert_eq!(shared.get_hud_only_reuses(), 1);
     assert_eq!(shared.get_shared_gpu_composites(), 2);
+}
+
+#[test]
+fn engine3d_real_mesh_collision_eliminates_air_walls_and_thin_wall_tunneling() {
+    let arch_obj: &str = "\
+o hollow_arch
+v -4.0 0.0 -1.0
+v -2.5 0.0 -1.0
+v -2.5 4.0 -1.0
+v -4.0 4.0 -1.0
+v -4.0 0.0 1.0
+v -2.5 0.0 1.0
+v -2.5 4.0 1.0
+v -4.0 4.0 1.0
+f 1 2 3
+f 1 3 4
+f 5 6 7
+f 5 7 8
+f 2 6 7
+f 2 7 3
+f 1 5 8
+f 1 8 4
+v 2.5 0.0 -1.0
+v 4.0 0.0 -1.0
+v 4.0 4.0 -1.0
+v 2.5 4.0 -1.0
+v 2.5 0.0 1.0
+v 4.0 0.0 1.0
+v 4.0 4.0 1.0
+v 2.5 4.0 1.0
+f 9 10 11
+f 9 11 12
+f 13 14 15
+f 13 15 16
+f 9 13 16
+f 9 16 12
+f 10 14 15
+f 10 15 11
+v -4.0 3.2 -1.0
+v 4.0 3.2 -1.0
+v 4.0 4.2 -1.0
+v -4.0 4.2 -1.0
+v -4.0 3.2 1.0
+v 4.0 3.2 1.0
+v 4.0 4.2 1.0
+v -4.0 4.2 1.0
+f 17 18 19
+f 17 19 20
+f 21 22 23
+f 21 23 24
+f 17 18 22
+f 17 22 21
+";
+    let mut world: World3D = World3D::default();
+    let ground_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
+        "arena",
+        160.0,
+        160.0,
+        4,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world.spawn_object(
+        "arena_ground",
+        ground_mesh,
+        Transform3D::default(),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: ImportedModel3D = world
+        .import_model(
+            ModelFormat::Obj,
+            arch_obj,
+            Transform3D::default(),
+            PbrMaterial::default(),
+            0.0,
+        )
+        .unwrap();
+    let clear_box: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
+        Vec3::new(-1.0, 0.1, -0.8),
+        Vec3::new(1.0, 1.8, 0.8),
+    ));
+    assert!(world.mesh_oriented_box_collision(clear_box, None).is_none());
+    let pillar_box: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
+        Vec3::new(-3.2, 0.1, -0.5),
+        Vec3::new(-2.0, 1.8, 0.5),
+    ));
+    let pillar_hit: MeshCollisionHit3D =
+        world.mesh_oriented_box_collision(pillar_box, None).unwrap();
+    assert!(pillar_hit.get_penetration() > 0.0);
+    let car_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "test_car",
+        1.8,
+        1.2,
+        3.6,
+        true,
+        PbrMaterial::default(),
+    )));
+    let car_idx: usize = world.spawn_object(
+        "car",
+        car_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 5.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    world.set_player_vehicle_index(Some(car_idx));
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let actions: ActionMap = ActionMap::default();
+    for _ in 0..8 {
+        world.step_simulation(0.05, &forward_input, &actions);
+    }
+    let z_through_arch: f32 = world.get_objects()[car_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!(z_through_arch < -2.0);
+    let mut wall_world: World3D = World3D::default();
+    let g_id: usize = wall_world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
+        "flat",
+        200.0,
+        200.0,
+        4,
+        PbrMaterial::default(),
+    )));
+    let _: usize = wall_world.spawn_object(
+        "flat_ground",
+        g_id,
+        Transform3D::default(),
+        PbrMaterial::default(),
+        false,
+    );
+    let thin_wall_mesh: usize = wall_world.register_mesh(MeshLodChain::from_mesh(
+        Mesh3D::box_mesh("thin_wall", 16.0, 4.0, 0.25, true, PbrMaterial::default()),
+    ));
+    let _: usize = wall_world.spawn_object(
+        "thin_wall",
+        thin_wall_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    let c_mesh: usize = wall_world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "fast_car",
+        1.8,
+        1.2,
+        3.6,
+        true,
+        PbrMaterial::default(),
+    )));
+    let fast_car: usize = wall_world.spawn_object(
+        "fast_car",
+        c_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 2.4), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    wall_world.set_player_vehicle_index(Some(fast_car));
+    for _ in 0..6 {
+        wall_world.step_simulation(0.1, &forward_input, &actions);
+    }
+    let stopped_z: f32 = wall_world.get_objects()[fast_car]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!(stopped_z > 1.85);
+    let quarter_pi: f32 = FRAC_PI_2 * 0.5;
+    let rotated_tr: Transform3D =
+        Transform3D::new(Vec3::new(0.0, 0.0, 2.25), quarter_pi, Vec3::splat(1.0));
+    let local_car: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(-0.9, 0.0, -1.8), Vec3::new(0.9, 1.2, 1.8));
+    let rotated_oriented_box: OrientedBox3D = rotated_tr.to_oriented_box(local_car);
+    assert!(
+        wall_world
+            .mesh_oriented_box_collision(rotated_oriented_box, Some(fast_car))
+            .is_none()
+    );
+    let _: bool = wall_world.teleport_object(
+        fast_car,
+        Transform3D::new(Vec3::new(0.0, 0.0, 2.4), -quarter_pi, Vec3::splat(1.0)),
+    );
+    for _ in 0..5 {
+        wall_world.step_simulation(0.05, &forward_input, &actions);
+    }
+    let slide_pos: Vec3 = wall_world.get_objects()[fast_car]
+        .get_transform()
+        .get_position();
+    assert!(slide_pos.get_x() > 0.5);
+    assert!(slide_pos.get_z() > 1.0);
+    let bar_mesh: usize = wall_world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "spinner_bar",
+        10.0,
+        1.0,
+        0.5,
+        true,
+        PbrMaterial::default(),
+    )));
+    let spin_idx: usize = wall_world.spawn_with(
+        &SpawnObjectDesc::new("spinner", bar_mesh)
+            .with_transform(Transform3D::new(
+                Vec3::new(20.0, 0.0, 20.0),
+                0.0,
+                Vec3::splat(1.0),
+            ))
+            .with_spin(3.0),
+    );
+    let spin_z_before: f32 = wall_world.get_objects()[spin_idx]
+        .get_world_bounds()
+        .get_max()
+        .get_z()
+        - wall_world.get_objects()[spin_idx]
+            .get_world_bounds()
+            .get_min()
+            .get_z();
+    let idle_input: InputState = InputState::new();
+    wall_world.step_simulation(0.4, &idle_input, &actions);
+    let spin_z_after: f32 = wall_world.get_objects()[spin_idx]
+        .get_world_bounds()
+        .get_max()
+        .get_z()
+        - wall_world.get_objects()[spin_idx]
+            .get_world_bounds()
+            .get_min()
+            .get_z();
+    assert!(spin_z_after > spin_z_before + 3.0);
+    let mut cam_world: World3D = World3D::default();
+    let cam_car_mesh: usize = cam_world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "cam_car",
+        1.8,
+        1.2,
+        3.6,
+        true,
+        PbrMaterial::default(),
+    )));
+    let cam_car_idx: usize = cam_world.spawn_object(
+        "cam_car",
+        cam_car_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    cam_world.set_player_vehicle_index(Some(cam_car_idx));
+    let blocker_mesh: usize = cam_world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "cam_blocker",
+        16.0,
+        12.0,
+        0.5,
+        true,
+        PbrMaterial::default(),
+    )));
+    let _: usize = cam_world.spawn_object(
+        "cam_blocker",
+        blocker_mesh,
+        Transform3D::new(Vec3::new(0.0, 0.0, 5.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    for _ in 0..20 {
+        cam_world.step_simulation(0.1, &idle_input, &actions);
+    }
+    assert!(cam_world.get_camera().get_position().get_z() < 4.75);
+    let mut phys: PhysicsWorld3D = PhysicsWorld3D::default();
+    phys.set_gravity(Vec3::zero());
+    let mut bullet: RigidBody3D =
+        RigidBody3D::dynamic_box(Vec3::new(0.0, 2.0, 0.0), Vec3::splat(0.4), 1.0);
+    bullet.set_velocity(Vec3::new(80.0, 0.0, 0.0));
+    let b_idx: usize = phys.add_body(bullet);
+    let _: usize = phys.add_body(RigidBody3D::static_box(
+        Vec3::new(3.0, 2.0, 0.0),
+        Vec3::new(0.1, 4.0, 4.0),
+    ));
+    let ccd_contacts: usize = phys.step(1.0 / 20.0);
+    assert!(ccd_contacts > 0);
+    assert!(phys.get_bodies()[b_idx].get_position().get_x() < 3.0);
+    let mut mesh_phys: PhysicsWorld3D = PhysicsWorld3D::default();
+    mesh_phys.set_gravity(Vec3::zero());
+    let mut pass_body: RigidBody3D =
+        RigidBody3D::dynamic_box(Vec3::new(0.0, 1.0, 3.0), Vec3::splat(0.5), 1.0);
+    pass_body.set_velocity(Vec3::new(0.0, 0.0, -18.0));
+    let pass_idx: usize = mesh_phys.add_body(pass_body);
+    let mut hit_body: RigidBody3D =
+        RigidBody3D::dynamic_box(Vec3::new(-3.2, 1.0, 3.0), Vec3::splat(0.5), 1.0);
+    hit_body.set_velocity(Vec3::new(0.0, 0.0, -18.0));
+    let hit_idx: usize = mesh_phys.add_body(hit_body);
+    let mut total_world_hits: usize = 0;
+    for _ in 0..18 {
+        total_world_hits += mesh_phys.step_with_world(1.0 / 60.0, &world);
+    }
+    assert!(total_world_hits > 0);
+    assert!(mesh_phys.get_bodies()[pass_idx].get_position().get_z() < -1.5);
+    assert!(mesh_phys.get_bodies()[hit_idx].get_position().get_z() > 0.5);
+}
+
+#[test]
+fn engine3d_ue5_hiz_occlusion_and_nanite_cluster_dag_work() {
+    let cam: Camera3D = Camera3D {
+        position: Vec3::new(0.0, 4.0, 20.0),
+        yaw: -FRAC_PI_2,
+        pitch: 0.0,
+        fov_deg: 60.0,
+        near: 0.3,
+        far: 300.0,
+    };
+    let aspect: f32 = 640.0 / 360.0;
+    let vp: Mat4 = cam.view_projection(aspect);
+    let frustum: Frustum3D = Frustum3D::from_view_proj(&vp);
+    let mut hiz: HiZPyramid = HiZPyramid::new(640, 360);
+    hiz.clear_for_prepass();
+    let wall_mesh: Mesh3D = Mesh3D::box_mesh(
+        "occluder_wall",
+        14.0,
+        14.0,
+        1.0,
+        true,
+        PbrMaterial::default(),
+    );
+    let wall_tr: Transform3D = Transform3D::new(Vec3::new(0.0, 0.0, 6.0), 0.0, Vec3::splat(1.0));
+    let mvp_wall: Mat4 = vp.mul(wall_tr.to_mat4());
+    let wall_verts: &[Vertex3D] = wall_mesh.get_vertices().as_slice();
+    for tri in wall_mesh.get_indices().iter() {
+        let c0: [f32; 4] = mvp_wall.mul_point4(wall_verts[tri[0] as usize].get_position());
+        let c1: [f32; 4] = mvp_wall.mul_point4(wall_verts[tri[1] as usize].get_position());
+        let c2: [f32; 4] = mvp_wall.mul_point4(wall_verts[tri[2] as usize].get_position());
+        if c0[3] > 0.3 && c1[3] > 0.3 && c2[3] > 0.3 {
+            let iw0: f32 = 1.0 / c0[3];
+            let iw1: f32 = 1.0 / c1[3];
+            let iw2: f32 = 1.0 / c2[3];
+            hiz.stamp_occluder_triangle_conservative(
+                [
+                    (c0[0] * iw0 * 0.5 + 0.5) * 640.0,
+                    (c1[0] * iw1 * 0.5 + 0.5) * 640.0,
+                    (c2[0] * iw2 * 0.5 + 0.5) * 640.0,
+                ],
+                [
+                    (0.5 - c0[1] * iw0 * 0.5) * 360.0,
+                    (0.5 - c1[1] * iw1 * 0.5) * 360.0,
+                    (0.5 - c2[1] * iw2 * 0.5) * 360.0,
+                ],
+                [iw0, iw1, iw2],
+            );
+        }
+    }
+    hiz.rebuild_mips();
+    assert!(hiz.get_valid());
+    assert!(hiz.mip_count() >= 4);
+    let hidden_box: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(-1.5, 2.0, -6.0), Vec3::new(1.5, 5.0, -3.0));
+    let visible_front: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(-1.0, 2.0, 10.0), Vec3::new(1.0, 5.0, 12.0));
+    let visible_side: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(11.0, 2.0, -4.0), Vec3::new(13.0, 5.0, -2.0));
+    assert!(hiz.is_bounds_occluded(hidden_box, &vp, 0.3));
+    assert!(!hiz.is_bounds_occluded(visible_front, &vp, 0.3));
+    assert!(!hiz.is_bounds_occluded(visible_side, &vp, 0.3));
+    let car_mesh: Mesh3D = Mesh3D::sports_car("nanite_car", PbrMaterial::default());
+    let dag: NaniteClusterDag = NaniteClusterDag::from_mesh(&car_mesh);
+    assert!(!dag.get_nodes().is_empty());
+    let hidden_tr: Transform3D = Transform3D::new(Vec3::new(0.0, 2.5, -5.0), 0.0, Vec3::splat(0.6));
+    let cut_ctx_hidden: NaniteCutContext<'_> = NaniteCutContext::for_object(
+        (cam.get_position(), frustum),
+        (hidden_tr.to_mat4(), vp, hidden_tr.normal_mat3()),
+        true,
+        (311.0, 0.3, 640.0, 360.0),
+        car_mesh.get_indices().len(),
+    )
+    .with_hiz(Some(&hiz));
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let hidden_stats: NaniteCutStats = dag.select_cut(&cut_ctx_hidden, &mut ranges);
+    assert!(hidden_stats.get_clusters_hiz_culled() > 0);
+    let visible_tr: Transform3D =
+        Transform3D::new(Vec3::new(0.0, 2.5, 11.0), 0.0, Vec3::splat(1.0));
+    let cut_ctx_vis: NaniteCutContext<'_> = NaniteCutContext::for_object(
+        (cam.get_position(), frustum),
+        (visible_tr.to_mat4(), vp, visible_tr.normal_mat3()),
+        true,
+        (311.0, 0.3, 640.0, 360.0),
+        car_mesh.get_indices().len(),
+    )
+    .with_hiz(Some(&hiz));
+    let vis_stats: NaniteCutStats = dag.select_cut(&cut_ctx_vis, &mut ranges);
+    assert!(vis_stats.get_clusters_drawn() > 0);
+    assert!(!ranges.is_empty());
+}
+
+#[test]
+fn engine3d_ue5_lumen_radiance_cache_and_motion_vector_probe_reprojection_work() {
+    let mut cache: LumenRadianceCache = LumenRadianceCache::default();
+    let sun_a: Vec3 = Vec3::new(0.4, 0.8, 0.4).normalize();
+    let cam_pos: Vec3 = Vec3::new(0.0, 5.0, 15.0);
+    let surf_pos: Vec3 = Vec3::new(2.0, 1.0, 0.0);
+    let surf_n: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    cache.begin_frame(sun_a);
+    assert!(cache.lookup(surf_pos, surf_n, cam_pos).is_none());
+    cache.accumulate_sample(
+        surf_pos,
+        surf_n,
+        cam_pos,
+        Vec3::new(0.8, 0.4, 0.2),
+        0.9,
+        1.0,
+    );
+    cache.accumulate_sample(
+        surf_pos,
+        surf_n,
+        cam_pos,
+        Vec3::new(0.4, 0.6, 0.4),
+        0.7,
+        0.8,
+    );
+    let (irrad, ao, vis): (Vec3, f32, f32) = cache.lookup(surf_pos, surf_n, cam_pos).unwrap();
+    assert!((irrad.get_x() - 0.6).abs() < 0.05);
+    assert!((ao - 0.8).abs() < 0.05);
+    assert!((vis - 0.9).abs() < 0.05);
+    assert!(cache.stats().get_active_cells() >= 1);
+    let sun_b: Vec3 = Vec3::new(-0.8, 0.5, -0.3).normalize();
+    cache.begin_frame(sun_b);
+    assert!(cache.lookup(surf_pos, surf_n, cam_pos).is_none());
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let config_spec: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &config_spec);
+    let stats0: RenderStats3D = renderer.get_last_stats();
+    assert!(stats0.get_lumen_cache_cells() > 0);
+    assert!(stats0.get_active_local_lights() > 0);
+    world.step_simulation(1.0 / 60.0, &input, &actions);
+    world.ensure_bvh();
+    let _: ImageBuffer = renderer.render_world(&mut world, 480, 270, &config_spec);
+    let stats1: RenderStats3D = renderer.get_last_stats();
+    assert!(stats1.get_probe_reproj_hits() > 0);
+    assert!(stats1.get_rays_traced() < stats0.get_rays_traced());
+}
+
+#[test]
+fn engine3d_ue5_clustered_lighting_vsm_and_niagara_3d_work() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let cam: Camera3D = world.get_camera();
+    let mut grid: LightClusterGrid3D = LightClusterGrid3D::default();
+    grid.build_clusters(
+        &cam,
+        16.0 / 9.0,
+        world.get_point_lights().as_slice(),
+        world.get_spot_lights().as_slice(),
+    );
+    assert!(grid.has_active_lights());
+    assert!(grid.get_total_assignments() > 0);
+    let lit_pos: Vec3 = Vec3::new(0.0, 0.2, 1.0);
+    let lit_n: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    let lit_rad: Vec3 = grid.evaluate_irradiance_fast(lit_pos, lit_n, (0.5, 0.6, 17.5));
+    let full_rad: Vec3 = grid.evaluate_pixel(
+        lit_pos,
+        lit_n,
+        Vec3::new(0.0, 0.4, 0.9).normalize(),
+        (Vec3::splat(0.8), Vec3::splat(0.04), 0.16, 0.8),
+        (0.5, 0.6, 17.5),
+    );
+    assert!(lit_rad.get_x() + lit_rad.get_y() + lit_rad.get_z() > 0.0);
+    assert!(full_rad.get_x() + full_rad.get_y() + full_rad.get_z() > 0.0);
+    let mut vsm: VirtualShadowMap = VirtualShadowMap::default();
+    vsm.update_from_world(&world);
+    let rebuilds_after_first: u64 = vsm.get_static_rebuilds();
+    assert!(rebuilds_after_first >= 1);
+    vsm.update_from_world(&world);
+    assert!(vsm.get_static_cache_hits() >= 1);
+    assert_eq!(vsm.get_static_rebuilds(), rebuilds_after_first);
+    let sun_dir: Vec3 = world.get_sun().get_direction();
+    let vis_val: f32 = vsm.sample_visibility(Vec3::new(0.0, 0.1, 6.0), lit_n, sun_dir);
+    assert!((0.20..=1.0).contains(&vis_val));
+    let mut niagara: NiagaraSystem3D = NiagaraSystem3D::with_capacity(64);
+    let mut cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+    cfg.set_origin(Vec3::new(0.0, 2.0, 6.0));
+    cfg.set_base_velocity(Vec3::new(0.0, -4.0, 0.0));
+    niagara.emit_burst(16, &cfg);
+    assert_eq!(niagara.get_active_count(), 16);
+    let still_alive: usize = niagara.update(0.1, 0.0);
+    assert!(still_alive > 0);
+    let vp: Mat4 = cam.view_projection(16.0 / 9.0);
+    let mut depth_clear: Vec<f32> = vec![0.0; 160 * 90];
+    let mut rgba: Vec<u8> = vec![0; 160 * 90 * 4];
+    let drawn_clear: usize =
+        niagara.composite_depth_tested(&vp, 75.0, (160, 90), &depth_clear, &mut rgba);
+    assert!(drawn_clear > 0);
+    depth_clear.fill(10.0);
+    let drawn_occluded: usize =
+        niagara.composite_depth_tested(&vp, 75.0, (160, 90), &depth_clear, &mut rgba);
+    assert_eq!(drawn_occluded, 0);
+    let _: usize = world.emit_particles_3d(&cfg, 8);
+    assert!(world.get_niagara().get_active_count() >= 8);
+}
+
+#[test]
+fn engine3d_ue5_tsr_governor_rdg_gpu_shaders_chaos_and_skinning_work() {
+    let mut world: World3D = World3D::create_dense_open_world_city(2);
+    assert!(world.get_objects().len() > 80);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    cfg.set_resolution_scale(0.65);
+    cfg.set_upscaler(UpscalerMode::Tsr);
+    let tsr_f0: ImageBuffer = renderer.render_world_tsr(&mut world, 640, 360, &cfg);
+    assert_eq!(tsr_f0.get_width(), 640);
+    assert_eq!(tsr_f0.get_height(), 360);
+    assert_eq!(tsr_f0.get_pixels().len(), 640 * 360 * 4);
+    assert!(
+        tsr_f0
+            .get_pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px: &[u8; 4]| px[3] == 255)
+    );
+    let stats_dense: RenderStats3D = renderer.get_last_stats();
+    assert!(stats_dense.get_hiz_culled_objects() > 0);
+    let mut gov_cfg: RenderQualityConfig =
+        RenderQualityConfig::for_target_hz(QualityPreset::High, 120.0);
+    gov_cfg.set_resolution_scale(1.0);
+    let mut last_tele: FramePacingTelemetry3D = FramePacingTelemetry3D::default();
+    for _ in 0..12 {
+        last_tele = renderer.apply_frame_pacing_feedback(15.0, &mut gov_cfg);
+    }
+    assert!(gov_cfg.get_resolution_scale() < 1.0);
+    assert!(last_tele.get_budget_utilization() > 1.0);
+    let schedule: RenderGraphSchedule3D = renderer.compile_frame_graph(1280, 720, &cfg);
+    assert!(!schedule.get_ordered_passes().is_empty());
+    assert!(schedule.get_aliased_peak_bytes() <= schedule.get_unaliased_bytes());
+    let mut rdg_dead: RenderGraph3D = RenderGraph3D::default();
+    let res_a: usize = rdg_dead.declare_resource("gbuffer_a", 1_048_576, false);
+    let res_dead: usize = rdg_dead.declare_resource("unused_tmp", 2_097_152, false);
+    let res_out: usize = rdg_dead.declare_resource("swapchain", 1_048_576, true);
+    let _: usize = rdg_dead.add_pass(
+        RenderPassKind3D::LumenGlobalIllumination,
+        "dead_pass",
+        &[],
+        &[res_dead],
+    );
+    let _: usize = rdg_dead.add_pass(
+        RenderPassKind3D::DeferredGBufferPbr,
+        "main_a",
+        &[],
+        &[res_a],
+    );
+    let _: usize = rdg_dead.add_pass(
+        RenderPassKind3D::HudCompositePresent,
+        "present",
+        &[res_a],
+        &[res_out],
+    );
+    let dead_sched: RenderGraphSchedule3D = rdg_dead.compile();
+    assert_eq!(dead_sched.get_culled_pass_count(), 1);
+    for lang in [
+        GpuShaderLanguage3D::Wgsl,
+        GpuShaderLanguage3D::Msl,
+        GpuShaderLanguage3D::GlslEs3,
+        GpuShaderLanguage3D::Hlsl,
+    ] {
+        assert!(!lang.primary_pbr_shader_source().is_empty());
+    }
+    let packet: GpuFramePacket3D =
+        GpuFramePacket3D::build_from_world(&world, 640, 360, &cfg, Mat4::identity());
+    assert!(!packet.get_batches().is_empty());
+    assert!(packet.get_batches().len() < packet.get_instances().len());
+    let mut phys: PhysicsWorld3D = PhysicsWorld3D::default();
+    let box_idx: usize = phys.add_body(RigidBody3D::dynamic_box(
+        Vec3::new(0.0, 0.5, 0.0),
+        Vec3::splat(0.5),
+        1.0,
+    ));
+    for _ in 0..45 {
+        let _: usize = phys.step(1.0 / 60.0);
+    }
+    assert_eq!(phys.awake_body_count(), 0);
+    phys.get_mut_bodies()[box_idx].apply_impulse(Vec3::new(0.0, 8.0, 0.0));
+    assert_eq!(phys.awake_body_count(), 1);
+    let mut rig: SkeletonRig3D = SkeletonRig3D::default();
+    let _: usize = rig.add_joint("root", None, Transform3D::default());
+    let _: usize = rig.add_joint(
+        "tip",
+        Some(0),
+        Transform3D::new(Vec3::new(0.0, 2.0, 0.0), 0.0, Vec3::splat(1.0)),
+    );
+    let bind_verts: [Vertex3D; 2] = [
+        Vertex3D::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+    ];
+    let weights: [SkinWeight3D; 2] = [
+        SkinWeight3D::new([0, 1, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+        SkinWeight3D::new([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]),
+    ];
+    let world_mats: [Mat4; 2] = [
+        Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.0)).to_mat4(),
+        Transform3D::new(Vec3::new(0.0, 4.0, 0.0), 0.0, Vec3::splat(1.0)).to_mat4(),
+    ];
+    let mut skinned: Vec<Vertex3D> = Vec::new();
+    rig.skin_vertices_into(&bind_verts, &weights, &world_mats, &mut skinned);
+    assert_eq!(skinned.len(), 2);
+    assert!((skinned[1].get_position().get_y() - 2.0).abs() < 1e-4);
+    let bvh_hit: Option<RayHit3D> = world.raycast_solid_meshes(
+        Vec3::new(0.0, 4.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        40.0,
+        world.vehicle_index(),
+    );
+    assert!(bvh_hit.is_some());
+}
+
+#[test]
+fn game_engine3d_round2_parallel_geom_swar_tsr_determinism_and_auto_exposure() {
+    let mut world_a: World3D = World3D::create_dense_open_world_city(3);
+    let mut world_b: World3D = world_a.clone();
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    cfg.set_anti_aliasing(AntiAliasingMode::Tsr);
+    cfg.set_resolution_scale(0.67);
+    let mut ren_a: Renderer3D = Renderer3D::default();
+    let mut ren_b: Renderer3D = Renderer3D::default();
+    let img_a0: ImageBuffer = ren_a.render_world_tsr(&mut world_a, 640, 360, &cfg);
+    let img_b0: ImageBuffer = ren_b.render_world_tsr(&mut world_b, 640, 360, &cfg);
+    assert_eq!(img_a0.get_pixels(), img_b0.get_pixels());
+    assert!(ren_a.get_last_stats().get_visible_objects() >= 48);
+    let img_a1: ImageBuffer = ren_a.render_world_tsr(&mut world_a, 640, 360, &cfg);
+    let img_b1: ImageBuffer = ren_b.render_world_tsr(&mut world_b, 640, 360, &cfg);
+    assert_eq!(img_a1.get_pixels(), img_b1.get_pixels());
+    let mut exp_world: World3D = World3D::create_open_world_city();
+    let exp_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let mut exp_ren: Renderer3D = Renderer3D::default();
+    let _: f32 = exp_world.apply_atmosphere_preset(3);
+    for _ in 0..8_usize {
+        let _: ImageBuffer = exp_ren.render_world(&mut exp_world, 320, 180, &exp_cfg);
+    }
+    let night_exp: f32 = exp_ren.get_adapted_exposure();
+    assert!(night_exp > 1.01);
+    exp_ren.invalidate_taa_history();
+    assert!((exp_ren.get_adapted_exposure() - 1.0).abs() < 1e-5);
+    let _: f32 = exp_world.apply_atmosphere_preset(2);
+    for _ in 0..8_usize {
+        let _: ImageBuffer = exp_ren.render_world(&mut exp_world, 320, 180, &exp_cfg);
+    }
+    let noon_exp: f32 = exp_ren.get_adapted_exposure();
+    assert!(noon_exp < night_exp);
+}
+
+#[test]
+fn game_engine3d_round2_supercar_ai_traffic_and_rainy_night_atmosphere() {
+    let car: Mesh3D = Mesh3D::sports_car("test_gt", PbrMaterial::default());
+    assert!(car.get_is_closed());
+    assert!(car.get_indices().len() >= 100);
+    let mut world: World3D = World3D::create_open_world_city();
+    assert_eq!(world.traffic_vehicle_count(), 4);
+    let ai_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "ai_traffic_0")
+        .unwrap();
+    let initial_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let v_idx: usize = world.vehicle_index().unwrap();
+    let initial_car_z: f32 = world.get_objects()[v_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let actions: ActionMap = ActionMap::default();
+    for _ in 0..10_usize {
+        world.step_simulation(0.05, &input, &actions);
+    }
+    let moved_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let moved_car_z: f32 = world.get_objects()[v_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!((moved_ai_z - initial_ai_z).abs() > 1.0);
+    assert!(moved_car_z < initial_car_z - 5.0);
+    let rain_hour: f32 = world.apply_atmosphere_preset(1);
+    assert!(rain_hour > 20.0);
+    assert_eq!(world.get_atmosphere_preset(), 1);
+    assert!(world.get_niagara().get_active_count() > 0);
 }

@@ -74,14 +74,16 @@ impl Transform3D {
     ///
     /// - `Self` - Interpolated transform.
     #[must_use]
-    pub fn lerp(self, other: Self, t: f32) -> Self {
-        let k: f32 = t.clamp(0.0, 1.0);
+    pub fn lerp(self, other: Self, blend_factor: f32) -> Self {
+        let entry_index: f32 = blend_factor.clamp(0.0, 1.0);
         Self {
-            position: self.get_position().lerp(other.get_position(), k),
-            yaw_rad: self.get_yaw_rad() + (other.get_yaw_rad() - self.get_yaw_rad()) * k,
-            pitch_rad: self.get_pitch_rad() + (other.get_pitch_rad() - self.get_pitch_rad()) * k,
-            roll_rad: self.get_roll_rad() + (other.get_roll_rad() - self.get_roll_rad()) * k,
-            scale: self.get_scale().lerp(other.get_scale(), k),
+            position: self.get_position().lerp(other.get_position(), entry_index),
+            yaw_rad: self.get_yaw_rad() + (other.get_yaw_rad() - self.get_yaw_rad()) * entry_index,
+            pitch_rad: self.get_pitch_rad()
+                + (other.get_pitch_rad() - self.get_pitch_rad()) * entry_index,
+            roll_rad: self.get_roll_rad()
+                + (other.get_roll_rad() - self.get_roll_rad()) * entry_index,
+            scale: self.get_scale().lerp(other.get_scale(), entry_index),
         }
     }
 
@@ -97,14 +99,18 @@ impl Transform3D {
     ///
     /// - `Self` - Shortest-arc interpolated transform.
     #[must_use]
-    pub fn lerp_shortest_angle(self, other: Self, t: f32) -> Self {
-        let k: f32 = t.clamp(0.0, 1.0);
+    pub fn lerp_shortest_angle(self, other: Self, blend_factor: f32) -> Self {
+        let entry_index: f32 = blend_factor.clamp(0.0, 1.0);
         Self {
-            position: self.get_position().lerp(other.get_position(), k),
-            yaw_rad: Self::lerp_angle_rad(self.get_yaw_rad(), other.get_yaw_rad(), k),
-            pitch_rad: Self::lerp_angle_rad(self.get_pitch_rad(), other.get_pitch_rad(), k),
-            roll_rad: Self::lerp_angle_rad(self.get_roll_rad(), other.get_roll_rad(), k),
-            scale: self.get_scale().lerp(other.get_scale(), k),
+            position: self.get_position().lerp(other.get_position(), entry_index),
+            yaw_rad: Self::lerp_angle_rad(self.get_yaw_rad(), other.get_yaw_rad(), entry_index),
+            pitch_rad: Self::lerp_angle_rad(
+                self.get_pitch_rad(),
+                other.get_pitch_rad(),
+                entry_index,
+            ),
+            roll_rad: Self::lerp_angle_rad(self.get_roll_rad(), other.get_roll_rad(), entry_index),
+            scale: self.get_scale().lerp(other.get_scale(), entry_index),
         }
     }
 
@@ -120,11 +126,11 @@ impl Transform3D {
     ///
     /// - `f32` - Interpolated angle in radians.
     #[must_use]
-    fn lerp_angle_rad(a: f32, b: f32, k: f32) -> f32 {
-        let diff: f32 = b - a;
+    fn lerp_angle_rad(alpha_val: f32, blue_val: f32, entry_index: f32) -> f32 {
+        let diff: f32 = blue_val - alpha_val;
         let raw: f32 = diff - (diff / TAU).floor() * TAU;
         let delta: f32 = if raw > PI { raw - TAU } else { raw };
-        a + delta * k
+        alpha_val + delta * entry_index
     }
 
     /// Converts this TRS transform into a column-major `Mat4`.
@@ -197,22 +203,22 @@ impl Transform3D {
     ///
     /// - `Vec3` - Rotated vector.
     #[must_use]
-    fn rotate_vec(&self, v: Vec3) -> Vec3 {
+    fn rotate_vec(&self, vec_value: Vec3) -> Vec3 {
         let pitch: f32 = self.get_pitch_rad();
         let roll: f32 = self.get_roll_rad();
         let yaw: f32 = self.get_yaw_rad();
         let (cy, sy): (f32, f32) = (yaw.cos(), yaw.sin());
         if pitch.abs() < 1e-6 && roll.abs() < 1e-6 {
             return Vec3::new(
-                v.get_x() * cy + v.get_z() * sy,
-                v.get_y(),
-                -v.get_x() * sy + v.get_z() * cy,
+                vec_value.get_x() * cy + vec_value.get_z() * sy,
+                vec_value.get_y(),
+                -vec_value.get_x() * sy + vec_value.get_z() * cy,
             );
         }
         let (cr, sr): (f32, f32) = (roll.cos(), roll.sin());
-        let x1: f32 = v.get_x() * cr - v.get_y() * sr;
-        let y1: f32 = v.get_x() * sr + v.get_y() * cr;
-        let z1: f32 = v.get_z();
+        let x1: f32 = vec_value.get_x() * cr - vec_value.get_y() * sr;
+        let y1: f32 = vec_value.get_x() * sr + vec_value.get_y() * cr;
+        let z1: f32 = vec_value.get_z();
         let (cp, sp): (f32, f32) = (pitch.cos(), pitch.sin());
         let x2: f32 = x1;
         let y2: f32 = y1 * cp - z1 * sp;
@@ -231,12 +237,12 @@ impl Transform3D {
     ///
     /// - `Vec3` - World-space point.
     #[must_use]
-    pub fn transform_point(&self, p: Vec3) -> Vec3 {
-        let sc: Vec3 = self.get_scale();
+    pub fn transform_point(&self, vec_value: Vec3) -> Vec3 {
+        let direction_vec: Vec3 = self.get_scale();
         let scaled: Vec3 = Vec3::new(
-            p.get_x() * sc.get_x(),
-            p.get_y() * sc.get_y(),
-            p.get_z() * sc.get_z(),
+            vec_value.get_x() * direction_vec.get_x(),
+            vec_value.get_y() * direction_vec.get_y(),
+            vec_value.get_z() * direction_vec.get_z(),
         );
         self.rotate_vec(scaled).add(self.get_position())
     }
@@ -252,23 +258,259 @@ impl Transform3D {
     ///
     /// - `Vec3` - World-space unit normal.
     #[must_use]
-    pub fn transform_normal(&self, n: Vec3) -> Vec3 {
-        self.rotate_vec(n).normalize()
+    pub fn transform_normal(&self, vec_value: Vec3) -> Vec3 {
+        self.rotate_vec(vec_value).normalize()
     }
 
-    /// Transforms a local `Aabb3D` into an enclosing world-space `Aabb3D` using Arvo's 18-multiply method (zero 8-corner loop, zero per-corner trigonometry).
+    /// Transforms a local `AxisAlignedBox3D` into an enclosing world-space `AxisAlignedBox3D` using Arvo's 18-multiply method (zero 8-corner loop, zero per-corner trigonometry).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Transform reference.
-    /// - `Aabb3D` - Local bounding box.
+    /// - `AxisAlignedBox3D` - Local bounding box.
     ///
     /// # Returns
     ///
-    /// - `Aabb3D` - Enclosing world-space bounding box.
+    /// - `AxisAlignedBox3D` - Enclosing world-space bounding box.
     #[must_use]
-    pub fn transform_aabb(&self, local: Aabb3D) -> Aabb3D {
-        self.to_mat4().transform_aabb(local)
+    pub fn transform_bounds(&self, local: AxisAlignedBox3D) -> AxisAlignedBox3D {
+        self.to_mat4().transform_bounds(local)
+    }
+
+    /// Converts a local-space `AxisAlignedBox3D` into a tight world-space oriented bounding box (`OrientedBox3D`) preserving rotation and non-uniform scale without axis-aligned bounding box corner inflation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Transform reference.
+    /// - `AxisAlignedBox3D` - Local-space bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `OrientedBox3D` - Oriented bounding box in world space.
+    #[must_use]
+    pub fn to_oriented_box(&self, local: AxisAlignedBox3D) -> OrientedBox3D {
+        let local_center: Vec3 = local.get_min().add(local.get_max()).scale(0.5);
+        let local_half: Vec3 = local.get_max().sub(local.get_min()).scale(0.5);
+        let vec_value: Vec3 = self.get_scale();
+        let center: Vec3 = self.transform_point(local_center);
+        let ax: Vec3 = self.rotate_vec(Vec3::new(1.0, 0.0, 0.0)).normalize();
+        let ay: Vec3 = self.rotate_vec(Vec3::new(0.0, 1.0, 0.0)).normalize();
+        let az: Vec3 = self.rotate_vec(Vec3::new(0.0, 0.0, 1.0)).normalize();
+        let half_extents: Vec3 = Vec3::new(
+            (local_half.get_x() * vec_value.get_x()).abs().max(1e-4),
+            (local_half.get_y() * vec_value.get_y()).abs().max(1e-4),
+            (local_half.get_z() * vec_value.get_z()).abs().max(1e-4),
+        );
+        OrientedBox3D::new(center, [ax, ay, az], half_extents)
+    }
+}
+
+/// Exact oriented bounding box and 13-axis SAT triangle intersection helpers for `OrientedBox3D`.
+impl OrientedBox3D {
+    /// Constructs an axis-aligned `OrientedBox3D` from a world-space `AxisAlignedBox3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - World-space axis-aligned bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent world-space `OrientedBox3D`.
+    #[must_use]
+    pub fn from_bounds(bounds_rect: AxisAlignedBox3D) -> Self {
+        let center: Vec3 = bounds_rect.get_min().add(bounds_rect.get_max()).scale(0.5);
+        let half: Vec3 = bounds_rect.get_max().sub(bounds_rect.get_min()).scale(0.5);
+        Self::new(
+            center,
+            [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ],
+            Vec3::new(
+                half.get_x().abs().max(1e-4),
+                half.get_y().abs().max(1e-4),
+                half.get_z().abs().max(1e-4),
+            ),
+        )
+    }
+
+    /// Computes the tightest enclosing world-space `AxisAlignedBox3D` for broadphase culling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Oriented bounding box reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AxisAlignedBox3D` - Enclosing world-space axis-aligned bounding box.
+    #[must_use]
+    pub fn to_world_bounds(&self) -> AxisAlignedBox3D {
+        let vec_value: Vec3 = self.get_center();
+        let axes: [Vec3; 3] = self.get_axes();
+        let height_val: Vec3 = self.get_half_extents();
+        let ex: f32 = axes[0].get_x().abs() * height_val.get_x()
+            + axes[1].get_x().abs() * height_val.get_y()
+            + axes[2].get_x().abs() * height_val.get_z();
+        let ey: f32 = axes[0].get_y().abs() * height_val.get_x()
+            + axes[1].get_y().abs() * height_val.get_y()
+            + axes[2].get_y().abs() * height_val.get_z();
+        let ez: f32 = axes[0].get_z().abs() * height_val.get_x()
+            + axes[1].get_z().abs() * height_val.get_y()
+            + axes[2].get_z().abs() * height_val.get_z();
+        let ext: Vec3 = Vec3::new(ex, ey, ez);
+        AxisAlignedBox3D::new(vec_value.sub(ext), vec_value.add(ext))
+    }
+
+    /// Tests exact 13-axis Akenine-Möller SAT intersection between this `OrientedBox3D` and a world-space triangle `(w0, w1, w2)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Oriented bounding box reference.
+    /// - `Vec3` - Triangle vertex 0 in world space.
+    /// - `Vec3` - Triangle vertex 1 in world space.
+    /// - `Vec3` - Triangle vertex 2 in world space.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Vec3, f32, Vec3)>` - `(world_outward_normal, penetration_depth, world_contact_point)` when intersecting.
+    #[must_use]
+    pub fn intersect_triangle_world(
+        &self,
+        w0: Vec3,
+        w1: Vec3,
+        w2: Vec3,
+    ) -> Option<(Vec3, f32, Vec3)> {
+        let vec_value: Vec3 = self.get_center();
+        let axes: [Vec3; 3] = self.get_axes();
+        let height_val: Vec3 = self.get_half_extents();
+        let d0: Vec3 = w0.sub(vec_value);
+        let d1: Vec3 = w1.sub(vec_value);
+        let d2: Vec3 = w2.sub(vec_value);
+        let v0: Vec3 = Vec3::new(d0.dot(axes[0]), d0.dot(axes[1]), d0.dot(axes[2]));
+        let v1: Vec3 = Vec3::new(d1.dot(axes[0]), d1.dot(axes[1]), d1.dot(axes[2]));
+        let v2: Vec3 = Vec3::new(d2.dot(axes[0]), d2.dot(axes[1]), d2.dot(axes[2]));
+        let min_x: f32 = v0.get_x().min(v1.get_x()).min(v2.get_x());
+        let max_x: f32 = v0.get_x().max(v1.get_x()).max(v2.get_x());
+        if min_x >= height_val.get_x() || max_x <= -height_val.get_x() {
+            return None;
+        }
+        let min_y: f32 = v0.get_y().min(v1.get_y()).min(v2.get_y());
+        let max_y: f32 = v0.get_y().max(v1.get_y()).max(v2.get_y());
+        if min_y >= height_val.get_y() || max_y <= -height_val.get_y() {
+            return None;
+        }
+        let min_z: f32 = v0.get_z().min(v1.get_z()).min(v2.get_z());
+        let max_z: f32 = v0.get_z().max(v1.get_z()).max(v2.get_z());
+        if min_z >= height_val.get_z() || max_z <= -height_val.get_z() {
+            return None;
+        }
+        let mut best_pen: f32 = f32::INFINITY;
+        let mut best_local_n: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+        let box_axes: [(f32, f32, f32, Vec3); 3] = [
+            (min_x, max_x, height_val.get_x(), Vec3::new(1.0, 0.0, 0.0)),
+            (min_y, max_y, height_val.get_y(), Vec3::new(0.0, 1.0, 0.0)),
+            (min_z, max_z, height_val.get_z(), Vec3::new(0.0, 0.0, 1.0)),
+        ];
+        for (t_min, t_max, half_e, axis) in box_axes {
+            let pen: f32 = (half_e - t_min).min(t_max + half_e);
+            if pen <= 1e-6 {
+                return None;
+            }
+            if pen < best_pen {
+                best_pen = pen;
+                best_local_n = if t_min + t_max > 0.0 {
+                    axis.scale(-1.0)
+                } else {
+                    axis
+                };
+            }
+        }
+        let e0: Vec3 = v1.sub(v0);
+        let e1: Vec3 = v2.sub(v1);
+        let e2: Vec3 = v0.sub(v2);
+        let face_raw: Vec3 = e0.cross(v2.sub(v0));
+        let face_len_sq: f32 = face_raw.length_sq();
+        if face_len_sq > 1e-12 {
+            let face_n: Vec3 = face_raw.scale(1.0 / face_len_sq.sqrt());
+            let dist: f32 = face_n.dot(v0);
+            let red_val: f32 = height_val.get_x() * face_n.get_x().abs()
+                + height_val.get_y() * face_n.get_y().abs()
+                + height_val.get_z() * face_n.get_z().abs();
+            let pen: f32 = red_val - dist.abs();
+            if pen <= 1e-6 {
+                return None;
+            }
+            if pen < best_pen {
+                best_pen = pen;
+                best_local_n = if dist > 0.0 {
+                    face_n.scale(-1.0)
+                } else {
+                    face_n
+                };
+            }
+        }
+        let edges: [Vec3; 3] = [e0, e1, e2];
+        let unit_axes: [Vec3; 3] = [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        for edge in edges {
+            for u_axis in unit_axes {
+                let raw_a: Vec3 = edge.cross(u_axis);
+                let len_sq: f32 = raw_a.length_sq();
+                if len_sq <= 1e-10 {
+                    continue;
+                }
+                let axis: Vec3 = raw_a.scale(1.0 / len_sq.sqrt());
+                let p0: f32 = v0.dot(axis);
+                let p1: f32 = v1.dot(axis);
+                let p2: f32 = v2.dot(axis);
+                let t_min: f32 = p0.min(p1).min(p2);
+                let t_max: f32 = p0.max(p1).max(p2);
+                let radius_val: f32 = height_val.get_x() * axis.get_x().abs()
+                    + height_val.get_y() * axis.get_y().abs()
+                    + height_val.get_z() * axis.get_z().abs();
+                if t_min >= radius_val || t_max <= -radius_val {
+                    return None;
+                }
+                let pen: f32 = (radius_val - t_min).min(t_max + radius_val);
+                if pen <= 1e-6 {
+                    return None;
+                }
+                if pen < best_pen {
+                    best_pen = pen;
+                    best_local_n = if t_min + t_max > 0.0 {
+                        axis.scale(-1.0)
+                    } else {
+                        axis
+                    };
+                }
+            }
+        }
+        let tri_center: Vec3 = v0.add(v1).add(v2).scale(1.0 / 3.0);
+        let local_contact: Vec3 = Vec3::new(
+            tri_center
+                .get_x()
+                .clamp(-height_val.get_x(), height_val.get_x()),
+            tri_center
+                .get_y()
+                .clamp(-height_val.get_y(), height_val.get_y()),
+            tri_center
+                .get_z()
+                .clamp(-height_val.get_z(), height_val.get_z()),
+        );
+        let world_n: Vec3 = axes[0]
+            .scale(best_local_n.get_x())
+            .add(axes[1].scale(best_local_n.get_y()))
+            .add(axes[2].scale(best_local_n.get_z()))
+            .normalize();
+        let world_contact: Vec3 = vec_value
+            .add(axes[0].scale(local_contact.get_x()))
+            .add(axes[1].scale(local_contact.get_y()))
+            .add(axes[2].scale(local_contact.get_z()));
+        Some((world_n, best_pen, world_contact))
     }
 }
 
@@ -511,26 +753,26 @@ impl DirectionalLight3D {
     /// - `Self` - Updated atmospheric directional light.
     #[must_use]
     pub fn from_time_of_day(hour: f32) -> Self {
-        let h: f32 = hour.rem_euclid(24.0);
-        let elev_angle: f32 = ((h - 6.0) / 12.0 * PI).clamp(-0.35, 3.49);
+        let height_val: f32 = hour.rem_euclid(24.0);
+        let elev_angle: f32 = ((height_val - 6.0) / 12.0 * PI).clamp(-0.35, 3.49);
         let sun_y: f32 = elev_angle.sin();
         let sun_x: f32 = elev_angle.cos();
         let dir: Vec3 = Vec3::new(sun_x * 0.85, sun_y.max(0.18), 0.52).normalize();
-        if (7.5..=16.5).contains(&h) {
+        if (7.5..=16.5).contains(&height_val) {
             Self {
                 direction: dir,
                 color: Vec3::new(2.2, 2.08, 1.92),
                 sky_zenith: Vec3::new(0.14, 0.34, 0.72),
                 sky_horizon: Vec3::new(0.62, 0.78, 0.94),
-                time_of_day: h,
+                time_of_day: height_val,
             }
-        } else if (5.5..7.5).contains(&h) || (16.5..19.5).contains(&h) {
+        } else if (5.5..7.5).contains(&height_val) || (16.5..19.5).contains(&height_val) {
             Self {
                 direction: dir,
                 color: Vec3::new(2.4, 1.35, 0.72),
                 sky_zenith: Vec3::new(0.15, 0.14, 0.38),
                 sky_horizon: Vec3::new(0.92, 0.45, 0.28),
-                time_of_day: h,
+                time_of_day: height_val,
             }
         } else {
             Self {
@@ -538,7 +780,7 @@ impl DirectionalLight3D {
                 color: Vec3::new(0.55, 0.68, 1.15),
                 sky_zenith: Vec3::new(0.02, 0.03, 0.09),
                 sky_horizon: Vec3::new(0.08, 0.11, 0.24),
-                time_of_day: h,
+                time_of_day: height_val,
             }
         }
     }
@@ -586,6 +828,11 @@ impl Default for World3D {
             imported_model_count: 0,
             camera_mode: 0,
             camera_orbit_rad: 0.4,
+            point_lights: Vec::new(),
+            spot_lights: Vec::new(),
+            niagara: NiagaraSystem3D::default(),
+            atmosphere_preset: 0,
+            traffic_vehicles: Vec::new(),
         }
     }
 }
@@ -630,13 +877,13 @@ impl World3D {
         material: PbrMaterial,
         ray_trace_caster: bool,
     ) -> usize {
-        let local_bounds: Aabb3D = self
+        let local_bounds: AxisAlignedBox3D = self
             .get_mesh_library()
             .get(mesh_id)
-            .and_then(|c: &MeshLodChain| c.get_levels().first())
+            .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
             .map(Mesh3D::get_bounds)
-            .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-        let world_bounds: Aabb3D = transform.transform_aabb(local_bounds);
+            .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+        let world_bounds: AxisAlignedBox3D = transform.transform_bounds(local_bounds);
         let cs: f32 = self.get_chunk_size().max(8.0);
         let pos: Vec3 = transform.get_position();
         let chunk_coord: (i32, i32) = (
@@ -723,13 +970,13 @@ impl World3D {
         else {
             return false;
         };
-        let local_bounds: Aabb3D = self
+        let local_bounds: AxisAlignedBox3D = self
             .get_mesh_library()
             .get(mesh_id)
-            .and_then(|c: &MeshLodChain| c.get_levels().first())
+            .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
             .map(Mesh3D::get_bounds)
-            .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-        let world_bounds: Aabb3D = transform.transform_aabb(local_bounds);
+            .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+        let world_bounds: AxisAlignedBox3D = transform.transform_bounds(local_bounds);
         if let Some(obj) = self.get_mut_objects().get_mut(obj_idx) {
             obj.set_transform(transform);
             obj.set_world_bounds(world_bounds);
@@ -771,15 +1018,20 @@ impl World3D {
     ) -> Result<ImportedModel3D, String> {
         let imported: ImportedModel3D = ModelImporter3D::import(format, source, fallback_material)?;
         let model_name: String = imported.get_name().clone();
-        for (i, chain) in imported.get_meshes().iter().cloned().enumerate() {
+        for (item_index, chain) in imported.get_meshes().iter().cloned().enumerate() {
             let mat: PbrMaterial = chain
                 .get_levels()
                 .first()
                 .map(Mesh3D::get_material)
                 .unwrap_or(fallback_material);
             let mid: usize = self.register_mesh(chain);
-            let obj_idx: usize =
-                self.spawn_object(&format!("{model_name}_{i}"), mid, transform, mat, true);
+            let obj_idx: usize = self.spawn_object(
+                &format!("{model_name}_{item_index}"),
+                mid,
+                transform,
+                mat,
+                true,
+            );
             if let Some(obj) = self.get_mut_objects().get_mut(obj_idx) {
                 obj.set_spin_speed(spin_speed);
             }
@@ -1010,31 +1262,31 @@ impl World3D {
                 }
                 mesh_local_bvhs[mesh_id] = Some(Bvh3D::build(local_tris));
             }
-            let tr: Transform3D = obj.get_transform();
+            let transform_val: Transform3D = obj.get_transform();
             dynamic_instances.push(DynamicRayInstance {
                 obj_idx,
                 mesh_id,
                 world_bounds: obj.get_world_bounds(),
-                inv_model: tr.to_inv_mat4(),
-                normal_basis: tr.normal_mat3(),
+                inv_model: transform_val.to_inv_mat4(),
+                normal_basis: transform_val.normal_mat3(),
                 material: obj.get_material(),
             });
         }
     }
 
-    /// Updates only the inverse-model transform, normal basis, and world AABB of an existing dynamic instance without rebuilding any BVH.
+    /// Updates only the inverse-model transform, normal basis, and world axis-aligned bounding box of an existing dynamic instance without rebuilding any BVH.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable world reference.
     /// - `usize` - Scene object index.
     /// - `Transform3D` - Interpolated world transform.
-    /// - `Aabb3D` - Interpolated world AABB.
+    /// - `AxisAlignedBox3D` - Interpolated world axis-aligned bounding box.
     pub(crate) fn override_dynamic_instance_pose(
         &mut self,
         obj_idx: usize,
         transform: Transform3D,
-        world_bounds: Aabb3D,
+        world_bounds: AxisAlignedBox3D,
     ) {
         let Self {
             dynamic_instances, ..
@@ -1137,16 +1389,16 @@ impl World3D {
             let mut hit_box_mask: u8 = 0;
             let mut check: u8 = rem;
             while check != 0 {
-                let r: usize = check.trailing_zeros() as usize;
+                let red_val: usize = check.trailing_zeros() as usize;
                 check &= check - 1;
-                let orig_r: Vec3 = Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]);
-                let inv_r: Vec3 = Vec3::new(pkt.ix[r], pkt.iy[r], pkt.iz[r]);
+                let orig_r: Vec3 = Vec3::new(pkt.ox[red_val], pkt.oy[red_val], pkt.oz[red_val]);
+                let inv_r: Vec3 = Vec3::new(pkt.ix[red_val], pkt.iy[red_val], pkt.iz[red_val]);
                 if inst
                     .world_bounds
                     .intersect_ray_near(orig_r, inv_r, t_min, t_max)
                     .is_finite()
                 {
-                    hit_box_mask |= 1_u8 << r;
+                    hit_box_mask |= 1_u8 << red_val;
                 }
             }
             if hit_box_mask == 0 {
@@ -1155,24 +1407,28 @@ impl World3D {
             let mut local_pkt: RayPacket4 = *pkt;
             let mut tr_mask: u8 = hit_box_mask;
             while tr_mask != 0 {
-                let r: usize = tr_mask.trailing_zeros() as usize;
+                let radius_val: usize = tr_mask.trailing_zeros() as usize;
                 tr_mask &= tr_mask - 1;
-                let lo: Vec3 = inst
-                    .inv_model
-                    .mul_point3(Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]));
-                let ld: Vec3 = inst
-                    .inv_model
-                    .mul_vec3(Vec3::new(pkt.dx[r], pkt.dy[r], pkt.dz[r]));
+                let lo: Vec3 = inst.inv_model.mul_point3(Vec3::new(
+                    pkt.ox[radius_val],
+                    pkt.oy[radius_val],
+                    pkt.oz[radius_val],
+                ));
+                let ld: Vec3 = inst.inv_model.mul_vec3(Vec3::new(
+                    pkt.dx[radius_val],
+                    pkt.dy[radius_val],
+                    pkt.dz[radius_val],
+                ));
                 let li: Vec3 = Ray3D::safe_inv_vec(ld);
-                local_pkt.ox[r] = lo.get_x();
-                local_pkt.oy[r] = lo.get_y();
-                local_pkt.oz[r] = lo.get_z();
-                local_pkt.dx[r] = ld.get_x();
-                local_pkt.dy[r] = ld.get_y();
-                local_pkt.dz[r] = ld.get_z();
-                local_pkt.ix[r] = li.get_x();
-                local_pkt.iy[r] = li.get_y();
-                local_pkt.iz[r] = li.get_z();
+                local_pkt.ox[radius_val] = lo.get_x();
+                local_pkt.oy[radius_val] = lo.get_y();
+                local_pkt.oz[radius_val] = lo.get_z();
+                local_pkt.dx[radius_val] = ld.get_x();
+                local_pkt.dy[radius_val] = ld.get_y();
+                local_pkt.dz[radius_val] = ld.get_z();
+                local_pkt.ix[radius_val] = li.get_x();
+                local_pkt.iy[radius_val] = li.get_y();
+                local_pkt.iz[radius_val] = li.get_z();
             }
             let dyn_occ: u8 = local_bvh.trace_any_shadow_packet4(
                 &local_pkt,
@@ -1255,10 +1511,10 @@ impl World3D {
         let mut best_t: f32 = t_max;
         let mut best_hit: Option<(f32, Vec3, PbrMaterial)> = static_bvh
             .trace_closest_raw(origin, dir, inv_dir, t_min, t_max)
-            .map(|(st, si): (f32, usize)| {
+            .map(|(node_style, si): (f32, usize)| {
                 let tri: &BvhTriangle = &static_bvh.get_triangles()[si];
-                best_t = st;
-                (st, tri.get_normal(), tri.get_material())
+                best_t = node_style;
+                (node_style, tri.get_normal(), tri.get_material())
             });
         for inst in instances.iter() {
             if !inst
@@ -1322,14 +1578,14 @@ impl World3D {
         );
         let static_tris: &[BvhTriangle] = static_bvh.get_triangles().as_slice();
         let mut out: [Option<(f32, Vec3, PbrMaterial)>; 4] = [None; 4];
-        let mut m: u8 = active_mask;
-        while m != 0 {
-            let r: usize = m.trailing_zeros() as usize;
-            m &= m - 1;
-            let sidx: usize = best_static_idx[r];
+        let mut matrix_elems: u8 = active_mask;
+        while matrix_elems != 0 {
+            let red_val: usize = matrix_elems.trailing_zeros() as usize;
+            matrix_elems &= matrix_elems - 1;
+            let sidx: usize = best_static_idx[red_val];
             if sidx != usize::MAX {
                 let tri: &BvhTriangle = &static_tris[sidx];
-                out[r] = Some((best_t[r], tri.get_normal(), tri.get_material()));
+                out[red_val] = Some((best_t[red_val], tri.get_normal(), tri.get_material()));
             }
         }
         for inst in instances.iter() {
@@ -1339,19 +1595,19 @@ impl World3D {
             let mut hit_box_mask: u8 = 0;
             let mut check: u8 = active_mask;
             while check != 0 {
-                let r: usize = check.trailing_zeros() as usize;
+                let radius_val: usize = check.trailing_zeros() as usize;
                 check &= check - 1;
                 if inst
                     .world_bounds
                     .intersect_ray_near(
-                        Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]),
-                        Vec3::new(pkt.ix[r], pkt.iy[r], pkt.iz[r]),
+                        Vec3::new(pkt.ox[radius_val], pkt.oy[radius_val], pkt.oz[radius_val]),
+                        Vec3::new(pkt.ix[radius_val], pkt.iy[radius_val], pkt.iz[radius_val]),
                         t_min,
-                        best_t[r],
+                        best_t[radius_val],
                     )
                     .is_finite()
                 {
-                    hit_box_mask |= 1_u8 << r;
+                    hit_box_mask |= 1_u8 << radius_val;
                 }
             }
             if hit_box_mask == 0 {
@@ -1360,24 +1616,28 @@ impl World3D {
             let mut local_pkt: RayPacket4 = *pkt;
             let mut tr_mask: u8 = hit_box_mask;
             while tr_mask != 0 {
-                let r: usize = tr_mask.trailing_zeros() as usize;
+                let rect_val: usize = tr_mask.trailing_zeros() as usize;
                 tr_mask &= tr_mask - 1;
-                let lo: Vec3 = inst
-                    .inv_model
-                    .mul_point3(Vec3::new(pkt.ox[r], pkt.oy[r], pkt.oz[r]));
-                let ld: Vec3 = inst
-                    .inv_model
-                    .mul_vec3(Vec3::new(pkt.dx[r], pkt.dy[r], pkt.dz[r]));
+                let lo: Vec3 = inst.inv_model.mul_point3(Vec3::new(
+                    pkt.ox[rect_val],
+                    pkt.oy[rect_val],
+                    pkt.oz[rect_val],
+                ));
+                let ld: Vec3 = inst.inv_model.mul_vec3(Vec3::new(
+                    pkt.dx[rect_val],
+                    pkt.dy[rect_val],
+                    pkt.dz[rect_val],
+                ));
                 let li: Vec3 = Ray3D::safe_inv_vec(ld);
-                local_pkt.ox[r] = lo.get_x();
-                local_pkt.oy[r] = lo.get_y();
-                local_pkt.oz[r] = lo.get_z();
-                local_pkt.dx[r] = ld.get_x();
-                local_pkt.dy[r] = ld.get_y();
-                local_pkt.dz[r] = ld.get_z();
-                local_pkt.ix[r] = li.get_x();
-                local_pkt.iy[r] = li.get_y();
-                local_pkt.iz[r] = li.get_z();
+                local_pkt.ox[rect_val] = lo.get_x();
+                local_pkt.oy[rect_val] = lo.get_y();
+                local_pkt.oz[rect_val] = lo.get_z();
+                local_pkt.dx[rect_val] = ld.get_x();
+                local_pkt.dy[rect_val] = ld.get_y();
+                local_pkt.dz[rect_val] = ld.get_z();
+                local_pkt.ix[rect_val] = li.get_x();
+                local_pkt.iy[rect_val] = li.get_y();
+                local_pkt.iz[rect_val] = li.get_z();
             }
             let mut dyn_idx: [usize; 4] = [usize::MAX; 4];
             local_bvh.trace_closest_packet4(
@@ -1390,15 +1650,15 @@ impl World3D {
             let local_tris: &[BvhTriangle] = local_bvh.get_triangles().as_slice();
             let mut upd: u8 = hit_box_mask;
             while upd != 0 {
-                let r: usize = upd.trailing_zeros() as usize;
+                let row_val: usize = upd.trailing_zeros() as usize;
                 upd &= upd - 1;
-                let di: usize = dyn_idx[r];
+                let di: usize = dyn_idx[row_val];
                 if di != usize::MAX {
                     let wn: Vec3 = Mat4::transform_normal_with_basis(
                         local_tris[di].get_normal(),
                         inst.normal_basis,
                     );
-                    out[r] = Some((best_t[r], wn, inst.material));
+                    out[row_val] = Some((best_t[row_val], wn, inst.material));
                 }
             }
         }
@@ -1425,7 +1685,7 @@ impl World3D {
             mesh_local_bvhs,
             ..
         } = self;
-        let mut sc: u32 = u32::MAX;
+        let mut scale_factor: u32 = u32::MAX;
         let mut dc: u32 = u32::MAX;
         Self::trace_any_shadow_with_instances(
             bvh,
@@ -1437,7 +1697,7 @@ impl World3D {
                 ray.get_inv_direction(),
             ),
             (t_min, t_max),
-            (&mut sc, &mut dc),
+            (&mut scale_factor, &mut dc),
         )
     }
 
@@ -1478,14 +1738,14 @@ impl World3D {
         );
         let mut out: [Option<RayHit3D>; 4] = [None; 4];
         for lane in 0..4 {
-            if let Some((t, normal, material)) = raw[lane] {
+            if let Some((blend_factor, normal, material)) = raw[lane] {
                 let point: Vec3 = Vec3::new(
-                    pkt.ox[lane] + pkt.dx[lane] * t,
-                    pkt.oy[lane] + pkt.dy[lane] * t,
-                    pkt.oz[lane] + pkt.dz[lane] * t,
+                    pkt.ox[lane] + pkt.dx[lane] * blend_factor,
+                    pkt.oy[lane] + pkt.dy[lane] * blend_factor,
+                    pkt.oz[lane] + pkt.dz[lane] * blend_factor,
                 );
                 out[lane] = Some(RayHit3D {
-                    distance: t,
+                    distance: blend_factor,
                     point,
                     normal,
                     material,
@@ -1520,20 +1780,23 @@ impl World3D {
             mesh_local_bvhs,
             ..
         } = self;
-        let (t, normal, material): (f32, Vec3, PbrMaterial) = Self::trace_closest_with_instances(
-            bvh,
-            dynamic_instances.as_slice(),
-            mesh_local_bvhs.as_slice(),
-            (
-                ray.get_origin(),
-                ray.get_direction(),
-                ray.get_inv_direction(),
-            ),
-            (t_min, t_max),
-        )?;
+        let (blend_factor, normal, material): (f32, Vec3, PbrMaterial) =
+            Self::trace_closest_with_instances(
+                bvh,
+                dynamic_instances.as_slice(),
+                mesh_local_bvhs.as_slice(),
+                (
+                    ray.get_origin(),
+                    ray.get_direction(),
+                    ray.get_inv_direction(),
+                ),
+                (t_min, t_max),
+            )?;
         Some(RayHit3D {
-            distance: t,
-            point: ray.get_origin().add(ray.get_direction().scale(t)),
+            distance: blend_factor,
+            point: ray
+                .get_origin()
+                .add(ray.get_direction().scale(blend_factor)),
             normal,
             material,
         })
@@ -1617,7 +1880,8 @@ impl World3D {
         let (t_min, t_max): (f32, f32) = bounds;
         let static_hit: Option<(f32, usize)> =
             static_bvh.trace_closest_raw(origin, dir, inv_dir, t_min, t_max);
-        let dyn_limit: f32 = static_hit.map_or(t_max, |(t, _): (f32, usize)| t);
+        let dyn_limit: f32 =
+            static_hit.map_or(t_max, |(blend_factor, _): (f32, usize)| blend_factor);
         let dynamic_hit: Option<(f32, usize)> = if !dynamic_bvh.is_empty() {
             dynamic_bvh.trace_closest_raw(origin, dir, inv_dir, t_min, dyn_limit)
         } else {
@@ -1625,7 +1889,7 @@ impl World3D {
         };
         match (static_hit, dynamic_hit) {
             (_, Some((dt, di))) => Some((dt, true, di)),
-            (Some((st, si)), None) => Some((st, false, si)),
+            (Some((node_style, si)), None) => Some((node_style, false, si)),
             (None, None) => None,
         }
     }
@@ -1729,15 +1993,19 @@ impl World3D {
         let mut idx_counter: usize = 0;
         for side in [-1.0_f32, 1.0_f32] {
             for row in -4..=4 {
-                let z: f32 = (row as f32) * 20.0 - 12.0;
-                let x: f32 = side * (16.5 + ((idx_counter % 3) as f32) * 3.0);
-                let h: f32 = 16.0 + ((idx_counter * 7) % 5) as f32 * 8.5;
-                let w: f32 = 9.0 + ((idx_counter % 2) as f32) * 3.0;
+                let pos_z: f32 = (row as f32) * 20.0 - 12.0;
+                let pos_x: f32 = side * (16.5 + ((idx_counter % 3) as f32) * 3.0);
+                let height_val: f32 = 16.0 + ((idx_counter * 7) % 5) as f32 * 8.5;
+                let width_val: f32 = 9.0 + ((idx_counter % 2) as f32) * 3.0;
                 let mat: PbrMaterial = tower_palettes[idx_counter % tower_palettes.len()];
                 let _: usize = world.spawn_object(
                     &format!("tower_{idx_counter}"),
                     tower_unit,
-                    Transform3D::new(Vec3::new(x, 0.0, z), 0.0, Vec3::new(w, h, 11.0)),
+                    Transform3D::new(
+                        Vec3::new(pos_x, 0.0, pos_z),
+                        0.0,
+                        Vec3::new(width_val, height_val, 11.0),
+                    ),
                     mat,
                     true,
                 );
@@ -1747,14 +2015,84 @@ impl World3D {
                     &format!("crown_{idx_counter}"),
                     neon_unit,
                     Transform3D::new(
-                        Vec3::new(x - side * (w * 0.5 + 0.28), h * 0.72, z),
+                        Vec3::new(
+                            pos_x - side * (width_val * 0.5 + 0.28),
+                            height_val * 0.72,
+                            pos_z,
+                        ),
                         0.0,
                         Vec3::new(0.36, 1.4, 8.2),
                     ),
                     neon_mat,
+                    true,
+                );
+                if height_val >= 28.0 {
+                    let spire_mat: PbrMaterial =
+                        PbrMaterial::pbr(Color::hex(0x1E293B), 0.85, 0.14, 0.75);
+                    let _: usize = world.spawn_object(
+                        &format!("penthouse_{idx_counter}"),
+                        tower_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x, height_val, pos_z),
+                            0.0,
+                            Vec3::new(width_val * 0.52, 4.2, 5.8),
+                        ),
+                        spire_mat,
+                        false,
+                    );
+                    let _: usize = world.spawn_object(
+                        &format!("spire_{idx_counter}"),
+                        neon_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x, height_val + 4.2, pos_z),
+                            0.0,
+                            Vec3::new(0.45, 7.5, 0.45),
+                        ),
+                        neon_mat,
+                        false,
+                    );
+                }
+                idx_counter += 1;
+            }
+        }
+        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
+        for (arch_idx, &arch_z) in [-22.0_f32, -58.0_f32, -92.0_f32].iter().enumerate() {
+            let arch_neon: PbrMaterial =
+                PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
+            let _: usize = world.spawn_object(
+                &format!("arch_beam_{arch_idx}"),
+                tower_unit,
+                Transform3D::new(
+                    Vec3::new(0.0, 11.4, arch_z),
+                    0.0,
+                    Vec3::new(22.4, 0.65, 0.75),
+                ),
+                arch_frame_mat,
+                false,
+            );
+            let _: usize = world.spawn_object(
+                &format!("arch_glow_{arch_idx}"),
+                neon_unit,
+                Transform3D::new(
+                    Vec3::new(0.0, 11.05, arch_z),
+                    0.0,
+                    Vec3::new(20.6, 0.28, 0.36),
+                ),
+                arch_neon,
+                false,
+            );
+            for side in [-1.0_f32, 1.0_f32] {
+                let _: usize = world.spawn_object(
+                    &format!("arch_pillar_{arch_idx}_{}", if side < 0.0 { 0 } else { 1 }),
+                    tower_unit,
+                    Transform3D::new(
+                        Vec3::new(side * 10.9, 0.0, arch_z),
+                        0.0,
+                        Vec3::new(0.58, 11.6, 0.68),
+                    ),
+                    arch_frame_mat,
                     false,
                 );
-                idx_counter += 1;
             }
         }
         let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xF43F5E), 0.88, 0.12, 0.72);
@@ -1770,6 +2108,82 @@ impl World3D {
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
+        let traffic_specs: [(f32, f32, f32, f32, Color); 4] = [
+            (-5.6, -16.0, PI, 11.5, Color::hex(0x38BDF8)),
+            (-5.6, -56.0, PI, 10.0, Color::hex(0xA855F7)),
+            (5.6, -24.0, 0.0, -13.0, Color::hex(0x34D399)),
+            (5.6, -68.0, 0.0, -11.0, Color::hex(0xF59E0B)),
+        ];
+        for (t_idx, &(tx, tz, tyaw, tvel, tcol)) in traffic_specs.iter().enumerate() {
+            let tmat: PbrMaterial = PbrMaterial::pbr(tcol, 0.86, 0.14, 0.74);
+            let obj_id: usize = world.spawn_object(
+                &format!("ai_traffic_{t_idx}"),
+                car_mesh,
+                Transform3D::new(Vec3::new(tx, 0.0, tz), tyaw, Vec3::splat(1.04)),
+                tmat,
+                true,
+            );
+            let _: bool = world.set_object_dynamic(obj_id, true);
+            let Self {
+                traffic_vehicles, ..
+            } = &mut world;
+            traffic_vehicles.push((obj_id, tvel, -94.0, 68.0));
+        }
+        let lamp_palette: [Color; 4] = [
+            Color::hex(0x38BDF8),
+            Color::hex(0xF43F5E),
+            Color::hex(0xA855F7),
+            Color::hex(0x34D399),
+        ];
+        for lamp_idx in 0..8usize {
+            let side: f32 = if lamp_idx % 2 == 0 { -1.0 } else { 1.0 };
+            let z_pos: f32 = -42.0 + ((lamp_idx / 2) as f32) * 24.0;
+            let lamp_color: Color = lamp_palette[lamp_idx % lamp_palette.len()];
+            let _: usize = world.spawn_object(
+                &format!("lamp_pole_{lamp_idx}"),
+                tower_unit,
+                Transform3D::new(
+                    Vec3::new(side * 10.35, 0.0, z_pos),
+                    0.0,
+                    Vec3::new(0.20, 6.2, 0.20),
+                ),
+                arch_frame_mat,
+                false,
+            );
+            let _: usize = world.spawn_object(
+                &format!("lamp_head_{lamp_idx}"),
+                neon_unit,
+                Transform3D::new(
+                    Vec3::new(side * 9.85, 6.1, z_pos),
+                    0.0,
+                    Vec3::new(1.1, 0.18, 0.28),
+                ),
+                PbrMaterial::neon(lamp_color, 2.2),
+                false,
+            );
+            let _: usize = world.add_point_light(PointLight3D::new(
+                Vec3::new(side * 9.5, 6.2, z_pos),
+                lamp_color,
+                1.6,
+                14.0,
+            ));
+        }
+        let _: usize = world.add_spot_light(SpotLight3D::new(
+            Vec3::new(-0.85, 0.95, 3.8),
+            Vec3::new(0.0, -0.14, -1.0),
+            Color::hex(0xFEF3C7),
+            2.8,
+            24.0,
+            (14.0, 26.0),
+        ));
+        let _: usize = world.add_spot_light(SpotLight3D::new(
+            Vec3::new(0.85, 0.95, 3.8),
+            Vec3::new(0.0, -0.14, -1.0),
+            Color::hex(0xFEF3C7),
+            2.8,
+            24.0,
+            (14.0, 26.0),
+        ));
         world.set_camera(Camera3D {
             position: Vec3::new(0.0, 6.2, 18.5),
             yaw: -FRAC_PI_2,
@@ -1778,6 +2192,210 @@ impl World3D {
             near: 0.3,
             far: 420.0,
         });
+        world.ensure_bvh();
+        world
+    }
+
+    /// Returns the number of autonomous cruising traffic vehicles registered in this world.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active cruising traffic vehicle count.
+    #[must_use]
+    pub fn traffic_vehicle_count(&self) -> usize {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles.len()
+    }
+
+    /// Applies an atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`), updating sun lighting and ambient Niagara rain streaks.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Atmosphere preset index (`0..=3`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Corresponding time-of-day hour in `[0.0, 24.0]`.
+    pub fn apply_atmosphere_preset(&mut self, preset: u8) -> f32 {
+        let clamped: u8 = preset.min(3);
+        let hour: f32 = match clamped {
+            1 => ATMOSPHERE_HOUR_RAINY_NIGHT,
+            2 => ATMOSPHERE_HOUR_NOON,
+            3 => ATMOSPHERE_HOUR_MIDNIGHT,
+            _ => ATMOSPHERE_HOUR_SUNSET,
+        };
+        self.set_atmosphere_preset(clamped);
+        let sun_light: DirectionalLight3D = match clamped {
+            1 => DirectionalLight3D {
+                direction: Vec3::new(-0.32, 0.56, 0.62).normalize(),
+                color: Vec3::new(0.58, 0.78, 1.20),
+                sky_zenith: Vec3::new(0.018, 0.045, 0.115),
+                sky_horizon: Vec3::new(0.085, 0.165, 0.285),
+                time_of_day: hour,
+            },
+            3 => DirectionalLight3D {
+                direction: Vec3::new(-0.48, 0.72, 0.44).normalize(),
+                color: Vec3::new(0.38, 0.34, 0.86),
+                sky_zenith: Vec3::new(0.008, 0.004, 0.025),
+                sky_horizon: Vec3::new(0.145, 0.038, 0.225),
+                time_of_day: hour,
+            },
+            _ => DirectionalLight3D::from_time_of_day(hour),
+        };
+        self.set_sun(sun_light);
+        if clamped == 1 && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
+            let cam_pos: Vec3 = self.get_camera().get_position();
+            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 4.5, -14.0)));
+            rain_cfg.set_base_velocity(Vec3::new(-0.4, -17.0, 0.3));
+            rain_cfg.set_velocity_spread(2.4);
+            rain_cfg.set_start_color(Color::rgba(175, 222, 255, 165));
+            rain_cfg.set_end_color(Color::rgba(92, 162, 235, 42));
+            rain_cfg.set_start_size_m(0.042);
+            rain_cfg.set_end_size_m(0.016);
+            rain_cfg.set_min_lifetime(0.55);
+            rain_cfg.set_max_lifetime(0.95);
+            rain_cfg.set_emissive_boost(0.85);
+            self.get_mut_niagara().emit_burst(8, &rain_cfg);
+        }
+        self.bump_world_revision();
+        hour
+    }
+
+    /// Registers a dynamic `PointLight3D` into this world for UE5 Clustered Deferred Lighting and returns its index.
+    ///
+    /// # Arguments
+    ///
+    /// - `PointLight3D` - World-space point light descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Assigned point light index.
+    pub fn add_point_light(&mut self, light: PointLight3D) -> usize {
+        let light_idx: usize = self.get_point_lights().len();
+        self.get_mut_point_lights().push(light);
+        self.bump_world_revision();
+        light_idx
+    }
+
+    /// Registers a dynamic `SpotLight3D` into this world for UE5 Clustered Deferred Lighting and returns its index.
+    ///
+    /// # Arguments
+    ///
+    /// - `SpotLight3D` - World-space spotlight descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Assigned spotlight index.
+    pub fn add_spot_light(&mut self, light: SpotLight3D) -> usize {
+        let light_idx: usize = self.get_spot_lights().len();
+        self.get_mut_spot_lights().push(light);
+        self.bump_world_revision();
+        light_idx
+    }
+
+    /// Clears all dynamic local point and spot lights from this world.
+    pub fn clear_local_lights(&mut self) {
+        self.get_mut_point_lights().clear();
+        self.get_mut_spot_lights().clear();
+        self.bump_world_revision();
+    }
+
+    /// Emits `count` 3D particles into the world's `NiagaraSystem3D` with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&NiagaraEmitterConfig3D` - Emitter properties.
+    /// - `usize` - Number of particles to emit.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active particle count after emission.
+    pub fn emit_particles_3d(&mut self, config: &NiagaraEmitterConfig3D, count: usize) -> usize {
+        self.get_mut_niagara().emit_burst(count, config);
+        let active: usize = self.get_niagara().get_active_count();
+        if count > 0 {
+            self.bump_world_revision();
+        }
+        active
+    }
+
+    /// Builds a dense UE5-scale multi-block cyberpunk metropolis with hundreds of occluding towers, local neon lights, and dynamic vehicles for scalability and occlusion benchmarking.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - City block half-radius (`1..=5`, producing `(2r+1)x(2r+1)` multi-tower blocks).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated dense 3D open-world metropolis with built static/dynamic BVHs.
+    #[must_use]
+    pub fn create_dense_open_world_city(blocks_radius: i32) -> Self {
+        let radius: i32 = blocks_radius.clamp(1, 5);
+        let mut world: Self = Self::create_open_world_city();
+        let tower_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+            DENSE_TOWER_MESH_NAME,
+            1.0,
+            1.0,
+            1.0,
+            true,
+            PbrMaterial::default(),
+        )));
+        let facades: [PbrMaterial; 4] = [
+            PbrMaterial::pbr(Color::hex(0x1E293B), 0.72, 0.16, 0.65)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x334155), 0.55, 0.24, 0.45)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x0F172A), 0.85, 0.10, 0.78)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x475569), 0.40, 0.35, 0.35)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+        ];
+        let neon_palette: [Color; 4] = [
+            Color::hex(0x38BDF8),
+            Color::hex(0xF43F5E),
+            Color::hex(0xA855F7),
+            Color::hex(0x34D399),
+        ];
+        let mut serial: usize = 0;
+        for bx in -radius..=radius {
+            for bz in -radius..=radius {
+                if bx == 0 && (-3..=3).contains(&bz) {
+                    continue;
+                }
+                let center_x: f32 = (bx as f32) * 26.0;
+                let center_z: f32 = (bz as f32) * 24.0 - 16.0;
+                for sub in 0..4usize {
+                    let off_x: f32 = if (sub & 1) == 0 { -5.5 } else { 5.5 };
+                    let off_z: f32 = if (sub & 2) == 0 { -5.5 } else { 5.5 };
+                    let height_m: f32 = 14.0 + (((serial * 11 + sub * 7) % 6) as f32) * 7.5;
+                    let width_m: f32 = 7.5 + ((serial % 3) as f32) * 1.4;
+                    let mat: PbrMaterial = facades[serial % facades.len()];
+                    let _: usize = world.spawn_object(
+                        &format!("dense_bldg_{serial}"),
+                        tower_mesh,
+                        Transform3D::new(
+                            Vec3::new(center_x + off_x, 0.0, center_z + off_z),
+                            0.0,
+                            Vec3::new(width_m, height_m, 8.5),
+                        ),
+                        mat,
+                        true,
+                    );
+                    serial += 1;
+                }
+                if (bx + bz).abs() <= 2 && world.get_point_lights().len() < 32 {
+                    let _: usize = world.add_point_light(PointLight3D::new(
+                        Vec3::new(center_x, 7.0, center_z),
+                        neon_palette[serial % neon_palette.len()],
+                        4.5,
+                        22.0,
+                    ));
+                }
+            }
+        }
         world.ensure_bvh();
         world
     }
@@ -1797,38 +2415,349 @@ impl World3D {
         next
     }
 
-    /// Tests whether a candidate horizontal AABB intersects any solid obstacle object excluding `ignore_idx`.
+    /// Computes horizontal playable world bounds from non-solid ground meshes when present, preventing hardcoded invisible walls.
     ///
     /// # Arguments
     ///
     /// - `&Self` - World reference.
-    /// - `Aabb3D` - Candidate moving object bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, f32, f32, f32)>` - `(min_x, max_x, min_z, max_z)` horizontal ground limits.
+    #[must_use]
+    pub fn ground_play_bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        let mut found: bool = false;
+        let mut min_x: f32 = f32::INFINITY;
+        let mut max_x: f32 = f32::NEG_INFINITY;
+        let mut min_z: f32 = f32::INFINITY;
+        let mut max_z: f32 = f32::NEG_INFINITY;
+        for obj in self.get_objects().iter() {
+            if obj.get_ray_trace_caster() {
+                continue;
+            }
+            let blue_val: AxisAlignedBox3D = obj.get_world_bounds();
+            let span_x: f32 = blue_val.get_max().get_x() - blue_val.get_min().get_x();
+            let span_z: f32 = blue_val.get_max().get_z() - blue_val.get_min().get_z();
+            if span_x >= 16.0 && span_z >= 16.0 {
+                min_x = min_x.min(blue_val.get_min().get_x());
+                max_x = max_x.max(blue_val.get_max().get_x());
+                min_z = min_z.min(blue_val.get_min().get_z());
+                max_z = max_z.max(blue_val.get_max().get_z());
+                found = true;
+            }
+        }
+        if found {
+            Some((min_x, max_x, min_z, max_z))
+        } else {
+            None
+        }
+    }
+
+    /// Tests a world-space `OrientedBox3D` against every solid (`ray_trace_caster == true`) model's real mesh triangles (excluding `ignore_idx`), returning the deepest penetration hit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `Option<usize>` - Optional scene object index to exclude (self).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle collision contact, or `None` when clear.
+    #[must_use]
+    pub fn mesh_oriented_box_collision(
+        &self,
+        candidate: OrientedBox3D,
+        ignore_idx: Option<usize>,
+    ) -> Option<MeshCollisionHit3D> {
+        let query_bounds: AxisAlignedBox3D = candidate.to_world_bounds();
+        let mut deepest: Option<MeshCollisionHit3D> = None;
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
+        for (idx, obj) in objects.iter().enumerate() {
+            if ignore_idx == Some(idx) || !obj.get_ray_trace_caster() {
+                continue;
+            }
+            if !Self::boxes_overlap(query_bounds, obj.get_world_bounds()) {
+                continue;
+            }
+            let Some(mesh) = mesh_lib
+                .get(obj.get_mesh_id())
+                .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
+            else {
+                continue;
+            };
+            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+            let obj_tr: Transform3D = obj.get_transform();
+            let model_mat: Mat4 = obj_tr.to_mat4();
+            let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
+            if meshlets.is_empty() {
+                for tri in indices.iter() {
+                    let (i0, i1, i2): (usize, usize, usize) =
+                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                        let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                        let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                        let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                        if let Some((normal, pen, contact)) =
+                            candidate.intersect_triangle_world(w0, w1, w2)
+                        {
+                            let replace: bool = deepest
+                                .map(|delta_val: MeshCollisionHit3D| {
+                                    pen > delta_val.get_penetration()
+                                })
+                                .unwrap_or(true);
+                            if replace {
+                                deepest = Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                            }
+                        }
+                    }
+                }
+            } else {
+                for ml in meshlets.iter() {
+                    let ml_bounds: AxisAlignedBox3D = model_mat.transform_bounds(ml.get_bounds());
+                    if !Self::boxes_overlap(query_bounds, ml_bounds) {
+                        continue;
+                    }
+                    let start: usize = ml.get_first_tri() as usize;
+                    let end: usize = start
+                        .saturating_add(ml.get_tri_count() as usize)
+                        .min(indices.len());
+                    for tri in indices[start..end].iter() {
+                        let (i0, i1, i2): (usize, usize, usize) =
+                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                            if let Some((normal, pen, contact)) =
+                                candidate.intersect_triangle_world(w0, w1, w2)
+                            {
+                                let replace: bool = deepest
+                                    .map(|distance_val: MeshCollisionHit3D| {
+                                        pen > distance_val.get_penetration()
+                                    })
+                                    .unwrap_or(true);
+                                if replace {
+                                    deepest =
+                                        Some(MeshCollisionHit3D::new(idx, normal, pen, contact));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        deepest
+    }
+
+    /// Casts a world-space ray against every solid (`ray_trace_caster == true`) model's real mesh triangles (excluding `ignore_idx`) up to `max_dist`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `Vec3` - Ray origin in world space.
+    /// - `Vec3` - Unit ray direction in world space.
+    /// - `f32` - Maximum ray distance.
+    /// - `Option<usize>` - Optional scene object index to exclude.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RayHit3D>` - Closest real-mesh triangle intersection within `(1e-4, max_dist]`.
+    #[must_use]
+    pub fn raycast_solid_meshes(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_dist: f32,
+        ignore_idx: Option<usize>,
+    ) -> Option<RayHit3D> {
+        let dir: Vec3 = direction.normalize();
+        let inv_dir: Vec3 = Ray3D::safe_inv_vec(dir);
+        let t_min: f32 = 1e-4;
+        let mut best_t: f32 = max_dist;
+        let mut best_hit: Option<RayHit3D> = None;
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
+        let ignore_is_static_caster: bool = ignore_idx
+            .and_then(|idx: usize| objects.get(idx))
+            .is_some_and(|obj: &SceneObject3D| obj.get_ray_trace_caster() && !obj.get_is_dynamic());
+        let use_static_bvh: bool =
+            !self.get_bvh_dirty() && !self.get_bvh().is_empty() && !ignore_is_static_caster;
+        if use_static_bvh
+            && let Some((hit_dist, tri_idx)) = self
+                .get_bvh()
+                .trace_closest_raw(origin, dir, inv_dir, t_min, best_t)
+        {
+            let bvh_tris: &[BvhTriangle] = self.get_bvh().get_triangles().as_slice();
+            if let Some(hit_tri) = bvh_tris.get(tri_idx) {
+                let raw_normal: Vec3 = hit_tri.get_normal();
+                let oriented_normal: Vec3 = if raw_normal.dot(dir) > 0.0 {
+                    raw_normal.scale(-1.0)
+                } else {
+                    raw_normal
+                };
+                best_t = hit_dist;
+                best_hit = Some(RayHit3D {
+                    distance: hit_dist,
+                    point: origin.add(dir.scale(hit_dist)),
+                    normal: oriented_normal,
+                    material: hit_tri.get_material(),
+                });
+            }
+        }
+        for (idx, obj) in objects.iter().enumerate() {
+            if ignore_idx == Some(idx) || !obj.get_ray_trace_caster() {
+                continue;
+            }
+            if use_static_bvh && !obj.get_is_dynamic() {
+                continue;
+            }
+            if !obj
+                .get_world_bounds()
+                .intersect_ray_near(origin, inv_dir, t_min, best_t)
+                .is_finite()
+            {
+                continue;
+            }
+            let Some(mesh) = mesh_lib
+                .get(obj.get_mesh_id())
+                .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
+            else {
+                continue;
+            };
+            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+            let model_mat: Mat4 = obj.get_transform().to_mat4();
+            let mat: PbrMaterial = obj.get_material();
+            for tri in indices.iter() {
+                let (i0, i1, i2): (usize, usize, usize) =
+                    (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                    let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                    let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                    let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                    if let Some((blend_factor, normal)) =
+                        Self::ray_intersect_triangle(origin, dir, w0, w1, w2, t_min, best_t)
+                    {
+                        best_t = blend_factor;
+                        best_hit = Some(RayHit3D {
+                            distance: blend_factor,
+                            point: origin.add(dir.scale(blend_factor)),
+                            normal,
+                            material: mat,
+                        });
+                    }
+                }
+            }
+        }
+        best_hit
+    }
+
+    /// Tests whether two world-space `AxisAlignedBox3D` boxes overlap strictly.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - First bounding box.
+    /// - `AxisAlignedBox3D` - Second bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both axis-aligned bounding boxes overlap on all three axes.
+    #[inline]
+    #[must_use]
+    fn boxes_overlap(alpha_val: AxisAlignedBox3D, blue_val: AxisAlignedBox3D) -> bool {
+        let ox: bool = alpha_val.get_min().get_x() < blue_val.get_max().get_x()
+            && alpha_val.get_max().get_x() > blue_val.get_min().get_x();
+        let oy: bool = alpha_val.get_min().get_y() < blue_val.get_max().get_y()
+            && alpha_val.get_max().get_y() > blue_val.get_min().get_y();
+        let oz: bool = alpha_val.get_min().get_z() < blue_val.get_max().get_z()
+            && alpha_val.get_max().get_z() > blue_val.get_min().get_z();
+        ox && oy && oz
+    }
+
+    /// Double-sided Möller-Trumbore ray-triangle intersection returning `(t, outward_unit_normal)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Ray origin.
+    /// - `Vec3` - Unit ray direction.
+    /// - `Vec3` - Triangle vertex 0.
+    /// - `Vec3` - Triangle vertex 1.
+    /// - `Vec3` - Triangle vertex 2.
+    /// - `f32` - Minimum ray parameter `t`.
+    /// - `f32` - Maximum ray parameter `t`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, Vec3)>` - Hit distance and facing unit normal.
+    #[inline]
+    #[must_use]
+    fn ray_intersect_triangle(
+        origin: Vec3,
+        dir: Vec3,
+        v0: Vec3,
+        v1: Vec3,
+        v2: Vec3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<(f32, Vec3)> {
+        let e1: Vec3 = v1.sub(v0);
+        let e2: Vec3 = v2.sub(v0);
+        let pvec: Vec3 = dir.cross(e2);
+        let det: f32 = e1.dot(pvec);
+        if det.abs() < 1e-7 {
+            return None;
+        }
+        let inv_det: f32 = 1.0 / det;
+        let tvec: Vec3 = origin.sub(v0);
+        let tex_u: f32 = tvec.dot(pvec) * inv_det;
+        if !(0.0..=1.0).contains(&tex_u) {
+            return None;
+        }
+        let qvec: Vec3 = tvec.cross(e1);
+        let item_val: f32 = dir.dot(qvec) * inv_det;
+        if item_val < 0.0 || tex_u + item_val > 1.0 {
+            return None;
+        }
+        let blend_factor: f32 = e2.dot(qvec) * inv_det;
+        if blend_factor <= t_min || blend_factor > t_max {
+            return None;
+        }
+        let raw_n: Vec3 = e1.cross(e2).normalize();
+        let normal: Vec3 = if raw_n.dot(dir) > 0.0 {
+            raw_n.scale(-1.0)
+        } else {
+            raw_n
+        };
+        Some((blend_factor, normal))
+    }
+
+    /// Tests whether a candidate transformed mesh collides with any solid obstacle's real triangles excluding `ignore_idx`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `Transform3D` - Candidate object transform.
+    /// - `AxisAlignedBox3D` - Candidate local mesh bounds.
     /// - `usize` - Self object index to skip.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when blocked by a solid building or imported model.
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh collision hit, or `None` when clear.
     #[must_use]
-    fn collides_with_obstacles(&self, candidate: Aabb3D, ignore_idx: usize) -> bool {
-        for (idx, obj) in self.get_objects().iter().enumerate() {
-            if idx == ignore_idx || !obj.get_ray_trace_caster() {
-                continue;
-            }
-            let b: Aabb3D = obj.get_world_bounds();
-            let overlap_x: bool = candidate.get_min().get_x() < b.get_max().get_x()
-                && candidate.get_max().get_x() > b.get_min().get_x();
-            let overlap_y: bool = candidate.get_min().get_y() < b.get_max().get_y()
-                && candidate.get_max().get_y() > b.get_min().get_y();
-            let overlap_z: bool = candidate.get_min().get_z() < b.get_max().get_z()
-                && candidate.get_max().get_z() > b.get_min().get_z();
-            if overlap_x && overlap_y && overlap_z {
-                return true;
-            }
-        }
-        false
+    fn collides_with_obstacles(
+        &self,
+        candidate_tr: Transform3D,
+        local_bounds: AxisAlignedBox3D,
+        ignore_idx: usize,
+    ) -> Option<MeshCollisionHit3D> {
+        let oriented_box: OrientedBox3D = candidate_tr.to_oriented_box(local_bounds);
+        self.mesh_oriented_box_collision(oriented_box, Some(ignore_idx))
     }
 
-    /// Advances drivable vehicle/camera controls, AABB collision resolution, and spinning models by `dt` seconds.
+    /// Advances drivable vehicle/camera controls with continuous real-mesh oriented bounding box-vs-triangle collision, wall sliding, raycast camera boom, and synchronized spinning bounds.
     ///
     /// # Arguments
     ///
@@ -1842,58 +2771,159 @@ impl World3D {
         let throttle: f32 = -move_vec.get_y();
         let mut any_dynamic_moved: bool = false;
         let mut any_static_moved: bool = false;
+        let ground_limits: Option<(f32, f32, f32, f32)> = self.ground_play_bounds();
         let car_opt: Option<usize> = self.vehicle_index();
         if let Some(car_idx) = car_opt
-            && let Some((mut tr, mesh_id, car_is_dynamic)) =
+            && let Some((mut transform_val, mesh_id, car_is_dynamic)) =
                 self.get_objects().get(car_idx).map(|car: &SceneObject3D| {
                     (car.get_transform(), car.get_mesh_id(), car.get_is_dynamic())
                 })
         {
             let mut car_moved: bool = false;
-            let mesh_bounds: Aabb3D = self
+            let mesh_bounds: AxisAlignedBox3D = self
                 .get_mesh_library()
                 .get(mesh_id)
-                .and_then(|c: &MeshLodChain| c.get_levels().first())
+                .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
                 .map(Mesh3D::get_bounds)
-                .unwrap_or_else(|| Aabb3D::new(Vec3::splat(-2.0), Vec3::splat(2.0)));
+                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-2.0), Vec3::splat(2.0)));
             if steer.abs() > 0.05 {
-                let mut rotated: Transform3D = tr;
-                rotated.set_yaw_rad(tr.get_yaw_rad() - steer * 1.85 * dt);
-                if !self.collides_with_obstacles(rotated.transform_aabb(mesh_bounds), car_idx) {
-                    tr = rotated;
-                    car_moved = true;
+                let total_yaw: f32 = -steer * 1.85 * dt;
+                let rot_steps: usize = ((total_yaw.abs() / 0.12).ceil() as usize).clamp(1, 12);
+                let step_yaw: f32 = total_yaw / (rot_steps as f32);
+                for _ in 0..rot_steps {
+                    let mut rotated: Transform3D = transform_val;
+                    rotated.set_yaw_rad(transform_val.get_yaw_rad() + step_yaw);
+                    if self
+                        .collides_with_obstacles(rotated, mesh_bounds, car_idx)
+                        .is_none()
+                    {
+                        transform_val = rotated;
+                        car_moved = true;
+                    } else {
+                        break;
+                    }
                 }
             }
             if throttle.abs() > 0.05 {
-                let fwd_x: f32 = -tr.get_yaw_rad().sin();
-                let fwd_z: f32 = -tr.get_yaw_rad().cos();
-                let speed: f32 = 24.0 * throttle * dt;
-                let cur: Vec3 = tr.get_position();
-                let cand_x: f32 = (cur.get_x() + fwd_x * speed).clamp(-9.2, 9.2);
-                let cand_z: f32 = (cur.get_z() + fwd_z * speed).clamp(-85.0, 85.0);
-                let mut try_x: Transform3D = tr;
-                try_x.set_position(Vec3::new(cand_x, 0.0, cur.get_z()));
-                if !self.collides_with_obstacles(try_x.transform_aabb(mesh_bounds), car_idx) {
-                    tr.set_position(Vec3::new(cand_x, 0.0, tr.get_position().get_z()));
-                    car_moved = true;
-                }
-                let mut try_z: Transform3D = tr;
-                try_z.set_position(Vec3::new(tr.get_position().get_x(), 0.0, cand_z));
-                if !self.collides_with_obstacles(try_z.transform_aabb(mesh_bounds), car_idx) {
-                    tr.set_position(Vec3::new(tr.get_position().get_x(), 0.0, cand_z));
-                    car_moved = true;
+                let fwd_x: f32 = -transform_val.get_yaw_rad().sin();
+                let fwd_z: f32 = -transform_val.get_yaw_rad().cos();
+                let total_disp: Vec3 = Vec3::new(fwd_x, 0.0, fwd_z).scale(24.0 * throttle * dt);
+                let oriented_box_now: OrientedBox3D = transform_val.to_oriented_box(mesh_bounds);
+                let min_half: f32 = oriented_box_now
+                    .get_half_extents()
+                    .get_x()
+                    .min(oriented_box_now.get_half_extents().get_z())
+                    .max(0.25);
+                let max_step_len: f32 = (min_half * 0.35).min(0.20);
+                let substeps: usize =
+                    ((total_disp.length() / max_step_len).ceil() as usize).clamp(1, 32);
+                let step_delta: Vec3 = total_disp.scale(1.0 / (substeps as f32));
+                let ground_margin: f32 = oriented_box_now
+                    .get_half_extents()
+                    .get_x()
+                    .max(oriented_box_now.get_half_extents().get_z());
+                for _ in 0..substeps {
+                    let cur: Vec3 = transform_val.get_position();
+                    let mut next_pos: Vec3 = Vec3::new(
+                        cur.get_x() + step_delta.get_x(),
+                        cur.get_y(),
+                        cur.get_z() + step_delta.get_z(),
+                    );
+                    if let Some((gx0, gx1, gz0, gz1)) = ground_limits {
+                        let lo_x: f32 = (gx0 + ground_margin).min(gx1);
+                        let hi_x: f32 = (gx1 - ground_margin).max(lo_x);
+                        let lo_z: f32 = (gz0 + ground_margin).min(gz1);
+                        let hi_z: f32 = (gz1 - ground_margin).max(lo_z);
+                        next_pos.set_x(next_pos.get_x().clamp(lo_x, hi_x));
+                        next_pos.set_z(next_pos.get_z().clamp(lo_z, hi_z));
+                    }
+                    let mut cand: Transform3D = transform_val;
+                    cand.set_position(next_pos);
+                    if let Some(hit) = self.collides_with_obstacles(cand, mesh_bounds, car_idx) {
+                        let mut hn: Vec3 =
+                            Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
+                        if hn.length_sq() > 1e-6 {
+                            hn = hn.normalize();
+                            let into: f32 = step_delta.dot(hn);
+                            let slide_delta: Vec3 = if into < 0.0 {
+                                step_delta.sub(hn.scale(into))
+                            } else {
+                                Vec3::zero()
+                            };
+                            if slide_delta.length_sq() > 1e-8 {
+                                let mut slide_pos: Vec3 = Vec3::new(
+                                    cur.get_x() + slide_delta.get_x(),
+                                    cur.get_y(),
+                                    cur.get_z() + slide_delta.get_z(),
+                                );
+                                if let Some((gx0, gx1, gz0, gz1)) = ground_limits {
+                                    let lo_x: f32 = (gx0 + ground_margin).min(gx1);
+                                    let hi_x: f32 = (gx1 - ground_margin).max(lo_x);
+                                    let lo_z: f32 = (gz0 + ground_margin).min(gz1);
+                                    let hi_z: f32 = (gz1 - ground_margin).max(lo_z);
+                                    slide_pos.set_x(slide_pos.get_x().clamp(lo_x, hi_x));
+                                    slide_pos.set_z(slide_pos.get_z().clamp(lo_z, hi_z));
+                                }
+                                let mut slide_tr: Transform3D = transform_val;
+                                slide_tr.set_position(slide_pos);
+                                if self
+                                    .collides_with_obstacles(slide_tr, mesh_bounds, car_idx)
+                                    .is_none()
+                                {
+                                    transform_val = slide_tr;
+                                    car_moved = true;
+                                    continue;
+                                }
+                            }
+                        }
+                        break;
+                    } else {
+                        transform_val = cand;
+                        car_moved = true;
+                    }
                 }
             }
             if car_moved {
-                let world_b: Aabb3D = tr.transform_aabb(mesh_bounds);
+                let world_b: AxisAlignedBox3D = transform_val.transform_bounds(mesh_bounds);
                 if let Some(car_mut) = self.get_mut_objects().get_mut(car_idx) {
-                    car_mut.set_transform(tr);
+                    car_mut.set_transform(transform_val);
                     car_mut.set_world_bounds(world_b);
                 }
                 if car_is_dynamic {
                     any_dynamic_moved = true;
                 } else {
                     any_static_moved = true;
+                }
+                let car_yaw: f32 = transform_val.get_yaw_rad();
+                let car_origin: Vec3 = transform_val.get_position();
+                let car_fwd: Vec3 = Vec3::new(-car_yaw.sin(), 0.0, -car_yaw.cos());
+                let car_right: Vec3 = Vec3::new(car_yaw.cos(), 0.0, -car_yaw.sin());
+                let beam_dir: Vec3 = Vec3::new(car_fwd.get_x(), -0.14, car_fwd.get_z()).normalize();
+                if self.get_spot_lights().len() >= 2 {
+                    let front_center: Vec3 = car_origin
+                        .add(car_fwd.scale(2.2))
+                        .add(Vec3::new(0.0, 0.95, 0.0));
+                    let left_pos: Vec3 = front_center.sub(car_right.scale(0.85));
+                    let right_pos: Vec3 = front_center.add(car_right.scale(0.85));
+                    let spots: &mut Vec<SpotLight3D> = self.get_mut_spot_lights();
+                    spots[0].set_position(left_pos);
+                    spots[0].set_direction(beam_dir);
+                    spots[1].set_position(right_pos);
+                    spots[1].set_direction(beam_dir);
+                }
+                if throttle.abs() > 0.25
+                    && (self.get_world_revision() & 3) == 0
+                    && self.get_niagara().get_active_count() < 24
+                {
+                    let exhaust_pos: Vec3 = car_origin
+                        .sub(car_fwd.scale(2.3))
+                        .add(Vec3::new(0.0, 0.42, 0.0));
+                    let mut spark_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                    spark_cfg.set_origin(exhaust_pos);
+                    spark_cfg.set_base_velocity(car_fwd.scale(-4.5).add(Vec3::new(0.0, 1.1, 0.0)));
+                    spark_cfg.set_start_size_m(0.11);
+                    spark_cfg.set_end_size_m(0.03);
+                    self.get_mut_niagara().emit_burst(1, &spark_cfg);
                 }
             }
             let car_tr: Transform3D = self.get_objects()[car_idx].get_transform();
@@ -1964,17 +2994,25 @@ impl World3D {
                     (eye, tgt)
                 }
             };
-            desired_eye.set_x(desired_eye.get_x().clamp(-9.5, 9.5));
-            let cam_probe: Aabb3D = Aabb3D::new(
-                desired_eye.sub(Vec3::splat(0.6)),
-                desired_eye.add(Vec3::splat(0.6)),
-            );
-            if self.collides_with_obstacles(cam_probe, car_idx) {
-                desired_eye = Vec3::new(
-                    car_pos.get_x(),
-                    desired_eye.get_y().max(8.5),
-                    car_pos.get_z() + 8.0,
-                );
+            let boom_anchor: Vec3 =
+                Vec3::new(car_pos.get_x(), car_pos.get_y() + 1.8, car_pos.get_z());
+            let boom_vec: Vec3 = desired_eye.sub(boom_anchor);
+            let boom_len: f32 = boom_vec.length();
+            if boom_len > 0.25 {
+                let boom_dir: Vec3 = boom_vec.scale(1.0 / boom_len);
+                if let Some(hit) =
+                    self.raycast_solid_meshes(boom_anchor, boom_dir, boom_len, Some(car_idx))
+                {
+                    let safe_dist: f32 = (hit.get_distance() - 0.55).max(0.8);
+                    desired_eye = boom_anchor.add(boom_dir.scale(safe_dist));
+                }
+            }
+            let cam_probe: OrientedBox3D = OrientedBox3D::from_bounds(AxisAlignedBox3D::new(
+                desired_eye.sub(Vec3::splat(0.45)),
+                desired_eye.add(Vec3::splat(0.45)),
+            ));
+            if let Some(hit) = self.mesh_oriented_box_collision(cam_probe, Some(car_idx)) {
+                desired_eye = desired_eye.add(hit.get_normal().scale(hit.get_penetration() + 0.1));
             }
             let prev_cam: Camera3D = self.get_camera();
             let mut cam: Camera3D = prev_cam;
@@ -1988,18 +3026,83 @@ impl World3D {
                 self.bump_world_revision();
             }
         }
-        for obj in self.get_mut_objects().iter_mut() {
-            let spin: f32 = obj.get_spin_speed();
-            if spin.abs() > 0.001 {
+        let Self {
+            objects,
+            mesh_library,
+            traffic_vehicles,
+            ..
+        } = self;
+        for &(traffic_idx, vel_z, z_min, z_max) in traffic_vehicles.iter() {
+            if let Some(obj) = objects.get_mut(traffic_idx) {
                 let mut tr: Transform3D = obj.get_transform();
-                tr.set_yaw_rad(tr.get_yaw_rad() + spin * dt);
+                let mut pos: Vec3 = tr.get_position();
+                let mut next_z: f32 = pos.get_z() + vel_z * dt;
+                let mut wrapped: bool = false;
+                if next_z < z_min {
+                    next_z = z_max;
+                    wrapped = true;
+                } else if next_z > z_max {
+                    next_z = z_min;
+                    wrapped = true;
+                }
+                pos.set_z(next_z);
+                tr.set_position(pos);
                 obj.set_transform(tr);
+                if wrapped {
+                    obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
+                }
+                let local_bounds: AxisAlignedBox3D = mesh_library
+                    .get(obj.get_mesh_id())
+                    .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+                    .map(Mesh3D::get_bounds)
+                    .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+                obj.set_world_bounds(tr.transform_bounds(local_bounds));
                 if obj.get_is_dynamic() {
                     any_dynamic_moved = true;
                 } else {
                     any_static_moved = true;
                 }
             }
+        }
+        for obj in objects.iter_mut() {
+            let spin: f32 = obj.get_spin_speed();
+            if spin.abs() > 0.001 {
+                let mut object_transform: Transform3D = obj.get_transform();
+                object_transform.set_yaw_rad(object_transform.get_yaw_rad() + spin * dt);
+                obj.set_transform(object_transform);
+                let local_bounds: AxisAlignedBox3D = mesh_library
+                    .get(obj.get_mesh_id())
+                    .and_then(|color_item: &MeshLodChain| color_item.get_levels().first())
+                    .map(Mesh3D::get_bounds)
+                    .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+                obj.set_world_bounds(object_transform.transform_bounds(local_bounds));
+                if obj.get_is_dynamic() {
+                    any_dynamic_moved = true;
+                } else {
+                    any_static_moved = true;
+                }
+            }
+        }
+        if self.get_atmosphere_preset() == 1
+            && (self.get_world_revision() & 1) == 0
+            && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
+        {
+            let cam_pos: Vec3 = self.get_camera().get_position();
+            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 5.0, -14.0)));
+            rain_cfg.set_base_velocity(Vec3::new(-0.5, -15.5, 0.3));
+            rain_cfg.set_velocity_spread(3.6);
+            rain_cfg.set_start_color(Color::rgba(150, 218, 255, 210));
+            rain_cfg.set_end_color(Color::rgba(68, 152, 240, 60));
+            rain_cfg.set_start_size_m(0.07);
+            rain_cfg.set_end_size_m(0.03);
+            rain_cfg.set_min_lifetime(0.6);
+            rain_cfg.set_max_lifetime(0.95);
+            rain_cfg.set_emissive_boost(1.4);
+            self.get_mut_niagara().emit_burst(2, &rain_cfg);
+        }
+        if self.get_niagara().get_active_count() > 0 {
+            let _: usize = self.get_mut_niagara().update(dt, 0.0);
         }
         if any_static_moved {
             self.set_bvh_dirty(true);

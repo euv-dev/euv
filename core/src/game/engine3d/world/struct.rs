@@ -78,9 +78,9 @@ pub struct SceneObject3D {
     /// Material override (or default mesh material).
     #[get(type(copy))]
     pub(crate) material: PbrMaterial,
-    /// Cached world-space AABB for O(1) frustum culling and chunk streaming.
+    /// Cached world-space axis-aligned bounding box for O(1) frustum culling and chunk streaming.
     #[get(type(copy))]
-    pub(crate) world_bounds: Aabb3D,
+    pub(crate) world_bounds: AxisAlignedBox3D,
     /// Spatial open-world chunk coordinate `(chunk_x, chunk_z)`.
     #[get(type(copy))]
     pub(crate) chunk_coord: (i32, i32),
@@ -118,6 +118,37 @@ pub struct DirectionalLight3D {
     pub(crate) time_of_day: f32,
 }
 
+/// Oriented bounding box in 3D space used for tight rotated collider narrow-phase tests.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct OrientedBox3D {
+    /// Box center position in target coordinate space.
+    #[get(type(copy))]
+    pub(crate) center: Vec3,
+    /// Orthonormal local X, Y, and Z basis axes.
+    #[get(type(copy))]
+    pub(crate) axes: [Vec3; 3],
+    /// Positive half-extents along each local axis.
+    #[get(type(copy))]
+    pub(crate) half_extents: Vec3,
+}
+
+/// Real-mesh narrow-phase collision contact reported against a solid `SceneObject3D` triangle.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct MeshCollisionHit3D {
+    /// Colliding obstacle index inside `World3D::objects`.
+    #[get(type(copy))]
+    pub(crate) object_index: usize,
+    /// Unit world-space separation normal pointing toward the moving collider.
+    #[get(type(copy))]
+    pub(crate) normal: Vec3,
+    /// Positive penetration depth along `normal` in meters.
+    #[get(type(copy))]
+    pub(crate) penetration: f32,
+    /// World-space contact point on the colliding triangle surface.
+    #[get(type(copy))]
+    pub(crate) contact_point: Vec3,
+}
+
 /// Object-space raytracing instance descriptor enabling exact interpolated dynamic shadows and reflections with zero BVH rebuilds per VSync.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DynamicRayInstance {
@@ -125,8 +156,8 @@ pub(crate) struct DynamicRayInstance {
     pub(crate) obj_idx: usize,
     /// Registered mesh index referencing `World3D::mesh_local_bvhs`.
     pub(crate) mesh_id: usize,
-    /// World-space AABB for O(1) miss rejection before transforming rays into object space.
-    pub(crate) world_bounds: Aabb3D,
+    /// World-space axis-aligned bounding box for O(1) miss rejection before transforming rays into object space.
+    pub(crate) world_bounds: AxisAlignedBox3D,
     /// Exact analytical inverse model matrix (`S^-1 * R^T * T^-1`) mapping world rays to local space.
     pub(crate) inv_model: Mat4,
     /// Inverse-transpose 3x3 normal basis mapping local hit normals back to world space.
@@ -203,4 +234,18 @@ pub struct World3D {
     /// Continuous orbit angle in radians used for `Orbit` and `CinematicDolly` modes.
     #[get(type(copy))]
     pub(crate) camera_orbit_rad: f32,
+    /// Dynamic world-space omnidirectional point lights binned by `LightClusterGrid3D`.
+    pub(crate) point_lights: Vec<PointLight3D>,
+    /// Dynamic world-space spotlights (vehicle headlights, streetlamps) binned by `LightClusterGrid3D`.
+    pub(crate) spot_lights: Vec<SpotLight3D>,
+    /// Zero-allocation 3D Niagara particle system for sparks, exhaust trails, and atmospheric effects.
+    pub(crate) niagara: NiagaraSystem3D,
+    /// Active atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`).
+    #[get(type(copy))]
+    pub(crate) atmosphere_preset: u8,
+    /// Cruising AI traffic vehicles `(object_index, velocity_z_mps, z_min, z_max)` animated smoothly on outer boulevard lanes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) traffic_vehicles: Vec<(usize, f32, f32, f32)>,
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Native OS role mapping for `A11yRole` across all 7 platforms.
+/// Native OS role mapping for `A11yRole` across all target platforms.
 impl A11yRole {
     /// Resolves the canonical native accessibility role or trait identifier for `platform`.
     ///
@@ -244,13 +244,16 @@ impl A11yTree {
             Some(explicit) => explicit.clone(),
             None => {
                 let mut inferred: A11yProps = match node.get_kind() {
-                    NodeKind::Text(t) => A11yProps::new(A11yRole::Text, t.clone()),
+                    NodeKind::Text(blend_factor) => {
+                        A11yProps::new(A11yRole::Text, blend_factor.clone())
+                    }
                     NodeKind::Input(state) => {
-                        let mut p: A11yProps =
+                        let mut point_val: A11yProps =
                             A11yProps::new(A11yRole::TextInput, state.get_placeholder().clone());
-                        p.set_value(state.get_value().clone())
+                        point_val
+                            .set_value(state.get_value().clone())
                             .set_disabled(state.get_disabled());
-                        p
+                        point_val
                     }
                     NodeKind::Image(_) => A11yProps::new(A11yRole::Image, String::new()),
                     NodeKind::Canvas(_) => A11yProps::new(A11yRole::Canvas, String::new()),

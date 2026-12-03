@@ -14,6 +14,7 @@ pub(crate) const BENCH_GAME_PHYSICS_NAME: &str = "game_ecs_physics_256_bodies";
 pub(crate) const BENCH_GAME_PARTICLES_NAME: &str = "game_particles_1024_pool";
 pub(crate) const BENCH_GAME_3D_RT_NAME: &str = "game3d_pbr_bvh_raytrace";
 pub(crate) const BENCH_GAME_3D_MAX_RT_NAME: &str = "game3d_cinematic_max_rt_125pct";
+pub(crate) const BENCH_GAME_3D_UE5_DENSE_TSR_NAME: &str = "game3d_ue5_dense_city_hiz_tsr";
 pub(crate) const BENCH_STRESS_LONG_LIST_NAME: &str = "stress_long_list_virtual_100k";
 pub(crate) const BENCH_STRESS_COMPLEX_LAYOUT_NAME: &str = "stress_complex_layout_2000_nodes";
 pub(crate) const BENCH_STRESS_BULK_REACTIVE_NAME: &str = "stress_bulk_reactive_1000_nodes";

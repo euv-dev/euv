@@ -15,7 +15,7 @@ pub struct EuvCard {
     /// Pre-mounted child nodes appended inside the card body.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
-    /// Optional style overrides merged onto the card surface (`style: { text_select: ..., padding: ... }`).
+    /// Optional style overrides merged onto the card surface (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

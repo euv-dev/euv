@@ -80,7 +80,7 @@ pub struct Meshlet3D {
     pub(crate) tri_count: u32,
     /// Tight local-space bounding box enclosing all cluster vertices.
     #[get(type(copy))]
-    pub(crate) bounds: Aabb3D,
+    pub(crate) bounds: AxisAlignedBox3D,
     /// Average outward normal cone axis for backface cluster culling.
     #[get(type(copy))]
     pub(crate) cone_axis: Vec3,
@@ -92,7 +92,7 @@ pub struct Meshlet3D {
     pub(crate) screen_error: f32,
 }
 
-/// Indexed triangle mesh with local AABB, Nanite-style meshlet clusters, and default PBR material.
+/// Indexed triangle mesh with local axis-aligned bounding box, Nanite-style meshlet clusters, and default PBR material.
 #[derive(Clone, Data, Debug, PartialEq)]
 pub struct Mesh3D {
     /// Human-readable asset name.
@@ -103,7 +103,7 @@ pub struct Mesh3D {
     pub(crate) indices: Vec<[u32; 3]>,
     /// Precomputed local-space bounding box.
     #[get(type(copy))]
-    pub(crate) bounds: Aabb3D,
+    pub(crate) bounds: AxisAlignedBox3D,
     /// Default PBR surface material.
     #[get(type(copy))]
     pub(crate) material: PbrMaterial,

@@ -17,16 +17,18 @@ cargo add euv euv-ui
 let on_close = move |_: &UiEvent| {
     let _: bool = drawer_open.set_if_changed(false);
 };
+let column_style: Style = style! {
+    Width(Length::Percent(100.0))
+    Gap(SPACE_MD)
+};
+let text_style: Style = style! {
+    Width(Length::Percent(100.0))
+};
 let drawer_body: NodeId = view! {
     column {
-        style: {
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
-        }
+        style: column_style
         text {
-            style: {
-                width: Length::Percent(100.0)
-            }
+            style: text_style
             "Drag the left grabber bar inward to expand or outward to dismiss."
         }
         EuvButton {

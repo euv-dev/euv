@@ -117,7 +117,7 @@ pub(crate) fn mount_lab_architecture_card(state: &ShowcaseState, tokens: ThemeTo
 ///
 /// - `NodeId` - Mounted scroll and bubbling recipe card node.
 pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let touches_sig: Signal<Vec<(u64, Point)>> = current_context().get_active_touches();
     let block_scroll: Signal<bool> = state.get_lab_block_scroll_chain();
     let stop_bubble: Signal<bool> = state.get_lab_stop_click_bubble();
@@ -138,64 +138,81 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
         let locked: bool = block_scroll.get();
         let stop_clk: bool = stop_bubble.get();
         let on_outer_click = move |_: &UiEvent| {
-            let _: bool = parent_clicks.update(|v: &mut u32| *v += 1);
+            let _: bool = parent_clicks.set(parent_clicks.get_untracked() + 1);
         };
         let on_inner_click = move |_: &UiEvent| {
-            let _: bool = child_clicks.update(|v: &mut u32| *v += 1);
+            let _: bool = child_clicks.set(child_clicks.get_untracked() + 1);
         };
         let rows: Vec<NodeId> = (1..=8_usize)
             .map(|row_i: usize| {
                 let row_txt: String = format!(
                     "Nested Scroll Row #{row_i} (scroll_lock={locked}, stop_bubble={stop_clk})"
                 );
+                let text_eighth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            color: live_p.get_foreground()
-                        }
+                        style: text_eighth_style
                         { row_txt }
                     }
                 }
             })
             .collect();
-        vec![view! {
-            column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    background: live_p.get_muted()
-                    border: (live_g.get_border_width(), live_p.get_border())
-                    radius: live_g.get_radius_md()
-                }
-                on_click: on_outer_click
-                scroll {
-                    style: {
-                        width: Length::Percent(100.0)
-                        height: Length::Px(104.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: live_p.get_card()
-                        border: (live_g.get_border_width(), live_p.get_border())
-                        radius: live_g.get_radius_sm()
-                        stop_scroll_propagation: locked
-                        stop_event_propagation: stop_clk
+        vec![{
+            let column_eighth_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_SM)
+                Background(live_p.get_muted())
+                Border::new(live_g.get_border_width(), live_p.get_border())
+                Radius(live_g.get_radius_md())
+            };
+            let scroll_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Height(Length::Px(104.0))
+                Padding(Edges::all(SPACE_SM))
+                Gap(SPACE_XS)
+                Background(live_p.get_card())
+                Border::new(live_g.get_border_width(), live_p.get_border())
+                Radius(live_g.get_radius_sm())
+                StopScrollPropagation(locked)
+                StopEventPropagation(stop_clk)
+            };
+            view! {
+                column {
+                    style: column_eighth_style
+                    on_click: on_outer_click
+                    scroll {
+                        style: scroll_style
+                        ..rows
                     }
-                    ..rows
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: LAB_BTN_INNER_TARGET.to_string()
-                        tokens: live_tok
-                        outline()
-                        sm()
-                        on_click: on_inner_click
+                    EuvActionRow {
+                        EuvButton {
+                            label: LAB_BTN_INNER_TARGET.to_string()
+                            tokens: live_tok
+                            outline()
+                            small()
+                            on_click: on_inner_click
+                        }
                     }
                 }
             }
         }]
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
     };
     view! {
         EuvCard {
@@ -203,10 +220,7 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
             tokens: tokens
             subtitle: LAB_SCROLL_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_sixth_style
                 EuvSwitch {
                     checked: block_scroll
                     label: LAB_SWITCH_SCROLL_LOCK.to_string()
@@ -218,17 +232,11 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                     tokens: tokens
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_seventh_style
                     { clicks_readout }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_seventh_style
                     bind_children: build_nested_box
                 }
             }
@@ -247,11 +255,11 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
 ///
 /// - `NodeId` - Mounted RTL and state-preservation recipe card node.
 pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let rtl_sig: Signal<bool> = state.get_lab_rtl_mode();
     let preserve_cnt: Signal<u32> = state.get_lab_resize_preserve_count();
     let on_increment = move |_: &UiEvent| {
-        let _: bool = preserve_cnt.update(|v: &mut u32| *v += 1);
+        let _: bool = preserve_cnt.set(preserve_cnt.get_untracked() + 1);
     };
     let counter_readout = move || -> String {
         format!(
@@ -270,13 +278,14 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
         };
         let dir_label: String =
             format!("Direction preview ({dir:?}): Unified layout alignment across LTR & RTL");
+        let text_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            TextColor(live_p.get_foreground())
+        };
         let child_node: NodeId = view! {
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    color: live_p.get_foreground()
-                }
+                style: text_sixth_style
                 { dir_label }
             }
         };
@@ -288,41 +297,44 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
             }
         }]
     };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     view! {
         EuvCard {
             title: LAB_RTL_TITLE.to_string()
             tokens: tokens
             subtitle: LAB_RTL_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_quaternary_style
                 EuvSwitch {
                     checked: rtl_sig
                     label: LAB_SWITCH_RTL.to_string()
                     tokens: tokens
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                    }
+                    style: column_fifth_style
                     bind_children: build_dir_preview
                 }
                 EuvActionRow {
                     EuvButton {
                         label: LAB_BTN_PRESERVE.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_increment
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifth_style
                     { counter_readout }
                 }
             }
@@ -341,7 +353,7 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
 ///
 /// - `NodeId` - Mounted settings split panel recipe card node.
 pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let autosave: Signal<bool> = Signal::new(true);
     let record_traces: Signal<bool> = Signal::new(false);
     let split_ratio: Signal<f32> = state.get_lab_split_ratio();
@@ -353,19 +365,21 @@ pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: Them
             record_traces.get()
         )
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
     let left_pane: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-            }
+            style: column_tertiary_style
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
-                }
+                style: text_quaternary_style
                 { LAB_SPLIT_LEFT_HEAD }
             }
             EuvSwitch {
@@ -380,35 +394,39 @@ pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: Them
             }
         }
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_muted_foreground())
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_primary())
+    };
     let right_pane: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
-            }
+            style: column_secondary_style
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
-                }
+                style: text_style
                 { LAB_SPLIT_RIGHT_HEAD }
             }
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 12.5
-                    color: p.get_muted_foreground()
-                }
+                style: text_secondary_style
                 { LAB_SPLIT_RIGHT_DESC }
             }
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 12.0
-                    color: p.get_primary()
-                }
+                style: text_tertiary_style
                 { settings_summary }
             }
         }
@@ -445,16 +463,17 @@ pub(crate) fn mount_lab_thread_recipe_card(tokens: ThemeTokens) -> NodeId {
         LAB_POLL_OPT_2.to_string(),
         LAB_POLL_OPT_3.to_string(),
     ];
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     view! {
         EuvCard {
             title: LAB_THREAD_TITLE.to_string()
             tokens: tokens
             subtitle: LAB_THREAD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 EuvBubble {
                     author: LAB_BUBBLE_BOT_AUTHOR.to_string()
                     content: LAB_BUBBLE_BOT_BODY.to_string()

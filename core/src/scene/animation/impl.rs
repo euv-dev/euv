@@ -13,52 +13,52 @@ impl Easing {
     ///
     /// - `f32` - Eased interpolation factor.
     #[must_use]
-    pub fn eval(&self, t: f32) -> f32 {
-        let u: f32 = t.clamp(0.0, 1.0);
+    pub fn eval(&self, blend_factor: f32) -> f32 {
+        let tex_u: f32 = blend_factor.clamp(0.0, 1.0);
         match self {
-            Self::Linear => u,
+            Self::Linear => tex_u,
             Self::EaseOutCubic => {
-                let inv: f32 = 1.0 - u;
+                let inv: f32 = 1.0 - tex_u;
                 1.0 - inv * inv * inv
             }
             Self::EaseInOutCubic => {
-                if u < 0.5 {
-                    4.0 * u * u * u
+                if tex_u < 0.5 {
+                    4.0 * tex_u * tex_u * tex_u
                 } else {
-                    let k: f32 = -2.0 * u + 2.0;
-                    1.0 - (k * k * k) * 0.5
+                    let entry_index: f32 = -2.0 * tex_u + 2.0;
+                    1.0 - (entry_index * entry_index * entry_index) * 0.5
                 }
             }
             Self::EaseOutBack => {
                 let c1: f32 = 1.4;
                 let c3: f32 = c1 + 1.0;
-                let k: f32 = u - 1.0;
-                1.0 + c3 * k * k * k + c1 * k * k
+                let axis_index: f32 = tex_u - 1.0;
+                1.0 + c3 * axis_index * axis_index * axis_index + c1 * axis_index * axis_index
             }
             Self::EaseOutQuint => {
-                let inv: f32 = 1.0 - u;
+                let inv: f32 = 1.0 - tex_u;
                 let inv2: f32 = inv * inv;
                 1.0 - inv2 * inv2 * inv
             }
-            Self::EaseInCubic => u * u * u,
+            Self::EaseInCubic => tex_u * tex_u * tex_u,
             Self::SpringGentle => {
-                if u <= 0.0 {
+                if tex_u <= 0.0 {
                     0.0
-                } else if u >= 1.0 {
+                } else if tex_u >= 1.0 {
                     1.0
                 } else {
-                    let raw: f32 = 1.0 - (-6.2 * u).exp() * (9.0 * u).cos();
+                    let raw: f32 = 1.0 - (-6.2 * tex_u).exp() * (9.0 * tex_u).cos();
                     let end: f32 = 1.0 - (-6.2_f32).exp() * 9.0_f32.cos();
                     raw / end.max(0.001)
                 }
             }
             Self::SpringSnappy => {
-                if u <= 0.0 {
+                if tex_u <= 0.0 {
                     0.0
-                } else if u >= 1.0 {
+                } else if tex_u >= 1.0 {
                     1.0
                 } else {
-                    let raw: f32 = 1.0 - (-8.4 * u).exp() * (12.5 * u).cos();
+                    let raw: f32 = 1.0 - (-8.4 * tex_u).exp() * (12.5 * tex_u).cos();
                     let end: f32 = 1.0 - (-8.4_f32).exp() * 12.5_f32.cos();
                     raw / end.max(0.001)
                 }
@@ -454,15 +454,19 @@ impl NodeTransition {
     pub fn sample(&self) -> (f32, Transform2D) {
         let active_elapsed: f32 = (self.get_elapsed() - self.get_delay()).max(0.0);
         let raw_t: f32 = (active_elapsed / self.get_duration().max(0.001)).clamp(0.0, 1.0);
-        let k: f32 = self.get_easing().eval(raw_t);
+        let entry_index: f32 = self.get_easing().eval(raw_t);
         let op: f32 = (self.get_from_opacity()
-            + (self.get_to_opacity() - self.get_from_opacity()) * k)
+            + (self.get_to_opacity() - self.get_from_opacity()) * entry_index)
             .clamp(0.0, 1.0);
-        let tx: f32 = self.get_from_tx() + (self.get_to_tx() - self.get_from_tx()) * k;
-        let ty: f32 = self.get_from_ty() + (self.get_to_ty() - self.get_from_ty()) * k;
-        let sc: f32 = (self.get_from_scale() + (self.get_to_scale() - self.get_from_scale()) * k)
+        let tx: f32 = self.get_from_tx() + (self.get_to_tx() - self.get_from_tx()) * entry_index;
+        let ty: f32 = self.get_from_ty() + (self.get_to_ty() - self.get_from_ty()) * entry_index;
+        let scale_factor: f32 = (self.get_from_scale()
+            + (self.get_to_scale() - self.get_from_scale()) * entry_index)
             .clamp(0.05, 4.0);
-        (op, Transform2D::new(tx, ty, sc, sc, 0.0))
+        (
+            op,
+            Transform2D::new(tx, ty, scale_factor, scale_factor, 0.0),
+        )
     }
 
     /// Returns `true` when the transition has reached or exceeded its total `delay + duration`.

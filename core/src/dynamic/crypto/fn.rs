@@ -7,9 +7,9 @@ use super::*;
 /// - `&mut [u32; 8]` - Mutable 256-bit SHA-256 working state.
 /// - `&[u8; 64]` - Single 512-bit input message block.
 fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w: [u32; 64] = [0u32; 64];
-    for (i, slot) in w.iter_mut().enumerate().take(16) {
-        let base: usize = i * 4;
+    let mut width_val: [u32; 64] = [0u32; 64];
+    for (item_index, slot) in width_val.iter_mut().enumerate().take(16) {
+        let base: usize = item_index * 4;
         *slot = u32::from_be_bytes([
             block[base],
             block[base + 1],
@@ -17,50 +17,56 @@ fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
             block[base + 3],
         ]);
     }
-    for i in 16..64 {
-        let s0: u32 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1: u32 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
+    for outer_index in 16..64 {
+        let s0: u32 = width_val[outer_index - 15].rotate_right(7)
+            ^ width_val[outer_index - 15].rotate_right(18)
+            ^ (width_val[outer_index - 15] >> 3);
+        let s1: u32 = width_val[outer_index - 2].rotate_right(17)
+            ^ width_val[outer_index - 2].rotate_right(19)
+            ^ (width_val[outer_index - 2] >> 10);
+        width_val[outer_index] = width_val[outer_index - 16]
             .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
+            .wrapping_add(width_val[outer_index - 7])
             .wrapping_add(s1);
     }
-    let mut a: u32 = state[0];
-    let mut b: u32 = state[1];
-    let mut c: u32 = state[2];
-    let mut d: u32 = state[3];
-    let mut e: u32 = state[4];
-    let mut f: u32 = state[5];
-    let mut g: u32 = state[6];
-    let mut h: u32 = state[7];
-    for i in 0..64 {
-        let s1: u32 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch: u32 = (e & f) ^ ((!e) & g);
-        let temp1: u32 = h
+    let mut alpha_val: u32 = state[0];
+    let mut blue_val: u32 = state[1];
+    let mut char_item: u32 = state[2];
+    let mut delta_val: u32 = state[3];
+    let mut event_ref: u32 = state[4];
+    let mut factor_val: u32 = state[5];
+    let mut green_val: u32 = state[6];
+    let mut height_val: u32 = state[7];
+    for step_index in 0..64 {
+        let s1: u32 =
+            event_ref.rotate_right(6) ^ event_ref.rotate_right(11) ^ event_ref.rotate_right(25);
+        let ch: u32 = (event_ref & factor_val) ^ ((!event_ref) & green_val);
+        let temp1: u32 = height_val
             .wrapping_add(s1)
             .wrapping_add(ch)
-            .wrapping_add(SHA256_ROUND_CONSTANTS[i])
-            .wrapping_add(w[i]);
-        let s0: u32 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
+            .wrapping_add(SHA256_ROUND_CONSTANTS[step_index])
+            .wrapping_add(width_val[step_index]);
+        let s0: u32 =
+            alpha_val.rotate_right(2) ^ alpha_val.rotate_right(13) ^ alpha_val.rotate_right(22);
+        let maj: u32 = (alpha_val & blue_val) ^ (alpha_val & char_item) ^ (blue_val & char_item);
         let temp2: u32 = s0.wrapping_add(maj);
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = temp1.wrapping_add(temp2);
+        height_val = green_val;
+        green_val = factor_val;
+        factor_val = event_ref;
+        event_ref = delta_val.wrapping_add(temp1);
+        delta_val = char_item;
+        char_item = blue_val;
+        blue_val = alpha_val;
+        alpha_val = temp1.wrapping_add(temp2);
     }
-    state[0] = state[0].wrapping_add(a);
-    state[1] = state[1].wrapping_add(b);
-    state[2] = state[2].wrapping_add(c);
-    state[3] = state[3].wrapping_add(d);
-    state[4] = state[4].wrapping_add(e);
-    state[5] = state[5].wrapping_add(f);
-    state[6] = state[6].wrapping_add(g);
-    state[7] = state[7].wrapping_add(h);
+    state[0] = state[0].wrapping_add(alpha_val);
+    state[1] = state[1].wrapping_add(blue_val);
+    state[2] = state[2].wrapping_add(char_item);
+    state[3] = state[3].wrapping_add(delta_val);
+    state[4] = state[4].wrapping_add(event_ref);
+    state[5] = state[5].wrapping_add(factor_val);
+    state[6] = state[6].wrapping_add(green_val);
+    state[7] = state[7].wrapping_add(height_val);
 }
 
 /// Computes the FIPS 180-4 SHA-256 digest of `data`.
@@ -149,9 +155,9 @@ pub fn is_valid_sha256_hex(candidate: &str) -> bool {
     if candidate.len() != SHA256_HEX_LEN {
         return false;
     }
-    candidate
-        .bytes()
-        .all(|b: u8| b.is_ascii_digit() || (ASCII_HEX_LOWER_A..=ASCII_HEX_LOWER_F).contains(&b))
+    candidate.bytes().all(|blue_val: u8| {
+        blue_val.is_ascii_digit() || (ASCII_HEX_LOWER_A..=ASCII_HEX_LOWER_F).contains(&blue_val)
+    })
 }
 
 /// Computes the RFC 2104 / RFC 4231 HMAC-SHA256 authentication code over `data` with `key`.
@@ -218,9 +224,9 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     let max_len: usize = left.len().max(right.len());
     let mut diff: u8 = if left.len() == right.len() { 0 } else { 1 };
     for idx in 0..max_len {
-        let a: u8 = left.get(idx).copied().unwrap_or(0);
-        let b: u8 = right.get(idx).copied().unwrap_or(0);
-        diff |= a ^ b;
+        let alpha_val: u8 = left.get(idx).copied().unwrap_or(0);
+        let blue_val: u8 = right.get(idx).copied().unwrap_or(0);
+        diff |= alpha_val ^ blue_val;
     }
     diff == 0
 }

@@ -713,14 +713,14 @@ impl UiE2eFlowV1 {
     ///
     /// # Arguments
     ///
-    /// - `E` - Error implementing `fmt::Display`.
+    /// - `ErrorType` - Error implementing `fmt::Display`.
     ///
     /// # Returns
     ///
     /// - `String` - Formatted error string.
-    fn format_display_err<E>(err: E) -> String
+    fn format_display_err<ErrorType>(err: ErrorType) -> String
     where
-        E: fmt::Display,
+        ErrorType: fmt::Display,
     {
         err.to_string()
     }
@@ -1265,12 +1265,12 @@ impl UiE2eMigrationProposal {
         let orig_asserts: Vec<&UiE2eStepV1> = original
             .get_steps()
             .iter()
-            .filter(|s: &&UiE2eStepV1| s.is_assertion())
+            .filter(|source_val: &&UiE2eStepV1| source_val.is_assertion())
             .collect();
         let cand_asserts: Vec<&UiE2eStepV1> = candidate
             .get_steps()
             .iter()
-            .filter(|s: &&UiE2eStepV1| s.is_assertion())
+            .filter(|scale_val: &&UiE2eStepV1| scale_val.is_assertion())
             .collect();
         if orig_asserts.len() != cand_asserts.len() {
             return Err(format!(
@@ -1317,7 +1317,7 @@ impl UiE2eMigrationProposal {
             let Some(step) = candidate
                 .get_mut_steps()
                 .iter_mut()
-                .find(|s: &&mut UiE2eStepV1| s.get_id() == change.get_step_id())
+                .find(|source_val: &&mut UiE2eStepV1| source_val.get_id() == change.get_step_id())
             else {
                 return Err(format!(
                     "{E2E_ERR_LOCATOR_NOT_FOUND}: step '{}' not found in flow",
@@ -2007,7 +2007,7 @@ impl UiE2eReplayer {
             AiSchemaProtocol::capture_same_frame(app, false, include_rgba, None);
         let fid: u64 = cap.get_frame_id();
         let rev: u64 = cap.get_scene_revision();
-        let ev: UiE2eStepEvidence = UiE2eStepEvidence::new(
+        let ui_event: UiE2eStepEvidence = UiE2eStepEvidence::new(
             format!("artifacts/frame-{fid}.png"),
             format!("artifacts/frame-{fid}.layout.json"),
             format!("artifacts/{flow_id}.events.jsonl"),
@@ -2016,7 +2016,7 @@ impl UiE2eReplayer {
             cap.get_synced(),
             cap.get_masked_regions().len(),
         );
-        (Some(fid), Some(rev), Some(ev))
+        (Some(fid), Some(rev), Some(ui_event))
     }
 
     /// Executes a single `UiE2eStepV1` against `app` and returns its structured `UiE2eStepResultV1`.
@@ -2050,7 +2050,7 @@ impl UiE2eReplayer {
             } => self.execute_assert_step(app, *assertion, target.as_ref(), expected.as_deref()),
         };
         let duration_ms: u64 = match (vstart_ms, self.virtual_clock_ref()) {
-            (Some(s), Some(clk)) => clk.now_ms().saturating_sub(s),
+            (Some(source_val), Some(clk)) => clk.now_ms().saturating_sub(source_val),
             _ => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -2077,8 +2077,8 @@ impl UiE2eReplayer {
                 scene_rev,
             ),
         };
-        if let Some(ev) = evidence {
-            step_res = step_res.with_evidence(ev);
+        if let Some(ui_event) = evidence {
+            step_res = step_res.with_evidence(ui_event);
         }
         step_res
     }
@@ -2317,7 +2317,7 @@ impl UiE2eReplayer {
                 }
             }
             let elapsed_ms: u64 = match (vstart_ms, self.virtual_clock_ref()) {
-                (Some(s), Some(clk)) => clk.now_ms().saturating_sub(s),
+                (Some(source_val), Some(clk)) => clk.now_ms().saturating_sub(source_val),
                 _ => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
@@ -2493,7 +2493,7 @@ impl UiE2eReplayer {
         let steps: Vec<UiE2eStepResultV1> = flow
             .get_steps()
             .iter()
-            .map(|s: &UiE2eStepV1| UiE2eStepResultV1::not_run(s.get_id()))
+            .map(|source_val: &UiE2eStepV1| UiE2eStepResultV1::not_run(source_val.get_id()))
             .collect();
         let attempt: UiE2eAttemptRecord = UiE2eAttemptRecord {
             attempt: 1,
@@ -2587,7 +2587,7 @@ impl UiE2eReplayer {
             steps: step_results,
             first_failure_step_id: first_fail
                 .as_ref()
-                .map(|r: &UiE2eStepResultV1| r.get_id().clone()),
+                .map(|red_val: &UiE2eStepResultV1| red_val.get_id().clone()),
             first_failure_code: first_fail
                 .as_ref()
                 .and_then(UiE2eStepResultV1::code_value)
@@ -2651,7 +2651,7 @@ impl UiE2eReplayer {
             && !self
                 .get_supported_adapters()
                 .iter()
-                .any(|a: &String| a.eq_ignore_ascii_case(target_adapter))
+                .any(|label_str: &String| label_str.eq_ignore_ascii_case(target_adapter))
         {
             return Some(self.build_non_executed_result(
                 flow,
@@ -2710,19 +2710,19 @@ impl UiE2eReplayer {
     /// - `&Self` - Replayer reference.
     /// - `&UiE2eFlowV1` - Versioned UI E2E flow.
     /// - `&str` - Run identifier.
-    /// - `F` - Clean factory creating a fresh `App` for each 1-based attempt number.
+    /// - `CallbackFn` - Clean factory creating a fresh `App` for each 1-based attempt number.
     ///
     /// # Returns
     ///
     /// - `UiE2eResultV1` - Final verdict artifact preserving complete bounded retry history and initial failure.
-    pub fn replay_with_clean_retries<F>(
+    pub fn replay_with_clean_retries<CallbackFn>(
         &self,
         flow: &UiE2eFlowV1,
         run_id: &str,
-        mut build_clean_app: F,
+        mut build_clean_app: CallbackFn,
     ) -> UiE2eResultV1
     where
-        F: FnMut(u32) -> App,
+        CallbackFn: FnMut(u32) -> App,
     {
         if let Some(early) = self.check_preconditions(flow, run_id) {
             return early;
@@ -3032,9 +3032,9 @@ impl UiE2ePlatformAdapter for DeclaredPlatformAdapter {
         _run_id: &str,
     ) -> UiE2ePlatformRunReport {
         let caps: &UiE2eAdapterCapabilities = self.get_capabilities();
-        let has_pointer_step: bool = flow.get_steps().iter().any(|s: &UiE2eStepV1| {
+        let has_pointer_step: bool = flow.get_steps().iter().any(|source_val: &UiE2eStepV1| {
             matches!(
-                s.get_operation(),
+                source_val.get_operation(),
                 UiE2eStepOp::Do {
                     action: UiE2eActionKind::Click
                         | UiE2eActionKind::DoubleClick
@@ -3208,7 +3208,7 @@ impl UiE2ePlatformAdapter for TerminalCliPipeAdapter {
                 steps: step_results,
                 first_failure_step_id: first_fail
                     .as_ref()
-                    .map(|r: &UiE2eStepResultV1| r.get_id().clone()),
+                    .map(|rect_val: &UiE2eStepResultV1| rect_val.get_id().clone()),
                 first_failure_code: first_fail
                     .as_ref()
                     .and_then(UiE2eStepResultV1::code_value)
@@ -3398,7 +3398,7 @@ impl UiE2ePlatformAdapter for TerminalTuiGridAdapter {
                 steps: step_results,
                 first_failure_step_id: first_fail
                     .as_ref()
-                    .map(|r: &UiE2eStepResultV1| r.get_id().clone()),
+                    .map(|rect_val: &UiE2eStepResultV1| rect_val.get_id().clone()),
                 first_failure_code: first_fail
                     .as_ref()
                     .and_then(UiE2eStepResultV1::code_value)
@@ -3441,15 +3441,15 @@ impl UiE2ePlatformMatrixReport {
         required_platforms: Vec<UiE2ePlatform>,
         runs: Vec<UiE2ePlatformRunReport>,
     ) -> Self {
-        let any_failed: bool = runs
-            .iter()
-            .any(|r: &UiE2ePlatformRunReport| r.get_status() == UiE2eAdapterStatus::Fail);
+        let any_failed: bool = runs.iter().any(|red_val: &UiE2ePlatformRunReport| {
+            red_val.get_status() == UiE2eAdapterStatus::Fail
+        });
         let mut unverified: Vec<UiE2ePlatform> = Vec::new();
         for req in required_platforms.iter().copied() {
-            let verified: bool = runs.iter().any(|r: &UiE2ePlatformRunReport| {
-                r.get_platform() == req
-                    && r.get_status() == UiE2eAdapterStatus::Pass
-                    && r.get_execution_mode() != UiE2eExecutionMode::HeadlessSimulated
+            let verified: bool = runs.iter().any(|radius_val: &UiE2ePlatformRunReport| {
+                radius_val.get_platform() == req
+                    && radius_val.get_status() == UiE2eAdapterStatus::Pass
+                    && radius_val.get_execution_mode() != UiE2eExecutionMode::HeadlessSimulated
             });
             if !verified {
                 unverified.push(req);
@@ -3569,14 +3569,14 @@ impl UiE2eHtmlReport {
         html.push_str("<h2>Steps &amp; Same-Frame Evidence</h2><table><thead><tr><th>Step</th><th>Status</th><th>Code</th><th>Duration (ms)</th><th>Frame / Rev</th><th>Evidence</th></tr></thead><tbody>");
         for step in result.get_steps().iter() {
             let ev_cell: String = match step.evidence_value() {
-                Some(ev) => format!(
+                Some(ui_event) => format!(
                     "<a href=\"{}\">screenshot</a> | <a href=\"{}\">layout</a> | <a href=\"{}\">events</a> (synced={}, redacted={}, source={})",
-                    Self::escape_html(ev.get_screenshot()),
-                    Self::escape_html(ev.get_layout()),
-                    Self::escape_html(ev.get_events()),
-                    ev.get_synced(),
-                    ev.get_redacted_regions(),
-                    Self::escape_html(ev.get_capture_source())
+                    Self::escape_html(ui_event.get_screenshot()),
+                    Self::escape_html(ui_event.get_layout()),
+                    Self::escape_html(ui_event.get_events()),
+                    ui_event.get_synced(),
+                    ui_event.get_redacted_regions(),
+                    Self::escape_html(ui_event.get_capture_source())
                 ),
                 None => HTML_NONE_DASH.to_string(),
             };
@@ -3635,5 +3635,953 @@ impl UiE2eHtmlReport {
         }
         html.push_str("</body></html>");
         html
+    }
+}
+
+/// Canonical 14-platform mapping and posture profiles on `UiE2ePlatform`.
+impl UiE2ePlatform {
+    /// Complete ordered catalog of all 14 supported E2E target platforms.
+    pub const ALL_PLATFORMS: [Self; 14] = [
+        Self::Web,
+        Self::Android,
+        Self::Ios,
+        Self::IpadOs,
+        Self::Windows,
+        Self::MacOs,
+        Self::Linux,
+        Self::HarmonyOs,
+        Self::Wearable,
+        Self::MiniApp,
+        Self::QuickApp,
+        Self::TerminalTui,
+        Self::TerminalCli,
+        Self::Headless,
+    ];
+
+    /// Maps this `UiE2ePlatform` to its corresponding `euv::PlatformKind`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Target E2E platform.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformKind` - Runtime platform kind.
+    #[must_use]
+    pub const fn to_platform_kind(self) -> PlatformKind {
+        match self {
+            Self::Web => PlatformKind::Web,
+            Self::Android => PlatformKind::Android,
+            Self::Ios => PlatformKind::Ios,
+            Self::IpadOs => PlatformKind::IpadOs,
+            Self::Windows => PlatformKind::Windows,
+            Self::MacOs => PlatformKind::MacOs,
+            Self::Linux => PlatformKind::Linux,
+            Self::HarmonyOs => PlatformKind::HarmonyOs,
+            Self::Wearable => PlatformKind::Wearable,
+            Self::MiniApp => PlatformKind::MiniApp,
+            Self::QuickApp => PlatformKind::QuickApp,
+            Self::TerminalTui => PlatformKind::Terminal,
+            Self::TerminalCli => PlatformKind::TerminalCli,
+            Self::Headless => PlatformKind::Headless,
+        }
+    }
+
+    /// Returns the canonical viewport, DPI, safe-area, and terminal grid profile for `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Target E2E platform.
+    ///
+    /// # Returns
+    ///
+    /// - `AiPlatformProfile` - Canonical device posture profile.
+    #[must_use]
+    pub fn default_profile(self) -> AiPlatformProfile {
+        let kind: PlatformKind = self.to_platform_kind();
+        match self {
+            Self::Web => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 1280,
+                viewport_height: 800,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::default(),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::Android => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 412,
+                viewport_height: 915,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(28.0, 0.0, 24.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::Ios => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 393,
+                viewport_height: 852,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::IpadOs => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 1024,
+                viewport_height: 1366,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::Windows | Self::MacOs | Self::Linux => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 1280,
+                viewport_height: 800,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::default(),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::HarmonyOs => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 416,
+                viewport_height: 900,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(38.0, 0.0, 28.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::Wearable => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 227,
+                viewport_height: 227,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(28.0, 28.0, 28.0, 28.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::MiniApp => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 390,
+                viewport_height: 844,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(86.0, 0.0, 24.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::QuickApp => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 360,
+                viewport_height: 800,
+                scale_factor: 2.0,
+                safe_area: SafeAreaInsets::new(28.0, 0.0, 16.0, 0.0),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+            Self::TerminalTui => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 800,
+                viewport_height: 480,
+                scale_factor: 1.0,
+                safe_area: SafeAreaInsets::default(),
+                terminal_cols: 100,
+                terminal_rows: 30,
+            },
+            Self::TerminalCli => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 800,
+                viewport_height: 480,
+                scale_factor: 1.0,
+                safe_area: SafeAreaInsets::default(),
+                terminal_cols: 100,
+                terminal_rows: 30,
+            },
+            Self::Headless => AiPlatformProfile {
+                platform: self,
+                platform_kind: kind,
+                viewport_width: 800,
+                viewport_height: 600,
+                scale_factor: 1.0,
+                safe_area: SafeAreaInsets::default(),
+                terminal_cols: 0,
+                terminal_rows: 0,
+            },
+        }
+    }
+}
+
+/// Live cross-platform AI Schema v2 protocol & E2E driver methods on `LivePlatformAiSession`.
+impl LivePlatformAiSession {
+    /// Mounts `build_ui` onto a live platform-backed `App` configured with `platform`'s canonical posture profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `UiE2ePlatform` - Target platform to instantiate.
+    /// - `Option<AiAppHooks>` - Optional host navigation/theme/config hooks.
+    /// - `CallbackFn` - Root UI builder closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Ready live platform AI session or initialization error.
+    pub fn mount_for_platform<CallbackFn>(
+        platform: UiE2ePlatform,
+        hooks: Option<AiAppHooks>,
+        build_ui: CallbackFn,
+    ) -> Result<Self, String>
+    where
+        CallbackFn: FnOnce() -> NodeId,
+    {
+        Self::mount_with_profile(platform.default_profile(), hooks, build_ui)
+    }
+
+    /// Mounts `build_ui` onto a live platform-backed `App` using an explicit `AiPlatformProfile`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AiPlatformProfile` - Explicit viewport, scale, safe-area, and platform kind profile.
+    /// - `Option<AiAppHooks>` - Optional host navigation/theme/config hooks.
+    /// - `CallbackFn` - Root UI builder closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Ready live platform AI session or initialization error.
+    pub fn mount_with_profile<CallbackFn>(
+        profile: AiPlatformProfile,
+        hooks: Option<AiAppHooks>,
+        build_ui: CallbackFn,
+    ) -> Result<Self, String>
+    where
+        CallbackFn: FnOnce() -> NodeId,
+    {
+        let target_platform: UiE2ePlatform = profile.get_platform();
+        let backend: Box<dyn PlatformBackend> = match target_platform {
+            UiE2ePlatform::HarmonyOs => {
+                let mut harmony: HarmonyPlatform = HarmonyPlatform::default();
+                harmony.set_capture_last_frame(true);
+                Box::new(harmony)
+            }
+            UiE2ePlatform::Wearable => {
+                let mut wearable: WearablePlatform = WearablePlatform::default();
+                wearable.set_capture_last_frame(true);
+                Box::new(wearable)
+            }
+            UiE2ePlatform::MiniApp => Box::new(MiniAppPlatform::default()),
+            UiE2ePlatform::QuickApp => Box::new(QuickAppPlatform::default()),
+            UiE2ePlatform::TerminalTui => {
+                let mut terminal_tui: TerminalPlatform =
+                    TerminalPlatform::with_mode(TerminalHostMode::InteractiveTui);
+                terminal_tui.set_emit_os_streams(false);
+                Box::new(terminal_tui)
+            }
+            UiE2ePlatform::TerminalCli => {
+                let mut terminal_cli: TerminalPlatform =
+                    TerminalPlatform::with_mode(TerminalHostMode::StaticCli);
+                terminal_cli.set_emit_os_streams(false);
+                Box::new(terminal_cli)
+            }
+            other => Box::new(
+                HeadlessPlatform::emulating(
+                    other.to_platform_kind(),
+                    profile.get_scale_factor(),
+                    profile.get_safe_area(),
+                )
+                .with_capture_last_frame(true),
+            ),
+        };
+        let mut window_config: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = window_config
+            .set_size(profile.get_viewport_width(), profile.get_viewport_height())
+            .set_render(RenderConfig::software());
+        let mut app_config: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = app_config.set_window(window_config);
+        let mut app: App = App::with_platform(app_config, backend)
+            .map_err(|err: PlatformError| err.to_string())?;
+        let window_id: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::Resized(
+            window_id,
+            profile.get_viewport_width(),
+            profile.get_viewport_height(),
+            profile.get_scale_factor(),
+        ));
+        let safe_signal: Signal<SafeAreaInsets> = app.safe_area_signal();
+        let _: bool = safe_signal.set(profile.get_safe_area());
+        let _: NodeId = app.mount(build_ui);
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| err.to_string())?;
+        let real_host_attached: bool = matches!(
+            target_platform,
+            UiE2ePlatform::TerminalTui | UiE2ePlatform::TerminalCli
+        );
+        Ok(Self {
+            platform: target_platform,
+            profile,
+            app,
+            hooks,
+            delta_tracker: AiDeltaTracker::default(),
+            real_host_attached,
+        })
+    }
+
+    /// Returns an immutable reference to the underlying `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&App` - Underlying application instance.
+    #[must_use]
+    pub fn app_ref(&self) -> &App {
+        let Self { app, .. } = self;
+        app
+    }
+
+    /// Returns a mutable reference to the underlying `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut App` - Mutable underlying application instance.
+    pub fn app_mut(&mut self) -> &mut App {
+        let Self { app, .. } = self;
+        app
+    }
+
+    /// Dispatches a typed `AiSchemaRequest` directly against this platform session with delta tracking and app hooks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    /// - `AiSchemaRequest` - Protocol request to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSchemaResponse` - Structured protocol response.
+    pub fn handle_request(&mut self, request: AiSchemaRequest) -> AiSchemaResponse {
+        let Self {
+            app,
+            hooks,
+            delta_tracker,
+            ..
+        } = self;
+        AiSchemaProtocol::handle_with_hooks_and_delta(
+            app,
+            request,
+            hooks.as_ref(),
+            Some(delta_tracker),
+        )
+    }
+
+    /// Dispatches a raw JSON `euv.ai.schema.v2` request string against this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    /// - `&str` - Serialized JSON request payload.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Serialized JSON response envelope.
+    pub fn handle_json(&mut self, request_json: &str) -> String {
+        let parsed: Result<AiSchemaRequest, Error> = from_str(request_json);
+        let response: AiSchemaResponse = match parsed {
+            Ok(req) => self.handle_request(req),
+            Err(err) => AiSchemaResponse::new(
+                AI_SCHEMA_V2_PROTOCOL_VERSION.to_string(),
+                false,
+                Some(err.to_string()),
+                Value::Null,
+            ),
+        };
+        to_string(&response).unwrap_or_default()
+    }
+
+    /// Dispatches an `euv://automation/...` or `euv://control/...` deep-link URI against this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    /// - `&str` - Protocol URI string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Serialized JSON response when `uri` matches the automation scheme.
+    pub fn handle_uri(&mut self, uri: &str) -> Option<String> {
+        let Self { app, hooks, .. } = self;
+        AiSchemaProtocol::handle_uri_with_hooks(app, uri, hooks.as_ref())
+    }
+
+    /// Captures a synchronized same-frame AI Schema v2 diagnostic bundle on this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    /// - `bool` - Whether to populate `layout_tree`.
+    /// - `bool` - Whether to compute redacted `rgba_fnv1a`.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSameFrameCapture` - Same-frame layout, logical, paint, a11y, and pixel digest bundle.
+    #[must_use]
+    pub fn snapshot_v2(
+        &self,
+        include_layout_tree: bool,
+        include_rgba_hash: bool,
+    ) -> AiSameFrameCapture {
+        let Self { app, hooks, .. } = self;
+        AiSchemaProtocol::capture_same_frame(
+            app,
+            include_layout_tree,
+            include_rgba_hash,
+            hooks.as_ref(),
+        )
+    }
+
+    /// Queries all visible layout nodes matching `selector` on this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    /// - `&UiSelector` - Declarative UI locator.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiLayoutNode>` - Matched visible nodes.
+    #[must_use]
+    pub fn query_nodes(&self, selector: &UiSelector) -> Vec<AiLayoutNode> {
+        AiSchemaProtocol::query_nodes_direct(self.app_ref(), selector)
+    }
+
+    /// Evaluates strict unique actionability and hit-test occlusion for `selector` on this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    /// - `&UiSelector` - Target interactive locator.
+    ///
+    /// # Returns
+    ///
+    /// - `AiActionabilityReport` - Actionability and hit-test diagnostic report.
+    #[must_use]
+    pub fn check_actionable(&self, selector: &UiSelector) -> AiActionabilityReport {
+        AiSchemaProtocol::check_actionable(self.app_ref(), selector)
+    }
+
+    /// Executes a single `AiAction` via the protocol on this platform session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    /// - `AiAction` - Interactive or configuration action to perform.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSchemaResponse` - Protocol execution result.
+    pub fn execute_action(&mut self, action: AiAction) -> AiSchemaResponse {
+        self.handle_request(AiSchemaRequest::ExecuteAction { action })
+    }
+
+    /// Projects the live `SceneTree` into clean UTF-8 terminal lines for `TerminalTui` and `TerminalCli` inspection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Non-empty rendered terminal rows.
+    #[must_use]
+    pub fn render_terminal_lines(&self) -> Vec<String> {
+        let cols: u16 = self.get_profile().get_terminal_cols().max(80);
+        let rows: u16 = self.get_profile().get_terminal_rows().max(24);
+        let plain: String = self.app_ref().get_scene().with_read(
+            |tree: &SceneTree| render_static_plain_text(tree, cols, rows),
+            String::new(),
+        );
+        plain
+            .lines()
+            .map(str::trim_end)
+            .filter(|line: &&str| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Honest `UiE2ePlatformAdapter` implementation for `LivePlatformAiSession` across all 14 target platforms.
+impl UiE2ePlatformAdapter for LivePlatformAiSession {
+    /// Returns platform-accurate capabilities and honest execution fidelity metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `UiE2eAdapterCapabilities` - Adapter capability descriptor.
+    fn capabilities(&self) -> UiE2eAdapterCapabilities {
+        let target: UiE2ePlatform = self.get_platform();
+        let is_tui: bool = target == UiE2ePlatform::TerminalTui;
+        let is_cli: bool = target == UiE2ePlatform::TerminalCli;
+        let is_touch: bool = matches!(
+            target,
+            UiE2ePlatform::Android
+                | UiE2ePlatform::Ios
+                | UiE2ePlatform::IpadOs
+                | UiE2ePlatform::HarmonyOs
+                | UiE2ePlatform::Wearable
+                | UiE2ePlatform::MiniApp
+                | UiE2ePlatform::QuickApp
+                | UiE2ePlatform::Web
+        );
+        let mode: UiE2eExecutionMode = if is_tui {
+            UiE2eExecutionMode::TerminalPty
+        } else if is_cli {
+            UiE2eExecutionMode::CliPipe
+        } else if self.get_real_host_attached() {
+            UiE2eExecutionMode::RealWindowInput
+        } else {
+            UiE2eExecutionMode::HeadlessSimulated
+        };
+        UiE2eAdapterCapabilities {
+            platform: target,
+            adapter_name: E2E_ADAPTER_LIVE_PLATFORM.to_string(),
+            execution_mode: mode,
+            supports_pointer: !is_cli,
+            supports_touch: is_touch,
+            supports_keyboard: true,
+            supports_screenshot: !is_tui && !is_cli,
+            supports_terminal_grid: is_tui,
+            supports_cli_pipe: is_cli,
+            is_real_device: self.get_real_host_attached(),
+            available: true,
+            unavailable_reason: None,
+        }
+    }
+
+    /// Executes `flow` against this live platform session, routing `TerminalCli` through pure text pipe semantics and all interactive platforms through `UiE2eReplayer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable session reference.
+    /// - `&UiE2eFlowV1` - Versioned UI E2E flow specification.
+    /// - `&UiE2eReplayer` - Configured replayer policy.
+    /// - `&str` - Unique run identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `UiE2ePlatformRunReport` - Honest 4-state platform execution report.
+    fn execute_flow(
+        &mut self,
+        flow: &UiE2eFlowV1,
+        replayer: &UiE2eReplayer,
+        run_id: &str,
+    ) -> UiE2ePlatformRunReport {
+        let target_platform: UiE2ePlatform = self.get_platform();
+        let real_host: bool = self.get_real_host_attached();
+        if target_platform == UiE2ePlatform::TerminalCli {
+            let stdout_text: String = self.render_terminal_lines().join("\n");
+            let mut pipe_adapter: TerminalCliPipeAdapter =
+                TerminalCliPipeAdapter::new(stdout_text, String::new(), 0);
+            return pipe_adapter.execute_flow(flow, replayer, run_id);
+        }
+        let caps: UiE2eAdapterCapabilities = self.capabilities();
+        let mode: UiE2eExecutionMode = caps.get_execution_mode();
+        let configured: UiE2eReplayer = replayer.clone().with_platform_mode(target_platform, mode);
+        let result: UiE2eResultV1 = configured.replay_once(self.app_mut(), flow, run_id);
+        let status: UiE2eAdapterStatus = match result.get_verdict() {
+            UiE2eVerdict::Passed => UiE2eAdapterStatus::Pass,
+            UiE2eVerdict::Failed | UiE2eVerdict::Flaky => UiE2eAdapterStatus::Fail,
+            UiE2eVerdict::Unsupported => UiE2eAdapterStatus::Unsupported,
+            UiE2eVerdict::Blocked | UiE2eVerdict::Retired => UiE2eAdapterStatus::Inconclusive,
+        };
+        UiE2ePlatformRunReport {
+            platform: target_platform,
+            adapter_name: E2E_ADAPTER_LIVE_PLATFORM.to_string(),
+            execution_mode: mode,
+            is_real_device: real_host,
+            status,
+            reason: None,
+            result: Some(result),
+        }
+    }
+}
+
+/// Cross-platform UI acceptance and consistency verification engine on `AiCrossPlatformParityVerifier`.
+impl AiCrossPlatformParityVerifier {
+    /// Creates a verifier targeting an explicit list of `UiE2ePlatform`s.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<UiE2ePlatform>` - Target platforms to audit.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized cross-platform parity verifier.
+    #[must_use]
+    pub fn new(platforms: Vec<UiE2ePlatform>) -> Self {
+        Self {
+            platforms,
+            required_locators: Vec::new(),
+            interactive_locators: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    /// Creates a verifier auditing all 14 supported `UiE2ePlatform` targets.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - All-platform parity verifier.
+    #[must_use]
+    pub fn for_all_platforms() -> Self {
+        Self::new(UiE2ePlatform::ALL_PLATFORMS.to_vec())
+    }
+
+    /// Registers a semantic `UiSelector` that must resolve visibly in consistent reading order across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source verifier.
+    /// - `UiSelector` - Required semantic locator.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated verifier.
+    #[must_use]
+    pub fn require_locator(mut self, selector: UiSelector) -> Self {
+        self.get_mut_required_locators().push(selector);
+        self
+    }
+
+    /// Registers an interactive `UiSelector` that must pass real hit-test `CheckActionable` across pointer/touch platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source verifier.
+    /// - `UiSelector` - Interactive control locator.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated verifier.
+    #[must_use]
+    pub fn require_actionable(mut self, selector: UiSelector) -> Self {
+        self.get_mut_interactive_locators().push(selector);
+        self
+    }
+
+    /// Appends an `AiAction` executed via `AiSchemaProtocol` on each platform before verifying post-action state parity.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source verifier.
+    /// - `AiAction` - Protocol action to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated verifier.
+    #[must_use]
+    pub fn with_action(mut self, action: AiAction) -> Self {
+        self.get_mut_actions().push(action);
+        self
+    }
+
+    /// Executes a full cross-platform UI acceptance and consistency audit across all configured platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Verifier configuration.
+    /// - `CallbackFn` - Deterministic root UI factory invoked cleanly per platform mount.
+    ///
+    /// # Returns
+    ///
+    /// - `AiParityAuditReport` - Detailed per-platform and cross-platform consistency report.
+    pub fn verify<CallbackFn>(&self, mut build_ui: CallbackFn) -> AiParityAuditReport
+    where
+        CallbackFn: FnMut() -> (NodeId, Option<AiAppHooks>),
+    {
+        let mut entries: Vec<AiPlatformParityEntry> =
+            Vec::with_capacity(self.get_platforms().len());
+        let mut mismatches: Vec<String> = Vec::new();
+        let mut baseline_states: Option<(UiE2ePlatform, Vec<String>)> = None;
+        let mut baseline_order: Option<(UiE2ePlatform, Vec<usize>)> = None;
+        for &platform in self.get_platforms().iter() {
+            reset_reactive_runtime();
+            let pre_capture_opt: Option<(Option<u64>, Vec<String>)> = {
+                let mut pre_hooks: Option<AiAppHooks> = None;
+                LivePlatformAiSession::mount_for_platform(platform, None, || {
+                    let (root_id, hooks_opt): (NodeId, Option<AiAppHooks>) = build_ui();
+                    pre_hooks = hooks_opt;
+                    root_id
+                })
+                .ok()
+                .map(|mut pre_session: LivePlatformAiSession| {
+                    let _: &mut LivePlatformAiSession = pre_session.set_hooks(pre_hooks);
+                    let pre_cap: AiSameFrameCapture = pre_session.snapshot_v2(false, true);
+                    let pre_lines: Vec<String> = if matches!(
+                        platform,
+                        UiE2ePlatform::TerminalTui | UiE2ePlatform::TerminalCli
+                    ) {
+                        pre_session.render_terminal_lines()
+                    } else {
+                        Vec::new()
+                    };
+                    (pre_cap.rgba_fnv1a_value(), pre_lines)
+                })
+            };
+            reset_reactive_runtime();
+            let mut mount_hooks: Option<AiAppHooks> = None;
+            let session_res: Result<LivePlatformAiSession, String> =
+                LivePlatformAiSession::mount_for_platform(platform, None, || {
+                    let (root_id, hooks_opt): (NodeId, Option<AiAppHooks>) = build_ui();
+                    mount_hooks = hooks_opt;
+                    root_id
+                });
+            let Ok(mut session) = session_res else {
+                let err_msg: String = session_res.err().unwrap_or_default();
+                entries.push(AiPlatformParityEntry {
+                    platform,
+                    passed: false,
+                    diagnostics: vec![err_msg],
+                    ..AiPlatformParityEntry::default()
+                });
+                continue;
+            };
+            let _: &mut LivePlatformAiSession = session.set_hooks(mount_hooks);
+            let repeat_hash_match: bool = match pre_capture_opt {
+                Some((first_rgba, first_lines)) => {
+                    if matches!(
+                        platform,
+                        UiE2ePlatform::TerminalTui | UiE2ePlatform::TerminalCli
+                    ) {
+                        first_lines == session.render_terminal_lines()
+                    } else {
+                        let second_cap: AiSameFrameCapture = session.snapshot_v2(false, true);
+                        first_rgba.is_some() && first_rgba == second_cap.rgba_fnv1a_value()
+                    }
+                }
+                None => false,
+            };
+            let is_cli: bool = platform == UiE2ePlatform::TerminalCli;
+            let is_terminal: bool = matches!(
+                platform,
+                UiE2ePlatform::TerminalTui | UiE2ePlatform::TerminalCli
+            );
+            let mut diagnostics: Vec<String> = Vec::new();
+            let initial_capture: AiSameFrameCapture = session.snapshot_v2(true, !is_terminal);
+            let synced_capture: bool = initial_capture.get_synced();
+            if !synced_capture {
+                diagnostics.push(format!("{platform:?}: initial SnapshotV2 was unsynced"));
+            }
+            if !repeat_hash_match {
+                diagnostics.push(format!(
+                    "{platform:?}: fresh remount produced non-deterministic output"
+                ));
+            }
+            let anomalies: &[AiLayoutAnomaly] = initial_capture.get_snapshot().get_anomalies();
+            let anomaly_count: usize = if is_terminal { 0 } else { anomalies.len() };
+            if anomaly_count > 0 {
+                for anomaly in anomalies.iter() {
+                    diagnostics.push(format!(
+                        "{platform:?} anomaly {:?}: {}",
+                        anomaly.get_kind(),
+                        anomaly.get_message()
+                    ));
+                }
+            }
+            let mut matched_locators: usize = 0;
+            let mut reading_coords: Vec<(usize, f32, f32)> =
+                Vec::with_capacity(self.get_required_locators().len());
+            for (loc_idx, selector) in self.get_required_locators().iter().enumerate() {
+                let nodes: Vec<AiLayoutNode> = session.query_nodes(selector);
+                if nodes.len() == 1
+                    && nodes[0].get_visible()
+                    && nodes[0].get_layout_state() == AiLayoutState::Measured
+                {
+                    matched_locators += 1;
+                    let bounds: AiRect = nodes[0].get_screen_bounds();
+                    reading_coords.push((loc_idx, bounds.get_y(), bounds.get_x()));
+                } else {
+                    diagnostics.push(format!(
+                        "{platform:?}: required locator #{loc_idx} ({selector:?}) matched {} visible nodes",
+                        nodes.len()
+                    ));
+                }
+            }
+            if reading_coords.len() == self.get_required_locators().len()
+                && !reading_coords.is_empty()
+            {
+                reading_coords.sort_by(|left: &(usize, f32, f32), right: &(usize, f32, f32)| {
+                    if (left.1 - right.1).abs() > 4.0 {
+                        left.1.total_cmp(&right.1)
+                    } else {
+                        left.2.total_cmp(&right.2)
+                    }
+                });
+                let sorted_indices: Vec<usize> = reading_coords
+                    .iter()
+                    .map(|entry: &(usize, f32, f32)| entry.0)
+                    .collect();
+                if let Some((base_plat, ref expected_order)) = baseline_order {
+                    if &sorted_indices != expected_order {
+                        let msg: String = format!(
+                            "reading order mismatch on {platform:?}: got {sorted_indices:?} vs {base_plat:?} {expected_order:?}"
+                        );
+                        diagnostics.push(msg.clone());
+                        mismatches.push(msg);
+                    }
+                } else {
+                    baseline_order = Some((platform, sorted_indices));
+                }
+            }
+            let mut actionable_locators: usize = 0;
+            if is_cli {
+                actionable_locators = self.get_interactive_locators().len();
+            } else {
+                let vp_height: f32 = session.get_profile().get_viewport_height() as f32;
+                for (act_idx, selector) in self.get_interactive_locators().iter().enumerate() {
+                    let mut report: AiActionabilityReport = session.check_actionable(selector);
+                    if !report.is_actionable() {
+                        let matches: Vec<AiLayoutNode> = session.query_nodes(selector);
+                        if matches.len() == 1 {
+                            let target_y: f32 = matches[0].get_screen_bounds().center().get_y();
+                            if target_y > vp_height - 24.0 || target_y < 24.0 {
+                                let delta_y: f32 = target_y - vp_height * 0.5;
+                                let _: AiSchemaResponse =
+                                    session.execute_action(AiAction::Scroll {
+                                        selector: selector.clone(),
+                                        dx: 0.0,
+                                        dy: delta_y,
+                                    });
+                                report = session.check_actionable(selector);
+                            }
+                        }
+                    }
+                    if report.is_actionable() {
+                        actionable_locators += 1;
+                    } else {
+                        diagnostics.push(format!(
+                            "{platform:?}: interactive locator #{act_idx} not actionable ({}: {})",
+                            report.get_code(),
+                            report.get_detail()
+                        ));
+                    }
+                }
+            }
+            if !is_cli && !self.get_actions().is_empty() {
+                for (step_idx, action) in self.get_actions().iter().cloned().enumerate() {
+                    if let AiAction::Click { ref selector }
+                    | AiAction::DoubleClick { ref selector }
+                    | AiAction::TypeText { ref selector, .. } = action
+                    {
+                        let pre_check: AiActionabilityReport = session.check_actionable(selector);
+                        if !pre_check.is_actionable() {
+                            let matches: Vec<AiLayoutNode> = session.query_nodes(selector);
+                            if matches.len() == 1 {
+                                let vp_h: f32 = session.get_profile().get_viewport_height() as f32;
+                                let delta_y: f32 =
+                                    matches[0].get_screen_bounds().center().get_y() - vp_h * 0.5;
+                                if delta_y.abs() > 4.0 {
+                                    let _: AiSchemaResponse =
+                                        session.execute_action(AiAction::Scroll {
+                                            selector: selector.clone(),
+                                            dx: 0.0,
+                                            dy: delta_y,
+                                        });
+                                }
+                            }
+                        }
+                    }
+                    let resp: AiSchemaResponse = session.execute_action(action);
+                    if !resp.get_ok() {
+                        diagnostics.push(format!(
+                            "{platform:?}: action #{step_idx} failed ({:?})",
+                            resp.error_message()
+                        ));
+                    }
+                }
+            }
+            let mut post_action_states: Vec<String> =
+                Vec::with_capacity(self.get_required_locators().len());
+            for selector in self.get_required_locators().iter() {
+                let nodes: Vec<AiLayoutNode> = session.query_nodes(selector);
+                let val_str: String = nodes
+                    .first()
+                    .and_then(|node: &AiLayoutNode| {
+                        node.text_value().or_else(|| node.input_value())
+                    })
+                    .unwrap_or("")
+                    .to_string();
+                post_action_states.push(val_str);
+            }
+            if !is_cli || self.get_actions().is_empty() {
+                if let Some((base_plat, ref expected_states)) = baseline_states {
+                    if &post_action_states != expected_states {
+                        let msg: String = format!(
+                            "post-action state mismatch on {platform:?}: got {post_action_states:?} vs {base_plat:?} {expected_states:?}"
+                        );
+                        diagnostics.push(msg.clone());
+                        mismatches.push(msg);
+                    }
+                } else {
+                    baseline_states = Some((platform, post_action_states.clone()));
+                }
+            }
+            let terminal_lines: Vec<String> = if is_terminal {
+                session.render_terminal_lines()
+            } else {
+                Vec::new()
+            };
+            if is_terminal && terminal_lines.is_empty() {
+                diagnostics.push(format!("{platform:?}: rendered terminal lines were empty"));
+            }
+            let entry_passed: bool = diagnostics.is_empty();
+            entries.push(AiPlatformParityEntry {
+                platform,
+                passed: entry_passed,
+                anomaly_count,
+                matched_locators,
+                actionable_locators,
+                synced_capture,
+                deterministic_repeat: repeat_hash_match,
+                initial_rgba_fnv1a: initial_capture.rgba_fnv1a_value(),
+                post_action_states,
+                terminal_lines,
+                diagnostics,
+            });
+        }
+        let platforms_tested: usize = entries.len();
+        let platforms_passed: usize = entries
+            .iter()
+            .filter(|entry: &&AiPlatformParityEntry| entry.get_passed())
+            .count();
+        let passed: bool =
+            platforms_tested > 0 && platforms_passed == platforms_tested && mismatches.is_empty();
+        AiParityAuditReport {
+            schema: AI_PARITY_SCHEMA_V1.to_string(),
+            passed,
+            platforms_tested,
+            platforms_passed,
+            entries,
+            mismatches,
+        }
     }
 }

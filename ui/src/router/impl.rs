@@ -175,15 +175,15 @@ impl EuvRouter {
     /// - `Self` - Source router.
     /// - `&str` - Route pattern (e.g. `"/media"` or `"/items/:id"`).
     /// - `&str` - Human-readable page title.
-    /// - `F` - Lazy page builder receiving `&EuvRouteMatch`.
+    /// - `CallbackFn` - Lazy page builder receiving `&EuvRouteMatch`.
     ///
     /// # Returns
     ///
     /// - `Self` - Router with the route registered.
     #[must_use]
-    pub fn route<F>(self, pattern: &str, title: &str, builder: F) -> Self
+    pub fn route<CallbackFn>(self, pattern: &str, title: &str, builder: CallbackFn) -> Self
     where
-        F: Fn(&EuvRouteMatch) -> NodeId + 'static,
+        CallbackFn: Fn(&EuvRouteMatch) -> NodeId + 'static,
     {
         if let Ok(mut guard) = self.get_inner().try_borrow_mut() {
             guard.get_mut_routes().push(EuvRouteDef {
@@ -204,21 +204,21 @@ impl EuvRouter {
     /// - `&str` - Route pattern.
     /// - `&str` - Human-readable page title.
     /// - `PageRetention` - Explicit retention strategy when leaving this route.
-    /// - `F` - Lazy page builder receiving `&EuvRouteMatch`.
+    /// - `CallbackFn` - Lazy page builder receiving `&EuvRouteMatch`.
     ///
     /// # Returns
     ///
     /// - `Self` - Router with the route registered.
     #[must_use]
-    pub fn route_with_retention<F>(
+    pub fn route_with_retention<CallbackFn>(
         self,
         pattern: &str,
         title: &str,
         retention: PageRetention,
-        builder: F,
+        builder: CallbackFn,
     ) -> Self
     where
-        F: Fn(&EuvRouteMatch) -> NodeId + 'static,
+        CallbackFn: Fn(&EuvRouteMatch) -> NodeId + 'static,
     {
         if let Ok(mut guard) = self.get_inner().try_borrow_mut() {
             guard.get_mut_routes().push(EuvRouteDef {
@@ -238,16 +238,21 @@ impl EuvRouter {
     /// - `Self` - Source router.
     /// - `&str` - Route pattern.
     /// - `&str` - Human-readable page title.
-    /// - `F` - Lazy factory constructing a `Component` page instance.
+    /// - `CallbackFn` - Lazy factory constructing a `Component` page instance.
     ///
     /// # Returns
     ///
     /// - `Self` - Router with the typed component route registered.
     #[must_use]
-    pub fn route_component<C, F>(self, pattern: &str, title: &str, factory: F) -> Self
+    pub fn route_component<CodeValue, CallbackFn>(
+        self,
+        pattern: &str,
+        title: &str,
+        factory: CallbackFn,
+    ) -> Self
     where
-        C: Component,
-        F: Fn(&EuvRouteMatch) -> C + 'static,
+        CodeValue: Component,
+        CallbackFn: Fn(&EuvRouteMatch) -> CodeValue + 'static,
     {
         self.route(pattern, title, move |matched: &EuvRouteMatch| {
             factory(matched).mount()
@@ -313,16 +318,16 @@ impl EuvRouter {
     ///
     /// - `Option<(&str, &str)>` - `(segment, rest)` when another non-empty segment exists.
     #[inline(always)]
-    fn next_path_segment(mut s: &str) -> Option<(&str, &str)> {
-        while let Some(rest) = s.strip_prefix('/') {
-            s = rest;
+    fn next_path_segment(mut text_value: &str) -> Option<(&str, &str)> {
+        while let Some(rest) = text_value.strip_prefix('/') {
+            text_value = rest;
         }
-        if s.is_empty() {
+        if text_value.is_empty() {
             return None;
         }
-        match s.find('/') {
-            Some(idx) => Some((&s[..idx], &s[idx + 1..])),
-            None => Some((s, "")),
+        match text_value.find('/') {
+            Some(idx) => Some((&text_value[..idx], &text_value[idx + 1..])),
+            None => Some((text_value, "")),
         }
     }
 
@@ -345,8 +350,8 @@ impl EuvRouter {
                 Self::next_path_segment(pat_rem),
                 Self::next_path_segment(path_rem),
             ) {
-                (Some((p, pr)), Some((s, sr))) => {
-                    if p != s {
+                (Some((point_val, pr)), Some((source_val, sr))) => {
+                    if point_val != source_val {
                         return false;
                     }
                     pat_rem = pr;
@@ -377,10 +382,10 @@ impl EuvRouter {
                 Self::next_path_segment(pat_rem),
                 Self::next_path_segment(path_rem),
             ) {
-                (Some((p, pr)), Some((s, sr))) => {
-                    if p.starts_with(':') {
+                (Some((point_val, pr)), Some((source_val, sr))) => {
+                    if point_val.starts_with(':') {
                         param_count += 1;
-                    } else if p != s {
+                    } else if point_val != source_val {
                         return None;
                     }
                     pat_rem = pr;
@@ -393,12 +398,12 @@ impl EuvRouter {
         let mut params: HashMap<String, String> = HashMap::with_capacity(param_count);
         let mut pat_fill: &str = pattern;
         let mut path_fill: &str = clean_path;
-        while let (Some((p, pr)), Some((s, sr))) = (
+        while let (Some((palette_val, pr)), Some((scale_val, sr))) = (
             Self::next_path_segment(pat_fill),
             Self::next_path_segment(path_fill),
         ) {
-            if let Some(key) = p.strip_prefix(':') {
-                let _: Option<String> = params.insert(key.to_string(), s.to_string());
+            if let Some(key) = palette_val.strip_prefix(':') {
+                let _: Option<String> = params.insert(key.to_string(), scale_val.to_string());
             }
             pat_fill = pr;
             path_fill = sr;
@@ -436,9 +441,11 @@ impl EuvRouter {
                     activations: entry.activations,
                 });
             }
-            entries.sort_by(|a: &EuvRouteLifecycleEntry, b: &EuvRouteLifecycleEntry| {
-                a.get_path().cmp(b.get_path())
-            });
+            entries.sort_by(
+                |alpha_val: &EuvRouteLifecycleEntry, blue_val: &EuvRouteLifecycleEntry| {
+                    alpha_val.get_path().cmp(blue_val.get_path())
+                },
+            );
             batch(|| {
                 let _: bool = frozen_sig.set_if_changed(frozen);
                 let _: bool = alive_sig.set_if_changed(alive);
@@ -596,16 +603,17 @@ impl EuvRouter {
     #[must_use]
     pub fn resolve_with_policy(&self, raw_path: &str) -> EuvResolvedRoute {
         let (clean_path, query_part): (&str, &str) = match raw_path.split_once('?') {
-            Some((p, q)) => (p, q),
+            Some((point_val, query_val)) => (point_val, query_val),
             None => (raw_path, ""),
         };
         let mut query: HashMap<String, String> = HashMap::new();
         if !query_part.is_empty() {
             for pair in query_part.split('&') {
-                if let Some((k, v)) = pair.split_once('=')
-                    && !k.is_empty()
+                if let Some((entry_index, item_val)) = pair.split_once('=')
+                    && !entry_index.is_empty()
                 {
-                    let _: Option<String> = query.insert(k.to_string(), v.to_string());
+                    let _: Option<String> =
+                        query.insert(entry_index.to_string(), item_val.to_string());
                 }
             }
         }
@@ -678,15 +686,15 @@ impl EuvRouter {
     /// # Arguments
     ///
     /// - `&Self` - Router reference.
-    /// - `F` - Fallback page builder for unmatched paths.
+    /// - `CallbackFn` - Fallback page builder for unmatched paths.
     ///
     /// # Returns
     ///
     /// - `EuvRouterOutlet` - Component-backed reactive router outlet.
     #[must_use]
-    pub fn outlet<F>(&self, fallback: F) -> EuvRouterOutlet
+    pub fn outlet<CallbackFn>(&self, fallback: CallbackFn) -> EuvRouterOutlet
     where
-        F: Fn(&EuvRouteMatch) -> NodeId + 'static,
+        CallbackFn: Fn(&EuvRouteMatch) -> NodeId + 'static,
     {
         EuvRouterOutlet {
             router: self.clone(),
@@ -797,7 +805,7 @@ impl EuvRouterOutlet {
         scene
             .node_screen_bounds(host)
             .map(|rect: Rect| rect.get_width())
-            .filter(|w: &f32| *w > 40.0)
+            .filter(|width_val: &f32| *width_val > 40.0)
             .unwrap_or_else(|| vp_sig.get_untracked().get_width().max(320.0))
     }
 
@@ -853,33 +861,36 @@ impl EuvRouterOutlet {
             EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom();
         let mut ctx_local: Context = ctx.clone();
         let toast_node: NodeId = with_context(ctx.clone(), || {
+            let portal_style: Style = style! {
+                Display::None
+                Position::Fixed
+                Inset(None, Some(0.0), Some(bottom_inset), Some(0.0))
+                Width(Length::Percent(100.0))
+                JustifyContent::Center
+                AlignItems::Center
+                PointerEvents::None
+                ZIndex(Z_INDEX_EXIT_TOAST)
+            };
+            let row_style: Style = style! {
+                Padding(Edges::symmetric(10.0, 20.0))
+                Background(Color::rgba(17, 24, 39, 236))
+                Border::new(1.0, Color::rgba(255, 255, 255, 36))
+                Radius(EXIT_TOAST_RADIUS)
+                Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
+            };
+            let text_style: Style = style! {
+                FontSize(13.5)
+                FontWeight::Medium
+                TextColor(Color::rgb(248, 250, 252))
+                TextAlign::Center
+            };
             view! {
                 portal {
-                    style: {
-                        display: Display::None
-                        position: Position::Fixed
-                        inset: (None, Some(0.0), Some(bottom_inset), Some(0.0))
-                        width: Length::Percent(100.0)
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        pointer_events: PointerEvents::None
-                        z_index: Z_INDEX_EXIT_TOAST
-                    }
+                    style: portal_style
                     row {
-                        style: {
-                            padding: Edges::symmetric(10.0, 20.0)
-                            background: Color::rgba(17, 24, 39, 236)
-                            border: (1.0, Color::rgba(255, 255, 255, 36))
-                            radius: EXIT_TOAST_RADIUS
-                            shadow: Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
-                        }
+                        style: row_style
                         text {
-                            style: {
-                                font_size: 13.5
-                                font_weight: FontWeight::Medium
-                                color: Color::rgb(248, 250, 252)
-                                text_align: TextAlign::Center
-                            }
+                            style: text_style
                             { toast_text }
                         }
                     }
@@ -990,17 +1001,18 @@ impl EuvRouterOutlet {
             })
         });
         let cur_bg: Option<Color> =
-            cur_tokens.map(|t: ThemeTokens| t.get_palette().get_background());
+            cur_tokens.map(|theme_tokens: ThemeTokens| theme_tokens.get_palette().get_background());
         let host_id: NodeId = env.host;
         let default_ret: PageRetention = env.default_ret;
         let (wrapper, resolved_ret, has_lifecycle): (NodeId, PageRetention, bool) =
             env.scene.with_write(
                 |tree: &mut SceneTree| {
                     let comp_ret: Option<PageRetention> =
-                        tree.get_node(page_node).and_then(|n: &SceneNode| {
-                            n.lifecycle_observers()
+                        tree.get_node(page_node).and_then(|scene_node: &SceneNode| {
+                            scene_node
+                                .lifecycle_observers()
                                 .last()
-                                .map(|h: &Rc<dyn Lifecycle>| h.retention_policy())
+                                .map(|height_val: &Rc<dyn Lifecycle>| height_val.retention_policy())
                         });
                     let has_lc: bool = Self::subtree_has_lifecycle(tree, page_node);
                     let mut w_style: Style = Style::default();
@@ -1031,30 +1043,38 @@ impl EuvRouterOutlet {
                             .get_mut_paint()
                             .set_pointer_events(PointerEvents::None);
                     }
-                    let w: NodeId = tree.create_scroll_view(w_style);
+                    let width_val: NodeId = tree.create_scroll_view(w_style);
                     let scene_scroll_clamp: SceneHandle = env.scene.clone();
                     let clamp_handler: UiEventHandler =
                         Rc::new(RefCell::new(move |_: &UiEvent| {
                             scene_scroll_clamp.with_write(
-                                |t: &mut SceneTree| {
-                                    if let Some(cur) = t
-                                        .get_node(w)
-                                        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
-                                        && cur.get_x().abs() > 0.01
+                                |scene_tree: &mut SceneTree| {
+                                    if let Some(cur) = scene_tree.get_node(width_val).map(
+                                        |target_node: &SceneNode| {
+                                            target_node.get_layout_box().get_scroll_offset()
+                                        },
+                                    ) && cur.get_x().abs() > 0.01
                                     {
-                                        t.set_scroll_offset(w, Point::new(0.0, cur.get_y()));
+                                        scene_tree.set_scroll_offset(
+                                            width_val,
+                                            Point::new(0.0, cur.get_y()),
+                                        );
                                     }
                                 },
                                 (),
                             );
                         }));
-                    if let Some(wn) = tree.get_node_mut(w) {
+                    if let Some(wn) = tree.get_node_mut(width_val) {
                         wn.get_mut_handlers().set_on_scroll(Some(clamp_handler));
                     }
-                    tree.attach_scope(w, page_scope);
-                    tree.append_child(w, page_node);
-                    tree.append_child(host_id, w);
-                    (w, route_ret.or(comp_ret).unwrap_or(default_ret), has_lc)
+                    tree.attach_scope(width_val, page_scope);
+                    tree.append_child(width_val, page_node);
+                    tree.append_child(host_id, width_val);
+                    (
+                        width_val,
+                        route_ret.or(comp_ret).unwrap_or(default_ret),
+                        has_lc,
+                    )
                 },
                 (NodeId::default(), default_ret, false),
             );
@@ -1169,7 +1189,12 @@ impl EuvRouterOutlet {
             .get_inner()
             .try_borrow()
             .ok()
-            .map(|g: Ref<'_, EuvRouterInner>| (g.dynamic_hub.clone(), g.get_default_retention()))
+            .map(|green_val: Ref<'_, EuvRouterInner>| {
+                (
+                    green_val.dynamic_hub.clone(),
+                    green_val.get_default_retention(),
+                )
+            })
             .unwrap_or((None, PageRetention::Freeze));
         let path_sig: Signal<String> = router.get_current_path();
         let ctx_spawn: Context = ctx.clone();
@@ -1239,8 +1264,11 @@ impl EuvRouterOutlet {
                     let wrappers: Vec<NodeId> = cache_pad
                         .try_borrow()
                         .ok()
-                        .map(|m: Ref<'_, HashMap<String, EuvCachedPage>>| {
-                            m.values().map(|e: &EuvCachedPage| e.wrapper).collect()
+                        .map(|text_value: Ref<'_, HashMap<String, EuvCachedPage>>| {
+                            text_value
+                                .values()
+                                .map(|event_ref: &EuvCachedPage| event_ref.wrapper)
+                                .collect()
                         })
                         .unwrap_or_default();
                     if wrappers.is_empty() {
@@ -1267,8 +1295,8 @@ impl EuvRouterOutlet {
                     if let Some(tid) = exit_toast_safe.get() {
                         scene_toast_safe.with_write(
                             |tree: &mut SceneTree| {
-                                if let Some(n) = tree.get_node_mut(tid) {
-                                    n.get_mut_style().get_mut_layout().set_bottom(Some(
+                                if let Some(item_count) = tree.get_node_mut(tid) {
+                                    item_count.get_mut_style().get_mut_layout().set_bottom(Some(
                                         EXIT_TOAST_BOTTOM_OFFSET + safe.get_bottom(),
                                     ));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1289,10 +1317,11 @@ impl EuvRouterOutlet {
                             scene_toast_state.with_write(
                                 |tree: &mut SceneTree| {
                                     tree.cancel_subtree_transitions(tid);
-                                    if let Some(n) = tree.get_node_mut(tid) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout().set_display(Display::None);
-                                        st.get_mut_paint()
+                                    if let Some(node_entry) = tree.get_node_mut(tid) {
+                                        let computed_style: &mut Style = node_entry.get_mut_style();
+                                        computed_style.get_mut_layout().set_display(Display::None);
+                                        computed_style
+                                            .get_mut_paint()
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
                                     }
@@ -1315,35 +1344,45 @@ impl EuvRouterOutlet {
                     || is_fullscreen
                     || app_state != AppState::Active
                 {
-                    let prev_drag_opt: Option<EuvDragPreviewState> = drag_preview_cell
-                        .try_borrow_mut()
-                        .ok()
-                        .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take());
+                    let prev_drag_opt: Option<EuvDragPreviewState> =
+                        drag_preview_cell.try_borrow_mut().ok().and_then(
+                            |mut geometry_val: RefMut<'_, Option<EuvDragPreviewState>>| {
+                                geometry_val.take()
+                            },
+                        );
                     let rel_drag_opt: Option<EuvDragPreviewState> = released_drag_cell
                         .try_borrow_mut()
                         .ok()
-                        .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take());
+                        .and_then(|mut group_val: RefMut<'_, Option<EuvDragPreviewState>>| {
+                            group_val.take()
+                        });
                     let cur_path_opt: Option<String> = active_key_drag
                         .try_borrow()
                         .ok()
                         .and_then(|ak: Ref<'_, Option<String>>| ak.clone());
-                    let active_w: Option<NodeId> = cur_path_opt.as_ref().and_then(|p: &String| {
-                        cache_drag.try_borrow().ok().and_then(
-                            |m: Ref<'_, HashMap<String, EuvCachedPage>>| {
-                                m.get(p).map(|e: &EuvCachedPage| e.wrapper)
-                            },
-                        )
-                    });
+                    let active_w: Option<NodeId> =
+                        cur_path_opt.as_ref().and_then(|label_str: &String| {
+                            cache_drag.try_borrow().ok().and_then(
+                                |content_text: Ref<'_, HashMap<String, EuvCachedPage>>| {
+                                    content_text
+                                        .get(label_str)
+                                        .map(|error_val: &EuvCachedPage| error_val.wrapper)
+                                },
+                            )
+                        });
                     let extra_wrappers: Vec<NodeId> = if app_state != AppState::Active {
                         cache_drag
                             .try_borrow()
                             .ok()
-                            .map(|m: Ref<'_, HashMap<String, EuvCachedPage>>| {
-                                m.iter()
-                                    .filter(|(k, _): &(&String, &EuvCachedPage)| {
-                                        cur_path_opt.as_deref() != Some(k.as_str())
+                            .map(|matrix_elems: Ref<'_, HashMap<String, EuvCachedPage>>| {
+                                matrix_elems
+                                    .iter()
+                                    .filter(|(entry_index, _): &(&String, &EuvCachedPage)| {
+                                        cur_path_opt.as_deref() != Some(entry_index.as_str())
                                     })
-                                    .map(|(_, e): (&String, &EuvCachedPage)| e.wrapper)
+                                    .map(|(_, entry_ref): (&String, &EuvCachedPage)| {
+                                        entry_ref.wrapper
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default()
@@ -1359,9 +1398,10 @@ impl EuvRouterOutlet {
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 if let Some(aw) = active_w {
                                     tree.cancel_subtree_transitions(aw);
-                                    if let Some(n) = tree.get_node_mut(aw) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
+                                    if let Some(normal_vec) = tree.get_node_mut(aw) {
+                                        let element_style: &mut Style = normal_vec.get_mut_style();
+                                        element_style
+                                            .get_mut_layout()
                                             .set_display(Display::Flex)
                                             .set_position(Position::Relative)
                                             .set_top(None)
@@ -1369,7 +1409,8 @@ impl EuvRouterOutlet {
                                             .set_bottom(None)
                                             .set_left(None)
                                             .set_z_index(0);
-                                        st.get_mut_paint()
+                                        element_style
+                                            .get_mut_paint()
                                             .set_pointer_events(PointerEvents::Auto)
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
@@ -1378,12 +1419,12 @@ impl EuvRouterOutlet {
                                 }
                                 for tw in prev_drag_opt
                                     .iter()
-                                    .map(|d: &EuvDragPreviewState| d.target_wrapper)
-                                    .chain(
-                                        rel_drag_opt
-                                            .iter()
-                                            .map(|d: &EuvDragPreviewState| d.target_wrapper),
-                                    )
+                                    .map(|delta_val: &EuvDragPreviewState| delta_val.target_wrapper)
+                                    .chain(rel_drag_opt.iter().map(
+                                        |distance_val: &EuvDragPreviewState| {
+                                            distance_val.target_wrapper
+                                        },
+                                    ))
                                     .chain(extra_wrappers)
                                 {
                                     if Some(tw) == active_w {
@@ -1391,9 +1432,10 @@ impl EuvRouterOutlet {
                                     }
                                     tree.cancel_subtree_transitions(tw);
                                     if let Some(pn) = tree.get_node_mut(tw) {
-                                        let st: &mut Style = pn.get_mut_style();
-                                        st.get_mut_layout().set_display(Display::None);
-                                        st.get_mut_paint()
+                                        let resolved_style: &mut Style = pn.get_mut_style();
+                                        resolved_style.get_mut_layout().set_display(Display::None);
+                                        resolved_style
+                                            .get_mut_paint()
                                             .set_pointer_events(PointerEvents::None)
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
@@ -1406,26 +1448,27 @@ impl EuvRouterOutlet {
                     }
                     return;
                 }
-                let cur_path_opt: Option<String> = active_key_drag
-                    .try_borrow()
-                    .ok()
-                    .and_then(|g: Ref<'_, Option<String>>| g.clone());
+                let cur_path_opt: Option<String> = active_key_drag.try_borrow().ok().and_then(
+                    |text_value_primary: Ref<'_, Option<String>>| text_value_primary.clone(),
+                );
                 let Some(cur_path) = cur_path_opt else {
                     return;
                 };
                 let cur_wrapper_opt: Option<NodeId> = cache_drag.try_borrow().ok().and_then(
-                    |m: Ref<'_, HashMap<String, EuvCachedPage>>| {
-                        m.get(&cur_path).map(|e: &EuvCachedPage| e.wrapper)
+                    |metric_val: Ref<'_, HashMap<String, EuvCachedPage>>| {
+                        metric_val
+                            .get(&cur_path)
+                            .map(|edge_vec: &EuvCachedPage| edge_vec.wrapper)
                     },
                 );
                 let Some(active_wrapper) = cur_wrapper_opt else {
                     return;
                 };
-                let w: f32 = Self::resolve_slide_width(&scene_drag, host, vp_sig);
+                let width_val: f32 = Self::resolve_slide_width(&scene_drag, host, vp_sig);
                 if raw_dx.abs() > 1.0 {
                     let cur_idx_opt: Option<usize> = route_order_drag
                         .iter()
-                        .position(|r: &String| r.as_str() == cur_path.as_str());
+                        .position(|red_val: &String| red_val.as_str() == cur_path.as_str());
                     let Some(cur_idx) = cur_idx_opt else {
                         return;
                     };
@@ -1433,32 +1476,34 @@ impl EuvRouterOutlet {
                         (
                             1.0,
                             route_order_drag.get(cur_idx + 1).cloned(),
-                            raw_dx.clamp(-w, 0.0),
+                            raw_dx.clamp(-width_val, 0.0),
                         )
                     } else {
-                        let prev_r: Option<String> = cur_idx
-                            .checked_sub(1)
-                            .and_then(|i: usize| route_order_drag.get(i).cloned());
-                        (-1.0, prev_r, raw_dx.clamp(0.0, w))
+                        let prev_r: Option<String> =
+                            cur_idx.checked_sub(1).and_then(|item_index: usize| {
+                                route_order_drag.get(item_index).cloned()
+                            });
+                        (-1.0, prev_r, raw_dx.clamp(0.0, width_val))
                     };
                     let Some(adj_path) = adj_opt else {
                         return;
                     };
-                    if let Some(old_rel) = released_drag_cell
-                        .try_borrow_mut()
-                        .ok()
-                        .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take())
-                        && old_rel.target_path != adj_path
+                    if let Some(old_rel) = released_drag_cell.try_borrow_mut().ok().and_then(
+                        |mut green_val_primary: RefMut<'_, Option<EuvDragPreviewState>>| {
+                            green_val_primary.take()
+                        },
+                    ) && old_rel.target_path != adj_path
                         && old_rel.target_wrapper != active_wrapper
                     {
                         let old_tw: NodeId = old_rel.target_wrapper;
                         scene_drag.with_write(
                             |tree: &mut SceneTree| {
                                 tree.cancel_subtree_transitions(old_tw);
-                                if let Some(n) = tree.get_node_mut(old_tw) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout().set_display(Display::None);
-                                    st.get_mut_paint()
+                                if let Some(total_len) = tree.get_node_mut(old_tw) {
+                                    let node_style: &mut Style = total_len.get_mut_style();
+                                    node_style.get_mut_layout().set_display(Display::None);
+                                    node_style
+                                        .get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
                                         .set_transform(Transform2D::default());
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1468,10 +1513,12 @@ impl EuvRouterOutlet {
                             (),
                         );
                     }
-                    let prev_preview_opt: Option<EuvDragPreviewState> = drag_preview_cell
-                        .try_borrow()
-                        .ok()
-                        .and_then(|g: Ref<'_, Option<EuvDragPreviewState>>| g.clone());
+                    let prev_preview_opt: Option<EuvDragPreviewState> =
+                        drag_preview_cell.try_borrow().ok().and_then(
+                            |green_val_secondary: Ref<'_, Option<EuvDragPreviewState>>| {
+                                green_val_secondary.clone()
+                            },
+                        );
                     if let Some(old_prev) = prev_preview_opt.as_ref()
                         && old_prev.target_path != adj_path
                     {
@@ -1479,40 +1526,47 @@ impl EuvRouterOutlet {
                         scene_drag.with_write(
                             |tree: &mut SceneTree| {
                                 tree.cancel_subtree_transitions(old_tw);
-                                if let Some(n) = tree.get_node_mut(old_tw) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout().set_display(Display::None);
-                                    st.get_mut_paint().set_transform(Transform2D::default());
+                                if let Some(item_count_primary) = tree.get_node_mut(old_tw) {
+                                    let active_style: &mut Style =
+                                        item_count_primary.get_mut_style();
+                                    active_style.get_mut_layout().set_display(Display::None);
+                                    active_style
+                                        .get_mut_paint()
+                                        .set_transform(Transform2D::default());
                                     tree.mark_dirty(old_tw, DIRTY_LAYOUT | DIRTY_PAINT);
                                 }
                             },
                             (),
                         );
                     }
-                    let cur_tokens: Option<ThemeTokens> = theme_drag
-                        .as_ref()
-                        .map(|t: &UiThemeState| untracked(|| t.get_tokens().get()));
+                    let cur_tokens: Option<ThemeTokens> =
+                        theme_drag.as_ref().map(|blend_factor: &UiThemeState| {
+                            untracked(|| blend_factor.get_tokens().get())
+                        });
                     let cur_pad: Edges = page_pad_opt
-                        .map(|s: Signal<Edges>| s.get_untracked())
+                        .map(|source_val: Signal<Edges>| source_val.get_untracked())
                         .unwrap_or_default();
                     let cur_dyn_rev: u64 = hub_drag
                         .as_ref()
-                        .map(|h: &DynamicUpdateHub| {
-                            h.page_revision_signal(&adj_path).get_untracked()
+                        .map(|height_val: &DynamicUpdateHub| {
+                            height_val.page_revision_signal(&adj_path).get_untracked()
                         })
                         .unwrap_or(0);
                     let existing_adj: Option<(NodeId, Option<ThemeTokens>)> = cache_drag
                         .try_borrow()
                         .ok()
-                        .and_then(|m: Ref<'_, HashMap<String, EuvCachedPage>>| {
-                            m.get(&adj_path).map(|e: &EuvCachedPage| {
-                                let prev: Option<ThemeTokens> = if e.has_applied_tokens {
-                                    Some(e.applied_tokens)
-                                } else {
-                                    None
-                                };
-                                (e.wrapper, prev)
-                            })
+                        .and_then(|mid_val: Ref<'_, HashMap<String, EuvCachedPage>>| {
+                            mid_val
+                                .get(&adj_path)
+                                .map(|event_ref_primary: &EuvCachedPage| {
+                                    let prev: Option<ThemeTokens> =
+                                        if event_ref_primary.has_applied_tokens {
+                                            Some(event_ref_primary.applied_tokens)
+                                        } else {
+                                            None
+                                        };
+                                    (event_ref_primary.wrapper, prev)
+                                })
                         });
                     let adj_wrapper: NodeId = match existing_adj {
                         Some((tw, prev_tok)) => {
@@ -1550,7 +1604,7 @@ impl EuvRouterOutlet {
                             tw
                         }
                     };
-                    let adj_tx: f32 = clamped_dx + dir * w;
+                    let adj_tx: f32 = clamped_dx + dir * width_val;
                     scene_drag.with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(active_wrapper);
@@ -1565,10 +1619,11 @@ impl EuvRouterOutlet {
                                 tree.mark_dirty(active_wrapper, DIRTY_COMPOSITE);
                             }
                             if let Some(pn) = tree.get_node_mut(adj_wrapper) {
-                                let st: &mut Style = pn.get_mut_style();
+                                let state_val: &mut Style = pn.get_mut_style();
                                 let was_hidden: bool =
-                                    st.get_layout().get_display() == Display::None;
-                                st.get_mut_layout()
+                                    state_val.get_layout().get_display() == Display::None;
+                                state_val
+                                    .get_mut_layout()
                                     .set_display(Display::Flex)
                                     .set_position(Position::Absolute)
                                     .set_top(Some(0.0))
@@ -1576,7 +1631,8 @@ impl EuvRouterOutlet {
                                     .set_bottom(Some(0.0))
                                     .set_left(Some(0.0))
                                     .set_z_index(2);
-                                st.get_mut_paint()
+                                state_val
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None)
                                     .set_opacity(1.0)
                                     .set_transform(Transform2D::new(adj_tx, 0.0, 1.0, 1.0, 0.0));
@@ -1597,14 +1653,14 @@ impl EuvRouterOutlet {
                             target_wrapper: adj_wrapper,
                             direction: dir,
                             offset_x: clamped_dx,
-                            width: w,
+                            width: width_val,
                         });
                     }
-                } else if let Some(released) = drag_preview_cell
-                    .try_borrow_mut()
-                    .ok()
-                    .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take())
-                {
+                } else if let Some(released) = drag_preview_cell.try_borrow_mut().ok().and_then(
+                    |mut green_val_next: RefMut<'_, Option<EuvDragPreviewState>>| {
+                        green_val_next.take()
+                    },
+                ) {
                     let frac: f32 =
                         (released.offset_x.abs() / released.width.max(1.0)).clamp(0.2, 1.0);
                     let cancel_base: f32 = motion_duration(MOTION_STANDARD_SECS);
@@ -1657,8 +1713,9 @@ impl EuvRouterOutlet {
                         {
                             scene_back.with_write(
                                 |tree: &mut SceneTree| {
-                                    if let Some(n) = tree.get_node_mut(tid) {
-                                        n.get_mut_style()
+                                    if let Some(item_count_secondary) = tree.get_node_mut(tid) {
+                                        item_count_secondary
+                                            .get_mut_style()
                                             .get_mut_layout()
                                             .set_display(Display::None);
                                     }
@@ -1683,8 +1740,9 @@ impl EuvRouterOutlet {
                             {
                                 scene_back.with_write(
                                     |tree: &mut SceneTree| {
-                                        if let Some(n) = tree.get_node_mut(tid) {
-                                            n.get_mut_style()
+                                        if let Some(item_count_next) = tree.get_node_mut(tid) {
+                                            item_count_next
+                                                .get_mut_style()
                                                 .get_mut_layout()
                                                 .set_display(Display::None);
                                         }
@@ -1710,10 +1768,13 @@ impl EuvRouterOutlet {
                                 toast_visible.set(true);
                                 scene_back.with_write(
                                     |tree: &mut SceneTree| {
-                                        if let Some(n) = tree.get_node_mut(tid) {
-                                            let st: &mut Style = n.get_mut_style();
-                                            st.get_mut_layout().set_display(Display::Flex);
-                                            st.get_mut_paint().set_opacity(1.0);
+                                        if let Some(item_count_alt) = tree.get_node_mut(tid) {
+                                            let computed_style_primary: &mut Style =
+                                                item_count_alt.get_mut_style();
+                                            computed_style_primary
+                                                .get_mut_layout()
+                                                .set_display(Display::Flex);
+                                            computed_style_primary.get_mut_paint().set_opacity(1.0);
                                         }
                                         tree.mark_dirty(tid, DIRTY_LAYOUT | DIRTY_PAINT);
                                         tree.start_transition(
@@ -1739,21 +1800,22 @@ impl EuvRouterOutlet {
                 let active_path: String = path_sig.get();
                 let cur_tokens: Option<ThemeTokens> = theme_opt
                     .as_ref()
-                    .map(|t: &UiThemeState| t.get_tokens().get());
+                    .map(|time_step: &UiThemeState| time_step.get_tokens().get());
                 let cur_dyn_rev: u64 = hub_opt
                     .as_ref()
-                    .map(|h: &DynamicUpdateHub| {
-                        let _routes_rev: u64 = h.routes_signal().get();
-                        h.page_revision_signal(&active_path).get()
+                    .map(|span_height: &DynamicUpdateHub| {
+                        let _routes_rev: u64 = span_height.routes_signal().get();
+                        span_height.page_revision_signal(&active_path).get()
                     })
                     .unwrap_or(0);
                 let (route_changed, prev_path_opt): (bool, Option<String>) = active_key_cell
                     .try_borrow()
                     .ok()
-                    .map(|g: Ref<'_, Option<String>>| {
-                        let changed: bool = g.as_deref() != Some(active_path.as_str());
+                    .map(|text_value_secondary: Ref<'_, Option<String>>| {
+                        let changed: bool =
+                            text_value_secondary.as_deref() != Some(active_path.as_str());
                         if changed {
-                            (true, g.clone())
+                            (true, text_value_secondary.clone())
                         } else {
                             (false, None)
                         }
@@ -1762,12 +1824,17 @@ impl EuvRouterOutlet {
                 let active_drag_opt: Option<EuvDragPreviewState> = drag_preview_route
                     .try_borrow_mut()
                     .ok()
-                    .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take())
+                    .and_then(
+                        |mut green_val_alt: RefMut<'_, Option<EuvDragPreviewState>>| {
+                            green_val_alt.take()
+                        },
+                    )
                     .or_else(|| {
-                        released_drag_route
-                            .try_borrow_mut()
-                            .ok()
-                            .and_then(|mut g: RefMut<'_, Option<EuvDragPreviewState>>| g.take())
+                        released_drag_route.try_borrow_mut().ok().and_then(
+                            |mut green_val_inner: RefMut<'_, Option<EuvDragPreviewState>>| {
+                                green_val_inner.take()
+                            },
+                        )
                     });
                 if route_changed {
                     if prev_path_opt.is_some() {
@@ -1779,10 +1846,12 @@ impl EuvRouterOutlet {
                     {
                         scene.with_write(
                             |tree: &mut SceneTree| {
-                                if let Some(n) = tree.get_node_mut(tid)
-                                    && n.style_ref().get_layout().get_display() != Display::None
+                                if let Some(item_count_inner) = tree.get_node_mut(tid)
+                                    && item_count_inner.style_ref().get_layout().get_display()
+                                        != Display::None
                                 {
-                                    n.get_mut_style()
+                                    item_count_inner
+                                        .get_mut_style()
                                         .get_mut_layout()
                                         .set_display(Display::None);
                                     tree.cancel_subtree_transitions(tid);
@@ -1797,32 +1866,45 @@ impl EuvRouterOutlet {
                 {
                     let from_idx: Option<usize> = route_order
                         .iter()
-                        .position(|r: &String| r.as_str() == prev_p);
+                        .position(|radius_val: &String| radius_val.as_str() == prev_p);
                     let to_idx: Option<usize> = route_order
                         .iter()
-                        .position(|r: &String| r.as_str() == active_path.as_str());
+                        .position(|rect_val: &String| rect_val.as_str() == active_path.as_str());
                     match (from_idx, to_idx) {
-                        (Some(a), Some(b)) if b > a => 1.0,
-                        (Some(a), Some(b)) if b < a => -1.0,
+                        (Some(alpha_val), Some(blue_val)) if blue_val > alpha_val => 1.0,
+                        (Some(first_val), Some(byte_val)) if byte_val < first_val => -1.0,
                         _ => {
-                            let reg_dir: Option<f32> =
-                                router.get_inner().try_borrow().ok().and_then(
-                                    |g: Ref<'_, EuvRouterInner>| {
-                                        let pa: Option<usize> = g
-                                            .get_routes()
-                                            .iter()
-                                            .position(|d: &EuvRouteDef| d.get_pattern() == prev_p);
-                                        let pb: Option<usize> =
-                                            g.get_routes().iter().position(|d: &EuvRouteDef| {
-                                                d.get_pattern().as_str() == active_path.as_str()
-                                            });
-                                        match (pa, pb) {
-                                            (Some(a), Some(b)) if b > a => Some(1.0),
-                                            (Some(a), Some(b)) if b < a => Some(-1.0),
-                                            _ => None,
+                            let reg_dir: Option<f32> = router
+                                .get_inner()
+                                .try_borrow()
+                                .ok()
+                                .and_then(|green_val_local: Ref<'_, EuvRouterInner>| {
+                                    let pa: Option<usize> = green_val_local
+                                        .get_routes()
+                                        .iter()
+                                        .position(|depth_val: &EuvRouteDef| {
+                                            depth_val.get_pattern() == prev_p
+                                        });
+                                    let pb: Option<usize> = green_val_local
+                                        .get_routes()
+                                        .iter()
+                                        .position(|datum_val: &EuvRouteDef| {
+                                            datum_val.get_pattern().as_str() == active_path.as_str()
+                                        });
+                                    match (pa, pb) {
+                                        (Some(area_val), Some(bounds_val))
+                                            if bounds_val > area_val =>
+                                        {
+                                            Some(1.0)
                                         }
-                                    },
-                                );
+                                        (Some(alpha_val_primary), Some(second_val))
+                                            if second_val < alpha_val_primary =>
+                                        {
+                                            Some(-1.0)
+                                        }
+                                        _ => None,
+                                    }
+                                });
                             reg_dir.unwrap_or(1.0)
                         }
                     }
@@ -1839,7 +1921,9 @@ impl EuvRouterOutlet {
                             {
                                 let ret: PageRetention = map
                                     .get(prev_path)
-                                    .map(|e: &EuvCachedPage| e.retention)
+                                    .map(|event_ref_secondary: &EuvCachedPage| {
+                                        event_ref_secondary.retention
+                                    })
                                     .unwrap_or(default_ret);
                                 if ret == PageRetention::Destroy {
                                     map.remove(prev_path)
@@ -1862,13 +1946,15 @@ impl EuvRouterOutlet {
                         .unwrap_or((None, None));
                 let reusable: bool = cached_hit
                     .as_ref()
-                    .map(|e: &EuvCachedPage| e.dynamic_rev == cur_dyn_rev)
+                    .map(|event_ref_next: &EuvCachedPage| event_ref_next.dynamic_rev == cur_dyn_rev)
                     .unwrap_or(false);
                 let fast_fused_swap: bool = route_changed
                     && reusable
                     && cached_hit.is_some()
                     && matches!(
-                        leave_entry.as_ref().map(|e: &EuvCachedPage| e.retention),
+                        leave_entry
+                            .as_ref()
+                            .map(|event_ref_alt: &EuvCachedPage| event_ref_alt.retention),
                         Some(PageRetention::Freeze | PageRetention::Alive)
                     );
                 if fast_fused_swap
@@ -1894,12 +1980,14 @@ impl EuvRouterOutlet {
                             let has_trans: bool = tree.has_active_transitions();
                             let prev_off: Point = tree
                                 .get_node(prev_entry.wrapper)
-                                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                                .map(|scene_node: &SceneNode| {
+                                    scene_node.get_layout_box().get_scroll_offset()
+                                })
                                 .unwrap_or_default();
                             let cur_slide_w: f32 = if slide_dir.abs() > 0.01 {
                                 tree.node_screen_bounds(host)
                                     .map(|rect: Rect| rect.get_width())
-                                    .filter(|w: &f32| *w > 40.0)
+                                    .filter(|span_width: &f32| *span_width > 40.0)
                                     .unwrap_or_else(|| {
                                         vp_sig.get_untracked().get_width().max(320.0)
                                     })
@@ -1932,18 +2020,21 @@ impl EuvRouterOutlet {
                                     if let Some(stray) = active_drag_opt.as_ref()
                                         && stray.target_path != active_path
                                     {
-                                        let sw: NodeId = stray.target_wrapper;
+                                        let node_id: NodeId = stray.target_wrapper;
                                         if has_trans {
-                                            tree.cancel_subtree_transitions(sw);
+                                            tree.cancel_subtree_transitions(node_id);
                                         }
-                                        if let Some(n) = tree.get_node_mut(sw) {
-                                            let st: &mut Style = n.get_mut_style();
-                                            st.get_mut_layout()
+                                        if let Some(item_count_local) = tree.get_node_mut(node_id) {
+                                            let computed_style_secondary: &mut Style =
+                                                item_count_local.get_mut_style();
+                                            computed_style_secondary
+                                                .get_mut_layout()
                                                 .set_display(Display::None)
                                                 .set_z_index(0);
-                                            st.get_mut_paint()
+                                            computed_style_secondary
+                                                .get_mut_paint()
                                                 .set_transform(Transform2D::default());
-                                            tree.mark_dirty(sw, DIRTY_LAYOUT | DIRTY_PAINT);
+                                            tree.mark_dirty(node_id, DIRTY_LAYOUT | DIRTY_PAINT);
                                         }
                                     }
                                     let slide_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
@@ -1963,69 +2054,81 @@ impl EuvRouterOutlet {
                                 true,
                             )
                             .with_easing(MOTION_EASE_EXIT);
-                            let leaving_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
-                                if prev_entry.retention == PageRetention::Freeze {
-                                    let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
-                                        if prev_entry.has_lifecycle {
-                                            tree.collect_subtree_lifecycles(prev_entry.wrapper)
-                                        } else {
-                                            Vec::new()
-                                        };
-                                    if let Some(prev_key) = prev_path_opt.as_deref()
-                                        && let Ok(mut reg) =
-                                            router.get_retained_layers().try_borrow_mut()
-                                    {
-                                        let _: RetainedScrollLayer = reg.capture_page_state(
-                                            tree,
-                                            prev_key,
-                                            prev_entry.wrapper,
-                                            0.0,
-                                        );
-                                    }
-                                    if has_trans {
-                                        tree.cancel_node_transitions(prev_entry.wrapper);
-                                    }
-                                    if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
-                                            .set_position(Position::Absolute)
-                                            .set_top(Some(0.0))
-                                            .set_right(Some(0.0))
-                                            .set_bottom(None)
-                                            .set_left(Some(0.0))
-                                            .set_z_index(0);
-                                        st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                                    }
-                                    tree.start_transition(coupled_exit.with_hide_on_complete(true));
-                                    tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
-                                    obs
-                                } else {
-                                    if has_trans {
-                                        tree.cancel_node_transitions(prev_entry.wrapper);
-                                    }
-                                    if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
-                                            .set_position(Position::Absolute)
-                                            .set_top(Some(0.0))
-                                            .set_right(Some(0.0))
-                                            .set_bottom(Some(0.0))
-                                            .set_left(Some(0.0))
-                                            .set_z_index(0);
-                                        st.get_mut_paint()
-                                            .set_pointer_events(PointerEvents::None)
-                                            .set_opacity(1.0);
-                                    }
-                                    tree.start_transition(coupled_exit);
-                                    tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
-                                    Vec::new()
-                                };
+                            let leaving_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = if prev_entry
+                                .retention
+                                == PageRetention::Freeze
+                            {
+                                let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
+                                    if prev_entry.has_lifecycle {
+                                        tree.collect_subtree_lifecycles(prev_entry.wrapper)
+                                    } else {
+                                        Vec::new()
+                                    };
+                                if let Some(prev_key) = prev_path_opt.as_deref()
+                                    && let Ok(mut reg) =
+                                        router.get_retained_layers().try_borrow_mut()
+                                {
+                                    let _: RetainedScrollLayer = reg.capture_page_state(
+                                        tree,
+                                        prev_key,
+                                        prev_entry.wrapper,
+                                        0.0,
+                                    );
+                                }
+                                if has_trans {
+                                    tree.cancel_node_transitions(prev_entry.wrapper);
+                                }
+                                if let Some(item_count_cur) = tree.get_node_mut(prev_entry.wrapper)
+                                {
+                                    let computed_style_next: &mut Style =
+                                        item_count_cur.get_mut_style();
+                                    computed_style_next
+                                        .get_mut_layout()
+                                        .set_position(Position::Absolute)
+                                        .set_top(Some(0.0))
+                                        .set_right(Some(0.0))
+                                        .set_bottom(None)
+                                        .set_left(Some(0.0))
+                                        .set_z_index(0);
+                                    computed_style_next
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None);
+                                }
+                                tree.start_transition(coupled_exit.with_hide_on_complete(true));
+                                tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
+                                obs
+                            } else {
+                                if has_trans {
+                                    tree.cancel_node_transitions(prev_entry.wrapper);
+                                }
+                                if let Some(item_count_slot) = tree.get_node_mut(prev_entry.wrapper)
+                                {
+                                    let computed_style_alt: &mut Style =
+                                        item_count_slot.get_mut_style();
+                                    computed_style_alt
+                                        .get_mut_layout()
+                                        .set_position(Position::Absolute)
+                                        .set_top(Some(0.0))
+                                        .set_right(Some(0.0))
+                                        .set_bottom(Some(0.0))
+                                        .set_left(Some(0.0))
+                                        .set_z_index(0);
+                                    computed_style_alt
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None)
+                                        .set_opacity(1.0);
+                                }
+                                tree.start_transition(coupled_exit);
+                                tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
+                                Vec::new()
+                            };
                             if has_trans {
                                 tree.cancel_node_transitions(hit.wrapper);
                             }
-                            if let Some(n) = tree.get_node_mut(hit.wrapper) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout()
+                            if let Some(item_count_2) = tree.get_node_mut(hit.wrapper) {
+                                let computed_style_inner: &mut Style = item_count_2.get_mut_style();
+                                computed_style_inner
+                                    .get_mut_layout()
                                     .set_display(Display::Flex)
                                     .set_position(Position::Relative)
                                     .set_top(None)
@@ -2033,7 +2136,8 @@ impl EuvRouterOutlet {
                                     .set_bottom(None)
                                     .set_left(None)
                                     .set_z_index(0);
-                                st.get_mut_paint()
+                                computed_style_inner
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(1.0)
                                     .set_transform(Transform2D::default());
@@ -2055,7 +2159,7 @@ impl EuvRouterOutlet {
                             {
                                 remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
                             }
-                            let tr: NodeTransition = if slide_dir.abs() > 0.01 {
+                            let transform_val: NodeTransition = if slide_dir.abs() > 0.01 {
                                 NodeTransition::slide_fade(
                                     hit.wrapper,
                                     Point::new(start_enter_tx, 0.0),
@@ -2071,7 +2175,7 @@ impl EuvRouterOutlet {
                                     .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
                                     .with_easing(MOTION_EASE_ENTER)
                             };
-                            tree.start_transition(tr);
+                            tree.start_transition(transform_val);
                             let entering_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
                                 if hit.has_lifecycle {
                                     tree.collect_subtree_lifecycles(hit.page_node)
@@ -2168,16 +2272,25 @@ impl EuvRouterOutlet {
                             if let Some(stray) = active_drag_opt.as_ref()
                                 && stray.target_path != active_path
                             {
-                                let sw: NodeId = stray.target_wrapper;
+                                let target_node_id: NodeId = stray.target_wrapper;
                                 scene.with_write(
                                     |tree: &mut SceneTree| {
-                                        tree.cancel_subtree_transitions(sw);
-                                        if let Some(n) = tree.get_node_mut(sw) {
-                                            let st: &mut Style = n.get_mut_style();
-                                            st.get_mut_layout().set_display(Display::None);
-                                            st.get_mut_paint()
+                                        tree.cancel_subtree_transitions(target_node_id);
+                                        if let Some(item_count_3) =
+                                            tree.get_node_mut(target_node_id)
+                                        {
+                                            let computed_style_local: &mut Style =
+                                                item_count_3.get_mut_style();
+                                            computed_style_local
+                                                .get_mut_layout()
+                                                .set_display(Display::None);
+                                            computed_style_local
+                                                .get_mut_paint()
                                                 .set_transform(Transform2D::default());
-                                            tree.mark_dirty(sw, DIRTY_LAYOUT | DIRTY_PAINT);
+                                            tree.mark_dirty(
+                                                target_node_id,
+                                                DIRTY_LAYOUT | DIRTY_PAINT,
+                                            );
                                         }
                                     },
                                     (),
@@ -2244,7 +2357,9 @@ impl EuvRouterOutlet {
                             {
                                 let scroll_off: Point = captured_layer
                                     .as_ref()
-                                    .map(|l: &RetainedScrollLayer| l.get_scroll_offset())
+                                    .map(|line_item: &RetainedScrollLayer| {
+                                        line_item.get_scroll_offset()
+                                    })
                                     .unwrap_or_default();
                                 let snap: PageSnapshot = PageSnapshot::capture(
                                     prev_path_opt.clone().unwrap_or_default(),
@@ -2264,16 +2379,21 @@ impl EuvRouterOutlet {
                             scene.with_write(
                                 |tree: &mut SceneTree| {
                                     tree.cancel_subtree_transitions(prev_entry.wrapper);
-                                    if let Some(n) = tree.get_node_mut(prev_entry.wrapper) {
-                                        let st: &mut Style = n.get_mut_style();
-                                        st.get_mut_layout()
+                                    if let Some(item_count_4) =
+                                        tree.get_node_mut(prev_entry.wrapper)
+                                    {
+                                        let computed_style_cur: &mut Style =
+                                            item_count_4.get_mut_style();
+                                        computed_style_cur
+                                            .get_mut_layout()
                                             .set_position(Position::Absolute)
                                             .set_top(Some(0.0))
                                             .set_right(Some(0.0))
                                             .set_bottom(Some(0.0))
                                             .set_left(Some(0.0))
                                             .set_z_index(0);
-                                        st.get_mut_paint()
+                                        computed_style_cur
+                                            .get_mut_paint()
                                             .set_pointer_events(PointerEvents::None)
                                             .set_opacity(1.0);
                                     }
@@ -2296,9 +2416,11 @@ impl EuvRouterOutlet {
                         |tree: &mut SceneTree| {
                             if route_changed {
                                 tree.cancel_node_transitions(hit.wrapper);
-                                if let Some(n) = tree.get_node_mut(hit.wrapper) {
-                                    let st: &mut Style = n.get_mut_style();
-                                    st.get_mut_layout()
+                                if let Some(item_count_5) = tree.get_node_mut(hit.wrapper) {
+                                    let computed_style_slot: &mut Style =
+                                        item_count_5.get_mut_style();
+                                    computed_style_slot
+                                        .get_mut_layout()
                                         .set_display(Display::Flex)
                                         .set_position(Position::Relative)
                                         .set_top(None)
@@ -2306,7 +2428,8 @@ impl EuvRouterOutlet {
                                         .set_bottom(None)
                                         .set_left(None)
                                         .set_z_index(0);
-                                    st.get_mut_paint()
+                                    computed_style_slot
+                                        .get_mut_paint()
                                         .set_pointer_events(PointerEvents::Auto)
                                         .set_opacity(1.0)
                                         .set_transform(Transform2D::default());
@@ -2330,7 +2453,7 @@ impl EuvRouterOutlet {
                                 remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
                             }
                             if route_changed {
-                                let tr: NodeTransition = if slide_dir.abs() > 0.01 {
+                                let object_transform: NodeTransition = if slide_dir.abs() > 0.01 {
                                     NodeTransition::slide_fade(
                                         hit.wrapper,
                                         Point::new(start_enter_tx, 0.0),
@@ -2346,7 +2469,7 @@ impl EuvRouterOutlet {
                                         .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
                                         .with_easing(MOTION_EASE_ENTER)
                                 };
-                                tree.start_transition(tr);
+                                tree.start_transition(object_transform);
                                 if hit.has_lifecycle {
                                     tree.collect_subtree_lifecycles(hit.page_node)
                                 } else {
@@ -2402,7 +2525,7 @@ impl EuvRouterOutlet {
                         stale.scope.dispose();
                     }
                     let cur_pad: Edges = page_pad_opt
-                        .map(|s: Signal<Edges>| s.get_untracked())
+                        .map(|scale_val: Signal<Edges>| scale_val.get_untracked())
                         .unwrap_or_default();
                     let mounted: EuvCachedPage = Self::mount_cached_page(
                         &mount_env,
@@ -2427,10 +2550,10 @@ impl EuvRouterOutlet {
                     let is_initial: bool = active_key_cell
                         .try_borrow()
                         .ok()
-                        .map(|g: Ref<'_, Option<String>>| g.is_none())
+                        .map(|text_value_next: Ref<'_, Option<String>>| text_value_next.is_none())
                         .unwrap_or(true);
                     if !is_initial {
-                        let tr: NodeTransition = if slide_dir.abs() > 0.01 {
+                        let transform_val_primary: NodeTransition = if slide_dir.abs() > 0.01 {
                             NodeTransition::slide_fade(
                                 wrapper,
                                 Point::new(start_enter_tx, 0.0),
@@ -2446,7 +2569,7 @@ impl EuvRouterOutlet {
                                 .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
                                 .with_easing(MOTION_EASE_ENTER)
                         };
-                        scene.start_transition(tr);
+                        scene.start_transition(transform_val_primary);
                     }
                 }
                 if route_changed {
@@ -2499,7 +2622,7 @@ impl EuvLink {
         };
         EuvButton::new(label, tokens)
             .ghost()
-            .sm()
+            .small()
             .on_click(on_link_click)
             .mount()
     }

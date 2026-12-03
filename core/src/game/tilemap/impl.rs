@@ -15,13 +15,13 @@ impl TileMap {
     /// - `Self` - Initialized tilemap with default air entry at index `0`.
     #[must_use]
     pub fn empty(columns: usize, rows: usize, tile_size: f32) -> Self {
-        let c: usize = columns.max(1);
-        let r: usize = rows.max(1);
+        let char_item: usize = columns.max(1);
+        let red_val: usize = rows.max(1);
         Self {
-            columns: c,
-            rows: r,
+            columns: char_item,
+            rows: red_val,
             tile_size: tile_size.max(4.0),
-            cells: vec![0; c.saturating_mul(r)],
+            cells: vec![0; char_item.saturating_mul(red_val)],
             palette: vec![TilePaletteEntry::new(
                 COLOR_TRANSPARENT,
                 COLOR_TRANSPARENT,
@@ -130,36 +130,41 @@ impl TileMap {
                 let min_c: usize = cc * chunk_dim;
                 let max_c: usize = (min_c + chunk_dim).min(cols);
                 let mut runs: Vec<TileRunBatch> = Vec::new();
-                for r in min_r..max_r {
-                    let row_off: usize = r * cols;
-                    let mut c: usize = min_c;
-                    while c < max_c {
-                        let tid: u16 = cells[row_off + c];
+                for red_val in min_r..max_r {
+                    let row_off: usize = red_val * cols;
+                    let mut char_item: usize = min_c;
+                    while char_item < max_c {
+                        let tid: u16 = cells[row_off + char_item];
                         if tid == 0 {
-                            c += 1;
+                            char_item += 1;
                             continue;
                         }
                         let Some(entry) = palette.get(tid as usize) else {
-                            c += 1;
+                            char_item += 1;
                             continue;
                         };
                         let color: Color = entry.get_color();
-                        let start_c: usize = c;
-                        c += 1;
-                        while c < max_c {
-                            let next_tid: u16 = cells[row_off + c];
+                        let start_c: usize = char_item;
+                        char_item += 1;
+                        while char_item < max_c {
+                            let next_tid: u16 = cells[row_off + char_item];
                             if next_tid == 0 {
                                 break;
                             }
-                            let same_color: bool = palette
-                                .get(next_tid as usize)
-                                .is_some_and(|e: &TilePaletteEntry| e.get_color() == color);
+                            let same_color: bool = palette.get(next_tid as usize).is_some_and(
+                                |event_ref: &TilePaletteEntry| event_ref.get_color() == color,
+                            );
                             if !same_color {
                                 break;
                             }
-                            c += 1;
+                            char_item += 1;
                         }
-                        runs.push(TileRunBatch::new(start_c, r, c - start_c, color));
+                        runs.push(TileRunBatch::new(
+                            start_c,
+                            red_val,
+                            char_item - start_c,
+                            color,
+                        ));
                     }
                 }
                 if !runs.is_empty() {

@@ -35,10 +35,10 @@ impl EuvPageContainer {
     fn render(&self) -> NodeId {
         let Self { children, .. } = self;
         let container_st: Style = style! {
-            width: Length::Percent(100.0)
-            max_width: Length::Px(1120.0)
-            padding: Edges::all(SPACE_XL)
-            gap: SPACE_LG
+            Width(Length::Percent(100.0))
+            MaxWidth(Length::Px(1120.0))
+            Padding(Edges::all(SPACE_XL))
+            Gap(SPACE_LG)
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -88,31 +88,33 @@ impl EuvPanel {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let surface: SurfaceColors = p.surface(SurfaceRole::Muted);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let surface: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
         let Self {
             title, children, ..
         } = self;
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_SM)
+            Background(surface.get_bg())
+            Border::new(geometry.get_border_width(), surface.get_border())
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+        };
+        let text_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::SemiBold
+            TextColor(surface.get_fg())
+        };
         let root: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(SPACE_MD)
-                    gap: SPACE_SM
-                    background: surface.get_bg()
-                    border: (g.get_border_width(), surface.get_border())
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                }
+                style: column_tertiary_style
                 if !title.is_empty() {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 14.0
-                            font_weight: FontWeight::SemiBold
-                            color: surface.get_fg()
-                        }
+                        style: text_quaternary_style
                         { title.as_str() }
                     }
                 }
@@ -140,7 +142,7 @@ impl EuvSpace {
     #[must_use]
     pub fn row(gap: f32) -> Self {
         Self::new(false).style(style! {
-            gap: gap
+            Gap(gap)
         })
     }
     /// Creates a vertical `EuvSpace` with `gap`.
@@ -155,7 +157,7 @@ impl EuvSpace {
     #[must_use]
     pub fn column(gap: f32) -> Self {
         Self::new(true).style(style! {
-            gap: gap
+            Gap(gap)
         })
     }
     /// Appends a child node.
@@ -202,7 +204,7 @@ impl EuvSpace {
         let Self { children, .. } = self;
         let space_st: Style = style! {
             base
-            gap: SPACE_SM
+            Gap(SPACE_SM)
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -253,9 +255,9 @@ impl EuvGrid {
     fn render(&self) -> NodeId {
         let Self { children, .. } = self;
         let grid_st: Style = style! {
-            columns: 2
-            width: Length::Percent(100.0)
-            gap: SPACE_MD
+            GridColumns(2)
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -305,9 +307,9 @@ impl EuvScrollArea {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let surface: SurfaceColors = p.surface(SurfaceRole::Card);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let Self { children, .. } = self;
         let mut scroll_st: Style = Style::default();
         let _: &mut LayoutStyle = scroll_st
@@ -315,13 +317,13 @@ impl EuvScrollArea {
             .set_flex_direction(FlexDirection::Column);
         let area_st: Style = style! {
             scroll_st
-            width: Length::Percent(100.0)
-            height: Length::Px(240.0)
-            padding: Edges::all(SPACE_SM)
-            gap: SPACE_SM
-            background: surface.get_bg()
-            border: (g.get_border_width(), surface.get_border())
-            radius: g.get_radius_md()
+            Width(Length::Percent(100.0))
+            Height(Length::Px(240.0))
+            Padding(Edges::all(SPACE_SM))
+            Gap(SPACE_SM)
+            Background(surface.get_bg())
+            Border::new(geometry.get_border_width(), surface.get_border())
+            Radius(geometry.get_radius_md())
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -334,10 +336,9 @@ impl EuvScrollArea {
         ctx.on_scroll(root, move |_: &UiEvent| {
             scene_clamp.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(cur) = tree
-                        .get_node(root)
-                        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
-                        && cur.get_x().abs() > 0.01
+                    if let Some(cur) = tree.get_node(root).map(|scene_node: &SceneNode| {
+                        scene_node.get_layout_box().get_scroll_offset()
+                    }) && cur.get_x().abs() > 0.01
                     {
                         tree.set_scroll_offset(root, Point::new(0.0, cur.get_y()));
                     }
@@ -367,38 +368,42 @@ impl EuvSplitter {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
+        let theme_palette: ThemePalette = tokens.get_palette();
         let ratio: f32 = self.get_ratio_percent().clamp(15.0, 85.0);
         let primary: NodeId = self.get_primary();
         let secondary: NodeId = self.get_secondary();
+        let row_sixth_style: Style = style! {
+            Width(Length::Percent(100.0))
+        };
+        let column_style: Style = style! {
+            Width(Length::Percent(ratio))
+            Padding(Edges::all(SPACE_SM))
+            Overflow::Hidden
+        };
+        let view_style: Style = style! {
+            Width(Length::Px(4.0))
+            FlexShrink(0.0)
+            Radius(RADIUS_PILL)
+            Background(theme_palette.get_border())
+        };
+        let column_secondary_style: Style = style! {
+            FlexGrow(1.0)
+            MinWidth(Length::Px(0.0))
+            Padding(Edges::all(SPACE_SM))
+            Overflow::Hidden
+        };
         view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                }
+                style: row_sixth_style
                 column {
-                    style: {
-                        width: Length::Percent(ratio)
-                        padding: Edges::all(SPACE_SM)
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_style
                     { primary }
                 }
                 view {
-                    style: {
-                        width: Length::Px(4.0)
-                        flex_shrink: 0.0
-                        radius: RADIUS_PILL
-                        background: p.get_border()
-                    }
+                    style: view_style
                 }
                 column {
-                    style: {
-                        flex_grow: 1.0
-                        min_width: Length::Px(0.0)
-                        padding: Edges::all(SPACE_SM)
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_secondary_style
                     { secondary }
                 }
             }
@@ -440,42 +445,45 @@ impl EuvNavbar {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let surface: SurfaceColors = p.surface(SurfaceRole::Card);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let Self { brand, actions, .. } = self;
         let mut actions_row: NodeId = NodeId::default();
+        let row_quaternary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(MOBILE_HEADER_HEIGHT))
+            Padding(Edges::symmetric(0.0, SPACE_LG))
+            JustifyContent::SpaceBetween
+            AlignItems::Center
+            Gap(SPACE_SM)
+            Background(surface.get_bg())
+            Border::new(geometry.get_border_width(), surface.get_border())
+            Overflow::Hidden
+        };
+        let text_tertiary_style: Style = style! {
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(16.0)
+            FontWeight::Bold
+            TextColor(surface.get_fg())
+            TextOverflow::Ellipsis
+        };
+        let row_fifth_style: Style = style! {
+            FlexShrink(0.0)
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    height: Length::Px(MOBILE_HEADER_HEIGHT)
-                    padding: Edges::symmetric(0.0, SPACE_LG)
-                    justify: JustifyContent::SpaceBetween
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    background: surface.get_bg()
-                    border: (g.get_border_width(), surface.get_border())
-                    overflow: Overflow::Hidden
-                }
+                style: row_quaternary_style
                 text {
-                    style: {
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        font_size: 16.0
-                        font_weight: FontWeight::Bold
-                        color: surface.get_fg()
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_tertiary_style
                     { brand.as_str() }
                 }
                 row {
                     node_ref: actions_row
-                    style: {
-                        flex_shrink: 0.0
-                        align: AlignItems::Center
-                        gap: SPACE_SM
-                    }
+                    style: row_fifth_style
                 }
             }
         };
@@ -524,30 +532,32 @@ impl EuvFooter {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let surface: SurfaceColors = Self::surface_colors(init_tok.get_palette());
         let Self { text, .. } = self;
         let mut label_node: NodeId = NodeId::default();
+        let row_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            MinHeight(Length::Px(geometry.get_control_md()))
+            Padding(Edges::symmetric(SPACE_MD, SPACE_LG))
+            JustifyContent::Center
+            AlignItems::Center
+            Background(surface.get_bg())
+            Border::new(geometry.get_border_width(), surface.get_border())
+            Overflow::Hidden
+        };
+        let text_secondary_style: Style = style! {
+            MaxWidth(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(surface.get_fg())
+            TextAlign::Center
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    min_height: Length::Px(g.get_control_md())
-                    padding: Edges::symmetric(SPACE_MD, SPACE_LG)
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: surface.get_bg()
-                    border: (g.get_border_width(), surface.get_border())
-                    overflow: Overflow::Hidden
-                }
+                style: row_tertiary_style
                 text {
                     node_ref: label_node
-                    style: {
-                        max_width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: surface.get_fg()
-                        text_align: TextAlign::Center
-                    }
+                    style: text_secondary_style
                     { text.as_str() }
                 }
             }
@@ -565,8 +575,8 @@ impl EuvFooter {
                 let live_g: ThemeGeometry = tok.get_geometry();
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(root) {
-                            let _: &mut PaintStyle = n
+                        if let Some(item_count) = tree.get_node_mut(root) {
+                            let _: &mut PaintStyle = item_count
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(live_s.get_bg()))
@@ -576,9 +586,11 @@ impl EuvFooter {
                                 ));
                             tree.mark_dirty(root, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(label_node) {
-                            let _: &mut TextStyle =
-                                n.get_mut_style().get_mut_text().set_color(live_s.get_fg());
+                        if let Some(node_entry) = tree.get_node_mut(label_node) {
+                            let _: &mut TextStyle = node_entry
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_s.get_fg());
                             tree.mark_dirty(label_node, DIRTY_PAINT);
                         }
                     },
@@ -634,26 +646,27 @@ impl EuvButtonGroup {
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let surface: SurfaceColors = p.surface(SurfaceRole::Muted);
+        let theme_palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let surface: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
         let wrap_fill: bool = self.get_wrap_fill();
-        let outer_radius: f32 = g.get_radius_lg();
+        let outer_radius: f32 = geometry.get_radius_lg();
         let inner_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
         let Self { children, .. } = self;
+        let row_secondary_style: Style = style! {
+            Width(if wrap_fill { Length::Percent(100.0) } else { Length::Auto })
+            FlexWrap::Wrap
+            AlignItems::Center
+            Gap(CONTROL_INSET)
+            Padding(Edges::all(CONTROL_INSET))
+            Background(surface.get_bg())
+            Border::new(geometry.get_border_width(), surface.get_border())
+            Radius(outer_radius)
+            Overflow::Hidden
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    width: if wrap_fill { Length::Percent(100.0) } else { Length::Auto }
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: CONTROL_INSET
-                    padding: Edges::all(CONTROL_INSET)
-                    background: surface.get_bg()
-                    border: (g.get_border_width(), surface.get_border())
-                    radius: outer_radius
-                    overflow: Overflow::Hidden
-                }
+                style: row_secondary_style
             }
         };
         if !children.is_empty() {
@@ -663,16 +676,18 @@ impl EuvButtonGroup {
                     for cid in children.iter().copied() {
                         let label_len: usize = if wrap_fill {
                             tree.get_node(cid)
-                                .map(|n: &SceneNode| {
-                                    let direct: usize = match n.get_kind() {
-                                        NodeKind::Text(t) => t.chars().count(),
+                                .map(|scene_node: &SceneNode| {
+                                    let direct: usize = match scene_node.get_kind() {
+                                        NodeKind::Text(blend_factor) => {
+                                            blend_factor.chars().count()
+                                        }
                                         _ => 0,
                                     };
                                     let child_max: usize = tree
                                         .children_iter(cid)
                                         .filter_map(|sub: NodeId| tree.get_node(sub))
                                         .map(|sub_n: &SceneNode| match sub_n.get_kind() {
-                                            NodeKind::Text(t) => t.chars().count(),
+                                            NodeKind::Text(time_step) => time_step.chars().count(),
                                             _ => 0,
                                         })
                                         .max()
@@ -683,21 +698,24 @@ impl EuvButtonGroup {
                         } else {
                             0
                         };
-                        if let Some(n) = tree.get_node_mut(cid) {
-                            let cur_r: f32 = n.style_ref().get_paint().get_radius().max_radius();
+                        if let Some(item_count) = tree.get_node_mut(cid) {
+                            let cur_r: f32 =
+                                item_count.style_ref().get_paint().get_radius().max_radius();
                             if cur_r < RADIUS_PILL {
-                                let _: &mut PaintStyle = n
+                                let _: &mut PaintStyle = item_count
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_radius(CornerRadius::all(inner_radius));
-                                if let Some(mut hover_p) = n.hover_paint() {
+                                if let Some(mut hover_p) = item_count.hover_paint() {
                                     let _: &mut PaintStyle =
                                         hover_p.set_radius(CornerRadius::all(inner_radius));
-                                    let _: &mut SceneNode = n.set_hover_style(Some(hover_p));
+                                    let _: &mut SceneNode =
+                                        item_count.set_hover_style(Some(hover_p));
                                 }
                             }
                             if wrap_fill {
-                                let lay: &mut LayoutStyle = n.get_mut_style().get_mut_layout();
+                                let lay: &mut LayoutStyle =
+                                    item_count.get_mut_style().get_mut_layout();
                                 let fixed_w: bool = !matches!(lay.get_width(), Length::Auto);
                                 if !fixed_w {
                                     let _: &mut LayoutStyle =
@@ -737,18 +755,9 @@ impl EuvToggle {
     #[must_use]
     pub fn state_colors(palette: ThemePalette, pressed: bool, hovered: bool) -> SurfaceColors {
         if pressed {
-            let s: SurfaceColors = palette.surface(SurfaceRole::Primary);
-            if hovered {
-                let bg: Color = blend_over(s.get_fg().with_alpha(24), s.get_bg());
-                let fg: Color = palette.readable_foreground_with(s.get_fg(), bg);
-                SurfaceColors::new(bg, fg, s.get_border())
-            } else {
-                s
-            }
-        } else if hovered {
-            palette.surface(SurfaceRole::Accent)
+            palette.interaction_colors(InteractionRole::SolidPrimary, true, hovered, false)
         } else {
-            palette.surface(SurfaceRole::Card)
+            palette.interaction_colors(InteractionRole::OutlineSurface, false, hovered, false)
         }
     }
 }
@@ -773,47 +782,49 @@ impl EuvToggle {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let pressed: Signal<bool> = self.get_pressed();
         let hovered: Signal<bool> = Signal::new(false);
         let init_on: bool = pressed.get_untracked();
-        let init_surface: SurfaceColors = Self::state_colors(p, init_on, false);
+        let init_surface: SurfaceColors = Self::state_colors(theme_palette, init_on, false);
         let Self { label, .. } = self;
         let label_owned: String = label.clone();
         let a11y_label: String = label_owned.clone();
         let mut label_node: NodeId = NodeId::default();
         let on_toggle = move |_: &UiEvent| {
-            let _: bool = pressed.update(|v: &mut bool| *v = !*v);
+            let _: bool = pressed.set(!pressed.get_untracked());
+        };
+        let row_style: Style = style! {
+            Height(Length::Px(geometry.get_control_sm()))
+            JustifyContent::Center
+            AlignItems::Center
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Background(init_surface.get_bg())
+            Border::new(geometry.get_border_width().max(0.0), init_surface.get_border())
+            Radius(geometry.get_radius_sm())
+            Overflow::Hidden
+            CursorIcon::Pointer
+        };
+        let text_style: Style = style! {
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(init_surface.get_fg())
+            TextAlign::Center
+            TextOverflow::Ellipsis
         };
         let root: NodeId = view! {
             row {
-                style: {
-                    height: Length::Px(g.get_control_sm())
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(0.0, SPACE_MD)
-                    background: init_surface.get_bg()
-                    border: (g.get_border_width().max(0.0), init_surface.get_border())
-                    radius: g.get_radius_sm()
-                    overflow: Overflow::Hidden
-                    cursor: CursorIcon::Pointer
-                }
+                style: row_style
                 on_click: on_toggle
                 text {
                     node_ref: label_node
-                    style: {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: init_surface.get_fg()
-                        text_align: TextAlign::Center
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_style
                     { label_owned }
                 }
             }
         };
-        ctx.on_hover(root, move |ev: &UiEvent| match ev.get_kind() {
+        ctx.on_hover(root, move |ui_event: &UiEvent| match ui_event.get_kind() {
             UiEventKind::PointerEnter => {
                 let _: bool = hovered.set_if_changed(true);
             }
@@ -847,8 +858,8 @@ impl EuvToggle {
                 let hover_surface: SurfaceColors = Self::state_colors(live_p, is_on, true);
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(root) {
-                            let paint: &mut PaintStyle = n.get_mut_style().get_mut_paint();
+                        if let Some(item_count) = tree.get_node_mut(root) {
+                            let paint: &mut PaintStyle = item_count.get_mut_style().get_mut_paint();
                             let _: &mut PaintStyle = paint
                                 .set_background(Some(surface.get_bg()))
                                 .set_border(Border::new(
@@ -863,20 +874,22 @@ impl EuvToggle {
                                     live_g.get_border_width().max(0.0),
                                     hover_surface.get_border(),
                                 ));
-                            let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
-                            if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                            let _: &mut SceneNode = item_count.set_hover_style(Some(hover_paint));
+                            if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_checked(Some(is_on));
                             } else {
                                 let mut a11y: A11yProps =
                                     A11yProps::new(A11yRole::Button, a11y_fallback.clone());
                                 let _: &mut A11yProps = a11y.set_checked(Some(is_on));
-                                let _: &mut SceneNode = n.set_a11y(Some(a11y));
+                                let _: &mut SceneNode = item_count.set_a11y(Some(a11y));
                             }
                             tree.mark_dirty(root, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(label_node) {
-                            let _: &mut TextStyle =
-                                n.get_mut_style().get_mut_text().set_color(surface.get_fg());
+                        if let Some(node_entry) = tree.get_node_mut(label_node) {
+                            let _: &mut TextStyle = node_entry
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(surface.get_fg());
                             tree.mark_dirty(label_node, DIRTY_PAINT);
                         }
                     },
@@ -886,20 +899,21 @@ impl EuvToggle {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                if let Some(n) = tree.get_node_mut(root) {
+                if let Some(normal_vec) = tree.get_node_mut(root) {
                     let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, a11y_label);
                     let _: &mut A11yProps = a11y.set_checked(Some(init_on));
-                    let _: &mut SceneNode = n.set_a11y(Some(a11y));
-                    let _: &mut InteractionState = n.get_mut_interaction().set_focusable(true);
-                    let hover_s: SurfaceColors = Self::state_colors(p, init_on, true);
-                    let mut hover_paint: PaintStyle = n.style_ref().get_paint();
+                    let _: &mut SceneNode = normal_vec.set_a11y(Some(a11y));
+                    let _: &mut InteractionState =
+                        normal_vec.get_mut_interaction().set_focusable(true);
+                    let hover_s: SurfaceColors = Self::state_colors(theme_palette, init_on, true);
+                    let mut hover_paint: PaintStyle = normal_vec.style_ref().get_paint();
                     let _: &mut PaintStyle = hover_paint
                         .set_background(Some(hover_s.get_bg()))
                         .set_border(Border::new(
-                            g.get_border_width().max(0.0),
+                            geometry.get_border_width().max(0.0),
                             hover_s.get_border(),
                         ));
-                    let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
+                    let _: &mut SceneNode = normal_vec.set_hover_style(Some(hover_paint));
                 }
                 mark_theme_owned(tree, &[root, label_node]);
                 tree.attach_scope(root, scope);

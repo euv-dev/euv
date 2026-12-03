@@ -27,9 +27,9 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
     win.set_title("euv test".to_string())
         .set_size(400, 300)
         .set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -39,14 +39,14 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
                 .height(Length::Px(300.0))
                 .gap(8.0),
         );
-        let btn: NodeId = ctx.view(
+        let node_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Px(120.0))
                 .height(Length::Px(40.0))
                 .background(Color::hex(0x111827)),
         );
-        ctx.on_click(btn, move |_: &UiEvent| {
-            let _: bool = clicked.update(|v: &mut u32| *v += 1);
+        ctx.on_click(node_id, move |_: &UiEvent| {
+            let _: bool = clicked.set(clicked.get_untracked() + 1);
         });
         let input: NodeId = ctx.input(
             InputNodeState::new(String::new(), "Type...".to_string(), 0, false, false, false),
@@ -54,12 +54,12 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
                 .width(Length::Px(200.0))
                 .height(Length::Px(36.0)),
         );
-        ctx.on_change(input, move |ev: &UiEvent| {
-            if let UiEventKind::Change(val) = ev.get_kind() {
+        ctx.on_change(input, move |ui_event: &UiEvent| {
+            if let UiEventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = typed.set(val.clone());
             }
         });
-        ctx.append(root, btn);
+        ctx.append(root, node_id);
         ctx.append(root, input);
         root
     });
@@ -135,42 +135,42 @@ fn gpu_primitive_instance_64_bytes_and_all_8_kinds() {
         assert_eq!(inst.texture_slot(), slot);
         assert_eq!(inst.layer_id(), layer);
     }
-    let mut dl: DisplayList = DisplayList::default();
-    dl.reset(Size::new(320.0, 240.0), 1.0);
-    dl.push(DrawCommand::FillRoundedRect {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(320.0, 240.0), 1.0);
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: Rect::new(4.0, 4.0, 40.0, 24.0),
         color: Color::hex(0x2563EB),
         radius: CornerRadius::all(6.0),
         border: Border::default(),
     });
-    dl.push(DrawCommand::LinearGradientRect {
+    display_list.push(DrawCommand::LinearGradientRect {
         rect: Rect::new(50.0, 4.0, 40.0, 24.0),
         gradient: LinearGradient::new(45.0, Color::hex(0x2563EB), Color::hex(0x9333EA)),
         radius: CornerRadius::all(4.0),
     });
-    dl.push(DrawCommand::BoxShadow {
+    display_list.push(DrawCommand::BoxShadow {
         rect: Rect::new(4.0, 40.0, 40.0, 24.0),
         radius: CornerRadius::all(4.0),
         shadow: Shadow::new(0.0, 4.0, 8.0, 0.0, Color::rgba(0, 0, 0, 120)),
     });
-    dl.push(DrawCommand::Circle {
+    display_list.push(DrawCommand::Circle {
         center: Point::new(80.0, 60.0),
         radius: 12.0,
         color: Color::hex(0x10B981),
     });
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(10.0, 90.0),
         to: Point::new(100.0, 110.0),
         color: Color::hex(0xF59E0B),
         width: 2.0,
     });
-    dl.push(DrawCommand::Triangle {
+    display_list.push(DrawCommand::Triangle {
         p0: Point::new(120.0, 80.0),
         p1: Point::new(150.0, 120.0),
         p2: Point::new(100.0, 120.0),
         color: Color::hex(0xEF4444),
     });
-    dl.push(DrawCommand::BackdropBlur {
+    display_list.push(DrawCommand::BackdropBlur {
         rect: Rect::new(8.0, 130.0, 100.0, 40.0),
         radius: CornerRadius::all(8.0),
         blur_radius: 12.0,
@@ -182,7 +182,7 @@ fn gpu_primitive_instance_64_bytes_and_all_8_kinds() {
         RenderConfig::hardware(),
         false,
     );
-    let (submitted, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    let (submitted, _): (usize, usize) = hw.render(&display_list, DamageRegion::full()).unwrap();
     assert!(submitted >= 1);
     assert_eq!(hw.get_last_cpu_rgba_upload_bytes(), 0);
     assert_eq!(hw.get_blur_passes().len(), 1);
@@ -286,34 +286,42 @@ fn gpu_resource_ring_fence_wrapping_and_dirty_texture_uploads() {
 
 #[test]
 fn capture_last_frame_zero_clone_headless_harmony_wearable() {
-    let mut fb: Framebuffer = Framebuffer::allocate(16, 16);
-    fb.clear(Color::rgba(12, 34, 56, 255));
-    let cfg: WindowConfig = WindowConfig::default();
+    let mut framebuffer: Framebuffer = Framebuffer::allocate(16, 16);
+    framebuffer.clear(Color::rgba(12, 34, 56, 255));
+    let config_spec: WindowConfig = WindowConfig::default();
     let mut headless_off: HeadlessPlatform = HeadlessPlatform::default();
     assert!(!headless_off.get_capture_last_frame());
-    let h_wid: WindowId = headless_off.create_window(&cfg).unwrap().get_id();
-    headless_off.present_framebuffer(h_wid, &fb).unwrap();
+    let h_wid: WindowId = headless_off.create_window(&config_spec).unwrap().get_id();
+    headless_off
+        .present_framebuffer(h_wid, &framebuffer)
+        .unwrap();
     assert!(headless_off.last_framebuffer(h_wid).is_none());
     let mut headless_on: HeadlessPlatform =
         HeadlessPlatform::default().with_capture_last_frame(true);
-    let h_wid2: WindowId = headless_on.create_window(&cfg).unwrap().get_id();
-    headless_on.present_framebuffer(h_wid2, &fb).unwrap();
+    let h_wid2: WindowId = headless_on.create_window(&config_spec).unwrap().get_id();
+    headless_on
+        .present_framebuffer(h_wid2, &framebuffer)
+        .unwrap();
     assert_eq!(
         headless_on
             .last_framebuffer(h_wid2)
             .unwrap()
             .get_pixels()
             .len(),
-        fb.get_pixels().len()
+        framebuffer.get_pixels().len()
     );
     let mut harmony_off: HarmonyPlatform = HarmonyPlatform::default();
     assert!(!harmony_off.get_capture_last_frame());
-    let hm_wid: WindowId = harmony_off.create_window(&cfg).unwrap().get_id();
-    harmony_off.present_framebuffer(hm_wid, &fb).unwrap();
+    let hm_wid: WindowId = harmony_off.create_window(&config_spec).unwrap().get_id();
+    harmony_off
+        .present_framebuffer(hm_wid, &framebuffer)
+        .unwrap();
     assert!(harmony_off.last_framebuffer(hm_wid).is_none());
     let mut harmony_on: HarmonyPlatform = HarmonyPlatform::default().with_capture_last_frame(true);
-    let hm_wid2: WindowId = harmony_on.create_window(&cfg).unwrap().get_id();
-    harmony_on.present_framebuffer(hm_wid2, &fb).unwrap();
+    let hm_wid2: WindowId = harmony_on.create_window(&config_spec).unwrap().get_id();
+    harmony_on
+        .present_framebuffer(hm_wid2, &framebuffer)
+        .unwrap();
     assert_eq!(
         harmony_on
             .last_framebuffer(hm_wid2)
@@ -324,13 +332,17 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
     );
     let mut wearable_off: WearablePlatform = WearablePlatform::default();
     assert!(!wearable_off.get_capture_last_frame());
-    let w_wid: WindowId = wearable_off.create_window(&cfg).unwrap().get_id();
-    wearable_off.present_framebuffer(w_wid, &fb).unwrap();
+    let w_wid: WindowId = wearable_off.create_window(&config_spec).unwrap().get_id();
+    wearable_off
+        .present_framebuffer(w_wid, &framebuffer)
+        .unwrap();
     assert!(wearable_off.last_framebuffer(w_wid).is_none());
     let mut wearable_on: WearablePlatform =
         WearablePlatform::default().with_capture_last_frame(true);
-    let w_wid2: WindowId = wearable_on.create_window(&cfg).unwrap().get_id();
-    wearable_on.present_framebuffer(w_wid2, &fb).unwrap();
+    let w_wid2: WindowId = wearable_on.create_window(&config_spec).unwrap().get_id();
+    wearable_on
+        .present_framebuffer(w_wid2, &framebuffer)
+        .unwrap();
     assert_eq!(
         wearable_on
             .last_framebuffer(w_wid2)
@@ -343,13 +355,13 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
 
 #[test]
 fn harmony_strided_copy_and_vsync_refresh_estimation() {
-    let mut fb: Framebuffer = Framebuffer::allocate(8, 8);
-    fb.clear(Color::rgba(90, 120, 150, 255));
+    let mut framebuffer: Framebuffer = Framebuffer::allocate(8, 8);
+    framebuffer.clear(Color::rgba(90, 120, 150, 255));
     let stride: usize = 8 * 4 + 16;
     let mut dst: Vec<u8> = vec![0xAA; stride * 8];
     let dirty: Rect = Rect::new(2.0, 2.0, 4.0, 3.0);
     let copied: usize =
-        harmony_copy_rgba_to_strided_buffer(&fb, &mut dst, 8, 8, stride, Some(dirty));
+        harmony_copy_rgba_to_strided_buffer(&framebuffer, &mut dst, 8, 8, stride, Some(dirty));
     assert_eq!(copied, 4 * 3 * 4);
     assert_eq!(dst[0], 0xAA);
     let row2_col2: usize = 2 * stride + 2 * 4;
@@ -378,28 +390,52 @@ fn harmony_strided_copy_and_vsync_refresh_estimation() {
 fn macos_metal_cached_pipeline_and_display_helpers() {
     let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
     assert_eq!(driver.backend(), GraphicsBackend::Metal);
-    assert_ne!(driver.get_device_handle(), 0);
-    assert_ne!(driver.get_queue_handle(), 0);
-    assert_ne!(driver.get_pipeline_handle(), 0);
-    assert_ne!(driver.get_blur_pipeline_handle(), 0);
     let r8_pixels: Vec<u8> = vec![255; 16 * 16];
-    assert!(driver.upload_texture_dirty_rect(
-        GpuAtlasPixelFormat::R8Unorm,
-        0,
-        (64, 64),
-        (0, 0, 16, 16),
-        &r8_pixels,
-        16,
-    ));
     let rgba_pixels: Vec<u8> = vec![200; 8 * 8 * 4];
-    assert!(driver.upload_texture_dirty_rect(
-        GpuAtlasPixelFormat::Rgba8Unorm,
-        1,
-        (64, 64),
-        (4, 4, 8, 8),
-        &rgba_pixels,
-        8 * 4,
-    ));
+    if driver.get_adapter().get_hardware_verified() {
+        assert_ne!(driver.get_device_handle(), 0);
+        assert_ne!(driver.get_queue_handle(), 0);
+        assert_ne!(driver.get_pipeline_handle(), 0);
+        assert_ne!(driver.get_blur_pipeline_handle(), 0);
+        assert!(driver.upload_texture_dirty_rect(
+            GpuAtlasPixelFormat::R8Unorm,
+            0,
+            (64, 64),
+            (0, 0, 16, 16),
+            &r8_pixels,
+            16,
+        ));
+        assert!(driver.upload_texture_dirty_rect(
+            GpuAtlasPixelFormat::Rgba8Unorm,
+            1,
+            (64, 64),
+            (4, 4, 8, 8),
+            &rgba_pixels,
+            8 * 4,
+        ));
+    } else {
+        assert_eq!(driver.get_adapter().get_device_name(), GPU_DEVICE_FALLBACK);
+        assert_eq!(driver.get_device_handle(), 0);
+        assert_eq!(driver.get_queue_handle(), 0);
+        assert_eq!(driver.get_pipeline_handle(), 0);
+        assert_eq!(driver.get_blur_pipeline_handle(), 0);
+        assert!(!driver.upload_texture_dirty_rect(
+            GpuAtlasPixelFormat::R8Unorm,
+            0,
+            (64, 64),
+            (0, 0, 16, 16),
+            &r8_pixels,
+            16,
+        ));
+        assert!(!driver.upload_texture_dirty_rect(
+            GpuAtlasPixelFormat::Rgba8Unorm,
+            1,
+            (64, 64),
+            (4, 4, 8, 8),
+            &rgba_pixels,
+            8 * 4,
+        ));
+    }
     let hz: f32 = macos_display_refresh_rate_hz();
     assert!((MIN_REFRESH_RATE_HZ..=MAX_REFRESH_RATE_HZ).contains(&hz));
     let mut plat: MacOsPlatform = MacOsPlatform::default();
@@ -408,21 +444,22 @@ fn macos_metal_cached_pipeline_and_display_helpers() {
 
 #[test]
 fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() {
-    let mut cfg: AppConfig = AppConfig::default();
+    let mut config_spec: AppConfig = AppConfig::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let mut input_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
-        let mut st: Style = Style::default();
-        st.get_mut_layout()
+        let mut computed_style: Style = Style::default();
+        computed_style
+            .get_mut_layout()
             .set_width(Length::Px(320.0))
             .set_height(Length::Px(36.0));
         let id: NodeId = tree_handle.with_write(
             |tree: &mut SceneTree| {
-                let id: NodeId = tree.create_input(InputNodeState::text(""), st);
+                let id: NodeId = tree.create_input(InputNodeState::text(""), computed_style);
                 let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
                 id
             },
@@ -453,7 +490,7 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     ));
     let val_after_mid_edit: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
-            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            Some(NodeKind::Input(source_val)) => source_val.get_value().clone(),
             _ => String::new(),
         },
         String::new(),
@@ -493,7 +530,7 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     ));
     let after_cut: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
-            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            Some(NodeKind::Input(scale_val)) => scale_val.get_value().clone(),
             _ => String::new(),
         },
         String::new(),
@@ -513,7 +550,7 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     ));
     assert_eq!(app.get_scene().get_selected_text(), None);
     assert!(app.get_scene().with_read(
-        |t: &SceneTree| t.get_focus().focused_node() == Some(input_id),
+        |scene_tree: &SceneTree| scene_tree.get_focus().focused_node() == Some(input_id),
         false
     ));
     app.dispatch_window_event(WindowEvent::TextInput(wid, " hello world".to_string()));
@@ -523,7 +560,7 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     ));
     let after_word_bs: String = app.get_scene().with_read(
         |tree: &SceneTree| match tree.get_node(input_id).map(SceneNode::get_kind) {
-            Some(NodeKind::Input(s)) => s.get_value().clone(),
+            Some(NodeKind::Input(series_item)) => series_item.get_value().clone(),
             _ => String::new(),
         },
         String::new(),
@@ -547,20 +584,22 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
 
 #[test]
 fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
-    let mut cfg: AppConfig = AppConfig::default();
+    let mut config_spec: AppConfig = AppConfig::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
-        let mut st: Style = Style::default();
-        st.get_mut_layout()
+        let mut computed_style: Style = Style::default();
+        computed_style
+            .get_mut_layout()
             .set_width(Length::Px(320.0))
             .set_height(Length::Px(36.0));
         tree_handle.with_write(
             |tree: &mut SceneTree| {
-                let id: NodeId = tree.create_input(InputNodeState::text("你好世界"), st);
+                let id: NodeId =
+                    tree.create_input(InputNodeState::text("你好世界"), computed_style);
                 let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
                 id
             },
@@ -571,9 +610,15 @@ fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
     let extract_caret_text: fn(&SceneHandle) -> String = |scene: &SceneHandle| -> String {
         scene.with_read(
             |tree: &SceneTree| {
-                let mut dl: DisplayList = DisplayList::default();
-                PaintPass::build(tree, Size::new(480.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
-                for cmd in dl.get_commands().iter() {
+                let mut display_list: DisplayList = DisplayList::default();
+                PaintPass::build(
+                    tree,
+                    Size::new(480.0, 200.0),
+                    1.0,
+                    COLOR_WHITE,
+                    &mut display_list,
+                );
+                for cmd in display_list.get_commands().iter() {
                     if let DrawCommand::TextCaret { text, .. } = cmd {
                         return text.clone();
                     }

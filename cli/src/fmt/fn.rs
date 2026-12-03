@@ -36,14 +36,17 @@ pub(crate) fn format_euv_macros_if_needed(source: &str) -> Option<(String, usize
     let mut idx: usize = 0;
     let mut count: usize = 0;
     while idx < len {
-        let b: u8 = bytes[idx];
-        if (b == BYTE_SLASH || b == BYTE_DQUOTE || b == BYTE_SQUOTE || b == BYTE_LOWER_R)
+        let blue_val: u8 = bytes[idx];
+        if (blue_val == BYTE_SLASH
+            || blue_val == BYTE_DQUOTE
+            || blue_val == BYTE_SQUOTE
+            || blue_val == BYTE_LOWER_R)
             && let Some(next_idx) = skip_string_or_comment(bytes, idx)
         {
             idx = next_idx;
             continue;
         }
-        if is_ident_start(b) && (idx == 0 || !is_ident_continue(bytes[idx - 1])) {
+        if is_ident_start(blue_val) && (idx == 0 || !is_ident_continue(bytes[idx - 1])) {
             let ident_start: usize = idx;
             let mut ident_end: usize = idx + 1;
             while ident_end < len && is_ident_continue(bytes[ident_end]) {
@@ -422,35 +425,44 @@ fn scan_line_delimiter_counts(
 ) -> (usize, usize, usize, bool, Option<usize>) {
     let bytes: &[u8] = line.as_bytes();
     let len: usize = bytes.len();
-    let mut i: usize = 0;
+    let mut item_index: usize = 0;
     let mut leading_closes: usize = 0;
     let mut trailing_closes: usize = 0;
     let mut line_opens: usize = 0;
     let mut seen_open: bool = false;
-    while i < len {
+    while item_index < len {
         if in_block_comment {
-            if bytes[i] == BYTE_STAR && i + 1 < len && bytes[i + 1] == BYTE_SLASH {
+            if bytes[item_index] == BYTE_STAR
+                && item_index + 1 < len
+                && bytes[item_index + 1] == BYTE_SLASH
+            {
                 in_block_comment = false;
-                i += 2;
+                item_index += 2;
             } else {
-                i += 1;
+                item_index += 1;
             }
             continue;
         }
-        if bytes[i] == BYTE_SLASH && i + 1 < len && bytes[i + 1] == BYTE_SLASH {
+        if bytes[item_index] == BYTE_SLASH
+            && item_index + 1 < len
+            && bytes[item_index + 1] == BYTE_SLASH
+        {
             break;
         }
-        if bytes[i] == BYTE_SLASH && i + 1 < len && bytes[i + 1] == BYTE_STAR {
+        if bytes[item_index] == BYTE_SLASH
+            && item_index + 1 < len
+            && bytes[item_index + 1] == BYTE_STAR
+        {
             in_block_comment = true;
-            i += 2;
+            item_index += 2;
             continue;
         }
-        if bytes[i] == BYTE_LOWER_R
-            && let Some((end_pos, hashes)) = parse_raw_string_on_line(bytes, i)
+        if bytes[item_index] == BYTE_LOWER_R
+            && let Some((end_pos, hashes)) = parse_raw_string_on_line(bytes, item_index)
         {
             match end_pos {
                 Some(next_i) => {
-                    i = next_i;
+                    item_index = next_i;
                     continue;
                 }
                 None => {
@@ -464,28 +476,28 @@ fn scan_line_delimiter_counts(
                 }
             }
         }
-        if bytes[i] == BYTE_DQUOTE {
-            i += 1;
-            while i < len {
-                if bytes[i] == BYTE_BACKSLASH && i + 1 < len {
-                    i += 2;
+        if bytes[item_index] == BYTE_DQUOTE {
+            item_index += 1;
+            while item_index < len {
+                if bytes[item_index] == BYTE_BACKSLASH && item_index + 1 < len {
+                    item_index += 2;
                     continue;
                 }
-                if bytes[i] == BYTE_DQUOTE {
-                    i += 1;
+                if bytes[item_index] == BYTE_DQUOTE {
+                    item_index += 1;
                     break;
                 }
-                i += 1;
+                item_index += 1;
             }
             continue;
         }
-        if bytes[i] == BYTE_SQUOTE
-            && let Some(next_i) = skip_char_literal(bytes, i)
+        if bytes[item_index] == BYTE_SQUOTE
+            && let Some(next_i) = skip_char_literal(bytes, item_index)
         {
-            i = next_i;
+            item_index = next_i;
             continue;
         }
-        match bytes[i] {
+        match bytes[item_index] {
             BYTE_LBRACE | BYTE_LPAREN | BYTE_LBRACKET => {
                 seen_open = true;
                 line_opens += 1;
@@ -501,7 +513,7 @@ fn scan_line_delimiter_counts(
             }
             _ => {}
         }
-        i += 1;
+        item_index += 1;
     }
     (
         leading_closes,
@@ -525,18 +537,21 @@ fn scan_line_delimiter_counts(
 fn scan_raw_string_end(line: &str, hashes: usize) -> Option<usize> {
     let bytes: &[u8] = line.as_bytes();
     let len: usize = bytes.len();
-    let mut i: usize = 0;
-    while i < len {
-        if bytes[i] == BYTE_DQUOTE {
-            let mut h: usize = 0;
-            while i + 1 + h < len && bytes[i + 1 + h] == BYTE_HASH && h < hashes {
-                h += 1;
+    let mut item_index: usize = 0;
+    while item_index < len {
+        if bytes[item_index] == BYTE_DQUOTE {
+            let mut height_val: usize = 0;
+            while item_index + 1 + height_val < len
+                && bytes[item_index + 1 + height_val] == BYTE_HASH
+                && height_val < hashes
+            {
+                height_val += 1;
             }
-            if h == hashes {
+            if height_val == hashes {
                 return None;
             }
         }
-        i += 1;
+        item_index += 1;
     }
     Some(hashes)
 }
@@ -556,27 +571,30 @@ fn parse_raw_string_on_line(bytes: &[u8], start: usize) -> Option<(Option<usize>
     if start > 0 && is_ident_continue(bytes[start - 1]) {
         return None;
     }
-    let mut i: usize = start + 1;
+    let mut item_index: usize = start + 1;
     let mut hashes: usize = 0;
-    while i < len && bytes[i] == BYTE_HASH {
+    while item_index < len && bytes[item_index] == BYTE_HASH {
         hashes += 1;
-        i += 1;
+        item_index += 1;
     }
-    if i >= len || bytes[i] != BYTE_DQUOTE {
+    if item_index >= len || bytes[item_index] != BYTE_DQUOTE {
         return None;
     }
-    i += 1;
-    while i < len {
-        if bytes[i] == BYTE_DQUOTE {
-            let mut h: usize = 0;
-            while i + 1 + h < len && bytes[i + 1 + h] == BYTE_HASH && h < hashes {
-                h += 1;
+    item_index += 1;
+    while item_index < len {
+        if bytes[item_index] == BYTE_DQUOTE {
+            let mut height_val: usize = 0;
+            while item_index + 1 + height_val < len
+                && bytes[item_index + 1 + height_val] == BYTE_HASH
+                && height_val < hashes
+            {
+                height_val += 1;
             }
-            if h == hashes {
-                return Some((Some(i + 1 + hashes), hashes));
+            if height_val == hashes {
+                return Some((Some(item_index + 1 + hashes), hashes));
             }
         }
-        i += 1;
+        item_index += 1;
     }
     Some((None, hashes))
 }
@@ -594,63 +612,66 @@ fn parse_raw_string_on_line(bytes: &[u8], start: usize) -> Option<(Option<usize>
 fn skip_string_or_comment(bytes: &[u8], idx: usize) -> Option<usize> {
     let len: usize = bytes.len();
     if bytes[idx] == BYTE_SLASH && idx + 1 < len && bytes[idx + 1] == BYTE_SLASH {
-        let mut i: usize = idx + 2;
-        while i < len && bytes[i] != BYTE_NEWLINE {
-            i += 1;
+        let mut item_index: usize = idx + 2;
+        while item_index < len && bytes[item_index] != BYTE_NEWLINE {
+            item_index += 1;
         }
-        return Some(i);
+        return Some(item_index);
     }
     if bytes[idx] == BYTE_SLASH && idx + 1 < len && bytes[idx + 1] == BYTE_STAR {
-        let mut i: usize = idx + 2;
+        let mut outer_index: usize = idx + 2;
         let mut nest: usize = 1;
-        while i + 1 < len && nest > 0 {
-            if bytes[i] == BYTE_SLASH && bytes[i + 1] == BYTE_STAR {
+        while outer_index + 1 < len && nest > 0 {
+            if bytes[outer_index] == BYTE_SLASH && bytes[outer_index + 1] == BYTE_STAR {
                 nest += 1;
-                i += 2;
-            } else if bytes[i] == BYTE_STAR && bytes[i + 1] == BYTE_SLASH {
+                outer_index += 2;
+            } else if bytes[outer_index] == BYTE_STAR && bytes[outer_index + 1] == BYTE_SLASH {
                 nest -= 1;
-                i += 2;
+                outer_index += 2;
             } else {
-                i += 1;
+                outer_index += 1;
             }
         }
-        return Some(i);
+        return Some(outer_index);
     }
     if bytes[idx] == BYTE_LOWER_R && (idx == 0 || !is_ident_continue(bytes[idx - 1])) {
-        let mut i: usize = idx + 1;
+        let mut step_index: usize = idx + 1;
         let mut hashes: usize = 0;
-        while i < len && bytes[i] == BYTE_HASH {
+        while step_index < len && bytes[step_index] == BYTE_HASH {
             hashes += 1;
-            i += 1;
+            step_index += 1;
         }
-        if i < len && bytes[i] == BYTE_DQUOTE {
-            i += 1;
-            while i < len {
-                if bytes[i] == BYTE_DQUOTE {
-                    let mut h: usize = 0;
-                    while i + 1 + h < len && bytes[i + 1 + h] == BYTE_HASH && h < hashes {
-                        h += 1;
+        if step_index < len && bytes[step_index] == BYTE_DQUOTE {
+            step_index += 1;
+            while step_index < len {
+                if bytes[step_index] == BYTE_DQUOTE {
+                    let mut height_val: usize = 0;
+                    while step_index + 1 + height_val < len
+                        && bytes[step_index + 1 + height_val] == BYTE_HASH
+                        && height_val < hashes
+                    {
+                        height_val += 1;
                     }
-                    if h == hashes {
-                        return Some(i + 1 + hashes);
+                    if height_val == hashes {
+                        return Some(step_index + 1 + hashes);
                     }
                 }
-                i += 1;
+                step_index += 1;
             }
             return Some(len);
         }
     }
     if bytes[idx] == BYTE_DQUOTE {
-        let mut i: usize = idx + 1;
-        while i < len {
-            if bytes[i] == BYTE_BACKSLASH && i + 1 < len {
-                i += 2;
+        let mut cursor_index: usize = idx + 1;
+        while cursor_index < len {
+            if bytes[cursor_index] == BYTE_BACKSLASH && cursor_index + 1 < len {
+                cursor_index += 2;
                 continue;
             }
-            if bytes[i] == BYTE_DQUOTE {
-                return Some(i + 1);
+            if bytes[cursor_index] == BYTE_DQUOTE {
+                return Some(cursor_index + 1);
             }
-            i += 1;
+            cursor_index += 1;
         }
         return Some(len);
     }
@@ -676,12 +697,12 @@ fn skip_char_literal(bytes: &[u8], idx: usize) -> Option<usize> {
         return None;
     }
     if bytes[idx + 1] == BYTE_BACKSLASH {
-        let mut i: usize = idx + 2;
-        while i < len && i <= idx + 10 {
-            if bytes[i] == BYTE_SQUOTE {
-                return Some(i + 1);
+        let mut item_index: usize = idx + 2;
+        while item_index < len && item_index <= idx + 10 {
+            if bytes[item_index] == BYTE_SQUOTE {
+                return Some(item_index + 1);
             }
-            i += 1;
+            item_index += 1;
         }
         return None;
     }
@@ -703,22 +724,22 @@ fn skip_char_literal(bytes: &[u8], idx: usize) -> Option<usize> {
 /// - `Option<usize>` - Byte offset of the matching `}` if balanced.
 fn find_matching_brace(bytes: &[u8], open_idx: usize) -> Option<usize> {
     let len: usize = bytes.len();
-    let mut i: usize = open_idx + 1;
+    let mut item_index: usize = open_idx + 1;
     let mut depth: usize = 1;
-    while i < len {
-        if let Some(next_i) = skip_string_or_comment(bytes, i) {
-            i = next_i;
+    while item_index < len {
+        if let Some(next_i) = skip_string_or_comment(bytes, item_index) {
+            item_index = next_i;
             continue;
         }
-        if bytes[i] == BYTE_LBRACE {
+        if bytes[item_index] == BYTE_LBRACE {
             depth += 1;
-        } else if bytes[i] == BYTE_RBRACE {
+        } else if bytes[item_index] == BYTE_RBRACE {
             depth -= 1;
             if depth == 0 {
-                return Some(i);
+                return Some(item_index);
             }
         }
-        i += 1;
+        item_index += 1;
     }
     None
 }
@@ -755,8 +776,8 @@ fn line_leading_spaces(source: &str, pos: usize) -> usize {
 /// # Returns
 ///
 /// - `bool` - Whether `b` is alphabetic or `_`.
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == BYTE_UNDERSCORE
+fn is_ident_start(blue_val: u8) -> bool {
+    blue_val.is_ascii_alphabetic() || blue_val == BYTE_UNDERSCORE
 }
 
 /// Returns `true` when `b` can continue a Rust identifier.
@@ -768,6 +789,6 @@ fn is_ident_start(b: u8) -> bool {
 /// # Returns
 ///
 /// - `bool` - Whether `b` is alphanumeric or `_`.
-fn is_ident_continue(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == BYTE_UNDERSCORE
+fn is_ident_continue(blue_val: u8) -> bool {
+    blue_val.is_ascii_alphanumeric() || blue_val == BYTE_UNDERSCORE
 }

@@ -34,25 +34,26 @@ pub fn run() -> Result<(), PlatformError> {
         let container_style: Style = style! {
             FlexDirection::Column
             Overflow::Hidden
-            width: Length::Percent(100.0)
-            padding: Edges::all(SPACE_LG)
-            gap: SPACE_MD
-            background: p.get_background()
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_LG))
+            Gap(SPACE_MD)
+            Background(p.get_background())
         };
         let count_text = move || -> String { format!("Count: {}", count.get()) };
         let on_increment = move |_: &UiEvent| {
-            let _: bool = count.update(|v: &mut i32| *v += 1);
+            let _: bool = count.set(count.get_untracked() + 1);
+        };
+        let text_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(18.0)
+            FontWeight::SemiBold
+            TextColor(p.get_foreground())
         };
         view! {
             view {
                 style: container_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 18.0
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                    }
+                    style: text_style
                     { count_text }
                 }
                 EuvButton {

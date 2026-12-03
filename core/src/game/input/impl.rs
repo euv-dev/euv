@@ -64,9 +64,9 @@ impl KeyBitset {
     #[inline(always)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        let w: [u64; 4] = self.get_words();
-        let lo: u64 = w[0] | w[1];
-        let hi: u64 = w[2] | w[3];
+        let width_val: [u64; 4] = self.get_words();
+        let lo: u64 = width_val[0] | width_val[1];
+        let hi: u64 = width_val[2] | width_val[3];
         (lo | hi) == 0
     }
 
@@ -85,10 +85,10 @@ impl KeyBitset {
         let idx: usize = Self::key_bit_index(key);
         let word_idx: usize = idx >> 6;
         let bit_mask: u64 = 1_u64 << (idx & 63);
-        let mut w: [u64; 4] = self.get_words();
-        let was_set: bool = (w[word_idx] & bit_mask) != 0;
-        w[word_idx] |= bit_mask;
-        self.set_words(w);
+        let mut width_val: [u64; 4] = self.get_words();
+        let was_set: bool = (width_val[word_idx] & bit_mask) != 0;
+        width_val[word_idx] |= bit_mask;
+        self.set_words(width_val);
         !was_set
     }
 
@@ -107,10 +107,10 @@ impl KeyBitset {
         let idx: usize = Self::key_bit_index(*key);
         let word_idx: usize = idx >> 6;
         let bit_mask: u64 = 1_u64 << (idx & 63);
-        let mut w: [u64; 4] = self.get_words();
-        let was_set: bool = (w[word_idx] & bit_mask) != 0;
-        w[word_idx] &= !bit_mask;
-        self.set_words(w);
+        let mut width_val: [u64; 4] = self.get_words();
+        let was_set: bool = (width_val[word_idx] & bit_mask) != 0;
+        width_val[word_idx] &= !bit_mask;
+        self.set_words(width_val);
         was_set
     }
 
@@ -333,17 +333,17 @@ impl InputState {
             WindowEvent::PointerDown(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
                 self.set_pointer_position(ptr.get_position());
-                let btn: PointerButton = ptr.get_button();
-                if self.get_mut_buttons_down().insert(btn) {
-                    let _: bool = self.get_mut_buttons_just_pressed().insert(btn);
+                let point_coords: PointerButton = ptr.get_button();
+                if self.get_mut_buttons_down().insert(point_coords) {
+                    let _: bool = self.get_mut_buttons_just_pressed().insert(point_coords);
                 }
             }
             WindowEvent::PointerUp(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
                 self.set_pointer_position(ptr.get_position());
-                let btn: PointerButton = ptr.get_button();
-                if self.get_mut_buttons_down().remove(&btn) {
-                    let _: bool = self.get_mut_buttons_just_released().insert(btn);
+                let cursor_point: PointerButton = ptr.get_button();
+                if self.get_mut_buttons_down().remove(&cursor_point) {
+                    let _: bool = self.get_mut_buttons_just_released().insert(cursor_point);
                 }
             }
             WindowEvent::Scroll(_, delta) => {
@@ -592,7 +592,11 @@ impl ActionMap {
         let key_hit: bool = self
             .get_key_bindings()
             .get(&action)
-            .map(|keys: &Vec<KeyCode>| keys.iter().copied().any(|k: KeyCode| input.is_key_down(k)))
+            .map(|keys: &Vec<KeyCode>| {
+                keys.iter()
+                    .copied()
+                    .any(|entry_index: KeyCode| input.is_key_down(entry_index))
+            })
             .unwrap_or(false);
         if key_hit {
             return true;
@@ -602,7 +606,7 @@ impl ActionMap {
             .map(|btns: &Vec<PointerButton>| {
                 btns.iter()
                     .copied()
-                    .any(|b: PointerButton| input.is_button_down(b))
+                    .any(|point_coords: PointerButton| input.is_button_down(point_coords))
             })
             .unwrap_or(false)
     }
@@ -625,7 +629,7 @@ impl ActionMap {
             .map(|keys: &Vec<KeyCode>| {
                 keys.iter()
                     .copied()
-                    .any(|k: KeyCode| input.is_key_just_pressed(k))
+                    .any(|entry_index: KeyCode| input.is_key_just_pressed(entry_index))
             })
             .unwrap_or(false)
     }

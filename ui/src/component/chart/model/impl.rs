@@ -643,15 +643,15 @@ impl EuvChartTitle {
     ///
     /// # Arguments
     ///
-    /// - `S` - Primary chart title string.
+    /// - `TextValue` - Primary chart title string.
     ///
     /// # Returns
     ///
     /// - `Self` - Constructed title block.
     #[must_use]
-    pub fn new<S>(text: S) -> Self
+    pub fn new<TextValue>(text: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             text: text.into(),
@@ -665,15 +665,15 @@ impl EuvChartTitle {
     /// # Arguments
     ///
     /// - `Self` - Source title block.
-    /// - `S` - Subtitle copy.
+    /// - `TextValue` - Subtitle copy.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated title block.
     #[must_use]
-    pub fn subtext<S>(mut self, subtext: S) -> Self
+    pub fn subtext<TextValue>(mut self, subtext: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_subtext(subtext.into());
         self
@@ -865,15 +865,15 @@ impl EuvChartAxis {
     /// # Arguments
     ///
     /// - `Self` - Source axis.
-    /// - `S` - Axis name text.
+    /// - `TextValue` - Axis name text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated axis.
     #[must_use]
-    pub fn name<S>(mut self, name: S) -> Self
+    pub fn name<TextValue>(mut self, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_name(name.into());
         self
@@ -884,15 +884,15 @@ impl EuvChartAxis {
     /// # Arguments
     ///
     /// - `Self` - Source axis.
-    /// - `S` - Unit suffix (e.g. `"%"` or `"ms"`).
+    /// - `TextValue` - Unit suffix (e.g. `"%"` or `"ms"`).
     ///
     /// # Returns
     ///
     /// - `Self` - Updated axis.
     #[must_use]
-    pub fn unit_suffix<S>(mut self, suffix: S) -> Self
+    pub fn unit_suffix<TextValue>(mut self, suffix: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_unit_suffix(suffix.into());
         self
@@ -1210,18 +1210,22 @@ impl EuvChartGeoRegion {
     ///
     /// # Arguments
     ///
-    /// - `S` - Region name.
-    /// - `C` - Region ISO or short code.
+    /// - `TextValue` - Region name.
+    /// - `CodeValue` - Region ISO or short code.
     /// - `Vec<Vec<(f32, f32)>>` - Closed exterior polygon rings.
     ///
     /// # Returns
     ///
     /// - `Self` - Constructed region.
     #[must_use]
-    pub fn new<S, C>(name: S, code: C, polygons: Vec<Vec<(f32, f32)>>) -> Self
+    pub fn new<TextValue, CodeValue>(
+        name: TextValue,
+        code: CodeValue,
+        polygons: Vec<Vec<(f32, f32)>>,
+    ) -> Self
     where
-        S: Into<String>,
-        C: Into<String>,
+        TextValue: Into<String>,
+        CodeValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -1410,16 +1414,21 @@ impl EuvChartVisualPiece {
     ///
     /// - `Option<f32>` - Optional inclusive lower threshold.
     /// - `Option<f32>` - Optional inclusive upper threshold.
-    /// - `S` - Display label.
+    /// - `TextValue` - Display label.
     /// - `Color` - Bucket fill color.
     ///
     /// # Returns
     ///
     /// - `Self` - Visual-map piece.
     #[must_use]
-    pub fn new<S>(min: Option<f32>, max: Option<f32>, label: S, color: Color) -> Self
+    pub fn new<TextValue>(
+        min: Option<f32>,
+        max: Option<f32>,
+        label: TextValue,
+        color: Color,
+    ) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             min,
@@ -1624,7 +1633,7 @@ impl EuvChartDataset {
         if let Some(pos) = self
             .get_dimensions()
             .iter()
-            .position(|d: &String| d.as_str() == dim)
+            .position(|text_value: &String| text_value.as_str() == dim)
         {
             return Some(pos);
         }
@@ -1639,17 +1648,17 @@ impl EuvChartEncode {
     /// # Arguments
     ///
     /// - `Self` - Source encode mapping.
-    /// - `S` - Dimension name or column index.
+    /// - `TextValue` - Dimension name or column index.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated encode mapping.
     #[must_use]
-    pub fn x<S>(mut self, dim: S) -> Self
+    pub fn x_dimension<TextValue>(mut self, dimension: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
-        self.set_x(Some(dim.into()));
+        self.set_x_dimension(Some(dimension.into()));
         self
     }
 
@@ -1658,17 +1667,17 @@ impl EuvChartEncode {
     /// # Arguments
     ///
     /// - `Self` - Source encode mapping.
-    /// - `S` - Dimension name or column index.
+    /// - `TextValue` - Dimension name or column index.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated encode mapping.
     #[must_use]
-    pub fn y<S>(mut self, dim: S) -> Self
+    pub fn y_dimension<TextValue>(mut self, dimension: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
-        self.set_y(Some(dim.into()));
+        self.set_y_dimension(Some(dimension.into()));
         self
     }
 
@@ -1677,15 +1686,15 @@ impl EuvChartEncode {
     /// # Arguments
     ///
     /// - `Self` - Source encode mapping.
-    /// - `S` - Dimension name or column index.
+    /// - `TextValue` - Dimension name or column index.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated encode mapping.
     #[must_use]
-    pub fn value<S>(mut self, dim: S) -> Self
+    pub fn value<TextValue>(mut self, dim: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_value(Some(dim.into()));
         self
@@ -1696,15 +1705,15 @@ impl EuvChartEncode {
     /// # Arguments
     ///
     /// - `Self` - Source encode mapping.
-    /// - `S` - Dimension name or column index.
+    /// - `TextValue` - Dimension name or column index.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated encode mapping.
     #[must_use]
-    pub fn size<S>(mut self, dim: S) -> Self
+    pub fn size<TextValue>(mut self, dim: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_size(Some(dim.into()));
         self
@@ -1715,15 +1724,15 @@ impl EuvChartEncode {
     /// # Arguments
     ///
     /// - `Self` - Source encode mapping.
-    /// - `S` - Dimension name or column index.
+    /// - `TextValue` - Dimension name or column index.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated encode mapping.
     #[must_use]
-    pub fn item_name<S>(mut self, dim: S) -> Self
+    pub fn item_name<TextValue>(mut self, dim: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_item_name(Some(dim.into()));
         self
@@ -1739,9 +1748,9 @@ impl EuvChartEncode {
     ///
     /// - `Option<&str>` - Mapped X dimension.
     #[must_use]
-    pub fn x_opt(&self) -> Option<&str> {
-        let Self { x, .. } = self;
-        x.as_deref()
+    pub fn x_dimension_opt(&self) -> Option<&str> {
+        let Self { x_dimension, .. } = self;
+        x_dimension.as_deref()
     }
 
     /// Returns the Y dimension name if mapped.
@@ -1754,9 +1763,9 @@ impl EuvChartEncode {
     ///
     /// - `Option<&str>` - Mapped Y dimension.
     #[must_use]
-    pub fn y_opt(&self) -> Option<&str> {
-        let Self { y, .. } = self;
-        y.as_deref()
+    pub fn y_dimension_opt(&self) -> Option<&str> {
+        let Self { y_dimension, .. } = self;
+        y_dimension.as_deref()
     }
 
     /// Returns the value dimension name if mapped.
@@ -1812,15 +1821,15 @@ impl EuvChartMarkPoint {
     /// # Arguments
     ///
     /// - `EuvChartMarkPointKind` - Target datum rule.
-    /// - `S` - Callout label.
+    /// - `TextValue` - Callout label.
     ///
     /// # Returns
     ///
     /// - `Self` - Constructed mark point.
     #[must_use]
-    pub fn new<S>(kind: EuvChartMarkPointKind, name: S) -> Self
+    pub fn new<TextValue>(kind: EuvChartMarkPointKind, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             kind,
@@ -1868,15 +1877,15 @@ impl EuvChartMarkLine {
     /// # Arguments
     ///
     /// - `EuvChartMarkLineKind` - Target reference rule.
-    /// - `S` - Reference label text.
+    /// - `TextValue` - Reference label text.
     ///
     /// # Returns
     ///
     /// - `Self` - Constructed mark line.
     #[must_use]
-    pub fn new<S>(kind: EuvChartMarkLineKind, name: S) -> Self
+    pub fn new<TextValue>(kind: EuvChartMarkLineKind, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             kind,
@@ -1926,15 +1935,15 @@ impl EuvChartMarkArea {
     ///
     /// - `f32` - Lower X bound or category index.
     /// - `f32` - Upper X bound or category index.
-    /// - `S` - Band caption.
+    /// - `TextValue` - Band caption.
     ///
     /// # Returns
     ///
     /// - `Self` - Vertical mark area.
     #[must_use]
-    pub fn x_range<S>(start_x: f32, end_x: f32, name: S) -> Self
+    pub fn x_range<TextValue>(start_x: f32, end_x: f32, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             start_x: Some(start_x),
@@ -1952,15 +1961,15 @@ impl EuvChartMarkArea {
     ///
     /// - `f32` - Lower Y value.
     /// - `f32` - Upper Y value.
-    /// - `S` - Band caption.
+    /// - `TextValue` - Band caption.
     ///
     /// # Returns
     ///
     /// - `Self` - Horizontal mark area.
     #[must_use]
-    pub fn y_range<S>(start_y: f32, end_y: f32, name: S) -> Self
+    pub fn y_range<TextValue>(start_y: f32, end_y: f32, name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             start_x: None,
@@ -2038,10 +2047,10 @@ impl EuvChartLineSeries {
     /// - `Self` - Line series.
     #[must_use]
     pub fn from_values(values: Vec<f32>) -> Self {
-        let mut s: Self = Self::default();
+        let mut source_val: Self = Self::default();
         let mapped: Vec<Option<f32>> = values.into_iter().map(Some).collect();
-        s.set_values(mapped);
-        s
+        source_val.set_values(mapped);
+        source_val
     }
 
     /// Creates a line series supporting `None` null gaps.
@@ -2055,9 +2064,9 @@ impl EuvChartLineSeries {
     /// - `Self` - Line series.
     #[must_use]
     pub fn from_nullable(values: Vec<Option<f32>>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_values(values);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_values(values);
+        source_val
     }
 
     /// Creates a line series from explicit `(x, y)` coordinate pairs.
@@ -2071,9 +2080,9 @@ impl EuvChartLineSeries {
     /// - `Self` - Line series.
     #[must_use]
     pub fn from_xy(points: Vec<(f32, f32)>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_xy_points(points);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_xy_points(points);
+        source_val
     }
 
     /// Enables or disables smooth Catmull-Rom curve interpolation.
@@ -2129,15 +2138,15 @@ impl EuvChartLineSeries {
     /// # Arguments
     ///
     /// - `Self` - Source line series.
-    /// - `S` - Stack group key.
+    /// - `TextValue` - Stack group key.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated line series.
     #[must_use]
-    pub fn stack<S>(mut self, stack: S) -> Self
+    pub fn stack<TextValue>(mut self, stack: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_stack(Some(stack.into()));
         self
@@ -2335,10 +2344,10 @@ impl EuvChartBarSeries {
     /// - `Self` - Bar series.
     #[must_use]
     pub fn from_values(values: Vec<f32>) -> Self {
-        let mut s: Self = Self::default();
+        let mut source_val: Self = Self::default();
         let mapped: Vec<Option<f32>> = values.into_iter().map(Some).collect();
-        s.set_values(mapped);
-        s
+        source_val.set_values(mapped);
+        source_val
     }
 
     /// Assigns a stack group key for stacked bars.
@@ -2346,15 +2355,15 @@ impl EuvChartBarSeries {
     /// # Arguments
     ///
     /// - `Self` - Source bar series.
-    /// - `S` - Stack group key.
+    /// - `TextValue` - Stack group key.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated bar series.
     #[must_use]
-    pub fn stack<S>(mut self, stack: S) -> Self
+    pub fn stack<TextValue>(mut self, stack: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_stack(Some(stack.into()));
         self
@@ -2511,16 +2520,16 @@ impl EuvChartPieSlice {
     ///
     /// # Arguments
     ///
-    /// - `S` - Slice label.
+    /// - `TextValue` - Slice label.
     /// - `f32` - Positive numeric weight.
     ///
     /// # Returns
     ///
     /// - `Self` - Pie slice.
     #[must_use]
-    pub fn new<S>(name: S, value: f32) -> Self
+    pub fn new<TextValue>(name: TextValue, value: f32) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -2591,9 +2600,9 @@ impl EuvChartPieSeries {
     /// - `Self` - Pie series.
     #[must_use]
     pub fn new(slices: Vec<EuvChartPieSlice>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_slices(slices);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_slices(slices);
+        source_val
     }
 
     /// Converts the pie into a donut chart with the given inner cutout ratio.
@@ -2658,10 +2667,10 @@ impl EuvChartScatterPoint {
     ///
     /// - `Self` - Scatter point.
     #[must_use]
-    pub fn new(x: f32, y: f32) -> Self {
+    pub fn new(pos_x: f32, pos_y: f32) -> Self {
         Self {
-            x,
-            y,
+            x: pos_x,
+            y: pos_y,
             size: 0.0,
             value: None,
             label: String::new(),
@@ -2705,15 +2714,15 @@ impl EuvChartScatterPoint {
     /// # Arguments
     ///
     /// - `Self` - Source scatter point.
-    /// - `S` - Caption text.
+    /// - `TextValue` - Caption text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated scatter point.
     #[must_use]
-    pub fn label<S>(mut self, label: S) -> Self
+    pub fn label<TextValue>(mut self, label: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_label(label.into());
         self
@@ -2748,9 +2757,9 @@ impl EuvChartScatterSeries {
     /// - `Self` - Scatter series.
     #[must_use]
     pub fn new(points: Vec<EuvChartScatterPoint>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_points(points);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_points(points);
+        source_val
     }
 
     /// Sets marker glyph shape and default radius.
@@ -2841,16 +2850,16 @@ impl EuvChartRadarItem {
     ///
     /// # Arguments
     ///
-    /// - `S` - Item display name.
+    /// - `TextValue` - Item display name.
     /// - `Vec<f32>` - Values aligned to radar indicators.
     ///
     /// # Returns
     ///
     /// - `Self` - Radar item.
     #[must_use]
-    pub fn new<S>(name: S, values: Vec<f32>) -> Self
+    pub fn new<TextValue>(name: TextValue, values: Vec<f32>) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -2904,9 +2913,9 @@ impl EuvChartRadarSeries {
     /// - `Self` - Radar series.
     #[must_use]
     pub fn new(items: Vec<EuvChartRadarItem>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_items(items);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_items(items);
+        source_val
     }
 }
 
@@ -2923,9 +2932,9 @@ impl EuvChartCandlestickSeries {
     /// - `Self` - Candlestick series.
     #[must_use]
     pub fn new(candles: Vec<EuvChartOhlcPoint>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_candles(candles);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_candles(candles);
+        source_val
     }
 
     /// Overrides the bullish and bearish candle fill colors.
@@ -3034,9 +3043,9 @@ impl EuvChartBoxplotSeries {
     /// - `Self` - Boxplot series.
     #[must_use]
     pub fn new(items: Vec<EuvChartBoxplotItem>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_items(items);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_items(items);
+        source_val
     }
 }
 
@@ -3077,9 +3086,9 @@ impl EuvChartHeatmapSeries {
     /// - `Self` - Heatmap series.
     #[must_use]
     pub fn new(cells: Vec<EuvChartHeatmapCell>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_cells(cells);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_cells(cells);
+        source_val
     }
 
     /// Binds this heatmap to `Calendar` or `Cartesian2d` coordinates.
@@ -3121,16 +3130,16 @@ impl EuvChartHierarchyNode {
     ///
     /// # Arguments
     ///
-    /// - `S` - Node display label.
+    /// - `TextValue` - Node display label.
     /// - `f32` - Positive numeric weight.
     ///
     /// # Returns
     ///
     /// - `Self` - Leaf node.
     #[must_use]
-    pub fn leaf<S>(name: S, value: f32) -> Self
+    pub fn leaf<TextValue>(name: TextValue, value: f32) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -3144,16 +3153,16 @@ impl EuvChartHierarchyNode {
     ///
     /// # Arguments
     ///
-    /// - `S` - Branch display label.
+    /// - `TextValue` - Branch display label.
     /// - `Vec<Self>` - Nested child nodes.
     ///
     /// # Returns
     ///
     /// - `Self` - Branch node whose weight sums its children.
     #[must_use]
-    pub fn branch<S>(name: S, children: Vec<Self>) -> Self
+    pub fn branch<TextValue>(name: TextValue, children: Vec<Self>) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         let total: f32 = children.iter().map(Self::total_value).sum();
         Self {
@@ -3249,9 +3258,9 @@ impl EuvChartTreemapSeries {
     /// - `Self` - Treemap series.
     #[must_use]
     pub fn new(nodes: Vec<EuvChartHierarchyNode>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_nodes(nodes);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_nodes(nodes);
+        source_val
     }
 }
 
@@ -3268,9 +3277,9 @@ impl EuvChartSunburstSeries {
     /// - `Self` - Sunburst series.
     #[must_use]
     pub fn new(nodes: Vec<EuvChartHierarchyNode>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_nodes(nodes);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_nodes(nodes);
+        source_val
     }
 }
 
@@ -3280,15 +3289,15 @@ impl EuvChartSankeyNode {
     ///
     /// # Arguments
     ///
-    /// - `S` - Node identifier name.
+    /// - `TextValue` - Node identifier name.
     ///
     /// # Returns
     ///
     /// - `Self` - Sankey node.
     #[must_use]
-    pub fn new<S>(name: S) -> Self
+    pub fn new<TextValue>(name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -3358,10 +3367,10 @@ impl EuvChartSankeySeries {
     /// - `Self` - Sankey series.
     #[must_use]
     pub fn new(nodes: Vec<EuvChartSankeyNode>, links: Vec<EuvChartSankeyLink>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_nodes(nodes);
-        s.set_links(links);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_nodes(nodes);
+        source_val.set_links(links);
+        source_val
     }
 }
 
@@ -3371,16 +3380,16 @@ impl EuvChartFunnelStage {
     ///
     /// # Arguments
     ///
-    /// - `S` - Stage display name.
+    /// - `TextValue` - Stage display name.
     /// - `f32` - Positive stage weight.
     ///
     /// # Returns
     ///
     /// - `Self` - Funnel stage.
     #[must_use]
-    pub fn new<S>(name: S, value: f32) -> Self
+    pub fn new<TextValue>(name: TextValue, value: f32) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -3418,9 +3427,9 @@ impl EuvChartFunnelSeries {
     /// - `Self` - Funnel series.
     #[must_use]
     pub fn new(stages: Vec<EuvChartFunnelStage>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_stages(stages);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_stages(stages);
+        source_val
     }
 
     /// Sets vertical funnel sorting order.
@@ -3455,11 +3464,11 @@ impl EuvChartGaugeSeries {
     /// - `Self` - Gauge series.
     #[must_use]
     pub fn new(value: f32, min: f32, max: f32) -> Self {
-        let mut g: Self = Self::default();
-        g.set_value(value);
-        g.set_min(min);
-        g.set_max(max);
-        g
+        let mut green_val: Self = Self::default();
+        green_val.set_value(value);
+        green_val.set_min(min);
+        green_val.set_max(max);
+        green_val
     }
 
     /// Sets the center unit suffix string.
@@ -3467,15 +3476,15 @@ impl EuvChartGaugeSeries {
     /// # Arguments
     ///
     /// - `Self` - Source gauge.
-    /// - `S` - Unit text.
+    /// - `TextValue` - Unit text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated gauge.
     #[must_use]
-    pub fn unit<S>(mut self, unit: S) -> Self
+    pub fn unit<TextValue>(mut self, unit: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_unit(unit.into());
         self
@@ -3486,15 +3495,15 @@ impl EuvChartGaugeSeries {
     /// # Arguments
     ///
     /// - `Self` - Source gauge.
-    /// - `S` - Caption text.
+    /// - `TextValue` - Caption text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated gauge.
     #[must_use]
-    pub fn title<S>(mut self, title: S) -> Self
+    pub fn title<TextValue>(mut self, title: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_title(title.into());
         self
@@ -3525,8 +3534,8 @@ impl EuvChartGraphNode {
     ///
     /// # Arguments
     ///
-    /// - `I` - Unique node identifier.
-    /// - `N` - Display caption.
+    /// - `IdValue` - Unique node identifier.
+    /// - `NameValue` - Display caption.
     /// - `f32` - Visual radius in logical pixels.
     /// - `usize` - Category index.
     ///
@@ -3534,10 +3543,10 @@ impl EuvChartGraphNode {
     ///
     /// - `Self` - Graph node.
     #[must_use]
-    pub fn new<I, N>(id: I, name: N, size: f32, category: usize) -> Self
+    pub fn new<IdValue, NameValue>(id: IdValue, name: NameValue, size: f32, category: usize) -> Self
     where
-        I: Into<String>,
-        N: Into<String>,
+        IdValue: Into<String>,
+        NameValue: Into<String>,
     {
         Self {
             id: id.into(),
@@ -3562,8 +3571,10 @@ impl EuvChartGraphNode {
     /// - `(Option<f32>, Option<f32>)` - Optional preset position.
     #[must_use]
     pub fn pos_opt(&self) -> (Option<f32>, Option<f32>) {
-        let Self { x, y, .. } = *self;
-        (x, y)
+        let Self {
+            x: pos_x, y: pos_y, ..
+        } = *self;
+        (pos_x, pos_y)
     }
 
     /// Returns optional explicit vertex color.
@@ -3588,17 +3599,17 @@ impl EuvChartGraphEdge {
     ///
     /// # Arguments
     ///
-    /// - `S` - Source node id.
-    /// - `T` - Target node id.
+    /// - `TextValue` - Source node id.
+    /// - `ValueType` - Target node id.
     ///
     /// # Returns
     ///
     /// - `Self` - Graph edge.
     #[must_use]
-    pub fn new<S, T>(source: S, target: T) -> Self
+    pub fn new<TextValue, ValueType>(source: TextValue, target: ValueType) -> Self
     where
-        S: Into<String>,
-        T: Into<String>,
+        TextValue: Into<String>,
+        ValueType: Into<String>,
     {
         Self {
             source: source.into(),
@@ -3640,10 +3651,10 @@ impl EuvChartGraphSeries {
     /// - `Self` - Graph series.
     #[must_use]
     pub fn new(nodes: Vec<EuvChartGraphNode>, edges: Vec<EuvChartGraphEdge>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_nodes(nodes);
-        s.set_edges(edges);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_nodes(nodes);
+        source_val.set_edges(edges);
+        source_val
     }
 
     /// Selects the graph layout algorithm (`Force`, `Circular`, or `None`).
@@ -3676,9 +3687,9 @@ impl EuvChartTreeSeries {
     /// - `Self` - Tree series.
     #[must_use]
     pub fn new(root: EuvChartHierarchyNode) -> Self {
-        let mut s: Self = Self::default();
-        s.set_root(root);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_root(root);
+        source_val
     }
 
     /// Selects tree layout geometry (`OrthogonalLeftRight`, `OrthogonalTopBottom`, or `Radial`).
@@ -3704,15 +3715,15 @@ impl EuvChartParallelAxis {
     ///
     /// # Arguments
     ///
-    /// - `S` - Dimension caption.
+    /// - `TextValue` - Dimension caption.
     ///
     /// # Returns
     ///
     /// - `Self` - Parallel axis.
     #[must_use]
-    pub fn new<S>(name: S) -> Self
+    pub fn new<TextValue>(name: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -3762,7 +3773,7 @@ impl EuvChartParallelRow {
     ///
     /// # Arguments
     ///
-    /// - `S` - Observation label.
+    /// - `TextValue` - Observation label.
     /// - `Vec<f32>` - Dimension values.
     /// - `usize` - Category index.
     ///
@@ -3770,9 +3781,9 @@ impl EuvChartParallelRow {
     ///
     /// - `Self` - Parallel row.
     #[must_use]
-    pub fn new<S>(name: S, values: Vec<f32>, category: usize) -> Self
+    pub fn new<TextValue>(name: TextValue, values: Vec<f32>, category: usize) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),
@@ -3812,10 +3823,10 @@ impl EuvChartParallelSeries {
     /// - `Self` - Parallel series.
     #[must_use]
     pub fn new(axes: Vec<EuvChartParallelAxis>, rows: Vec<EuvChartParallelRow>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_axes(axes);
-        s.set_rows(rows);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_axes(axes);
+        source_val.set_rows(rows);
+        source_val
     }
 }
 
@@ -3825,8 +3836,8 @@ impl EuvChartFlowArc {
     ///
     /// # Arguments
     ///
-    /// - `A` - Origin label.
-    /// - `B` - Destination label.
+    /// - `FirstText` - Origin label.
+    /// - `LabelValue` - Destination label.
     /// - `(f32, f32)` - Origin `(x, y)` or `(lon, lat)`.
     /// - `(f32, f32)` - Destination `(x, y)` or `(lon, lat)`.
     /// - `f32` - Flow magnitude value.
@@ -3835,10 +3846,16 @@ impl EuvChartFlowArc {
     ///
     /// - `Self` - Flow arc descriptor.
     #[must_use]
-    pub fn new<A, B>(from_name: A, to_name: B, from: (f32, f32), to: (f32, f32), value: f32) -> Self
+    pub fn new<FirstText, LabelValue>(
+        from_name: FirstText,
+        to_name: LabelValue,
+        from: (f32, f32),
+        to: (f32, f32),
+        value: f32,
+    ) -> Self
     where
-        A: Into<String>,
-        B: Into<String>,
+        FirstText: Into<String>,
+        LabelValue: Into<String>,
     {
         Self {
             from_name: from_name.into(),
@@ -3881,9 +3898,9 @@ impl EuvChartLinesSeries {
     /// - `Self` - Lines series.
     #[must_use]
     pub fn new(arcs: Vec<EuvChartFlowArc>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_arcs(arcs);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_arcs(arcs);
+        source_val
     }
 
     /// Binds this lines series to `Cartesian2d` or `Geo` coordinates.
@@ -3916,9 +3933,9 @@ impl EuvChartThemeRiverSeries {
     /// - `Self` - ThemeRiver series.
     #[must_use]
     pub fn new(points: Vec<EuvChartThemeRiverPoint>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_points(points);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_points(points);
+        source_val
     }
 }
 
@@ -3936,10 +3953,10 @@ impl EuvChartPictorialBarSeries {
     /// - `Self` - Pictorial bar series.
     #[must_use]
     pub fn new(values: Vec<f32>, symbol: EuvChartSymbol) -> Self {
-        let mut s: Self = Self::default();
-        s.set_values(values);
-        s.set_symbol(symbol);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_values(values);
+        source_val.set_symbol(symbol);
+        source_val
     }
 }
 
@@ -3968,20 +3985,20 @@ impl EuvChartCustomSeries {
     /// # Arguments
     ///
     /// - `Vec<f32>` - Numeric reference values used for auto-scaling.
-    /// - `F` - Custom `DrawCommand` painter closure.
+    /// - `CallbackFn` - Custom `DrawCommand` painter closure.
     ///
     /// # Returns
     ///
     /// - `Self` - Custom series.
     #[must_use]
-    pub fn new<F>(values: Vec<f32>, painter: F) -> Self
+    pub fn new<CallbackFn>(values: Vec<f32>, painter: CallbackFn) -> Self
     where
-        F: Fn(Rect, &EuvChartCustomDrawContext, &mut DisplayList) + 'static,
+        CallbackFn: Fn(Rect, &EuvChartCustomDrawContext, &mut DisplayList) + 'static,
     {
-        let mut s: Self = Self::default();
-        s.set_values(values);
-        s.set_painter(Some(Rc::new(painter)));
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_values(values);
+        source_val.set_painter(Some(Rc::new(painter)));
+        source_val
     }
 
     /// Returns the optional custom painter handle.
@@ -4006,16 +4023,16 @@ impl EuvChartGeoDatum {
     ///
     /// # Arguments
     ///
-    /// - `S` - Region name.
+    /// - `TextValue` - Region name.
     /// - `f32` - Numeric intensity.
     ///
     /// # Returns
     ///
     /// - `Self` - Geo datum.
     #[must_use]
-    pub fn new<S>(region_name: S, value: f32) -> Self
+    pub fn new<TextValue>(region_name: TextValue, value: f32) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             region_name: region_name.into(),
@@ -4053,9 +4070,9 @@ impl EuvChartGeoMapSeries {
     /// - `Self` - GeoMap series.
     #[must_use]
     pub fn new(data: Vec<EuvChartGeoDatum>) -> Self {
-        let mut s: Self = Self::default();
-        s.set_data(data);
-        s
+        let mut source_val: Self = Self::default();
+        source_val.set_data(data);
+        source_val
     }
 }
 
@@ -4065,16 +4082,16 @@ impl EuvChartSeries {
     ///
     /// # Arguments
     ///
-    /// - `S` - Legend and tooltip series name.
+    /// - `TextValue` - Legend and tooltip series name.
     /// - `EuvChartSeriesData` - Typed series payload.
     ///
     /// # Returns
     ///
     /// - `Self` - Named series entry.
     #[must_use]
-    pub fn new<S>(name: S, data: EuvChartSeriesData) -> Self
+    pub fn new<TextValue>(name: TextValue, data: EuvChartSeriesData) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         Self {
             name: name.into(),

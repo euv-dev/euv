@@ -14,9 +14,9 @@ use super::*;
 fn next_non_ws_byte(bytes: &[u8], from: usize) -> Option<u8> {
     let mut idx: usize = from;
     while idx < bytes.len() {
-        let b: u8 = bytes[idx];
-        if !b.is_ascii_whitespace() {
-            return Some(b);
+        let blue_val: u8 = bytes[idx];
+        if !blue_val.is_ascii_whitespace() {
+            return Some(blue_val);
         }
         idx += 1;
     }
@@ -38,9 +38,9 @@ fn prev_non_ws_byte(bytes: &[u8], before: usize) -> Option<u8> {
     let mut idx: usize = before;
     while idx > 0 {
         idx -= 1;
-        let b: u8 = bytes[idx];
-        if !b.is_ascii_whitespace() {
-            return Some(b);
+        let blue_val: u8 = bytes[idx];
+        if !blue_val.is_ascii_whitespace() {
+            return Some(blue_val);
         }
     }
     None
@@ -168,11 +168,11 @@ fn push_merged_code_span(
 ///
 /// - `&str` - Non-empty source line to scan.
 /// - `CodeLang` - Pre-resolved language hint.
-/// - `F` - Visitor invoked with `(start, end, kind)` for each contiguous token range.
+/// - `CallbackFn` - Visitor invoked with `(start, end, kind)` for each contiguous token range.
 #[inline(always)]
-fn scan_code_line_ranges<F>(line: &str, lang: CodeLang, mut emit: F)
+fn scan_code_line_ranges<CallbackFn>(line: &str, lang: CodeLang, mut emit: CallbackFn)
 where
-    F: FnMut(usize, usize, CodeTokenKind),
+    CallbackFn: FnMut(usize, usize, CodeTokenKind),
 {
     let len: usize = line.len();
     if lang == CodeLang::Diff {
@@ -198,51 +198,59 @@ where
         return;
     }
     let bytes: &[u8] = line.as_bytes();
-    let mut i: usize = 0;
-    while i < len {
-        let ch: u8 = bytes[i];
-        if ch == CODE_BYTE_SLASH && i + 1 < len && bytes[i + 1] == CODE_BYTE_SLASH {
-            emit(i, len, CodeTokenKind::Comment);
+    let mut item_index: usize = 0;
+    while item_index < len {
+        let ch: u8 = bytes[item_index];
+        if ch == CODE_BYTE_SLASH && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_SLASH
+        {
+            emit(item_index, len, CodeTokenKind::Comment);
             break;
         }
         if ch == CODE_BYTE_SQUOTE
             && lang == CodeLang::Rust
-            && i + 1 < len
-            && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == CODE_BYTE_UNDERSCORE)
-            && (i + 2 >= len || bytes[i + 2] != CODE_BYTE_SQUOTE)
+            && item_index + 1 < len
+            && (bytes[item_index + 1].is_ascii_alphabetic()
+                || bytes[item_index + 1] == CODE_BYTE_UNDERSCORE)
+            && (item_index + 2 >= len || bytes[item_index + 2] != CODE_BYTE_SQUOTE)
         {
-            let start: usize = i;
-            i += 2;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == CODE_BYTE_UNDERSCORE)
+            let start: usize = item_index;
+            item_index += 2;
+            while item_index < len
+                && (bytes[item_index].is_ascii_alphanumeric()
+                    || bytes[item_index] == CODE_BYTE_UNDERSCORE)
             {
-                i += 1;
+                item_index += 1;
             }
-            emit(start, i, CodeTokenKind::Macro);
+            emit(start, item_index, CodeTokenKind::Macro);
             continue;
         }
         if ch == CODE_BYTE_DQUOTE || ch == CODE_BYTE_SQUOTE || ch == CODE_BYTE_BACKTICK {
             let quote: u8 = ch;
-            let start: usize = i;
-            i += 1;
-            while i < len {
-                if bytes[i] == CODE_BYTE_BACKSLASH && i + 1 < len {
-                    let esc_len: usize = line[i + 1..]
+            let start: usize = item_index;
+            item_index += 1;
+            while item_index < len {
+                if bytes[item_index] == CODE_BYTE_BACKSLASH && item_index + 1 < len {
+                    let esc_len: usize = line[item_index + 1..]
                         .chars()
                         .next()
                         .map(char::len_utf8)
                         .unwrap_or(1);
-                    i += 1 + esc_len;
+                    item_index += 1 + esc_len;
                     continue;
                 }
-                if bytes[i] == quote {
-                    i += 1;
+                if bytes[item_index] == quote {
+                    item_index += 1;
                     break;
                 }
-                let step: usize = line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
-                i += step;
+                let step: usize = line[item_index..]
+                    .chars()
+                    .next()
+                    .map(char::len_utf8)
+                    .unwrap_or(1);
+                item_index += step;
             }
             let kind: CodeTokenKind = if lang == CodeLang::Json {
-                let mut look: usize = i;
+                let mut look: usize = item_index;
                 while look < len && bytes[look] == CODE_BYTE_SPACE {
                     look += 1;
                 }
@@ -254,51 +262,53 @@ where
             } else {
                 CodeTokenKind::String
             };
-            emit(start, i, kind);
+            emit(start, item_index, kind);
             continue;
         }
         if ch.is_ascii_digit() {
-            let start: usize = i;
-            i += 1;
-            while i < len
-                && (bytes[i].is_ascii_alphanumeric()
-                    || bytes[i] == CODE_BYTE_DOT
-                    || bytes[i] == CODE_BYTE_UNDERSCORE)
+            let start: usize = item_index;
+            item_index += 1;
+            while item_index < len
+                && (bytes[item_index].is_ascii_alphanumeric()
+                    || bytes[item_index] == CODE_BYTE_DOT
+                    || bytes[item_index] == CODE_BYTE_UNDERSCORE)
             {
-                i += 1;
+                item_index += 1;
             }
-            emit(start, i, CodeTokenKind::Number);
+            emit(start, item_index, CodeTokenKind::Number);
             continue;
         }
         if ch.is_ascii_alphabetic() || ch == CODE_BYTE_UNDERSCORE {
-            let start: usize = i;
-            i += 1;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == CODE_BYTE_UNDERSCORE)
+            let start: usize = item_index;
+            item_index += 1;
+            while item_index < len
+                && (bytes[item_index].is_ascii_alphanumeric()
+                    || bytes[item_index] == CODE_BYTE_UNDERSCORE)
             {
-                i += 1;
+                item_index += 1;
             }
-            if i < len && bytes[i] == CODE_BYTE_BANG {
-                i += 1;
-                emit(start, i, CodeTokenKind::Macro);
+            if item_index < len && bytes[item_index] == CODE_BYTE_BANG {
+                item_index += 1;
+                emit(start, item_index, CodeTokenKind::Macro);
                 continue;
             }
-            let word: &str = &line[start..i];
-            let kind: CodeTokenKind = classify_code_ident(word, bytes, start, i, lang);
-            emit(start, i, kind);
+            let word: &str = &line[start..item_index];
+            let kind: CodeTokenKind = classify_code_ident(word, bytes, start, item_index, lang);
+            emit(start, item_index, kind);
             continue;
         }
         if ch.is_ascii_whitespace() {
-            let start: usize = i;
-            i += 1;
-            while i < len && bytes[i].is_ascii_whitespace() {
-                i += 1;
+            let start: usize = item_index;
+            item_index += 1;
+            while item_index < len && bytes[item_index].is_ascii_whitespace() {
+                item_index += 1;
             }
-            emit(start, i, CodeTokenKind::Plain);
+            emit(start, item_index, CodeTokenKind::Plain);
             continue;
         }
-        let start: usize = i;
+        let start: usize = item_index;
         let kind: CodeTokenKind = if ch < 0x80 {
-            i += 1;
+            item_index += 1;
             if CODE_PUNCT_BYTES.contains(&ch) {
                 CodeTokenKind::Punctuation
             } else if CODE_OP_BYTES.contains(&ch) {
@@ -307,11 +317,15 @@ where
                 CodeTokenKind::Plain
             }
         } else {
-            let ch_len: usize = line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
-            i += ch_len;
+            let ch_len: usize = line[item_index..]
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .unwrap_or(1);
+            item_index += ch_len;
             CodeTokenKind::Plain
         };
-        emit(start, i, kind);
+        emit(start, item_index, kind);
     }
 }
 
@@ -370,21 +384,21 @@ pub fn tokenize_code_line(line: &str, language: &str) -> Vec<CodeSpan> {
 ///
 /// - `String` - Base-10 decimal string.
 #[inline(always)]
-fn format_usize_fast(mut n: usize) -> String {
+fn format_usize_fast(mut item_count: usize) -> String {
     let mut buf: [u8; 20] = [0u8; 20];
     let mut pos: usize = buf.len();
     loop {
         pos -= 1;
-        buf[pos] = CODE_BYTE_ZERO + ((n % 10) as u8);
-        n /= 10;
-        if n == 0 {
+        buf[pos] = CODE_BYTE_ZERO + ((item_count % 10) as u8);
+        item_count /= 10;
+        if item_count == 0 {
             break;
         }
     }
     let len: usize = buf.len() - pos;
     let mut out: String = String::with_capacity(len);
-    for &b in &buf[pos..] {
-        out.push(b as char);
+    for &blue_val in &buf[pos..] {
+        out.push(blue_val as char);
     }
     out
 }
@@ -401,11 +415,11 @@ fn format_usize_fast(mut n: usize) -> String {
 /// - `f32` - Tight gutter column width in logical pixels.
 #[must_use]
 pub(crate) fn compute_code_gutter_width(line_count: usize, font_size: f32) -> f32 {
-    let mut n: usize = line_count.max(1);
+    let mut item_count: usize = line_count.max(1);
     let mut digits: usize = 0;
-    while n > 0 {
+    while item_count > 0 {
         digits += 1;
-        n /= 10;
+        item_count /= 10;
     }
     let num_font: f32 = (font_size - 1.0).max(10.5);
     let char_w: f32 = num_font * 0.62;
@@ -447,7 +461,9 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .set_line_height(1.62)
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
-    let mut base_gutter_row_style: Style = Style::default().text_select(TextSelectMode::None);
+    let mut base_gutter_row_style: Style = style! {
+        TextSelectMode::None
+    };
     base_gutter_row_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
@@ -465,7 +481,9 @@ pub(crate) fn build_code_split_nodes_in_tree(
     base_gutter_row_style
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
-    let mut base_gutter_text_style: Style = Style::default().text_select(TextSelectMode::None);
+    let mut base_gutter_text_style: Style = style! {
+        TextSelectMode::None
+    };
     base_gutter_text_style
         .get_mut_text()
         .set_font_size((code_font_size - 1.0).max(10.5))
@@ -507,7 +525,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         } else {
             expanded_line
                 .chars()
-                .map(|c: char| if c.is_ascii() { 1 } else { 2 })
+                .map(|char_value: char| if char_value.is_ascii() { 1 } else { 2 })
                 .sum()
         };
         if line_cols > max_cols {
@@ -515,7 +533,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         }
         let leading_spaces: usize = expanded_line
             .bytes()
-            .take_while(|b: &u8| *b == CODE_BYTE_SPACE)
+            .take_while(|blue_val: &u8| *blue_val == CODE_BYTE_SPACE)
             .count();
         let trimmed_line: &str = &expanded_line[leading_spaces..];
         let indent_px: f32 = (leading_spaces as f32) * mono_cell_w;
@@ -633,7 +651,9 @@ pub(crate) fn mount_code_split_body_in_tree(
             .set_min_height(Length::Percent(100.0));
     }
     let body_row: NodeId = tree.create_view(body_row_st);
-    let mut code_h_st: Style = Style::default().text_select(select_mode);
+    let mut code_h_st: Style = style! {
+        select_mode
+    };
     code_h_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
@@ -648,7 +668,9 @@ pub(crate) fn mount_code_split_body_in_tree(
             .set_min_height(Length::Percent(100.0));
     }
     let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
-    let mut code_col_st: Style = Style::default().text_select(select_mode);
+    let mut code_col_st: Style = style! {
+        select_mode
+    };
     code_col_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
@@ -668,7 +690,9 @@ pub(crate) fn mount_code_split_body_in_tree(
     }
     tree.append_child(code_h_scroll, code_col);
     if show_nums && !gutter_nodes.is_empty() {
-        let mut gutter_col_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut gutter_col_st: Style = style! {
+            TextSelectMode::None
+        };
         gutter_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
@@ -677,12 +701,11 @@ pub(crate) fn mount_code_split_body_in_tree(
             .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
             .set_row_gap(CODE_LINE_GAP)
             .set_column_gap(0.0);
-        gutter_col_st
-            .get_mut_paint()
-            .set_background(Some(eva.get_background()));
         let gutter_col: NodeId = tree.create_view(gutter_col_st);
         tree.append_children(gutter_col, &gutter_nodes);
-        let mut div_st: Style = Style::default().text_select(TextSelectMode::None);
+        let mut div_st: Style = style! {
+            TextSelectMode::None
+        };
         div_st
             .get_mut_layout()
             .set_width(Length::Px(1.0))
@@ -748,8 +771,8 @@ pub(crate) fn mount_code_split_body(
 /// - `Rect` - Logical icon canvas bounds.
 /// - `&mut DisplayList` - Active draw command list.
 /// - `Color` - Stroke color.
-pub(crate) fn draw_code_fullscreen_icon(bounds: Rect, dl: &mut DisplayList, col: Color) {
-    draw_euv_icon(EuvIconName::Maximize, bounds, dl, col);
+pub(crate) fn draw_code_fullscreen_icon(bounds: Rect, display_list: &mut DisplayList, col: Color) {
+    draw_euv_icon(EuvIconName::Maximize, bounds, display_list, col);
 }
 
 /// Compares an ASCII-lowercase table key against a candidate slice case-insensitively without heap allocation.
@@ -765,17 +788,17 @@ pub(crate) fn draw_code_fullscreen_icon(bounds: Rect, dl: &mut DisplayList, col:
 #[inline(always)]
 fn cmp_lower_with_ascii_ignore_case(lower_key: &str, candidate: &str) -> Ordering {
     let kb: &[u8] = lower_key.as_bytes();
-    let cb: &[u8] = candidate.as_bytes();
-    let min_len: usize = kb.len().min(cb.len());
-    let mut i: usize = 0;
-    while i < min_len {
-        let c: u8 = cb[i].to_ascii_lowercase();
-        if kb[i] != c {
-            return kb[i].cmp(&c);
+    let callback_fn: &[u8] = candidate.as_bytes();
+    let min_len: usize = kb.len().min(callback_fn.len());
+    let mut item_index: usize = 0;
+    while item_index < min_len {
+        let char_item: u8 = callback_fn[item_index].to_ascii_lowercase();
+        if kb[item_index] != char_item {
+            return kb[item_index].cmp(&char_item);
         }
-        i += 1;
+        item_index += 1;
     }
-    kb.len().cmp(&cb.len())
+    kb.len().cmp(&callback_fn.len())
 }
 
 /// Resolves an emoji shortcode (without surrounding `:`) into its Unicode emoji glyph.
@@ -812,22 +835,22 @@ pub(crate) fn expand_emoji_shortcodes(raw: &str) -> String {
     let bytes: &[u8] = raw.as_bytes();
     let len: usize = bytes.len();
     let mut out: String = String::with_capacity(len);
-    let mut i: usize = 0;
-    while i < len {
-        if bytes[i] == CODE_BYTE_COLON {
-            let rest: &str = &raw[i + 1..];
+    let mut item_index: usize = 0;
+    while item_index < len {
+        if bytes[item_index] == CODE_BYTE_COLON {
+            let rest: &str = &raw[item_index + 1..];
             if let Some(close_rel) = rest.find(':') {
                 let code: &str = &rest[..close_rel];
                 if let Some(emoji) = resolve_emoji_shortcode(code) {
                     out.push_str(emoji);
-                    i += 1 + close_rel + 1;
+                    item_index += 1 + close_rel + 1;
                     continue;
                 }
             }
         }
-        if let Some(ch) = raw[i..].chars().next() {
+        if let Some(ch) = raw[item_index..].chars().next() {
             out.push(ch);
-            i += ch.len_utf8();
+            item_index += ch.len_utf8();
         } else {
             break;
         }
@@ -919,13 +942,13 @@ fn read_latex_arg(rest: &str) -> (&str, &str) {
     if let Some(after_open) = trimmed.strip_prefix('{') {
         let mut depth: usize = 1;
         let mut end_idx: usize = after_open.len();
-        for (i, ch) in after_open.char_indices() {
+        for (item_index, ch) in after_open.char_indices() {
             if ch == '{' {
                 depth += 1;
             } else if ch == '}' {
                 depth -= 1;
                 if depth == 0 {
-                    end_idx = i;
+                    end_idx = item_index;
                     break;
                 }
             }
@@ -958,7 +981,7 @@ pub fn format_latex_math(raw: &str) -> String {
         if let Some(after_bs) = rest.strip_prefix('\\') {
             let cmd_len: usize = after_bs
                 .bytes()
-                .take_while(|b: &u8| b.is_ascii_alphabetic())
+                .take_while(|blue_val: &u8| blue_val.is_ascii_alphabetic())
                 .count();
             if cmd_len == 0 {
                 if let Some(ch) = after_bs.chars().next() {
@@ -1033,9 +1056,12 @@ pub fn format_latex_math(raw: &str) -> String {
         if let Some(after_caret) = rest.strip_prefix('^') {
             let (arg_raw, r1): (&str, &str) = read_latex_arg(after_caret);
             let inner: String = format_latex_math(arg_raw);
-            if inner.chars().all(|c: char| to_unicode_sup(c).is_some()) {
-                for c in inner.chars() {
-                    if let Some(sup_ch) = to_unicode_sup(c) {
+            if inner
+                .chars()
+                .all(|char_value: char| to_unicode_sup(char_value).is_some())
+            {
+                for char_item in inner.chars() {
+                    if let Some(sup_ch) = to_unicode_sup(char_item) {
                         out.push(sup_ch);
                     }
                 }
@@ -1050,9 +1076,12 @@ pub fn format_latex_math(raw: &str) -> String {
         if let Some(after_sub) = rest.strip_prefix('_') {
             let (arg_raw, r1): (&str, &str) = read_latex_arg(after_sub);
             let inner: String = format_latex_math(arg_raw);
-            if inner.chars().all(|c: char| to_unicode_sub(c).is_some()) {
-                for c in inner.chars() {
-                    if let Some(sub_ch) = to_unicode_sub(c) {
+            if inner
+                .chars()
+                .all(|codepoint_ch: char| to_unicode_sub(codepoint_ch).is_some())
+            {
+                for color_item in inner.chars() {
+                    if let Some(sub_ch) = to_unicode_sub(color_item) {
                         out.push(sub_ch);
                     }
                 }
@@ -1124,8 +1153,8 @@ pub(crate) fn has_inline_markdown_trigger(text: &str) -> bool {
 ///
 /// - `bool` - `true` when the byte is an escapable Markdown punctuation character.
 #[inline(always)]
-fn is_md_escapable_byte(b: u8) -> bool {
-    MD_ESCAPABLE_BYTE_LUT[b as usize]
+fn is_md_escapable_byte(blue_val: u8) -> bool {
+    MD_ESCAPABLE_BYTE_LUT[blue_val as usize]
 }
 
 /// Parses a CommonMark backtick inline code span (`1..=8` backticks) from the start of `rest`.
@@ -1142,7 +1171,7 @@ fn parse_backtick_code_span(rest: &str) -> Option<(String, usize)> {
     let bytes: &[u8] = rest.as_bytes();
     let ticks: usize = bytes
         .iter()
-        .take_while(|b: &&u8| **b == CODE_BYTE_BACKTICK)
+        .take_while(|blue_val: &&u8| **blue_val == CODE_BYTE_BACKTICK)
         .count();
     if ticks == 0 || ticks > 8 {
         return None;
@@ -1160,7 +1189,7 @@ fn parse_backtick_code_span(rest: &str) -> Option<(String, usize)> {
                 let content: &str = if raw.len() >= 2
                     && raw.starts_with(' ')
                     && raw.ends_with(' ')
-                    && !raw.bytes().all(|b: u8| b == CODE_BYTE_SPACE)
+                    && !raw.bytes().all(|byte_val: u8| byte_val == CODE_BYTE_SPACE)
                 {
                     &raw[1..raw.len() - 1]
                 } else {
@@ -1196,8 +1225,8 @@ fn find_delim_outside_code(haystack: &str, delim: &str) -> Option<usize> {
     let len: usize = bytes.len();
     let mut idx: usize = 0;
     while idx + dlen <= len {
-        let b: u8 = bytes[idx];
-        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+        let blue_val: u8 = bytes[idx];
+        if blue_val == CODE_BYTE_BACKSLASH && idx + 1 < len {
             let esc_len: usize = haystack[idx + 1..]
                 .chars()
                 .next()
@@ -1206,7 +1235,7 @@ fn find_delim_outside_code(haystack: &str, delim: &str) -> Option<usize> {
             idx += 1 + esc_len;
             continue;
         }
-        if b == CODE_BYTE_BACKTICK {
+        if blue_val == CODE_BYTE_BACKTICK {
             if let Some((_, consumed)) = parse_backtick_code_span(&haystack[idx..]) {
                 idx += consumed;
                 continue;
@@ -1243,8 +1272,8 @@ fn find_balanced_bracket_end(after_lb: &str) -> Option<usize> {
     let mut depth: usize = 0;
     let mut idx: usize = 0;
     while idx < len {
-        let b: u8 = bytes[idx];
-        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+        let blue_val: u8 = bytes[idx];
+        if blue_val == CODE_BYTE_BACKSLASH && idx + 1 < len {
             let esc_len: usize = after_lb[idx + 1..]
                 .chars()
                 .next()
@@ -1253,7 +1282,7 @@ fn find_balanced_bracket_end(after_lb: &str) -> Option<usize> {
             idx += 1 + esc_len;
             continue;
         }
-        if b == CODE_BYTE_BACKTICK {
+        if blue_val == CODE_BYTE_BACKTICK {
             if let Some((_, consumed)) = parse_backtick_code_span(&after_lb[idx..]) {
                 idx += consumed;
                 continue;
@@ -1261,12 +1290,12 @@ fn find_balanced_bracket_end(after_lb: &str) -> Option<usize> {
             idx += 1;
             continue;
         }
-        if b == MD_BYTE_LBRACKET {
+        if blue_val == MD_BYTE_LBRACKET {
             depth += 1;
             idx += 1;
             continue;
         }
-        if b == b']' {
+        if blue_val == b']' {
             if depth == 0 {
                 return Some(idx);
             }
@@ -1300,8 +1329,8 @@ fn find_balanced_paren_end(after_lp: &str) -> Option<usize> {
     let mut depth: usize = 0;
     let mut idx: usize = 0;
     while idx < len {
-        let b: u8 = bytes[idx];
-        if b == CODE_BYTE_BACKSLASH && idx + 1 < len {
+        let blue_val: u8 = bytes[idx];
+        if blue_val == CODE_BYTE_BACKSLASH && idx + 1 < len {
             let esc_len: usize = after_lp[idx + 1..]
                 .chars()
                 .next()
@@ -1310,12 +1339,12 @@ fn find_balanced_paren_end(after_lp: &str) -> Option<usize> {
             idx += 1 + esc_len;
             continue;
         }
-        if b == CODE_BYTE_LPAREN {
+        if blue_val == CODE_BYTE_LPAREN {
             depth += 1;
             idx += 1;
             continue;
         }
-        if b == CODE_BYTE_RPAREN {
+        if blue_val == CODE_BYTE_RPAREN {
             if depth == 0 {
                 return Some(idx);
             }
@@ -1365,7 +1394,9 @@ fn extract_html_attr(tag_inner: &str, attr_name: &str) -> Option<String> {
                 return Some(after_q[..end].to_string());
             }
             let bare: &str = val_start
-                .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .split(|char_value: char| {
+                    char_value.is_whitespace() || char_value == '>' || char_value == '/'
+                })
                 .next()
                 .unwrap_or("");
             if !bare.is_empty() {
@@ -1549,22 +1580,28 @@ fn push_wrapped_inlines(
     let nested: Vec<EuvMarkdownInline> = parse_markdown_inlines_depth(inner, refs, depth + 1);
     for seg in nested.into_iter() {
         let lifted: EuvMarkdownInline = match (style, seg) {
-            (InlineWrapStyle::Bold, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Bold(s),
-            (InlineWrapStyle::Bold, EuvMarkdownInline::Italic(s)) => {
-                EuvMarkdownInline::BoldItalic(s)
+            (InlineWrapStyle::Bold, EuvMarkdownInline::Text(source_val)) => {
+                EuvMarkdownInline::Bold(source_val)
             }
-            (InlineWrapStyle::Italic, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Italic(s),
-            (InlineWrapStyle::Italic, EuvMarkdownInline::Bold(s)) => {
-                EuvMarkdownInline::BoldItalic(s)
+            (InlineWrapStyle::Bold, EuvMarkdownInline::Italic(scale_val)) => {
+                EuvMarkdownInline::BoldItalic(scale_val)
             }
-            (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Text(s))
-            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Bold(s))
-            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Italic(s)) => {
-                EuvMarkdownInline::BoldItalic(s)
+            (InlineWrapStyle::Italic, EuvMarkdownInline::Text(series_item)) => {
+                EuvMarkdownInline::Italic(series_item)
             }
-            (InlineWrapStyle::Strike, EuvMarkdownInline::Text(s)) => EuvMarkdownInline::Strike(s),
-            (InlineWrapStyle::Highlight, EuvMarkdownInline::Text(s)) => {
-                EuvMarkdownInline::Highlight(s)
+            (InlineWrapStyle::Italic, EuvMarkdownInline::Bold(text_slice)) => {
+                EuvMarkdownInline::BoldItalic(text_slice)
+            }
+            (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Text(source_val_primary))
+            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Bold(source_val_primary))
+            | (InlineWrapStyle::BoldItalic, EuvMarkdownInline::Italic(source_val_primary)) => {
+                EuvMarkdownInline::BoldItalic(source_val_primary)
+            }
+            (InlineWrapStyle::Strike, EuvMarkdownInline::Text(source_val_secondary)) => {
+                EuvMarkdownInline::Strike(source_val_secondary)
+            }
+            (InlineWrapStyle::Highlight, EuvMarkdownInline::Text(source_val_next)) => {
+                EuvMarkdownInline::Highlight(source_val_next)
             }
             (_, other) => other,
         };
@@ -1766,14 +1803,14 @@ fn parse_markdown_inlines_depth(
                         && plain_buf
                             .chars()
                             .last()
-                            .map(|c: char| !c.is_alphanumeric())
+                            .map(|char_value: char| !char_value.is_alphanumeric())
                             .unwrap_or(true)
                         && let Some(end) = find_delim_outside_code(after, "_")
                         && end > 0
                         && after[end + 1..]
                             .chars()
                             .next()
-                            .map(|c: char| !c.is_alphanumeric())
+                            .map(|codepoint_ch: char| !codepoint_ch.is_alphanumeric())
                             .unwrap_or(true)
                     {
                         flush_plain(&mut plain_buf, &mut out);
@@ -2176,11 +2213,11 @@ fn parse_markdown_inlines_depth(
                     if let Some(end) = after_col.find(':')
                         && end > 0
                         && end <= MD_EMOJI_MAX_LEN
-                        && after_col[..end].bytes().all(|b: u8| {
-                            b.is_ascii_alphanumeric()
-                                || b == CODE_BYTE_UNDERSCORE
-                                || b == MD_BYTE_PLUS
-                                || b == MD_BYTE_DASH
+                        && after_col[..end].bytes().all(|blue_val: u8| {
+                            blue_val.is_ascii_alphanumeric()
+                                || blue_val == CODE_BYTE_UNDERSCORE
+                                || blue_val == MD_BYTE_PLUS
+                                || blue_val == MD_BYTE_DASH
                         })
                         && let Some(glyph) = resolve_emoji_shortcode(&after_col[..end])
                     {
@@ -2241,13 +2278,13 @@ pub fn parse_markdown_inlines(text: &str) -> Vec<EuvMarkdownInline> {
 /// - `EuvMarkdownInline` - Constructed inline span.
 #[inline(always)]
 #[must_use]
-fn make_inline_text_variant(tag: u8, s: String) -> EuvMarkdownInline {
+fn make_inline_text_variant(tag: u8, text_value: String) -> EuvMarkdownInline {
     match tag {
-        1 => EuvMarkdownInline::Bold(s),
-        2 => EuvMarkdownInline::Italic(s),
-        3 => EuvMarkdownInline::BoldItalic(s),
-        4 => EuvMarkdownInline::Strike(s),
-        _ => EuvMarkdownInline::Text(s),
+        1 => EuvMarkdownInline::Bold(text_value),
+        2 => EuvMarkdownInline::Italic(text_value),
+        3 => EuvMarkdownInline::BoldItalic(text_value),
+        4 => EuvMarkdownInline::Strike(text_value),
+        _ => EuvMarkdownInline::Text(text_value),
     }
 }
 
@@ -2258,26 +2295,26 @@ fn make_inline_text_variant(tag: u8, s: String) -> EuvMarkdownInline {
 /// - `&str` - Source text slice.
 /// - `u8` - Variant tag passed to `make_inline_text_variant`.
 /// - `&mut Vec<EuvMarkdownInline>` - Output inline token vector.
-fn push_word_split_inline(s: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
-    if s.is_empty() {
+fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
+    if text_value.is_empty() {
         return;
     }
-    let bytes: &[u8] = s.as_bytes();
+    let bytes: &[u8] = text_value.as_bytes();
     let len: usize = bytes.len();
     let mut pos: usize = 0;
     while pos < len && bytes[pos] == CODE_BYTE_SPACE {
         pos += 1;
     }
     if pos > 0 {
-        out.push(make_inline_text_variant(tag, s[..pos].to_string()));
+        out.push(make_inline_text_variant(tag, text_value[..pos].to_string()));
     }
     while pos < len {
         let start: usize = pos;
-        let first_ch: char = s[pos..].chars().next().unwrap_or(' ');
+        let first_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
         pos += first_ch.len_utf8();
         if (first_ch as u32) >= 0x2E80 {
             while pos < len {
-                let next_ch: char = s[pos..].chars().next().unwrap_or(' ');
+                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
                 let is_closing_cjk: bool = matches!(
                     next_ch,
                     '，' | '。'
@@ -2300,7 +2337,7 @@ fn push_word_split_inline(s: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
             }
         } else {
             while pos < len {
-                let next_ch: char = s[pos..].chars().next().unwrap_or(' ');
+                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
                 if next_ch == ' ' || (next_ch as u32) >= 0x2E80 {
                     break;
                 }
@@ -2310,7 +2347,10 @@ fn push_word_split_inline(s: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
                 pos += 1;
             }
         }
-        out.push(make_inline_text_variant(tag, s[start..pos].to_string()));
+        out.push(make_inline_text_variant(
+            tag,
+            text_value[start..pos].to_string(),
+        ));
     }
 }
 
@@ -2330,11 +2370,21 @@ pub(crate) fn expand_inline_words_for_wrap(
     let mut out: Vec<EuvMarkdownInline> = Vec::with_capacity(inlines.len() * 2);
     for seg in inlines.iter() {
         match seg {
-            EuvMarkdownInline::Text(s) => push_word_split_inline(s.as_str(), 0, &mut out),
-            EuvMarkdownInline::Bold(s) => push_word_split_inline(s.as_str(), 1, &mut out),
-            EuvMarkdownInline::Italic(s) => push_word_split_inline(s.as_str(), 2, &mut out),
-            EuvMarkdownInline::BoldItalic(s) => push_word_split_inline(s.as_str(), 3, &mut out),
-            EuvMarkdownInline::Strike(s) => push_word_split_inline(s.as_str(), 4, &mut out),
+            EuvMarkdownInline::Text(source_val) => {
+                push_word_split_inline(source_val.as_str(), 0, &mut out)
+            }
+            EuvMarkdownInline::Bold(scale_val) => {
+                push_word_split_inline(scale_val.as_str(), 1, &mut out)
+            }
+            EuvMarkdownInline::Italic(series_item) => {
+                push_word_split_inline(series_item.as_str(), 2, &mut out)
+            }
+            EuvMarkdownInline::BoldItalic(text_slice) => {
+                push_word_split_inline(text_slice.as_str(), 3, &mut out)
+            }
+            EuvMarkdownInline::Strike(source_val_primary) => {
+                push_word_split_inline(source_val_primary.as_str(), 4, &mut out)
+            }
             EuvMarkdownInline::Link { label, url }
                 if !has_inline_markdown_trigger(label.as_str()) =>
             {
@@ -2366,8 +2416,8 @@ pub(crate) fn expand_inline_words_for_wrap(
 /// - `TextOverflow` - Resolved overflow behavior for the inline span.
 #[inline(always)]
 #[must_use]
-pub(crate) fn inline_word_overflow(s: &str) -> TextOverflow {
-    if s.chars().count() <= 24 {
+pub(crate) fn inline_word_overflow(text_value: &str) -> TextOverflow {
+    if text_value.chars().count() <= 24 {
         TextOverflow::Clip
     } else {
         TextOverflow::Wrap
@@ -2439,7 +2489,7 @@ fn parse_link_ref_def(trimmed: &str) -> Option<(String, String)> {
     let url_tok: &str = val_raw.split_whitespace().next()?;
     let clean_url: &str = url_tok
         .strip_prefix('<')
-        .and_then(|s: &str| s.strip_suffix('>'))
+        .and_then(|text_value: &str| text_value.strip_suffix('>'))
         .unwrap_or(url_tok);
     Some((key.to_ascii_lowercase(), clean_url.to_string()))
 }
@@ -2479,7 +2529,10 @@ fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> {
     if first != CODE_BYTE_BACKTICK && first != CODE_BYTE_TILDE {
         return None;
     }
-    let count: usize = trimmed.bytes().take_while(|b: &u8| *b == first).count();
+    let count: usize = trimmed
+        .bytes()
+        .take_while(|blue_val: &u8| *blue_val == first)
+        .count();
     if count < 3 {
         return None;
     }
@@ -2506,7 +2559,7 @@ pub fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>)
         return (CODE_DEFAULT_LANG.to_string(), None, Vec::new());
     }
     let lang_end: usize = trimmed
-        .find(|c: char| c.is_whitespace() || c == '{')
+        .find(|char_value: char| char_value.is_whitespace() || char_value == '{')
         .unwrap_or(trimmed.len());
     let lang_raw: &str = trimmed[..lang_end].trim();
     let language: String = if lang_raw.is_empty() {
@@ -2655,8 +2708,14 @@ fn extract_json_string_array(src: &str, key: &str) -> Vec<String> {
     };
     rest[lb + 1..lb + 1 + rb]
         .split(',')
-        .map(|s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|s: &String| !s.is_empty())
+        .map(|text_value: &str| {
+            text_value
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string()
+        })
+        .filter(|label_str: &String| !label_str.is_empty())
         .collect()
 }
 
@@ -2685,7 +2744,7 @@ fn extract_json_number_array(src: &str, key: &str) -> Vec<f32> {
     };
     rest[lb + 1..lb + 1 + rb]
         .split(',')
-        .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+        .filter_map(|text_value: &str| text_value.trim().parse::<f32>().ok())
         .collect()
 }
 
@@ -2709,8 +2768,8 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
         if let Some(ty) = extract_json_string_field(trimmed, MD_ECHART_KEY_TYPE) {
             chart_type = ty.to_ascii_lowercase();
         }
-        if let Some(t) = extract_json_string_field(trimmed, MD_ECHART_KEY_TITLE) {
-            title_text = t;
+        if let Some(blend_factor) = extract_json_string_field(trimmed, MD_ECHART_KEY_TITLE) {
+            title_text = blend_factor;
         }
         labels = extract_json_string_array(trimmed, MD_ECHART_KEY_LABELS);
         if labels.is_empty() {
@@ -2771,44 +2830,50 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
                 title_text = val.trim_matches('"').trim_matches('\'').to_string();
             } else if key == MD_ECHART_KEY_LABELS || key == MD_ECHART_KEY_XAXIS {
                 labels = val
-                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .trim_matches(|char_value: char| char_value == '[' || char_value == ']')
                     .split(',')
-                    .map(|s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string())
-                    .filter(|s: &String| !s.is_empty())
+                    .map(|text_value: &str| {
+                        text_value
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'')
+                            .to_string()
+                    })
+                    .filter(|label_str: &String| !label_str.is_empty())
                     .collect();
             } else if key == MD_ECHART_KEY_SERIES {
-                let (s_name, num_part): (String, &str) = if let Some((n, rhs)) = val.split_once('=')
-                {
-                    (n.trim().to_string(), rhs.trim())
-                } else {
-                    (
-                        format!("{MD_ECHART_DEFAULT_SERIES} {}", series_list.len() + 1),
-                        val,
-                    )
-                };
+                let (s_name, num_part): (String, &str) =
+                    if let Some((item_count, rhs)) = val.split_once('=') {
+                        (item_count.trim().to_string(), rhs.trim())
+                    } else {
+                        (
+                            format!("{MD_ECHART_DEFAULT_SERIES} {}", series_list.len() + 1),
+                            val,
+                        )
+                    };
                 let nums: Vec<f32> = num_part
-                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .trim_matches(|codepoint_ch: char| codepoint_ch == '[' || codepoint_ch == ']')
                     .split(',')
-                    .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+                    .filter_map(|content_text: &str| content_text.trim().parse::<f32>().ok())
                     .collect();
                 if !nums.is_empty() {
                     series_list.push((s_name, nums));
                 }
             } else if key == MD_ECHART_KEY_DATA {
                 let nums: Vec<f32> = val
-                    .trim_matches(|c: char| c == '[' || c == ']')
+                    .trim_matches(|char_item: char| char_item == '[' || char_item == ']')
                     .split(',')
-                    .filter_map(|s: &str| s.trim().parse::<f32>().ok())
+                    .filter_map(|source_val: &str| source_val.trim().parse::<f32>().ok())
                     .collect();
                 if !nums.is_empty() {
                     series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), nums));
                 }
-            } else if let Ok(v) = val.parse::<f32>() {
+            } else if let Ok(item_val) = val.parse::<f32>() {
                 labels.push(key_raw.trim().trim_matches('"').to_string());
                 if series_list.is_empty() {
-                    series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), vec![v]));
+                    series_list.push((MD_ECHART_DEFAULT_SERIES.to_string(), vec![item_val]));
                 } else {
-                    series_list[0].1.push(v);
+                    series_list[0].1.push(item_val);
                 }
             }
         }
@@ -2818,7 +2883,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
     }
     let max_len: usize = series_list
         .iter()
-        .map(|(_, v): &(String, Vec<f32>)| v.len())
+        .map(|(_, tex_v): &(String, Vec<f32>)| tex_v.len())
         .max()
         .unwrap_or(0);
     if labels.len() < max_len {
@@ -2834,14 +2899,14 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
         let mut slices: Vec<EuvChartPieSlice> = Vec::with_capacity(labels.len());
         let first_vals: &[f32] = series_list
             .first()
-            .map(|(_, v): &(String, Vec<f32>)| v.as_slice())
+            .map(|(_, bary_v): &(String, Vec<f32>)| bary_v.as_slice())
             .unwrap_or(&[]);
         for (idx, val) in first_vals.iter().enumerate() {
-            let lbl: String = labels
+            let label_text: String = labels
                 .get(idx)
                 .cloned()
                 .unwrap_or_else(|| format!("{MD_ECHART_FALLBACK_ITEM} {}", idx + 1));
-            slices.push(EuvChartPieSlice::new(lbl, val.max(0.0)));
+            slices.push(EuvChartPieSlice::new(label_text, val.max(0.0)));
         }
         let mut pie: EuvChartPieSeries = EuvChartPieSeries::new(slices);
         if chart_type == MD_ECHART_TYPE_DONUT {
@@ -2893,7 +2958,7 @@ pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
 fn is_code_fence_close(trimmed: &str, fence_byte: u8, min_len: usize) -> bool {
     let count: usize = trimmed
         .bytes()
-        .take_while(|b: &u8| *b == fence_byte)
+        .take_while(|blue_val: &u8| *blue_val == fence_byte)
         .count();
     count >= min_len && trimmed[count..].trim().is_empty()
 }
@@ -2911,15 +2976,21 @@ fn is_code_fence_close(trimmed: &str, fence_byte: u8, min_len: usize) -> bool {
 fn is_horizontal_rule(trimmed: &str) -> bool {
     let bytes: &[u8] = trimmed.as_bytes();
     let first: u8 = match bytes.first() {
-        Some(&b) if b == MD_BYTE_DASH || b == MD_BYTE_STAR || b == CODE_BYTE_UNDERSCORE => b,
+        Some(&blue_val)
+            if blue_val == MD_BYTE_DASH
+                || blue_val == MD_BYTE_STAR
+                || blue_val == CODE_BYTE_UNDERSCORE =>
+        {
+            blue_val
+        }
         _ => return false,
     };
     let mut count: usize = 0;
     if trimmed.is_ascii() {
-        for &b in bytes {
-            if b == first {
+        for &byte_val in bytes {
+            if byte_val == first {
                 count += 1;
-            } else if !b.is_ascii_whitespace() {
+            } else if !byte_val.is_ascii_whitespace() {
                 return false;
             }
         }
@@ -3168,10 +3239,10 @@ fn is_paragraph_terminator(body_lines: &[&str], idx: usize) -> bool {
 /// - `usize` - Leading indentation width in spaces.
 fn count_leading_indent(raw: &str) -> usize {
     let mut cols: usize = 0;
-    for b in raw.bytes() {
-        if b == CODE_BYTE_SPACE {
+    for blue_val in raw.bytes() {
+        if blue_val == CODE_BYTE_SPACE {
             cols += 1;
-        } else if b == b'\t' {
+        } else if blue_val == b'\t' {
             cols += 4;
         } else {
             break;
@@ -3216,7 +3287,11 @@ fn strip_leading_indent(raw: &str, max_cols: usize) -> &str {
 ///
 /// - `Vec<EuvMarkdownBlock>` - Parsed child blocks (empty if `depth >= MD_MAX_BLOCK_NEST_DEPTH` or input has no content).
 fn parse_nested_markdown_blocks(lines: &[String], depth: usize) -> Vec<EuvMarkdownBlock> {
-    if depth >= MD_MAX_BLOCK_NEST_DEPTH || lines.iter().all(|l: &String| l.trim().is_empty()) {
+    if depth >= MD_MAX_BLOCK_NEST_DEPTH
+        || lines
+            .iter()
+            .all(|text_value: &String| text_value.trim().is_empty())
+    {
         return Vec::new();
     }
     let joined: String = lines.join("\n");
@@ -3259,8 +3334,8 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
         while scan_idx < raw_lines.len() {
             let line: &str = raw_lines[scan_idx];
             let trimmed: &str = line.trim();
-            if let Some((fb, fl)) = in_fence {
-                if is_code_fence_close(trimmed, fb, fl) {
+            if let Some((framebuffer, fl)) = in_fence {
+                if is_code_fence_close(trimmed, framebuffer, fl) {
                     in_fence = None;
                 }
                 if let Some(ref mut buf) = filtered_lines {
@@ -3269,8 +3344,8 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
                 scan_idx += 1;
                 continue;
             }
-            if let Some((fb, fl, _)) = parse_code_fence_open(trimmed) {
-                in_fence = Some((fb, fl));
+            if let Some((frame_pixels, fl, _)) = parse_code_fence_open(trimmed) {
+                in_fence = Some((frame_pixels, fl));
                 if let Some(ref mut buf) = filtered_lines {
                     buf.push(line);
                 }
@@ -3331,19 +3406,21 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             idx += 1;
             continue;
         }
-        if let Some((fb, fl, info)) = parse_code_fence_open(trimmed) {
+        if let Some((framebuffer_primary, fl, info)) = parse_code_fence_open(trimmed) {
             let fence_indent: usize = count_leading_indent(raw);
             let (lang, title, highlight_lines): (String, Option<String>, Vec<usize>) =
                 parse_code_fence_info(info);
             idx += 1;
             let code_start: usize = idx;
-            while idx < total && !is_code_fence_close(body_lines[idx].trim(), fb, fl) {
+            while idx < total
+                && !is_code_fence_close(body_lines[idx].trim(), framebuffer_primary, fl)
+            {
                 idx += 1;
             }
             let joined: String = if fence_indent > 0 {
                 body_lines[code_start..idx]
                     .iter()
-                    .map(|l: &&str| strip_leading_indent(l, fence_indent))
+                    .map(|line_item: &&str| strip_leading_indent(line_item, fence_indent))
                     .collect::<Vec<&str>>()
                     .join("\n")
             } else {
@@ -3438,16 +3515,16 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             while idx < total {
                 let line_raw: &str = body_lines[idx];
                 let lt: &str = line_raw.trim();
-                if let Some((fb, fl)) = in_fence {
-                    if is_code_fence_close(lt, fb, fl) {
+                if let Some((framebuffer_secondary, fl)) = in_fence {
+                    if is_code_fence_close(lt, framebuffer_secondary, fl) {
                         in_fence = None;
                     }
                     body.push(line_raw.to_string());
                     idx += 1;
                     continue;
                 }
-                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
-                    in_fence = Some((fb, fl));
+                if let Some((framebuffer_next, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((framebuffer_next, fl));
                     body.push(line_raw.to_string());
                     idx += 1;
                     continue;
@@ -3483,16 +3560,16 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             while idx < total {
                 let line_raw: &str = body_lines[idx];
                 let lt: &str = line_raw.trim();
-                if let Some((fb, fl)) = in_fence {
-                    if is_code_fence_close(lt, fb, fl) {
+                if let Some((framebuffer_alt, fl)) = in_fence {
+                    if is_code_fence_close(lt, framebuffer_alt, fl) {
                         in_fence = None;
                     }
                     c_lines.push(line_raw.to_string());
                     idx += 1;
                     continue;
                 }
-                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
-                    in_fence = Some((fb, fl));
+                if let Some((framebuffer_inner, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((framebuffer_inner, fl));
                     c_lines.push(line_raw.to_string());
                     idx += 1;
                     continue;
@@ -3565,16 +3642,16 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             while idx < total {
                 let line_raw: &str = body_lines[idx];
                 let lt: &str = line_raw.trim();
-                if let Some((fb, fl)) = in_fence {
-                    if is_code_fence_close(lt, fb, fl) {
+                if let Some((framebuffer_local, fl)) = in_fence {
+                    if is_code_fence_close(lt, framebuffer_local, fl) {
                         in_fence = None;
                     }
                     body.push(line_raw.to_string());
                     idx += 1;
                     continue;
                 }
-                if let Some((fb, fl, _)) = parse_code_fence_open(lt) {
-                    in_fence = Some((fb, fl));
+                if let Some((framebuffer_cur, fl, _)) = parse_code_fence_open(lt) {
+                    in_fence = Some((framebuffer_cur, fl));
                     body.push(line_raw.to_string());
                     idx += 1;
                     continue;
@@ -3700,8 +3777,8 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
                         while idx < total {
                             let lr: &str = body_lines[idx];
                             let lt: &str = lr.trim();
-                            if let Some((fb, fl)) = in_fence {
-                                if is_code_fence_close(lt, fb, fl) {
+                            if let Some((framebuffer_slot, fl)) = in_fence {
+                                if is_code_fence_close(lt, framebuffer_slot, fl) {
                                     in_fence = None;
                                 }
                                 cont_lines.push(strip_leading_indent(lr, base_indent).to_string());
@@ -3727,8 +3804,10 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
                                 break;
                             }
                             let dedented: &str = strip_leading_indent(lr, base_indent);
-                            if let Some((fb, fl, _)) = parse_code_fence_open(dedented.trim()) {
-                                in_fence = Some((fb, fl));
+                            if let Some((framebuffer_2, fl, _)) =
+                                parse_code_fence_open(dedented.trim())
+                            {
+                                in_fence = Some((framebuffer_2, fl));
                             }
                             cont_lines.push(dedented.to_string());
                             idx += 1;
@@ -3843,7 +3922,7 @@ fn parse_heading_line(trimmed: &str) -> Option<(u8, &str)> {
     }
     let hashes: usize = trimmed
         .bytes()
-        .take_while(|b: &u8| *b == CODE_BYTE_HASH)
+        .take_while(|blue_val: &u8| *blue_val == CODE_BYTE_HASH)
         .count();
     if hashes == 0 || hashes > 6 {
         return None;
@@ -3871,7 +3950,7 @@ fn parse_heading_line(trimmed: &str) -> Option<(u8, &str)> {
 /// - `(EuvMarkdownAlertKind, Vec<String>)` - Resolved alert kind and body lines.
 pub(crate) fn classify_quote_alert(mut lines: Vec<String>) -> (EuvMarkdownAlertKind, Vec<String>) {
     let first_trimmed: &str = match lines.first() {
-        Some(s) => s.trim(),
+        Some(source_val) => source_val.trim(),
         None => return (EuvMarkdownAlertKind::Quote, lines),
     };
     let kind: EuvMarkdownAlertKind = if first_trimmed.eq_ignore_ascii_case(MD_ALERT_TAG_NOTE) {
@@ -3924,12 +4003,12 @@ fn is_table_separator(trimmed: &str) -> bool {
     let mut has_any: bool = false;
     for cell in inner.split('|') {
         has_any = true;
-        let t: &str = cell.trim();
-        if t.is_empty()
-            || !t.as_bytes().contains(&MD_BYTE_DASH)
-            || !t
+        let text_value: &str = cell.trim();
+        if text_value.is_empty()
+            || !text_value.as_bytes().contains(&MD_BYTE_DASH)
+            || !text_value
                 .bytes()
-                .all(|b: u8| b == MD_BYTE_DASH || b == CODE_BYTE_COLON)
+                .all(|blue_val: u8| blue_val == MD_BYTE_DASH || blue_val == CODE_BYTE_COLON)
         {
             return false;
         }
@@ -3953,9 +4032,9 @@ fn try_parse_table_alignments(trimmed: &str) -> Option<Vec<EuvMarkdownAlign>> {
     let inner: &str = table_row_inner(trimmed);
     let mut alignments: Vec<EuvMarkdownAlign> = Vec::with_capacity(4);
     for cell in inner.split('|') {
-        let t: &str = cell.trim();
-        let left: bool = t.starts_with(':');
-        let right: bool = t.ends_with(':');
+        let text_value: &str = cell.trim();
+        let left: bool = text_value.starts_with(':');
+        let right: bool = text_value.ends_with(':');
         let align: EuvMarkdownAlign = if left && right {
             EuvMarkdownAlign::Center
         } else if right {
@@ -4032,7 +4111,7 @@ fn is_list_line(raw: &str) -> bool {
     let trimmed: &str = raw[leading..].trim_end();
     let tb: &[u8] = trimmed.as_bytes();
     let first: u8 = match tb.first() {
-        Some(&b) => b,
+        Some(&blue_val) => blue_val,
         None => return false,
     };
     if (first == MD_BYTE_DASH || first == MD_BYTE_STAR || first == MD_BYTE_PLUS)
@@ -4044,11 +4123,13 @@ fn is_list_line(raw: &str) -> bool {
     if !first.is_ascii_digit() {
         return false;
     }
-    let mut d: usize = 1;
-    while d < tb.len() && tb[d].is_ascii_digit() {
-        d += 1;
+    let mut delta_val: usize = 1;
+    while delta_val < tb.len() && tb[delta_val].is_ascii_digit() {
+        delta_val += 1;
     }
-    d + 1 < tb.len() && tb[d] == CODE_BYTE_DOT && tb[d + 1] == CODE_BYTE_SPACE
+    delta_val + 1 < tb.len()
+        && tb[delta_val] == CODE_BYTE_DOT
+        && tb[delta_val + 1] == CODE_BYTE_SPACE
 }
 
 /// Parses an unordered (`- `, `* `, `+ `), ordered (`1. `), or GFM task (`- [x] `) list line.
@@ -4101,7 +4182,7 @@ fn parse_list_line(raw: &str) -> Option<(bool, usize, EuvMarkdownListItem)> {
     }
     let digit_len: usize = trimmed
         .bytes()
-        .take_while(|b: &u8| b.is_ascii_digit())
+        .take_while(|blue_val: &u8| blue_val.is_ascii_digit())
         .count();
     if let Some(after_dot) = trimmed[digit_len..].strip_prefix(". ") {
         let depth: usize = leading_spaces / 2;
@@ -4135,41 +4216,43 @@ fn estimate_markdown_cell_width(raw: &str, font_size: f32, is_bold: bool) -> f32
         let mut plain: String = String::with_capacity(raw.len());
         for seg in inlines.into_iter() {
             match seg {
-                EuvMarkdownInline::Bold(s) | EuvMarkdownInline::BoldItalic(s) => {
+                EuvMarkdownInline::Bold(source_val) | EuvMarkdownInline::BoldItalic(source_val) => {
                     has_inline_bold = true;
-                    plain.push_str(s.as_str());
+                    plain.push_str(source_val.as_str());
                 }
-                EuvMarkdownInline::Code(s)
-                | EuvMarkdownInline::Kbd(s)
-                | EuvMarkdownInline::Math(s)
-                | EuvMarkdownInline::Highlight(s) => {
+                EuvMarkdownInline::Code(scale_val)
+                | EuvMarkdownInline::Kbd(scale_val)
+                | EuvMarkdownInline::Math(scale_val)
+                | EuvMarkdownInline::Highlight(scale_val) => {
                     pill_extra_px += 16.0;
-                    plain.push_str(s.as_str());
+                    plain.push_str(scale_val.as_str());
                 }
-                EuvMarkdownInline::Text(s)
-                | EuvMarkdownInline::Italic(s)
-                | EuvMarkdownInline::Strike(s)
-                | EuvMarkdownInline::Superscript(s)
-                | EuvMarkdownInline::Subscript(s) => plain.push_str(s.as_str()),
+                EuvMarkdownInline::Text(series_item)
+                | EuvMarkdownInline::Italic(series_item)
+                | EuvMarkdownInline::Strike(series_item)
+                | EuvMarkdownInline::Superscript(series_item)
+                | EuvMarkdownInline::Subscript(series_item) => plain.push_str(series_item.as_str()),
                 EuvMarkdownInline::Link { label, .. } => {
                     pill_extra_px += 8.0;
                     if has_inline_markdown_trigger(label.as_str()) {
                         for sub in parse_markdown_inlines(label.as_str()).into_iter() {
                             match sub {
-                                EuvMarkdownInline::Code(s)
-                                | EuvMarkdownInline::Kbd(s)
-                                | EuvMarkdownInline::Math(s)
-                                | EuvMarkdownInline::Highlight(s) => {
+                                EuvMarkdownInline::Code(text_slice)
+                                | EuvMarkdownInline::Kbd(text_slice)
+                                | EuvMarkdownInline::Math(text_slice)
+                                | EuvMarkdownInline::Highlight(text_slice) => {
                                     pill_extra_px += 16.0;
-                                    plain.push_str(s.as_str());
+                                    plain.push_str(text_slice.as_str());
                                 }
-                                EuvMarkdownInline::Text(s)
-                                | EuvMarkdownInline::Bold(s)
-                                | EuvMarkdownInline::Italic(s)
-                                | EuvMarkdownInline::BoldItalic(s)
-                                | EuvMarkdownInline::Strike(s)
-                                | EuvMarkdownInline::Superscript(s)
-                                | EuvMarkdownInline::Subscript(s) => plain.push_str(s.as_str()),
+                                EuvMarkdownInline::Text(source_val_primary)
+                                | EuvMarkdownInline::Bold(source_val_primary)
+                                | EuvMarkdownInline::Italic(source_val_primary)
+                                | EuvMarkdownInline::BoldItalic(source_val_primary)
+                                | EuvMarkdownInline::Strike(source_val_primary)
+                                | EuvMarkdownInline::Superscript(source_val_primary)
+                                | EuvMarkdownInline::Subscript(source_val_primary) => {
+                                    plain.push_str(source_val_primary.as_str())
+                                }
                                 EuvMarkdownInline::Image { alt, .. }
                                 | EuvMarkdownInline::LinkedImage { alt, .. } => {
                                     plain.push_str(alt.as_str());
@@ -4250,8 +4333,8 @@ pub(crate) fn compute_markdown_table_column_widths(
     for ci in 0..col_count {
         let mut max_text_w: f32 = headers
             .get(ci)
-            .map(|h: &String| {
-                estimate_markdown_cell_width(h.as_str(), MD_TABLE_HEADER_FONT_SIZE, true)
+            .map(|height_val: &String| {
+                estimate_markdown_cell_width(height_val.as_str(), MD_TABLE_HEADER_FONT_SIZE, true)
             })
             .unwrap_or(0.0);
         for row in rows.iter() {
@@ -4304,11 +4387,11 @@ pub(crate) fn clamp_lightbox_zoom(zoom: f32) -> f32 {
 pub(crate) fn compute_lightbox_fit_size(
     nat_w: u32,
     nat_h: u32,
-    vp: Size,
+    box_size: Size,
     safe: SafeAreaInsets,
 ) -> (f32, f32) {
-    let safe_w: f32 = (vp.get_width() - safe.get_left() - safe.get_right()).max(160.0);
-    let safe_h: f32 = (vp.get_height() - safe.get_top() - safe.get_bottom()).max(160.0);
+    let safe_w: f32 = (box_size.get_width() - safe.get_left() - safe.get_right()).max(160.0);
+    let safe_h: f32 = (box_size.get_height() - safe.get_top() - safe.get_bottom()).max(160.0);
     let avail_w: f32 = (safe_w * MD_LIGHTBOX_FIT_WIDTH_RATIO).max(1.0);
     let avail_h: f32 = (safe_h * MD_LIGHTBOX_FIT_HEIGHT_RATIO).max(1.0);
     let nw: f32 = nat_w.max(1) as f32;
@@ -4330,15 +4413,20 @@ pub(crate) fn compute_lightbox_fit_size(
 ///
 /// - `Point` - Clamped pan translation (`(0, 0)` whenever `zoom <= 1.0`).
 #[must_use]
-pub(crate) fn clamp_lightbox_pan(pan: Point, fit_size: (f32, f32), zoom: f32, vp: Size) -> Point {
-    let z: f32 = clamp_lightbox_zoom(zoom);
-    if z <= 1.001 || !pan.get_x().is_finite() || !pan.get_y().is_finite() {
+pub(crate) fn clamp_lightbox_pan(
+    pan: Point,
+    fit_size: (f32, f32),
+    zoom: f32,
+    box_size: Size,
+) -> Point {
+    let pos_z: f32 = clamp_lightbox_zoom(zoom);
+    if pos_z <= 1.001 || !pan.get_x().is_finite() || !pan.get_y().is_finite() {
         return Point::default();
     }
-    let disp_w: f32 = fit_size.0 * z;
-    let disp_h: f32 = fit_size.1 * z;
-    let vp_w: f32 = vp.get_width().max(1.0);
-    let vp_h: f32 = vp.get_height().max(1.0);
+    let disp_w: f32 = fit_size.0 * pos_z;
+    let disp_h: f32 = fit_size.1 * pos_z;
+    let vp_w: f32 = box_size.get_width().max(1.0);
+    let vp_h: f32 = box_size.get_height().max(1.0);
     let max_x: f32 = if disp_w > vp_w {
         (disp_w - vp_w) * 0.5 + 32.0
     } else {
@@ -4381,19 +4469,23 @@ pub(crate) fn format_lightbox_zoom_pct(zoom: f32) -> String {
 /// - `Rect` - Target logical icon bounds.
 /// - `&mut DisplayList` - Destination vector command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn paint_lightbox_minus_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    let w: f32 = bounds.get_width().max(6.0);
-    let h: f32 = bounds.get_height().max(6.0);
-    let side: f32 = w.min(h);
-    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
-    let sw: f32 = (side * 0.12).clamp(1.4, 2.2);
+pub(crate) fn paint_lightbox_minus_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
+    let width_val: f32 = bounds.get_width().max(6.0);
+    let height_val: f32 = bounds.get_height().max(6.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let stroke_width: f32 = (side * 0.12).clamp(1.4, 2.2);
     let cy: f32 = oy + side * 0.5;
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(ox + side * 0.22, cy),
         to: Point::new(ox + side * 0.78, cy),
         color,
-        width: sw,
+        width: stroke_width,
     });
 }
 
@@ -4404,20 +4496,20 @@ pub(crate) fn paint_lightbox_minus_icon(bounds: Rect, dl: &mut DisplayList, colo
 /// - `Rect` - Target logical icon bounds.
 /// - `&mut DisplayList` - Destination vector command list.
 /// - `Color` - Foreground stroke color.
-pub(crate) fn paint_lightbox_plus_icon(bounds: Rect, dl: &mut DisplayList, color: Color) {
-    paint_lightbox_minus_icon(bounds, dl, color);
-    let w: f32 = bounds.get_width().max(6.0);
-    let h: f32 = bounds.get_height().max(6.0);
-    let side: f32 = w.min(h);
-    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
-    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
-    let sw: f32 = (side * 0.12).clamp(1.4, 2.2);
+pub(crate) fn paint_lightbox_plus_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+    paint_lightbox_minus_icon(bounds, display_list, color);
+    let width_val: f32 = bounds.get_width().max(6.0);
+    let height_val: f32 = bounds.get_height().max(6.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    let stroke_width: f32 = (side * 0.12).clamp(1.4, 2.2);
     let cx: f32 = ox + side * 0.5;
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(cx, oy + side * 0.22),
         to: Point::new(cx, oy + side * 0.78),
         color,
-        width: sw,
+        width: stroke_width,
     });
 }
 
@@ -4483,7 +4575,7 @@ pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted toolbar button handle.
-fn build_lightbox_icon_btn(
+fn build_lightbox_icon_button(
     tree: &mut SceneTree,
     a11y_label: &str,
     painter: CanvasDrawCallback,
@@ -4493,15 +4585,15 @@ fn build_lightbox_icon_btn(
     btn_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
-        .set_width(Length::Px(MD_LIGHTBOX_BTN_SIZE))
-        .set_height(Length::Px(MD_LIGHTBOX_BTN_SIZE))
+        .set_width(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
+        .set_height(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
         .set_flex_shrink(0.0)
         .set_justify_content(JustifyContent::Center)
         .set_align_items(AlignItems::Center)
         .set_overflow(Overflow::Hidden);
     btn_st
         .get_mut_paint()
-        .set_background(Some(Color::hex(MD_LIGHTBOX_BTN_BG)))
+        .set_background(Some(Color::hex(MD_LIGHTBOX_BUTTON_BACKGROUND)))
         .set_border(Border::new(
             1.0,
             Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
@@ -4556,7 +4648,7 @@ pub(crate) fn attach_image_lightbox_trigger(
         let Some(buf) = buf_slot
             .try_borrow()
             .ok()
-            .and_then(|g: Ref<'_, Option<ImageBuffer>>| g.clone())
+            .and_then(|green_val: Ref<'_, Option<ImageBuffer>>| green_val.clone())
         else {
             return;
         };
@@ -4615,8 +4707,8 @@ pub(crate) fn attach_image_lightbox_trigger(
         let on_close_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
             let _: bool = open_sig.set_if_changed(false);
         }));
-        let on_wheel_zoom: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
-            let UiEventKind::Scroll(delta) = ev.get_kind() else {
+        let on_wheel_zoom: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+            let UiEventKind::Scroll(delta) = ui_event.get_kind() else {
                 return;
             };
             let dy: f32 = delta.get_y();
@@ -4637,44 +4729,45 @@ pub(crate) fn attach_image_lightbox_trigger(
         let dm_down: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         let ds_pt_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
         let ds_pan_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
-        let on_img_down: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
-            let UiEventKind::PointerDown(pt) = ev.get_kind() else {
-                return;
-            };
-            if zoom_sig.get_untracked() > 1.001 {
-                da_down.set(true);
-                dm_down.set(false);
-                ds_pt_down.set(*pt);
-                ds_pan_down.set(pan_sig.get_untracked());
-            }
-        }));
+        let on_img_down: UiEventHandler =
+            Rc::new(RefCell::new(move |interaction_event: &UiEvent| {
+                let UiEventKind::PointerDown(sample_point) = interaction_event.get_kind() else {
+                    return;
+                };
+                if zoom_sig.get_untracked() > 1.001 {
+                    da_down.set(true);
+                    dm_down.set(false);
+                    ds_pt_down.set(*sample_point);
+                    ds_pan_down.set(pan_sig.get_untracked());
+                }
+            }));
         let da_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let dm_move: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         let ds_pt_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
         let ds_pan_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pan);
-        let on_img_move: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+        let on_img_move: UiEventHandler = Rc::new(RefCell::new(move |event_payload: &UiEvent| {
             if !da_move.get() {
                 return;
             }
-            let UiEventKind::PointerMove(pt) = ev.get_kind() else {
+            let UiEventKind::PointerMove(target_point) = event_payload.get_kind() else {
                 return;
             };
             let start: Point = ds_pt_move.get();
-            let dx: f32 = pt.get_x() - start.get_x();
-            let dy: f32 = pt.get_y() - start.get_y();
+            let dx: f32 = target_point.get_x() - start.get_x();
+            let dy: f32 = target_point.get_y() - start.get_y();
             if dx.hypot(dy) >= MD_LIGHTBOX_DRAG_THRESHOLD_PX {
                 dm_move.set(true);
             }
             if dm_move.get() {
                 let base_pan: Point = ds_pan_move.get();
-                let z: f32 = zoom_sig.get_untracked();
+                let pos_z: f32 = zoom_sig.get_untracked();
                 let vp_now: Size = vp_sig.get_untracked();
                 let fit_now: (f32, f32) =
                     compute_lightbox_fit_size(nat_w, nat_h, vp_now, safe_sig.get_untracked());
                 let clamped: Point = clamp_lightbox_pan(
                     Point::new(base_pan.get_x() + dx, base_pan.get_y() + dy),
                     fit_now,
-                    z,
+                    pos_z,
                     vp_now,
                 );
                 let _: bool = pan_sig.set_if_changed(clamped);
@@ -4692,41 +4785,43 @@ pub(crate) fn attach_image_lightbox_trigger(
         let sup_img_click: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
         let last_click_img: Rc<Cell<Option<(u64, Point)>>> = Rc::clone(&last_click_info);
         let ctx_dbl: Context = ctx_open.clone();
-        let on_img_click: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
-            if sup_img_click.replace(false) {
-                return;
-            }
-            let pt: Point = match ev.get_kind() {
-                UiEventKind::Click(p) => *p,
-                _ => Point::default(),
-            };
-            let now_ms: u64 = ctx_dbl.elapsed_ms();
-            let is_dbl: bool =
-                last_click_img
-                    .get()
-                    .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
-                        now_ms.saturating_sub(prev_ms) <= MD_LIGHTBOX_DBLCLICK_MS
-                            && (pt.get_x() - prev_pt.get_x()).hypot(pt.get_y() - prev_pt.get_y())
-                                <= MD_LIGHTBOX_DBLCLICK_DIST_PX
-                    });
-            if is_dbl {
-                last_click_img.set(None);
-                let cur_z: f32 = zoom_sig.get_untracked();
-                if (cur_z - 1.0).abs() < 0.05 {
-                    let _: bool = zoom_sig.set_if_changed(MD_LIGHTBOX_DBLCLICK_ZOOM);
-                } else {
-                    let _: bool = zoom_sig.set_if_changed(1.0);
-                    let _: bool = pan_sig.set_if_changed(Point::default());
+        let on_img_click: UiEventHandler =
+            Rc::new(RefCell::new(move |dispatched_event: &UiEvent| {
+                if sup_img_click.replace(false) {
+                    return;
                 }
-            } else {
-                last_click_img.set(Some((now_ms, pt)));
-            }
-        }));
-        let on_portal_key: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
+                let point_coords: Point = match dispatched_event.get_kind() {
+                    UiEventKind::Click(point_val) => *point_val,
+                    _ => Point::default(),
+                };
+                let now_ms: u64 = ctx_dbl.elapsed_ms();
+                let is_dbl: bool =
+                    last_click_img
+                        .get()
+                        .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
+                            now_ms.saturating_sub(prev_ms) <= MD_LIGHTBOX_DBLCLICK_MS
+                                && (point_coords.get_x() - prev_pt.get_x())
+                                    .hypot(point_coords.get_y() - prev_pt.get_y())
+                                    <= MD_LIGHTBOX_DBLCLICK_DIST_PX
+                        });
+                if is_dbl {
+                    last_click_img.set(None);
+                    let cur_z: f32 = zoom_sig.get_untracked();
+                    if (cur_z - 1.0).abs() < 0.05 {
+                        let _: bool = zoom_sig.set_if_changed(MD_LIGHTBOX_DBLCLICK_ZOOM);
+                    } else {
+                        let _: bool = zoom_sig.set_if_changed(1.0);
+                        let _: bool = pan_sig.set_if_changed(Point::default());
+                    }
+                } else {
+                    last_click_img.set(Some((now_ms, point_coords)));
+                }
+            }));
+        let on_portal_key: UiEventHandler = Rc::new(RefCell::new(move |event_item: &UiEvent| {
             if !open_sig.get_untracked() {
                 return;
             }
-            let UiEventKind::KeyDown(code, _) = ev.get_kind() else {
+            let UiEventKind::KeyDown(code, _) = event_item.get_kind() else {
                 return;
             };
             match code {
@@ -4753,18 +4848,21 @@ pub(crate) fn attach_image_lightbox_trigger(
                 _ => {}
             }
         }));
-        let paint_minus: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
-                paint_lightbox_minus_icon(bounds, dl, fg_col);
-            }));
-        let paint_plus: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
-                paint_lightbox_plus_icon(bounds, dl, fg_col);
-            }));
-        let paint_close: CanvasDrawCallback =
-            Rc::new(RefCell::new(move |bounds: Rect, dl: &mut DisplayList| {
-                draw_euv_icon(EuvIconName::Close, bounds, dl, fg_col);
-            }));
+        let paint_minus: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, display_list: &mut DisplayList| {
+                paint_lightbox_minus_icon(bounds, display_list, fg_col);
+            },
+        ));
+        let paint_plus: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, draw_commands: &mut DisplayList| {
+                paint_lightbox_plus_icon(bounds, draw_commands, fg_col);
+            },
+        ));
+        let paint_close: CanvasDrawCallback = Rc::new(RefCell::new(
+            move |bounds: Rect, command_list: &mut DisplayList| {
+                draw_euv_icon(EuvIconName::Close, bounds, command_list, fg_col);
+            },
+        ));
         let scene_build: SceneHandle = ctx_open.get_scene().clone();
         let (preview_img, zoom_txt_node, chrome_wrap, caption_pill_opt): (
             NodeId,
@@ -4772,7 +4870,7 @@ pub(crate) fn attach_image_lightbox_trigger(
             NodeId,
             Option<NodeId>,
         ) = scene_build.with_write(
-            |t: &mut SceneTree| {
+            |scene_tree: &mut SceneTree| {
                 let mut stage_st: Style = Style::default();
                 stage_st
                     .get_mut_layout()
@@ -4791,7 +4889,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .get_mut_paint()
                     .set_stop_scroll_propagation(true)
                     .set_stop_event_propagation(true);
-                let stage_node: NodeId = t.create_view(stage_st);
+                let stage_node: NodeId = scene_tree.create_view(stage_st);
                 let mut img_st: Style = Style::default();
                 img_st
                     .get_mut_layout()
@@ -4804,15 +4902,15 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_cursor(CursorIcon::Pointer)
                     .set_stop_scroll_propagation(true)
                     .set_stop_event_propagation(true);
-                let preview_id: NodeId = t.create_image(buf, img_st);
-                if let Some(node) = t.get_node_mut(preview_id) {
-                    let h: &mut EventHandlers = node.get_mut_handlers();
-                    h.set_on_click(Some(Rc::clone(&on_img_click)));
-                    h.set_on_pointer_down(Some(Rc::clone(&on_img_down)));
-                    h.set_on_pointer_move(Some(Rc::clone(&on_img_move)));
-                    h.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
-                    h.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
-                    h.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                let preview_id: NodeId = scene_tree.create_image(buf, img_st);
+                if let Some(node) = scene_tree.get_node_mut(preview_id) {
+                    let height_val: &mut EventHandlers = node.get_mut_handlers();
+                    height_val.set_on_click(Some(Rc::clone(&on_img_click)));
+                    height_val.set_on_pointer_down(Some(Rc::clone(&on_img_down)));
+                    height_val.set_on_pointer_move(Some(Rc::clone(&on_img_move)));
+                    height_val.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                    height_val.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                    height_val.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
                     let label: String = if alt_clean.is_empty() {
                         MD_LIGHTBOX_A11Y_PREVIEW.to_string()
                     } else {
@@ -4820,7 +4918,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                     };
                     *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, label));
                 }
-                t.append_child(stage_node, preview_id);
+                scene_tree.append_child(stage_node, preview_id);
                 let mut chrome_st: Style = Style::default();
                 chrome_st
                     .get_mut_layout()
@@ -4833,24 +4931,25 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM);
-                let chrome_id: NodeId = t.create_view(chrome_st);
+                let chrome_id: NodeId = scene_tree.create_view(chrome_st);
                 let sup_scrim: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
-                let on_scrim_click: UiEventHandler = Rc::new(RefCell::new(move |ev: &UiEvent| {
-                    let target: NodeId = ev.get_target();
-                    if (target == lb_portal || target == stage_node || target == chrome_id)
-                        && !sup_scrim.replace(false)
-                    {
-                        let _: bool = open_sig.set_if_changed(false);
-                    }
-                }));
+                let on_scrim_click: UiEventHandler =
+                    Rc::new(RefCell::new(move |ui_event_primary: &UiEvent| {
+                        let target: NodeId = ui_event_primary.get_target();
+                        if (target == lb_portal || target == stage_node || target == chrome_id)
+                            && !sup_scrim.replace(false)
+                        {
+                            let _: bool = open_sig.set_if_changed(false);
+                        }
+                    }));
                 for scrim_id in [lb_portal, stage_node, chrome_id].into_iter() {
-                    if let Some(node) = t.get_node_mut(scrim_id) {
-                        let h: &mut EventHandlers = node.get_mut_handlers();
-                        h.set_on_click(Some(Rc::clone(&on_scrim_click)));
-                        h.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
-                        h.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
-                        h.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
-                        h.set_on_key_down(Some(Rc::clone(&on_portal_key)));
+                    if let Some(node) = scene_tree.get_node_mut(scrim_id) {
+                        let span_height: &mut EventHandlers = node.get_mut_handlers();
+                        span_height.set_on_click(Some(Rc::clone(&on_scrim_click)));
+                        span_height.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                        span_height.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                        span_height.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                        span_height.set_on_key_down(Some(Rc::clone(&on_portal_key)));
                     }
                 }
                 let mut pill_st: Style = Style::default();
@@ -4878,15 +4977,19 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_pointer_events(PointerEvents::Auto)
                     .set_stop_event_propagation(true)
                     .set_stop_scroll_propagation(true);
-                let pill_id: NodeId = t.create_view(pill_st);
-                let zoom_out_btn: NodeId =
-                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_ZOOM_OUT, paint_minus, on_zoom_out);
+                let pill_id: NodeId = scene_tree.create_view(pill_st);
+                let zoom_out_btn: NodeId = build_lightbox_icon_button(
+                    scene_tree,
+                    MD_LIGHTBOX_A11Y_ZOOM_OUT,
+                    paint_minus,
+                    on_zoom_out,
+                );
                 let mut reset_btn_st: Style = Style::default();
                 reset_btn_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_min_width(Length::Px(56.0))
-                    .set_height(Length::Px(MD_LIGHTBOX_BTN_SIZE))
+                    .set_height(Length::Px(MD_LIGHTBOX_BUTTON_SIZE))
                     .set_flex_shrink(0.0)
                     .set_padding(Edges::symmetric(0.0, 10.0))
                     .set_justify_content(JustifyContent::Center)
@@ -4894,7 +4997,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_overflow(Overflow::Hidden);
                 reset_btn_st
                     .get_mut_paint()
-                    .set_background(Some(Color::hex(MD_LIGHTBOX_BTN_BG)))
+                    .set_background(Some(Color::hex(MD_LIGHTBOX_BUTTON_BACKGROUND)))
                     .set_border(Border::new(
                         1.0,
                         Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
@@ -4902,8 +5005,8 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_radius(CornerRadius::all(RADIUS_PILL))
                     .set_cursor(CursorIcon::Pointer)
                     .set_stop_event_propagation(true);
-                let reset_btn_id: NodeId = t.create_view(reset_btn_st);
-                if let Some(node) = t.get_node_mut(reset_btn_id) {
+                let reset_btn_id: NodeId = scene_tree.create_view(reset_btn_st);
+                if let Some(node) = scene_tree.get_node_mut(reset_btn_id) {
                     node.get_mut_handlers().set_on_click(Some(on_zoom_reset));
                     node.get_mut_interaction().set_focusable(true);
                     *node.get_mut_a11y() = Some(A11yProps::new(
@@ -4920,10 +5023,15 @@ pub(crate) fn attach_image_lightbox_trigger(
                     .set_color(fg_col)
                     .set_align(TextAlign::Center)
                     .set_overflow(TextOverflow::Clip);
-                let z_txt_id: NodeId = t.create_text(format_lightbox_zoom_pct(1.0), z_txt_st);
-                t.append_child(reset_btn_id, z_txt_id);
-                let zoom_in_btn: NodeId =
-                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_ZOOM_IN, paint_plus, on_zoom_in);
+                let z_txt_id: NodeId =
+                    scene_tree.create_text(format_lightbox_zoom_pct(1.0), z_txt_st);
+                scene_tree.append_child(reset_btn_id, z_txt_id);
+                let zoom_in_btn: NodeId = build_lightbox_icon_button(
+                    scene_tree,
+                    MD_LIGHTBOX_A11Y_ZOOM_IN,
+                    paint_plus,
+                    on_zoom_in,
+                );
                 let mut div_st: Style = Style::default();
                 div_st
                     .get_mut_layout()
@@ -4933,14 +5041,18 @@ pub(crate) fn attach_image_lightbox_trigger(
                 div_st.get_mut_paint().set_background(Some(
                     Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
                 ));
-                let div_id: NodeId = t.create_view(div_st);
-                let close_btn: NodeId =
-                    build_lightbox_icon_btn(t, MD_LIGHTBOX_A11Y_CLOSE, paint_close, on_close_btn);
-                t.append_children(
+                let div_id: NodeId = scene_tree.create_view(div_st);
+                let close_btn: NodeId = build_lightbox_icon_button(
+                    scene_tree,
+                    MD_LIGHTBOX_A11Y_CLOSE,
+                    paint_close,
+                    on_close_btn,
+                );
+                scene_tree.append_children(
                     pill_id,
                     &[zoom_out_btn, reset_btn_id, zoom_in_btn, div_id, close_btn],
                 );
-                t.append_child(chrome_id, pill_id);
+                scene_tree.append_child(chrome_id, pill_id);
                 let cap_opt: Option<NodeId> = if !alt_clean.is_empty() {
                     let max_cap_w: f32 = (init_vp.get_width() - 48.0).clamp(200.0, 640.0);
                     let mut cap_box_st: Style = Style::default();
@@ -4965,7 +5077,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                         .set_radius(CornerRadius::all(live_g.get_radius_md()))
                         .set_pointer_events(PointerEvents::Auto)
                         .set_stop_event_propagation(true);
-                    let cap_box_id: NodeId = t.create_view(cap_box_st);
+                    let cap_box_id: NodeId = scene_tree.create_view(cap_box_st);
                     let mut cap_txt_st: Style = Style::default();
                     cap_txt_st
                         .get_mut_layout()
@@ -4976,14 +5088,14 @@ pub(crate) fn attach_image_lightbox_trigger(
                         .set_color(caption_fg)
                         .set_align(TextAlign::Center)
                         .set_overflow(TextOverflow::Wrap);
-                    let cap_txt_id: NodeId = t.create_text(alt_clean.clone(), cap_txt_st);
-                    t.append_child(cap_box_id, cap_txt_id);
-                    t.append_child(chrome_id, cap_box_id);
+                    let cap_txt_id: NodeId = scene_tree.create_text(alt_clean.clone(), cap_txt_st);
+                    scene_tree.append_child(cap_box_id, cap_txt_id);
+                    scene_tree.append_child(chrome_id, cap_box_id);
                     Some(cap_box_id)
                 } else {
                     None
                 };
-                t.replace_children(lb_portal, vec![stage_node, chrome_id]);
+                scene_tree.replace_children(lb_portal, vec![stage_node, chrome_id]);
                 (preview_id, z_txt_id, chrome_id, cap_opt)
             },
             (
@@ -5006,25 +5118,27 @@ pub(crate) fn attach_image_lightbox_trigger(
                 Z_INDEX_MODAL,
             );
             let _: Effect = Effect::new(move || {
-                let z: f32 = clamp_lightbox_zoom(zoom_sig.get());
+                let coord_z: f32 = clamp_lightbox_zoom(zoom_sig.get());
                 let raw_pan: Point = pan_sig.get();
-                let vp: Size = vp_sig.get();
+                let box_size: Size = vp_sig.get();
                 let safe: SafeAreaInsets = safe_sig.get();
-                let fit: (f32, f32) = compute_lightbox_fit_size(nat_w, nat_h, vp, safe);
-                let pan: Point = clamp_lightbox_pan(raw_pan, fit, z, vp);
-                let disp_w: f32 = (fit.0 * z).max(1.0);
-                let disp_h: f32 = (fit.1 * z).max(1.0);
-                let pct_str: String = format_lightbox_zoom_pct(z);
-                let max_cap_w: f32 = (vp.get_width() - 48.0).clamp(200.0, 640.0);
+                let fit: (f32, f32) = compute_lightbox_fit_size(nat_w, nat_h, box_size, safe);
+                let pan: Point = clamp_lightbox_pan(raw_pan, fit, coord_z, box_size);
+                let disp_w: f32 = (fit.0 * coord_z).max(1.0);
+                let disp_h: f32 = (fit.1 * coord_z).max(1.0);
+                let pct_str: String = format_lightbox_zoom_pct(coord_z);
+                let max_cap_w: f32 = (box_size.get_width() - 48.0).clamp(200.0, 640.0);
                 handle_geo.with_write(
-                    |t: &mut SceneTree| {
+                    |tree_ref: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(n) = t.get_node_mut(preview_img) {
-                            let st: &mut Style = n.get_mut_style();
-                            st.get_mut_layout()
+                        if let Some(item_count) = tree_ref.get_node_mut(preview_img) {
+                            let computed_style: &mut Style = item_count.get_mut_style();
+                            computed_style
+                                .get_mut_layout()
                                 .set_width(Length::Px(disp_w))
                                 .set_height(Length::Px(disp_h));
-                            st.get_mut_paint()
+                            computed_style
+                                .get_mut_paint()
                                 .set_transform(Transform2D::new(
                                     pan.get_x(),
                                     pan.get_y(),
@@ -5032,27 +5146,29 @@ pub(crate) fn attach_image_lightbox_trigger(
                                     1.0,
                                     0.0,
                                 ))
-                                .set_cursor(if z > 1.001 {
+                                .set_cursor(if coord_z > 1.001 {
                                     CursorIcon::Grab
                                 } else {
                                     CursorIcon::Pointer
                                 });
-                            t.mark_dirty(preview_img, dirty_l | DIRTY_PAINT);
+                            tree_ref.mark_dirty(preview_img, dirty_l | DIRTY_PAINT);
                         }
-                        t.set_text(zoom_txt_node, pct_str);
-                        if let Some(n) = t.get_node_mut(chrome_wrap) {
-                            n.get_mut_style()
+                        tree_ref.set_text(zoom_txt_node, pct_str);
+                        if let Some(node_entry) = tree_ref.get_node_mut(chrome_wrap) {
+                            node_entry
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_bottom(Some(20.0 + safe.get_bottom()));
-                            t.mark_dirty(chrome_wrap, dirty_l | DIRTY_PAINT);
+                            tree_ref.mark_dirty(chrome_wrap, dirty_l | DIRTY_PAINT);
                         }
                         if let Some(cap_id) = caption_pill_opt
-                            && let Some(n) = t.get_node_mut(cap_id)
+                            && let Some(normal_vec) = tree_ref.get_node_mut(cap_id)
                         {
-                            n.get_mut_style()
+                            normal_vec
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_max_width(Length::Px(max_cap_w));
-                            t.mark_dirty(cap_id, dirty_l | DIRTY_PAINT);
+                            tree_ref.mark_dirty(cap_id, dirty_l | DIRTY_PAINT);
                         }
                     },
                     (),
@@ -5065,27 +5181,32 @@ pub(crate) fn attach_image_lightbox_trigger(
                 }
                 if is_open {
                     handle_open.with_write(
-                        |t: &mut SceneTree| {
-                            let from_op: f32 = t
+                        |blend_factor: &mut SceneTree| {
+                            let from_op: f32 = blend_factor
                                 .get_node(lb_portal)
-                                .filter(|n: &&SceneNode| {
-                                    n.style_ref().get_layout().get_display() != Display::None
+                                .filter(|scene_node: &&SceneNode| {
+                                    scene_node.style_ref().get_layout().get_display()
+                                        != Display::None
                                 })
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .map(|target_node: &SceneNode| {
+                                    target_node.style_ref().get_paint().get_opacity()
+                                })
                                 .unwrap_or(0.0);
-                            t.cancel_subtree_transitions(lb_portal);
-                            if let Some(n) = t.get_node_mut(lb_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint()
+                            blend_factor.cancel_subtree_transitions(lb_portal);
+                            if let Some(total_len) = blend_factor.get_node_mut(lb_portal) {
+                                let element_style: &mut Style = total_len.get_mut_style();
+                                element_style.get_mut_layout().set_display(Display::Flex);
+                                element_style
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_opacity(from_op)
                                     .set_transform(Transform2D::default());
                             }
-                            let _: Vec<(UiEventHandler, UiEvent)> = t.update_focus(Some(lb_portal));
+                            let _: Vec<(UiEventHandler, UiEvent)> =
+                                blend_factor.update_focus(Some(lb_portal));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            t.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
-                            t.start_transition(
+                            blend_factor.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
+                            blend_factor.start_transition(
                                 NodeTransition::fade(
                                     lb_portal,
                                     from_op,
@@ -5105,21 +5226,22 @@ pub(crate) fn attach_image_lightbox_trigger(
                     let _: bool = zoom_sig.set_if_changed(1.0);
                     let _: bool = pan_sig.set_if_changed(Point::default());
                     handle_open.with_write(
-                        |t: &mut SceneTree| {
-                            t.cancel_subtree_transitions(lb_portal);
-                            if let Some(n) = t.get_node_mut(lb_portal) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::None);
-                                st.get_mut_paint()
+                        |time_step: &mut SceneTree| {
+                            time_step.cancel_subtree_transitions(lb_portal);
+                            if let Some(item_count_primary) = time_step.get_node_mut(lb_portal) {
+                                let resolved_style: &mut Style = item_count_primary.get_mut_style();
+                                resolved_style.get_mut_layout().set_display(Display::None);
+                                resolved_style
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None)
                                     .set_opacity(0.0)
                                     .set_transform(Transform2D::default());
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            t.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
-                            let root_id: NodeId = t.get_root();
+                            time_step.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
+                            let root_id: NodeId = time_step.get_root();
                             if root_id != NodeId::default() {
-                                t.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                                time_step.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
                             }
                         },
                         (),
@@ -5129,8 +5251,8 @@ pub(crate) fn attach_image_lightbox_trigger(
             })
         });
         ctx_open.get_scene().with_write(
-            |t: &mut SceneTree| {
-                t.attach_scope(lb_portal, ov_scope);
+            |token_val: &mut SceneTree| {
+                token_val.attach_scope(lb_portal, ov_scope);
             },
             (),
         );

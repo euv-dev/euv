@@ -10,17 +10,20 @@ use super::*;
 /// # Returns
 ///
 /// - `(Color, Color)` - Surface color and its readable paired foreground.
-pub(crate) fn themes_role_colors(p: &ThemePalette, idx: usize) -> (Color, Color) {
+pub(crate) fn themes_role_colors(palette: &ThemePalette, idx: usize) -> (Color, Color) {
     match idx {
-        1 => (p.get_card(), p.get_card_foreground()),
-        2 => (p.get_primary(), p.get_primary_foreground()),
-        3 => (p.get_secondary(), p.get_secondary_foreground()),
-        4 => (p.get_muted(), p.get_foreground()),
-        5 => (p.get_accent(), p.get_foreground()),
-        6 => (p.get_destructive(), p.get_destructive_foreground()),
-        7 => (p.get_success(), p.get_success_foreground()),
-        8 => (p.get_warning(), p.get_warning_foreground()),
-        _ => (p.get_background(), p.get_foreground()),
+        1 => (palette.get_card(), palette.get_card_foreground()),
+        2 => (palette.get_primary(), palette.get_primary_foreground()),
+        3 => (palette.get_secondary(), palette.get_secondary_foreground()),
+        4 => (palette.get_muted(), palette.get_foreground()),
+        5 => (palette.get_accent(), palette.get_foreground()),
+        6 => (
+            palette.get_destructive(),
+            palette.get_destructive_foreground(),
+        ),
+        7 => (palette.get_success(), palette.get_success_foreground()),
+        8 => (palette.get_warning(), palette.get_warning_foreground()),
+        _ => (palette.get_background(), palette.get_foreground()),
     }
 }
 
@@ -34,12 +37,12 @@ pub(crate) fn themes_role_colors(p: &ThemePalette, idx: usize) -> (Color, Color)
 /// # Returns
 ///
 /// - `f32` - Corner radius in logical pixels.
-pub(crate) fn themes_radius_value(g: &ThemeGeometry, idx: usize) -> f32 {
+pub(crate) fn themes_radius_value(geometry: &ThemeGeometry, idx: usize) -> f32 {
     match idx {
-        0 => g.get_radius_sm(),
-        1 => g.get_radius_md(),
-        2 => g.get_radius_lg(),
-        3 => g.get_radius_xl(),
+        0 => geometry.get_radius_sm(),
+        1 => geometry.get_radius_md(),
+        2 => geometry.get_radius_lg(),
+        3 => geometry.get_radius_xl(),
         _ => THEMES_PILL_RADIUS,
     }
 }
@@ -59,47 +62,52 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
     let swatch_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (bg, _): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(THEMES_SWATCH_HEIGHT))
-            .padding(Edges::symmetric(0.0, SPACE_MD))
-            .gap(SPACE_XS)
-            .justify(JustifyContent::Center)
-            .overflow(Overflow::Hidden)
-            .background(bg)
-            .border(
-                live.get_geometry().get_border_width(),
-                live.get_palette().get_border(),
-            )
-            .radius(live.get_geometry().get_radius_lg())
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(THEMES_SWATCH_HEIGHT))
+            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Gap(SPACE_XS)
+            JustifyContent::Center
+            Overflow::Hidden
+            Background(bg)
+            Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border())
+            Radius(live.get_geometry().get_radius_lg())
+        }
     };
     let name_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        let mut st: Style = Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(live.get_geometry().get_font_body())
-            .font_weight(FontWeight::SemiBold)
-            .color(fg);
-        st.get_mut_text().set_line_height(1.25);
-        st
+        let mut computed_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(live.get_geometry().get_font_body())
+            FontWeight::SemiBold
+            TextColor(fg)
+        };
+        computed_style.get_mut_text().set_line_height(1.25);
+        computed_style
     };
     let hex_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        let mut st: Style = Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(live.get_geometry().get_font_body() - 1.5)
-            .font_family(FontFamily::Monospace)
-            .color(fg);
-        st.get_mut_text().set_line_height(1.25);
-        st
+        let mut element_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(live.get_geometry().get_font_body() - 1.5)
+            FontFamily::Monospace
+            TextColor(fg)
+        };
+        element_style.get_mut_text().set_line_height(1.25);
+        element_style
     };
     let hex_text = move || -> String {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (bg, _): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
-        format!("#{:02X}{:02X}{:02X}", bg.get_r(), bg.get_g(), bg.get_b())
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            bg.get_red(),
+            bg.get_green(),
+            bg.get_blue()
+        )
     };
     view! {
         view {
@@ -127,33 +135,36 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted radius tile node.
 pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let caption: String = THEMES_RADIUS_LABELS[idx].to_string();
     let tile_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .width(Length::Px(THEMES_RADIUS_TILE))
-            .height(Length::Px(THEMES_RADIUS_TILE))
-            .background(live_p.get_primary().with_alpha(36))
-            .border(2.0, live_p.get_primary())
-            .radius(themes_radius_value(&live.get_geometry(), idx))
+        style! {
+            Width(Length::Px(THEMES_RADIUS_TILE))
+            Height(Length::Px(THEMES_RADIUS_TILE))
+            Background(live_p.get_primary().with_alpha(36))
+            Border::new(2.0, live_p.get_primary())
+            Radius(themes_radius_value(&live.get_geometry(), idx))
+        }
+    };
+    let column_tertiary_style: Style = style! {
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let text_fifth_style: Style = style! {
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         column {
-            style: {
-                align: AlignItems::Center
-                gap: SPACE_XS
-            }
+            style: column_tertiary_style
             view {
                 bind_style: tile_style
             }
             text {
-                style: {
-                    font_size: 12.0
-                    font_family: FontFamily::Monospace
-                    color: p.get_muted_foreground()
-                }
+                style: text_fifth_style
                 { caption }
             }
         }
@@ -178,42 +189,46 @@ pub(crate) fn mount_token_row(
     sample: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let value_txt: String = format!("{value:.0}px");
+    let row_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_MD)
+    };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Px(96.0))
+        FlexShrink(0.0)
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
+    let row_quaternary_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignItems::Center
+        Overflow::Hidden
+    };
+    let text_quaternary_style: Style = style! {
+        FlexShrink(0.0)
+        FontSize(12.5)
+        FontFamily::Monospace
+        TextColor(palette.get_foreground())
+    };
     view! {
         row {
-            style: {
-                width: Length::Percent(100.0)
-                align: AlignItems::Center
-                gap: SPACE_MD
-            }
+            style: row_tertiary_style
             text {
-                style: {
-                    width: Length::Px(96.0)
-                    flex_shrink: 0.0
-                    font_size: 12.5
-                    font_family: FontFamily::Monospace
-                    color: p.get_muted_foreground()
-                }
+                style: text_tertiary_style
                 { label }
             }
             row {
-                style: {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    align: AlignItems::Center
-                    overflow: Overflow::Hidden
-                }
+                style: row_quaternary_style
                 { sample }
             }
             text {
-                style: {
-                    flex_shrink: 0.0
-                    font_size: 12.5
-                    font_family: FontFamily::Monospace
-                    color: p.get_foreground()
-                }
+                style: text_quaternary_style
                 { value_txt }
             }
         }
@@ -234,12 +249,13 @@ pub(crate) fn mount_token_row(
 pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> NodeId {
     let bar_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Px(width))
-            .height(Length::Px(height))
-            .background(live.get_palette().get_primary().with_alpha(64))
-            .border(1.0, live.get_palette().get_primary())
-            .radius(live.get_geometry().get_radius_sm())
+        style! {
+            Width(Length::Px(width))
+            Height(Length::Px(height))
+            Background(live.get_palette().get_primary().with_alpha(64))
+            Border::new(1.0, live.get_palette().get_primary())
+            Radius(live.get_geometry().get_radius_sm())
+        }
     };
     view! {
         view {
@@ -259,8 +275,8 @@ pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> N
 ///
 /// - `NodeId` - Mounted themes page node.
 pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let state_for_cycle: ShowcaseState = state.clone();
@@ -300,30 +316,32 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 } else {
                     live_p.get_border()
                 };
-                Style::default()
-                    .row()
-                    .width(Length::Percent(100.0))
-                    .height(Length::Px(live_g.get_control_sm()))
-                    .padding(Edges::symmetric(0.0, SPACE_SM))
-                    .align(AlignItems::Center)
-                    .gap(SPACE_SM)
-                    .overflow(Overflow::Hidden)
-                    .background(bg)
-                    .border(live_g.get_border_width(), border)
-                    .radius(live_g.get_radius_md())
-                    .cursor(CursorIcon::Pointer)
+                style! {
+                    FlexDirection::Row
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(live_g.get_control_sm()))
+                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    AlignItems::Center
+                    Gap(SPACE_SM)
+                    Overflow::Hidden
+                    Background(bg)
+                    Border::new(live_g.get_border_width(), border)
+                    Radius(live_g.get_radius_md())
+                    CursorIcon::Pointer
+                }
             };
             let dot_style = move || -> Style {
                 let mode: ThemeMode = mode_sig.get();
                 let preview: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
                 let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
-                Style::default()
-                    .width(Length::Px(10.0))
-                    .height(Length::Px(10.0))
-                    .flex_shrink(0.0)
-                    .background(preview.get_primary())
-                    .border(1.0, live_p.get_border())
-                    .radius(THEMES_PILL_RADIUS)
+                style! {
+                    Width(Length::Px(10.0))
+                    Height(Length::Px(10.0))
+                    FlexShrink(0.0)
+                    Background(preview.get_primary())
+                    Border::new(1.0, live_p.get_border())
+                    Radius(THEMES_PILL_RADIUS)
+                }
             };
             let lbl_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(tokens);
@@ -334,15 +352,16 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 } else {
                     live_p.get_foreground()
                 };
-                Style::default()
-                    .flex_grow(1.0)
-                    .flex_shrink(1.0)
-                    .min_width(Length::Px(0.0))
-                    .font_size(12.5)
-                    .font_weight(FontWeight::Medium)
-                    .color(fg)
-                    .overflow(Overflow::Hidden)
-                    .text_overflow(TextOverflow::Ellipsis)
+                style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(12.5)
+                    FontWeight::Medium
+                    TextColor(fg)
+                    Overflow::Hidden
+                    TextOverflow::Ellipsis
+                }
             };
             view! {
                 row {
@@ -367,7 +386,11 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let radius_tiles: Vec<NodeId> = (0..THEMES_RADIUS_LABELS.len())
         .map(|idx: usize| mount_radius_tile(idx, tokens))
         .collect();
-    let control_values: [f32; 3] = [g.get_control_sm(), g.get_control_md(), g.get_control_lg()];
+    let control_values: [f32; 3] = [
+        geometry.get_control_sm(),
+        geometry.get_control_md(),
+        geometry.get_control_lg(),
+    ];
     let control_rows: Vec<NodeId> = control_values
         .iter()
         .enumerate()
@@ -376,21 +399,26 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             mount_token_row(THEMES_CONTROL_LABELS[idx].to_string(), *value, bar, tokens)
         })
         .collect();
-    let type_values: [f32; 3] = [g.get_font_body(), g.get_font_heading(), g.get_font_title()];
+    let type_values: [f32; 3] = [
+        geometry.get_font_body(),
+        geometry.get_font_heading(),
+        geometry.get_font_title(),
+    ];
     let type_rows: Vec<NodeId> = type_values
         .iter()
         .enumerate()
         .map(|(idx, value): (usize, &f32)| {
             let size: f32 = *value;
+            let text_secondary_style: Style = style! {
+                FontSize(size)
+                FontWeight::SemiBold
+                TextColor(palette.get_foreground())
+                Overflow::Hidden
+                TextOverflow::Ellipsis
+            };
             let sample: NodeId = view! {
                 text {
-                    style: {
-                        font_size: size
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_foreground()
-                        overflow: Overflow::Hidden
-                        text_overflow: TextOverflow::Ellipsis
-                    }
+                    style: text_secondary_style
                     { THEMES_TYPE_SAMPLE }
                 }
             };
@@ -407,44 +435,52 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         .collect();
     let preview_query: Signal<String> = Signal::new(String::new());
     let preview_switch: Signal<bool> = Signal::new(true);
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(14.0)
+        FontWeight::SemiBold
+        TextColor(palette.get_foreground())
+    };
+    let grid_style: Style = style! {
+        Width(Length::Percent(100.0))
+        GridColumns(2)
+        Gap(SPACE_SM)
+    };
     let selector_card: NodeId = view! {
         EuvCard {
             title: THEMES_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: THEMES_CARD_SUB
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 14.0
-                    font_weight: FontWeight::SemiBold
-                    color: p.get_foreground()
-                }
+                style: text_style
                 { active_text }
             }
             EuvActionRow {
                 EuvButton {
                     label: BTN_NEXT_SCHEME.to_string()
                     tokens: tokens
-                    sm()
+                    small()
                     on_click: on_next_scheme
                 }
                 EuvButton {
                     label: BTN_TOGGLE_MODE.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_toggle_mode
                 }
             }
             grid {
-                style: {
-                    width: Length::Percent(100.0)
-                    columns: 2
-                    gap: SPACE_SM
-                }
+                style: grid_style
                 ..scheme_buttons
             }
         }
+    };
+    let row_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_SM)
     };
     let preview_card: NodeId = view! {
         EuvCard {
@@ -460,28 +496,23 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 EuvButton {
                     label: THEMES_PREVIEW_PRIMARY.to_string()
                     tokens: tokens
-                    sm()
+                    small()
                 }
                 EuvButton {
                     label: THEMES_PREVIEW_SECONDARY.to_string()
                     tokens: tokens
                     secondary()
-                    sm()
+                    small()
                 }
                 EuvButton {
                     label: THEMES_PREVIEW_OUTLINE.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                 }
             }
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    flex_wrap: FlexWrap::Wrap
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                }
+                style: row_secondary_style
                 EuvBadge {
                     label: THEMES_BADGE_STABLE.to_string()
                     tone: EuvTone::Success
@@ -505,29 +536,33 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             }
         }
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let rail: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_secondary_style
             { selector_card }
             { preview_card }
         }
     };
     let scale_cards: Vec<NodeId> = vec![
-        view! {
-            EuvCard {
-                title: THEMES_RADIUS_TITLE.to_string()
-                tokens: tokens
-                subtitle: THEMES_RADIUS_SUB
-                row {
-                    style: {
-                        width: Length::Percent(100.0)
-                        flex_wrap: FlexWrap::Wrap
-                        gap: SPACE_LG
+        {
+            let row_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FlexWrap::Wrap
+                Gap(SPACE_LG)
+            };
+            view! {
+                EuvCard {
+                    title: THEMES_RADIUS_TITLE.to_string()
+                    tokens: tokens
+                    subtitle: THEMES_RADIUS_SUB
+                    row {
+                        style: row_style
+                        ..radius_tiles
                     }
-                    ..radius_tiles
                 }
             }
         },
@@ -557,12 +592,13 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         },
     ];
     let scale_grid: NodeId = mount_responsive_grid(scale_cards, 2);
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
     let main: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_style
             EuvCard {
                 title: THEMES_PALETTE_TITLE.to_string()
                 tokens: tokens

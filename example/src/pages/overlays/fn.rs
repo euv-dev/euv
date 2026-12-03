@@ -7,27 +7,27 @@ use super::*;
 /// - `NodeId` - Zero-size host slot node receiving the portal child on first open.
 /// - `Signal<bool>` - Reactive open/visibility signal guarding lazy materialization.
 /// - `UiThemeState` - Shared theme state used to read live tokens and remap the portal in place.
-/// - `F` - Factory closure constructing the overlay portal from the active `ThemeTokens`.
+/// - `CallbackFn` - Factory closure constructing the overlay portal from the active `ThemeTokens`.
 ///
 /// # Returns
 ///
 /// - `Rc<dyn Fn()>` - Idempotent pre-open trigger callable immediately before setting `open_sig` to `true` so enter transitions run on the very first open.
-pub(crate) fn attach_lazy_overlay_portal<F>(
+pub(crate) fn attach_lazy_overlay_portal<CallbackFn>(
     slot: NodeId,
     open_sig: Signal<bool>,
     theme: UiThemeState,
-    factory: F,
+    factory: CallbackFn,
 ) -> Rc<dyn Fn()>
 where
-    F: Fn(ThemeTokens) -> NodeId + 'static,
+    CallbackFn: Fn(ThemeTokens) -> NodeId + 'static,
 {
     let ctx: Context = current_context();
     let mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let factory_rc: Rc<F> = Rc::new(factory);
+    let factory_rc: Rc<CallbackFn> = Rc::new(factory);
     let ctx_m: Context = ctx.clone();
     let mounted_m: Rc<Cell<bool>> = Rc::clone(&mounted);
     let theme_m: UiThemeState = theme.clone();
-    let factory_m: Rc<F> = Rc::clone(&factory_rc);
+    let factory_m: Rc<CallbackFn> = Rc::clone(&factory_rc);
     let ensure_mounted: Rc<dyn Fn()> = Rc::new(move || {
         if mounted_m.replace(true) {
             return;
@@ -90,34 +90,37 @@ where
 ///
 /// - `NodeId` - Mounted `EuvModal` portal handle.
 pub(crate) fn build_lazy_modal(modal_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let on_close = move |_: &UiEvent| {
         let _: bool = modal_open.set_if_changed(false);
     };
+    let column_seventh_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let row_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        JustifyContent::End
+    };
     let modal_body: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_seventh_style
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    color: p.get_muted_foreground()
-                }
+                style: text_sixth_style
                 { OVERLAYS_MODAL_BODY }
             }
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::End
-                }
+                style: row_tertiary_style
                 EuvButton {
                     label: OVERLAYS_BTN_CLOSE_MODAL.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_close
                 }
             }
@@ -144,34 +147,37 @@ pub(crate) fn build_lazy_modal(modal_open: Signal<bool>, tokens: ThemeTokens) ->
 ///
 /// - `NodeId` - Mounted `EuvDrawer` portal handle.
 pub(crate) fn build_lazy_drawer(drawer_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let on_close = move |_: &UiEvent| {
         let _: bool = drawer_open.set_if_changed(false);
     };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let row_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        JustifyContent::End
+    };
     let drawer_body: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_sixth_style
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    color: p.get_muted_foreground()
-                }
+                style: text_fifth_style
                 { OVERLAYS_DRAWER_BODY }
             }
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::End
-                }
+                style: row_secondary_style
                 EuvButton {
                     label: OVERLAYS_BTN_CLOSE_DRAWER.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_close
                 }
             }
@@ -198,34 +204,37 @@ pub(crate) fn build_lazy_drawer(drawer_open: Signal<bool>, tokens: ThemeTokens) 
 ///
 /// - `NodeId` - Mounted `EuvSheet` portal handle.
 pub(crate) fn build_lazy_sheet(sheet_open: Signal<bool>, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let on_close = move |_: &UiEvent| {
         let _: bool = sheet_open.set_if_changed(false);
     };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.0)
+        TextColor(palette.get_muted_foreground())
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        JustifyContent::End
+    };
     let sheet_body: NodeId = view! {
         column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_MD
-            }
+            style: column_fifth_style
             text {
-                style: {
-                    width: Length::Percent(100.0)
-                    font_size: 13.0
-                    color: p.get_muted_foreground()
-                }
+                style: text_quaternary_style
                 { OVERLAYS_SHEET_BODY }
             }
             row {
-                style: {
-                    width: Length::Percent(100.0)
-                    justify: JustifyContent::End
-                }
+                style: row_style
                 EuvButton {
                     label: OVERLAYS_BTN_CLOSE_SHEET.to_string()
                     tokens: tokens
                     outline()
-                    sm()
+                    small()
                     on_click: on_close
                 }
             }
@@ -252,29 +261,30 @@ pub(crate) fn build_lazy_sheet(sheet_open: Signal<bool>, tokens: ThemeTokens) ->
 ///
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let popover_open: Signal<bool> = state.get_popover_open();
     let dropdown_sel: Signal<Option<usize>> = state.get_dropdown_selected();
     let ctx_sel: Signal<Option<usize>> = Signal::new(None);
     let on_toggle_popover = move |_: &UiEvent| {
-        let _: bool = popover_open.update(|v: &mut bool| *v = !*v);
+        let _: bool = popover_open.set(!popover_open.get_untracked());
     };
     let pop_trigger: NodeId = view! {
         EuvButton {
             label: OVERLAYS_POPOVER_BTN.to_string()
             tokens: tokens
             outline()
-            sm()
+            small()
             on_click: on_toggle_popover
         }
     };
+    let text_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_foreground())
+    };
     let pop_content: NodeId = view! {
         text {
-            style: {
-                width: Length::Percent(100.0)
-                font_size: 12.5
-                color: p.get_foreground()
-            }
+            style: text_tertiary_style
             { OVERLAYS_POPOVER_BODY }
         }
     };
@@ -283,7 +293,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
             label: OVERLAYS_TOOLTIP_BTN.to_string()
             tokens: tokens
             outline()
-            sm()
+            small()
         }
     };
     let dropdown_items: Vec<String> = vec![
@@ -299,16 +309,25 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
     let anchored_readout = move || -> String {
         let dd: String = dropdown_sel
             .get()
-            .map(|i: usize| format!("#{i}"))
+            .map(|item_index: usize| format!("#{item_index}"))
             .unwrap_or_else(|| OVERLAYS_NONE_LABEL.to_string());
         let cm: String = ctx_sel
             .get()
-            .map(|i: usize| format!("#{i}"))
+            .map(|outer_index: usize| format!("#{outer_index}"))
             .unwrap_or_else(|| OVERLAYS_NONE_LABEL.to_string());
         format!(
             "Dropdown: {dd} | Popover: {} | Context: {cm}",
             popover_open.get()
         )
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -316,10 +335,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
             tokens: tokens
             subtitle: OVERLAYS_ANCHORED_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_quaternary_style
                 EuvDropdown {
                     label: OVERLAYS_DROPDOWN_LABEL.to_string()
                     items: dropdown_items
@@ -348,11 +364,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
                     selected: ctx_sel
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_secondary_style
                     { anchored_readout }
                 }
             }
@@ -371,7 +383,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
 ///
 /// - `NodeId` - Mounted overlays page node.
 pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let theme: UiThemeState = state.get_theme().clone();
     let modal_open: Signal<bool> = state.get_modal_open();
     let alert_open: Signal<bool> = state.get_alert_dialog_open();
@@ -384,13 +396,14 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let cmd_open: Signal<bool> = state.get_cmd_palette_open();
     let sonner_msgs: Signal<Vec<(String, String)>> = Signal::new(Vec::new());
     let sonner_seq: Signal<u32> = Signal::new(0);
+    let column_tertiary_style: Style = style! {
+        Position::Absolute
+        Width(Length::Px(0.0))
+        Height(Length::Px(0.0))
+    };
     let portal_slot: NodeId = view! {
         column {
-            style: {
-                position: Position::Absolute
-                width: Length::Px(0.0)
-                height: Length::Px(0.0)
-            }
+            style: column_tertiary_style
         }
     };
     let ensure_modal: Rc<dyn Fn()> = attach_lazy_overlay_portal(
@@ -483,22 +496,22 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let on_toggle_drawer = move |_: &UiEvent| {
         ensure_drawer();
-        let _: bool = drawer_open.update(|v: &mut bool| *v = !*v);
+        let _: bool = drawer_open.set(!drawer_open.get_untracked());
     };
     let on_toggle_sheet = move |_: &UiEvent| {
         ensure_sheet();
-        let _: bool = sheet_open.update(|v: &mut bool| *v = !*v);
+        let _: bool = sheet_open.set(!sheet_open.get_untracked());
     };
     let on_open_cmd = move |_: &UiEvent| {
         let _: bool = cmd_open.set_if_changed(true);
     };
     let on_toggle_toast = move |_: &UiEvent| {
         ensure_toast();
-        let _: bool = toast_visible.update(|v: &mut bool| *v = !*v);
+        let _: bool = toast_visible.set(!toast_visible.get_untracked());
     };
     let on_toggle_notif = move |_: &UiEvent| {
         ensure_notif();
-        let _: bool = notif_visible.update(|v: &mut bool| *v = !*v);
+        let _: bool = notif_visible.set(!notif_visible.get_untracked());
     };
     let on_push_sonner = move |_: &UiEvent| {
         let next_n: u32 = sonner_seq.get_untracked().saturating_add(1);
@@ -507,19 +520,27 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             format!("{OVERLAYS_SONNER_TITLE} #{next_n}"),
             OVERLAYS_SONNER_DESC.to_string(),
         );
-        let _: bool = sonner_msgs.update(|items: &mut Vec<(String, String)>| {
-            items.insert(0, entry);
-            if items.len() > 3 {
-                items.truncate(3);
+        let _: bool = {
+            if let Some(mut updated_value) = sonner_msgs.try_get_untracked() {
+                {
+                    let items: &mut Vec<(String, String)> = &mut updated_value;
+                    items.insert(0, entry);
+                    if items.len() > 3 {
+                        items.truncate(3);
+                    }
+                }
+                sonner_msgs.set(updated_value)
+            } else {
+                false
             }
-        });
+        };
     };
     let on_clear_sonner = move |_: &UiEvent| {
         let _: bool = sonner_msgs.set_if_changed(Vec::new());
     };
     let on_toggle_loading = move |_: &UiEvent| {
         ensure_loading();
-        let _: bool = loading_active.update(|v: &mut bool| *v = !*v);
+        let _: bool = loading_active.set(!loading_active.get_untracked());
     };
     let portals_readout = move || -> String {
         format!(
@@ -530,62 +551,68 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             alert_confirmed.get()
         )
     };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        TextColor(palette.get_muted_foreground())
+    };
     let portals_card: NodeId = view! {
         EuvCard {
             title: OVERLAYS_PORTALS_TITLE.to_string()
             tokens: tokens
             subtitle: OVERLAYS_PORTALS_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 EuvActionRow {
                     EuvButton {
                         label: OVERLAYS_BTN_OPEN_MODAL.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_open_modal
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_ALERT_DIALOG.to_string()
                         tokens: tokens
                         destructive()
-                        sm()
+                        small()
                         on_click: on_open_alert
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_DRAWER.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_drawer
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_SHEET.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_sheet
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_CMD_PALETTE.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_cmd
                     }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_style
                     { portals_readout }
                 }
             }
         }
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_MD)
     };
     let feedback_card: NodeId = view! {
         EuvCard {
@@ -593,43 +620,40 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             tokens: tokens
             subtitle: OVERLAYS_FEEDBACK_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_style
                 EuvActionRow {
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_TOAST.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_toast
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_NOTIF.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_notif
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_PUSH_SONNER.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_push_sonner
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_CLEAR_SONNER.to_string()
                         tokens: tokens
                         ghost()
-                        sm()
+                        small()
                         on_click: on_clear_sonner
                     }
                     EuvButton {
                         label: OVERLAYS_BTN_TOGGLE_LOADING.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_toggle_loading
                     }
                 }

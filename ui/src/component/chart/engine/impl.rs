@@ -122,15 +122,15 @@ impl EuvChartDatumHit {
     ///
     /// - `bool` - True when `pt` hits this datum.
     #[must_use]
-    pub fn contains(&self, pt: Point) -> bool {
-        if let Some(r) = self.hit_rect_opt() {
-            return pt.get_x() >= r.get_x()
-                && pt.get_x() <= r.get_x() + r.get_width()
-                && pt.get_y() >= r.get_y()
-                && pt.get_y() <= r.get_y() + r.get_height();
+    pub fn contains(&self, point_coords: Point) -> bool {
+        if let Some(red_val) = self.hit_rect_opt() {
+            return point_coords.get_x() >= red_val.get_x()
+                && point_coords.get_x() <= red_val.get_x() + red_val.get_width()
+                && point_coords.get_y() >= red_val.get_y()
+                && point_coords.get_y() <= red_val.get_y() + red_val.get_height();
         }
-        let dx: f32 = pt.get_x() - self.get_anchor().get_x();
-        let dy: f32 = pt.get_y() - self.get_anchor().get_y();
+        let dx: f32 = point_coords.get_x() - self.get_anchor().get_x();
+        let dy: f32 = point_coords.get_y() - self.get_anchor().get_y();
         (dx * dx + dy * dy) <= self.get_hit_radius() * self.get_hit_radius()
     }
 }
@@ -148,10 +148,12 @@ impl EuvChartState {
     /// - `Self` - Initialized state honoring initial series visibility and data-zoom range.
     #[must_use]
     pub fn from_option(option: &EuvChartOption) -> Self {
-        let mut st: Self = Self::default();
-        for s in option.get_series().iter() {
-            if !s.get_visible() {
-                st.get_mut_hidden_series().push(s.get_name().clone());
+        let mut node_style: Self = Self::default();
+        for source_val in option.get_series().iter() {
+            if !source_val.get_visible() {
+                node_style
+                    .get_mut_hidden_series()
+                    .push(source_val.get_name().clone());
             }
         }
         let initial_dz: Option<&EuvChartDataZoom> = option
@@ -160,10 +162,13 @@ impl EuvChartState {
             .find(|dz: &&EuvChartDataZoom| dz.get_kind() == EuvChartDataZoomKind::Slider)
             .or_else(|| option.get_data_zoom().first());
         if let Some(dz) = initial_dz {
-            st.set_zoom_start_pct(dz.get_start_pct().clamp(0.0, 99.0));
-            st.set_zoom_end_pct(dz.get_end_pct().clamp(st.get_zoom_start_pct() + 1.0, 100.0));
+            node_style.set_zoom_start_pct(dz.get_start_pct().clamp(0.0, 99.0));
+            node_style.set_zoom_end_pct(
+                dz.get_end_pct()
+                    .clamp(node_style.get_zoom_start_pct() + 1.0, 100.0),
+            );
         }
-        st
+        node_style
     }
 
     /// Returns whether the series named `name` is currently visible.
@@ -181,7 +186,7 @@ impl EuvChartState {
         !self
             .get_hidden_series()
             .iter()
-            .any(|h: &String| h.as_str() == name)
+            .any(|height_val: &String| height_val.as_str() == name)
     }
 
     /// Toggles visibility for `name` and returns its new visible boolean state.
@@ -198,7 +203,7 @@ impl EuvChartState {
         if let Some(pos) = self
             .get_hidden_series()
             .iter()
-            .position(|h: &String| h.as_str() == name)
+            .position(|height_val: &String| height_val.as_str() == name)
         {
             let _: String = self.get_mut_hidden_series().remove(pos);
             true

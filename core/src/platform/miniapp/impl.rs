@@ -400,17 +400,17 @@ impl MiniAppPlatform {
     pub fn update_system_info(&mut self, info: MiniAppSystemInfo) {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
         let safe: SafeAreaInsets = resolve_miniapp_safe_area(&info, true);
-        let w: u32 = info.get_window_width().max(1);
-        let h: u32 = info.get_window_height().max(1);
+        let width_val: u32 = info.get_window_width().max(1);
+        let height_val: u32 = info.get_window_height().max(1);
         let dpr: f32 = info.get_pixel_ratio().clamp(0.5, 4.5);
         self.set_system_info(info);
         self.set_resolved_safe_area(safe);
         for rec in self.get_mut_windows().values_mut() {
             rec.get_mut_state()
-                .set_logical_width(w as f32)
-                .set_logical_height(h as f32)
-                .set_physical_width(((w as f32) * dpr).round() as u32)
-                .set_physical_height(((h as f32) * dpr).round() as u32)
+                .set_logical_width(width_val as f32)
+                .set_logical_height(height_val as f32)
+                .set_physical_width(((width_val as f32) * dpr).round() as u32)
+                .set_physical_height(((height_val as f32) * dpr).round() as u32)
                 .set_scale_factor(dpr)
                 .set_safe_area(safe);
         }
@@ -548,29 +548,29 @@ impl MiniAppPlatform {
                 height,
                 pixel_ratio,
             } => {
-                let w: u32 = width.max(1);
-                let h: u32 = height.max(1);
+                let width_val: u32 = width.max(1);
+                let height_val: u32 = height.max(1);
                 let dpr: f32 = if pixel_ratio.is_finite() {
                     pixel_ratio.clamp(0.5, 4.5)
                 } else {
                     1.0
                 };
                 self.get_mut_system_info()
-                    .set_window_width(w)
-                    .set_window_height(h)
+                    .set_window_width(width_val)
+                    .set_window_height(height_val)
                     .set_pixel_ratio(dpr);
                 for rec in self.get_mut_windows().values_mut() {
                     rec.get_mut_state()
-                        .set_logical_width(w as f32)
-                        .set_logical_height(h as f32)
-                        .set_physical_width(((w as f32) * dpr).round() as u32)
-                        .set_physical_height(((h as f32) * dpr).round() as u32)
+                        .set_logical_width(width_val as f32)
+                        .set_logical_height(height_val as f32)
+                        .set_physical_width(((width_val as f32) * dpr).round() as u32)
+                        .set_physical_height(((height_val as f32) * dpr).round() as u32)
                         .set_scale_factor(dpr);
                 }
-                emitted.push(WindowEvent::Resized(wid, w, h, dpr));
+                emitted.push(WindowEvent::Resized(wid, width_val, height_val, dpr));
                 emitted.push(WindowEvent::System(SystemEvent::Resize {
-                    width: w as f32,
-                    height: h as f32,
+                    width: width_val as f32,
+                    height: height_val as f32,
                     scale_factor: dpr,
                 }));
             }
@@ -584,15 +584,15 @@ impl MiniAppPlatform {
                 emitted.push(WindowEvent::System(SystemEvent::MemoryWarning(pressure)));
             }
             MiniAppLifecycleHook::OnKeyboardHeightChange(height) => {
-                let h: f32 = if height.is_finite() {
+                let span_height: f32 = if height.is_finite() {
                     height.max(0.0)
                 } else {
                     0.0
                 };
                 emitted.push(WindowEvent::System(
                     SystemEvent::KeyboardVisibilityChanged {
-                        visible: h > 0.0,
-                        height: h,
+                        visible: span_height > 0.0,
+                        height: span_height,
                     },
                 ));
             }

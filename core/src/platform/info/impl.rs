@@ -839,47 +839,53 @@ impl TouchPointerTracker {
                     }
                     events.push(WindowEvent::PointerCancel(wid, 0));
                 }
-                if let Some(&(raw_id, x, y)) = pointers.get(action_index) {
+                if let Some(&(raw_id, pos_x, pos_y)) = pointers.get(action_index) {
                     let pid: u64 = Self::map_android_pointer_id(raw_id);
                     self.track_pointer(pid);
                     events.push(WindowEvent::PointerDown(
                         wid,
-                        PointerEvent::touch(pid, x, y),
+                        PointerEvent::touch(pid, pos_x, pos_y),
                     ));
                 }
             }
             ANDROID_ACTION_POINTER_DOWN => {
-                if let Some(&(raw_id, x, y)) = pointers.get(action_index) {
+                if let Some(&(raw_id, coord_x, coord_y)) = pointers.get(action_index) {
                     let pid: u64 = Self::map_android_pointer_id(raw_id);
                     self.track_pointer(pid);
                     events.push(WindowEvent::PointerDown(
                         wid,
-                        PointerEvent::touch(pid, x, y),
+                        PointerEvent::touch(pid, coord_x, coord_y),
                     ));
                 }
             }
             ANDROID_ACTION_MOVE => {
-                for &(raw_id, x, y) in pointers.iter() {
+                for &(raw_id, sample_x, sample_y) in pointers.iter() {
                     let pid: u64 = Self::map_android_pointer_id(raw_id);
                     self.track_pointer(pid);
                     events.push(WindowEvent::PointerMove(
                         wid,
-                        PointerEvent::touch(pid, x, y),
+                        PointerEvent::touch(pid, sample_x, sample_y),
                     ));
                 }
             }
             ANDROID_ACTION_POINTER_UP => {
-                if let Some(&(raw_id, x, y)) = pointers.get(action_index) {
+                if let Some(&(raw_id, value_x, value_y)) = pointers.get(action_index) {
                     let pid: u64 = Self::map_android_pointer_id(raw_id);
                     self.untrack_pointer(pid);
-                    events.push(WindowEvent::PointerUp(wid, PointerEvent::touch(pid, x, y)));
+                    events.push(WindowEvent::PointerUp(
+                        wid,
+                        PointerEvent::touch(pid, value_x, value_y),
+                    ));
                 }
             }
             ANDROID_ACTION_UP => {
-                if let Some(&(raw_id, x, y)) = pointers.get(action_index) {
+                if let Some(&(raw_id, pos_x_primary, pos_y_primary)) = pointers.get(action_index) {
                     let pid: u64 = Self::map_android_pointer_id(raw_id);
                     self.untrack_pointer(pid);
-                    events.push(WindowEvent::PointerUp(wid, PointerEvent::touch(pid, x, y)));
+                    events.push(WindowEvent::PointerUp(
+                        wid,
+                        PointerEvent::touch(pid, pos_x_primary, pos_y_primary),
+                    ));
                 }
                 self.get_mut_active_pointers().clear();
             }
@@ -912,12 +918,12 @@ impl TouchPointerTracker {
         touches: &[(u64, f32, f32)],
     ) -> Vec<WindowEvent> {
         let mut events: Vec<WindowEvent> = Vec::with_capacity(touches.len());
-        for &(raw_id, x, y) in touches.iter() {
+        for &(raw_id, pos_x, pos_y) in touches.iter() {
             let pid: u64 = raw_id.max(1);
             self.track_pointer(pid);
             events.push(WindowEvent::PointerDown(
                 wid,
-                PointerEvent::touch(pid, x, y),
+                PointerEvent::touch(pid, pos_x, pos_y),
             ));
         }
         events

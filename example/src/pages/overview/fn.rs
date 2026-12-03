@@ -27,87 +27,101 @@ pub(crate) fn mount_overview_route_tile(
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            .align(AlignItems::Center)
-            .justify(JustifyContent::SpaceBetween)
-            .gap(SPACE_SM)
-            .overflow(Overflow::Hidden)
-            .radius(live_g.get_radius_md())
-            .background(live_p.get_background())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .cursor(CursorIcon::Pointer)
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+            Overflow::Hidden
+            Radius(live_g.get_radius_md())
+            Background(live_p.get_background())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            CursorIcon::Pointer
+        }
     };
     let badge_box_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .row()
-            .width(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
-            .height(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
-            .flex_shrink(0.0)
-            .radius(OVERVIEW_PILL_RADIUS)
-            .background(live_p.get_primary())
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
+        style! {
+            FlexDirection::Row
+            Width(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
+            Height(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
+            FlexShrink(0.0)
+            Radius(OVERVIEW_PILL_RADIUS)
+            Background(live_p.get_primary())
+            JustifyContent::Center
+            AlignItems::Center
+        }
     };
     let badge_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .font_size(11.5)
-            .font_family(FontFamily::Monospace)
-            .font_weight(FontWeight::Bold)
-            .color(live_p.get_primary_foreground())
-            .text_align(TextAlign::Center)
-            .text_overflow(TextOverflow::Clip)
+        style! {
+            FontSize(11.5)
+            FontFamily::Monospace
+            FontWeight::Bold
+            TextColor(live_p.get_primary_foreground())
+            TextAlign::Center
+            TextOverflow::Clip
+        }
     };
     let title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(14.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(live_p.get_foreground())
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(14.0)
+            FontWeight::SemiBold
+            TextColor(live_p.get_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
     };
     let desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(live_p.get_muted_foreground())
-            .overflow(Overflow::Hidden)
-            .text_overflow(TextOverflow::Ellipsis)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live_p.get_muted_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        }
     };
     let arrow_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
-        Style::default()
-            .flex_shrink(0.0)
-            .font_size(14.0)
-            .font_weight(FontWeight::Bold)
-            .color(live_p.get_muted_foreground())
-            .text_overflow(TextOverflow::Clip)
+        style! {
+            FlexShrink(0.0)
+            FontSize(14.0)
+            FontWeight::Bold
+            TextColor(live_p.get_muted_foreground())
+            TextOverflow::Clip
+        }
+    };
+    let row_tertiary_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+        Overflow::Hidden
+    };
+    let column_quaternary_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_XS)
+        Overflow::Hidden
     };
     view! {
         row {
             bind_style: tile_style
             on_click: on_dir_click
             row {
-                style: {
-                    flex_grow: 1.0
-                    flex_shrink: 1.0
-                    min_width: Length::Px(0.0)
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                    overflow: Overflow::Hidden
-                }
+                style: row_tertiary_style
                 row {
                     bind_style: badge_box_style
                     text {
@@ -116,13 +130,7 @@ pub(crate) fn mount_overview_route_tile(
                     }
                 }
                 column {
-                    style: {
-                        flex_grow: 1.0
-                        flex_shrink: 1.0
-                        min_width: Length::Px(0.0)
-                        gap: SPACE_XS
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     text {
                         bind_style: title_style
                         { title_txt }
@@ -171,34 +179,39 @@ pub(crate) fn mount_overview_section_block(
     let grid_node: NodeId = mount_responsive_grid(tiles, 4);
     let header_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .font_size(11.5)
-            .font_weight(FontWeight::Bold)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            FontSize(11.5)
+            FontWeight::Bold
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
-    Some(view! {
-        column {
-            style: {
-                width: Length::Percent(100.0)
-                gap: SPACE_SM
+    Some({
+        let column_tertiary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
+        let row_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            AlignItems::Center
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: column_tertiary_style
+                row {
+                    style: row_secondary_style
+                    text {
+                        bind_style: header_style
+                        { section }
+                    }
+                    EuvBadge {
+                        label: count_badge
+                        tone: EuvTone::Neutral
+                        tokens: tokens
+                    }
+                }
+                { grid_node }
             }
-            row {
-                style: {
-                    width: Length::Percent(100.0)
-                    align: AlignItems::Center
-                    gap: SPACE_SM
-                }
-                text {
-                    bind_style: header_style
-                    { section }
-                }
-                EuvBadge {
-                    label: count_badge
-                    tone: EuvTone::Neutral
-                    tokens: tokens
-                }
-            }
-            { grid_node }
         }
     })
 }
@@ -226,30 +239,33 @@ pub(crate) fn mount_overview_kpi_card(
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .padding(Edges::all(SPACE_MD))
-            .gap(SPACE_XS)
-            .overflow(Overflow::Hidden)
-            .background(live_p.get_card())
-            .border(live_g.get_border_width(), live_p.get_border())
-            .radius(live_g.get_radius_lg())
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+            Gap(SPACE_XS)
+            Overflow::Hidden
+            Background(live_p.get_card())
+            Border::new(live_g.get_border_width(), live_p.get_border())
+            Radius(live_g.get_radius_lg())
+        }
     };
     let label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_weight(FontWeight::Medium)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontWeight::Medium
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let cap_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     view! {
         column {
@@ -283,90 +299,95 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let vp_sig: Signal<Size> = use_viewport_size();
     let hero_header_style = move || -> Style {
-        let vp: Size = vp_sig.get();
-        let is_compact: bool = vp.get_width() < 640.0;
-        Style::default()
-            .row()
-            .width(Length::Percent(100.0))
-            .align(AlignItems::Start)
-            .gap(if is_compact { SPACE_SM } else { SPACE_MD })
+        let box_size: Size = vp_sig.get();
+        let is_compact: bool = box_size.get_width() < 640.0;
+        style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            AlignItems::Start
+            Gap(if is_compact { SPACE_SM } else { SPACE_MD })
+        }
     };
     let hero_logo_style = move || -> Style {
-        let vp: Size = vp_sig.get();
-        let size: f32 = if vp.get_width() < 640.0 {
+        let viewport_size: Size = vp_sig.get();
+        let size: f32 = if viewport_size.get_width() < 640.0 {
             OVERVIEW_LOGO_MOBILE_SIZE
         } else {
             OVERVIEW_LOGO_SIZE
         };
-        Style::default()
-            .width(Length::Px(size))
-            .height(Length::Px(size))
-            .flex_shrink(0.0)
+        style! {
+            Width(Length::Px(size))
+            Height(Length::Px(size))
+            FlexShrink(0.0)
+        }
     };
     let targets_badge_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        Style::default()
-            .row()
-            .height(Length::Px(24.0))
-            .justify(JustifyContent::Center)
-            .align(AlignItems::Center)
-            .padding(Edges::symmetric(0.0, 10.0))
-            .overflow(Overflow::Hidden)
-            .background(live_p.get_secondary())
-            .border(live_g.get_border_width().max(1.0), live_p.get_border())
-            .radius(OVERVIEW_PILL_RADIUS)
+        style! {
+            FlexDirection::Row
+            Height(Length::Px(24.0))
+            JustifyContent::Center
+            AlignItems::Center
+            Padding(Edges::symmetric(0.0, 10.0))
+            Overflow::Hidden
+            Background(live_p.get_secondary())
+            Border::new(live_g.get_border_width().max(1.0), live_p.get_border())
+            Radius(OVERVIEW_PILL_RADIUS)
+        }
     };
     let targets_badge_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .font_size(11.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(live.get_palette().get_secondary_foreground())
-            .text_align(TextAlign::Center)
-            .text_overflow(TextOverflow::Ellipsis)
+        style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_secondary_foreground())
+            TextAlign::Center
+            TextOverflow::Ellipsis
+        }
     };
     let hero_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        Style::default()
-            .column()
-            .overflow(Overflow::Hidden)
-            .width(Length::Percent(100.0))
-            .padding(Edges::all(SPACE_XL))
-            .gap(SPACE_MD)
-            .background(live_p.get_card())
-            .border(
-                live_g.get_border_width().max(1.0),
-                live_p.get_primary().with_alpha(96),
-            )
-            .radius(live_g.get_radius_xl())
-            .shadow(live_g.get_shadow_sm())
+        style! {
+            FlexDirection::Column
+            Overflow::Hidden
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_XL))
+            Gap(SPACE_MD)
+            Background(live_p.get_card())
+            Border::new(live_g.get_border_width().max(1.0), live_p.get_primary().with_alpha(96))
+            Radius(live_g.get_radius_xl())
+            live_g.get_shadow_sm()
+        }
     };
     let headline_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(20.0)
-            .font_weight(FontWeight::Bold)
-            .color(live.get_palette().get_card_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(20.0)
+            FontWeight::Bold
+            TextColor(live.get_palette().get_card_foreground())
+        }
     };
     let hero_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(13.5)
-            .color(live.get_palette().get_muted_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.5)
+            TextColor(live.get_palette().get_muted_foreground())
+        }
     };
     let kpi_val_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(17.0)
-            .font_weight(FontWeight::Bold)
-            .color(live.get_palette().get_card_foreground())
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(17.0)
+            FontWeight::Bold
+            TextColor(live.get_palette().get_card_foreground())
+        }
     };
     let theme_kpi_text = move || -> String {
         let scheme: DesignScheme = scheme_sig.get();
@@ -444,10 +465,11 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             let body_str: String = (*body).to_string();
             let body_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(tokens);
-                Style::default()
-                    .width(Length::Percent(100.0))
-                    .font_size(13.0)
-                    .color(live.get_palette().get_muted_foreground())
+                style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(13.0)
+                    TextColor(live.get_palette().get_muted_foreground())
+                }
             };
             view! {
                 EuvCard {
@@ -481,6 +503,23 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let _: bool = route_sig.set_if_changed(ROUTE_THEMES.to_string());
     };
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
+    let column_style: Style = style! {
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        Gap(SPACE_XS)
+        Overflow::Hidden
+    };
+    let row_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FlexWrap::Wrap
+        AlignItems::Center
+        Gap(SPACE_XS)
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_LG)
+    };
     view! {
         EuvPage {
             title: OVERVIEW_TITLE.to_string()
@@ -495,20 +534,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                         bind_style: hero_logo_style
                     }
                     column {
-                        style: {
-                            flex_grow: 1.0
-                            flex_shrink: 1.0
-                            min_width: Length::Px(0.0)
-                            gap: SPACE_XS
-                            overflow: Overflow::Hidden
-                        }
+                        style: column_style
                         row {
-                            style: {
-                                width: Length::Percent(100.0)
-                                flex_wrap: FlexWrap::Wrap
-                                align: AlignItems::Center
-                                gap: SPACE_XS
-                            }
+                            style: row_style
                             EuvBadge {
                                 label: HERO_BADGE_VER.to_string()
                                 tone: EuvTone::Primary
@@ -546,42 +574,42 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     EuvButton {
                         label: BTN_OPEN_CHARTS.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_open_charts
                     }
                     EuvButton {
                         label: BTN_OPEN_MARKDOWN.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_markdown
                     }
                     EuvButton {
                         label: BTN_OPEN_3D_RT.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_3d
                     }
                     EuvButton {
                         label: BTN_OPEN_WATER.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_water
                     }
                     EuvButton {
                         label: BTN_OPEN_STRESS_LAB.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_stress
                     }
                     EuvButton {
                         label: BTN_OPEN_THEMES.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_open_themes
                     }
                 }
@@ -592,10 +620,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 tokens: tokens
                 subtitle: HOME_DIR_SUBTITLE
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        gap: SPACE_LG
-                    }
+                    style: column_secondary_style
                     ..section_blocks
                 }
             }

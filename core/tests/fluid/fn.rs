@@ -63,9 +63,9 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     }
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let observed_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let obs_clone: Rc<Cell<u32>> = observed_count.clone();
     let motion_sig: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = Rc::new(RefCell::new(None));
@@ -99,8 +99,8 @@ fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orie
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
     let initial_particles: usize = solver.get_particle_count();
     assert!(initial_particles >= 300);
-    let w: f32 = solver.get_config().get_vessel_width_m();
-    let h: f32 = solver.get_config().get_vessel_height_m();
+    let width_val: f32 = solver.get_config().get_vessel_width_m();
+    let height_val: f32 = solver.get_config().get_vessel_height_m();
     let dt: f32 = 1.0 / 60.0;
     let upright: DeviceMotionSample =
         DeviceMotionSample::from_gravity(0.0, STANDARD_GRAVITY_MPS2, 0.0);
@@ -112,9 +112,9 @@ fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orie
     assert!(!solver.has_invalid_or_escaped_state());
     let (_, cy_up): (f32, f32) = solver.center_of_mass();
     assert!(
-        cy_up > h * 0.62,
+        cy_up > height_val * 0.62,
         "upright COM y={cy_up} expected > {}",
-        h * 0.62
+        height_val * 0.62
     );
     let right_90: DeviceMotionSample =
         DeviceMotionSample::from_gravity(STANDARD_GRAVITY_MPS2, 0.0, 0.0);
@@ -126,9 +126,9 @@ fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orie
     assert!(!solver.has_invalid_or_escaped_state());
     let (cx_right, _): (f32, f32) = solver.center_of_mass();
     assert!(
-        cx_right > w * 0.62,
+        cx_right > width_val * 0.62,
         "right-90 COM x={cx_right} expected > {}",
-        w * 0.62
+        width_val * 0.62
     );
     let left_90: DeviceMotionSample =
         DeviceMotionSample::from_gravity(-STANDARD_GRAVITY_MPS2, 0.0, 0.0);
@@ -140,9 +140,9 @@ fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orie
     assert!(!solver.has_invalid_or_escaped_state());
     let (cx_left, _): (f32, f32) = solver.center_of_mass();
     assert!(
-        cx_left < w * 0.38,
+        cx_left < width_val * 0.38,
         "left-90 COM x={cx_left} expected < {}",
-        w * 0.38
+        width_val * 0.38
     );
     let inverted: DeviceMotionSample =
         DeviceMotionSample::from_gravity(0.0, -STANDARD_GRAVITY_MPS2, 0.0);
@@ -154,9 +154,9 @@ fn fluid_hydrostatic_equilibrium_and_volume_conservation_across_all_gravity_orie
     assert!(!solver.has_invalid_or_escaped_state());
     let (_, cy_inv): (f32, f32) = solver.center_of_mass();
     assert!(
-        cy_inv < h * 0.38,
+        cy_inv < height_val * 0.38,
         "inverted COM y={cy_inv} expected < {}",
-        h * 0.38
+        height_val * 0.38
     );
 }
 
@@ -216,9 +216,9 @@ fn fluid_rotational_slosh_and_linear_shake_produce_kinetic_energy_and_wave_tilt(
 #[test]
 fn fluid_archimedes_buoyancy_lifts_floating_bodies_opposite_gravity() {
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
-    let h: f32 = solver.get_config().get_vessel_height_m();
+    let height_val: f32 = solver.get_config().get_vessel_height_m();
     let dt: f32 = 1.0 / 60.0;
-    let start_deep_y: f32 = h * 0.84;
+    let start_deep_y: f32 = height_val * 0.84;
     solver.get_mut_buoyant_bodies()[0].set_y(start_deep_y);
     solver.get_mut_buoyant_bodies()[0].set_vy(0.0);
     let upright: DeviceMotionSample =
@@ -231,7 +231,7 @@ fn fluid_archimedes_buoyancy_lifts_floating_bodies_opposite_gravity() {
     let orb: BuoyantBody = solver.get_buoyant_bodies()[0];
     let ice: BuoyantBody = solver.get_buoyant_bodies()[1];
     assert!(
-        orb.get_y() < start_deep_y - h * 0.14,
+        orb.get_y() < start_deep_y - height_val * 0.14,
         "buoyant orb failed to rise: start={start_deep_y}, final={}",
         orb.get_y()
     );
@@ -271,27 +271,27 @@ fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_
         scene.fixed_update(1.0 / 60.0, &input);
     }
     let lease_small: PooledFrameLease = scene.render_to_pooled_frame(360, 480, 1.0).unwrap();
-    let sw: usize = lease_small.get_width() as usize;
+    let stroke_width: usize = lease_small.get_width() as usize;
     let sh: usize = lease_small.get_height() as usize;
     let pixels: &[u8] = lease_small.as_slice();
-    assert_eq!(pixels.len(), sw * sh * 4);
+    assert_eq!(pixels.len(), stroke_width * sh * 4);
     let mut air_blue_sum: u64 = 0;
     let mut air_count: u64 = 0;
     let mut water_blue_sum: u64 = 0;
     let mut water_red_sum: u64 = 0;
     let mut water_count: u64 = 0;
     let mut unique_luma: HashSet<u8> = HashSet::new();
-    for y in (sh / 8)..(sh / 4) {
-        for x in (sw / 5)..(sw * 4 / 5) {
-            let idx: usize = (y * sw + x) * 4;
+    for pos_y in (sh / 8)..(sh / 4) {
+        for pos_x in (stroke_width / 5)..(stroke_width * 4 / 5) {
+            let idx: usize = (pos_y * stroke_width + pos_x) * 4;
             assert_eq!(pixels[idx + 3], 255);
             air_blue_sum += pixels[idx + 2] as u64;
             air_count += 1;
         }
     }
-    for y in (sh * 5 / 8)..(sh * 7 / 8) {
-        for x in (sw / 5)..(sw * 4 / 5) {
-            let idx: usize = (y * sw + x) * 4;
+    for coord_y in (sh * 5 / 8)..(sh * 7 / 8) {
+        for coord_x in (stroke_width / 5)..(stroke_width * 4 / 5) {
+            let idx: usize = (coord_y * stroke_width + coord_x) * 4;
             assert_eq!(pixels[idx + 3], 255);
             water_red_sum += pixels[idx] as u64;
             water_blue_sum += pixels[idx + 2] as u64;
@@ -342,9 +342,9 @@ fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_
     let host: GameEngineHost = GameEngineHost::new(scene.clone(), 1.0 / 60.0);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 400).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
@@ -380,9 +380,9 @@ fn fluid_steady_state_performance_and_stability() {
         if let Some(lease) = scene.render_to_pooled_frame(640, 400, 1.0) {
             lease.release_now();
         }
-        let st: GyroLiquidStats = scene.stats();
-        total_sim_ms += st.get_sim_time_ms();
-        total_render_ms += st.get_render_time_ms();
+        let node_style: GyroLiquidStats = scene.stats();
+        total_sim_ms += node_style.get_sim_time_ms();
+        total_render_ms += node_style.get_render_time_ms();
     }
     let avg_sim_ms: f32 = total_sim_ms / (frames as f32);
     let avg_render_ms: f32 = total_render_ms / (frames as f32);
@@ -414,4 +414,70 @@ fn fluid_optical_renderer_scales_crisply_on_hidpi_viewports() {
     scene_3x.render(1.0, &mut ctx_3x);
     let w_3x: u32 = scene_3x.stats().get_render_width();
     assert!(w_3x > w_1x, "expected 3x render width {w_3x} > 1x {w_1x}");
+}
+
+#[test]
+fn fluid_ocean_renders_blazing_sun_glitter_and_origami_paper_boat() {
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..20_usize {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("ocean scene frame");
+    let rw: usize = lease.get_width() as usize;
+    let rh: usize = lease.get_height() as usize;
+    let pixels: &[u8] = lease.as_slice();
+    let mut sun_peak_luma: u8 = 0;
+    for py in (rh * 36 / 100)..(rh * 56 / 100) {
+        for px in (rw * 32 / 100)..(rw * 48 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let luma: u8 = ((pixels[idx] as u16 * 77
+                + pixels[idx + 1] as u16 * 150
+                + pixels[idx + 2] as u16 * 29)
+                >> 8) as u8;
+            if luma > sun_peak_luma {
+                sun_peak_luma = luma;
+            }
+        }
+    }
+    let mut glitter_pixels: usize = 0;
+    for py in (rh * 58 / 100)..(rh * 95 / 100) {
+        for px in (rw * 25 / 100)..(rw * 55 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let luma: u16 = (pixels[idx] as u16 * 77
+                + pixels[idx + 1] as u16 * 150
+                + pixels[idx + 2] as u16 * 29)
+                >> 8;
+            if luma >= 205 {
+                glitter_pixels += 1;
+            }
+        }
+    }
+    let mut boat_paper_pixels: usize = 0;
+    for py in (rh * 48 / 100)..(rh * 76 / 100) {
+        for px in (rw * 50 / 100)..(rw * 82 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let r_ch: u8 = pixels[idx];
+            let g_ch: u8 = pixels[idx + 1];
+            let b_ch: u8 = pixels[idx + 2];
+            if r_ch >= 145 && g_ch >= 140 && b_ch >= 130 && r_ch >= b_ch {
+                boat_paper_pixels += 1;
+            }
+        }
+    }
+    lease.release_now();
+    assert!(
+        sun_peak_luma >= 235,
+        "expected bright sunset sun peak, got {sun_peak_luma}"
+    );
+    assert!(
+        glitter_pixels >= 80,
+        "expected sparkling sun glitter ribbons, got {glitter_pixels}"
+    );
+    assert!(
+        boat_paper_pixels >= 400,
+        "expected visible 3D origami paper boat, got {boat_paper_pixels}"
+    );
 }

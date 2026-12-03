@@ -35,18 +35,29 @@ impl ShowcasePage {
     /// - `NodeId` - Mounted page root node handle.
     fn on_mount(&self, _node: NodeId) {
         let route: &str = self.get_route();
-        let st: &ShowcaseState = self.get_state();
-        let _: bool = st.get_lifecycle_mounts().update(|c: &mut u32| *c += 1);
-        let _: bool = st
+        let node_style: &ShowcaseState = self.get_state();
+        let _: bool = {
+            if let Some(mut updated_value) = (node_style.get_lifecycle_mounts()).try_get_untracked()
+            {
+                {
+                    let char_item: &mut u32 = &mut updated_value;
+                    *char_item += 1;
+                }
+                (node_style.get_lifecycle_mounts()).set(updated_value)
+            } else {
+                false
+            }
+        };
+        let _: bool = node_style
             .get_lifecycle_last_event()
             .set_if_changed(format!("MOUNT {route} (PageRetention::Freeze)"));
-        if !st.get_bg_frozen().get_untracked() {
+        if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                st.get_game_host().set_paused(false);
+                node_style.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
-                st.get_game3d_host().set_paused(false);
+                node_style.get_game3d_host().set_paused(false);
             } else if route == ROUTE_WATER {
-                st.get_water_host().set_paused(false);
+                node_style.get_water_host().set_paused(false);
             }
         }
     }
@@ -59,14 +70,14 @@ impl ShowcasePage {
     /// - `NodeId` - Mounted page root node handle.
     fn on_activate(&self, _node: NodeId) {
         let route: &str = self.get_route();
-        let st: &ShowcaseState = self.get_state();
-        if !st.get_bg_frozen().get_untracked() {
+        let node_style: &ShowcaseState = self.get_state();
+        if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                st.get_game_host().set_paused(false);
+                node_style.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
-                st.get_game3d_host().set_paused(false);
+                node_style.get_game3d_host().set_paused(false);
             } else if route == ROUTE_WATER {
-                st.get_water_host().set_paused(false);
+                node_style.get_water_host().set_paused(false);
             }
         }
     }
@@ -79,17 +90,29 @@ impl ShowcasePage {
     /// - `NodeId` - Frozen page root node handle.
     fn on_freeze(&self, _node: NodeId) {
         let route: &str = self.get_route();
-        let st: &ShowcaseState = self.get_state();
-        let _: bool = st.get_lifecycle_freezes().update(|c: &mut u32| *c += 1);
-        let _: bool = st
+        let node_style: &ShowcaseState = self.get_state();
+        let _: bool = {
+            if let Some(mut updated_value) =
+                (node_style.get_lifecycle_freezes()).try_get_untracked()
+            {
+                {
+                    let char_item: &mut u32 = &mut updated_value;
+                    *char_item += 1;
+                }
+                (node_style.get_lifecycle_freezes()).set(updated_value)
+            } else {
+                false
+            }
+        };
+        let _: bool = node_style
             .get_lifecycle_last_event()
             .set_if_changed(format!("FREEZE {route} (effects & engines suspended)"));
         if route == ROUTE_GAME {
-            st.get_game_host().set_paused(true);
+            node_style.get_game_host().set_paused(true);
         } else if route == ROUTE_GAME_3D {
-            st.get_game3d_host().set_paused(true);
+            node_style.get_game3d_host().set_paused(true);
         } else if route == ROUTE_WATER {
-            st.get_water_host().set_paused(true);
+            node_style.get_water_host().set_paused(true);
         }
     }
 
@@ -101,18 +124,30 @@ impl ShowcasePage {
     /// - `NodeId` - Resumed page root node handle.
     fn on_resume(&self, _node: NodeId) {
         let route: &str = self.get_route();
-        let st: &ShowcaseState = self.get_state();
-        let _: bool = st.get_lifecycle_resumes().update(|c: &mut u32| *c += 1);
-        let _: bool = st
+        let node_style: &ShowcaseState = self.get_state();
+        let _: bool = {
+            if let Some(mut updated_value) =
+                (node_style.get_lifecycle_resumes()).try_get_untracked()
+            {
+                {
+                    let char_item: &mut u32 = &mut updated_value;
+                    *char_item += 1;
+                }
+                (node_style.get_lifecycle_resumes()).set(updated_value)
+            } else {
+                false
+            }
+        };
+        let _: bool = node_style
             .get_lifecycle_last_event()
             .set_if_changed(format!("RESUME {route} (coalesced state synced)"));
-        if !st.get_bg_frozen().get_untracked() {
+        if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                st.get_game_host().set_paused(false);
+                node_style.get_game_host().set_paused(false);
             } else if route == ROUTE_GAME_3D {
-                st.get_game3d_host().set_paused(false);
+                node_style.get_game3d_host().set_paused(false);
             } else if route == ROUTE_WATER {
-                st.get_water_host().set_paused(false);
+                node_style.get_water_host().set_paused(false);
             }
         }
     }
@@ -124,14 +159,26 @@ impl ShowcasePage {
     /// - `&Self` - Page component reference.
     fn on_destroy(&self) {
         let route: &str = self.get_route();
-        let st: &ShowcaseState = self.get_state();
-        let _: bool = st.get_lifecycle_destroys().update(|c: &mut u32| *c += 1);
+        let node_style: &ShowcaseState = self.get_state();
+        let _: bool = {
+            if let Some(mut updated_value) =
+                (node_style.get_lifecycle_destroys()).try_get_untracked()
+            {
+                {
+                    let char_item: &mut u32 = &mut updated_value;
+                    *char_item += 1;
+                }
+                (node_style.get_lifecycle_destroys()).set(updated_value)
+            } else {
+                false
+            }
+        };
         if route == ROUTE_GAME {
-            st.get_game_host().set_paused(true);
+            node_style.get_game_host().set_paused(true);
         } else if route == ROUTE_GAME_3D {
-            st.get_game3d_host().set_paused(true);
+            node_style.get_game3d_host().set_paused(true);
         } else if route == ROUTE_WATER {
-            st.get_water_host().set_paused(true);
+            node_style.get_water_host().set_paused(true);
         }
     }
 

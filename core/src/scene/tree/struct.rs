@@ -139,6 +139,11 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) has_stale_hidden_dirty: bool,
+    /// Bounded queue of target nodes awaiting post-layout ancestor `ScrollView` viewport reveal.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) pending_scroll_into_view: Vec<NodeId>,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

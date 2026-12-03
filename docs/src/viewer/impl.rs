@@ -28,7 +28,7 @@ impl DocsViewerState {
         let _: bool = active_route.set_if_changed(initial_path.clone());
         let initial_toc_slug: String = site
             .find_by_route(&initial_path)
-            .and_then(|p: &DocPage| p.get_toc().first())
+            .and_then(|point_val: &DocPage| point_val.get_toc().first())
             .map(|it: &DocTocItem| it.get_slug().clone())
             .unwrap_or_default();
         let router: EuvRouter =
@@ -76,7 +76,7 @@ impl DocsViewerState {
         let current: DesignScheme = self.get_theme().get_scheme().get_untracked();
         let pos: usize = all
             .iter()
-            .position(|s: &DesignScheme| *s == current)
+            .position(|source_val: &DesignScheme| *source_val == current)
             .unwrap_or(0);
         let next: DesignScheme = all[(pos + 1) % all.len()];
         let _: bool = self.get_theme().get_scheme().set_if_changed(next);
@@ -180,13 +180,19 @@ impl DocsViewerState {
             return false;
         }
         let target: String = secret.to_string();
-        let _: bool = self
-            .get_unlocked_passwords()
-            .update(|list: &mut Vec<String>| {
-                if !list.iter().any(|existing: &String| existing == &target) {
-                    list.push(target);
+        let _: bool = {
+            if let Some(mut updated_value) = (self.get_unlocked_passwords()).try_get_untracked() {
+                {
+                    let list: &mut Vec<String> = &mut updated_value;
+                    if !list.iter().any(|existing: &String| existing == &target) {
+                        list.push(target);
+                    }
                 }
-            });
+                (self.get_unlocked_passwords()).set(updated_value)
+            } else {
+                false
+            }
+        };
         let snapshot: Vec<String> = self.get_unlocked_passwords().get_untracked();
         persist_unlocked_passwords(&snapshot);
         true
@@ -272,32 +278,39 @@ impl DocsViewerState {
         route: &str,
     ) -> (Option<EuvDocPagerLink>, Option<EuvDocPagerLink>) {
         let ordered: Vec<String> = self.ordered_routes();
-        let pos: Option<usize> = ordered.iter().position(|r: &String| r.as_str() == route);
+        let pos: Option<usize> = ordered
+            .iter()
+            .position(|text_value: &String| text_value.as_str() == route);
         let Some(idx) = pos else {
             return (None, None);
         };
         let prev: Option<EuvDocPagerLink> = if idx > 0 {
-            ordered.get(idx - 1).and_then(|r: &String| {
-                self.get_site().find_by_route(r).map(|p: &DocPage| {
-                    EuvDocPagerLink::new(
-                        p.get_route().clone(),
-                        p.get_title().clone(),
-                        p.get_section().clone(),
-                    )
-                })
+            ordered.get(idx - 1).and_then(|label_str: &String| {
+                self.get_site()
+                    .find_by_route(label_str)
+                    .map(|point_val: &DocPage| {
+                        EuvDocPagerLink::new(
+                            point_val.get_route().clone(),
+                            point_val.get_title().clone(),
+                            point_val.get_section().clone(),
+                        )
+                    })
             })
         } else {
             None
         };
-        let next: Option<EuvDocPagerLink> = ordered.get(idx + 1).and_then(|r: &String| {
-            self.get_site().find_by_route(r).map(|p: &DocPage| {
-                EuvDocPagerLink::new(
-                    p.get_route().clone(),
-                    p.get_title().clone(),
-                    p.get_section().clone(),
-                )
-            })
-        });
+        let next: Option<EuvDocPagerLink> =
+            ordered.get(idx + 1).and_then(|content_text: &String| {
+                self.get_site()
+                    .find_by_route(content_text)
+                    .map(|palette_val: &DocPage| {
+                        EuvDocPagerLink::new(
+                            palette_val.get_route().clone(),
+                            palette_val.get_title().clone(),
+                            palette_val.get_section().clone(),
+                        )
+                    })
+            });
         (prev, next)
     }
 
@@ -332,10 +345,10 @@ impl DocsViewerState {
                 self.get_site()
                     .get_pages()
                     .iter()
-                    .find(|p: &&DocPage| p.get_is_home())
+                    .find(|point_val: &&DocPage| point_val.get_is_home())
             })
             .or_else(|| self.get_site().get_pages().first())
-            .map(|p: &DocPage| p.get_route().clone())
+            .map(|palette_val: &DocPage| palette_val.get_route().clone())
             .unwrap_or_else(|| "/".to_string())
     }
 

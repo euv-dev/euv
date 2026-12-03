@@ -1,37 +1,38 @@
 use super::*;
 
-fn headless_app(w: u32, h: u32) -> App {
+fn headless_app(width_val: u32, height_val: u32) -> App {
     let mut win: WindowConfig = WindowConfig::default();
-    win.set_size(w, h).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    cfg.set_window(win);
-    App::headless(cfg).expect("headless app")
+    win.set_size(width_val, height_val)
+        .set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    App::headless(config_spec).expect("headless app")
 }
 
-fn mouse_ev(pt: Point) -> PointerEvent {
+fn mouse_ev(point_coords: Point) -> PointerEvent {
     PointerEvent::new(
         1,
         PointerDevice::Mouse,
-        pt,
+        point_coords,
         PointerButton::Primary,
         1.0,
         Modifiers::default(),
     )
 }
 
-fn click_at(app: &mut App, pt: Point) {
+fn click_at(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
-    let ev: PointerEvent = mouse_ev(pt);
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let cursor_point: PointerEvent = mouse_ev(point_coords);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, cursor_point));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, cursor_point));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, cursor_point));
     let _: FrameStats = app.step_frame().expect("step after click");
 }
 
-fn hover_at(app: &mut App, pt: Point) {
+fn hover_at(app: &mut App, point_coords: Point) {
     let wid: WindowId = app.get_window_state().get_id();
-    let ev: PointerEvent = mouse_ev(pt);
-    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    let cursor_point: PointerEvent = mouse_ev(point_coords);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, cursor_point));
     let _: FrameStats = app.step_frame().expect("step after hover");
 }
 
@@ -53,12 +54,12 @@ fn tick_anim(app: &mut App, total_secs: f32) {
 fn node_center(app: &App, nid: NodeId) -> Point {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let r: Rect = tree
+            let rect_bounds: Rect = tree
                 .node_screen_bounds(nid)
                 .unwrap_or_else(|| tree.get_node(nid).unwrap().get_layout_box().get_bounds());
             Point::new(
-                r.get_x() + r.get_width() * 0.5,
-                r.get_y() + r.get_height() * 0.5,
+                rect_bounds.get_x() + rect_bounds.get_width() * 0.5,
+                rect_bounds.get_y() + rect_bounds.get_height() * 0.5,
             )
         },
         Point::default(),
@@ -74,9 +75,10 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
             reset_reactive_runtime();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-            let p: ThemePalette = tokens.get_palette();
-            let g: ThemeGeometry = tokens.get_geometry();
-            let expected_concentric: f32 = concentric_radius(g.get_radius_lg(), CONTROL_INSET);
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
+            let expected_concentric: f32 =
+                concentric_radius(geometry.get_radius_lg(), CONTROL_INSET);
             let route_sig: Signal<String> = Signal::new("/home".to_string());
             let tab_sig: Signal<usize> = Signal::new(0);
             let bc_sig: Signal<usize> = Signal::new(1);
@@ -115,7 +117,7 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                         .active(bc_sig)
                         .mount();
                 let pg: NodeId = EuvPagination::new(page_sig, 5, tokens).mount();
-                let st: NodeId = EuvSteps::new(
+                let node_id: NodeId = EuvSteps::new(
                     vec![
                         "Draft".to_string(),
                         "Review".to_string(),
@@ -176,16 +178,17 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                 t_c.set(tb);
                 b_c.set(bn);
                 pg_c.set(pg);
-                st_c.set(st);
+                st_c.set(node_id);
                 dt_c.set(dt);
                 ds_c.set(ds);
+                let row_secondary_style: Style = style! {
+                    Width(Length::Px(360.0))
+                    Height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+                    Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+                };
                 let bnav_host: NodeId = view! {
                     row {
-                        style: {
-                            width: Length::Px(360.0)
-                            height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
-                            padding: Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5)
-                        }
+                        style: row_secondary_style
                         { bn }
                     }
                 };
@@ -195,7 +198,7 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                     .section(bnav_host)
                     .section(bc)
                     .section(pg)
-                    .section(st)
+                    .section(node_id)
                     .section(ac)
                     .section(tc)
                     .section(dt)
@@ -207,11 +210,12 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
             });
             let _: FrameStats = app.step_frame().expect("step 34-theme frame");
             let (_, _, sb_active_fg): (Color, Color, Color) =
-                EuvSidebarNav::item_colors(p, true, false);
-            let sb_active_bg: Color = blend_over(p.get_primary().with_alpha(24), p.get_card());
+                EuvSidebarNav::item_colors(palette, true, false);
+            let sb_active_bg: Color =
+                blend_over(palette.get_primary().with_alpha(24), palette.get_card());
             assert!(contrast_ratio(sb_active_fg, sb_active_bg) >= CONTRAST_MIN_TEXT);
             let (sb_hov_bg, _, sb_hov_fg): (Color, Color, Color) =
-                EuvSidebarNav::item_colors(p, false, true);
+                EuvSidebarNav::item_colors(palette, false, true);
             assert!(contrast_ratio(sb_hov_fg, sb_hov_bg) >= CONTRAST_MIN_TEXT);
             let (tab_bg, _, _, tab_fg): (Color, Color, Option<Shadow>, Color) =
                 EuvTabs::tab_colors(tokens, true, false);
@@ -219,9 +223,10 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
             let (tab_hov_bg, _, _, tab_hov_fg): (Color, Color, Option<Shadow>, Color) =
                 EuvTabs::tab_colors(tokens, false, true);
             assert!(contrast_ratio(tab_hov_fg, tab_hov_bg) >= CONTRAST_MIN_TEXT);
-            let (_, bn_active_fg): (Color, Color) = EuvBottomNav::tab_colors(p, true, false);
-            assert!(contrast_ratio(bn_active_fg, p.get_primary()) >= CONTRAST_MIN_TEXT);
-            let (bn_hov_bg, bn_hov_fg): (Color, Color) = EuvBottomNav::tab_colors(p, false, true);
+            let (_, bn_active_fg): (Color, Color) = EuvBottomNav::tab_colors(palette, true, false);
+            assert!(contrast_ratio(bn_active_fg, palette.get_primary()) >= CONTRAST_MIN_TEXT);
+            let (bn_hov_bg, bn_hov_fg): (Color, Color) =
+                EuvBottomNav::tab_colors(palette, false, true);
             assert!(contrast_ratio(bn_hov_fg, bn_hov_bg) >= CONTRAST_MIN_TEXT);
             let (done_bg, _, done_fg): (Color, Border, Color) = EuvSteps::step_colors(tokens, true);
             assert!(contrast_ratio(done_fg, done_bg) >= CONTRAST_MIN_TEXT);
@@ -250,7 +255,7 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                         .get_paint()
                         .get_radius()
                         .get_top_left();
-                    assert_eq!(tab_root_r, g.get_radius_lg());
+                    assert_eq!(tab_root_r, geometry.get_radius_lg());
                     let first_tab: NodeId = tree.first_child(tab_root).unwrap();
                     let first_tab_r: f32 = tree
                         .get_node(first_tab)
@@ -276,13 +281,13 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                     let pag_kids: Vec<NodeId> = tree.children_vec(pag_ref.get());
                     assert_eq!(pag_kids.len(), 3);
                     for kid in pag_kids.into_iter() {
-                        let h: f32 = tree
+                        let height_val: f32 = tree
                             .get_node(kid)
                             .unwrap()
                             .get_layout_box()
                             .get_bounds()
                             .get_height();
-                        assert!((h - g.get_control_sm()).abs() <= 0.5);
+                        assert!((height_val - geometry.get_control_sm()).abs() <= 0.5);
                     }
                     let dt_kids: Vec<NodeId> = tree.children_vec(doctoc_ref.get());
                     let dt_bar: NodeId = tree.first_child(dt_kids[1]).unwrap();
@@ -377,12 +382,12 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
                     let host_id: NodeId = tree.get_node(bn_id).unwrap().parent_id().unwrap();
                     let host_n: &SceneNode = tree.get_node(host_id).unwrap();
                     let host_b: Rect = host_n.get_layout_box().get_bounds();
-                    let bw: f32 = host_n.style_ref().get_paint().get_border().get_width();
+                    let border_width: f32 = host_n.style_ref().get_paint().get_border().get_width();
                     let inner_host: Rect = Rect::new(
-                        host_b.get_x() + bw,
-                        host_b.get_y() + bw,
-                        host_b.get_width() - bw * 2.0,
-                        host_b.get_height() - bw * 2.0,
+                        host_b.get_x() + border_width,
+                        host_b.get_y() + border_width,
+                        host_b.get_width() - border_width * 2.0,
+                        host_b.get_height() - border_width * 2.0,
                     );
                     let bn_kids: Vec<NodeId> = tree.children_vec(bn_id);
                     let track_kids: Vec<NodeId> = tree.children_vec(bn_kids[0]);
@@ -417,8 +422,8 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
         assert!((pill_r.get_height() - inner_pills[0].get_height()).abs() <= 0.5);
         let tab1_center: Point = node_center(&app, tab_cols[1]);
         hover_at(&mut app, tab1_center);
-        let p: ThemePalette = tokens.get_palette();
-        let expected_hov: SurfaceColors = p.surface(SurfaceRole::Accent);
+        let palette: ThemePalette = tokens.get_palette();
+        let expected_hov: SurfaceColors = palette.surface(SurfaceRole::Accent);
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 let col1_bg: Option<Color> = tree
@@ -455,8 +460,8 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     reset_reactive_runtime();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let g: ThemeGeometry = tokens.get_geometry();
-    let p: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
     assert_eq!(SHELL_TOPBAR_CONTROL_HEIGHT, 32.0);
     let route: Signal<String> = Signal::new("/".to_string());
     let pad_sig: Signal<Edges> = Signal::new(Edges::default());
@@ -472,17 +477,18 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
             EuvPage::new("Fluid".to_string(), "Full width".to_string(), tokens).mount();
         let capped: NodeId = EuvPage::new("Capped".to_string(), "Opt-in".to_string(), tokens)
             .style(style! {
-                max_width: Length::Px(720.0)
+                MaxWidth(Length::Px(720.0))
             })
             .mount();
         f_c.set(fluid);
         c_c.set(capped);
+        let column_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
         let content: NodeId = view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_MD
-                }
+                style: column_secondary_style
                 { fluid }
                 { capped }
             }
@@ -526,20 +532,20 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
     let checked_controls: usize = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut count: usize = 0;
-            for n in tree.get_nodes().iter() {
-                if !n.get_alive() {
+            for item_count in tree.get_nodes().iter() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let lbl: Option<&str> = n
+                let label_text: Option<&str> = item_count
                     .a11y_props_ref()
-                    .map(|a: &A11yProps| a.get_label().as_str());
-                if matches!(lbl, Some("Live FPS" | "Menu" | "Euv Studio")) {
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    let paint: PaintStyle = n.style_ref().get_paint();
+                    .map(|alpha_val: &A11yProps| alpha_val.get_label().as_str());
+                if matches!(label_text, Some("Live FPS" | "Menu" | "Euv Studio")) {
+                    let lay: LayoutStyle = item_count.style_ref().get_layout();
+                    let paint: PaintStyle = item_count.style_ref().get_paint();
                     assert_eq!(lay.get_height(), Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT));
-                    assert_eq!(paint.get_radius().get_top_left(), g.get_radius_md());
-                    assert_eq!(paint.background_color(), Some(p.get_background()));
-                    assert_eq!(paint.get_border().get_color(), p.get_border());
+                    assert_eq!(paint.get_radius().get_top_left(), geometry.get_radius_md());
+                    assert_eq!(paint.background_color(), Some(palette.get_background()));
+                    assert_eq!(paint.get_border().get_color(), palette.get_border());
                     count += 1;
                 }
             }
@@ -574,18 +580,19 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
             let mut m_btn: NodeId = NodeId::default();
             let mut p_id: NodeId = NodeId::default();
             let mut g_id: NodeId = NodeId::default();
-            for (idx, n) in tree.get_nodes().iter().enumerate() {
-                if !n.get_alive() {
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
                     continue;
                 }
-                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
-                if n.a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == "Menu")
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                if item_count
+                    .a11y_props_ref()
+                    .is_some_and(|alpha_val: &A11yProps| alpha_val.get_label() == "Menu")
                 {
                     m_btn = nid;
                 }
-                if matches!(n.get_kind(), NodeKind::Portal)
-                    && n.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
+                if matches!(item_count.get_kind(), NodeKind::Portal)
+                    && item_count.style_ref().get_layout().get_z_index() == Z_INDEX_DRAWER
                 {
                     p_id = nid;
                     let panel: NodeId = tree.first_child(nid).unwrap();
@@ -604,10 +611,10 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     tick_anim(&mut app, 0.40);
     let (open_disp, open_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).unwrap().get_style();
+            let computed_style: Style = tree.get_node(portal_id).unwrap().get_style();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                computed_style.get_layout().get_display(),
+                computed_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::None),
@@ -617,10 +624,10 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     click_at(&mut app, Point::new(360.0, 420.0));
     let (closing_disp, closing_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).unwrap().get_style();
+            let element_style: Style = tree.get_node(portal_id).unwrap().get_style();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                element_style.get_layout().get_display(),
+                element_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::Auto),
@@ -647,10 +654,10 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     tick_anim(&mut app, 0.40);
     let (reopen_disp, reopen_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).unwrap().get_style();
+            let resolved_style: Style = tree.get_node(portal_id).unwrap().get_style();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                resolved_style.get_layout().get_display(),
+                resolved_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::None),
@@ -668,10 +675,10 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
     let _: FrameStats = app.step_frame().expect("step drag release");
     let (drag_disp, drag_pe): (Display, PointerEvents) = app.get_scene().with_read(
         |tree: &SceneTree| {
-            let st: Style = tree.get_node(portal_id).unwrap().get_style();
+            let node_style: Style = tree.get_node(portal_id).unwrap().get_style();
             (
-                st.get_layout().get_display(),
-                st.get_paint().get_pointer_events(),
+                node_style.get_layout().get_display(),
+                node_style.get_paint().get_pointer_events(),
             )
         },
         (Display::None, PointerEvents::Auto),
@@ -744,7 +751,7 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         )
         .active(bc_sig)
         .mount();
-        let st: NodeId = EuvSteps::new(
+        let node_id: NodeId = EuvSteps::new(
             vec!["Step1".to_string(), "Step2".to_string()],
             step_sig,
             init_tokens,
@@ -784,32 +791,34 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         tb_c.set(tb);
         bn_c.set(bn);
         bc_c.set(bc);
-        st_c.set(st);
+        st_c.set(node_id);
         ac_c.set(ac);
         tc_c.set(tc);
         dt_c.set(dt);
         ds_c.set(ds);
+        let row_style: Style = style! {
+            Width(Length::Px(320.0))
+            Height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+            Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+        };
         let bn_host: NodeId = view! {
             row {
-                style: {
-                    width: Length::Px(320.0)
-                    height: Length::Px(SHELL_BOTTOM_NAV_HEIGHT)
-                    padding: Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5)
-                }
+                style: row_style
                 { bn }
             }
         };
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 { sb }
                 { tb }
                 { bn_host }
                 { bc }
-                { st }
+                { node_id }
                 { ac }
                 { tc }
                 { dt }
@@ -975,14 +984,15 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
             let toc_kids: Vec<NodeId> = tree.children_vec(tc_ref.get());
             let toc_row1: NodeId = toc_kids[2];
             let toc_lbl1: NodeId = tree.first_child(toc_row1).unwrap();
-            let accent_surf: SurfaceColors = live_p.surface(SurfaceRole::Accent);
+            let nav_active_surf: SurfaceColors =
+                live_p.interaction_colors(InteractionRole::NavItem, true, false, false);
             assert_eq!(
                 tree.get_node(toc_row1)
                     .unwrap()
                     .style_ref()
                     .get_paint()
                     .background_color(),
-                Some(accent_surf.get_bg())
+                Some(nav_active_surf.get_bg())
             );
             assert_eq!(
                 tree.get_node(toc_lbl1)
@@ -990,7 +1000,7 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
                     .style_ref()
                     .get_text()
                     .get_color(),
-                accent_surf.get_fg()
+                nav_active_surf.get_fg()
             );
             let dt_kids: Vec<NodeId> = tree.children_vec(dt_ref.get());
             let dt_bar1: NodeId = tree.first_child(dt_kids[2]).unwrap();
@@ -1076,14 +1086,14 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .find_map(|n: &SceneNode| {
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    if n.get_alive()
+                .find_map(|scene_node: &SceneNode| {
+                    let lay: LayoutStyle = scene_node.style_ref().get_layout();
+                    if scene_node.get_alive()
                         && lay.get_position() == Position::Fixed
                         && lay.get_z_index() == Z_INDEX_CHROME
                         && lay.get_display() != Display::None
                     {
-                        Some(n.get_layout_box().get_bounds().get_width())
+                        Some(scene_node.get_layout_box().get_bounds().get_width())
                     } else {
                         None
                     }
@@ -1100,9 +1110,9 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .find_map(|n: &SceneNode| {
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    if n.get_alive()
+                .find_map(|target_node: &SceneNode| {
+                    let lay: LayoutStyle = target_node.style_ref().get_layout();
+                    if target_node.get_alive()
                         && lay.get_position() == Position::Fixed
                         && lay.get_z_index() == Z_INDEX_CHROME
                     {
@@ -1122,13 +1132,13 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
         |tree: &SceneTree| {
             tree.get_nodes()
                 .iter()
-                .find_map(|n: &SceneNode| {
-                    let lay: LayoutStyle = n.style_ref().get_layout();
-                    if n.get_alive()
+                .find_map(|node_entry: &SceneNode| {
+                    let lay: LayoutStyle = node_entry.style_ref().get_layout();
+                    if node_entry.get_alive()
                         && lay.get_position() == Position::Fixed
                         && lay.get_z_index() == Z_INDEX_CHROME
                     {
-                        Some(n.get_layout_box().get_bounds().get_width())
+                        Some(node_entry.get_layout_box().get_bounds().get_width())
                     } else {
                         None
                     }

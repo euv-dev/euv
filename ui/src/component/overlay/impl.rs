@@ -17,9 +17,9 @@ impl EuvModal {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
-        let card_s: SurfaceColors = p.surface(SurfaceRole::Card);
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
+        let card_s: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let open: Signal<bool> = self.get_open();
         let body: NodeId = self.get_body();
         let Self { title, .. } = self;
@@ -35,61 +35,64 @@ impl EuvModal {
         );
         let mut dialog: NodeId = NodeId::default();
         let mut title_node: NodeId = NodeId::default();
+        let portal_secondary_style: Style = style! {
+            Position::Fixed
+            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width(Length::Percent(100.0))
+            Height(Length::Percent(100.0))
+            Padding(init_safe_pad)
+            JustifyContent::Center
+            AlignItems::Center
+            Background(theme_palette.get_overlay())
+            if init_open { PointerEvents::Auto } else { PointerEvents::None }
+            StopScrollPropagation(true)
+            ZIndex(Z_INDEX_MODAL)
+            if init_open { Display::Flex } else { Display::None }
+        };
+        let column_style: Style = style! {
+            Width(Length::Percent(92.0))
+            MaxWidth(Length::Px(460.0))
+            MaxHeight(Length::Percent(82.0))
+            Padding(Edges::all(SPACE_XL))
+            Gap(SPACE_MD)
+            Background(card_s.get_bg())
+            Border::new(geometry.get_border_width(), card_s.get_border())
+            Radius(geometry.get_radius_xl())
+            Overflow::Hidden
+            geometry.get_shadow_lg()
+        };
+        let text_secondary_style: Style = style! {
+            Width(Length::Percent(100.0))
+            FontSize(geometry.get_font_heading())
+            FontWeight::Bold
+            TextColor(card_s.get_fg())
+        };
         let backdrop: NodeId = view! {
             portal {
-                style: {
-                    position: Position::Fixed
-                    inset: (Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    width: Length::Percent(100.0)
-                    height: Length::Percent(100.0)
-                    padding: init_safe_pad
-                    justify: JustifyContent::Center
-                    align: AlignItems::Center
-                    background: p.get_overlay()
-                    pointer_events: if init_open { PointerEvents::Auto } else { PointerEvents::None }
-                    stop_scroll_propagation: true
-                    z_index: Z_INDEX_MODAL
-                    display: if init_open { Display::Flex } else { Display::None }
-                }
+                style: portal_secondary_style
                 column {
                     node_ref: dialog
-                    style: {
-                        width: Length::Percent(92.0)
-                        max_width: Length::Px(460.0)
-                        max_height: Length::Percent(82.0)
-                        padding: Edges::all(SPACE_XL)
-                        gap: SPACE_MD
-                        background: card_s.get_bg()
-                        border: (g.get_border_width(), card_s.get_border())
-                        radius: g.get_radius_xl()
-                        overflow: Overflow::Hidden
-                        shadow: g.get_shadow_lg()
-                    }
+                    style: column_style
                     role: A11yRole::Dialog
                     a11y_label: title_owned.clone()
                     text {
                         node_ref: title_node
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: g.get_font_heading()
-                            font_weight: FontWeight::Bold
-                            color: card_s.get_fg()
-                        }
+                        style: text_secondary_style
                         { title_owned }
                     }
                     { body }
                 }
             }
         };
-        ctx.on_click(backdrop, move |ev: &UiEvent| {
-            if ev.get_target() == backdrop {
+        ctx.on_click(backdrop, move |ui_event: &UiEvent| {
+            if ui_event.get_target() == backdrop {
                 let _: bool = open.set_if_changed(false);
             }
         });
         for key_target in [backdrop, dialog].into_iter() {
-            ctx.on_key(key_target, move |ev: &UiEvent| {
+            ctx.on_key(key_target, move |interaction_event: &UiEvent| {
                 if matches!(
-                    ev.get_kind(),
+                    interaction_event.get_kind(),
                     UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open.get_untracked()
                 {
@@ -106,17 +109,17 @@ impl EuvModal {
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
             let _: Effect = Effect::new(move || {
-                let s: SafeAreaInsets = safe_sig.get();
+                let safe_area: SafeAreaInsets = safe_sig.get();
                 let next_pad: Edges = Edges::new(
-                    s.get_top().max(0.0),
-                    s.get_right().max(0.0),
-                    s.get_bottom().max(0.0),
-                    s.get_left().max(0.0),
+                    safe_area.get_top().max(0.0),
+                    safe_area.get_right().max(0.0),
+                    safe_area.get_bottom().max(0.0),
+                    safe_area.get_left().max(0.0),
                 );
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(backdrop) {
-                            n.get_mut_style().get_mut_layout().set_padding(next_pad);
+                        if let Some(node) = tree.get_node_mut(backdrop) {
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
                             tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     },
@@ -134,14 +137,16 @@ impl EuvModal {
                 let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
                 handle_theme.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(backdrop) {
-                            n.get_mut_style()
+                        if let Some(item_count) = tree.get_node_mut(backdrop) {
+                            item_count
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(live_p.get_overlay()));
                             tree.mark_dirty(backdrop, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(dialog) {
-                            n.get_mut_style()
+                        if let Some(node_entry) = tree.get_node_mut(dialog) {
+                            node_entry
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(live_card.get_bg()))
                                 .set_border(Border::new(
@@ -151,8 +156,9 @@ impl EuvModal {
                                 .set_shadow(Some(live_g.get_shadow_lg()));
                             tree.mark_dirty(dialog, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(title_node) {
-                            n.get_mut_style()
+                        if let Some(normal_vec) = tree.get_node_mut(title_node) {
+                            normal_vec
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_card.get_fg());
                             tree.mark_dirty(title_node, DIRTY_PAINT);
@@ -171,12 +177,16 @@ impl EuvModal {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             let was_visible: bool =
-                                tree.get_node(backdrop).is_some_and(|n: &SceneNode| {
-                                    n.style_ref().get_layout().get_display() != Display::None
-                                });
+                                tree.get_node(backdrop)
+                                    .is_some_and(|scene_node: &SceneNode| {
+                                        scene_node.style_ref().get_layout().get_display()
+                                            != Display::None
+                                    });
                             let start_bg_op: f32 = if was_visible {
                                 tree.get_node(backdrop)
-                                    .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                    .map(|target_node: &SceneNode| {
+                                        target_node.style_ref().get_paint().get_opacity()
+                                    })
                                     .unwrap_or(0.0)
                             } else {
                                 0.0
@@ -184,14 +194,16 @@ impl EuvModal {
                             let (dlg_op, dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32, f32) =
                                 if was_visible {
                                     tree.get_node(dialog)
-                                        .map(|n: &SceneNode| {
-                                            let pt: PaintStyle = n.style_ref().get_paint();
-                                            let tr: Transform2D = pt.get_transform();
+                                        .map(|total_len: &SceneNode| {
+                                            let paint_style: PaintStyle =
+                                                total_len.style_ref().get_paint();
+                                            let transform_val: Transform2D =
+                                                paint_style.get_transform();
                                             (
-                                                pt.get_opacity(),
-                                                tr.get_translate_x(),
-                                                tr.get_translate_y(),
-                                                tr.get_scale_x(),
+                                                paint_style.get_opacity(),
+                                                transform_val.get_translate_x(),
+                                                transform_val.get_translate_y(),
+                                                transform_val.get_scale_x(),
                                             )
                                         })
                                         .unwrap_or((0.0, 0.0, 18.0, 0.93))
@@ -199,10 +211,11 @@ impl EuvModal {
                                     (0.0, 0.0, 18.0, 0.93)
                                 };
                             tree.cancel_subtree_transitions(backdrop);
-                            if let Some(n) = tree.get_node_mut(backdrop) {
-                                let st: &mut Style = n.get_mut_style();
-                                st.get_mut_layout().set_display(Display::Flex);
-                                st.get_mut_paint()
+                            if let Some(item_count_primary) = tree.get_node_mut(backdrop) {
+                                let computed_style: &mut Style = item_count_primary.get_mut_style();
+                                computed_style.get_mut_layout().set_display(Display::Flex);
+                                computed_style
+                                    .get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
                                     .set_transform(Transform2D::default());
                             }
@@ -232,13 +245,16 @@ impl EuvModal {
                 } else {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(backdrop).is_none_or(|n: &SceneNode| {
-                                    n.style_ref().get_layout().get_display() == Display::None
-                                });
+                            let is_hidden: bool = tree.get_node(backdrop).is_none_or(
+                                |scene_node_primary: &SceneNode| {
+                                    scene_node_primary.style_ref().get_layout().get_display()
+                                        == Display::None
+                                },
+                            );
                             if is_hidden {
-                                if let Some(n) = tree.get_node_mut(backdrop) {
-                                    n.get_mut_style()
+                                if let Some(item_count_secondary) = tree.get_node_mut(backdrop) {
+                                    item_count_secondary
+                                        .get_mut_style()
                                         .get_mut_paint()
                                         .set_pointer_events(PointerEvents::None);
                                 }
@@ -246,24 +262,29 @@ impl EuvModal {
                             }
                             let cur_bg_op: f32 = tree
                                 .get_node(backdrop)
-                                .map(|n: &SceneNode| n.style_ref().get_paint().get_opacity())
+                                .map(|scene_node_secondary: &SceneNode| {
+                                    scene_node_secondary.style_ref().get_paint().get_opacity()
+                                })
                                 .unwrap_or(1.0);
                             let (dlg_op, dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32, f32) = tree
                                 .get_node(dialog)
-                                .map(|n: &SceneNode| {
-                                    let pt: PaintStyle = n.style_ref().get_paint();
-                                    let tr: Transform2D = pt.get_transform();
+                                .map(|scene_node_next: &SceneNode| {
+                                    let node_paint_style: PaintStyle =
+                                        scene_node_next.style_ref().get_paint();
+                                    let object_transform: Transform2D =
+                                        node_paint_style.get_transform();
                                     (
-                                        pt.get_opacity(),
-                                        tr.get_translate_x(),
-                                        tr.get_translate_y(),
-                                        tr.get_scale_x(),
+                                        node_paint_style.get_opacity(),
+                                        object_transform.get_translate_x(),
+                                        object_transform.get_translate_y(),
+                                        object_transform.get_scale_x(),
                                     )
                                 })
                                 .unwrap_or((1.0, 0.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(backdrop);
-                            if let Some(n) = tree.get_node_mut(backdrop) {
-                                n.get_mut_style()
+                            if let Some(item_count_next) = tree.get_node_mut(backdrop) {
+                                item_count_next
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None);
                                 tree.mark_dirty(backdrop, DIRTY_PAINT);
@@ -347,10 +368,10 @@ impl EuvToast {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let geometry: ThemeGeometry = init_tok.get_geometry();
         let tone: EuvTone = self.get_tone();
-        let init_surface: SurfaceColors = Self::surface_colors(p, tone);
+        let init_surface: SurfaceColors = Self::surface_colors(theme_palette, tone);
         let visible: Signal<bool> = self.get_visible();
         let Self { message, .. } = self;
         let message_owned: String = message.clone();
@@ -358,36 +379,33 @@ impl EuvToast {
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
         let mut msg_node: NodeId = NodeId::default();
+        let portal_style: Style = style! {
+            FlexDirection::Row
+            AlignItems::Center
+            if init_vis { Display::Flex } else { Display::None }
+            Position::Fixed
+            Inset(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None)
+            Padding(Edges::symmetric(SPACE_SM, SPACE_LG))
+            Background(init_surface.get_bg())
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
+            geometry.get_shadow_md()
+            PointerEvents::None
+            ZIndex(Z_INDEX_TOAST)
+        };
+        let text_style: Style = style! {
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(init_surface.get_fg())
+        };
         let toast: NodeId = view! {
             portal {
-                style: {
-                    Style::default().row()
-                    align: AlignItems::Center
-                    display: if init_vis { Display::Flex } else { Display::None }
-                    position: Position::Fixed
-                    inset: (
-                        None,
-                        Some(SPACE_LG + init_safe.get_right()),
-                        Some(SPACE_LG + init_safe.get_bottom()),
-                        None
-                    )
-                    padding: Edges::symmetric(SPACE_SM, SPACE_LG)
-                    background: init_surface.get_bg()
-                    radius: g.get_radius_md()
-                    overflow: Overflow::Hidden
-                    shadow: g.get_shadow_md()
-                    pointer_events: PointerEvents::None
-                    z_index: Z_INDEX_TOAST
-                }
+                style: portal_style
                 role: A11yRole::Alert
                 a11y_label: message_owned.clone()
                 text {
                     node_ref: msg_node
-                    style: {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: init_surface.get_fg()
-                    }
+                    style: text_style
                     { message_owned }
                 }
             }
@@ -409,15 +427,17 @@ impl EuvToast {
                 let live_shadow: Shadow = tok.get_geometry().get_shadow_md();
                 handle_theme.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(toast) {
-                            n.get_mut_style()
+                        if let Some(item_count) = tree.get_node_mut(toast) {
+                            item_count
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(live_surface.get_bg()))
                                 .set_shadow(Some(live_shadow));
                             tree.mark_dirty(toast, DIRTY_PAINT);
                         }
-                        if let Some(n) = tree.get_node_mut(msg_node) {
-                            n.get_mut_style()
+                        if let Some(node_entry) = tree.get_node_mut(msg_node) {
+                            node_entry
+                                .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_surface.get_fg());
                             tree.mark_dirty(msg_node, DIRTY_PAINT);
@@ -430,8 +450,9 @@ impl EuvToast {
                 let safe: SafeAreaInsets = safe_sig.get();
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(n) = tree.get_node_mut(toast) {
-                            n.get_mut_style()
+                        if let Some(normal_vec) = tree.get_node_mut(toast) {
+                            normal_vec
+                                .get_mut_style()
                                 .get_mut_layout()
                                 .set_right(Some(SPACE_LG + safe.get_right()))
                                 .set_bottom(Some(SPACE_LG + safe.get_bottom()));
@@ -452,19 +473,22 @@ impl EuvToast {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             let was_shown: bool =
-                                tree.get_node(toast).is_some_and(|n: &SceneNode| {
-                                    n.style_ref().get_layout().get_display() != Display::None
+                                tree.get_node(toast).is_some_and(|scene_node: &SceneNode| {
+                                    scene_node.style_ref().get_layout().get_display()
+                                        != Display::None
                                 });
-                            let (op, tx, ty, sc): (f32, f32, f32, f32) = if was_shown {
+                            let (op, tx, ty, scale_factor): (f32, f32, f32, f32) = if was_shown {
                                 tree.get_node(toast)
-                                    .map(|n: &SceneNode| {
-                                        let pt: PaintStyle = n.style_ref().get_paint();
-                                        let tr: Transform2D = pt.get_transform();
+                                    .map(|target_node: &SceneNode| {
+                                        let paint_style: PaintStyle =
+                                            target_node.style_ref().get_paint();
+                                        let transform_val: Transform2D =
+                                            paint_style.get_transform();
                                         (
-                                            pt.get_opacity(),
-                                            tr.get_translate_x(),
-                                            tr.get_translate_y(),
-                                            tr.get_scale_x(),
+                                            paint_style.get_opacity(),
+                                            transform_val.get_translate_x(),
+                                            transform_val.get_translate_y(),
+                                            transform_val.get_scale_x(),
                                         )
                                     })
                                     .unwrap_or((0.0, 0.0, 22.0, 0.92))
@@ -472,8 +496,9 @@ impl EuvToast {
                                 (0.0, 0.0, 22.0, 0.92)
                             };
                             tree.cancel_subtree_transitions(toast);
-                            if let Some(n) = tree.get_node_mut(toast) {
-                                n.get_mut_style()
+                            if let Some(total_len) = tree.get_node_mut(toast) {
+                                total_len
+                                    .get_mut_style()
                                     .get_mut_layout()
                                     .set_display(Display::Flex);
                             }
@@ -489,7 +514,7 @@ impl EuvToast {
                                     motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
-                                .with_scale(sc, 1.0)
+                                .with_scale(scale_factor, 1.0)
                                 .with_easing(MOTION_EASE_ENTER),
                             );
                         },
@@ -498,23 +523,27 @@ impl EuvToast {
                 } else {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(toast).is_none_or(|n: &SceneNode| {
-                                    n.style_ref().get_layout().get_display() == Display::None
-                                });
+                            let is_hidden: bool = tree.get_node(toast).is_none_or(
+                                |scene_node_primary: &SceneNode| {
+                                    scene_node_primary.style_ref().get_layout().get_display()
+                                        == Display::None
+                                },
+                            );
                             if is_hidden {
                                 return;
                             }
-                            let (op, tx, ty, sc): (f32, f32, f32, f32) = tree
+                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) = tree
                                 .get_node(toast)
-                                .map(|n: &SceneNode| {
-                                    let pt: PaintStyle = n.style_ref().get_paint();
-                                    let tr: Transform2D = pt.get_transform();
+                                .map(|scene_node_secondary: &SceneNode| {
+                                    let node_paint_style: PaintStyle =
+                                        scene_node_secondary.style_ref().get_paint();
+                                    let object_transform: Transform2D =
+                                        node_paint_style.get_transform();
                                     (
-                                        pt.get_opacity(),
-                                        tr.get_translate_x(),
-                                        tr.get_translate_y(),
-                                        tr.get_scale_x(),
+                                        node_paint_style.get_opacity(),
+                                        object_transform.get_translate_x(),
+                                        object_transform.get_translate_y(),
+                                        object_transform.get_scale_x(),
                                     )
                                 })
                                 .unwrap_or((1.0, 0.0, 0.0, 1.0));
@@ -529,7 +558,7 @@ impl EuvToast {
                                     motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
-                                .with_scale(sc, 0.94)
+                                .with_scale(dpi_scale, 0.94)
                                 .with_easing(MOTION_EASE_EXIT),
                             );
                         },

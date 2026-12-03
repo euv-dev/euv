@@ -14,11 +14,11 @@ fn strip_mermaid_comment(line: &str) -> &str {
     let mut in_quotes: bool = false;
     let mut idx: usize = 0;
     while idx < bytes.len() {
-        let b: u8 = bytes[idx];
-        if b == MERMAID_BYTE_DQUOTE {
+        let blue_val: u8 = bytes[idx];
+        if blue_val == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
         } else if !in_quotes
-            && b == MERMAID_BYTE_PERCENT
+            && blue_val == MERMAID_BYTE_PERCENT
             && idx + 1 < bytes.len()
             && bytes[idx + 1] == MERMAID_BYTE_PERCENT
         {
@@ -43,12 +43,15 @@ pub fn parse_mermaid_diagram(source: &str) -> MermaidDiagram {
     let raw_lines: Vec<&str> = source
         .lines()
         .map(strip_mermaid_comment)
-        .filter(|l: &&str| !l.trim().is_empty())
+        .filter(|line_item: &&str| !line_item.trim().is_empty())
         .collect();
-    let lines: Vec<&str> = raw_lines.iter().map(|l: &&str| l.trim()).collect();
+    let lines: Vec<&str> = raw_lines
+        .iter()
+        .map(|left_val: &&str| left_val.trim())
+        .collect();
     let header_low: String = lines
         .first()
-        .map(|l: &&str| l.to_ascii_lowercase())
+        .map(|length_val: &&str| length_val.to_ascii_lowercase())
         .unwrap_or_default();
     if header_low.starts_with(MERMAID_KW_SEQUENCE) {
         MermaidDiagram::Sequence(parse_mermaid_sequence(&lines))
@@ -96,9 +99,9 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
             } else {
                 28.0
             };
-            let w: f32 = ((p_cnt as f32) * 172.0 + 76.0).max(400.0);
-            let h: f32 = ((m_cnt as f32) * 48.0 + 168.0 + extra_h).max(210.0);
-            Size::new(w, h)
+            let width_val: f32 = ((p_cnt as f32) * 172.0 + 76.0).max(400.0);
+            let height_val: f32 = ((m_cnt as f32) * 48.0 + 168.0 + extra_h).max(210.0);
+            Size::new(width_val, height_val)
         }
         MermaidDiagram::Class(cls) => {
             let cols: usize = cls.get_classes().len().clamp(1, 3);
@@ -106,15 +109,16 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
             let max_members: usize = cls
                 .get_classes()
                 .iter()
-                .map(|c: &MermaidClassBox| {
-                    c.get_members().len() + usize::from(!c.get_stereotype().is_empty())
+                .map(|char_item: &MermaidClassBox| {
+                    char_item.get_members().len()
+                        + usize::from(!char_item.get_stereotype().is_empty())
                 })
                 .max()
                 .unwrap_or(2);
             let box_h: f32 = 46.0 + (max_members as f32) * 18.0;
-            let w: f32 = ((cols as f32) * 246.0 + 60.0).max(400.0);
-            let h: f32 = ((rows as f32) * (box_h + 58.0) + 56.0).max(210.0);
-            Size::new(w, h)
+            let span_width: f32 = ((cols as f32) * 246.0 + 60.0).max(400.0);
+            let span_height: f32 = ((rows as f32) * (box_h + 58.0) + 56.0).max(210.0);
+            Size::new(span_width, span_height)
         }
         MermaidDiagram::Er(er) => {
             let cols: usize = er.get_entities().len().clamp(1, 3);
@@ -122,18 +126,18 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
             let max_attr: usize = er
                 .get_entities()
                 .iter()
-                .map(|e: &MermaidErEntity| e.get_attributes().len())
+                .map(|event_ref: &MermaidErEntity| event_ref.get_attributes().len())
                 .max()
                 .unwrap_or(2);
             let box_h: f32 = 44.0 + (max_attr as f32) * 18.0;
-            let w: f32 = ((cols as f32) * 260.0 + 64.0).max(400.0);
-            let h: f32 = ((rows as f32) * (box_h + 58.0) + 56.0).max(210.0);
-            Size::new(w, h)
+            let weight_val: f32 = ((cols as f32) * 260.0 + 64.0).max(400.0);
+            let half_extent: f32 = ((rows as f32) * (box_h + 58.0) + 56.0).max(210.0);
+            Size::new(weight_val, half_extent)
         }
         MermaidDiagram::Pie(pie) => {
             let legend_h: f32 = (pie.get_slices().len().max(1) as f32) * 26.0 + 72.0;
-            let h: f32 = legend_h.max(250.0);
-            Size::new(560.0, h)
+            let height_val_primary: f32 = legend_h.max(250.0);
+            Size::new(560.0, height_val_primary)
         }
         MermaidDiagram::Gantt(gantt) => {
             let row_cnt: usize = gantt.get_tasks().len().max(1);
@@ -145,44 +149,45 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
                     last_sec = task.get_section().as_str();
                 }
             }
-            let h: f32 = ((row_cnt as f32) * 32.0 + (sec_cnt as f32) * 26.0 + 96.0).max(180.0);
-            Size::new(680.0, h)
+            let height_val_secondary: f32 =
+                ((row_cnt as f32) * 32.0 + (sec_cnt as f32) * 26.0 + 96.0).max(180.0);
+            Size::new(680.0, height_val_secondary)
         }
         MermaidDiagram::Timeline(tl) => {
             let cols: usize = tl.get_events().len().max(1);
             let max_items: usize = tl
                 .get_events()
                 .iter()
-                .map(|e: &MermaidTimelineEvent| e.get_items().len())
+                .map(|error_val: &MermaidTimelineEvent| error_val.get_items().len())
                 .max()
                 .unwrap_or(1);
-            let w: f32 = ((cols as f32) * 186.0 + 56.0).max(420.0);
-            let h: f32 = (128.0 + (max_items as f32) * 34.0).max(210.0);
-            Size::new(w, h)
+            let width_val_primary: f32 = ((cols as f32) * 186.0 + 56.0).max(420.0);
+            let height_val_next: f32 = (128.0 + (max_items as f32) * 34.0).max(210.0);
+            Size::new(width_val_primary, height_val_next)
         }
         MermaidDiagram::Mindmap(mm) => {
             let max_depth: usize = mm
                 .get_nodes()
                 .iter()
-                .map(|n: &MermaidMindmapNode| n.get_depth())
+                .map(|item_count: &MermaidMindmapNode| item_count.get_depth())
                 .max()
                 .unwrap_or(1);
             let leaves: usize = mm.get_nodes().len().max(1);
-            let w: f32 = (((max_depth + 1) as f32) * 188.0 + 64.0).max(420.0);
-            let h: f32 = ((leaves as f32) * 40.0 + 64.0).max(200.0);
-            Size::new(w, h)
+            let width_val_secondary: f32 = (((max_depth + 1) as f32) * 188.0 + 64.0).max(420.0);
+            let height_val_alt: f32 = ((leaves as f32) * 40.0 + 64.0).max(200.0);
+            Size::new(width_val_secondary, height_val_alt)
         }
         MermaidDiagram::XyChart(xy) => {
             let cols: usize = xy.get_x_labels().len().max(4);
-            let w: f32 = ((cols as f32) * 76.0 + 136.0).max(480.0);
-            Size::new(w, 300.0)
+            let width_val_next: f32 = ((cols as f32) * 76.0 + 136.0).max(480.0);
+            Size::new(width_val_next, 300.0)
         }
         MermaidDiagram::GitGraph(git) => {
             let c_cnt: usize = git.get_commits().len().max(1);
             let b_cnt: usize = git.get_branches().len().max(1);
-            let w: f32 = ((c_cnt as f32) * 78.0 + 148.0).max(420.0);
-            let h: f32 = ((b_cnt as f32) * 50.0 + 76.0).max(170.0);
-            Size::new(w, h)
+            let width_val_alt: f32 = ((c_cnt as f32) * 78.0 + 148.0).max(420.0);
+            let height_val_inner: f32 = ((b_cnt as f32) * 50.0 + 76.0).max(170.0);
+            Size::new(width_val_alt, height_val_inner)
         }
     }
 }
@@ -198,11 +203,11 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
 pub fn draw_mermaid_diagram(
     diagram: &MermaidDiagram,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
 ) {
     let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
-    dl.push(DrawCommand::FillRoundedRect {
+    display_list.push(DrawCommand::FillRoundedRect {
         rect: bounds,
         color: eva.get_background(),
         radius: CornerRadius::all(0.0),
@@ -210,17 +215,17 @@ pub fn draw_mermaid_diagram(
     });
     match diagram {
         MermaidDiagram::Flowchart(fc) | MermaidDiagram::State(fc) => {
-            draw_flowchart(fc, bounds, dl, tokens, eva);
+            draw_flowchart(fc, bounds, display_list, tokens, eva);
         }
-        MermaidDiagram::Sequence(seq) => draw_sequence(seq, bounds, dl, tokens, eva),
-        MermaidDiagram::Class(cls) => draw_class_diagram(cls, bounds, dl, tokens, eva),
-        MermaidDiagram::Er(er) => draw_er_diagram(er, bounds, dl, tokens, eva),
-        MermaidDiagram::Pie(pie) => draw_pie_chart(pie, bounds, dl, tokens, eva),
-        MermaidDiagram::Gantt(gantt) => draw_gantt_chart(gantt, bounds, dl, tokens, eva),
-        MermaidDiagram::Timeline(tl) => draw_timeline(tl, bounds, dl, tokens, eva),
-        MermaidDiagram::Mindmap(mm) => draw_mindmap(mm, bounds, dl, tokens, eva),
-        MermaidDiagram::XyChart(xy) => draw_xychart(xy, bounds, dl, tokens, eva),
-        MermaidDiagram::GitGraph(git) => draw_gitgraph(git, bounds, dl, tokens, eva),
+        MermaidDiagram::Sequence(seq) => draw_sequence(seq, bounds, display_list, tokens, eva),
+        MermaidDiagram::Class(cls) => draw_class_diagram(cls, bounds, display_list, tokens, eva),
+        MermaidDiagram::Er(er) => draw_er_diagram(er, bounds, display_list, tokens, eva),
+        MermaidDiagram::Pie(pie) => draw_pie_chart(pie, bounds, display_list, tokens, eva),
+        MermaidDiagram::Gantt(gantt) => draw_gantt_chart(gantt, bounds, display_list, tokens, eva),
+        MermaidDiagram::Timeline(tl) => draw_timeline(tl, bounds, display_list, tokens, eva),
+        MermaidDiagram::Mindmap(mm) => draw_mindmap(mm, bounds, display_list, tokens, eva),
+        MermaidDiagram::XyChart(xy) => draw_xychart(xy, bounds, display_list, tokens, eva),
+        MermaidDiagram::GitGraph(git) => draw_gitgraph(git, bounds, display_list, tokens, eva),
     }
 }
 
@@ -303,10 +308,10 @@ fn scale_rect_about(rect: Rect, origin: Point, zoom: f32) -> Rect {
 ///
 /// - `Point` - Uniformly scaled point.
 #[must_use]
-fn scale_point_about(pt: Point, origin: Point, zoom: f32) -> Point {
+fn scale_point_about(point_coords: Point, origin: Point, zoom: f32) -> Point {
     Point::new(
-        origin.get_x() + (pt.get_x() - origin.get_x()) * zoom,
-        origin.get_y() + (pt.get_y() - origin.get_y()) * zoom,
+        origin.get_x() + (point_coords.get_x() - origin.get_x()) * zoom,
+        origin.get_y() + (point_coords.get_y() - origin.get_y()) * zoom,
     )
 }
 
@@ -425,10 +430,15 @@ fn parse_mermaid_color(spec: &str) -> Option<Color> {
     let trimmed: &str = spec.trim().trim_end_matches(';');
     if let Some(hex) = trimmed.strip_prefix('#') {
         if hex.len() == 3 {
-            let r: u8 = u8::from_str_radix(&hex[0..1], 16).ok()?;
-            let g: u8 = u8::from_str_radix(&hex[1..2], 16).ok()?;
-            let b: u8 = u8::from_str_radix(&hex[2..3], 16).ok()?;
-            return Some(Color::rgba(r * 17, g * 17, b * 17, 255));
+            let red_val: u8 = u8::from_str_radix(&hex[0..1], 16).ok()?;
+            let green_val: u8 = u8::from_str_radix(&hex[1..2], 16).ok()?;
+            let blue_val: u8 = u8::from_str_radix(&hex[2..3], 16).ok()?;
+            return Some(Color::rgba(
+                red_val * 17,
+                green_val * 17,
+                blue_val * 17,
+                255,
+            ));
         }
         if hex.len() == 6 {
             let rgb: u32 = u32::from_str_radix(hex, 16).ok()?;
@@ -438,7 +448,7 @@ fn parse_mermaid_color(spec: &str) -> Option<Color> {
     }
     let low: String = trimmed.to_ascii_lowercase();
     MERMAID_NAMED_COLORS
-        .binary_search_by_key(&low.as_str(), |&(k, _): &(&str, u32)| k)
+        .binary_search_by_key(&low.as_str(), |&(entry_index, _): &(&str, u32)| entry_index)
         .ok()
         .map(|idx: usize| Color::hex(MERMAID_NAMED_COLORS[idx].1))
 }
@@ -457,9 +467,9 @@ fn parse_mermaid_style_props(raw: &str) -> (Option<String>, Option<String>, Opti
     let mut stroke: Option<String> = None;
     let mut text_color: Option<String> = None;
     for part in raw.split(',') {
-        if let Some((k, v)) = part.split_once(':') {
-            let key: String = k.trim().to_ascii_lowercase();
-            let val: String = v.trim().trim_matches('"').to_string();
+        if let Some((entry_index, item_val)) = part.split_once(':') {
+            let key: String = entry_index.trim().to_ascii_lowercase();
+            let val: String = item_val.trim().trim_matches('"').to_string();
             if val.is_empty() {
                 continue;
             }
@@ -585,14 +595,11 @@ fn parse_mermaid_flowchart(lines: &[&str]) -> MermaidFlowchart {
                     if !nid.is_empty() {
                         let resolved: String =
                             register_flow_node(&mut chart, nid, sg_stack.last().copied());
-                        if let Some(node) =
-                            chart
-                                .get_mut_nodes()
-                                .iter_mut()
-                                .find(|n: &&mut MermaidFlowNode| {
-                                    n.get_id().as_str() == resolved.as_str()
-                                })
-                            && !node.get_classes().contains(&cls_name)
+                        if let Some(node) = chart.get_mut_nodes().iter_mut().find(
+                            |item_count: &&mut MermaidFlowNode| {
+                                item_count.get_id().as_str() == resolved.as_str()
+                            },
+                        ) && !node.get_classes().contains(&cls_name)
                         {
                             node.get_mut_classes().push(cls_name.clone());
                         }
@@ -608,10 +615,13 @@ fn parse_mermaid_flowchart(lines: &[&str]) -> MermaidFlowchart {
                     parse_mermaid_style_props(props);
                 let resolved: String =
                     register_flow_node(&mut chart, nid.trim(), sg_stack.last().copied());
-                if let Some(node) = chart
-                    .get_mut_nodes()
-                    .iter_mut()
-                    .find(|n: &&mut MermaidFlowNode| n.get_id().as_str() == resolved.as_str())
+                if let Some(node) =
+                    chart
+                        .get_mut_nodes()
+                        .iter_mut()
+                        .find(|node_entry: &&mut MermaidFlowNode| {
+                            node_entry.get_id().as_str() == resolved.as_str()
+                        })
                 {
                     if fill.is_some() {
                         node.set_fill(fill);
@@ -639,10 +649,13 @@ fn parse_mermaid_flowchart(lines: &[&str]) -> MermaidFlowchart {
                     .to_string();
                 let resolved: String =
                     register_flow_node(&mut chart, nid, sg_stack.last().copied());
-                if let Some(node) = chart
-                    .get_mut_nodes()
-                    .iter_mut()
-                    .find(|n: &&mut MermaidFlowNode| n.get_id().as_str() == resolved.as_str())
+                if let Some(node) =
+                    chart
+                        .get_mut_nodes()
+                        .iter_mut()
+                        .find(|normal_vec: &&mut MermaidFlowNode| {
+                            normal_vec.get_id().as_str() == resolved.as_str()
+                        })
                 {
                     node.set_click_url(Some(target));
                 }
@@ -706,10 +719,9 @@ fn apply_flowchart_class_defs(chart: &mut MermaidFlowchart) {
     for node in chart.get_mut_nodes().iter_mut() {
         let cls_list: Vec<String> = node.get_classes().clone();
         for cls_name in cls_list.iter() {
-            if let Some(def) = defs
-                .iter()
-                .find(|d: &&MermaidClassDef| d.get_name().as_str() == cls_name.as_str())
-            {
+            if let Some(def) = defs.iter().find(|delta_val: &&MermaidClassDef| {
+                delta_val.get_name().as_str() == cls_name.as_str()
+            }) {
                 if node.try_get_fill().is_none() && def.try_get_fill().is_some() {
                     node.set_fill(def.try_get_fill().clone());
                 }
@@ -741,11 +753,11 @@ fn split_amp_nodes(group: &str) -> Vec<&str> {
     let mut depth_par: usize = 0;
     let mut depth_cur: usize = 0;
     let mut start: usize = 0;
-    for (idx, &b) in bytes.iter().enumerate() {
-        if b == MERMAID_BYTE_DQUOTE {
+    for (idx, &blue_val) in bytes.iter().enumerate() {
+        if blue_val == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
         } else if !in_quotes {
-            match b {
+            match blue_val {
                 MERMAID_BYTE_LBRACKET => depth_sq += 1,
                 MERMAID_BYTE_RBRACKET => depth_sq = depth_sq.saturating_sub(1),
                 MERMAID_BYTE_LPAREN => depth_par += 1,
@@ -792,9 +804,9 @@ fn match_flow_edge_op(slice: &str) -> Option<(usize, MermaidEdgeStyle, String)> 
         if let Some(after_open) = slice.strip_prefix(open)
             && let Some(close_pos) = after_open.find(close)
         {
-            let lbl: String = after_open[..close_pos].trim().to_string();
+            let text_value: String = after_open[..close_pos].trim().to_string();
             let consumed: usize = open.len() + close_pos + close.len();
-            return Some((consumed, style, lbl));
+            return Some((consumed, style, text_value));
         }
     }
     let direct_ops: [(&str, MermaidEdgeStyle); 14] = [
@@ -820,9 +832,9 @@ fn match_flow_edge_op(slice: &str) -> Option<(usize, MermaidEdgeStyle, String)> 
             if let Some(after_pipe) = trimmed_after.strip_prefix('|')
                 && let Some(end_pipe) = after_pipe.find('|')
             {
-                let lbl: String = after_pipe[..end_pipe].trim().to_string();
+                let label_str: String = after_pipe[..end_pipe].trim().to_string();
                 let consumed: usize = op.len() + ws_len + 1 + end_pipe + 1;
-                return Some((consumed, style, lbl));
+                return Some((consumed, style, label_str));
             }
             return Some((op.len(), style, String::new()));
         }
@@ -849,8 +861,8 @@ fn parse_flow_edge_chain(line: &str) -> Vec<(String, Option<(MermaidEdgeStyle, S
     let mut seg_start: usize = 0;
     let mut idx: usize = 0;
     while idx < bytes.len() {
-        let b: u8 = bytes[idx];
-        if b == MERMAID_BYTE_DQUOTE {
+        let blue_val: u8 = bytes[idx];
+        if blue_val == MERMAID_BYTE_DQUOTE {
             in_quotes = !in_quotes;
             idx += 1;
             continue;
@@ -858,17 +870,19 @@ fn parse_flow_edge_chain(line: &str) -> Vec<(String, Option<(MermaidEdgeStyle, S
         if !in_quotes {
             if depth_sq == 0 && depth_par == 0 && depth_cur == 0 {
                 let prev_ok: bool = idx > seg_start;
-                if prev_ok && let Some((op_len, style, lbl)) = match_flow_edge_op(&line[idx..]) {
+                if prev_ok
+                    && let Some((op_len, style, label_text)) = match_flow_edge_op(&line[idx..])
+                {
                     let lhs: String = line[seg_start..idx].trim().to_string();
                     if !lhs.is_empty() {
-                        out.push((lhs, Some((style, lbl))));
+                        out.push((lhs, Some((style, label_text))));
                         idx += op_len;
                         seg_start = idx;
                         continue;
                     }
                 }
             }
-            match b {
+            match blue_val {
                 MERMAID_BYTE_LBRACKET => depth_sq += 1,
                 MERMAID_BYTE_RBRACKET => depth_sq = depth_sq.saturating_sub(1),
                 MERMAID_BYTE_LPAREN => depth_par += 1,
@@ -916,7 +930,7 @@ fn register_flow_node(chart: &mut MermaidFlowchart, raw: &str, subgraph: Option<
     if let Some(existing) = chart
         .get_mut_nodes()
         .iter_mut()
-        .find(|n: &&mut MermaidFlowNode| n.get_id().as_str() == id.as_str())
+        .find(|item_count: &&mut MermaidFlowNode| item_count.get_id().as_str() == id.as_str())
     {
         if explicit {
             existing.set_label(label);
@@ -952,9 +966,9 @@ fn parse_flow_node_token(token: &str) -> (String, String, MermaidNodeShape, bool
     let base_tok: &str = if let Some(sep_idx) = token.rfind(MERMAID_CLASS_SEP) {
         let cls_part: &str = token[sep_idx + MERMAID_CLASS_SEP.len()..].trim();
         for cls in cls_part.split(',') {
-            let c: &str = cls.trim();
-            if !c.is_empty() {
-                classes.push(c.to_string());
+            let text_value: &str = cls.trim();
+            if !text_value.is_empty() {
+                classes.push(text_value.to_string());
             }
         }
         token[..sep_idx].trim()
@@ -985,9 +999,9 @@ fn parse_flow_node_token(token: &str) -> (String, String, MermaidNodeShape, bool
         {
             let id: String = base_tok[..open_idx].trim().to_string();
             let raw_lbl: &str = base_tok[open_idx + open.len()..close_idx].trim();
-            let lbl: String = raw_lbl.trim_matches('"').to_string();
-            let resolved_id: String = if id.is_empty() { lbl.clone() } else { id };
-            return (resolved_id, lbl, shape, true, classes);
+            let label_str: String = raw_lbl.trim_matches('"').to_string();
+            let resolved_id: String = if id.is_empty() { label_str.clone() } else { id };
+            return (resolved_id, label_str, shape, true, classes);
         }
     }
     let clean: String = base_tok.trim_matches('"').to_string();
@@ -1023,8 +1037,8 @@ fn parse_mermaid_sequence(lines: &[&str]) -> MermaidSequence {
             };
             let rest: &str = line[prefix_len..].trim();
             let (id, label): (String, String) =
-                if let Some((a, b)) = rest.split_once(MERMAID_ALIAS_SEP) {
-                    (a.trim().to_string(), b.trim().to_string())
+                if let Some((alpha_val, blue_val)) = rest.split_once(MERMAID_ALIAS_SEP) {
+                    (alpha_val.trim().to_string(), blue_val.trim().to_string())
                 } else {
                     (rest.to_string(), rest.to_string())
                 };
@@ -1073,7 +1087,7 @@ fn parse_mermaid_sequence(lines: &[&str]) -> MermaidSequence {
         {
             let div_lbl: String = line
                 .split_once(char::is_whitespace)
-                .map(|(_, r): (&str, &str)| r.trim().to_string())
+                .map(|(_, text_value): (&str, &str)| text_value.trim().to_string())
                 .unwrap_or_default();
             let row_idx: usize = seq.get_messages().len();
             if let Some(top) = block_stack.last_mut() {
@@ -1118,10 +1132,10 @@ fn parse_mermaid_sequence(lines: &[&str]) -> MermaidSequence {
                         (MermaidSeqNotePlacement::Over, hdr_after)
                     };
                 let (from_i, to_i): (usize, usize) =
-                    if let Some((a, b)) = target_spec.split_once(',') {
+                    if let Some((first_val, byte_val)) = target_spec.split_once(',') {
                         (
-                            ensure_seq_participant(&mut seq, a.trim(), None, false),
-                            ensure_seq_participant(&mut seq, b.trim(), None, false),
+                            ensure_seq_participant(&mut seq, first_val.trim(), None, false),
+                            ensure_seq_participant(&mut seq, byte_val.trim(), None, false),
                         )
                     } else if !target_spec.is_empty() {
                         let idx: usize = ensure_seq_participant(&mut seq, target_spec, None, false);
@@ -1156,7 +1170,7 @@ fn parse_mermaid_sequence(lines: &[&str]) -> MermaidSequence {
                 let lhs: &str = line[..pos].trim();
                 let rhs_all: &str = line[pos + op.len()..].trim();
                 let (rhs_raw, msg): (&str, &str) = match rhs_all.split_once(':') {
-                    Some((r, m)) => (r.trim(), m.trim()),
+                    Some((red_val, matrix_elems)) => (red_val.trim(), matrix_elems.trim()),
                     None => (rhs_all, ""),
                 };
                 let activate_target: bool = rhs_raw.starts_with('+');
@@ -1258,8 +1272,8 @@ fn ensure_seq_participant(
         .iter()
         .position(|(pid, _): &(String, String)| pid.as_str() == id)
     {
-        if let Some(lbl) = label {
-            seq.get_mut_participants()[pos].1 = lbl.to_string();
+        if let Some(label_text) = label {
+            seq.get_mut_participants()[pos].1 = label_text.to_string();
         }
         if is_actor && pos < seq.get_actor_flags().len() {
             seq.get_mut_actor_flags()[pos] = true;
@@ -1411,12 +1425,12 @@ fn parse_mermaid_state(lines: &[&str]) -> MermaidFlowchart {
                 continue;
             }
             if let Some((lhs, rhs)) = rest.split_once(MERMAID_ALIAS_SEP) {
-                let lbl: String = lhs.trim().trim_matches('"').to_string();
+                let text_value: String = lhs.trim().trim_matches('"').to_string();
                 let id: String = rhs.trim().to_string();
                 upsert_state_node(
                     &mut chart,
                     id,
-                    lbl,
+                    text_value,
                     MermaidNodeShape::Rounded,
                     sg_stack.last().copied(),
                 );
@@ -1493,7 +1507,7 @@ fn upsert_state_node(
     if let Some(existing) = chart
         .get_mut_nodes()
         .iter_mut()
-        .find(|n: &&mut MermaidFlowNode| n.get_id().as_str() == id.as_str())
+        .find(|item_count: &&mut MermaidFlowNode| item_count.get_id().as_str() == id.as_str())
     {
         existing.set_label(label);
         existing.set_shape(shape);
@@ -1585,7 +1599,7 @@ fn register_state_node(
     if let Some(existing) = chart
         .get_mut_nodes()
         .iter_mut()
-        .find(|n: &&mut MermaidFlowNode| n.get_id().as_str() == raw)
+        .find(|item_count: &&mut MermaidFlowNode| item_count.get_id().as_str() == raw)
     {
         if existing.get_subgraph().is_none() && subgraph.is_some() {
             existing.set_subgraph(subgraph);
@@ -1756,8 +1770,8 @@ fn parse_mermaid_class(lines: &[&str]) -> MermaidClassDiagram {
             if let Some(pos) = line.find(op) {
                 let lhs_raw: &str = line[..pos].trim();
                 let rhs_all: &str = line[pos + op.len()..].trim();
-                let (rhs_raw, lbl): (&str, &str) = match rhs_all.split_once(':') {
-                    Some((r, l)) => (r.trim(), l.trim()),
+                let (rhs_raw, text_value): (&str, &str) = match rhs_all.split_once(':') {
+                    Some((red_val, line_item)) => (red_val.trim(), line_item.trim()),
                     None => (rhs_all, ""),
                 };
                 let lhs: &str = lhs_raw.split_whitespace().next().unwrap_or("");
@@ -1769,7 +1783,7 @@ fn parse_mermaid_class(lines: &[&str]) -> MermaidClassDiagram {
                     let mut rel: MermaidClassRelation = MermaidClassRelation::new(
                         from.to_string(),
                         to.to_string(),
-                        lbl.to_string(),
+                        text_value.to_string(),
                         style,
                     );
                     rel.set_rel_kind(kind);
@@ -1803,7 +1817,7 @@ fn ensure_class_box(diag: &mut MermaidClassDiagram, name: &str) -> usize {
     if let Some(pos) = diag
         .get_classes()
         .iter()
-        .position(|c: &MermaidClassBox| c.get_name().as_str() == name)
+        .position(|char_item: &MermaidClassBox| char_item.get_name().as_str() == name)
     {
         return pos;
     }
@@ -1844,10 +1858,11 @@ fn parse_mermaid_er(lines: &[&str]) -> MermaidErDiagram {
             }
             continue;
         }
-        let (sep_pos_opt, dashed): (Option<usize>, bool) = if let Some(p) = line.find("--") {
-            (Some(p), false)
-        } else if let Some(p) = line.find("..") {
-            (Some(p), true)
+        let (sep_pos_opt, dashed): (Option<usize>, bool) = if let Some(point_val) = line.find("--")
+        {
+            (Some(point_val), false)
+        } else if let Some(palette_val) = line.find("..") {
+            (Some(palette_val), true)
         } else {
             (None, false)
         };
@@ -1855,15 +1870,15 @@ fn parse_mermaid_er(lines: &[&str]) -> MermaidErDiagram {
             let left_side: &str = line[..dash_pos].trim();
             let right_side: &str = line[dash_pos + 2..].trim();
             let (left_ent, left_card): (&str, &str) = match left_side.rsplit_once(' ') {
-                Some((e, c)) => (e.trim(), c.trim()),
+                Some((event_ref, char_item)) => (event_ref.trim(), char_item.trim()),
                 None => (left_side, "||"),
             };
-            let (right_part, lbl): (&str, &str) = match right_side.split_once(':') {
-                Some((r, l)) => (r.trim(), l.trim().trim_matches('"')),
+            let (right_part, text_value): (&str, &str) = match right_side.split_once(':') {
+                Some((red_val, line_item)) => (red_val.trim(), line_item.trim().trim_matches('"')),
                 None => (right_side, ""),
             };
             let (right_card, right_ent): (&str, &str) = match right_part.split_once(' ') {
-                Some((c, e)) => (c.trim(), e.trim()),
+                Some((color_item, error_val)) => (color_item.trim(), error_val.trim()),
                 None => ("o{", right_part),
             };
             if !left_ent.is_empty() && !right_ent.is_empty() {
@@ -1874,7 +1889,7 @@ fn parse_mermaid_er(lines: &[&str]) -> MermaidErDiagram {
                     right_ent.to_string(),
                     left_card.to_string(),
                     right_card.to_string(),
-                    lbl.to_string(),
+                    text_value.to_string(),
                 );
                 rel.set_dashed(dashed);
                 diag.get_mut_relations().push(rel);
@@ -1898,7 +1913,7 @@ fn ensure_er_entity(diag: &mut MermaidErDiagram, name: &str) -> usize {
     if let Some(pos) = diag
         .get_entities()
         .iter()
-        .position(|e: &MermaidErEntity| e.get_name().as_str() == name)
+        .position(|event_ref: &MermaidErEntity| event_ref.get_name().as_str() == name)
     {
         return pos;
     }
@@ -1933,11 +1948,13 @@ fn parse_mermaid_pie(lines: &[&str]) -> MermaidPieChart {
             continue;
         }
         if let Some((lbl_raw, val_raw)) = line.split_once(':') {
-            let lbl: String = lbl_raw.trim().trim_matches('"').to_string();
+            let text_value: String = lbl_raw.trim().trim_matches('"').to_string();
             if let Ok(val) = val_raw.trim().parse::<f32>()
                 && val > 0.0
             {
-                chart.get_mut_slices().push(MermaidPieSlice::new(lbl, val));
+                chart
+                    .get_mut_slices()
+                    .push(MermaidPieSlice::new(text_value, val));
             }
         }
     }
@@ -1979,8 +1996,8 @@ fn parse_mermaid_gantt(lines: &[&str]) -> MermaidGanttChart {
             let mut start_u: f32 = cursor_unit;
             let mut task_id: Option<String> = None;
             for part in meta_raw.split(',') {
-                let p: &str = part.trim();
-                let p_low: String = p.to_ascii_lowercase();
+                let text_value: &str = part.trim();
+                let p_low: String = text_value.to_ascii_lowercase();
                 if p_low == MERMAID_GANTT_DONE {
                     status = MermaidGanttStatus::Done;
                 } else if p_low == MERMAID_GANTT_ACTIVE {
@@ -2007,10 +2024,11 @@ fn parse_mermaid_gantt(lines: &[&str]) -> MermaidGanttChart {
                 {
                     dur = (hours / 24.0).clamp(0.5, 30.0);
                 } else if task_id.is_none()
-                    && !p.is_empty()
-                    && !p.contains('-')
-                    && p.bytes()
-                        .all(|b: u8| b.is_ascii_alphanumeric() || b == MERMAID_BYTE_UNDERSCORE)
+                    && !text_value.is_empty()
+                    && !text_value.contains('-')
+                    && text_value.bytes().all(|blue_val: u8| {
+                        blue_val.is_ascii_alphanumeric() || blue_val == MERMAID_BYTE_UNDERSCORE
+                    })
                 {
                     task_id = Some(p_low);
                 }
@@ -2066,8 +2084,8 @@ fn parse_mermaid_timeline(lines: &[&str]) -> MermaidTimeline {
         if let Some((period, events_part)) = line.split_once(':') {
             let items: Vec<String> = events_part
                 .split(':')
-                .map(|s: &str| s.trim().to_string())
-                .filter(|s: &String| !s.is_empty())
+                .map(|text_value: &str| text_value.trim().to_string())
+                .filter(|label_str: &String| !label_str.is_empty())
                 .collect();
             tl.get_mut_events().push(MermaidTimelineEvent::new(
                 current_section.clone(),
@@ -2104,8 +2122,8 @@ fn parse_mermaid_mindmap(raw_lines: &[&str]) -> MermaidMindmap {
         }
         let indent: usize = raw
             .bytes()
-            .take_while(|b: &u8| *b == b' ' || *b == b'\t')
-            .map(|b: u8| if b == b'\t' { 2 } else { 1 })
+            .take_while(|blue_val: &u8| *blue_val == b' ' || *blue_val == b'\t')
+            .map(|byte_val: u8| if byte_val == b'\t' { 2 } else { 1 })
             .sum();
         while let Some(&top) = indent_stack.last() {
             if indent <= top {
@@ -2148,8 +2166,14 @@ fn parse_bracket_list(line: &str) -> Vec<String> {
     }
     line[lb + 1..rb]
         .split(',')
-        .map(|s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|s: &String| !s.is_empty())
+        .map(|text_value: &str| {
+            text_value
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string()
+        })
+        .filter(|label_str: &String| !label_str.is_empty())
         .collect()
 }
 
@@ -2210,7 +2234,7 @@ fn parse_mermaid_xychart(lines: &[&str]) -> MermaidXyChart {
             let is_bar: bool = low.starts_with(MERMAID_KW_BAR);
             let values: Vec<f32> = parse_bracket_list(line)
                 .into_iter()
-                .filter_map(|s: String| s.parse::<f32>().ok())
+                .filter_map(|text_value: String| text_value.parse::<f32>().ok())
                 .collect();
             if !values.is_empty() {
                 xy.get_mut_series()
@@ -2222,9 +2246,9 @@ fn parse_mermaid_xychart(lines: &[&str]) -> MermaidXyChart {
         let mut lo: f32 = 0.0;
         let mut hi: f32 = 10.0;
         for ser in xy.get_series().iter() {
-            for &v in ser.get_values().iter() {
-                lo = lo.min(v);
-                hi = hi.max(v);
+            for &item_val in ser.get_values().iter() {
+                lo = lo.min(item_val);
+                hi = hi.max(item_val);
             }
         }
         if (hi - lo).abs() < 0.001 {
@@ -2236,10 +2260,12 @@ fn parse_mermaid_xychart(lines: &[&str]) -> MermaidXyChart {
         let max_len: usize = xy
             .get_series()
             .iter()
-            .map(|s: &MermaidXySeries| s.get_values().len())
+            .map(|source_val: &MermaidXySeries| source_val.get_values().len())
             .max()
             .unwrap_or(0);
-        let fallback: Vec<String> = (1..=max_len).map(|i: usize| i.to_string()).collect();
+        let fallback: Vec<String> = (1..=max_len)
+            .map(|item_index: usize| item_index.to_string())
+            .collect();
         xy.set_x_labels(fallback);
     }
     xy
@@ -2382,7 +2408,7 @@ fn ensure_git_branch(git: &mut MermaidGitGraph, name: &str) -> usize {
     if let Some(pos) = git
         .get_branches()
         .iter()
-        .position(|b: &String| b.as_str() == name)
+        .position(|text_value: &String| text_value.as_str() == name)
     {
         return pos;
     }
@@ -2400,22 +2426,22 @@ fn ensure_git_branch(git: &mut MermaidGitGraph, name: &str) -> usize {
 /// - `&mut [u8]` - Visitation state (`0` unvisited, `1` active on DFS stack, `2` finished).
 /// - `&mut Vec<(usize, usize)>` - Collected DAG edges.
 fn dfs_collect_dag_edges(
-    u: usize,
+    tex_u: usize,
     adj: &[Vec<usize>],
     state: &mut [u8],
     dag_edges: &mut Vec<(usize, usize)>,
 ) {
-    state[u] = 1;
-    for &v in adj[u].iter() {
-        if u == v || state[v] == 1 {
+    state[tex_u] = 1;
+    for &item_val in adj[tex_u].iter() {
+        if tex_u == item_val || state[item_val] == 1 {
             continue;
         }
-        dag_edges.push((u, v));
-        if state[v] == 0 {
-            dfs_collect_dag_edges(v, adj, state, dag_edges);
+        dag_edges.push((tex_u, item_val));
+        if state[item_val] == 0 {
+            dfs_collect_dag_edges(item_val, adj, state, dag_edges);
         }
     }
-    state[u] = 2;
+    state[tex_u] = 2;
 }
 
 /// Computes cycle-safe topological layer indices for flowchart and state diagram nodes.
@@ -2432,20 +2458,20 @@ fn compute_flowchart_dag_layers(
     fc: &MermaidFlowchart,
     id_map: &HashMap<&str, usize>,
 ) -> Vec<usize> {
-    let n: usize = fc.get_nodes().len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut in_deg: Vec<usize> = vec![0; n];
+    let item_count: usize = fc.get_nodes().len();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+    let mut in_deg: Vec<usize> = vec![0; item_count];
     for edge in fc.get_edges().iter() {
-        if let (Some(&u), Some(&v)) = (
+        if let (Some(&tex_u), Some(&item_val)) = (
             id_map.get(edge.get_from().as_str()),
             id_map.get(edge.get_to().as_str()),
-        ) && u != v
+        ) && tex_u != item_val
         {
-            adj[u].push(v);
-            in_deg[v] += 1;
+            adj[tex_u].push(item_val);
+            in_deg[item_val] += 1;
         }
     }
-    let mut state: Vec<u8> = vec![0; n];
+    let mut state: Vec<u8> = vec![0; item_count];
     let mut dag_edges: Vec<(usize, usize)> = Vec::with_capacity(fc.get_edges().len());
     for (idx, node) in fc.get_nodes().iter().enumerate() {
         if node.get_shape() == MermaidNodeShape::StateStart && state[idx] == 0 {
@@ -2457,17 +2483,17 @@ fn compute_flowchart_dag_layers(
             dfs_collect_dag_edges(idx, &adj, &mut state, &mut dag_edges);
         }
     }
-    for idx in 0..n {
+    for idx in 0..item_count {
         if state[idx] == 0 {
             dfs_collect_dag_edges(idx, &adj, &mut state, &mut dag_edges);
         }
     }
-    let mut layers: Vec<usize> = vec![0; n];
-    for _ in 0..n {
+    let mut layers: Vec<usize> = vec![0; item_count];
+    for _ in 0..item_count {
         let mut changed: bool = false;
-        for &(u, v) in dag_edges.iter() {
-            if layers[v] <= layers[u] && layers[u] + 1 < n {
-                layers[v] = layers[u] + 1;
+        for &(bary_u, tex_v) in dag_edges.iter() {
+            if layers[tex_v] <= layers[bary_u] && layers[bary_u] + 1 < item_count {
+                layers[tex_v] = layers[bary_u] + 1;
                 changed = true;
             }
         }
@@ -2476,14 +2502,14 @@ fn compute_flowchart_dag_layers(
         }
     }
     for edge in fc.get_edges().iter() {
-        if let (Some(&u), Some(&v)) = (
+        if let (Some(&unit_u), Some(&bary_v)) = (
             id_map.get(edge.get_from().as_str()),
             id_map.get(edge.get_to().as_str()),
-        ) && u != v
-            && fc.get_nodes()[v].get_shape() == MermaidNodeShape::StateEnd
-            && layers[v] <= layers[u]
+        ) && unit_u != bary_v
+            && fc.get_nodes()[bary_v].get_shape() == MermaidNodeShape::StateEnd
+            && layers[bary_v] <= layers[unit_u]
         {
-            layers[v] = layers[u] + 1;
+            layers[bary_v] = layers[unit_u] + 1;
         }
     }
     layers
@@ -2499,11 +2525,11 @@ fn compute_flowchart_dag_layers(
 ///
 /// - `(Vec<Rect>, Size)` - Per-node local bounding boxes and total intrinsic canvas size.
 fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
-    let n: usize = fc.get_nodes().len();
-    if n == 0 {
+    let item_count: usize = fc.get_nodes().len();
+    if item_count == 0 {
         return (Vec::new(), Size::new(360.0, 140.0));
     }
-    let mut id_map: HashMap<&str, usize> = HashMap::with_capacity(n);
+    let mut id_map: HashMap<&str, usize> = HashMap::with_capacity(item_count);
     for (idx, node) in fc.get_nodes().iter().enumerate() {
         let _: Option<usize> = id_map.insert(node.get_id().as_str(), idx);
     }
@@ -2530,8 +2556,8 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
                 MermaidNodeShape::StateStart | MermaidNodeShape::StateEnd => (24.0, 24.0),
                 MermaidNodeShape::ForkJoin => (96.0, 10.0),
                 MermaidNodeShape::Circle | MermaidNodeShape::DoubleCircle => {
-                    let d: f32 = (chars * 7.8 + 30.0).clamp(52.0, 104.0);
-                    (d, d)
+                    let delta_val: f32 = (chars * 7.8 + 30.0).clamp(52.0, 104.0);
+                    (delta_val, delta_val)
                 }
                 MermaidNodeShape::Diamond => ((chars * 8.2 + 48.0).clamp(108.0, 196.0), 60.0),
                 MermaidNodeShape::Hexagon => ((chars * 7.8 + 52.0).clamp(112.0, 210.0), 44.0),
@@ -2553,13 +2579,13 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
         .any(|edge: &MermaidFlowEdge| !edge.get_label().is_empty());
     let mut bidir_label_w: f32 = 0.0;
     for edge in fc.get_edges().iter() {
-        if let (Some(&u), Some(&v)) = (
+        if let (Some(&tex_u), Some(&item_val)) = (
             id_map.get(edge.get_from().as_str()),
             id_map.get(edge.get_to().as_str()),
-        ) && u != v
+        ) && tex_u != item_val
             && fc.get_edges().iter().any(|other: &MermaidFlowEdge| {
-                id_map.get(other.get_from().as_str()) == Some(&v)
-                    && id_map.get(other.get_to().as_str()) == Some(&u)
+                id_map.get(other.get_from().as_str()) == Some(&item_val)
+                    && id_map.get(other.get_to().as_str()) == Some(&tex_u)
             })
         {
             let lbl_w: f32 = ((edge.get_label().chars().count() as f32) * 6.8 + 14.0).max(34.0);
@@ -2616,7 +2642,7 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
     let total_main: f32 =
         layer_main_dim.iter().sum::<f32>() + (layer_count.saturating_sub(1) as f32) * main_gap;
     let total_cross: f32 = layer_cross_span.iter().copied().fold(0.0_f32, f32::max);
-    let mut rects: Vec<Rect> = vec![Rect::default(); n];
+    let mut rects: Vec<Rect> = vec![Rect::default(); item_count];
     let mut main_cursor: f32 = pad;
     let layer_order: Vec<usize> = if reversed {
         (0..layer_count).rev().collect()
@@ -2630,7 +2656,7 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
         let mut cross_cursor: f32 = cross_pad + (total_cross - band_cross) * 0.5;
         for &ni in items.iter() {
             let (nw, nh): (f32, f32) = node_sizes[ni];
-            let r: Rect = if horiz {
+            let rect_bounds: Rect = if horiz {
                 let rx: f32 = main_cursor + (band_main - nw) * 0.5;
                 let ry: f32 = cross_cursor;
                 cross_cursor += nh + cross_gap;
@@ -2641,11 +2667,11 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
                 cross_cursor += nw + cross_gap;
                 Rect::new(rx, ry, nw, nh)
             };
-            rects[ni] = r;
+            rects[ni] = rect_bounds;
         }
         main_cursor += band_main + main_gap;
     }
-    let (w, h): (f32, f32) = if horiz {
+    let (width_val, height_val): (f32, f32) = if horiz {
         (
             (total_main + pad * 2.0).max(360.0),
             (total_cross + cross_pad * 2.0).max(160.0),
@@ -2656,7 +2682,7 @@ fn layout_flowchart_nodes(fc: &MermaidFlowchart) -> (Vec<Rect>, Size) {
             (total_main + pad * 2.0).max(160.0),
         )
     };
-    (rects, Size::new(w, h))
+    (rects, Size::new(width_val, height_val))
 }
 
 /// Computes the intrinsic canvas size of a Mermaid flowchart.
@@ -2701,7 +2727,7 @@ fn subgraph_contains(
         }
         cur = subgraphs
             .get(idx)
-            .and_then(|s: &MermaidSubgraph| s.get_parent());
+            .and_then(|source_val: &MermaidSubgraph| source_val.get_parent());
     }
     false
 }
@@ -2720,7 +2746,7 @@ fn subgraph_depth(subgraphs: &[MermaidSubgraph], idx: usize) -> usize {
     let mut depth: usize = 0;
     let mut cur: Option<usize> = subgraphs
         .get(idx)
-        .and_then(|s: &MermaidSubgraph| s.get_parent());
+        .and_then(|source_val: &MermaidSubgraph| source_val.get_parent());
     while let Some(parent_idx) = cur {
         depth += 1;
         if depth > subgraphs.len() {
@@ -2728,7 +2754,7 @@ fn subgraph_depth(subgraphs: &[MermaidSubgraph], idx: usize) -> usize {
         }
         cur = subgraphs
             .get(parent_idx)
-            .and_then(|s: &MermaidSubgraph| s.get_parent());
+            .and_then(|scale_val: &MermaidSubgraph| scale_val.get_parent());
     }
     depth
 }
@@ -2744,11 +2770,11 @@ fn subgraph_depth(subgraphs: &[MermaidSubgraph], idx: usize) -> usize {
 /// # Returns
 ///
 /// - `bool` - `true` when the rectangles collide within `pad`.
-fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
-    a.get_x() - pad < b.right()
-        && a.right() + pad > b.get_x()
-        && a.get_y() - pad < b.bottom()
-        && a.bottom() + pad > b.get_y()
+fn rects_overlap_padded(rect_bounds: Rect, clip_bounds: Rect, pad: f32) -> bool {
+    rect_bounds.get_x() - pad < clip_bounds.right()
+        && rect_bounds.right() + pad > clip_bounds.get_x()
+        && rect_bounds.get_y() - pad < clip_bounds.bottom()
+        && rect_bounds.bottom() + pad > clip_bounds.get_y()
 }
 
 /// Returns `true` when `cand` collides with any placed edge pill or node box.
@@ -2765,7 +2791,7 @@ fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
 fn edge_pill_collides(cand: Rect, placed_pills: &[Rect], node_rects: &[Rect]) -> bool {
     placed_pills
         .iter()
-        .any(|p: &Rect| rects_overlap_padded(cand, *p, 4.0))
+        .any(|rect_bounds: &Rect| rects_overlap_padded(cand, *rect_bounds, 4.0))
         || node_rects
             .iter()
             .any(|nr: &Rect| rects_overlap_padded(cand, *nr, 2.0))
@@ -2799,9 +2825,9 @@ fn resolve_edge_pill_rect(
     let dx: f32 = p1.get_x() - p0.get_x();
     let dy: f32 = p1.get_y() - p0.get_y();
     let fractions: [f32; 6] = [0.78, 0.22, 0.72, 0.28, 0.84, 0.16];
-    for t in fractions.into_iter() {
-        let cx: f32 = p0.get_x() + dx * t;
-        let cy: f32 = p0.get_y() + dy * t;
+    for blend_factor in fractions.into_iter() {
+        let cx: f32 = p0.get_x() + dx * blend_factor;
+        let cy: f32 = p0.get_y() + dy * blend_factor;
         let variants: [Rect; 3] = [
             Rect::new(cx - pw * 0.5, cy - ph * 0.5, pw, ph),
             Rect::new(cx + 8.0, cy - ph * 0.5, pw, ph),
@@ -2818,7 +2844,7 @@ fn resolve_edge_pill_rect(
         let blocker: Option<Rect> = placed_pills
             .iter()
             .copied()
-            .find(|p: &Rect| rects_overlap_padded(shifted, *p, 4.0));
+            .find(|rect_bounds: &Rect| rects_overlap_padded(shifted, *rect_bounds, 4.0));
         if let Some(other) = blocker {
             shifted = Rect::new(other.right() + 6.0, shifted.get_y(), pw, ph);
         } else {
@@ -2837,12 +2863,18 @@ fn resolve_edge_pill_rect(
 /// - `Color` - Polygon fill color.
 /// - `Color` - Outline border color.
 /// - `f32` - Border stroke width.
-fn draw_polygon(dl: &mut DisplayList, pts: &[Point], fill: Color, stroke: Color, width: f32) {
+fn draw_polygon(
+    display_list: &mut DisplayList,
+    pts: &[Point],
+    fill: Color,
+    stroke: Color,
+    width: f32,
+) {
     if pts.len() < 3 {
         return;
     }
     for idx in 1..(pts.len() - 1) {
-        dl.push(DrawCommand::Triangle {
+        display_list.push(DrawCommand::Triangle {
             p0: pts[0],
             p1: pts[idx],
             p2: pts[idx + 1],
@@ -2851,7 +2883,7 @@ fn draw_polygon(dl: &mut DisplayList, pts: &[Point], fill: Color, stroke: Color,
     }
     for idx in 0..pts.len() {
         let next: Point = pts[(idx + 1) % pts.len()];
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: pts[idx],
             to: next,
             color: stroke,
@@ -2872,29 +2904,29 @@ fn draw_polygon(dl: &mut DisplayList, pts: &[Point], fill: Color, stroke: Color,
 fn draw_flowchart(
     fc: &MermaidFlowchart,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let (local_rects, nat_sz): (Vec<Rect>, Size) = layout_flowchart_nodes(fc);
     let ox: f32 = bounds.get_x() + ((bounds.get_width() - nat_sz.get_width()).max(0.0)) * 0.5;
     let oy: f32 = bounds.get_y() + ((bounds.get_height() - nat_sz.get_height()).max(0.0)) * 0.5;
     let rects: Vec<Rect> = local_rects
         .into_iter()
-        .map(|r: Rect| {
+        .map(|rect_bounds: Rect| {
             Rect::new(
-                r.get_x() + ox,
-                r.get_y() + oy,
-                r.get_width(),
-                r.get_height(),
+                rect_bounds.get_x() + ox,
+                rect_bounds.get_y() + oy,
+                rect_bounds.get_width(),
+                rect_bounds.get_height(),
             )
         })
         .collect();
     let mut sg_order: Vec<(usize, usize)> = (0..fc.get_subgraphs().len())
-        .map(|i: usize| (subgraph_depth(fc.get_subgraphs(), i), i))
+        .map(|item_index: usize| (subgraph_depth(fc.get_subgraphs(), item_index), item_index))
         .collect();
-    sg_order.sort_by_key(|&(d, i): &(usize, usize)| (d, i));
+    sg_order.sort_by_key(|&(delta_val, outer_index): &(usize, usize)| (delta_val, outer_index));
     for (depth, sg_idx) in sg_order.into_iter() {
         let sg: &MermaidSubgraph = &fc.get_subgraphs()[sg_idx];
         let mut min_x: f32 = f32::INFINITY;
@@ -2903,11 +2935,11 @@ fn draw_flowchart(
         let mut max_y: f32 = f32::NEG_INFINITY;
         for (ni, node) in fc.get_nodes().iter().enumerate() {
             if subgraph_contains(fc.get_subgraphs(), node.get_subgraph(), sg_idx) {
-                let r: Rect = rects[ni];
-                min_x = min_x.min(r.get_x());
-                min_y = min_y.min(r.get_y());
-                max_x = max_x.max(r.right());
-                max_y = max_y.max(r.bottom());
+                let clip_bounds: Rect = rects[ni];
+                min_x = min_x.min(clip_bounds.get_x());
+                min_y = min_y.min(clip_bounds.get_y());
+                max_x = max_x.max(clip_bounds.right());
+                max_y = max_y.max(clip_bounds.bottom());
             }
         }
         if min_x.is_finite() {
@@ -2923,7 +2955,7 @@ fn draw_flowchart(
             );
             let tint_col: Color =
                 Color::hex(MERMAID_PIE_PALETTE[sg_idx % MERMAID_PIE_PALETTE.len()]);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: box_r,
                 color: eva
                     .get_header_bg()
@@ -2932,7 +2964,7 @@ fn draw_flowchart(
                 border: Border::new(1.3, tint_col.with_alpha(150)),
             });
             draw_centered_label(
-                dl,
+                display_list,
                 Rect::new(
                     box_r.get_x() + 10.0,
                     box_r.get_y() + 4.0,
@@ -2958,20 +2990,20 @@ fn draw_flowchart(
     let edge_col: Color = eva.get_function();
     let mut placed_pills: Vec<Rect> = Vec::with_capacity(fc.get_edges().len());
     for edge in fc.get_edges().iter() {
-        let (Some(&u), Some(&v)) = (
+        let (Some(&tex_u), Some(&item_val)) = (
             id_map.get(edge.get_from().as_str()),
             id_map.get(edge.get_to().as_str()),
         ) else {
             continue;
         };
-        let ra: Rect = rects[u];
-        let rb: Rect = rects[v];
-        let is_bidir: bool = u != v
+        let ra: Rect = rects[tex_u];
+        let rb: Rect = rects[item_val];
+        let is_bidir: bool = tex_u != item_val
             && fc.get_edges().iter().any(|other: &MermaidFlowEdge| {
-                id_map.get(other.get_from().as_str()) == Some(&v)
-                    && id_map.get(other.get_to().as_str()) == Some(&u)
+                id_map.get(other.get_from().as_str()) == Some(&item_val)
+                    && id_map.get(other.get_to().as_str()) == Some(&tex_u)
             });
-        let bidir_sign: f32 = if u < v { -1.0 } else { 1.0 };
+        let bidir_sign: f32 = if tex_u < item_val { -1.0 } else { 1.0 };
         let (raw_p0, raw_p1): (Point, Point) = compute_rect_anchor_points(ra, rb, horiz);
         let (p0, p1): (Point, Point) = if is_bidir {
             if horiz {
@@ -2990,7 +3022,7 @@ fn draw_flowchart(
         } else {
             (raw_p0, raw_p1)
         };
-        draw_styled_edge(dl, p0, p1, edge.get_style(), edge_col);
+        draw_styled_edge(display_list, p0, p1, edge.get_style(), edge_col);
         if !edge.get_label().is_empty() {
             let mx: f32 = (p0.get_x() + p1.get_x()) * 0.5;
             let my: f32 = (p0.get_y() + p1.get_y()) * 0.5;
@@ -3017,14 +3049,14 @@ fn draw_flowchart(
             let base_pill: Rect = Rect::new(pill_x, pill_y, lbl_w, 20.0);
             let pill: Rect = resolve_edge_pill_rect(p0, p1, base_pill, &placed_pills, &rects);
             placed_pills.push(pill);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: pill,
                 color: eva.get_header_bg(),
                 radius: CornerRadius::all(5.0),
                 border: Border::new(1.0, eva.get_border()),
             });
             draw_centered_label(
-                dl,
+                display_list,
                 pill,
                 edge.get_label(),
                 10.5,
@@ -3035,7 +3067,7 @@ fn draw_flowchart(
         }
     }
     for (idx, node) in fc.get_nodes().iter().enumerate() {
-        draw_flowchart_node(dl, node, rects[idx], p, eva);
+        draw_flowchart_node(display_list, node, rects[idx], palette, eva);
     }
 }
 
@@ -3049,10 +3081,10 @@ fn draw_flowchart(
 /// - `ThemePalette` - Active theme palette.
 /// - `CodeThemePalette` - Active Eva palette.
 fn draw_flowchart_node(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     node: &MermaidFlowNode,
-    r: Rect,
-    p: ThemePalette,
+    rect_bounds: Rect,
+    palette: ThemePalette,
     eva: CodeThemePalette,
 ) {
     let custom_fill: Option<Color> = node.try_get_fill().as_deref().and_then(parse_mermaid_color);
@@ -3064,57 +3096,58 @@ fn draw_flowchart_node(
         .try_get_text_color()
         .as_deref()
         .and_then(parse_mermaid_color);
-    let fill: Color = custom_fill.unwrap_or_else(|| p.get_card());
-    let fg: Color = custom_fg.unwrap_or_else(|| p.get_foreground());
+    let fill: Color = custom_fill.unwrap_or_else(|| palette.get_card());
+    let fg: Color = custom_fg.unwrap_or_else(|| palette.get_foreground());
     let default_stroke: Color = eva.get_keyword();
-    let cx: f32 = r.get_x() + r.get_width() * 0.5;
-    let cy: f32 = r.get_y() + r.get_height() * 0.5;
+    let cx: f32 = rect_bounds.get_x() + rect_bounds.get_width() * 0.5;
+    let cy: f32 = rect_bounds.get_y() + rect_bounds.get_height() * 0.5;
     match node.get_shape() {
         MermaidNodeShape::StateStart => {
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: 9.0,
                 color: custom_stroke.unwrap_or(default_stroke),
             });
         }
         MermaidNodeShape::StateEnd => {
-            let st: Color = custom_stroke.unwrap_or(default_stroke);
-            dl.push(DrawCommand::Circle {
+            let color_value: Color = custom_stroke.unwrap_or(default_stroke);
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: 11.0,
-                color: st,
+                color: color_value,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: 7.5,
                 color: eva.get_background(),
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: 4.5,
-                color: st,
+                color: color_value,
             });
         }
         MermaidNodeShape::ForkJoin => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
-                color: custom_fill.unwrap_or_else(|| p.get_foreground()),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
+                color: custom_fill.unwrap_or_else(|| palette.get_foreground()),
                 radius: CornerRadius::all(3.0),
                 border: Border::default(),
             });
         }
         MermaidNodeShape::Note => {
-            let note_stroke: Color = custom_stroke.unwrap_or_else(|| p.get_warning());
-            let note_fill: Color = custom_fill.unwrap_or_else(|| p.get_warning().with_alpha(34));
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            let note_stroke: Color = custom_stroke.unwrap_or_else(|| palette.get_warning());
+            let note_fill: Color =
+                custom_fill.unwrap_or_else(|| palette.get_warning().with_alpha(34));
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: note_fill,
                 radius: CornerRadius::all(6.0),
                 border: Border::new(1.3, note_stroke),
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.0,
                 FontWeight::Medium,
@@ -3123,21 +3156,21 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Circle => {
-            let rad: f32 = r.get_width().min(r.get_height()) * 0.5;
-            let st: Color = custom_stroke.unwrap_or_else(|| eva.get_operator());
-            dl.push(DrawCommand::Circle {
+            let rad: f32 = rect_bounds.get_width().min(rect_bounds.get_height()) * 0.5;
+            let tint_color: Color = custom_stroke.unwrap_or_else(|| eva.get_operator());
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: rad,
-                color: st,
+                color: tint_color,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: (rad - 1.8).max(2.0),
                 color: fill,
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3146,31 +3179,31 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::DoubleCircle => {
-            let rad: f32 = r.get_width().min(r.get_height()) * 0.5;
-            let st: Color = custom_stroke.unwrap_or_else(|| eva.get_operator());
-            dl.push(DrawCommand::Circle {
+            let rad: f32 = rect_bounds.get_width().min(rect_bounds.get_height()) * 0.5;
+            let sampled_color: Color = custom_stroke.unwrap_or_else(|| eva.get_operator());
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: rad,
-                color: st,
+                color: sampled_color,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: (rad - 1.8).max(2.0),
                 color: eva.get_background(),
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: (rad - 4.5).max(2.0),
-                color: st,
+                color: sampled_color,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: Point::new(cx, cy),
                 radius: (rad - 6.3).max(2.0),
                 color: fill,
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.0,
                 FontWeight::SemiBold,
@@ -3180,21 +3213,21 @@ fn draw_flowchart_node(
         }
         MermaidNodeShape::Diamond => {
             let pts: [Point; 4] = [
-                Point::new(cx, r.get_y()),
-                Point::new(r.right(), cy),
-                Point::new(cx, r.bottom()),
-                Point::new(r.get_x(), cy),
+                Point::new(cx, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), cy),
+                Point::new(cx, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x(), cy),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_control()),
                 1.8,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3205,23 +3238,23 @@ fn draw_flowchart_node(
         MermaidNodeShape::Hexagon => {
             let inset: f32 = 14.0;
             let pts: [Point; 6] = [
-                Point::new(r.get_x() + inset, r.get_y()),
-                Point::new(r.right() - inset, r.get_y()),
-                Point::new(r.right(), cy),
-                Point::new(r.right() - inset, r.bottom()),
-                Point::new(r.get_x() + inset, r.bottom()),
-                Point::new(r.get_x(), cy),
+                Point::new(rect_bounds.get_x() + inset, rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - inset, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), cy),
+                Point::new(rect_bounds.right() - inset, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x() + inset, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x(), cy),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_control()),
                 1.7,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3232,21 +3265,21 @@ fn draw_flowchart_node(
         MermaidNodeShape::Parallelogram => {
             let slant: f32 = 12.0;
             let pts: [Point; 4] = [
-                Point::new(r.get_x() + slant, r.get_y()),
-                Point::new(r.right(), r.get_y()),
-                Point::new(r.right() - slant, r.bottom()),
-                Point::new(r.get_x(), r.bottom()),
+                Point::new(rect_bounds.get_x() + slant, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - slant, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.bottom()),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_function()),
                 1.6,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3257,21 +3290,21 @@ fn draw_flowchart_node(
         MermaidNodeShape::ParallelogramAlt => {
             let slant: f32 = 12.0;
             let pts: [Point; 4] = [
-                Point::new(r.get_x(), r.get_y()),
-                Point::new(r.right() - slant, r.get_y()),
-                Point::new(r.right(), r.bottom()),
-                Point::new(r.get_x() + slant, r.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - slant, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x() + slant, rect_bounds.bottom()),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_function()),
                 1.6,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3282,21 +3315,21 @@ fn draw_flowchart_node(
         MermaidNodeShape::Trapezoid => {
             let slant: f32 = 12.0;
             let pts: [Point; 4] = [
-                Point::new(r.get_x() + slant, r.get_y()),
-                Point::new(r.right() - slant, r.get_y()),
-                Point::new(r.right(), r.bottom()),
-                Point::new(r.get_x(), r.bottom()),
+                Point::new(rect_bounds.get_x() + slant, rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - slant, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.bottom()),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_operator()),
                 1.6,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3307,21 +3340,21 @@ fn draw_flowchart_node(
         MermaidNodeShape::TrapezoidAlt => {
             let slant: f32 = 12.0;
             let pts: [Point; 4] = [
-                Point::new(r.get_x(), r.get_y()),
-                Point::new(r.right(), r.get_y()),
-                Point::new(r.right() - slant, r.bottom()),
-                Point::new(r.get_x() + slant, r.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - slant, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x() + slant, rect_bounds.bottom()),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_operator()),
                 1.6,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3332,22 +3365,22 @@ fn draw_flowchart_node(
         MermaidNodeShape::Asymmetric => {
             let notch: f32 = 12.0;
             let pts: [Point; 5] = [
-                Point::new(r.get_x(), r.get_y()),
-                Point::new(r.right() - notch, r.get_y()),
-                Point::new(r.right(), cy),
-                Point::new(r.right() - notch, r.bottom()),
-                Point::new(r.get_x(), r.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.get_y()),
+                Point::new(rect_bounds.right() - notch, rect_bounds.get_y()),
+                Point::new(rect_bounds.right(), cy),
+                Point::new(rect_bounds.right() - notch, rect_bounds.bottom()),
+                Point::new(rect_bounds.get_x(), rect_bounds.bottom()),
             ];
             draw_polygon(
-                dl,
+                display_list,
                 &pts,
                 fill,
                 custom_stroke.unwrap_or_else(|| eva.get_property()),
                 1.6,
             );
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3356,28 +3389,28 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Subroutine => {
-            let st: Color = custom_stroke.unwrap_or_else(|| eva.get_link());
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            let node_style: Color = custom_stroke.unwrap_or_else(|| eva.get_link());
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: fill,
                 radius: CornerRadius::all(4.0),
-                border: Border::new(1.6, st),
+                border: Border::new(1.6, node_style),
             });
-            dl.push(DrawCommand::Line {
-                from: Point::new(r.get_x() + 9.0, r.get_y()),
-                to: Point::new(r.get_x() + 9.0, r.bottom()),
-                color: st,
+            display_list.push(DrawCommand::Line {
+                from: Point::new(rect_bounds.get_x() + 9.0, rect_bounds.get_y()),
+                to: Point::new(rect_bounds.get_x() + 9.0, rect_bounds.bottom()),
+                color: node_style,
                 width: 1.4,
             });
-            dl.push(DrawCommand::Line {
-                from: Point::new(r.right() - 9.0, r.get_y()),
-                to: Point::new(r.right() - 9.0, r.bottom()),
-                color: st,
+            display_list.push(DrawCommand::Line {
+                from: Point::new(rect_bounds.right() - 9.0, rect_bounds.get_y()),
+                to: Point::new(rect_bounds.right() - 9.0, rect_bounds.bottom()),
+                color: node_style,
                 width: 1.4,
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 11.5,
                 FontWeight::SemiBold,
@@ -3386,27 +3419,32 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Cylinder => {
-            let st: Color = custom_stroke.unwrap_or_else(|| eva.get_diff_add());
+            let active_style: Color = custom_stroke.unwrap_or_else(|| eva.get_diff_add());
             let cap_h: f32 = 11.0;
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: fill,
                 radius: CornerRadius::all(cap_h),
-                border: Border::new(1.6, st),
+                border: Border::new(1.6, active_style),
             });
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(r.get_x(), r.get_y(), r.get_width(), cap_h * 1.4),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(
+                    rect_bounds.get_x(),
+                    rect_bounds.get_y(),
+                    rect_bounds.get_width(),
+                    cap_h * 1.4,
+                ),
                 color: eva.get_header_bg(),
                 radius: CornerRadius::all(cap_h),
-                border: Border::new(1.4, st),
+                border: Border::new(1.4, active_style),
             });
             draw_centered_label(
-                dl,
+                display_list,
                 Rect::new(
-                    r.get_x(),
-                    r.get_y() + cap_h * 0.9,
-                    r.get_width(),
-                    r.get_height() - cap_h,
+                    rect_bounds.get_x(),
+                    rect_bounds.get_y() + cap_h * 0.9,
+                    rect_bounds.get_width(),
+                    rect_bounds.get_height() - cap_h,
                 ),
                 node.get_label(),
                 11.5,
@@ -3416,15 +3454,15 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Stadium => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: fill,
                 radius: CornerRadius::all(RADIUS_PILL),
                 border: Border::new(1.6, custom_stroke.unwrap_or_else(|| eva.get_diff_add())),
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 12.0,
                 FontWeight::SemiBold,
@@ -3433,15 +3471,15 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Rounded => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: fill,
                 radius: CornerRadius::all(12.0),
                 border: Border::new(1.6, custom_stroke.unwrap_or(default_stroke)),
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 12.0,
                 FontWeight::SemiBold,
@@ -3450,15 +3488,15 @@ fn draw_flowchart_node(
             );
         }
         MermaidNodeShape::Box => {
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: r,
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
                 color: fill,
                 radius: CornerRadius::all(6.0),
                 border: Border::new(1.6, custom_stroke.unwrap_or_else(|| eva.get_link())),
             });
             draw_centered_label(
-                dl,
-                r,
+                display_list,
+                rect_bounds,
                 node.get_label(),
                 12.0,
                 FontWeight::SemiBold,
@@ -3479,7 +3517,7 @@ fn draw_flowchart_node(
 /// - `MermaidEdgeStyle` - Stroke and endpoint marker style.
 /// - `Color` - Stroke and marker color.
 fn draw_styled_edge(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     from: Point,
     to: Point,
     style: MermaidEdgeStyle,
@@ -3513,25 +3551,25 @@ fn draw_styled_edge(
         style,
         MermaidEdgeStyle::Bidir | MermaidEdgeStyle::DashedBidir | MermaidEdgeStyle::ThickBidir
     );
-    draw_vector_connector(dl, from, to, color, stroke_w, dashed, end_arrow);
+    draw_vector_connector(display_list, from, to, color, stroke_w, dashed, end_arrow);
     if start_arrow {
-        draw_arrowhead(dl, to, from, color);
+        draw_arrowhead(display_list, to, from, color);
     }
     match style {
         MermaidEdgeStyle::CircleEnd => {
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: to,
                 radius: 4.0,
                 color,
             });
         }
         MermaidEdgeStyle::CircleBoth => {
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: from,
                 radius: 4.0,
                 color,
             });
-            dl.push(DrawCommand::Circle {
+            display_list.push(DrawCommand::Circle {
                 center: to,
                 radius: 4.0,
                 color,
@@ -3540,14 +3578,14 @@ fn draw_styled_edge(
         MermaidEdgeStyle::CrossEnd
         | MermaidEdgeStyle::CrossArrow
         | MermaidEdgeStyle::DashedCrossArrow => {
-            draw_cross_marker(dl, to, color, stroke_w);
+            draw_cross_marker(display_list, to, color, stroke_w);
         }
         MermaidEdgeStyle::CrossBoth => {
-            draw_cross_marker(dl, from, color, stroke_w);
-            draw_cross_marker(dl, to, color, stroke_w);
+            draw_cross_marker(display_list, from, color, stroke_w);
+            draw_cross_marker(display_list, to, color, stroke_w);
         }
         MermaidEdgeStyle::AsyncArrow | MermaidEdgeStyle::DashedAsyncArrow => {
-            draw_open_chevron(dl, from, to, color, stroke_w);
+            draw_open_chevron(display_list, from, to, color, stroke_w);
         }
         _ => {}
     }
@@ -3561,7 +3599,7 @@ fn draw_styled_edge(
 /// - `Point` - Approach tail point.
 /// - `Point` - Arrowhead tip point.
 /// - `Color` - Fill color.
-fn draw_arrowhead(dl: &mut DisplayList, tail: Point, tip: Point, color: Color) {
+fn draw_arrowhead(display_list: &mut DisplayList, tail: Point, tip: Point, color: Color) {
     let dx: f32 = tip.get_x() - tail.get_x();
     let dy: f32 = tip.get_y() - tail.get_y();
     let len: f32 = dx.hypot(dy);
@@ -3574,7 +3612,7 @@ fn draw_arrowhead(dl: &mut DisplayList, tail: Point, tip: Point, color: Color) {
     let base_y: f32 = tip.get_y() - uy * 8.5;
     let left: Point = Point::new(base_x - uy * 4.6, base_y + ux * 4.6);
     let right: Point = Point::new(base_x + uy * 4.6, base_y - ux * 4.6);
-    dl.push(DrawCommand::Triangle {
+    display_list.push(DrawCommand::Triangle {
         p0: tip,
         p1: left,
         p2: right,
@@ -3590,17 +3628,34 @@ fn draw_arrowhead(dl: &mut DisplayList, tail: Point, tip: Point, color: Color) {
 /// - `Point` - Marker center point.
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width.
-fn draw_cross_marker(dl: &mut DisplayList, pt: Point, color: Color, width: f32) {
-    let r: f32 = 4.5;
-    dl.push(DrawCommand::Line {
-        from: Point::new(pt.get_x() - r, pt.get_y() - r),
-        to: Point::new(pt.get_x() + r, pt.get_y() + r),
+fn draw_cross_marker(
+    display_list: &mut DisplayList,
+    point_coords: Point,
+    color: Color,
+    width: f32,
+) {
+    let red_val: f32 = 4.5;
+    display_list.push(DrawCommand::Line {
+        from: Point::new(
+            point_coords.get_x() - red_val,
+            point_coords.get_y() - red_val,
+        ),
+        to: Point::new(
+            point_coords.get_x() + red_val,
+            point_coords.get_y() + red_val,
+        ),
         color,
         width,
     });
-    dl.push(DrawCommand::Line {
-        from: Point::new(pt.get_x() - r, pt.get_y() + r),
-        to: Point::new(pt.get_x() + r, pt.get_y() - r),
+    display_list.push(DrawCommand::Line {
+        from: Point::new(
+            point_coords.get_x() - red_val,
+            point_coords.get_y() + red_val,
+        ),
+        to: Point::new(
+            point_coords.get_x() + red_val,
+            point_coords.get_y() - red_val,
+        ),
         color,
         width,
     });
@@ -3615,7 +3670,13 @@ fn draw_cross_marker(dl: &mut DisplayList, pt: Point, color: Color, width: f32) 
 /// - `Point` - Chevron tip point.
 /// - `Color` - Stroke color.
 /// - `f32` - Stroke width.
-fn draw_open_chevron(dl: &mut DisplayList, tail: Point, tip: Point, color: Color, width: f32) {
+fn draw_open_chevron(
+    display_list: &mut DisplayList,
+    tail: Point,
+    tip: Point,
+    color: Color,
+    width: f32,
+) {
     let dx: f32 = tip.get_x() - tail.get_x();
     let dy: f32 = tip.get_y() - tail.get_y();
     let len: f32 = dx.hypot(dy);
@@ -3628,13 +3689,13 @@ fn draw_open_chevron(dl: &mut DisplayList, tail: Point, tip: Point, color: Color
     let base_y: f32 = tip.get_y() - uy * 8.0;
     let left: Point = Point::new(base_x - uy * 4.5, base_y + ux * 4.5);
     let right: Point = Point::new(base_x + uy * 4.5, base_y - ux * 4.5);
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: left,
         to: tip,
         color,
         width,
     });
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: right,
         to: tip,
         color,
@@ -3654,11 +3715,11 @@ fn draw_open_chevron(dl: &mut DisplayList, tail: Point, tip: Point, color: Color
 fn draw_sequence(
     seq: &MermaidSequence,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let count: usize = seq.get_participants().len();
     if count == 0 {
         return;
@@ -3677,7 +3738,7 @@ fn draw_sequence(
         let cx: f32 = start_x + (idx as f32 + 0.5) * col_step;
         centers.push(cx);
         draw_dashed_line(
-            dl,
+            display_list,
             Point::new(cx, top_y + box_h),
             Point::new(cx, bot_y),
             eva.get_border(),
@@ -3687,46 +3748,46 @@ fn draw_sequence(
         for by in [top_y, bot_y].into_iter() {
             let pr: Rect = Rect::new(cx - box_w * 0.5, by, box_w, box_h);
             if is_actor {
-                dl.push(DrawCommand::Circle {
+                display_list.push(DrawCommand::Circle {
                     center: Point::new(cx, by + 7.0),
                     radius: 5.5,
                     color: eva.get_keyword(),
                 });
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(cx, by + 12.5),
                     to: Point::new(cx, by + 21.0),
                     color: eva.get_keyword(),
                     width: 1.5,
                 });
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(cx - 8.0, by + 15.5),
                     to: Point::new(cx + 8.0, by + 15.5),
                     color: eva.get_keyword(),
                     width: 1.5,
                 });
                 draw_centered_label(
-                    dl,
+                    display_list,
                     Rect::new(pr.get_x(), by + 21.0, pr.get_width(), 16.0),
                     label,
                     11.5,
                     FontWeight::Bold,
-                    p.get_foreground(),
+                    palette.get_foreground(),
                     TextAlign::Center,
                 );
             } else {
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: pr,
-                    color: p.get_card(),
+                    color: palette.get_card(),
                     radius: CornerRadius::all(7.0),
                     border: Border::new(1.5, eva.get_link()),
                 });
                 draw_centered_label(
-                    dl,
+                    display_list,
                     pr,
                     label,
                     12.0,
                     FontWeight::Bold,
-                    p.get_foreground(),
+                    palette.get_foreground(),
                     TextAlign::Center,
                 );
             }
@@ -3735,7 +3796,7 @@ fn draw_sequence(
     for blk in seq.get_blocks().iter() {
         let inset: f32 = (blk.get_depth() as f32) * 8.0;
         let bx: f32 = start_x + 8.0 + inset;
-        let bw: f32 = (total_w - 16.0 - inset * 2.0).max(120.0);
+        let border_width: f32 = (total_w - 16.0 - inset * 2.0).max(120.0);
         let by: f32 = msg_start_y + (blk.get_start_row() as f32) * row_h - 24.0;
         let bh: f32 =
             (((blk.get_end_row() - blk.get_start_row() + 1) as f32) * row_h + 24.0).max(48.0);
@@ -3745,11 +3806,11 @@ fn draw_sequence(
             MermaidSeqBlockKind::Opt => eva.get_operator(),
             MermaidSeqBlockKind::Par => eva.get_diff_add(),
             MermaidSeqBlockKind::Critical => eva.get_diff_del(),
-            MermaidSeqBlockKind::Break => p.get_warning(),
+            MermaidSeqBlockKind::Break => palette.get_warning(),
             MermaidSeqBlockKind::Rect => eva.get_control(),
         };
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(bx, by, bw, bh),
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bx, by, border_width, bh),
             color: blk_col.with_alpha(18),
             radius: CornerRadius::all(6.0),
             border: Border::new(1.2, blk_col.with_alpha(160)),
@@ -3764,25 +3825,25 @@ fn draw_sequence(
             MermaidSeqBlockKind::Rect => MERMAID_BLK_RECT,
         };
         let tab_w: f32 = ((kind_str.len() as f32) * 7.2 + 16.0).max(46.0);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(bx, by, tab_w, 18.0),
             color: blk_col.with_alpha(200),
             radius: CornerRadius::new(6.0, 0.0, 6.0, 0.0),
             border: Border::default(),
         });
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(bx, by, tab_w, 18.0),
             kind_str,
             10.0,
             FontWeight::Bold,
-            p.get_primary_foreground(),
+            palette.get_primary_foreground(),
             TextAlign::Center,
         );
         if !blk.get_label().is_empty() {
             draw_centered_label(
-                dl,
-                Rect::new(bx + tab_w + 8.0, by, bw - tab_w - 16.0, 18.0),
+                display_list,
+                Rect::new(bx + tab_w + 8.0, by, border_width - tab_w - 16.0, 18.0),
                 blk.get_label(),
                 10.5,
                 FontWeight::SemiBold,
@@ -3793,16 +3854,16 @@ fn draw_sequence(
         for div in blk.get_dividers().iter() {
             let dy: f32 = msg_start_y + (div.get_row_idx() as f32) * row_h - 14.0;
             draw_dashed_line(
-                dl,
+                display_list,
                 Point::new(bx, dy),
-                Point::new(bx + bw, dy),
+                Point::new(bx + border_width, dy),
                 blk_col.with_alpha(160),
                 1.1,
             );
             if !div.get_label().is_empty() {
                 draw_centered_label(
-                    dl,
-                    Rect::new(bx + 10.0, dy + 2.0, bw - 20.0, 16.0),
+                    display_list,
+                    Rect::new(bx + 10.0, dy + 2.0, border_width - 20.0, 16.0),
                     div.get_label(),
                     10.0,
                     FontWeight::SemiBold,
@@ -3817,7 +3878,7 @@ fn draw_sequence(
             let ay: f32 = msg_start_y + (act.get_start_row() as f32) * row_h - 6.0;
             let ah: f32 =
                 (((act.get_end_row() - act.get_start_row() + 1) as f32) * row_h - 14.0).max(20.0);
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: Rect::new(cx - 5.0, ay, 10.0, ah),
                 color: eva.get_function().with_alpha(64),
                 radius: CornerRadius::all(3.0),
@@ -3827,7 +3888,7 @@ fn draw_sequence(
     }
     let mut seq_num: usize = 0;
     for (m_idx, msg) in seq.get_messages().iter().enumerate() {
-        let y: f32 = msg_start_y + (m_idx as f32) * row_h;
+        let pos_y: f32 = msg_start_y + (m_idx as f32) * row_h;
         let x0: f32 = centers.get(msg.get_from_idx()).copied().unwrap_or(start_x);
         let x1: f32 = centers.get(msg.get_to_idx()).copied().unwrap_or(x0);
         if msg.get_is_note() {
@@ -3835,28 +3896,30 @@ fn draw_sequence(
                 ((msg.get_text().chars().count() as f32) * 6.8 + 26.0).clamp(112.0, 220.0);
             let nr: Rect = match msg.get_note_placement() {
                 MermaidSeqNotePlacement::LeftOf => {
-                    Rect::new(x0 - note_w - 10.0, y - 14.0, note_w, 28.0)
+                    Rect::new(x0 - note_w - 10.0, pos_y - 14.0, note_w, 28.0)
                 }
-                MermaidSeqNotePlacement::RightOf => Rect::new(x0 + 10.0, y - 14.0, note_w, 28.0),
+                MermaidSeqNotePlacement::RightOf => {
+                    Rect::new(x0 + 10.0, pos_y - 14.0, note_w, 28.0)
+                }
                 MermaidSeqNotePlacement::Over => {
                     let left_x: f32 = x0.min(x1) - 54.0;
                     let right_x: f32 = x0.max(x1) + 54.0;
-                    Rect::new(left_x, y - 14.0, (right_x - left_x).max(note_w), 28.0)
+                    Rect::new(left_x, pos_y - 14.0, (right_x - left_x).max(note_w), 28.0)
                 }
             };
-            dl.push(DrawCommand::FillRoundedRect {
+            display_list.push(DrawCommand::FillRoundedRect {
                 rect: nr,
-                color: p.get_warning().with_alpha(38),
+                color: palette.get_warning().with_alpha(38),
                 radius: CornerRadius::all(6.0),
-                border: Border::new(1.2, p.get_warning()),
+                border: Border::new(1.2, palette.get_warning()),
             });
             draw_centered_label(
-                dl,
+                display_list,
                 nr,
                 msg.get_text(),
                 11.0,
                 FontWeight::Medium,
-                p.get_foreground(),
+                palette.get_foreground(),
                 TextAlign::Center,
             );
             continue;
@@ -3883,33 +3946,33 @@ fn draw_sequence(
             let loop_w: f32 = 42.0;
             let loop_h: f32 = 22.0;
             draw_vector_connector(
-                dl,
-                Point::new(x0, y),
-                Point::new(x0 + loop_w, y),
+                display_list,
+                Point::new(x0, pos_y),
+                Point::new(x0 + loop_w, pos_y),
                 col,
                 1.6,
                 dashed,
                 false,
             );
             draw_vector_connector(
-                dl,
-                Point::new(x0 + loop_w, y),
-                Point::new(x0 + loop_w, y + loop_h),
+                display_list,
+                Point::new(x0 + loop_w, pos_y),
+                Point::new(x0 + loop_w, pos_y + loop_h),
                 col,
                 1.6,
                 dashed,
                 false,
             );
             draw_styled_edge(
-                dl,
-                Point::new(x0 + loop_w, y + loop_h),
-                Point::new(x0, y + loop_h),
+                display_list,
+                Point::new(x0 + loop_w, pos_y + loop_h),
+                Point::new(x0, pos_y + loop_h),
                 msg.get_style(),
                 col,
             );
             draw_centered_label(
-                dl,
-                Rect::new(x0 + 6.0, y - 18.0, 150.0, 16.0),
+                display_list,
+                Rect::new(x0 + 6.0, pos_y - 18.0, 150.0, 16.0),
                 &display_text,
                 11.0,
                 FontWeight::Medium,
@@ -3918,17 +3981,17 @@ fn draw_sequence(
             );
         } else {
             draw_styled_edge(
-                dl,
-                Point::new(x0, y + 6.0),
-                Point::new(x1, y + 6.0),
+                display_list,
+                Point::new(x0, pos_y + 6.0),
+                Point::new(x1, pos_y + 6.0),
                 msg.get_style(),
                 col,
             );
             let min_x: f32 = x0.min(x1);
             let span: f32 = (x1 - x0).abs().max(84.0);
             draw_centered_label(
-                dl,
-                Rect::new(min_x, y - 14.0, span, 18.0),
+                display_list,
+                Rect::new(min_x, pos_y - 14.0, span, 18.0),
                 &display_text,
                 11.5,
                 FontWeight::Medium,
@@ -3951,11 +4014,11 @@ fn draw_sequence(
 fn draw_class_diagram(
     cls: &MermaidClassDiagram,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let count: usize = cls.get_classes().len();
     if count == 0 {
         return;
@@ -3967,8 +4030,8 @@ fn draw_class_diagram(
     let max_m: usize = cls
         .get_classes()
         .iter()
-        .map(|c: &MermaidClassBox| {
-            c.get_members().len() + usize::from(!c.get_stereotype().is_empty())
+        .map(|char_item: &MermaidClassBox| {
+            char_item.get_members().len() + usize::from(!char_item.get_stereotype().is_empty())
         })
         .max()
         .unwrap_or(1);
@@ -3983,9 +4046,9 @@ fn draw_class_diagram(
         let row: usize = idx / cols;
         let rx: f32 = start_x + (col as f32) * (box_w + gap_x);
         let ry: f32 = start_y + (row as f32) * (box_h + gap_y);
-        let r: Rect = Rect::new(rx, ry, box_w, box_h);
-        let _: Option<Rect> = map.insert(item.get_name().as_str(), r);
-        rects.push(r);
+        let rect_bounds: Rect = Rect::new(rx, ry, box_w, box_h);
+        let _: Option<Rect> = map.insert(item.get_name().as_str(), rect_bounds);
+        rects.push(rect_bounds);
     }
     for rel in cls.get_relations().iter() {
         if let (Some(&ra), Some(&rb)) = (
@@ -4002,16 +4065,36 @@ fn draw_class_diagram(
                 rel.get_rel_kind(),
                 MermaidClassRelKind::Association | MermaidClassRelKind::Dependency
             );
-            draw_vector_connector(dl, p0, p1, eva.get_function(), 1.6, dashed, show_arrow);
+            draw_vector_connector(
+                display_list,
+                p0,
+                p1,
+                eva.get_function(),
+                1.6,
+                dashed,
+                show_arrow,
+            );
             match rel.get_rel_kind() {
                 MermaidClassRelKind::Inheritance | MermaidClassRelKind::Realization => {
-                    draw_hollow_triangle(dl, p1, p0, eva.get_background(), eva.get_function());
+                    draw_hollow_triangle(
+                        display_list,
+                        p1,
+                        p0,
+                        eva.get_background(),
+                        eva.get_function(),
+                    );
                 }
                 MermaidClassRelKind::Composition => {
-                    draw_uml_diamond(dl, p0, p1, eva.get_function(), eva.get_function());
+                    draw_uml_diamond(display_list, p0, p1, eva.get_function(), eva.get_function());
                 }
                 MermaidClassRelKind::Aggregation => {
-                    draw_uml_diamond(dl, p0, p1, eva.get_background(), eva.get_function());
+                    draw_uml_diamond(
+                        display_list,
+                        p0,
+                        p1,
+                        eva.get_background(),
+                        eva.get_function(),
+                    );
                 }
                 _ => {}
             }
@@ -4019,7 +4102,7 @@ fn draw_class_diagram(
                 let mx: f32 = (p0.get_x() + p1.get_x()) * 0.5;
                 let my: f32 = (p0.get_y() + p1.get_y()) * 0.5;
                 draw_centered_label(
-                    dl,
+                    display_list,
                     Rect::new(mx - 48.0, my - 10.0, 96.0, 18.0),
                     rel.get_label(),
                     10.5,
@@ -4031,31 +4114,41 @@ fn draw_class_diagram(
         }
     }
     for (idx, item) in cls.get_classes().iter().enumerate() {
-        let r: Rect = rects[idx];
+        let clip_bounds: Rect = rects[idx];
         let has_stereo: bool = !item.get_stereotype().is_empty();
         let hdr_h: f32 = if has_stereo { 42.0 } else { 28.0 };
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: r,
-            color: p.get_card(),
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: clip_bounds,
+            color: palette.get_card(),
             radius: CornerRadius::all(8.0),
             border: Border::new(1.5, eva.get_keyword()),
         });
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(r.get_x(), r.get_y(), r.get_width(), hdr_h),
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                clip_bounds.get_x(),
+                clip_bounds.get_y(),
+                clip_bounds.get_width(),
+                hdr_h,
+            ),
             color: eva.get_keyword().with_alpha(32),
             radius: CornerRadius::new(8.0, 8.0, 0.0, 0.0),
             border: Border::default(),
         });
-        dl.push(DrawCommand::Line {
-            from: Point::new(r.get_x(), r.get_y() + hdr_h),
-            to: Point::new(r.right(), r.get_y() + hdr_h),
+        display_list.push(DrawCommand::Line {
+            from: Point::new(clip_bounds.get_x(), clip_bounds.get_y() + hdr_h),
+            to: Point::new(clip_bounds.right(), clip_bounds.get_y() + hdr_h),
             color: eva.get_border(),
             width: 1.0,
         });
         if has_stereo {
             draw_centered_label(
-                dl,
-                Rect::new(r.get_x(), r.get_y() + 3.0, r.get_width(), 15.0),
+                display_list,
+                Rect::new(
+                    clip_bounds.get_x(),
+                    clip_bounds.get_y() + 3.0,
+                    clip_bounds.get_width(),
+                    15.0,
+                ),
                 item.get_stereotype(),
                 10.0,
                 FontWeight::Medium,
@@ -4063,30 +4156,45 @@ fn draw_class_diagram(
                 TextAlign::Center,
             );
             draw_centered_label(
-                dl,
-                Rect::new(r.get_x(), r.get_y() + 18.0, r.get_width(), 20.0),
+                display_list,
+                Rect::new(
+                    clip_bounds.get_x(),
+                    clip_bounds.get_y() + 18.0,
+                    clip_bounds.get_width(),
+                    20.0,
+                ),
                 item.get_name(),
                 12.0,
                 FontWeight::Bold,
-                p.get_foreground(),
+                palette.get_foreground(),
                 TextAlign::Center,
             );
         } else {
             draw_centered_label(
-                dl,
-                Rect::new(r.get_x(), r.get_y(), r.get_width(), hdr_h),
+                display_list,
+                Rect::new(
+                    clip_bounds.get_x(),
+                    clip_bounds.get_y(),
+                    clip_bounds.get_width(),
+                    hdr_h,
+                ),
                 item.get_name(),
                 12.0,
                 FontWeight::Bold,
-                p.get_foreground(),
+                palette.get_foreground(),
                 TextAlign::Center,
             );
         }
         for (mi, mem) in item.get_members().iter().enumerate() {
-            let my: f32 = r.get_y() + hdr_h + 6.0 + (mi as f32) * 18.0;
+            let my: f32 = clip_bounds.get_y() + hdr_h + 6.0 + (mi as f32) * 18.0;
             draw_centered_label(
-                dl,
-                Rect::new(r.get_x() + 10.0, my, r.get_width() - 20.0, 16.0),
+                display_list,
+                Rect::new(
+                    clip_bounds.get_x() + 10.0,
+                    my,
+                    clip_bounds.get_width() - 20.0,
+                    16.0,
+                ),
                 mem,
                 11.0,
                 FontWeight::Normal,
@@ -4106,7 +4214,13 @@ fn draw_class_diagram(
 /// - `Point` - Triangle tip point.
 /// - `Color` - Inner fill color.
 /// - `Color` - Border stroke color.
-fn draw_hollow_triangle(dl: &mut DisplayList, tail: Point, tip: Point, fill: Color, stroke: Color) {
+fn draw_hollow_triangle(
+    display_list: &mut DisplayList,
+    tail: Point,
+    tip: Point,
+    fill: Color,
+    stroke: Color,
+) {
     let dx: f32 = tip.get_x() - tail.get_x();
     let dy: f32 = tip.get_y() - tail.get_y();
     let len: f32 = dx.hypot(dy);
@@ -4122,7 +4236,7 @@ fn draw_hollow_triangle(dl: &mut DisplayList, tail: Point, tip: Point, fill: Col
         Point::new(bx - uy * 5.5, by + ux * 5.5),
         Point::new(bx + uy * 5.5, by - ux * 5.5),
     ];
-    draw_polygon(dl, &pts, fill, stroke, 1.5);
+    draw_polygon(display_list, &pts, fill, stroke, 1.5);
 }
 
 /// Draws a UML composition/aggregation diamond anchored at `anchor` extending toward `toward`.
@@ -4135,7 +4249,7 @@ fn draw_hollow_triangle(dl: &mut DisplayList, tail: Point, tip: Point, fill: Col
 /// - `Color` - Diamond fill color.
 /// - `Color` - Diamond border stroke color.
 fn draw_uml_diamond(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     anchor: Point,
     toward: Point,
     fill: Color,
@@ -4158,7 +4272,7 @@ fn draw_uml_diamond(
         far,
         Point::new(mid_x + uy * 4.5, mid_y - ux * 4.5),
     ];
-    draw_polygon(dl, &pts, fill, stroke, 1.5);
+    draw_polygon(display_list, &pts, fill, stroke, 1.5);
 }
 
 /// Draws a Mermaid `erDiagram` with entity attribute boxes and crow's-foot cardinality markers.
@@ -4173,11 +4287,11 @@ fn draw_uml_diamond(
 fn draw_er_diagram(
     er: &MermaidErDiagram,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let count: usize = er.get_entities().len();
     if count == 0 {
         return;
@@ -4189,7 +4303,7 @@ fn draw_er_diagram(
     let max_a: usize = er
         .get_entities()
         .iter()
-        .map(|e: &MermaidErEntity| e.get_attributes().len())
+        .map(|event_ref: &MermaidErEntity| event_ref.get_attributes().len())
         .max()
         .unwrap_or(1);
     let box_h: f32 = 44.0 + (max_a as f32) * 18.0;
@@ -4201,14 +4315,14 @@ fn draw_er_diagram(
     for (idx, ent) in er.get_entities().iter().enumerate() {
         let col: usize = idx % cols;
         let row: usize = idx / cols;
-        let r: Rect = Rect::new(
+        let rect_bounds: Rect = Rect::new(
             start_x + (col as f32) * (box_w + gap_x),
             start_y + (row as f32) * (box_h + gap_y),
             box_w,
             box_h,
         );
-        let _: Option<Rect> = map.insert(ent.get_name().as_str(), r);
-        rects.push(r);
+        let _: Option<Rect> = map.insert(ent.get_name().as_str(), rect_bounds);
+        rects.push(rect_bounds);
     }
     for rel in er.get_relations().iter() {
         if let (Some(&ra), Some(&rb)) = (
@@ -4217,9 +4331,17 @@ fn draw_er_diagram(
         ) {
             let horiz: bool = (ra.get_y() - rb.get_y()).abs() < 8.0;
             let (p0, p1): (Point, Point) = compute_rect_anchor_points(ra, rb, horiz);
-            draw_vector_connector(dl, p0, p1, eva.get_operator(), 1.6, rel.get_dashed(), false);
+            draw_vector_connector(
+                display_list,
+                p0,
+                p1,
+                eva.get_operator(),
+                1.6,
+                rel.get_dashed(),
+                false,
+            );
             draw_er_crows_foot(
-                dl,
+                display_list,
                 p0,
                 p1,
                 rel.get_left_card(),
@@ -4227,7 +4349,7 @@ fn draw_er_diagram(
                 eva.get_background(),
             );
             draw_er_crows_foot(
-                dl,
+                display_list,
                 p1,
                 p0,
                 rel.get_right_card(),
@@ -4242,7 +4364,7 @@ fn draw_er_diagram(
             let mx: f32 = (p0.get_x() + p1.get_x()) * 0.5;
             let my: f32 = (p0.get_y() + p1.get_y()) * 0.5;
             draw_centered_label(
-                dl,
+                display_list,
                 Rect::new(mx - 54.0, my - 12.0, 108.0, 18.0),
                 &caption,
                 10.5,
@@ -4253,31 +4375,36 @@ fn draw_er_diagram(
         }
     }
     for (idx, ent) in er.get_entities().iter().enumerate() {
-        let r: Rect = rects[idx];
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: r,
-            color: p.get_card(),
+        let clip_bounds: Rect = rects[idx];
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: clip_bounds,
+            color: palette.get_card(),
             radius: CornerRadius::all(8.0),
             border: Border::new(1.5, eva.get_operator()),
         });
-        let hdr_r: Rect = Rect::new(r.get_x(), r.get_y(), r.get_width(), 28.0);
-        dl.push(DrawCommand::FillRoundedRect {
+        let hdr_r: Rect = Rect::new(
+            clip_bounds.get_x(),
+            clip_bounds.get_y(),
+            clip_bounds.get_width(),
+            28.0,
+        );
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: hdr_r,
             color: eva.get_operator().with_alpha(32),
             radius: CornerRadius::new(8.0, 8.0, 0.0, 0.0),
             border: Border::default(),
         });
         draw_centered_label(
-            dl,
+            display_list,
             hdr_r,
             ent.get_name(),
             12.0,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
-        for (ai, attr) in ent.get_attributes().iter().enumerate() {
-            let ay: f32 = r.get_y() + 34.0 + (ai as f32) * 18.0;
+        for (align_items_mode, attr) in ent.get_attributes().iter().enumerate() {
+            let ay: f32 = clip_bounds.get_y() + 34.0 + (align_items_mode as f32) * 18.0;
             let col: Color = if attr.contains(" PK") {
                 eva.get_keyword()
             } else if attr.contains(" FK") {
@@ -4286,8 +4413,13 @@ fn draw_er_diagram(
                 eva.get_foreground()
             };
             draw_centered_label(
-                dl,
-                Rect::new(r.get_x() + 10.0, ay, r.get_width() - 20.0, 16.0),
+                display_list,
+                Rect::new(
+                    clip_bounds.get_x() + 10.0,
+                    ay,
+                    clip_bounds.get_width() - 20.0,
+                    16.0,
+                ),
                 attr,
                 11.0,
                 FontWeight::Normal,
@@ -4309,7 +4441,7 @@ fn draw_er_diagram(
 /// - `Color` - Stroke color.
 /// - `Color` - Background color for zero-circle interior.
 fn draw_er_crows_foot(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     anchor: Point,
     other: Point,
     card: &str,
@@ -4328,16 +4460,19 @@ fn draw_er_crows_foot(
     let py: f32 = ux;
     let has_many: bool = card.contains('{') || card.contains('}');
     let has_zero: bool = card.contains('o');
-    let bar_count: usize = card.bytes().filter(|b: &u8| *b == b'|').count();
+    let bar_count: usize = card
+        .bytes()
+        .filter(|blue_val: &u8| *blue_val == b'|')
+        .count();
     if has_many {
         let base: Point = Point::new(anchor.get_x() + ux * 10.0, anchor.get_y() + uy * 10.0);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: base,
             to: Point::new(anchor.get_x() + px * 6.0, anchor.get_y() + py * 6.0),
             color: stroke,
             width: 1.5,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: base,
             to: Point::new(anchor.get_x() - px * 6.0, anchor.get_y() - py * 6.0),
             color: stroke,
@@ -4347,7 +4482,7 @@ fn draw_er_crows_foot(
     if bar_count >= 1 {
         let d1: f32 = if has_many { 11.0 } else { 6.0 };
         let c1: Point = Point::new(anchor.get_x() + ux * d1, anchor.get_y() + uy * d1);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(c1.get_x() + px * 5.5, c1.get_y() + py * 5.5),
             to: Point::new(c1.get_x() - px * 5.5, c1.get_y() - py * 5.5),
             color: stroke,
@@ -4356,7 +4491,7 @@ fn draw_er_crows_foot(
     }
     if bar_count >= 2 {
         let c2: Point = Point::new(anchor.get_x() + ux * 11.0, anchor.get_y() + uy * 11.0);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(c2.get_x() + px * 5.5, c2.get_y() + py * 5.5),
             to: Point::new(c2.get_x() - px * 5.5, c2.get_y() - py * 5.5),
             color: stroke,
@@ -4365,12 +4500,12 @@ fn draw_er_crows_foot(
     }
     if has_zero {
         let oc: Point = Point::new(anchor.get_x() + ux * 14.0, anchor.get_y() + uy * 14.0);
-        dl.push(DrawCommand::Circle {
+        display_list.push(DrawCommand::Circle {
             center: oc,
             radius: 4.0,
             color: stroke,
         });
-        dl.push(DrawCommand::Circle {
+        display_list.push(DrawCommand::Circle {
             center: oc,
             radius: 2.3,
             color: bg,
@@ -4390,15 +4525,15 @@ fn draw_er_crows_foot(
 fn draw_pie_chart(
     pie: &MermaidPieChart,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let total: f32 = pie
         .get_slices()
         .iter()
-        .map(|s: &MermaidPieSlice| s.get_value())
+        .map(|source_val: &MermaidPieSlice| source_val.get_value())
         .sum::<f32>()
         .max(0.001);
     let title_h: f32 = if pie.get_title().is_empty() {
@@ -4408,7 +4543,7 @@ fn draw_pie_chart(
     };
     if !pie.get_title().is_empty() {
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(
                 bounds.get_x() + 16.0,
                 bounds.get_y() + 10.0,
@@ -4418,7 +4553,7 @@ fn draw_pie_chart(
             pie.get_title(),
             13.5,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
     }
@@ -4441,7 +4576,7 @@ fn draw_pie_chart(
             let a1: f32 = a0 + step;
             let p1: Point = Point::new(cx + a0.cos() * radius, cy + a0.sin() * radius);
             let p2: Point = Point::new(cx + a1.cos() * radius, cy + a1.sin() * radius);
-            dl.push(DrawCommand::Triangle {
+            display_list.push(DrawCommand::Triangle {
                 p0: center,
                 p1,
                 p2,
@@ -4450,7 +4585,7 @@ fn draw_pie_chart(
         }
         start_angle += sweep;
         let ly: f32 = legend_y0 + (idx as f32) * 26.0;
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(legend_x, ly + 3.0, 12.0, 12.0),
             color: col,
             radius: CornerRadius::all(3.0),
@@ -4458,7 +4593,7 @@ fn draw_pie_chart(
         });
         let pct_txt: String = format!("{} ({:.1}%)", slice.get_label(), frac * 100.0);
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(
                 legend_x + 20.0,
                 ly,
@@ -4472,7 +4607,7 @@ fn draw_pie_chart(
             TextAlign::Left,
         );
     }
-    dl.push(DrawCommand::Circle {
+    display_list.push(DrawCommand::Circle {
         center,
         radius: radius * 0.42,
         color: eva.get_background(),
@@ -4491,23 +4626,28 @@ fn draw_pie_chart(
 fn draw_gantt_chart(
     gantt: &MermaidGanttChart,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
-    let mut y: f32 = bounds.get_y() + 14.0;
+    let palette: ThemePalette = tokens.get_palette();
+    let mut pos_y: f32 = bounds.get_y() + 14.0;
     if !gantt.get_title().is_empty() {
         draw_centered_label(
-            dl,
-            Rect::new(bounds.get_x() + 18.0, y, bounds.get_width() - 36.0, 22.0),
+            display_list,
+            Rect::new(
+                bounds.get_x() + 18.0,
+                pos_y,
+                bounds.get_width() - 36.0,
+                22.0,
+            ),
             gantt.get_title(),
             13.5,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Left,
         );
-        y += 28.0;
+        pos_y += 28.0;
     }
     let label_col_w: f32 = 172.0;
     let track_x: f32 = bounds.get_x() + label_col_w + 16.0;
@@ -4515,12 +4655,14 @@ fn draw_gantt_chart(
     let max_end: f32 = gantt
         .get_tasks()
         .iter()
-        .map(|t: &MermaidGanttTask| t.get_start_unit() + t.get_duration_unit())
+        .map(|blend_factor: &MermaidGanttTask| {
+            blend_factor.get_start_unit() + blend_factor.get_duration_unit()
+        })
         .fold(1.0_f32, f32::max);
     for tick in 0..=4 {
         let tx: f32 = track_x + ((tick as f32) / 4.0) * track_w;
-        dl.push(DrawCommand::Line {
-            from: Point::new(tx, y),
+        display_list.push(DrawCommand::Line {
+            from: Point::new(tx, pos_y),
             to: Point::new(tx, bounds.bottom() - 16.0),
             color: eva.get_border().with_alpha(120),
             width: 1.0,
@@ -4531,19 +4673,19 @@ fn draw_gantt_chart(
         if task.get_section().as_str() != last_sec {
             last_sec = task.get_section().as_str();
             draw_centered_label(
-                dl,
-                Rect::new(bounds.get_x() + 18.0, y, label_col_w, 20.0),
+                display_list,
+                Rect::new(bounds.get_x() + 18.0, pos_y, label_col_w, 20.0),
                 last_sec,
                 11.5,
                 FontWeight::Bold,
                 eva.get_keyword(),
                 TextAlign::Left,
             );
-            y += 24.0;
+            pos_y += 24.0;
         }
         draw_centered_label(
-            dl,
-            Rect::new(bounds.get_x() + 24.0, y + 2.0, label_col_w - 14.0, 22.0),
+            display_list,
+            Rect::new(bounds.get_x() + 24.0, pos_y + 2.0, label_col_w - 14.0, 22.0),
             task.get_label(),
             11.5,
             FontWeight::Medium,
@@ -4552,30 +4694,36 @@ fn draw_gantt_chart(
         );
         let bx: f32 = track_x + (task.get_start_unit() / max_end) * track_w;
         if task.get_status() == MermaidGanttStatus::Milestone {
-            let cy: f32 = y + 13.0;
+            let cy: f32 = pos_y + 13.0;
             let pts: [Point; 4] = [
                 Point::new(bx, cy - 8.0),
                 Point::new(bx + 8.0, cy),
                 Point::new(bx, cy + 8.0),
                 Point::new(bx - 8.0, cy),
             ];
-            draw_polygon(dl, &pts, eva.get_control(), eva.get_control(), 1.2);
+            draw_polygon(
+                display_list,
+                &pts,
+                eva.get_control(),
+                eva.get_control(),
+                1.2,
+            );
         } else {
-            let bw: f32 = ((task.get_duration_unit() / max_end) * track_w).max(24.0);
+            let border_width: f32 = ((task.get_duration_unit() / max_end) * track_w).max(24.0);
             let bar_col: Color = match task.get_status() {
                 MermaidGanttStatus::Done => eva.get_diff_add(),
                 MermaidGanttStatus::Active => eva.get_function(),
                 MermaidGanttStatus::Critical => eva.get_diff_del(),
                 MermaidGanttStatus::Normal | MermaidGanttStatus::Milestone => eva.get_operator(),
             };
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(bx, y + 3.0, bw, 20.0),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(bx, pos_y + 3.0, border_width, 20.0),
                 color: bar_col,
                 radius: CornerRadius::all(5.0),
                 border: Border::default(),
             });
         }
-        y += 32.0;
+        pos_y += 32.0;
     }
 }
 
@@ -4591,11 +4739,11 @@ fn draw_gantt_chart(
 fn draw_timeline(
     tl: &MermaidTimeline,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let count: usize = tl.get_events().len();
     if count == 0 {
         return;
@@ -4604,7 +4752,7 @@ fn draw_timeline(
         bounds.get_y() + 20.0
     } else {
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(
                 bounds.get_x() + 18.0,
                 bounds.get_y() + 12.0,
@@ -4614,7 +4762,7 @@ fn draw_timeline(
             tl.get_title(),
             13.5,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
         bounds.get_y() + 46.0
@@ -4624,47 +4772,47 @@ fn draw_timeline(
     let total_w: f32 = (count as f32) * col_w + ((count.saturating_sub(1)) as f32) * gap;
     let start_x: f32 = bounds.get_x() + ((bounds.get_width() - total_w).max(0.0)) * 0.5;
     let spine_y: f32 = top_y + 18.0;
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(start_x + col_w * 0.5, spine_y),
         to: Point::new(start_x + total_w - col_w * 0.5, spine_y),
         color: eva.get_border(),
         width: 2.0,
     });
-    for (idx, ev) in tl.get_events().iter().enumerate() {
+    for (idx, ui_event) in tl.get_events().iter().enumerate() {
         let col_col: Color = Color::hex(MERMAID_PIE_PALETTE[idx % MERMAID_PIE_PALETTE.len()]);
-        let x: f32 = start_x + (idx as f32) * (col_w + gap);
-        let cx: f32 = x + col_w * 0.5;
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(x, top_y, col_w, 34.0),
+        let pos_x: f32 = start_x + (idx as f32) * (col_w + gap);
+        let cx: f32 = pos_x + col_w * 0.5;
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(pos_x, top_y, col_w, 34.0),
             color: col_col.with_alpha(38),
             radius: CornerRadius::all(8.0),
             border: Border::new(1.5, col_col),
         });
         draw_centered_label(
-            dl,
-            Rect::new(x + 6.0, top_y, col_w - 12.0, 34.0),
-            ev.get_period(),
+            display_list,
+            Rect::new(pos_x + 6.0, top_y, col_w - 12.0, 34.0),
+            ui_event.get_period(),
             12.0,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
-        dl.push(DrawCommand::Circle {
+        display_list.push(DrawCommand::Circle {
             center: Point::new(cx, top_y + 42.0),
             radius: 4.5,
             color: col_col,
         });
-        for (ii, item) in ev.get_items().iter().enumerate() {
+        for (ii, item) in ui_event.get_items().iter().enumerate() {
             let iy: f32 = top_y + 54.0 + (ii as f32) * 32.0;
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(x, iy, col_w, 26.0),
-                color: p.get_card(),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(pos_x, iy, col_w, 26.0),
+                color: palette.get_card(),
                 radius: CornerRadius::all(6.0),
                 border: Border::new(1.0, eva.get_border()),
             });
             draw_centered_label(
-                dl,
-                Rect::new(x + 6.0, iy, col_w - 12.0, 26.0),
+                display_list,
+                Rect::new(pos_x + 6.0, iy, col_w - 12.0, 26.0),
                 item,
                 11.0,
                 FontWeight::Normal,
@@ -4687,11 +4835,11 @@ fn draw_timeline(
 fn draw_mindmap(
     mm: &MermaidMindmap,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let count: usize = mm.get_nodes().len();
     if count == 0 {
         return;
@@ -4702,9 +4850,9 @@ fn draw_mindmap(
     let base_x: f32 = bounds.get_x() + 26.0;
     let base_y: f32 = bounds.get_y() + 24.0;
     for (idx, node) in mm.get_nodes().iter().enumerate() {
-        let d: usize = node.get_depth();
+        let delta_val: usize = node.get_depth();
         while let Some(&(pd, _)) = parent_stack.last() {
-            if pd >= d {
+            if pd >= delta_val {
                 let _: Option<(usize, usize)> = parent_stack.pop();
             } else {
                 break;
@@ -4713,32 +4861,32 @@ fn draw_mindmap(
         if let Some(&(_, pidx)) = parent_stack.last() {
             edges.push((pidx, idx));
         }
-        parent_stack.push((d, idx));
+        parent_stack.push((delta_val, idx));
         let nw: f32 = ((node.get_label().chars().count() as f32) * 7.6 + 32.0).clamp(96.0, 170.0);
-        let rx: f32 = base_x + (d as f32) * 184.0;
+        let rx: f32 = base_x + (delta_val as f32) * 184.0;
         let ry: f32 = base_y + (idx as f32) * 38.0;
         rects.push(Rect::new(rx, ry, nw, 30.0));
     }
-    for &(u, v) in edges.iter() {
-        let ra: Rect = rects[u];
-        let rb: Rect = rects[v];
+    for &(tex_u, item_val) in edges.iter() {
+        let ra: Rect = rects[tex_u];
+        let rb: Rect = rects[item_val];
         let p0: Point = Point::new(ra.right(), ra.get_y() + ra.get_height() * 0.5);
         let p1: Point = Point::new(rb.get_x(), rb.get_y() + rb.get_height() * 0.5);
         let mid_x: f32 = (p0.get_x() + p1.get_x()) * 0.5;
-        let col: Color = Color::hex(MERMAID_PIE_PALETTE[v % MERMAID_PIE_PALETTE.len()]);
-        dl.push(DrawCommand::Line {
+        let col: Color = Color::hex(MERMAID_PIE_PALETTE[item_val % MERMAID_PIE_PALETTE.len()]);
+        display_list.push(DrawCommand::Line {
             from: p0,
             to: Point::new(mid_x, p0.get_y()),
             color: col,
             width: 1.6,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(mid_x, p0.get_y()),
             to: Point::new(mid_x, p1.get_y()),
             color: col,
             width: 1.6,
         });
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(mid_x, p1.get_y()),
             to: p1,
             color: col,
@@ -4746,27 +4894,27 @@ fn draw_mindmap(
         });
     }
     for (idx, node) in mm.get_nodes().iter().enumerate() {
-        let r: Rect = rects[idx];
+        let rect_bounds: Rect = rects[idx];
         let accent: Color =
             Color::hex(MERMAID_PIE_PALETTE[node.get_depth() % MERMAID_PIE_PALETTE.len()]);
         let radius: f32 = if node.get_depth() == 0 {
-            r.get_height() * 0.5
+            rect_bounds.get_height() * 0.5
         } else {
             8.0
         };
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: r,
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: rect_bounds,
             color: if node.get_depth() == 0 {
                 accent.with_alpha(44)
             } else {
-                p.get_card()
+                palette.get_card()
             },
             radius: CornerRadius::all(radius),
             border: Border::new(1.5, accent),
         });
         draw_centered_label(
-            dl,
-            r,
+            display_list,
+            rect_bounds,
             node.get_label(),
             if node.get_depth() == 0 { 12.5 } else { 11.5 },
             if node.get_depth() == 0 {
@@ -4774,7 +4922,7 @@ fn draw_mindmap(
             } else {
                 FontWeight::SemiBold
             },
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
     }
@@ -4793,11 +4941,11 @@ fn draw_mindmap(
 fn draw_xychart(
     xy: &MermaidXyChart,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let plot_l: f32 = bounds.get_x() + 64.0;
     let plot_r: f32 = bounds.right() - 28.0;
     let plot_t: f32 = bounds.get_y()
@@ -4811,7 +4959,7 @@ fn draw_xychart(
     let plot_h: f32 = (plot_b - plot_t).max(80.0);
     if !xy.get_title().is_empty() {
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(
                 bounds.get_x() + 16.0,
                 bounds.get_y() + 10.0,
@@ -4821,7 +4969,7 @@ fn draw_xychart(
             xy.get_title(),
             13.5,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
     }
@@ -4830,7 +4978,7 @@ fn draw_xychart(
     for tick in 0..=4 {
         let frac: f32 = (tick as f32) / 4.0;
         let ty: f32 = plot_b - frac * plot_h;
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(plot_l, ty),
             to: Point::new(plot_r, ty),
             color: eva.get_border().with_alpha(120),
@@ -4838,7 +4986,7 @@ fn draw_xychart(
         });
         let val: f32 = y_min + frac * y_span;
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(bounds.get_x() + 6.0, ty - 8.0, 52.0, 16.0),
             &format!("{val:.0}"),
             10.5,
@@ -4847,13 +4995,13 @@ fn draw_xychart(
             TextAlign::Right,
         );
     }
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(plot_l, plot_t),
         to: Point::new(plot_l, plot_b),
         color: eva.get_foreground(),
         width: 1.4,
     });
-    dl.push(DrawCommand::Line {
+    display_list.push(DrawCommand::Line {
         from: Point::new(plot_l, plot_b),
         to: Point::new(plot_r, plot_b),
         color: eva.get_foreground(),
@@ -4861,12 +5009,12 @@ fn draw_xychart(
     });
     let x_cnt: usize = xy.get_x_labels().len().max(1);
     let step_x: f32 = plot_w / (x_cnt as f32);
-    for (xi, lbl) in xy.get_x_labels().iter().enumerate() {
+    for (xi, label_text) in xy.get_x_labels().iter().enumerate() {
         let cx: f32 = plot_l + (xi as f32 + 0.5) * step_x;
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(cx - step_x * 0.5, plot_b + 8.0, step_x, 18.0),
-            lbl,
+            label_text,
             10.5,
             FontWeight::Medium,
             eva.get_foreground(),
@@ -4877,11 +5025,11 @@ fn draw_xychart(
         let col: Color = Color::hex(MERMAID_PIE_PALETTE[s_idx % MERMAID_PIE_PALETTE.len()]);
         if ser.get_is_bar() {
             let bar_w: f32 = (step_x * 0.54).clamp(12.0, 44.0);
-            for (vi, &v) in ser.get_values().iter().enumerate() {
+            for (vi, &item_val) in ser.get_values().iter().enumerate() {
                 let cx: f32 = plot_l + (vi as f32 + 0.5) * step_x;
-                let frac: f32 = ((v - y_min) / y_span).clamp(0.0, 1.0);
+                let frac: f32 = ((item_val - y_min) / y_span).clamp(0.0, 1.0);
                 let bh: f32 = (frac * plot_h).max(2.0);
-                dl.push(DrawCommand::FillRoundedRect {
+                display_list.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(cx - bar_w * 0.5, plot_b - bh, bar_w, bh),
                     color: col.with_alpha(210),
                     radius: CornerRadius::new(4.0, 4.0, 0.0, 0.0),
@@ -4890,24 +5038,24 @@ fn draw_xychart(
             }
         } else {
             let mut prev_pt: Option<Point> = None;
-            for (vi, &v) in ser.get_values().iter().enumerate() {
+            for (vi, &tex_v) in ser.get_values().iter().enumerate() {
                 let cx: f32 = plot_l + (vi as f32 + 0.5) * step_x;
-                let frac: f32 = ((v - y_min) / y_span).clamp(0.0, 1.0);
-                let pt: Point = Point::new(cx, plot_b - frac * plot_h);
+                let frac: f32 = ((tex_v - y_min) / y_span).clamp(0.0, 1.0);
+                let point_coords: Point = Point::new(cx, plot_b - frac * plot_h);
                 if let Some(prev) = prev_pt {
-                    dl.push(DrawCommand::Line {
+                    display_list.push(DrawCommand::Line {
                         from: prev,
-                        to: pt,
+                        to: point_coords,
                         color: col,
                         width: 2.2,
                     });
                 }
-                dl.push(DrawCommand::Circle {
-                    center: pt,
+                display_list.push(DrawCommand::Circle {
+                    center: point_coords,
                     radius: 4.0,
                     color: col,
                 });
-                prev_pt = Some(pt);
+                prev_pt = Some(point_coords);
             }
         }
     }
@@ -4925,11 +5073,11 @@ fn draw_xychart(
 fn draw_gitgraph(
     git: &MermaidGitGraph,
     bounds: Rect,
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     tokens: ThemeTokens,
     eva: CodeThemePalette,
 ) {
-    let p: ThemePalette = tokens.get_palette();
+    let palette: ThemePalette = tokens.get_palette();
     let b_cnt: usize = git.get_branches().len();
     if b_cnt == 0 {
         return;
@@ -4943,22 +5091,22 @@ fn draw_gitgraph(
     for (bi, bname) in git.get_branches().iter().enumerate() {
         let ly: f32 = start_y + (bi as f32) * lane_h;
         let col: Color = Color::hex(MERMAID_PIE_PALETTE[bi % MERMAID_PIE_PALETTE.len()]);
-        dl.push(DrawCommand::FillRoundedRect {
+        display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(bounds.get_x() + 14.0, ly - 11.0, label_w - 8.0, 22.0),
             color: col.with_alpha(36),
             radius: CornerRadius::all(6.0),
             border: Border::new(1.2, col),
         });
         draw_centered_label(
-            dl,
+            display_list,
             Rect::new(bounds.get_x() + 18.0, ly - 11.0, label_w - 16.0, 22.0),
             bname,
             11.0,
             FontWeight::Bold,
-            p.get_foreground(),
+            palette.get_foreground(),
             TextAlign::Center,
         );
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(start_x - 12.0, ly),
             to: Point::new(track_end_x, ly),
             color: col.with_alpha(120),
@@ -4969,16 +5117,16 @@ fn draw_gitgraph(
     for (ci, commit) in git.get_commits().iter().enumerate() {
         let cx: f32 = start_x + (ci as f32) * step_x;
         let cy: f32 = start_y + (commit.get_lane() as f32) * lane_h;
-        let pt: Point = Point::new(cx, cy);
-        positions.push(pt);
+        let point_coords: Point = Point::new(cx, cy);
+        positions.push(point_coords);
         let col: Color =
             Color::hex(MERMAID_PIE_PALETTE[commit.get_lane() % MERMAID_PIE_PALETTE.len()]);
         if let Some(pidx) = commit.get_parent_idx()
             && let Some(&prev_pt) = positions.get(pidx)
         {
-            dl.push(DrawCommand::Line {
+            display_list.push(DrawCommand::Line {
                 from: prev_pt,
-                to: pt,
+                to: point_coords,
                 color: col,
                 width: 2.4,
             });
@@ -4988,18 +5136,18 @@ fn draw_gitgraph(
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|&(i, _): &(usize, &Point)| {
-                    i < ci && git.get_commits()[i].get_lane() == src_lane
+                .find(|&(item_index, _): &(usize, &Point)| {
+                    item_index < ci && git.get_commits()[item_index].get_lane() == src_lane
                 })
                 .map(|(_, &pos): (usize, &Point)| pos)
         {
             let merge_col: Color =
                 Color::hex(MERMAID_PIE_PALETTE[src_lane % MERMAID_PIE_PALETTE.len()]);
-            draw_dashed_line(dl, src_pt, pt, merge_col, 2.0);
+            draw_dashed_line(display_list, src_pt, point_coords, merge_col, 2.0);
         }
     }
     for (ci, commit) in git.get_commits().iter().enumerate() {
-        let pt: Point = positions[ci];
+        let cursor_point: Point = positions[ci];
         let col: Color =
             Color::hex(MERMAID_PIE_PALETTE[commit.get_lane() % MERMAID_PIE_PALETTE.len()]);
         let is_hl: bool = commit
@@ -5008,21 +5156,26 @@ fn draw_gitgraph(
         let is_rev: bool = commit
             .get_commit_type()
             .eq_ignore_ascii_case(MERMAID_GIT_REVERSE);
-        dl.push(DrawCommand::Circle {
-            center: pt,
+        display_list.push(DrawCommand::Circle {
+            center: cursor_point,
             radius: if is_hl { 9.5 } else { 7.5 },
             color: col,
         });
         if is_rev {
-            dl.push(DrawCommand::Circle {
-                center: pt,
+            display_list.push(DrawCommand::Circle {
+                center: cursor_point,
                 radius: 4.5,
                 color: eva.get_background(),
             });
         }
         draw_centered_label(
-            dl,
-            Rect::new(pt.get_x() - 30.0, pt.get_y() + 10.0, 60.0, 15.0),
+            display_list,
+            Rect::new(
+                cursor_point.get_x() - 30.0,
+                cursor_point.get_y() + 10.0,
+                60.0,
+                15.0,
+            ),
             commit.get_id(),
             10.0,
             FontWeight::Medium,
@@ -5031,19 +5184,29 @@ fn draw_gitgraph(
         );
         if !commit.get_tag().is_empty() {
             let tw: f32 = ((commit.get_tag().chars().count() as f32) * 6.5 + 14.0).max(34.0);
-            dl.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(pt.get_x() - tw * 0.5, pt.get_y() - 26.0, tw, 16.0),
-                color: p.get_warning().with_alpha(48),
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: Rect::new(
+                    cursor_point.get_x() - tw * 0.5,
+                    cursor_point.get_y() - 26.0,
+                    tw,
+                    16.0,
+                ),
+                color: palette.get_warning().with_alpha(48),
                 radius: CornerRadius::all(4.0),
-                border: Border::new(1.0, p.get_warning()),
+                border: Border::new(1.0, palette.get_warning()),
             });
             draw_centered_label(
-                dl,
-                Rect::new(pt.get_x() - tw * 0.5, pt.get_y() - 26.0, tw, 16.0),
+                display_list,
+                Rect::new(
+                    cursor_point.get_x() - tw * 0.5,
+                    cursor_point.get_y() - 26.0,
+                    tw,
+                    16.0,
+                ),
                 commit.get_tag(),
                 9.5,
                 FontWeight::Bold,
-                p.get_foreground(),
+                palette.get_foreground(),
                 TextAlign::Center,
             );
         }
@@ -5091,7 +5254,7 @@ fn compute_rect_anchor_points(ra: Rect, rb: Rect, horiz: bool) -> (Point, Point)
 /// - `bool` - When `true`, draws dashed line segments.
 /// - `bool` - When `true`, draws a filled arrowhead pointing at `to`.
 fn draw_vector_connector(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     from: Point,
     to: Point,
     color: Color,
@@ -5113,9 +5276,9 @@ fn draw_vector_connector(
         to
     };
     if dashed {
-        draw_dashed_line(dl, from, line_end, color, width);
+        draw_dashed_line(display_list, from, line_end, color, width);
     } else {
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from,
             to: line_end,
             color,
@@ -5123,7 +5286,7 @@ fn draw_vector_connector(
         });
     }
     if arrow {
-        draw_arrowhead(dl, from, to, color);
+        draw_arrowhead(display_list, from, to, color);
     }
 }
 
@@ -5136,7 +5299,13 @@ fn draw_vector_connector(
 /// - `Point` - Segment end point.
 /// - `Color` - Dash color.
 /// - `f32` - Stroke width in logical pixels.
-fn draw_dashed_line(dl: &mut DisplayList, from: Point, to: Point, color: Color, width: f32) {
+fn draw_dashed_line(
+    display_list: &mut DisplayList,
+    from: Point,
+    to: Point,
+    color: Color,
+    width: f32,
+) {
     let dx: f32 = to.get_x() - from.get_x();
     let dy: f32 = to.get_y() - from.get_y();
     let len: f32 = dx.hypot(dy);
@@ -5150,7 +5319,7 @@ fn draw_dashed_line(dl: &mut DisplayList, from: Point, to: Point, color: Color, 
     let mut dist: f32 = 0.0;
     while dist < len {
         let seg_end: f32 = (dist + dash).min(len);
-        dl.push(DrawCommand::Line {
+        display_list.push(DrawCommand::Line {
             from: Point::new(from.get_x() + ux * dist, from.get_y() + uy * dist),
             to: Point::new(from.get_x() + ux * seg_end, from.get_y() + uy * seg_end),
             color,
@@ -5172,7 +5341,7 @@ fn draw_dashed_line(dl: &mut DisplayList, from: Point, to: Point, color: Color, 
 /// - `Color` - Text foreground color.
 /// - `TextAlign` - Horizontal text alignment.
 fn draw_centered_label(
-    dl: &mut DisplayList,
+    display_list: &mut DisplayList,
     rect: Rect,
     text: &str,
     font_size: f32,
@@ -5192,7 +5361,7 @@ fn draw_centered_label(
         .set_color(color)
         .set_align(align)
         .set_overflow(TextOverflow::Clip);
-    dl.push(DrawCommand::TextRun {
+    display_list.push(DrawCommand::TextRun {
         rect: Rect::new(rect.get_x(), ty, rect.get_width().max(8.0), line_h),
         text: text.to_string(),
         style,

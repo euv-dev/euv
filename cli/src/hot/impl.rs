@@ -245,9 +245,9 @@ impl HmrHub {
             ..
         } = self;
         let next_rev: u64 = revision.fetch_add(1, Ordering::AcqRel) + 1;
-        let ev: HmrEvent = HmrEvent::new(next_rev, kind, message, changed_files);
+        let ui_event: HmrEvent = HmrEvent::new(next_rev, kind, message, changed_files);
         if let Ok(mut guard) = last_event.lock() {
-            *guard = Some(ev);
+            *guard = Some(ui_event);
         }
         next_rev
     }
@@ -280,7 +280,7 @@ impl HmrHub {
         last_event
             .lock()
             .ok()
-            .and_then(|g: MutexGuard<'_, Option<HmrEvent>>| g.clone())
+            .and_then(|green_val: MutexGuard<'_, Option<HmrEvent>>| green_val.clone())
     }
 
     /// Returns a cloned snapshot of the active OTA manifest and `.wasm` bytes.
@@ -298,7 +298,7 @@ impl HmrHub {
         ota_state
             .lock()
             .ok()
-            .map(|g: MutexGuard<'_, OtaBundleState>| g.clone())
+            .map(|green_val: MutexGuard<'_, OtaBundleState>| green_val.clone())
     }
 
     /// Signals all background HTTP and watcher threads to exit cleanly.

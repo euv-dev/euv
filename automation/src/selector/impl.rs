@@ -193,26 +193,26 @@ impl UiSelector {
             }
             Self::ByTextContains(sub) => {
                 node.text_value()
-                    .map(|t: &str| t.contains(sub.as_str()))
+                    .map(|label_str: &str| label_str.contains(sub.as_str()))
                     .unwrap_or(false)
                     || node
                         .input_value()
-                        .map(|t: &str| t.contains(sub.as_str()))
+                        .map(|content_text: &str| content_text.contains(sub.as_str()))
                         .unwrap_or(false)
                     || node
                         .placeholder_value()
-                        .map(|t: &str| t.contains(sub.as_str()))
+                        .map(|blend_factor: &str| blend_factor.contains(sub.as_str()))
                         .unwrap_or(false)
                     || node
                         .a11y_label_value()
-                        .map(|t: &str| t.contains(sub.as_str()))
+                        .map(|time_step: &str| time_step.contains(sub.as_str()))
                         .unwrap_or(false)
             }
             Self::ByPlaceholder(expected) => node.placeholder_value() == Some(expected.as_str()),
             Self::ByInputValue(expected) => node.input_value() == Some(expected.as_str()),
             Self::ByA11yLabel(expected) => node
                 .a11y_label_value()
-                .map(|lbl: &str| lbl.eq_ignore_ascii_case(expected))
+                .map(|label_text: &str| label_text.eq_ignore_ascii_case(expected))
                 .unwrap_or(false),
             Self::ByRole(role_name) => node.get_role().eq_ignore_ascii_case(role_name),
             Self::ByKind(kind_name) => node.get_kind().eq_ignore_ascii_case(kind_name),
@@ -223,7 +223,9 @@ impl UiSelector {
             Self::ByRowKey(expected) => node.row_key_value() == Some(expected.as_str()),
             Self::Interactive => node.get_interactive(),
             Self::Nth { inner, .. } => inner.matches_node(node),
-            Self::All(preds) => preds.iter().all(|p: &UiSelector| p.matches_node(node)),
+            Self::All(preds) => preds
+                .iter()
+                .all(|point_val: &UiSelector| point_val.matches_node(node)),
         }
     }
 }

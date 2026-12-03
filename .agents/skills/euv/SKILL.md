@@ -1,6 +1,6 @@
 ---
 name: euv
-description: 'Use when implementing or debugging an euv cross-platform native Rust UI: view!/style! macros, signals, scene graph, 13 platform targets, SystemEvent, GPU direct-draw, dynamic OTA, or euv CLI. Excludes AI bridge and E2E replay.'
+description: 'Use when implementing, refactoring, or verifying an euv cross-platform native Rust UI: view!/keyless style! macros, Signal::set, semantic naming, 13 targets, proxy OTA, or CLI/PR release gates.'
 license: MIT
 metadata:
   hermes:
@@ -21,66 +21,49 @@ metadata:
 
 ## Mandatory Standards
 
-1. Load `rust-standards` before editing any `.rs` or `Cargo.toml` file; load `euv-ui-standards` for `euv-ui` work. Resolve authoritative crate membership and version from `Cargo.toml` / `cargo metadata --no-deps --format-version 1`.
+1. Load `rust-standards` before editing any `.rs` or `Cargo.toml` file; load `euv-ui-standards` and `euv-ui-design-system` for `euv-ui` work. Prefer clean root-cause architectural redesign over incremental patchwork whenever UI logic, rendering invariants, or API ergonomics diverge.
 2. `euv` is a **13-target direct-OS-API native Rust UI framework** (`Web`, `Android`, `iOS`, `iPadOS`, `macOS`, `Windows`, `Linux`, `HarmonyOs`, `Wearable`, `MiniApp`, `QuickApp`, `Terminal`, `TerminalCli`) with zero WebView, zero DOM, and zero virtual DOM. `euv-ui` is a separate crate not re-exported by root `euv`.
-3. Enforce declarative macro discipline (`AGENTS.md` §2):
+3. Enforce zero-cost declarative macro, state, accessor, and semantic naming discipline (`AGENTS.md` §2):
 
-- Never embed multi-line business logic, event handlers, canvas painters, or reactive closures inline inside `view!` or other macros; bind them to sibling `let` variables or outer helper `fn`s first.
-- Pass custom component parameters inside `view!` exclusively via named attributes (`Component { prop: value }`, backed by `#[derive(Props)]`); positional `Component(...)` calls are rejected at compile time.
-- `style! { ... }` and `view!` `style: { ... }` use one rule per line with **no semicolons** (`;` is a compile error); all styling on **both** built-in `view!` elements **and** custom `#[derive(Props)]` components MUST converge strictly inside `style: { ... }`, `style: style! { ... }`, or `style: expr` (never expose loose top-level style key/value props on components; use `style: Option<Style>` with `Style::with_overrides`).
-- Use the single-word macro suite (`view!`, `style!`, `var!`, `state!`, `#[store]`, `watch!`, `computed!`, `#[component]`, `#[event]`, `emit!`, `on!`, `#[euv]`, plus `#[derive(Props)]`) with `state!(init)` / `state!(global Type [= init])` and unified `#[euv]` cross-platform entry points (exporting `euv_web_start`, `euv_miniapp_entry`, `euv_blueos_entry`, `euv_android_entry`, `euv_ios_entry`, `euv_harmony_entry`, `euv_wearable_entry`); preserve IDE Go-to-Definition bindings (`euv::ViewElement`..`euv::PageSlotElement`, `euv::StyleProps`, direct component type and prop field spans) and never emit `use` statements inside proc-macro bodies (`TextNodeContent` UFCS only).
-- Use ambient framework-managed `Context` (`with_current_context`), `#[component(retention = Freeze)]` (`Component::NEEDS_LIFECYCLE`), and `PageRetention::Freeze` for inactive routes with directional slide transitions.
+- **Pre-Bound Styles Only (`view!` Inline `style` Ban)**: Define styles via named `style!` functions or sibling `let card_style: Style = style! { ... };` bindings before `view!`. Inline `style: { ... }`, `style: style! { ... }`, `style: Style::default()...`, and loose style attributes inside `view!` are hard compile errors.
+- **Keyless Strongly-Typed `style!`**: Pass typed structs/enums directly inside `style! { ... }` (`Width(Length::Px(120.0))`, `Padding(Edges::all(SPACE_MD))`, `AlignItems::Center`, `Background(palette.get_card())`), one rule per line with **zero semicolons** (`;` and `key: value` are compile errors).
+- **Zero-Cost Minimal Macro Expansions**: Keep `euv-macros` expansions minimal via `NodeInitPatch`, `finish_node_basic`/`finish_node_full`, and `StyleApply::into_base_style`/`apply_in_place`, emitting zero `use` statements, zero synthetic doc-comment bloat, and `#[cfg_attr(not(target_arch = "wasm32"), inline)]`.
+- **Never Embed Multi-Line Logic Inside Macros**: Bind event handlers, canvas painters, and reactive closures to sibling `let` variables or helper `fn`s before `view!`; pass custom `#[derive(Props)]` component attributes by name (`Component { prop: value }`, optional `style: Option<Style>`).
+- **Unified `.set(...)` & Lombok Accessors**: Mutate reactive state strictly via `.set(...)` / `.set_if_changed(...)` across `Signal`, `LocalState`, `GlobalState`, and `#[store]` (never `.update(...)`). Use Lombok accessors (`.get_*()`, `.set_*()`, `.get_mut_*()`, non-panicking `.try_get_*()`) instead of `self.field`.
+- **100% Semantic Naming & Docstring Accuracy**: Every variable, parameter, closure parameter, generic type parameter, function, struct, enum, static, and constant across every `.rs` file must use clear English semantic names (`0` `aabb`/`obb`, `0` single-letter identifiers, `0` opaque abbreviations), with all `///` / `//!` doc comments kept current.
 
-4. Enforce runtime, lifecycle, gesture, and UI invariants (`AGENTS.md` §3):
+4. Enforce runtime, rendering, OTA, and UI consistency invariants (`AGENTS.md` §3):
 
-- **13-Target `SystemEvent`, 6-DOF Motion, `PageLifecycleController`, Full Ecosystem Parity & 0% CPU/GPU Background Freeze**: Normalize lifecycle/OS signals via `SystemEvent` (`Appear`, `Disappear`, `Foreground`, `Background`, `Inactive`, `Terminate`, `SafeAreaChanged`, `ThemeChanged`, `MemoryWarning`, `BackPressed`, `DeepLink`, `DeviceMotion(DeviceMotionSample)` with reactive `use_device_motion()` powering SI PBF `GyroLiquidGameScene` on `/water`); distinguish `SurfaceLost`/`SurfaceRecreated` from background freeze via `PageLifecycleController`, track leaks via `ResourceAccountant`, and maintain full parity across HarmonyOS App/PC (`2in1`)/Atomic Service (`OH_NativeXComponent` + N-API + EGL/GLES3 + OHOS fonts), 13 mainstream MiniApps (`WeChat`..`HarmonyAtomic`), QuickApp Alliance & Huawei (shared zero-DOM WASM `euv_host_*` bridge in `scripts/build/wasm-host-common.sh`), 9 smartwatch ecosystems (`WearableVendor::from_str_id`, watchOS `aarch64-apple-watchos*` + SwiftUI/CoreGraphics/DigitalCrown, `vivo_watch_round`/`vivo_watch_gt`, `oppo-watch`, `garmin`, `zeppos`), and 36 `euv-cli` targets.
-- **Full-Platform Adaptive Rendering, Direct GPU, SoA Scene & Extreme 240/360/480Hz+ Engine**: Use GPU-first 5-stage `AdaptiveRenderRouter` (`RecommendOnly` default / `AutoSwitch` live) + `HandoffCoordinator` + truthful `AdaptiveFrameMetrics` (`ObservableMetric` serializing unobservable slots as `null`, never fake zeros) + sparse-effect `HybridRenderer` (disqualified if net gain `<= 0`), single-backend lazy `Renderer::new` with zero-CPU-mirror direct GPU present across Android GLES 3.0 `EGLSurface`, iOS/macOS `CAMetalDrawable` (`MTLPixelFormatBGRA8Unorm` with Simulator `MTLBinaryArchive` guard), Windows DXGI, Linux Vulkan WSI + real double-buffered Wayland `wl_shm` & X11 multi-rect fallbacks, Web stacked dual-canvas handoff (`SubmissionProxy` rAF), `HostChannelCapabilities` single-channel/simulated-profile honesty, bounded 16-rect `DirtyRectSet` + surgical portal/backdrop `effect_dependency_damage`, route pre-warm + retained scroll layer reuse, 64B `GpuPrimitiveInstance` uber-shader (WGSL/MSL/GLSL ES 3.0/HLSL + Dual-Kawase `BackdropBlur`), hardware-fenced `GpuResourceRing`, native 240/360/480Hz+ VSync (1000Hz ceiling, 9-tier non-degrading `FallbackPolicyEngine`), SoA `SceneTree` + `Component::NEEDS_LIFECYCLE`, `CanvasCaching::RetainedStatic`, universal `TextSelectMode::{None, SelectAndCopy, All}` + `Cmd/Ctrl+C`, 24B SBO O(1) reactive runtime (`Signal::with_ref`), Taffy-style `SplitLayoutCache`, `AppFrameArena`/`DisplayListFrameArena`, `StartupTelemetry`/`PresentOutcome`, `Bvh4Node`/`Bvh8Node` SIMD (NEON/SSE2/AVX2/WASM `simd128`) + decoupled fixed-step/present shared-GPU-chain 2D/3D RT, real GIF89a/MP4 decoders, and non-GPU/non-Hz double-buffered `TerminalRenderer` (`TerminalNonGpuTelemetry`).
-- **Universal Scroll Chaining, Safe-Area Chrome Policy & Zero-Drift Navigation**: Enforce Rule A (non-overflowing containers never intercept) and Rule B (directional boundary overscroll chains to parent across wheel/touch/fling) in `core/src/scene/event/` and `GestureArena`; resolve shell chrome and safe-area-clipped route transition stages via `EuvChromeLayoutPolicy` (`SideSafeRailStrategy`, `TopSafeHeaderStrategy`, `WatchCompactStrategy`, `BottomFloatingDockStrategy`, `DesktopSidebarStrategy`) and unified curved-corner `resolve_fullscreen_safe_layout`; keep equal-inset horizontal/vertical/icon-only `EuvBottomNav` on pure percentage-flex tracking with immediate resize transition cancellation, left safe-area rail visible/interactive while the drawer opens, and 1:1 drawer-to-topbar brand logo alignment; keep Web/Docs `popstate`/`hashchange` history and platform focus/pointer-cancel edge cases synchronized.
-- **Dynamic OTA & Embedded Hyperlane Update Server**: Use `euv update serve|stage|publish|push|watch|rollback|status` (`euv-cli` default feature `update-server`), `DynamicReleaseRuntime` (per-route pinned closures), dual-track `DynamicUpdateHub::apply_prepared_release` (Declarative JSON + `rustc`-compatible sandboxed WASM VM), lock-free `AtomicBool` zero-overhead `App::step_frame()` safe-boundary auto-sync, persistent on-device OTA cache (`active_manifest.json`/`previous_manifest.json`/`blobs/`), iOS ATS + `NSUserDefaults` + `euv://hot-update` live deep link, Web `wasm32` browser `EventSource` + `fetch`, `BusinessStateStore`, and `DynamicComponentContract`.
-- **UI/UX, 23-Route Showcase, Docs & Live Pages**: Enforce color-only 17-theme canonical geometry + 3-layer WCAG contrast (`SurfaceRole`/`ThemeBaseline`/`mark_theme_owned`) + `RADIUS_PILL`, unified global motion (`motion_duration`/`set_reduced_motion`), fluid full-width `EuvPage`, `EuvAppShell` (`SHELL_TOPBAR_CONTROL_HEIGHT = 32.0`, `auto_hide_chrome_on_scroll`/`auto_hide_chrome_signal`, reactive topbar theming), symmetric close animations & strictly monotonic easing (`Easing::EaseOutQuint` / `Easing::EaseOutCubic`) with floating drag grabbers on `EuvDrawer`/`EuvSheet`, unified 1:1 width dropdowns, `Overflow::Hidden` on cards/bubbles/alerts with explicit wrapped text width, `EuvCodeBlock` (`EuvCodeBlockSizeMode::AutoExpand` default, native monospace WCAG Eva Light/Dark Bold, `TextSelectMode::SelectAndCopy`), full-area fullscreen + 2D scroll on 11-family `EuvMermaid` / 20+ series `EuvEChart` / no-ellipsis wrapped `EuvMarkdownTable`, 23-route modular `example/` (`SHOWCASE_ROUTES`, incl. `/settings` & `/water` fullscreen), `doc_kit` + EUVZ Brotli-compressed showcase `euv-docs` (`build_multilocale_wasm_site`), `euv-dev/euv` GitHub Pages deployment (`.github/workflows/pages.yml`), minimal `type` aliases, and zero `#[inline]` in WASM `cdylib` crates.
+- **Cross-Theme Interaction, HiDPI Crispness & GPU Shader Precompilation**: Drive interactive hover/press/active colors via `ThemePalette::interaction_colors(InteractionRole, ...)` across all 34 Light/Dark theme pairs without hover border mutations. Thread physical `scale_factor` through text, ECharts tooltips, SVG rasterization, and chart cache keys (`scale_bits`), and re-stroke outer rounded borders after `PopClip`. Precompile all four built-in GPU shaders (`UiUber`, `BackdropBlur`, `Engine3dPbr`, `FluidOceanOptical`) via `precompile_shaders` / `precompile_shaders_async` and `RoutePrewarmer` (`PrewarmWorkKind::PipelineWarmup`) with process-wide PSO caches and Apple Metal `MTLBinaryArchive` persistence.
+- **Zero-Jitter Overlay Chrome, Safe-Area Policy & 3D/Fluid Engines**: Route posture geometry through `EuvChromeLayoutPolicy` (`SideSafeRailStrategy`, `TopSafeHeaderStrategy`, `WatchCompactStrategy`, `BottomFloatingDockStrategy`, `DesktopSidebarStrategy`) and four-sided fullscreen clearance through `resolve_fullscreen_safe_layout`. Keep auto-hiding top/bottom navigation bars out of document flow (`0.00px` layout shift), re-anchor touch drag baselines at scroll boundaries, preserve velocity-history inertia across dropped frames, auto-scroll active sidebar items into viewport (`request_scroll_into_view`, `SIDEBAR_BOTTOM_SPACER_PX = 8.0`), run UE5-aligned dynamic-resolution/TSR 13-axis SAT `OrientedBox3D` + BVH4/BVH8 SIMD in `World3D`, and render pre-baked LUT Beer-Lambert/Snell/Schlick ocean optics with a watertight origami boat on `/water`.
+- **Dual-Track Dynamic OTA (`euv update`) & 36-Target Ecosystem**: Use `euv update serve|stage|publish|push|watch|rollback|status`, `DynamicReleaseRuntime` (`WasmComponent` + `DeclarativeData` dual tracks, HTTP `407` proxy auth, authenticated forward + `/euv-edge` reverse proxy, lock-free `AtomicBool` frame-boundary auto-sync, persistent cache, iOS `euv://hot-update` deep links, Web browser `EventSource` + `fetch`), and maintain full parity across HarmonyOS, 13 MiniApps, QuickApps, 9 smartwatch ecosystems, and 36 `euv-cli` targets.
 
-5. Keep `euv fmt` layered on `crate-cli`: `euv fmt` MUST invoke `crate_cli::execute_unified_fmt` (Prettier-aligned `.md`/`.yml`/`.json`/`.toml` + Rust derives + `cargo fmt`) first, then `format_workspace_macros` and `cargo fmt --all`.
+5. Keep `euv fmt` layered on `crate-cli`: `euv fmt` runs `crate_cli::execute_unified_fmt` first, then `format_workspace_macros` and `cargo fmt --all`.
 
-## Verification Workflow
+## Mandatory Post-Development Verification & PR Auto-Merge Workflow
 
-Run every gate locally before committing or pushing:
+Run every formatting, static-analysis, test, and audit gate locally before committing:
 
 ```sh
-cargo run -p euv-cli -- fmt
-cargo run -p euv-cli -- fmt
-cargo run -p euv-cli -- fmt --check
-cargo fmt --all -- --check
+cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt --check
+crate fmt && cargo fmt --all -- --check
 cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
 cargo clippy --all-features --workspace --all-targets -- -D warnings
 cargo clippy --manifest-path performance/Cargo.toml --all-targets -- -D warnings
 cargo test -p euv-ui --no-default-features
-cargo test -p euv-ui --features theme-shadcn
 cargo test --all-features --workspace
-cargo test --manifest-path performance/Cargo.toml
+./scripts/test/e2e-all.sh
 python3 ~/.agents/skills/rust-standards/scripts/staged_file_gate.py .
 python3 ~/.agents/skills/rust-standards/scripts/verify_dep_order.py .
 ```
 
-For performance, stress-matrix, and cross-platform checks:
+## Release & Auto-Merge Delivery
 
-- Run canonical release benchmarks, counting `#[global_allocator]` (`CountingAllocator`) alloc/byte checks, `--ttff` cold-start stages, and 240/360/480Hz `p99.9` interleaved A/B partial-damage parity via `cargo run --release -p euv-performance -- --ttff` and `python3 scripts/bench/run-stress-report.py --runs 3 --write-report`, updating only `performance/BENCHMARK_REPORT.md`, and validate `--observability-json` via `python3 .agents/skills/euv-performance/scripts/validate_report.py`.
-- Run cross-target `RUSTFLAGS="-D warnings" cargo check -p euv-core` (`wasm32-unknown-unknown`, `aarch64-linux-android`, `aarch64-unknown-linux-ohos`, etc.), headless smokes (`euv-example --headless --software`, `euv-docs --headless`, `euv-cli doctor`), `./scripts/test/e2e-all.sh`, and visual verification across platforms.
-
-## Release Workflow
-
-`euv` is **Tier 2** (depends on published `ctares` crates `crate-cli` and `lombok-macros`):
-
-1. Wait until upstream `ctares` is live on `crates.io`, then upgrade `crate-cli` and `lombok-macros` in root `Cargo.toml`.
-2. Bump `[workspace.package].version`, internal `[workspace.dependencies]` pins, and build scripts (`scripts/build/build-{android-apk,ios-sim,web,harmony,miniapp,quickapp,wearable}.sh`).
-3. Verify all local gates pass, validate English-only commit/PR text via `verify_english_only.py`, ship to `master`, and wait until `.github/workflows/rust.yml` (`check`, `tests`, `clippy`, `build`, `publish`, `release`) completes green.
-
-## Documentation & Skill Governance
-
-- Update root `README.md`, `<crate>/README.md`, `docs/`, `AGENTS.md`, and affected project skills under `.agents/skills/` **in the same commit/PR** per `AGENTS.md` §4.
-- Keep every `SKILL.md` strictly to standards, contracts, and workflows (`<= 160` lines, pure English, valid YAML frontmatter), synchronized with any `~/.agents/skills/` mirror, and verified with `audit_skills.py` and `cargo run -p euv-cli -- fmt --check`.
+1. Bump `[workspace.package].version`, internal `[workspace.dependencies]` pins in root `Cargo.toml`, and `scripts/build/build-{android-apk,ios-sim,web,harmony,miniapp,quickapp,wearable}.sh` (`versionName` + `versionCode`).
+2. Validate English-only commit/PR text (`verify_english_only.py`), commit on a feature branch without `--no-verify`, push, create the PR via `gh pr create`, enable `gh pr merge --auto --squash --delete-branch`, and monitor `gh pr checks --watch` until all CI checks pass and auto-merge completes.
+3. Update `AGENTS.md`, `README.md`, and affected `.agents/skills/*/SKILL.md` (`<= 160` lines, synced with `~/.agents/skills/euv/SKILL.md`) in the same PR.
 
 ## Reference Index
 
 - Companion project skills: [UI Design System](../euv-ui-design-system/SKILL.md) · [AI Automation](../euv-ai-automation/SKILL.md) · [Design Restoration](../euv-design-restoration/SKILL.md) · [E2E Replay](../euv-e2e-replay/SKILL.md) · [Performance & Observability](../euv-performance/SKILL.md)
 - Workspace docs: [AGENTS Governance](../../../AGENTS.md) · [Workspace README](../../../README.md) · [Automation README](../../../automation/README.md) · [Benchmark Report](../../../performance/BENCHMARK_REPORT.md)
-- User-global prerequisite skills (loaded by skill name): `rust-standards` · `euv-ui-standards` · `git-standards`

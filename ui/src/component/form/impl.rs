@@ -68,8 +68,8 @@ impl EuvInput {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<String> = self.get_value();
         let initial: String = sig.get_untracked();
         let caret: usize = initial.len();
@@ -79,12 +79,12 @@ impl EuvInput {
         let Self { placeholder, .. } = self;
         let placeholder_owned: String = placeholder.clone();
         let a11y_label: String = placeholder_owned.clone();
-        let card_surface: SurfaceColors = p.surface(SurfaceRole::Card);
+        let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let mut style: Style = Style::default();
         style
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(g.get_control_md()))
+            .set_height(Length::Px(theme_geometry.get_control_md()))
             .set_padding(Edges::symmetric(0.0, SPACE_MD))
             .set_overflow(Overflow::Hidden);
         style
@@ -99,12 +99,15 @@ impl EuvInput {
             style
                 .get_mut_paint()
                 .set_background(Some(card_surface.get_bg()))
-                .set_border(Border::new(g.get_border_width(), card_surface.get_border()))
-                .set_radius(CornerRadius::all(g.get_radius_md().max(0.0)))
+                .set_border(Border::new(
+                    theme_geometry.get_border_width(),
+                    card_surface.get_border(),
+                ))
+                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)))
                 .set_focus_ring(None);
         }
-        let on_input_change = move |ev: &UiEvent| {
-            if let UiEventKind::Change(val) = ev.get_kind() {
+        let on_input_change = move |ui_event: &UiEvent| {
+            if let UiEventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
@@ -135,23 +138,24 @@ impl EuvInput {
                 let fallback_label: Rc<str> = a11y_fallback.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
                     let mut changed: bool = false;
-                    if let Some(n) = tree.get_node_mut(node) {
-                        if let NodeKind::Input(inp) = n.get_mut_kind()
-                            && inp.get_value() != &next_val
+                    if let Some(item_count) = tree.get_node_mut(node) {
+                        if let NodeKind::Input(input_state) = item_count.get_mut_kind()
+                            && input_state.get_value() != &next_val
                         {
                             let len: usize = next_val.len();
-                            inp.set_value(next_val.clone());
-                            inp.set_caret(len);
+                            input_state.set_value(next_val.clone());
+                            input_state.set_caret(len);
                             changed = true;
                         }
                         if theme_changed {
                             let live_p: ThemePalette = live_tok.get_palette();
                             let live_g: ThemeGeometry = live_tok.get_geometry();
                             let surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                            let st: &mut Style = n.get_mut_style();
-                            st.get_mut_text().set_color(surf.get_fg());
+                            let computed_style: &mut Style = item_count.get_mut_style();
+                            computed_style.get_mut_text().set_color(surf.get_fg());
                             if !borderless {
-                                st.get_mut_paint()
+                                computed_style
+                                    .get_mut_paint()
                                     .set_background(Some(surf.get_bg()))
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
@@ -161,7 +165,7 @@ impl EuvInput {
                             }
                             changed = true;
                         }
-                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                        if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
                             a11y.set_value(next_val);
                             a11y.set_disabled(disabled);
                         } else {
@@ -169,7 +173,7 @@ impl EuvInput {
                                 A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
                             next_a11y.set_value(next_val);
                             next_a11y.set_disabled(disabled);
-                            n.set_a11y(Some(next_a11y));
+                            item_count.set_a11y(Some(next_a11y));
                         }
                     }
                     if changed {
@@ -193,15 +197,15 @@ impl EuvField {
     /// # Arguments
     ///
     /// - `Self` - Source field.
-    /// - `S` - Error message text.
+    /// - `TextValue` - Error message text.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated field.
     #[must_use]
-    pub fn error<S>(mut self, error: S) -> Self
+    pub fn error<TextValue>(mut self, error: TextValue) -> Self
     where
-        S: Into<String>,
+        TextValue: Into<String>,
     {
         self.set_error(error.into());
         self
@@ -222,30 +226,33 @@ impl EuvField {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let p: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
+        let theme_palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
         let control: NodeId = self.get_control();
         let Self { label, error, .. } = self;
+        let column_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_XS)
+        };
+        let text_quaternary_style: Style = style! {
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(theme_palette.get_foreground())
+        };
+        let text_fifth_style: Style = style! {
+            FontSize(12.0)
+            TextColor(theme_palette.get_destructive())
+        };
         view! {
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_XS
-                }
+                style: column_style
                 text {
-                    style: {
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
-                    }
+                    style: text_quaternary_style
                     { label.clone() }
                 }
                 { control }
                 if !error.is_empty() {
                     text {
-                        style: {
-                            font_size: 12.0
-                            color: p.get_destructive()
-                        }
+                        style: text_fifth_style
                         { error.clone() }
                     }
                 }
@@ -275,61 +282,65 @@ impl EuvSwitch {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
         let label_owned: String = label.clone();
         let a11y_label: String = label_owned.clone();
         let init_on: bool = checked.get_untracked();
-        let (init_track, init_thumb): (Color, Color) = Self::state_colors(p, init_on);
+        let (init_track, init_thumb): (Color, Color) = Self::state_colors(theme_palette, init_on);
         let mut track: NodeId = NodeId::default();
         let mut thumb: NodeId = NodeId::default();
         let mut label_node: NodeId = NodeId::default();
         let on_toggle = move |_: &UiEvent| {
-            let _: bool = checked.update(|v: &mut bool| *v = !*v);
+            let _: bool = checked.set(!checked.get_untracked());
+        };
+        let row_quaternary_style: Style = style! {
+            AlignItems::Center
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Radius(theme_geometry.get_radius_sm())
+            Gap(SPACE_SM)
+            CursorIcon::Pointer
+        };
+        let row_fifth_style: Style = style! {
+            Width(Length::Px(SWITCH_TRACK_WIDTH))
+            Height(Length::Px(SWITCH_TRACK_HEIGHT))
+            FlexShrink(0.0)
+            Padding(Edges::all(SWITCH_TRACK_INSET))
+            AlignItems::Center
+            if init_on { JustifyContent::End } else { JustifyContent::Start }
+            Radius(RADIUS_PILL)
+            Background(init_track)
+        };
+        let view_style: Style = style! {
+            Width(Length::Px(SWITCH_THUMB_SIZE))
+            Height(Length::Px(SWITCH_THUMB_SIZE))
+            Radius(RADIUS_PILL)
+            Background(init_thumb)
+            theme_geometry.get_shadow_xs()
+        };
+        let text_tertiary_style: Style = style! {
+            FlexGrow(1.0)
+            FontSize(13.0)
+            FontWeight::Medium
+            TextColor(theme_palette.get_foreground())
         };
         let row: NodeId = view! {
             row {
-                style: {
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                    radius: g.get_radius_sm()
-                    gap: SPACE_SM
-                    cursor: CursorIcon::Pointer
-                }
+                style: row_quaternary_style
                 on_click: on_toggle
                 row {
                     node_ref: track
-                    style: {
-                        width: Length::Px(SWITCH_TRACK_WIDTH)
-                        height: Length::Px(SWITCH_TRACK_HEIGHT)
-                        flex_shrink: 0.0
-                        padding: Edges::all(SWITCH_TRACK_INSET)
-                        align: AlignItems::Center
-                        justify: if init_on { JustifyContent::End } else { JustifyContent::Start }
-                        radius: RADIUS_PILL
-                        background: init_track
-                    }
+                    style: row_fifth_style
                     view {
                         node_ref: thumb
-                        style: {
-                            width: Length::Px(SWITCH_THUMB_SIZE)
-                            height: Length::Px(SWITCH_THUMB_SIZE)
-                            radius: RADIUS_PILL
-                            background: init_thumb
-                            shadow: g.get_shadow_xs()
-                        }
+                        style: view_style
                     }
                 }
                 text {
                     node_ref: label_node
-                    style: {
-                        flex_grow: 1.0
-                        font_size: 13.0
-                        font_weight: FontWeight::Medium
-                        color: p.get_foreground()
-                    }
+                    style: text_tertiary_style
                     { label_owned }
                 }
             }
@@ -351,14 +362,18 @@ impl EuvSwitch {
                 let theme_changed: bool = prev_key != tok.key();
                 let fallback_label: Rc<str> = a11y_fallback.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(track) {
-                        let st: &mut Style = n.get_mut_style();
-                        st.get_mut_layout().set_justify_content(if is_on {
-                            JustifyContent::End
-                        } else {
-                            JustifyContent::Start
-                        });
-                        st.get_mut_paint().set_background(Some(track_bg));
+                    if let Some(item_count) = tree.get_node_mut(track) {
+                        let computed_style: &mut Style = item_count.get_mut_style();
+                        computed_style
+                            .get_mut_layout()
+                            .set_justify_content(if is_on {
+                                JustifyContent::End
+                            } else {
+                                JustifyContent::Start
+                            });
+                        computed_style
+                            .get_mut_paint()
+                            .set_background(Some(track_bg));
                         let dirty: u16 = if prev_on == is_on {
                             DIRTY_PAINT
                         } else {
@@ -367,37 +382,39 @@ impl EuvSwitch {
                         };
                         tree.mark_dirty(track, dirty);
                     }
-                    if let Some(n) = tree.get_node_mut(thumb) {
-                        n.get_mut_style()
+                    if let Some(node_entry) = tree.get_node_mut(thumb) {
+                        node_entry
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(thumb_bg))
                             .set_shadow(Some(thumb_shadow));
                         tree.mark_dirty(thumb, DIRTY_PAINT);
                     }
-                    if theme_changed && let Some(n) = tree.get_node_mut(label_node) {
-                        n.get_mut_style()
+                    if theme_changed && let Some(normal_vec) = tree.get_node_mut(label_node) {
+                        normal_vec
+                            .get_mut_style()
                             .get_mut_text()
                             .set_color(live_p.get_foreground());
                         tree.mark_dirty(label_node, DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(row) {
-                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                    if let Some(total_len) = tree.get_node_mut(row) {
+                        if let Some(a11y) = total_len.get_mut_a11y().as_mut() {
                             a11y.set_checked(Some(is_on));
                         } else {
                             let mut a11y: A11yProps =
                                 A11yProps::new(A11yRole::Switch, fallback_label.to_string());
                             a11y.set_checked(Some(is_on));
-                            n.set_a11y(Some(a11y));
+                            total_len.set_a11y(Some(a11y));
                         }
                     }
                 });
             })
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(row) {
+            if let Some(item_count_primary) = tree.get_node_mut(row) {
                 let mut a11y: A11yProps = A11yProps::new(A11yRole::Switch, a11y_label);
                 a11y.set_checked(Some(init_on));
-                n.set_a11y(Some(a11y));
+                item_count_primary.set_a11y(Some(a11y));
             }
             mark_theme_owned(tree, &[track, thumb, label_node]);
             tree.attach_scope(track, scope);
@@ -448,22 +465,22 @@ impl EuvCheckbox {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
         let label_owned: String = label.clone();
         let a11y_label: String = label_owned.clone();
         let init_on: bool = checked.get_untracked();
-        let init_bg: Color = Self::box_fill(p, init_on);
-        let box_radius: f32 = Self::box_radius(g);
+        let init_bg: Color = Self::box_fill(theme_palette, init_on);
+        let box_radius: f32 = Self::box_radius(theme_geometry);
         let mut indicator: NodeId = NodeId::default();
         let mut mark: NodeId = NodeId::default();
         let mut label_node: NodeId = NodeId::default();
         let on_toggle = move |_: &UiEvent| {
-            let _: bool = checked.update(|v: &mut bool| *v = !*v);
+            let _: bool = checked.set(!checked.get_untracked());
         };
-        let paint_check = move |bounds: Rect, dl: &mut DisplayList| {
+        let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if checked.get_untracked() {
                 let check_fg: Color = live_tokens_untracked(base_tokens)
                     .get_palette()
@@ -475,13 +492,13 @@ impl EuvCheckbox {
                 let ym: f32 = bounds.get_y() + 9.5;
                 let x1: f32 = bounds.get_x() + 10.5;
                 let y1: f32 = bounds.get_y() + 2.5;
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(x0, y0),
                     to: Point::new(xm, ym),
                     color: check_fg,
                     width: 2.0,
                 });
-                dl.push(DrawCommand::Line {
+                display_list.push(DrawCommand::Line {
                     from: Point::new(xm, ym),
                     to: Point::new(x1, y1),
                     color: check_fg,
@@ -489,44 +506,48 @@ impl EuvCheckbox {
                 });
             }
         };
+        let row_secondary_style: Style = style! {
+            AlignItems::Center
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Radius(theme_geometry.get_radius_sm())
+            Gap(SPACE_SM)
+            CursorIcon::Pointer
+        };
+        let row_tertiary_style: Style = style! {
+            JustifyContent::Center
+            AlignItems::Center
+            Width(Length::Px(CHECKBOX_BOX_SIZE))
+            Height(Length::Px(CHECKBOX_BOX_SIZE))
+            FlexShrink(0.0)
+            Background(init_bg)
+            Border::new(theme_geometry.get_border_width(), theme_palette.get_primary())
+            Radius(box_radius)
+        };
+        let canvas_style: Style = style! {
+            Width(Length::Px(12.0))
+            Height(Length::Px(12.0))
+        };
+        let text_secondary_style: Style = style! {
+            FlexGrow(1.0)
+            FontSize(14.0)
+            TextColor(theme_palette.get_foreground())
+        };
         let row: NodeId = view! {
             row {
-                style: {
-                    align: AlignItems::Center
-                    padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                    radius: g.get_radius_sm()
-                    gap: SPACE_SM
-                    cursor: CursorIcon::Pointer
-                }
+                style: row_secondary_style
                 on_click: on_toggle
                 row {
                     node_ref: indicator
-                    style: {
-                        justify: JustifyContent::Center
-                        align: AlignItems::Center
-                        width: Length::Px(CHECKBOX_BOX_SIZE)
-                        height: Length::Px(CHECKBOX_BOX_SIZE)
-                        flex_shrink: 0.0
-                        background: init_bg
-                        border: (g.get_border_width(), p.get_primary())
-                        radius: box_radius
-                    }
+                    style: row_tertiary_style
                     canvas {
                         node_ref: mark
-                        style: {
-                            width: Length::Px(12.0)
-                            height: Length::Px(12.0)
-                        }
+                        style: canvas_style
                         painter: paint_check
                     }
                 }
                 text {
                     node_ref: label_node
-                    style: {
-                        flex_grow: 1.0
-                        font_size: 14.0
-                        color: p.get_foreground()
-                    }
+                    style: text_secondary_style
                     { label_owned }
                 }
             }
@@ -548,8 +569,9 @@ impl EuvCheckbox {
                 let theme_changed: bool = prev_key != tok.key();
                 let fallback_label: Rc<str> = a11y_fallback.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(indicator) {
-                        n.get_mut_style()
+                    if let Some(item_count) = tree.get_node_mut(indicator) {
+                        item_count
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(fill))
                             .set_border(Border::new(
@@ -560,30 +582,31 @@ impl EuvCheckbox {
                         tree.mark_dirty(indicator, DIRTY_PAINT);
                     }
                     tree.mark_dirty(mark, DIRTY_PAINT);
-                    if theme_changed && let Some(n) = tree.get_node_mut(label_node) {
-                        n.get_mut_style()
+                    if theme_changed && let Some(node_entry) = tree.get_node_mut(label_node) {
+                        node_entry
+                            .get_mut_style()
                             .get_mut_text()
                             .set_color(live_p.get_foreground());
                         tree.mark_dirty(label_node, DIRTY_PAINT);
                     }
-                    if let Some(n) = tree.get_node_mut(row) {
-                        if let Some(a11y) = n.get_mut_a11y().as_mut() {
+                    if let Some(normal_vec) = tree.get_node_mut(row) {
+                        if let Some(a11y) = normal_vec.get_mut_a11y().as_mut() {
                             a11y.set_checked(Some(is_on));
                         } else {
                             let mut a11y: A11yProps =
                                 A11yProps::new(A11yRole::Checkbox, fallback_label.to_string());
                             a11y.set_checked(Some(is_on));
-                            n.set_a11y(Some(a11y));
+                            normal_vec.set_a11y(Some(a11y));
                         }
                     }
                 });
             })
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            if let Some(n) = tree.get_node_mut(row) {
+            if let Some(total_len) = tree.get_node_mut(row) {
                 let mut a11y: A11yProps = A11yProps::new(A11yRole::Checkbox, a11y_label);
                 a11y.set_checked(Some(init_on));
-                n.set_a11y(Some(a11y));
+                total_len.set_a11y(Some(a11y));
             }
             mark_theme_owned(tree, &[indicator, mark, label_node]);
             tree.attach_scope(indicator, scope);
@@ -649,15 +672,14 @@ impl EuvSegmented {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let p: ThemePalette = init_tok.get_palette();
-        let g: ThemeGeometry = init_tok.get_geometry();
+        let theme_palette: ThemePalette = init_tok.get_palette();
+        let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<usize> = self.get_selected();
         let Self { options, .. } = self;
         let init_sel: usize = selected.get_untracked();
-        let track_radius: f32 = g.get_radius_lg();
+        let track_radius: f32 = theme_geometry.get_radius_lg();
         let segment_radius: f32 = concentric_radius(track_radius, CONTROL_INSET);
-        let active_surface: SurfaceColors = p.surface(SurfaceRole::Card);
-        let inactive_surface: SurfaceColors = p.surface(SurfaceRole::Muted);
+        let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let tab_pairs: Vec<(NodeId, NodeId)> = options
             .iter()
             .enumerate()
@@ -666,41 +688,64 @@ impl EuvSegmented {
                 let on_pick = move |_: &UiEvent| {
                     let _: bool = selected.set_if_changed(idx);
                 };
-                let mut tab_style: Style = Style::default();
-                tab_style
-                    .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Row)
-                    .set_height(Length::Px(g.get_control_sm()))
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_padding(Edges::symmetric(0.0, SPACE_MD))
-                    .set_overflow(Overflow::Hidden);
-                tab_style
-                    .get_mut_paint()
-                    .set_radius(CornerRadius::all(segment_radius))
-                    .set_cursor(CursorIcon::Pointer);
-                Self::apply_segment_paint(tab_style.get_mut_paint(), init_tok, active);
-                let init_fg: Color = if active {
-                    active_surface.get_fg()
-                } else {
-                    inactive_surface.get_fg()
+                let on_enter = move |_: &UiEvent| {
+                    let _: bool = hovered_idx.set_if_changed(Some(idx));
                 };
+                let on_leave = move |_: &UiEvent| {
+                    if hovered_idx.get_untracked() == Some(idx) {
+                        let _: bool = hovered_idx.set_if_changed(None);
+                    }
+                };
+                let init_surface: SurfaceColors = theme_palette.interaction_colors(
+                    InteractionRole::SegmentedPill,
+                    active,
+                    false,
+                    false,
+                );
+                let segment_pad_x: f32 = if options.len() >= 5 {
+                    SPACE_XS
+                } else {
+                    SPACE_SM
+                };
+                let segment_font_size: f32 = if options.len() >= 6 { 11.5 } else { 13.0 };
+                let mut tab_style: Style = style! {
+                    FlexDirection::Row
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    FlexBasis(Length::Px(0.0))
+                    MinWidth(Length::Px(0.0))
+                    Height(Length::Px(theme_geometry.get_control_sm()))
+                    JustifyContent::Center
+                    AlignItems::Center
+                    Padding(Edges::symmetric(0.0, segment_pad_x))
+                    Overflow::Hidden
+                    Radius(segment_radius)
+                    CursorIcon::Pointer
+                };
+                Self::apply_segment_paint(tab_style.get_mut_paint(), init_tok, active, false);
                 let mut label_id: NodeId = NodeId::default();
+                let text_style: Style = style! {
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    MaxWidth(Length::Percent(100.0))
+                    FontSize(segment_font_size)
+                    FontWeight::Medium
+                    TextColor(init_surface.get_fg())
+                    TextAlign::Center
+                    TextOverflow::Ellipsis
+                    Overflow::Hidden
+                };
                 let tab_id: NodeId = view! {
                     row {
                         style: tab_style
                         role: A11yRole::Tab
                         a11y_label: opt.clone()
                         on_click: on_pick
+                        on_pointer_enter: on_enter
+                        on_pointer_leave: on_leave
                         text {
                             node_ref: label_id
-                            style: {
-                                font_size: 13.0
-                                font_weight: FontWeight::Medium
-                                color: init_fg
-                                text_align: TextAlign::Center
-                                text_overflow: TextOverflow::Ellipsis
-                            }
+                            style: text_style
                             { opt.clone() }
                         }
                     }
@@ -712,17 +757,18 @@ impl EuvSegmented {
             .iter()
             .map(|&(tab_id, _): &(NodeId, NodeId)| tab_id)
             .collect();
+        let row_style: Style = style! {
+            FlexWrap::NoWrap
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(CONTROL_INSET))
+            Gap(CONTROL_INSET)
+            Overflow::Hidden
+            Background(theme_palette.get_muted())
+            Radius(track_radius)
+        };
         let root: NodeId = view! {
             row {
-                style: {
-                    flex_wrap: FlexWrap::Wrap
-                    width: Length::Percent(100.0)
-                    padding: Edges::all(CONTROL_INSET)
-                    gap: CONTROL_INSET
-                    overflow: Overflow::Hidden
-                    background: p.get_muted()
-                    radius: track_radius
-                }
+                style: row_style
                 role: A11yRole::TabList
             }
         };
@@ -730,6 +776,7 @@ impl EuvSegmented {
             ctx.append_many(root, tab_nodes.as_slice());
         }
         let handle: SceneHandle = ctx.get_scene().clone();
+        let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(1 + tab_pairs.len() * 2);
         owned_nodes.push(root);
         for &(tab_id, label_id) in tab_pairs.iter() {
@@ -738,46 +785,59 @@ impl EuvSegmented {
         }
         let init_pairs: Vec<(NodeId, NodeId)> = tab_pairs.clone();
         let shared_pairs: Rc<[(NodeId, NodeId)]> = Rc::from(tab_pairs);
-        let prev_state: Cell<(usize, ThemeKey)> = Cell::new((init_sel, init_tok.key()));
+        let prev_state: Cell<(usize, Option<usize>, ThemeKey)> =
+            Cell::new((init_sel, None, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                if app_state_sig.get() != AppState::Active {
+                    let _: bool = hovered_idx.set_if_changed(None);
+                }
+            });
             Effect::new(move || {
                 let next_sel: usize = selected.get();
+                let next_hov: Option<usize> = hovered_idx.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (old_sel, old_key): (usize, ThemeKey) =
-                    prev_state.replace((next_sel, tok.key()));
-                if old_sel == next_sel && old_key == tok.key() {
+                let (old_sel, old_hov, old_key): (usize, Option<usize>, ThemeKey) =
+                    prev_state.replace((next_sel, next_hov, tok.key()));
+                if old_sel == next_sel && old_hov == next_hov && old_key == tok.key() {
                     return;
                 }
                 let live_p: ThemePalette = tok.get_palette();
-                let live_active_surf: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                let live_inactive_surf: SurfaceColors = live_p.surface(SurfaceRole::Muted);
                 let theme_changed: bool = old_key != tok.key();
                 let pairs_ref: Rc<[(NodeId, NodeId)]> = shared_pairs.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
-                    if theme_changed && let Some(n) = tree.get_node_mut(root) {
-                        n.get_mut_style()
+                    if theme_changed && let Some(node_ref) = tree.get_node_mut(root) {
+                        let _: &mut PaintStyle = node_ref
+                            .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(live_p.get_muted()));
                         tree.mark_dirty(root, DIRTY_PAINT);
                     }
                     for (idx, &(tab, label_id)) in pairs_ref.iter().enumerate() {
                         let is_active: bool = idx == next_sel;
-                        if let Some(n) = tree.get_node_mut(tab) {
+                        let is_hovered: bool = next_hov == Some(idx);
+                        let seg_surface: SurfaceColors = live_p.interaction_colors(
+                            InteractionRole::SegmentedPill,
+                            is_active,
+                            is_hovered,
+                            false,
+                        );
+                        if let Some(node_ref) = tree.get_node_mut(tab) {
                             Self::apply_segment_paint(
-                                n.get_mut_style().get_mut_paint(),
+                                node_ref.get_mut_style().get_mut_paint(),
                                 tok,
                                 is_active,
+                                is_hovered,
                             );
-                            n.set_hover_style(Self::segment_hover_paint(tok, is_active));
+                            let _: &mut SceneNode =
+                                node_ref.set_hover_style(Self::segment_hover_paint(tok, is_active));
                             tree.mark_dirty(tab, DIRTY_PAINT);
                         }
-                        if let Some(ln) = tree.get_node_mut(label_id) {
-                            let fg: Color = if is_active {
-                                live_active_surf.get_fg()
-                            } else {
-                                live_inactive_surf.get_fg()
-                            };
-                            ln.get_mut_style().get_mut_text().set_color(fg);
+                        if let Some(label_node) = tree.get_node_mut(label_id) {
+                            let _: &mut TextStyle = label_node
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(seg_surface.get_fg());
                             tree.mark_dirty(label_id, DIRTY_PAINT);
                         }
                     }
@@ -786,8 +846,9 @@ impl EuvSegmented {
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
             for (idx, &(tab, _)) in init_pairs.iter().enumerate() {
-                if let Some(n) = tree.get_node_mut(tab) {
-                    n.set_hover_style(Self::segment_hover_paint(init_tok, idx == init_sel));
+                if let Some(node_ref) = tree.get_node_mut(tab) {
+                    let _: &mut SceneNode = node_ref
+                        .set_hover_style(Self::segment_hover_paint(init_tok, idx == init_sel));
                 }
             }
             mark_theme_owned(tree, owned_nodes.as_slice());
@@ -799,33 +860,32 @@ impl EuvSegmented {
 
 /// Theme-aware paint helpers for `EuvSegmented`.
 impl EuvSegmented {
-    /// Writes active / inactive segment fill, border, and elevation for `tokens` onto `paint`.
+    /// Writes active / hovered / inactive segment fill, border, and elevation for `tokens` onto `paint`.
     ///
     /// # Arguments
     ///
     /// - `&mut PaintStyle` - Segment paint to update.
     /// - `ThemeTokens` - Live theme tokens.
     /// - `bool` - Whether the segment is selected.
-    pub fn apply_segment_paint(paint: &mut PaintStyle, tokens: ThemeTokens, active: bool) {
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let surf: SurfaceColors = p.surface(SurfaceRole::Card);
+    /// - `bool` - Whether the segment is hovered.
+    pub fn apply_segment_paint(
+        paint: &mut PaintStyle,
+        tokens: ThemeTokens,
+        active: bool,
+        hovered: bool,
+    ) {
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::SegmentedPill, active, hovered, false);
         let _: &mut PaintStyle = paint
-            .set_background(Some(if active {
-                surf.get_bg()
-            } else {
-                COLOR_TRANSPARENT
-            }))
+            .set_background(Some(surface.get_bg()))
             .set_border(Border::new(
-                g.get_border_width(),
-                if active {
-                    surf.get_border()
-                } else {
-                    COLOR_TRANSPARENT
-                },
+                geometry.get_border_width(),
+                surface.get_border(),
             ))
             .set_shadow(if active {
-                Some(g.get_shadow_xs())
+                Some(geometry.get_shadow_xs())
             } else {
                 None
             });
@@ -846,14 +906,16 @@ impl EuvSegmented {
         if active {
             return None;
         }
-        let p: ThemePalette = tokens.get_palette();
-        let g: ThemeGeometry = tokens.get_geometry();
-        let segment_radius: f32 = concentric_radius(g.get_radius_lg(), CONTROL_INSET);
-        let mut hover: PaintStyle = PaintStyle::default();
-        hover
-            .set_background(Some(p.surface(SurfaceRole::Accent).get_bg()))
+        let palette: ThemePalette = tokens.get_palette();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let segment_radius: f32 = concentric_radius(geometry.get_radius_lg(), CONTROL_INSET);
+        let surface: SurfaceColors =
+            palette.interaction_colors(InteractionRole::SegmentedPill, false, true, false);
+        let mut hover_paint: PaintStyle = PaintStyle::default();
+        let _: &mut PaintStyle = hover_paint
+            .set_background(Some(surface.get_bg()))
             .set_radius(CornerRadius::all(segment_radius))
             .set_cursor(CursorIcon::Pointer);
-        Some(hover)
+        Some(hover_paint)
     }
 }

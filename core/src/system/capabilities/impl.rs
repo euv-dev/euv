@@ -16,7 +16,7 @@ impl LiveActivityContent {
         let Self {
             progress_percent, ..
         } = self;
-        progress_percent.map(|v: u8| v.min(100))
+        progress_percent.map(|item_val: u8| item_val.min(100))
     }
 }
 

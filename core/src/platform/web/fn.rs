@@ -31,8 +31,8 @@ pub fn web_system_theme() -> ThemeMode {
 #[must_use]
 pub fn web_device_pixel_ratio() -> f32 {
     window()
-        .map(|w: Window| {
-            let raw: f64 = w.device_pixel_ratio();
+        .map(|width_val: Window| {
+            let raw: f64 = width_val.device_pixel_ratio();
             if raw.is_finite() && raw > 0.0 {
                 (raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
             } else {
@@ -85,20 +85,22 @@ fn web_query_viewport_css_size(
     {
         let vv_scale: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_SCALE))
             .ok()
-            .and_then(|v: JsValue| v.as_f64())
-            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .and_then(|item_val: JsValue| item_val.as_f64())
+            .filter(|tex_v: &f64| tex_v.is_finite() && *tex_v > 0.0)
             .unwrap_or(1.0);
         if vv_scale <= WEB_PINCH_ZOOM_THRESHOLD {
             let vw: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_WIDTH))
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
-                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
+                .and_then(|bary_v: JsValue| bary_v.as_f64())
+                .filter(|sample_val: &f64| sample_val.is_finite() && *sample_val >= 64.0);
             let vh: Option<f64> = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_HEIGHT))
                 .ok()
-                .and_then(|v: JsValue| v.as_f64())
-                .filter(|v: &f64| v.is_finite() && *v >= 64.0);
-            if let (Some(w), Some(h)) = (vw, vh) {
-                return (w, h);
+                .and_then(|item_val_primary: JsValue| item_val_primary.as_f64())
+                .filter(|item_val_secondary: &f64| {
+                    item_val_secondary.is_finite() && *item_val_secondary >= 64.0
+                });
+            if let (Some(width_val), Some(height_val)) = (vw, vh) {
+                return (width_val, height_val);
             }
         }
     }
@@ -109,19 +111,19 @@ fn web_query_viewport_css_size(
             return (cw, ch);
         }
     }
-    let w: f64 = win
+    let span_width: f64 = win
         .inner_width()
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|v: &f64| v.is_finite() && *v >= 64.0)
+        .and_then(|item_val_next: JsValue| item_val_next.as_f64())
+        .filter(|item_val_alt: &f64| item_val_alt.is_finite() && *item_val_alt >= 64.0)
         .unwrap_or(fallback_w.max(64.0));
-    let h: f64 = win
+    let span_height: f64 = win
         .inner_height()
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .filter(|v: &f64| v.is_finite() && *v >= 64.0)
+        .and_then(|item_val_inner: JsValue| item_val_inner.as_f64())
+        .filter(|item_val_local: &f64| item_val_local.is_finite() && *item_val_local >= 64.0)
         .unwrap_or(fallback_h.max(64.0));
-    (w, h)
+    (span_width, span_height)
 }
 
 /// Attempts a synchronous clipboard write using a temporary offscreen `<textarea>` and `document.execCommand("copy")`, restoring prior element focus afterward.
@@ -177,8 +179,12 @@ fn web_write_clipboard_exec_command(doc: &Document, text: &str) -> bool {
     }
     let copied: bool = Reflect::get(doc.as_ref(), &JsValue::from_str(WEB_METHOD_EXEC_COMMAND))
         .ok()
-        .and_then(|v: JsValue| v.dyn_into::<Function>().ok())
-        .and_then(|f: Function| f.call1(doc.as_ref(), &JsValue::from_str(WEB_CMD_COPY)).ok())
+        .and_then(|item_val: JsValue| item_val.dyn_into::<Function>().ok())
+        .and_then(|factor_val: Function| {
+            factor_val
+                .call1(doc.as_ref(), &JsValue::from_str(WEB_CMD_COPY))
+                .ok()
+        })
         .and_then(|res: JsValue| res.as_bool())
         .unwrap_or(false);
     drop(body.remove_child(&ta_el));
@@ -233,8 +239,8 @@ pub(crate) fn web_write_clipboard(text: &str) -> bool {
 #[must_use]
 pub(crate) fn web_document_hidden() -> bool {
     window()
-        .and_then(|w: Window| w.document())
-        .map(|d: Document| d.hidden())
+        .and_then(|width_val: Window| width_val.document())
+        .map(|delta_val: Document| delta_val.hidden())
         .unwrap_or(false)
 }
 
@@ -246,7 +252,7 @@ pub(crate) fn web_document_hidden() -> bool {
 #[must_use]
 pub(crate) fn web_navigator_online() -> bool {
     window()
-        .map(|w: Window| w.navigator().on_line())
+        .map(|width_val: Window| width_val.navigator().on_line())
         .unwrap_or(true)
 }
 
@@ -258,8 +264,8 @@ pub(crate) fn web_navigator_online() -> bool {
 #[must_use]
 pub(crate) fn web_navigator_locale() -> String {
     window()
-        .and_then(|w: Window| w.navigator().language())
-        .filter(|s: &String| !s.trim().is_empty())
+        .and_then(|width_val: Window| width_val.navigator().language())
+        .filter(|text_value: &String| !text_value.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_SYSTEM_LOCALE.to_string())
 }
 
@@ -303,7 +309,7 @@ fn web_ensure_safe_area_probe(doc: &Document) -> Option<Element> {
     drop(probe.set_attribute(WEB_ATTR_STYLE, WEB_SAFE_PROBE_STYLE));
     let parent: Element = doc
         .body()
-        .map(|b: HtmlElement| b.into())
+        .map(|blue_val: HtmlElement| blue_val.into())
         .or_else(|| doc.document_element())?;
     drop(parent.append_child(probe.as_ref()));
     Some(probe)
@@ -557,9 +563,11 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
     let texture: Option<JsValue> =
         Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
             .ok()
-            .and_then(|v: JsValue| v.dyn_into::<Function>().ok())
-            .and_then(|f: Function| f.call0(gl.as_ref()).ok())
-            .filter(|t: &JsValue| !t.is_null() && !t.is_undefined());
+            .and_then(|item_val: JsValue| item_val.dyn_into::<Function>().ok())
+            .and_then(|factor_val: Function| factor_val.call0(gl.as_ref()).ok())
+            .filter(|blend_factor: &JsValue| {
+                !blend_factor.is_null() && !blend_factor.is_undefined()
+            });
     if let Some(tex) = texture.as_ref() {
         let target: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
         if let Ok(bind_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
@@ -625,8 +633,8 @@ fn web_invoke_promise_method(target: &JsValue, method: &str) -> bool {
     if let Ok(ret) = func.call0(target)
         && let Ok(promise) = ret.dyn_into::<Promise>()
     {
-        WEB_PROMISE_NOOP_REJECT.with(|cb: &Closure<dyn FnMut(JsValue)>| {
-            let _: Promise = promise.catch(cb);
+        WEB_PROMISE_NOOP_REJECT.with(|callback_fn: &Closure<dyn FnMut(JsValue)>| {
+            let _: Promise = promise.catch(callback_fn);
         });
     }
     true
@@ -651,7 +659,7 @@ fn web_doc_has_fullscreen_element(doc: &Document) -> bool {
         &JsValue::from_str(WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT),
     )
     .ok()
-    .map(|v: JsValue| !v.is_null() && !v.is_undefined())
+    .map(|item_val: JsValue| !item_val.is_null() && !item_val.is_undefined())
     .unwrap_or(false)
 }
 
@@ -661,7 +669,7 @@ fn web_doc_has_fullscreen_element(doc: &Document) -> bool {
 ///
 /// - `bool` - `true` to enter fullscreen; `false` to exit fullscreen.
 pub fn web_set_fullscreen(enabled: bool) {
-    let Some(doc) = window().and_then(|w: Window| w.document()) else {
+    let Some(doc) = window().and_then(|width_val: Window| width_val.document()) else {
         return;
     };
     let is_fs: bool = web_doc_has_fullscreen_element(&doc);
@@ -808,7 +816,12 @@ pub(crate) fn web_create_canvas(
                 Option<WebGlUniformLocation>,
                 Option<WebGlUniformLocation>,
             ) = match direct {
-                Some(d) => (Some(d.program), d.view_loc, d.rect_loc, d.color_loc),
+                Some(delta_val) => (
+                    Some(delta_val.program),
+                    delta_val.view_loc,
+                    delta_val.rect_loc,
+                    delta_val.color_loc,
+                ),
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
@@ -817,14 +830,15 @@ pub(crate) fn web_create_canvas(
                 Option<JsValue>,
                 Option<WebGlUniformLocation>,
             ) = match pipeline {
-                Some(p) => (Some(p.program), p.texture, p.view_loc),
+                Some(point_val) => (
+                    Some(point_val.program),
+                    point_val.texture,
+                    point_val.view_loc,
+                ),
                 None => (None, None, None),
             };
-            let pres_mode: WebPresentationMode = if prefer_direct && gl2_direct_program.is_some() {
-                WebPresentationMode::GpuDirect
-            } else {
-                WebPresentationMode::GpuUpload
-            };
+            let _: bool = prefer_direct;
+            let pres_mode: WebPresentationMode = WebPresentationMode::GpuUpload;
             return Ok(WebCanvasSurface {
                 canvas,
                 context_kind: WebCanvasContextKind::WebGl2,
@@ -844,11 +858,11 @@ pub(crate) fn web_create_canvas(
     }
     let raw_ctx: Object = canvas
         .get_context(WEB_CONTEXT_2D)
-        .map_err(|_: JsValue| PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string()))?
-        .ok_or_else(|| PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string()))?;
+        .map_err(|_: JsValue| PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string()))?
+        .ok_or_else(|| PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string()))?;
     let ctx2d: CanvasRenderingContext2d = raw_ctx
         .dyn_into::<CanvasRenderingContext2d>()
-        .map_err(|_: Object| PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string()))?;
+        .map_err(|_: Object| PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string()))?;
     Ok(WebCanvasSurface {
         canvas,
         context_kind: WebCanvasContextKind::Canvas2d,
@@ -939,7 +953,12 @@ pub(crate) fn web_create_independent_standby_canvas(
                 Option<WebGlUniformLocation>,
                 Option<WebGlUniformLocation>,
             ) = match direct {
-                Some(d) => (Some(d.program), d.view_loc, d.rect_loc, d.color_loc),
+                Some(delta_val) => (
+                    Some(delta_val.program),
+                    delta_val.view_loc,
+                    delta_val.rect_loc,
+                    delta_val.color_loc,
+                ),
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
@@ -948,7 +967,11 @@ pub(crate) fn web_create_independent_standby_canvas(
                 Option<JsValue>,
                 Option<WebGlUniformLocation>,
             ) = match pipeline {
-                Some(p) => (Some(p.program), p.texture, p.view_loc),
+                Some(point_val) => (
+                    Some(point_val.program),
+                    point_val.texture,
+                    point_val.view_loc,
+                ),
                 None => (None, None, None),
             };
             if target_mode == WebPresentationMode::GpuDirect && gl2_direct_program.is_none() {
@@ -978,17 +1001,17 @@ pub(crate) fn web_create_independent_standby_canvas(
                 .get_context(WEB_CONTEXT_2D)
                 .map_err(|_: JsValue| {
                     canvas.remove();
-                    PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string())
+                    PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string())
                 })?
                 .ok_or_else(|| {
                     canvas.remove();
-                    PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string())
+                    PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string())
                 })?;
             let ctx2d: CanvasRenderingContext2d = raw_ctx
                 .dyn_into::<CanvasRenderingContext2d>()
                 .map_err(|_: Object| {
                     canvas.remove();
-                    PlatformError::SurfaceError(ERR_WEB_CTX2D_MISSING.to_string())
+                    PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string())
                 })?;
             Ok(WebCanvasSurface {
                 canvas,
@@ -1009,19 +1032,43 @@ pub(crate) fn web_create_independent_standby_canvas(
     }
 }
 
-/// Renders GPU primitive `batches` directly onto a WebGL2 context using `WEB_GL2_DIRECT_*_SHADER` with zero CPU framebuffer upload (`cpu_mirror_active = false`).
+/// Returns whether every primitive in `batches` is an unrounded flat rectangle supported by the direct WebGL2 quad shader.
+///
+/// # Arguments
+///
+/// - `&[GpuBatch]` - Ordered GPU primitive draw batches.
+///
+/// # Returns
+///
+/// - `bool` - `true` when all primitives are unrounded flat rects supported by the direct WebGL2 quad shader.
+#[must_use]
+pub(crate) fn web_batches_support_gl2_direct(batches: &[GpuBatch]) -> bool {
+    for batch_entry in batches.iter() {
+        for primitive_item in batch_entry.get_primitives().iter() {
+            if primitive_item.prim_kind() != PrimKind::RoundedRect
+                || primitive_item.get_radii_border() != [0, 0, 0, 0]
+                || primitive_item.get_extra_param() != 0
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Draws axis-aligned flat color GPU batches directly through the minimal WebGL2 quad shader.
 ///
 /// # Arguments
 ///
 /// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `&WebGlProgram` - Compiled direct primitive program.
-/// - `Option<&WebGlUniformLocation>` - `u_view` uniform location.
-/// - `Option<&WebGlUniformLocation>` - `u_rect` uniform location.
-/// - `Option<&WebGlUniformLocation>` - `u_color` uniform location.
-/// - `u32` - Physical surface width in pixels.
-/// - `u32` - Physical surface height in pixels.
+/// - `&WebGlProgram` - Direct quad shader program.
+/// - `Option<&WebGlUniformLocation>` - Viewport uniform location.
+/// - `Option<&WebGlUniformLocation>` - Quad rect uniform location.
+/// - `Option<&WebGlUniformLocation>` - Quad color uniform location.
+/// - `u32` - Physical canvas width.
+/// - `u32` - Physical canvas height.
 /// - `Color` - Frame clear color.
-/// - `&[GpuBatch]` - Ordered GPU primitive draw batches.
+/// - `&[GpuBatch]` - GPU batches validated by `web_batches_support_gl2_direct`.
 ///
 /// # Returns
 ///
@@ -1046,10 +1093,10 @@ pub(crate) fn web_draw_gl2_direct_batches(
         WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
     );
     gl.clear_color(
-        f32::from(clear_color.get_r()) / 255.0,
-        f32::from(clear_color.get_g()) / 255.0,
-        f32::from(clear_color.get_b()) / 255.0,
-        f32::from(clear_color.get_a()) / 255.0,
+        f32::from(clear_color.get_red()) / 255.0,
+        f32::from(clear_color.get_green()) / 255.0,
+        f32::from(clear_color.get_blue()) / 255.0,
+        f32::from(clear_color.get_alpha()) / 255.0,
     );
     gl.clear(WebGl2RenderingContext::COLOR_BUFFER_BIT);
     gl.use_program(Some(program));
@@ -1061,15 +1108,15 @@ pub(crate) fn web_draw_gl2_direct_batches(
         for prim in batch.get_primitives().iter() {
             let rect: [f32; 4] = prim.get_rect();
             let packed: u32 = prim.get_color_rgba();
-            let r: f32 = f32::from((packed & 0xFF) as u8) / 255.0;
-            let g: f32 = f32::from(((packed >> 8) & 0xFF) as u8) / 255.0;
-            let b: f32 = f32::from(((packed >> 16) & 0xFF) as u8) / 255.0;
-            let a: f32 = f32::from(((packed >> 24) & 0xFF) as u8) / 255.0;
+            let red_val: f32 = f32::from((packed & 0xFF) as u8) / 255.0;
+            let green_val: f32 = f32::from(((packed >> 8) & 0xFF) as u8) / 255.0;
+            let blue_val: f32 = f32::from(((packed >> 16) & 0xFF) as u8) / 255.0;
+            let alpha_val: f32 = f32::from(((packed >> 24) & 0xFF) as u8) / 255.0;
             if let Some(loc) = rect_loc {
                 gl.uniform4f(Some(loc), rect[0], rect[1], rect[2], rect[3]);
             }
             if let Some(loc) = color_loc {
-                gl.uniform4f(Some(loc), r, g, b, a);
+                gl.uniform4f(Some(loc), red_val, green_val, blue_val, alpha_val);
             }
             gl.draw_arrays(WebGl2RenderingContext::TRIANGLES, 0, 6);
             drawn = drawn.saturating_add(1);
@@ -1471,21 +1518,21 @@ fn web_handle_device_orientation(event: &Event) {
         return;
     };
     let alpha_deg: f32 = web_read_opt_f32(ev_val, WEB_PROP_ALPHA).unwrap_or(0.0);
-    let b: f32 = beta_deg * WEB_DEG_TO_RAD;
-    let g: f32 = gamma_deg * WEB_DEG_TO_RAD;
+    let blue_val: f32 = beta_deg * WEB_DEG_TO_RAD;
+    let green_val: f32 = gamma_deg * WEB_DEG_TO_RAD;
     let yaw_rad: f32 = alpha_deg * WEB_DEG_TO_RAD;
     let g_dev: [f32; 3] = [
-        STANDARD_GRAVITY_MPS2 * b.cos() * g.sin(),
-        -STANDARD_GRAVITY_MPS2 * b.sin(),
-        -STANDARD_GRAVITY_MPS2 * b.cos() * g.cos(),
+        STANDARD_GRAVITY_MPS2 * blue_val.cos() * green_val.sin(),
+        -STANDARD_GRAVITY_MPS2 * blue_val.sin(),
+        -STANDARD_GRAVITY_MPS2 * blue_val.cos() * green_val.cos(),
     ];
     let angle_deg: i32 = web_screen_orientation_angle_deg();
     let ts_ns: u64 = web_monotonic_now_ns();
     WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
-        if let Ok(mut st) = cell.try_borrow_mut() {
-            st.orient_gravity_dev = Some(g_dev);
-            st.last_yaw_rad = yaw_rad;
-            if !st.has_motion_event {
+        if let Ok(mut node_style) = cell.try_borrow_mut() {
+            node_style.set_orient_gravity_dev(Some(g_dev));
+            node_style.set_last_yaw_rad(yaw_rad);
+            if !node_style.get_has_motion_event() {
                 let mut sample: DeviceMotionSample = DeviceMotionSample::from_device_axes(
                     g_dev,
                     [0.0, 0.0, 0.0],
@@ -1494,11 +1541,35 @@ fn web_handle_device_orientation(event: &Event) {
                     ts_ns,
                 );
                 sample.set_yaw_rad(yaw_rad);
-                st.pending_sample = sample;
-                st.has_pending_sample = true;
+                node_style.set_pending_sample(sample);
+                node_style.set_has_pending_sample(true);
             }
         }
     });
+}
+
+/// Applies a smooth symmetric deadzone `dz` to a single sensor channel so MEMS stationary noise maps cleanly to `0.0`.
+///
+/// # Arguments
+///
+/// - `f32` - Raw finite sensor reading.
+/// - `f32` - Positive deadzone threshold.
+///
+/// # Returns
+///
+/// - `f32` - Deadzone-filtered value preserving sign and smooth continuity above `dz`.
+#[inline(always)]
+#[must_use]
+fn web_apply_sensor_deadzone(item_val: f32, dz: f32) -> f32 {
+    if !item_val.is_finite() {
+        return 0.0;
+    }
+    let abs_v: f32 = item_val.abs();
+    if abs_v <= dz {
+        0.0
+    } else {
+        item_val.signum() * (abs_v - dz)
+    }
 }
 
 /// Processes a browser `devicemotion` event, fuses gravity, linear acceleration, and gyroscope rate into screen-aligned coordinates.
@@ -1510,57 +1581,96 @@ fn web_handle_device_motion(event: &Event) {
     let ev_val: &JsValue = event.as_ref();
     let accel_incl: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCEL_INCLUDING_GRAVITY);
     let accel_lin: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCELERATION);
-    let gyro_dev: [f32; 3] = web_read_rotation_rate_rad(ev_val);
+    let raw_gyro: [f32; 3] = web_read_rotation_rate_rad(ev_val);
+    let gyro_dev: [f32; 3] = [
+        web_apply_sensor_deadzone(raw_gyro[0], WEB_GYRO_DEADZONE_RAD_S),
+        web_apply_sensor_deadzone(raw_gyro[1], WEB_GYRO_DEADZONE_RAD_S),
+        web_apply_sensor_deadzone(raw_gyro[2], WEB_GYRO_DEADZONE_RAD_S),
+    ];
     let angle_deg: i32 = web_screen_orientation_angle_deg();
     let ts_ns: u64 = web_monotonic_now_ns();
     WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
-        if let Ok(mut st) = cell.try_borrow_mut() {
+        if let Ok(mut node_style) = cell.try_borrow_mut() {
+            let first_motion: bool = !node_style.get_has_motion_event();
             let mut g_dev_opt: Option<[f32; 3]> = None;
             let mut lin_dev: [f32; 3] = [0.0, 0.0, 0.0];
             if let Some(ag) = accel_incl {
-                st.has_motion_event = true;
-                let (raw_g, raw_lin): ([f32; 3], [f32; 3]) = if let Some(al) = accel_lin {
+                node_style.set_has_motion_event(true);
+                let (raw_g_unsmoothed, raw_lin): ([f32; 3], [f32; 3]) = if let Some(al) = accel_lin
+                {
                     ([ag[0] - al[0], ag[1] - al[1], ag[2] - al[2]], al)
                 } else {
-                    let prev: [f32; 3] = st.filtered_gravity_dev.unwrap_or(ag);
-                    let a: f32 = WEB_GRAVITY_LPF_ALPHA;
+                    let prev: [f32; 3] = node_style.get_filtered_gravity_dev().unwrap_or(ag);
+                    let alpha_val: f32 = WEB_GRAVITY_LPF_ALPHA;
                     let filt: [f32; 3] = [
-                        prev[0] * (1.0 - a) + ag[0] * a,
-                        prev[1] * (1.0 - a) + ag[1] * a,
-                        prev[2] * (1.0 - a) + ag[2] * a,
+                        prev[0] * (1.0 - alpha_val) + ag[0] * alpha_val,
+                        prev[1] * (1.0 - alpha_val) + ag[1] * alpha_val,
+                        prev[2] * (1.0 - alpha_val) + ag[2] * alpha_val,
                     ];
-                    st.filtered_gravity_dev = Some(filt);
+                    node_style.set_filtered_gravity_dev(Some(filt));
                     (filt, [ag[0] - filt[0], ag[1] - filt[1], ag[2] - filt[2]])
                 };
-                if let Some(og) = st.orient_gravity_dev {
+                let prev_g: [f32; 3] = node_style
+                    .get_filtered_gravity_dev()
+                    .unwrap_or(raw_g_unsmoothed);
+                let dg2: f32 = (raw_g_unsmoothed[0] - prev_g[0]).powi(2)
+                    + (raw_g_unsmoothed[1] - prev_g[1]).powi(2)
+                    + (raw_g_unsmoothed[2] - prev_g[2]).powi(2);
+                let lpf_a: f32 = if dg2 < 0.09 { 0.18 } else { 0.65 };
+                let raw_g: [f32; 3] = [
+                    prev_g[0] * (1.0 - lpf_a) + raw_g_unsmoothed[0] * lpf_a,
+                    prev_g[1] * (1.0 - lpf_a) + raw_g_unsmoothed[1] * lpf_a,
+                    prev_g[2] * (1.0 - lpf_a) + raw_g_unsmoothed[2] * lpf_a,
+                ];
+                node_style.set_filtered_gravity_dev(Some(raw_g));
+                if let Some(og) = node_style.get_orient_gravity_dev() {
                     let dot: f32 = raw_g[0] * og[0] + raw_g[1] * og[1] + raw_g[2] * og[2];
                     if dot > WEB_GRAVITY_SIGN_DOT_THRESHOLD {
-                        st.gravity_sign = 1.0;
+                        node_style.set_gravity_sign(1.0);
                     } else if dot < -WEB_GRAVITY_SIGN_DOT_THRESHOLD {
-                        st.gravity_sign = -1.0;
+                        node_style.set_gravity_sign(-1.0);
                     }
+                } else if first_motion && raw_g[1].abs() > 4.2 {
+                    node_style.set_gravity_sign(if raw_g[1] < 0.0 { 1.0 } else { -1.0 });
                 }
-                let s: f32 = st.gravity_sign;
-                g_dev_opt = Some([raw_g[0] * s, raw_g[1] * s, raw_g[2] * s]);
-                let lin_sign: f32 = if s > 0.0 { -1.0 } else { 1.0 };
+                let source_val: f32 = node_style.get_gravity_sign();
+                g_dev_opt = Some([
+                    raw_g[0] * source_val,
+                    raw_g[1] * source_val,
+                    raw_g[2] * source_val,
+                ]);
+                let lin_sign: f32 = if source_val > 0.0 { -1.0 } else { 1.0 };
                 lin_dev = [
-                    raw_lin[0] * lin_sign,
-                    raw_lin[1] * lin_sign,
-                    raw_lin[2] * lin_sign,
+                    web_apply_sensor_deadzone(
+                        raw_lin[0] * lin_sign,
+                        WEB_LINEAR_ACCEL_DEADZONE_MPS2,
+                    ),
+                    web_apply_sensor_deadzone(
+                        raw_lin[1] * lin_sign,
+                        WEB_LINEAR_ACCEL_DEADZONE_MPS2,
+                    ),
+                    web_apply_sensor_deadzone(
+                        raw_lin[2] * lin_sign,
+                        WEB_LINEAR_ACCEL_DEADZONE_MPS2,
+                    ),
                 ];
-            } else if let Some(og) = st.orient_gravity_dev {
+            } else if let Some(og) = node_style.get_orient_gravity_dev() {
                 g_dev_opt = Some(og);
                 if let Some(al) = accel_lin {
-                    lin_dev = al;
+                    lin_dev = [
+                        web_apply_sensor_deadzone(al[0], WEB_LINEAR_ACCEL_DEADZONE_MPS2),
+                        web_apply_sensor_deadzone(al[1], WEB_LINEAR_ACCEL_DEADZONE_MPS2),
+                        web_apply_sensor_deadzone(al[2], WEB_LINEAR_ACCEL_DEADZONE_MPS2),
+                    ];
                 }
             }
             if let Some(g_dev) = g_dev_opt {
                 let mut sample: DeviceMotionSample = DeviceMotionSample::from_device_axes(
                     g_dev, lin_dev, gyro_dev, angle_deg, ts_ns,
                 );
-                sample.set_yaw_rad(st.last_yaw_rad);
-                st.pending_sample = sample;
-                st.has_pending_sample = true;
+                sample.set_yaw_rad(node_style.get_last_yaw_rad());
+                node_style.set_pending_sample(sample);
+                node_style.set_has_pending_sample(true);
             }
         }
     });
@@ -1574,7 +1684,7 @@ fn web_handle_device_motion(event: &Event) {
 pub fn web_attach_device_motion_listeners() -> bool {
     let already: bool = WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
         cell.try_borrow()
-            .map(|st: Ref<'_, WebDeviceMotionState>| st.listeners_attached)
+            .map(|node_style: Ref<'_, WebDeviceMotionState>| node_style.get_listeners_attached())
             .unwrap_or(false)
     });
     if already {
@@ -1583,8 +1693,8 @@ pub fn web_attach_device_motion_listeners() -> bool {
     let Some(win) = window() else {
         return false;
     };
-    let on_motion: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ev: Event| {
-        web_handle_device_motion(&ev);
+    let on_motion: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ui_event: Event| {
+        web_handle_device_motion(&ui_event);
     }) as Box<dyn FnMut(Event)>);
     let motion_ok: bool = win
         .add_event_listener_with_callback(
@@ -1593,8 +1703,8 @@ pub fn web_attach_device_motion_listeners() -> bool {
         )
         .is_ok();
     on_motion.forget();
-    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|ev: Event| {
-        web_handle_device_orientation(&ev);
+    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(|dispatched_event: Event| {
+        web_handle_device_orientation(&dispatched_event);
     }) as Box<dyn FnMut(Event)>);
     let orient_ok: bool = win
         .add_event_listener_with_callback(
@@ -1606,8 +1716,8 @@ pub fn web_attach_device_motion_listeners() -> bool {
     let attached: bool = motion_ok || orient_ok;
     if attached {
         WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
-            if let Ok(mut st) = cell.try_borrow_mut() {
-                st.listeners_attached = true;
+            if let Ok(mut active_style) = cell.try_borrow_mut() {
+                active_style.set_listeners_attached(true);
             }
         });
     }
@@ -1624,10 +1734,10 @@ pub fn web_take_pending_device_motion() -> Option<DeviceMotionSample> {
     WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
         cell.try_borrow_mut()
             .ok()
-            .and_then(|mut st: RefMut<'_, WebDeviceMotionState>| {
-                if st.has_pending_sample {
-                    st.has_pending_sample = false;
-                    Some(st.pending_sample)
+            .and_then(|mut node_style: RefMut<'_, WebDeviceMotionState>| {
+                if node_style.get_has_pending_sample() {
+                    node_style.set_has_pending_sample(false);
+                    Some(node_style.get_pending_sample())
                 } else {
                     None
                 }
@@ -1670,8 +1780,8 @@ fn web_try_request_ctor_permission(win: &Window, ctor_name: &str) -> bool {
             as Box<dyn FnMut(JsValue)>);
         let chained: Promise = promise.then(&on_granted);
         on_granted.forget();
-        WEB_PROMISE_NOOP_REJECT.with(|cb: &Closure<dyn FnMut(JsValue)>| {
-            let _: Promise = chained.catch(cb);
+        WEB_PROMISE_NOOP_REJECT.with(|callback_fn: &Closure<dyn FnMut(JsValue)>| {
+            let _: Promise = chained.catch(callback_fn);
         });
         return true;
     }
@@ -1709,13 +1819,13 @@ pub(crate) fn web_request_motion_permission_impl() -> bool {
 fn web_rasterize_loaded_img(doc: &Document, img: &Element, url: &str) -> Option<ImageBuffer> {
     let raw_w: u32 = Reflect::get(img.as_ref(), &JsValue::from_str(WEB_PROP_NATURAL_WIDTH))
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .map(|n: f64| n.round().max(0.0) as u32)
+        .and_then(|item_val: JsValue| item_val.as_f64())
+        .map(|item_count: f64| item_count.round().max(0.0) as u32)
         .unwrap_or(0);
     let raw_h: u32 = Reflect::get(img.as_ref(), &JsValue::from_str(WEB_PROP_NATURAL_HEIGHT))
         .ok()
-        .and_then(|v: JsValue| v.as_f64())
-        .map(|n: f64| n.round().max(0.0) as u32)
+        .and_then(|tex_v: JsValue| tex_v.as_f64())
+        .map(|node_entry: f64| node_entry.round().max(0.0) as u32)
         .unwrap_or(0);
     let lower_url: String = url.to_ascii_lowercase();
     let is_svg_url: bool =
@@ -1782,7 +1892,7 @@ fn web_rasterize_loaded_img(doc: &Document, img: &Element, url: &str) -> Option<
 ///
 /// - `&str` - Resolved image URL (local relative path or remote HTTP(S) URL).
 pub(crate) fn web_load_network_image(url: &str) {
-    let Some(doc) = window().and_then(|w: Window| w.document()) else {
+    let Some(doc) = window().and_then(|width_val: Window| width_val.document()) else {
         complete_network_image_load(url, None);
         return;
     };

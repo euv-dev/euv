@@ -47,11 +47,11 @@ impl HotUpdateProxyConfig {
     ) -> Self {
         let clean_server: String = server_url.trim().trim_end_matches('/').to_string();
         let clean_proxy: Option<String> = proxy_url
-            .map(|p: String| p.trim().trim_end_matches('/').to_string())
-            .filter(|p: &String| !p.is_empty());
+            .map(|text_value: String| text_value.trim().trim_end_matches('/').to_string())
+            .filter(|label_str: &String| !label_str.is_empty());
         let clean_auth: Option<String> = proxy_auth
-            .map(|a: String| a.trim().to_string())
-            .filter(|a: &String| !a.is_empty());
+            .map(|content_text: String| content_text.trim().to_string())
+            .filter(|alpha_val: &String| !alpha_val.is_empty());
         let clean_channel: String = if channel.trim().is_empty() {
             DEFAULT_HOT_UPDATE_CHANNEL.to_string()
         } else {
@@ -156,6 +156,60 @@ impl HotUpdateProxyConfig {
             .to_string()
     }
 
+    /// Resolves the canonical `DeliveryChannelMode` permitted on `platform` (`DeclarativeData` on JIT/Wasm-restricted containers, `WasmComponent` elsewhere).
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform.
+    ///
+    /// # Returns
+    ///
+    /// - `DeliveryChannelMode` - Default channel delivery mode for `platform`.
+    #[must_use]
+    pub const fn recommended_delivery_mode(platform: PlatformKind) -> DeliveryChannelMode {
+        match platform {
+            PlatformKind::Ios
+            | PlatformKind::IpadOs
+            | PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp => DeliveryChannelMode::DeclarativeData,
+            PlatformKind::Web
+            | PlatformKind::Android
+            | PlatformKind::MacOs
+            | PlatformKind::Windows
+            | PlatformKind::Linux
+            | PlatformKind::HarmonyOs
+            | PlatformKind::Terminal
+            | PlatformKind::TerminalCli
+            | PlatformKind::Headless => DeliveryChannelMode::WasmComponent,
+        }
+    }
+
+    /// Builds normalized capability tags advertised during manifest negotiation for `platform`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Capability tag list for `ClientNegotiation`.
+    #[must_use]
+    pub fn platform_capability_tags(platform: PlatformKind) -> Vec<String> {
+        let capabilities: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
+        let mut tags: Vec<String> = vec![format!("platform:{}", platform.as_str())];
+        if capabilities.get_hardware_gpu() {
+            tags.push("gpu".to_string());
+        }
+        if capabilities.get_touch() {
+            tags.push("touch".to_string());
+        }
+        if matches!(platform, PlatformKind::Terminal | PlatformKind::TerminalCli) {
+            tags.push("terminal".to_string());
+        }
+        tags
+    }
+
     /// Converts this `HotUpdateProxyConfig` into an `UpdateClientConfig` ready for `start_updates`.
     ///
     /// # Arguments
@@ -169,22 +223,50 @@ impl HotUpdateProxyConfig {
     /// - `UpdateClientConfig` - Ready background worker client configuration.
     #[must_use]
     pub fn to_client_config(&self, project: String, verify_key: Vec<u8>) -> UpdateClientConfig {
-        let mut cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        let mut config_spec: UpdateClientConfig = UpdateClientConfig::with_defaults(
             self.get_server_url().clone(),
             project,
             self.get_channel().clone(),
             verify_key,
         );
         if let Some(proxy) = self.proxy_url_str() {
-            let _: &mut UpdateClientConfig = cfg.set_proxy_url(Some(proxy.to_string()));
+            let _: &mut UpdateClientConfig = config_spec.set_proxy_url(Some(proxy.to_string()));
         }
         if let Some(auth) = self.proxy_auth_str() {
-            let _: &mut UpdateClientConfig = cfg.set_proxy_auth(Some(auth.to_string()));
+            let _: &mut UpdateClientConfig = config_spec.set_proxy_auth(Some(auth.to_string()));
         }
         if let Some(dir) = self.cache_dir_path() {
-            cfg = cfg.with_cache_dir(Some(dir.to_path_buf()));
+            config_spec = config_spec.with_cache_dir(Some(dir.to_path_buf()));
         }
-        cfg
+        config_spec
+    }
+
+    /// Converts this `HotUpdateProxyConfig` into a platform-tailored `UpdateClientConfig` negotiating the platform's delivery mode, track, capabilities, and proxy credentials.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform.
+    /// - `String` - Logical project identifier.
+    /// - `Vec<u8>` - Trusted HMAC-SHA256 manifest verification key bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `UpdateClientConfig` - Platform-configured hot-update client settings.
+    #[must_use]
+    pub fn to_platform_client_config(
+        &self,
+        platform: PlatformKind,
+        project: String,
+        verify_key: Vec<u8>,
+    ) -> UpdateClientConfig {
+        let mode: DeliveryChannelMode = Self::recommended_delivery_mode(platform);
+        let track: String = default_track_for(DYNAMIC_HOST_ABI_V1, mode);
+        let mut config_spec: UpdateClientConfig = self.to_client_config(project, verify_key);
+        let _: &mut UpdateClientConfig = config_spec
+            .set_delivery_mode(mode)
+            .set_preferred_track(Some(track))
+            .set_capabilities(Self::platform_capability_tags(platform));
+        config_spec
     }
 }
 
@@ -209,15 +291,16 @@ impl UpdateClientConfig {
         channel: String,
         verify_key: Vec<u8>,
     ) -> Self {
-        let mut cfg: Self = Self::new(base_url, project, channel, verify_key);
-        cfg.set_host_abi(DYNAMIC_HOST_ABI_V1)
+        let mut config_spec: Self = Self::new(base_url, project, channel, verify_key);
+        config_spec
+            .set_host_abi(DYNAMIC_HOST_ABI_V1)
             .set_delivery_mode(DeliveryChannelMode::WasmComponent)
             .set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES)
-            .set_mailbox_capacity(DEFAULT_CANDIDATE_MAILBOX_CAP)
+            .set_mailbox_capacity(DEFAULT_CANDIDATE_MAILBOX_CAPACITY)
             .set_reconnect_backoff_ms(DEFAULT_SSE_RECONNECT_MS)
             .set_http_timeout_ms(DEFAULT_UPDATE_HTTP_TIMEOUT_MS)
             .set_sandbox_config(WasmSandboxConfig::default());
-        cfg
+        config_spec
     }
 
     /// Returns the optional preferred compatibility track name.
@@ -334,6 +417,28 @@ impl UpdateClientConfig {
 
 /// Proxy accessor helpers on `HttpReleaseTransport`.
 impl HttpReleaseTransport {
+    /// Builds an `HttpReleaseTransport` inheriting base URL, timeout, forward proxy URL, and proxy credentials from `config`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UpdateClientConfig` - Source update client configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Proxy-configured HTTP release transport.
+    #[must_use]
+    pub fn from_client_config(config: &UpdateClientConfig) -> Self {
+        let mut transport: Self =
+            Self::new(config.get_base_url().clone(), config.get_http_timeout_ms());
+        if let Some(proxy) = config.proxy_url_str() {
+            let _: &mut Self = transport.set_proxy_url(Some(proxy.to_string()));
+        }
+        if let Some(auth) = config.proxy_auth_str() {
+            let _: &mut Self = transport.set_proxy_auth(Some(auth.to_string()));
+        }
+        transport
+    }
+
     /// Returns the optional explicit HTTP forward proxy URL.
     ///
     /// # Arguments
@@ -574,11 +679,11 @@ impl DynamicUpdateHub {
                         let entry: &str = manifest
                             .get_artifacts()
                             .get(entry_key)
-                            .map(|a: &BlobArtifact| {
-                                if a.get_entrypoint().is_empty() {
+                            .map(|art: &BlobArtifact| {
+                                if art.get_entrypoint().is_empty() {
                                     WASM_EXPORT_RENDER
                                 } else {
-                                    a.get_entrypoint().as_str()
+                                    art.get_entrypoint().as_str()
                                 }
                             })
                             .unwrap_or(WASM_EXPORT_RENDER);
@@ -643,11 +748,11 @@ impl DynamicUpdateHub {
                             let entry: &str = manifest
                                 .get_artifacts()
                                 .get(art_key)
-                                .map(|a: &BlobArtifact| {
-                                    if a.get_entrypoint().is_empty() {
+                                .map(|art: &BlobArtifact| {
+                                    if art.get_entrypoint().is_empty() {
                                         WASM_EXPORT_RENDER
                                     } else {
-                                        a.get_entrypoint().as_str()
+                                        art.get_entrypoint().as_str()
                                     }
                                 })
                                 .unwrap_or(WASM_EXPORT_RENDER);
@@ -734,10 +839,6 @@ impl DynamicUpdateHub {
     /// Returns `true` when the lock-free hot-update attention flag indicates a queued candidate or state change.
     ///
     /// Executes as a single `AtomicBool::load` with zero `RefCell` borrows, zero mutex locks, and zero allocations.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Hub reference.
     ///
     /// # Returns
     ///
@@ -1188,7 +1289,7 @@ impl CandidateMailbox {
         let Self { inner } = self;
         inner
             .try_lock()
-            .map(|g: MutexGuard<'_, CandidateMailboxInner>| g.queue.len())
+            .map(|green_val: MutexGuard<'_, CandidateMailboxInner>| green_val.queue.len())
             .unwrap_or(0)
     }
 }
@@ -1211,10 +1312,8 @@ impl UpdateWorkerHandle {
         channel: &str,
     ) -> Result<ReleaseManifest, DynamicReleaseError> {
         let Self { shared, .. } = self;
-        let transport: HttpReleaseTransport = HttpReleaseTransport::new(
-            shared.config.get_base_url().clone(),
-            shared.config.get_http_timeout_ms(),
-        );
+        let transport: HttpReleaseTransport =
+            HttpReleaseTransport::from_client_config(&shared.config);
         let negotiation: ClientNegotiation = shared.config.negotiation();
         let manifest: ReleaseManifest = transport.fetch_manifest(project, channel, &negotiation)?;
         manifest.verify_signature(shared.config.get_verify_key())?;
@@ -1243,10 +1342,8 @@ impl UpdateWorkerHandle {
         snapshot: Option<NestedStateSnapshot>,
     ) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
         let Self { shared, .. } = self;
-        let transport: HttpReleaseTransport = HttpReleaseTransport::new(
-            shared.config.get_base_url().clone(),
-            shared.config.get_http_timeout_ms(),
-        );
+        let transport: HttpReleaseTransport =
+            HttpReleaseTransport::from_client_config(&shared.config);
         prepare_release_with_shared(shared, &transport, manifest, snapshot)
     }
 
@@ -1316,7 +1413,7 @@ impl UpdateWorkerHandle {
             .last_event_id
             .lock()
             .ok()
-            .and_then(|g: MutexGuard<'_, Option<String>>| g.clone())
+            .and_then(|text_value: MutexGuard<'_, Option<String>>| text_value.clone())
     }
 
     /// Overrides the `Last-Event-ID` cursor (e.g. when restoring persisted resume state across restarts).
@@ -1342,7 +1439,7 @@ impl UpdateWorkerHandle {
         shared
             .fetched_hashes_log
             .lock()
-            .map(|g: MutexGuard<'_, Vec<String>>| g.clone())
+            .map(|text_value: MutexGuard<'_, Vec<String>>| text_value.clone())
             .unwrap_or_default()
     }
 
@@ -1380,7 +1477,7 @@ impl UpdateWorkerHandle {
             .last_error
             .lock()
             .ok()
-            .and_then(|g: MutexGuard<'_, Option<DynamicReleaseError>>| g.clone())
+            .and_then(|green_val: MutexGuard<'_, Option<DynamicReleaseError>>| green_val.clone())
     }
 
     /// Signals the dedicated background `UpdateWorker` thread to stop and joins it cleanly.
@@ -1744,7 +1841,7 @@ impl DynamicReleaseRuntime {
             } = self;
             generations
                 .get(active_release_seq)
-                .map(|g: &ReleaseGeneration| g.get_manifest().clone())
+                .map(|green_val: &ReleaseGeneration| green_val.get_manifest().clone())
         };
         let authoritative_affected: Vec<String> = candidate
             .get_manifest()
@@ -1889,7 +1986,7 @@ impl DynamicReleaseRuntime {
         }
         if !allowed_actions
             .iter()
-            .any(|a: &String| a == action.get_action_id())
+            .any(|text_value: &String| text_value == action.get_action_id())
         {
             return Err(DynamicReleaseError::MissingCapability(format!(
                 "{ERR_ACTION_DENIED}: {}",
@@ -1970,11 +2067,11 @@ impl DynamicReleaseRuntime {
                             .get_manifest()
                             .get_artifacts()
                             .get(artifact_key)
-                            .map(|a: &BlobArtifact| {
-                                if a.get_entrypoint().is_empty() {
+                            .map(|alpha_val: &BlobArtifact| {
+                                if alpha_val.get_entrypoint().is_empty() {
                                     WASM_EXPORT_RENDER
                                 } else {
-                                    a.get_entrypoint().as_str()
+                                    alpha_val.get_entrypoint().as_str()
                                 }
                             })
                             .unwrap_or(WASM_EXPORT_RENDER);

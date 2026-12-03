@@ -118,7 +118,7 @@ fn media_codec_registry_sniffs_and_decodes_image_bmp_gif_live_video_audio_wav_pd
     assert!(
         html.get_blocks()
             .iter()
-            .any(|b: &HtmlBlock| b.get_kind() == HtmlNodeKind::Heading(1))
+            .any(|blue_val: &HtmlBlock| blue_val.get_kind() == HtmlNodeKind::Heading(1))
     );
     let svg: SvgDocument = SvgDocument::sample_svg();
     assert_eq!(svg.get_primitive_count(), 5);
@@ -130,9 +130,9 @@ fn media_gif_real_lzw_interlaced_lct_transparency_disposals_and_streaming() {
     let gct: Vec<[u8; 3]> = vec![[10, 20, 30], [220, 40, 50], [40, 200, 90], [60, 120, 240]];
     let lct: Vec<[u8; 3]> = vec![[0, 0, 0], [250, 220, 30], [180, 70, 230], [255, 255, 255]];
     let mut f0_indices: Vec<u8> = Vec::with_capacity(16 * 10);
-    for y in 0..10usize {
-        for x in 0..16usize {
-            let idx: u8 = ((x + y) % 4) as u8;
+    for pos_y in 0..10usize {
+        for pos_x in 0..16usize {
+            let idx: u8 = ((pos_x + pos_y) % 4) as u8;
             f0_indices.push(idx);
         }
     }
@@ -205,10 +205,10 @@ fn media_gif_real_lzw_interlaced_lct_transparency_disposals_and_streaming() {
     assert_eq!(player.get_decoder().get_frames()[1].get_delay_ms(), 100);
     let dec0: GifDecodedFrame = player.decode_frame(0).unwrap();
     let p0_px: &[u8] = dec0.get_image().get_pixels();
-    for y in 0..10usize {
-        for x in 0..16usize {
-            let expected_rgb: [u8; 3] = gct[f0_indices[y * 16 + x] as usize];
-            let off: usize = (y * 16 + x) * 4;
+    for coord_y in 0..10usize {
+        for coord_x in 0..16usize {
+            let expected_rgb: [u8; 3] = gct[f0_indices[coord_y * 16 + coord_x] as usize];
+            let off: usize = (coord_y * 16 + coord_x) * 4;
             assert_eq!(&p0_px[off..(off + 3)], &expected_rgb);
             assert_eq!(p0_px[off + 3], 255);
         }
@@ -257,12 +257,12 @@ fn media_gif_real_lzw_interlaced_lct_transparency_disposals_and_streaming() {
     let strict_decoder: GifDecoder = GifDecoder::parse_with_config(&encoded, strict_cfg).unwrap();
     assert_eq!(strict_decoder.get_frames()[1].get_delay_ms(), 0);
     let mut big_palette: Vec<[u8; 3]> = Vec::with_capacity(16);
-    for i in 0..16u8 {
-        big_palette.push([i * 15, 255 - i * 10, i * 12]);
+    for item_index in 0..16u8 {
+        big_palette.push([item_index * 15, 255 - item_index * 10, item_index * 12]);
     }
     let mut big_indices: Vec<u8> = Vec::with_capacity(64 * 32);
-    for i in 0..(64 * 32) {
-        big_indices.push(((i * 7 + (i / 13) * 3) % 16) as u8);
+    for outer_index in 0..(64 * 32) {
+        big_indices.push(((outer_index * 7 + (outer_index / 13) * 3) % 16) as u8);
     }
     let big_frame: GifEncodeFrameInput = GifEncodeFrameInput {
         left: 0,
@@ -279,9 +279,9 @@ fn media_gif_real_lzw_interlaced_lct_transparency_disposals_and_streaming() {
     let big_gif: Vec<u8> = GifEncoder::encode(64, 32, &big_palette, Some(0), &[big_frame]);
     let big_anim: GifAnimation = MediaCodecRegistry::decode_gif(&big_gif, "lzw_expand").unwrap();
     let big_px: &[u8] = big_anim.get_frames()[0].get_image().get_pixels();
-    for i in 0..(64 * 32) {
-        let rgb: [u8; 3] = big_palette[big_indices[i] as usize];
-        assert_eq!(&big_px[(i * 4)..(i * 4 + 3)], &rgb);
+    for step_index in 0..(64 * 32) {
+        let rgb: [u8; 3] = big_palette[big_indices[step_index] as usize];
+        assert_eq!(&big_px[(step_index * 4)..(step_index * 4 + 3)], &rgb);
     }
     let mut corrupt_gif: Vec<u8> = Vec::new();
     corrupt_gif.extend_from_slice(b"GIF89a");
@@ -308,9 +308,9 @@ fn media_video_mp4_demux_hdr_bframes_sw_yuv_delta_avsync_and_worker_seek() {
         width, height, &y_plane, &u_plane, &v_plane,
     );
     let mut ref_dec: SoftwareVideoDecoder = SoftwareVideoDecoder::default();
-    let cfg: VideoDecoderConfig =
+    let config_spec: VideoDecoderConfig =
         VideoDecoderConfig::new(VideoCodec::H265, width, height, hdr_info);
-    ref_dec.configure(&cfg).unwrap();
+    ref_dec.configure(&config_spec).unwrap();
     let temp_pool: VideoFramePool = VideoFramePool::with_capacity(2);
     let f0_probe_pkt: EncodedVideoPacket =
         EncodedVideoPacket::from_bytes(0, 1, (0, 0, 16_667), true, f0_pkt.clone());
@@ -580,10 +580,10 @@ fn media_video_zero_copy_mp4_yuv_q16_fidelity_and_vsync_fast_hold() {
             0,
             0,
         );
-        let cfg: VideoDecoderConfig =
+        let config_spec: VideoDecoderConfig =
             VideoDecoderConfig::new(VideoCodec::H264, width, height, info);
         let mut dec: SoftwareVideoDecoder = SoftwareVideoDecoder::default();
-        dec.configure(&cfg).unwrap();
+        dec.configure(&config_spec).unwrap();
         let pkt: EncodedVideoPacket =
             EncodedVideoPacket::from_bytes(0, 1, (0, 0, 16_667), true, yuv_pkt.clone());
         let frame: DecodedVideoFrame = dec.decode_packet(&pkt, &pool).unwrap().unwrap();
@@ -596,7 +596,7 @@ fn media_video_zero_copy_mp4_yuv_q16_fidelity_and_vsync_fast_hold() {
                 let uv_idx: usize = (row / 2) * cw + (col / 2);
                 let cb_raw: f64 = u_plane[uv_idx] as f64;
                 let cr_raw: f64 = v_plane[uv_idx] as f64;
-                let (yn, cb, cr): (f64, f64, f64) = if full {
+                let (yn, callback_fn, cr): (f64, f64, f64) = if full {
                     (
                         y_raw / 255.0,
                         (cb_raw - 128.0) / 255.0,
@@ -612,12 +612,13 @@ fn media_video_zero_copy_mp4_yuv_q16_fidelity_and_vsync_fast_hold() {
                 let exp_r: i32 =
                     ((yn + 2.0 * (1.0 - kr) * cr).clamp(0.0, 1.0) * 255.0).round() as i32;
                 let exp_b: i32 =
-                    ((yn + 2.0 * (1.0 - kb) * cb).clamp(0.0, 1.0) * 255.0).round() as i32;
-                let exp_g: i32 =
-                    ((yn - (2.0 * kb * (1.0 - kb) / kg) * cb - (2.0 * kr * (1.0 - kr) / kg) * cr)
-                        .clamp(0.0, 1.0)
-                        * 255.0)
-                        .round() as i32;
+                    ((yn + 2.0 * (1.0 - kb) * callback_fn).clamp(0.0, 1.0) * 255.0).round() as i32;
+                let exp_g: i32 = ((yn
+                    - (2.0 * kb * (1.0 - kb) / kg) * callback_fn
+                    - (2.0 * kr * (1.0 - kr) / kg) * cr)
+                    .clamp(0.0, 1.0)
+                    * 255.0)
+                    .round() as i32;
                 let off: usize = (row * (width as usize) + col) * 4;
                 assert!((rgba[off] as i32 - exp_r).abs() <= 1);
                 assert!((rgba[off + 1] as i32 - exp_g).abs() <= 1);
@@ -694,11 +695,11 @@ fn media_video_zero_copy_mp4_yuv_q16_fidelity_and_vsync_fast_hold() {
 #[test]
 fn media_gif_flat_lzw_table_clear_code_and_zero_copy_lru_cache() {
     let mut palette: Vec<[u8; 3]> = Vec::with_capacity(64);
-    for i in 0..64u8 {
+    for item_index in 0..64u8 {
         palette.push([
-            i.wrapping_mul(4),
-            255 - i.wrapping_mul(3),
-            i.wrapping_mul(5),
+            item_index.wrapping_mul(4),
+            255 - item_index.wrapping_mul(3),
+            item_index.wrapping_mul(5),
         ]);
     }
     let width: u16 = 96;
@@ -707,10 +708,10 @@ fn media_gif_flat_lzw_table_clear_code_and_zero_copy_lru_cache() {
     let mut f0_indices: Vec<u8> = Vec::with_capacity(pixel_count);
     let mut f1_indices: Vec<u8> = Vec::with_capacity(pixel_count);
     let mut f2_indices: Vec<u8> = Vec::with_capacity(pixel_count);
-    for i in 0..pixel_count {
-        let hash0: usize = (i.wrapping_mul(1103515245).wrapping_add(12345) >> 10) & 63;
-        let hash1: usize = (i.wrapping_mul(214013).wrapping_add(2531011) >> 12) & 63;
-        let hash2: usize = ((i * 13 + (i / 17) * 7) ^ (i >> 3)) & 63;
+    for outer_index in 0..pixel_count {
+        let hash0: usize = (outer_index.wrapping_mul(1103515245).wrapping_add(12345) >> 10) & 63;
+        let hash1: usize = (outer_index.wrapping_mul(214013).wrapping_add(2531011) >> 12) & 63;
+        let hash2: usize = ((outer_index * 13 + (outer_index / 17) * 7) ^ (outer_index >> 3)) & 63;
         f0_indices.push(hash0 as u8);
         f1_indices.push(hash1 as u8);
         f2_indices.push(hash2 as u8);
@@ -754,10 +755,10 @@ fn media_gif_flat_lzw_table_clear_code_and_zero_copy_lru_cache() {
         },
     ];
     let encoded: Vec<u8> = GifEncoder::encode(width, height, &palette, Some(0), &inputs);
-    let mut cfg: GifDecodeConfig = GifDecodeConfig::default();
-    cfg.set_max_predecode_frames(2);
+    let mut config_spec: GifDecodeConfig = GifDecodeConfig::default();
+    config_spec.set_max_predecode_frames(2);
     let mut player: GifStreamPlayer =
-        GifStreamPlayer::from_bytes_with_config(&encoded, cfg).unwrap();
+        GifStreamPlayer::from_bytes_with_config(&encoded, config_spec).unwrap();
     let d0_first: GifDecodedFrame = player.decode_frame(0).unwrap();
     let d1_first: GifDecodedFrame = player.decode_frame(1).unwrap();
     let d0_hit: GifDecodedFrame = player.decode_frame(0).unwrap();
@@ -774,9 +775,18 @@ fn media_gif_flat_lzw_table_clear_code_and_zero_copy_lru_cache() {
     let px0: &[u8] = d0_first.get_image().get_pixels();
     let px1: &[u8] = d1_first.get_image().get_pixels();
     let px2: &[u8] = d2_first.get_image().get_pixels();
-    for i in 0..pixel_count {
-        assert_eq!(&px0[(i * 4)..(i * 4 + 3)], &palette[f0_indices[i] as usize]);
-        assert_eq!(&px1[(i * 4)..(i * 4 + 3)], &palette[f1_indices[i] as usize]);
-        assert_eq!(&px2[(i * 4)..(i * 4 + 3)], &palette[f2_indices[i] as usize]);
+    for step_index in 0..pixel_count {
+        assert_eq!(
+            &px0[(step_index * 4)..(step_index * 4 + 3)],
+            &palette[f0_indices[step_index] as usize]
+        );
+        assert_eq!(
+            &px1[(step_index * 4)..(step_index * 4 + 3)],
+            &palette[f1_indices[step_index] as usize]
+        );
+        assert_eq!(
+            &px2[(step_index * 4)..(step_index * 4 + 3)],
+            &palette[f2_indices[step_index] as usize]
+        );
     }
 }

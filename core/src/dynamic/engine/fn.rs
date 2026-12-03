@@ -57,33 +57,33 @@ pub fn encode_proxy_basic_auth(raw: &str) -> String {
 ///
 /// # Arguments
 ///
-/// - `F` - Environment lookup function mapping variable name to optional value.
+/// - `CallbackFn` - Environment lookup function mapping variable name to optional value.
 ///
 /// # Returns
 ///
 /// - `HotUpdateProxyConfig` - Resolved hot-update server and proxy settings.
 #[must_use]
-pub fn resolve_proxy_env_from<F>(get_var: F) -> HotUpdateProxyConfig
+pub fn resolve_proxy_env_from<CallbackFn>(get_var: CallbackFn) -> HotUpdateProxyConfig
 where
-    F: Fn(&str) -> Option<String>,
+    CallbackFn: Fn(&str) -> Option<String>,
 {
     /// Body of the `lookup_non_empty` free function.
     ///
     /// # Arguments
     ///
-    /// - `&F` - Shared reference to a `F`.
+    /// - `&CallbackFn` - Shared reference to a `F`.
     /// - `&str` - Shared reference to a `str`.
     ///
     /// # Returns
     ///
     /// - `Option<String>` - `Some(...)` on success, `None` otherwise.
-    fn lookup_non_empty<F>(get_var: &F, name: &str) -> Option<String>
+    fn lookup_non_empty<CallbackFn>(get_var: &CallbackFn, name: &str) -> Option<String>
     where
-        F: Fn(&str) -> Option<String>,
+        CallbackFn: Fn(&str) -> Option<String>,
     {
         get_var(name)
-            .map(|v: String| v.trim().to_string())
-            .filter(|v: &String| !v.is_empty())
+            .map(|text_value: String| text_value.trim().to_string())
+            .filter(|label_str: &String| !label_str.is_empty())
     }
     let server_url: String = lookup_non_empty(&get_var, ENV_EUV_UPDATE_URL)
         .unwrap_or_else(|| DEFAULT_HOT_UPDATE_SERVER_URL.to_string());
@@ -543,7 +543,10 @@ pub(crate) fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, DynamicReleaseE
     let mut out: Vec<u8> = Vec::new();
     let mut cursor: usize = 0;
     while cursor < raw.len() {
-        let Some(rel_end) = raw[cursor..].windows(2).position(|w: &[u8]| w == b"\r\n") else {
+        let Some(rel_end) = raw[cursor..]
+            .windows(2)
+            .position(|width_val: &[u8]| width_val == b"\r\n")
+        else {
             return Err(DynamicReleaseError::NetworkError(
                 ERR_MALFORMED_HTTP_RESP.to_string(),
             ));
@@ -592,16 +595,18 @@ pub(crate) fn http_get_once_with_proxy(
     proxy_url: Option<&str>,
     proxy_auth: Option<&str>,
 ) -> Result<(u16, Vec<u8>), DynamicReleaseError> {
-    let (dial_authority, request_target): (&str, String) =
-        if let Some(raw_proxy) = proxy_url.map(str::trim).filter(|p: &&str| !p.is_empty()) {
-            let (proxy_auth_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
-            (
-                proxy_auth_host,
-                format!("{UPDATE_HTTP_SCHEME}{authority}{path_and_query}"),
-            )
-        } else {
-            (authority, path_and_query.to_string())
-        };
+    let (dial_authority, request_target): (&str, String) = if let Some(raw_proxy) = proxy_url
+        .map(str::trim)
+        .filter(|point_val: &&str| !point_val.is_empty())
+    {
+        let (proxy_auth_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
+        (
+            proxy_auth_host,
+            format!("{UPDATE_HTTP_SCHEME}{authority}{path_and_query}"),
+        )
+    } else {
+        (authority, path_and_query.to_string())
+    };
     let addr: SocketAddr = resolve_http_socket_addr(dial_authority)?;
     let timeout: Duration = Duration::from_millis(timeout_ms.max(100));
     let mut stream: TcpStream = TcpStream::connect_timeout(&addr, timeout)
@@ -610,7 +615,10 @@ pub(crate) fn http_get_once_with_proxy(
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
     let mut req: String =
         format!("GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
-    if let Some(auth) = proxy_auth.map(str::trim).filter(|a: &&str| !a.is_empty()) {
+    if let Some(auth) = proxy_auth
+        .map(str::trim)
+        .filter(|alpha_val: &&str| !alpha_val.is_empty())
+    {
         let encoded: String = encode_proxy_basic_auth(auth);
         if !encoded.is_empty() {
             req.push_str(HDR_PROXY_AUTHORIZATION);
@@ -619,10 +627,10 @@ pub(crate) fn http_get_once_with_proxy(
             req.push_str("\r\n");
         }
     }
-    for (k, v) in extra_headers.iter() {
-        req.push_str(k);
+    for (entry_index, item_val) in extra_headers.iter() {
+        req.push_str(entry_index);
         req.push_str(": ");
-        req.push_str(v);
+        req.push_str(item_val);
         req.push_str("\r\n");
     }
     req.push_str("\r\n");
@@ -636,7 +644,7 @@ pub(crate) fn http_get_once_with_proxy(
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?;
     let Some(head_end) = raw
         .windows(HTTP_HEADER_END_MARKER.len())
-        .position(|w: &[u8]| w == HTTP_HEADER_END_MARKER)
+        .position(|width_val: &[u8]| width_val == HTTP_HEADER_END_MARKER)
     else {
         return Err(DynamicReleaseError::NetworkError(
             ERR_MALFORMED_HTTP_RESP.to_string(),
@@ -649,14 +657,14 @@ pub(crate) fn http_get_once_with_proxy(
     let status: u16 = status_line
         .split_whitespace()
         .nth(1)
-        .and_then(|s: &str| s.parse::<u16>().ok())
+        .and_then(|text_value: &str| text_value.parse::<u16>().ok())
         .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?;
     let mut is_chunked: bool = false;
     let mut content_length: Option<usize> = None;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key_lower: String = k.trim().to_ascii_lowercase();
-            let val_trimmed: &str = v.trim();
+        if let Some((axis_index, tex_v)) = line.split_once(':') {
+            let key_lower: String = axis_index.trim().to_ascii_lowercase();
+            let val_trimmed: &str = tex_v.trim();
             if key_lower == HDR_TRANSFER_ENCODING_KEY
                 && val_trimmed
                     .to_ascii_lowercase()
@@ -859,19 +867,19 @@ pub(crate) fn prepare_release_with_shared(
     manifest: ReleaseManifest,
     snapshot: Option<NestedStateSnapshot>,
 ) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
-    let cfg: &UpdateClientConfig = &shared.config;
-    manifest.verify_signature(cfg.get_verify_key())?;
+    let config_spec: &UpdateClientConfig = &shared.config;
+    manifest.verify_signature(config_spec.get_verify_key())?;
     manifest.validate_for_host(
-        cfg.get_host_abi(),
-        cfg.get_capabilities(),
-        cfg.get_delivery_mode(),
-        cfg.get_max_artifact_bytes(),
+        config_spec.get_host_abi(),
+        config_spec.get_capabilities(),
+        config_spec.get_delivery_mode(),
+        config_spec.get_max_artifact_bytes(),
     )?;
     let prev_manifest: Option<ReleaseManifest> = shared
         .last_prepared_manifest
         .lock()
         .ok()
-        .and_then(|g: MutexGuard<'_, Option<ReleaseManifest>>| g.clone());
+        .and_then(|green_val: MutexGuard<'_, Option<ReleaseManifest>>| green_val.clone());
     if let Some(prev) = prev_manifest.as_ref()
         && manifest.get_release_seq() <= prev.get_release_seq()
     {
@@ -883,13 +891,17 @@ pub(crate) fn prepare_release_with_shared(
     let cached_keys: HashSet<String> = shared
         .blob_cache
         .lock()
-        .map(|g: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| g.keys().cloned().collect())
+        .map(
+            |text_value: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
+                text_value.keys().cloned().collect()
+            },
+        )
         .unwrap_or_default();
     let missing_hashes: Vec<String> = manifest.missing_blob_hashes(&cached_keys);
     let mut newly_fetched_hashes: Vec<String> = Vec::with_capacity(missing_hashes.len());
     for sha in missing_hashes.iter() {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(cache_dir) = cfg.cache_dir_path()
+        if let Some(cache_dir) = config_spec.cache_dir_path()
             && let Some(disk_bytes) = load_verified_blob(cache_dir, sha)
         {
             if let Ok(mut cache) = shared.blob_cache.lock() {
@@ -906,7 +918,7 @@ pub(crate) fn prepare_release_with_shared(
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(cache_dir) = cfg.cache_dir_path() {
+        if let Some(cache_dir) = config_spec.cache_dir_path() {
             persist_verified_blob(cache_dir, sha, &downloaded);
         }
         if let Ok(mut cache) = shared.blob_cache.lock() {
@@ -929,15 +941,15 @@ pub(crate) fn prepare_release_with_shared(
             .blob_cache
             .lock()
             .ok()
-            .and_then(|g: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
-                g.get(artifact.get_sha256()).cloned()
+            .and_then(|label_str: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
+                label_str.get(artifact.get_sha256()).cloned()
             })
             .ok_or_else(|| DynamicReleaseError::BlobMissing(artifact.get_sha256().clone()))?;
         let warmed: WarmedArtifact = warm_verified_artifact(
             artifact,
             blob.as_slice(),
-            cfg.get_host_abi(),
-            &cfg.get_sandbox_config(),
+            config_spec.get_host_abi(),
+            &config_spec.get_sandbox_config(),
         )?;
         let _: Option<WarmedArtifact> = warmed_artifacts.insert(art_key.clone(), warmed);
     }
@@ -1076,11 +1088,10 @@ fn reconcile_manifest_once(shared: &UpdateWorkerShared, transport: &HttpReleaseT
     ) {
         Ok(manifest) => {
             let seq: u64 = manifest.get_release_seq();
-            let snapshot: Option<NestedStateSnapshot> = shared
-                .pending_snapshot
-                .lock()
-                .ok()
-                .and_then(|mut g: MutexGuard<'_, Option<NestedStateSnapshot>>| g.take());
+            let snapshot: Option<NestedStateSnapshot> =
+                shared.pending_snapshot.lock().ok().and_then(
+                    |mut green_val: MutexGuard<'_, Option<NestedStateSnapshot>>| green_val.take(),
+                );
             match prepare_release_with_shared(shared, transport, manifest, snapshot) {
                 Ok(candidate) => {
                     if let Ok(mut cur) = shared.last_event_id.lock() {
@@ -1130,7 +1141,7 @@ fn stream_sse_session(
         .config
         .proxy_url_str()
         .map(str::trim)
-        .filter(|p: &&str| !p.is_empty());
+        .filter(|point_val: &&str| !point_val.is_empty());
     let dial_authority: &str = if let Some(raw_proxy) = proxy_opt {
         let (proxy_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
         proxy_host
@@ -1164,7 +1175,7 @@ fn stream_sse_session(
         .last_event_id
         .lock()
         .ok()
-        .and_then(|g: MutexGuard<'_, Option<String>>| g.clone());
+        .and_then(|text_value: MutexGuard<'_, Option<String>>| text_value.clone());
     let mut req: String = format!(
         "GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
     );
@@ -1174,7 +1185,7 @@ fn stream_sse_session(
             .config
             .proxy_auth_str()
             .map(str::trim)
-            .filter(|a: &&str| !a.is_empty())
+            .filter(|alpha_val: &&str| !alpha_val.is_empty())
         {
             let encoded: String = encode_proxy_basic_auth(auth);
             if !encoded.is_empty() {

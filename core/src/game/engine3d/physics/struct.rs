@@ -9,6 +9,9 @@ pub struct RigidBody3D {
     /// Linear velocity in meters per second.
     #[get(type(copy))]
     pub(crate) velocity: Vec3,
+    /// Angular velocity in radians per second around `(X, Y, Z)` axes.
+    #[get(type(copy))]
+    pub(crate) angular_velocity: Vec3,
     /// Axis-aligned box collider half-extents `(hx, hy, hz)`.
     #[get(type(copy))]
     pub(crate) half_extents: Vec3,
@@ -18,9 +21,18 @@ pub struct RigidBody3D {
     /// Coefficient of restitution (`0.0` = inelastic, `1.0` = perfectly bouncy).
     #[get(type(copy))]
     pub(crate) restitution: f32,
+    /// Coulomb surface friction coefficient (`0.0` = frictionless, `1.0` = high grip).
+    #[get(type(copy))]
+    pub(crate) friction: f32,
     /// Linear velocity damping factor per second (`0.0..=1.0`).
     #[get(type(copy))]
     pub(crate) linear_damping: f32,
+    /// Accumulated low-motion rest duration in seconds used for Chaos-style sleep deactivation.
+    #[get(type(copy))]
+    pub(crate) sleep_timer: f32,
+    /// Whether this body is currently asleep and skipped by integration and narrowphase solvers.
+    #[get(type(copy))]
+    pub(crate) sleeping: bool,
     /// Whether this body is currently resting on the ground or another solid surface.
     #[get(type(copy))]
     pub(crate) grounded: bool,

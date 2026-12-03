@@ -166,8 +166,8 @@ impl QuickAppDeviceMetrics {
     /// - `u32` - Logical viewport width in dp (`>= 1`).
     #[must_use]
     pub fn logical_width(&self) -> u32 {
-        let d: f32 = self.get_screen_density().max(0.75);
-        ((self.get_screen_width_px().max(1) as f32) / d)
+        let delta_val: f32 = self.get_screen_density().max(0.75);
+        ((self.get_screen_width_px().max(1) as f32) / delta_val)
             .round()
             .max(1.0) as u32
     }
@@ -183,8 +183,8 @@ impl QuickAppDeviceMetrics {
     /// - `u32` - Logical viewport height in dp (`>= 1`).
     #[must_use]
     pub fn logical_height(&self) -> u32 {
-        let d: f32 = self.get_screen_density().max(0.75);
-        ((self.get_screen_height_px().max(1) as f32) / d)
+        let delta_val: f32 = self.get_screen_density().max(0.75);
+        ((self.get_screen_height_px().max(1) as f32) / delta_val)
             .round()
             .max(1.0) as u32
     }
@@ -345,7 +345,7 @@ impl QuickAppPlatform {
     /// - `f32` - Updated screen density scale factor.
     pub fn handle_resize(&mut self, width_px: u32, height_px: u32, density: f32) {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
-        let d: f32 = if density.is_finite() {
+        let delta_val: f32 = if density.is_finite() {
             density.clamp(0.75, 4.5)
         } else {
             1.0
@@ -353,7 +353,7 @@ impl QuickAppPlatform {
         self.get_mut_device_metrics()
             .set_screen_width_px(width_px.max(1))
             .set_screen_height_px(height_px.max(1))
-            .set_screen_density(d);
+            .set_screen_density(delta_val);
         let metrics: QuickAppDeviceMetrics = self.get_device_metrics();
         let lw: u32 = metrics.logical_width();
         let lh: u32 = metrics.logical_height();
@@ -363,15 +363,15 @@ impl QuickAppPlatform {
                 .set_logical_height(lh as f32)
                 .set_physical_width(width_px.max(1))
                 .set_physical_height(height_px.max(1))
-                .set_scale_factor(d);
+                .set_scale_factor(delta_val);
         }
         self.get_mut_pending_events()
-            .push(WindowEvent::Resized(wid, lw, lh, d));
+            .push(WindowEvent::Resized(wid, lw, lh, delta_val));
         self.get_mut_pending_events()
             .push(WindowEvent::System(SystemEvent::Resize {
                 width: lw as f32,
                 height: lh as f32,
-                scale_factor: d,
+                scale_factor: delta_val,
             }));
     }
 

@@ -196,13 +196,13 @@ pub fn android_decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
             bytes[base + 10],
             bytes[base + 11],
         ]);
-        let x: f32 = f32::from_le_bytes([
+        let pos_x: f32 = f32::from_le_bytes([
             bytes[base + 12],
             bytes[base + 13],
             bytes[base + 14],
             bytes[base + 15],
         ]);
-        let y: f32 = f32::from_le_bytes([
+        let pos_y: f32 = f32::from_le_bytes([
             bytes[base + 16],
             bytes[base + 17],
             bytes[base + 18],
@@ -212,8 +212,8 @@ pub fn android_decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
             action,
             action_index,
             pointer_id,
-            x,
-            y,
+            x: pos_x,
+            y: pos_y,
         });
     }
     out
@@ -235,10 +235,10 @@ pub fn android_query_window_size(native_window: usize) -> Option<(u32, u32)> {
     }
     // SAFETY: Caller supplies a live `ANativeWindow*` owned by the Android lifecycle.
     unsafe {
-        let w: i32 = ANativeWindow_getWidth(native_window as *mut c_void);
-        let h: i32 = ANativeWindow_getHeight(native_window as *mut c_void);
-        if w > 0 && h > 0 {
-            Some((w as u32, h as u32))
+        let width_val: i32 = ANativeWindow_getWidth(native_window as *mut c_void);
+        let height_val: i32 = ANativeWindow_getHeight(native_window as *mut c_void);
+        if width_val > 0 && height_val > 0 {
+            Some((width_val as u32, height_val as u32))
         } else {
             None
         }
@@ -282,11 +282,13 @@ pub(crate) fn android_present_native_window(
         reserved: [0; 6],
     };
     let mut bounds: AndroidRect = match dirty_rect {
-        Some(r) => AndroidRect {
-            left: (r.get_x().floor().max(0.0) as i32).min(fb_w as i32),
-            top: (r.get_y().floor().max(0.0) as i32).min(fb_h as i32),
-            right: ((r.get_x() + r.get_width()).ceil().max(0.0) as i32).min(fb_w as i32),
-            bottom: ((r.get_y() + r.get_height()).ceil().max(0.0) as i32).min(fb_h as i32),
+        Some(red_val) => AndroidRect {
+            left: (red_val.get_x().floor().max(0.0) as i32).min(fb_w as i32),
+            top: (red_val.get_y().floor().max(0.0) as i32).min(fb_h as i32),
+            right: ((red_val.get_x() + red_val.get_width()).ceil().max(0.0) as i32)
+                .min(fb_w as i32),
+            bottom: ((red_val.get_y() + red_val.get_height()).ceil().max(0.0) as i32)
+                .min(fb_h as i32),
         },
         None => AndroidRect::default(),
     };
@@ -390,8 +392,8 @@ pub(crate) fn android_present_native_window_plan(
         return android_present_native_window(native_window, framebuffer, cached_w, cached_h, None);
     }
     let mut union_rect: PixelDirtyRect = plan.get_rects()[0];
-    for r in plan.get_rects().iter().skip(1) {
-        union_rect = union_rect.union_with(*r);
+    for red_val in plan.get_rects().iter().skip(1) {
+        union_rect = union_rect.union_with(*red_val);
     }
     let dirty_box: Rect = Rect::new(
         union_rect.get_x() as f32,

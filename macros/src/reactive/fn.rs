@@ -15,7 +15,7 @@ use super::*;
 fn try_inline_direct_closure(
     signals: &[Expr],
     callback: &Expr,
-    explicit_ret: Option<&Type>,
+    explicit_return_type: Option<&Type>,
     discard_result: bool,
 ) -> Option<proc_macro2::TokenStream> {
     let Expr::Closure(closure) = callback else {
@@ -29,74 +29,68 @@ fn try_inline_direct_closure(
         return None;
     }
     if discard_result {
-        let is_unit_ret: bool = match &closure.output {
+        let is_unit_return: bool = match &closure.output {
             ReturnType::Default => true,
-            ReturnType::Type(_, ret_ty) => matches!(
-                ret_ty.as_ref(),
-                Type::Tuple(tup) if tup.elems.is_empty()
+            ReturnType::Type(_, return_type) => matches!(
+                return_type.as_ref(),
+                Type::Tuple(tuple_type) if tuple_type.elems.is_empty()
             ),
         };
-        if !is_unit_ret {
+        if !is_unit_return {
             return None;
         }
     }
-    let reads: Vec<proc_macro2::TokenStream> = signals
+    let signal_reads: Vec<proc_macro2::TokenStream> = signals
         .iter()
-        .map(|sig: &Expr| quote_spanned! {sig.span()=> (#sig).get() })
+        .map(|signal_expr: &Expr| quote_spanned! {signal_expr.span()=> (#signal_expr).get() })
         .collect();
-    let bindings: proc_macro2::TokenStream = if signals.len() == 1 {
-        let pat: &Pat = &closure.inputs[0];
-        let read: &proc_macro2::TokenStream = &reads[0];
-        quote! { let #pat = #read; }
+    let input_bindings: proc_macro2::TokenStream = if signals.len() == 1 {
+        let first_pattern: &Pat = &closure.inputs[0];
+        let first_read: &proc_macro2::TokenStream = &signal_reads[0];
+        quote! { let #first_pattern = #first_read; }
     } else {
-        let tmp_idents: Vec<Ident> = (0..signals.len())
-            .map(|idx: usize| Ident::new(&format!("__euv_arg_{idx}"), Span::call_site()))
-            .collect();
-        let pats: Vec<&Pat> = closure.inputs.iter().collect();
-        quote! {
-            let (#(#tmp_idents),*) = (#(#reads),*);
-            #(let #pats = #tmp_idents;)*
-        }
+        let patterns: Vec<&Pat> = closure.inputs.iter().collect();
+        quote! { let (#(#patterns),*) = (#(#signal_reads),*); }
     };
-    let body: &Expr = closure.body.as_ref();
-    let body_tokens: proc_macro2::TokenStream = match body {
+    let closure_body: &Expr = closure.body.as_ref();
+    let body_tokens: proc_macro2::TokenStream = match closure_body {
         Expr::Block(expr_block) if expr_block.attrs.is_empty() && expr_block.label.is_none() => {
-            let stmts: &[Stmt] = &expr_block.block.stmts;
+            let statements: &[Stmt] = &expr_block.block.stmts;
             if discard_result {
-                if let Some(Stmt::Expr(last_expr, None)) = stmts.last() {
-                    let prefix: &[Stmt] = &stmts[..stmts.len() - 1];
+                if let Some(Stmt::Expr(last_expr, None)) = statements.last() {
+                    let prefix_statements: &[Stmt] = &statements[..statements.len() - 1];
                     quote! {
-                        #(#prefix)*
+                        #(#prefix_statements)*
                         #last_expr;
                     }
                 } else {
-                    quote! { #(#stmts)* }
+                    quote! { #(#statements)* }
                 }
             } else {
-                quote! { #(#stmts)* }
+                quote! { #(#statements)* }
             }
         }
-        other if discard_result => quote! { #other; },
-        other => quote! { #other },
+        other_expr if discard_result => quote! { #other_expr; },
+        other_expr => quote! { #other_expr },
     };
-    let cb_span: Span = callback.span();
-    match explicit_ret {
-        Some(ret_ty) => Some(quote_spanned! {cb_span=>
-            move || -> #ret_ty {
-                #bindings
+    let callback_span: Span = callback.span();
+    match explicit_return_type {
+        Some(return_type) => Some(quote_spanned! {callback_span=>
+            move || -> #return_type {
+                #input_bindings
                 #body_tokens
             }
         }),
         None => match &closure.output {
-            ReturnType::Default => Some(quote_spanned! {cb_span=>
+            ReturnType::Default => Some(quote_spanned! {callback_span=>
                 move || {
-                    #bindings
+                    #input_bindings
                     #body_tokens
                 }
             }),
-            ReturnType::Type(_, ret_ty) => Some(quote_spanned! {cb_span=>
-                move || -> #ret_ty {
-                    #bindings
+            ReturnType::Type(_, return_type) => Some(quote_spanned! {callback_span=>
+                move || -> #return_type {
+                    #input_bindings
                     #body_tokens
                 }
             }),
@@ -131,38 +125,39 @@ fn is_qualified_fn_path(expr: &Expr) -> bool {
 /// - `proc_macro2::TokenStream` - Generated effect construction expression.
 pub(crate) fn expand_watch(input: WatchInput) -> proc_macro2::TokenStream {
     let callback: Expr = input.callback;
-    let cb_span: Span = callback.span();
-    if let Some(ty) = input.global_type {
-        return quote_spanned! {cb_span=>
-            ::euv::GlobalState::watch::<#ty, _>(#callback)
+    let callback_span: Span = callback.span();
+    if let Some(global_type) = input.global_type {
+        return quote_spanned! {callback_span=>
+            ::euv::GlobalState::watch::<#global_type, _>(#callback)
         };
     }
     if input.signals.is_empty() {
-        return quote_spanned! {cb_span=>
+        return quote_spanned! {callback_span=>
             ::euv::Effect::new(#callback)
         };
     }
-    if let Some(inlined) = try_inline_direct_closure(&input.signals, &callback, None, true) {
-        return quote_spanned! {cb_span=>
-            ::euv::Effect::new(#inlined)
+    if let Some(inlined_closure) = try_inline_direct_closure(&input.signals, &callback, None, true)
+    {
+        return quote_spanned! {callback_span=>
+            ::euv::Effect::new(#inlined_closure)
         };
     }
-    let reads: Vec<proc_macro2::TokenStream> = input
+    let signal_reads: Vec<proc_macro2::TokenStream> = input
         .signals
         .iter()
-        .map(|sig: &Expr| quote_spanned! {sig.span()=> (#sig).get() })
+        .map(|signal_expr: &Expr| quote_spanned! {signal_expr.span()=> (#signal_expr).get() })
         .collect();
     if is_qualified_fn_path(&callback) {
-        return quote_spanned! {cb_span=>
+        return quote_spanned! {callback_span=>
             ::euv::Effect::new(move || {
-                (#callback)(#(#reads),*);
+                (#callback)(#(#signal_reads),*);
             })
         };
     }
-    quote_spanned! {cb_span=> {
-        let mut __euv_cb = #callback;
+    quote_spanned! {callback_span=> {
+        let mut __euv_callback = #callback;
         ::euv::Effect::new(move || {
-            __euv_cb(#(#reads),*);
+            __euv_callback(#(#signal_reads),*);
         })
     }}
 }
@@ -178,56 +173,56 @@ pub(crate) fn expand_watch(input: WatchInput) -> proc_macro2::TokenStream {
 /// - `proc_macro2::TokenStream` - Generated memo construction expression.
 pub(crate) fn expand_computed(input: ComputedInput) -> proc_macro2::TokenStream {
     let callback: Expr = input.callback;
-    let cb_span: Span = callback.span();
+    let callback_span: Span = callback.span();
     if input.signals.is_empty() {
         return match input.return_type {
-            Some(ret_ty) => quote_spanned! {cb_span=>
-                ::euv::Memo::<#ret_ty>::new(#callback)
+            Some(return_type) => quote_spanned! {callback_span=>
+                ::euv::Memo::<#return_type>::new(#callback)
             },
-            None => quote_spanned! {cb_span=>
+            None => quote_spanned! {callback_span=>
                 ::euv::Memo::new(#callback)
             },
         };
     }
-    if let Some(inlined) =
+    if let Some(inlined_closure) =
         try_inline_direct_closure(&input.signals, &callback, input.return_type.as_ref(), false)
     {
         return match input.return_type {
-            Some(ret_ty) => quote_spanned! {cb_span=>
-                ::euv::Memo::<#ret_ty>::new(#inlined)
+            Some(return_type) => quote_spanned! {callback_span=>
+                ::euv::Memo::<#return_type>::new(#inlined_closure)
             },
-            None => quote_spanned! {cb_span=>
-                ::euv::Memo::new(#inlined)
+            None => quote_spanned! {callback_span=>
+                ::euv::Memo::new(#inlined_closure)
             },
         };
     }
-    let reads: Vec<proc_macro2::TokenStream> = input
+    let signal_reads: Vec<proc_macro2::TokenStream> = input
         .signals
         .iter()
-        .map(|sig: &Expr| quote_spanned! {sig.span()=> (#sig).get() })
+        .map(|signal_expr: &Expr| quote_spanned! {signal_expr.span()=> (#signal_expr).get() })
         .collect();
     if is_qualified_fn_path(&callback) {
         return match input.return_type {
-            Some(ret_ty) => quote_spanned! {cb_span=>
-                ::euv::Memo::<#ret_ty>::new(move || -> #ret_ty {
-                    (#callback)(#(#reads),*)
+            Some(return_type) => quote_spanned! {callback_span=>
+                ::euv::Memo::<#return_type>::new(move || -> #return_type {
+                    (#callback)(#(#signal_reads),*)
                 })
             },
-            None => quote_spanned! {cb_span=>
-                ::euv::Memo::new(move || (#callback)(#(#reads),*))
+            None => quote_spanned! {callback_span=>
+                ::euv::Memo::new(move || (#callback)(#(#signal_reads),*))
             },
         };
     }
     match input.return_type {
-        Some(ret_ty) => quote_spanned! {cb_span=> {
-            let mut __euv_cb = #callback;
-            ::euv::Memo::<#ret_ty>::new(move || -> #ret_ty {
-                __euv_cb(#(#reads),*)
+        Some(return_type) => quote_spanned! {callback_span=> {
+            let mut __euv_callback = #callback;
+            ::euv::Memo::<#return_type>::new(move || -> #return_type {
+                __euv_callback(#(#signal_reads),*)
             })
         }},
-        None => quote_spanned! {cb_span=> {
-            let mut __euv_cb = #callback;
-            ::euv::Memo::new(move || __euv_cb(#(#reads),*))
+        None => quote_spanned! {callback_span=> {
+            let mut __euv_callback = #callback;
+            ::euv::Memo::new(move || __euv_callback(#(#signal_reads),*))
         }},
     }
 }

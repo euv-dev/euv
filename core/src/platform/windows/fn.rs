@@ -275,8 +275,8 @@ unsafe extern "system" {
         class_name: *const u16,
         window_name: *const u16,
         style: u32,
-        x: i32,
-        y: i32,
+        value_x: i32,
+        value_y: i32,
         width: i32,
         height: i32,
         parent: isize,
@@ -337,8 +337,8 @@ unsafe extern "system" {
     fn SetWindowPos(
         hwnd: isize,
         insert_after: isize,
-        x: i32,
-        y: i32,
+        value_x: i32,
+        value_y: i32,
         cx: i32,
         cy: i32,
         flags: u32,
@@ -735,14 +735,15 @@ fn win32_vk_to_keycode(vk: u32) -> KeyCode {
 /// - `isize` - Originating `HWND`.
 /// - `Win32EventPayload` - Translated event payload.
 fn win32_push_event(hwnd: isize, payload: Win32EventPayload) {
-    let _: Result<(), _> = WIN32_EVENT_QUEUE.try_with(|q: &RefCell<Vec<Win32QueuedEvent>>| {
-        if let Ok(mut guard) = q.try_borrow_mut() {
-            guard.push(Win32QueuedEvent {
-                hwnd: hwnd as usize,
-                payload,
-            });
-        }
-    });
+    let _: Result<(), _> =
+        WIN32_EVENT_QUEUE.try_with(|query_val: &RefCell<Vec<Win32QueuedEvent>>| {
+            if let Ok(mut guard) = query_val.try_borrow_mut() {
+                guard.push(Win32QueuedEvent {
+                    hwnd: hwnd as usize,
+                    payload,
+                });
+            }
+        });
 }
 
 /// Native Win32 window procedure translating OS messages into queued cross-platform events.
@@ -798,11 +799,11 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             win32_push_event(hwnd, Win32EventPayload::ClipboardUpdated);
         }
         WM_POWERBROADCAST if w_param == PBT_POWERSTATUSCHANGE => {
-            let mut st: Win32SystemPowerStatus = Win32SystemPowerStatus::default();
+            let mut node_style: Win32SystemPowerStatus = Win32SystemPowerStatus::default();
             // SAFETY: Stack-allocated `Win32SystemPowerStatus` passed to `GetSystemPowerStatus`.
-            let ok: i32 = unsafe { GetSystemPowerStatus(&mut st) };
+            let ok: i32 = unsafe { GetSystemPowerStatus(&mut node_style) };
             if ok != 0 {
-                let low_power: bool = (st.system_status_flag & 1) != 0;
+                let low_power: bool = (node_style.system_status_flag & 1) != 0;
                 win32_push_event(hwnd, Win32EventPayload::PowerStatusChanged(low_power));
             }
         }
@@ -839,37 +840,37 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             win32_push_event(hwnd, Win32EventPayload::PointerCancel);
         }
         WM_MOUSEMOVE => {
-            let x: i32 = (l_param & 0xFFFF) as i16 as i32;
-            let y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+            let pos_x: i32 = (l_param & 0xFFFF) as i16 as i32;
+            let pos_y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
             win32_push_event(
                 hwnd,
-                Win32EventPayload::PointerMove(x, y, win32_modifiers()),
+                Win32EventPayload::PointerMove(pos_x, pos_y, win32_modifiers()),
             );
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-            let x: i32 = (l_param & 0xFFFF) as i16 as i32;
-            let y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
-            let btn: PointerButton = match msg {
+            let coord_x: i32 = (l_param & 0xFFFF) as i16 as i32;
+            let coord_y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+            let point_coords: PointerButton = match msg {
                 WM_RBUTTONDOWN => PointerButton::Secondary,
                 WM_MBUTTONDOWN => PointerButton::Auxiliary,
                 _ => PointerButton::Primary,
             };
             win32_push_event(
                 hwnd,
-                Win32EventPayload::PointerDown(x, y, btn, win32_modifiers()),
+                Win32EventPayload::PointerDown(coord_x, coord_y, point_coords, win32_modifiers()),
             );
         }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
-            let x: i32 = (l_param & 0xFFFF) as i16 as i32;
-            let y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
-            let btn: PointerButton = match msg {
+            let sample_x: i32 = (l_param & 0xFFFF) as i16 as i32;
+            let sample_y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+            let cursor_point: PointerButton = match msg {
                 WM_RBUTTONUP => PointerButton::Secondary,
                 WM_MBUTTONUP => PointerButton::Auxiliary,
                 _ => PointerButton::Primary,
             };
             win32_push_event(
                 hwnd,
-                Win32EventPayload::PointerUp(x, y, btn, win32_modifiers()),
+                Win32EventPayload::PointerUp(sample_x, sample_y, cursor_point, win32_modifiers()),
             );
         }
         WM_MOUSEWHEEL => {
@@ -955,7 +956,7 @@ pub(crate) fn win32_create_window(
         let _: i32 = AdjustWindowRectEx(&mut rect, style, 0, 0);
         let outer_w: i32 = (rect.right - rect.left).max(1);
         let outer_h: i32 = (rect.bottom - rect.top).max(1);
-        let (x, y): (i32, i32) = config
+        let (pos_x, pos_y): (i32, i32) = config
             .position_value()
             .unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
         let hwnd: isize = CreateWindowExW(
@@ -963,8 +964,8 @@ pub(crate) fn win32_create_window(
             class_wide.as_ptr(),
             title_wide.as_ptr(),
             style,
-            x,
-            y,
+            pos_x,
+            pos_y,
             outer_w,
             outer_h,
             0,
@@ -1074,12 +1075,14 @@ pub(crate) fn win32_present_dib(
         }
         if dst_w == src_w
             && dst_h == src_h
-            && let Some(r) = dirty_rect
+            && let Some(red_val) = dirty_rect
         {
-            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
-            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
-            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
-            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
+            let x0: u32 = (red_val.get_x().floor().max(0.0) as u32).min(fb_w);
+            let y0: u32 = (red_val.get_y().floor().max(0.0) as u32).min(fb_h);
+            let x1: u32 =
+                ((red_val.get_x() + red_val.get_width()).ceil().max(0.0) as u32).min(fb_w);
+            let y1: u32 =
+                ((red_val.get_y() + red_val.get_height()).ceil().max(0.0) as u32).min(fb_h);
             if x1 > x0 && y1 > y0 {
                 let rw: u32 = x1 - x0;
                 let rh: u32 = y1 - y0;
@@ -1186,9 +1189,10 @@ pub(crate) fn win32_pump_messages(
         }
     }
     let queued: Vec<Win32QueuedEvent> = WIN32_EVENT_QUEUE
-        .try_with(|q: &RefCell<Vec<Win32QueuedEvent>>| {
-            q.try_borrow_mut()
-                .map(|mut g: RefMut<'_, Vec<Win32QueuedEvent>>| take(&mut *g))
+        .try_with(|query_val: &RefCell<Vec<Win32QueuedEvent>>| {
+            query_val
+                .try_borrow_mut()
+                .map(|mut green_val: RefMut<'_, Vec<Win32QueuedEvent>>| take(&mut *green_val))
                 .unwrap_or_default()
         })
         .unwrap_or_default();
@@ -1208,21 +1212,21 @@ pub(crate) fn win32_pump_messages(
                 events.push(WindowEvent::CloseRequested(wid));
             }
             Win32EventPayload::Resized(phys_w, phys_h, new_scale) => {
-                let s: f32 = new_scale.clamp(1.0, 4.0);
-                let exact_lw: f32 = ((phys_w as f32) / s).max(1.0);
-                let exact_lh: f32 = ((phys_h as f32) / s).max(1.0);
+                let source_val: f32 = new_scale.clamp(1.0, 4.0);
+                let exact_lw: f32 = ((phys_w as f32) / source_val).max(1.0);
+                let exact_lh: f32 = ((phys_h as f32) / source_val).max(1.0);
                 let log_w: u32 = exact_lw.round().max(1.0) as u32;
                 let log_h: u32 = exact_lh.round().max(1.0) as u32;
                 if let Some(rec) = windows.get_mut(&wid) {
                     rec.get_mut_config().set_width(log_w);
                     rec.get_mut_config().set_height(log_h);
-                    rec.get_mut_state().set_scale_factor(s);
+                    rec.get_mut_state().set_scale_factor(source_val);
                     rec.get_mut_state().set_logical_width(exact_lw);
                     rec.get_mut_state().set_logical_height(exact_lh);
                     rec.get_mut_state().set_physical_width(phys_w);
                     rec.get_mut_state().set_physical_height(phys_h);
                 }
-                events.push(WindowEvent::Resized(wid, log_w, log_h, s));
+                events.push(WindowEvent::Resized(wid, log_w, log_h, source_val));
             }
             Win32EventPayload::Redraw => {
                 events.push(WindowEvent::RedrawRequested(wid));
@@ -1241,7 +1245,7 @@ pub(crate) fn win32_pump_messages(
             }
             Win32EventPayload::PointerMove(px, py, mods) => {
                 let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
-                let ev: PointerEvent = PointerEvent::new(
+                let point_coords: PointerEvent = PointerEvent::new(
                     1,
                     PointerDevice::Mouse,
                     pos,
@@ -1249,19 +1253,19 @@ pub(crate) fn win32_pump_messages(
                     0.0,
                     mods,
                 );
-                events.push(WindowEvent::PointerMove(wid, ev));
+                events.push(WindowEvent::PointerMove(wid, point_coords));
             }
-            Win32EventPayload::PointerDown(px, py, btn, mods) => {
+            Win32EventPayload::PointerDown(px, py, button_node, mods) => {
                 let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
-                let ev: PointerEvent =
-                    PointerEvent::new(1, PointerDevice::Mouse, pos, btn, 1.0, mods);
-                events.push(WindowEvent::PointerDown(wid, ev));
+                let cursor_point: PointerEvent =
+                    PointerEvent::new(1, PointerDevice::Mouse, pos, button_node, 1.0, mods);
+                events.push(WindowEvent::PointerDown(wid, cursor_point));
             }
-            Win32EventPayload::PointerUp(px, py, btn, mods) => {
+            Win32EventPayload::PointerUp(px, py, button_element, mods) => {
                 let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
-                let ev: PointerEvent =
-                    PointerEvent::new(1, PointerDevice::Mouse, pos, btn, 0.0, mods);
-                events.push(WindowEvent::PointerUp(wid, ev));
+                let sample_point: PointerEvent =
+                    PointerEvent::new(1, PointerDevice::Mouse, pos, button_element, 0.0, mods);
+                events.push(WindowEvent::PointerUp(wid, sample_point));
             }
             Win32EventPayload::Scroll(dy) => {
                 events.push(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
@@ -1279,23 +1283,23 @@ pub(crate) fn win32_pump_messages(
                 if !active {
                     events.push(WindowEvent::PointerCancel(wid, 0));
                 }
-                let ev: SystemEvent = if active {
+                let system_event: SystemEvent = if active {
                     SystemEvent::Foreground
                 } else {
                     SystemEvent::Inactive
                 };
-                events.push(WindowEvent::System(ev));
+                events.push(WindowEvent::System(system_event));
             }
             Win32EventPayload::Minimized(minimized) => {
                 if minimized {
                     events.push(WindowEvent::PointerCancel(wid, 0));
                 }
-                let ev: SystemEvent = if minimized {
+                let lifecycle_event: SystemEvent = if minimized {
                     SystemEvent::Background
                 } else {
                     SystemEvent::Foreground
                 };
-                events.push(WindowEvent::System(ev));
+                events.push(WindowEvent::System(lifecycle_event));
             }
             Win32EventPayload::ClipboardUpdated => {
                 events.push(WindowEvent::System(SystemEvent::ClipboardChanged));
@@ -1383,10 +1387,10 @@ pub(crate) fn win32_set_topmost(hwnd: usize, on_top: bool) {
     if hwnd == 0 {
         return;
     }
-    let z: isize = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let pos_z: isize = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
     // SAFETY: Valid Win32 `SetWindowPos` call.
     unsafe {
-        let _: i32 = SetWindowPos(hwnd as isize, z, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
+        let _: i32 = SetWindowPos(hwnd as isize, pos_z, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
     }
 }
 

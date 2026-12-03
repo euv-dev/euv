@@ -187,13 +187,15 @@ impl WindowsPlatform {
                 )
             })
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        let upload_bytes: u64 = if let Some(r) = dirty_rect {
+        let upload_bytes: u64 = if let Some(red_val) = dirty_rect {
             let fb_w: u32 = framebuffer.get_width();
             let fb_h: u32 = framebuffer.get_height();
-            let x0: u32 = (r.get_x().floor().max(0.0) as u32).min(fb_w);
-            let y0: u32 = (r.get_y().floor().max(0.0) as u32).min(fb_h);
-            let x1: u32 = ((r.get_x() + r.get_width()).ceil().max(0.0) as u32).min(fb_w);
-            let y1: u32 = ((r.get_y() + r.get_height()).ceil().max(0.0) as u32).min(fb_h);
+            let x0: u32 = (red_val.get_x().floor().max(0.0) as u32).min(fb_w);
+            let y0: u32 = (red_val.get_y().floor().max(0.0) as u32).min(fb_h);
+            let x1: u32 =
+                ((red_val.get_x() + red_val.get_width()).ceil().max(0.0) as u32).min(fb_w);
+            let y1: u32 =
+                ((red_val.get_y() + red_val.get_height()).ceil().max(0.0) as u32).min(fb_h);
             if x1 > x0 && y1 > y0 {
                 u64::from(x1 - x0)
                     .saturating_mul(u64::from(y1 - y0))
@@ -284,18 +286,18 @@ impl WindowController for WindowsPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let w: u32 = width.max(1);
-                let h: u32 = height.max(1);
-                win32_set_size(rec.get_hwnd(), w, h);
+                let width_val: u32 = width.max(1);
+                let height_val: u32 = height.max(1);
+                win32_set_size(rec.get_hwnd(), width_val, height_val);
                 let scale: f32 = rec.get_state().get_scale_factor();
-                rec.get_mut_config().set_width(w);
-                rec.get_mut_config().set_height(h);
-                rec.get_mut_state().set_logical_width(w as f32);
-                rec.get_mut_state().set_logical_height(h as f32);
+                rec.get_mut_config().set_width(width_val);
+                rec.get_mut_config().set_height(height_val);
+                rec.get_mut_state().set_logical_width(width_val as f32);
+                rec.get_mut_state().set_logical_height(height_val as f32);
                 rec.get_mut_state()
-                    .set_physical_width(((w as f32) * scale).round() as u32);
+                    .set_physical_width(((width_val as f32) * scale).round() as u32);
                 rec.get_mut_state()
-                    .set_physical_height(((h as f32) * scale).round() as u32);
+                    .set_physical_height(((height_val as f32) * scale).round() as u32);
                 Ok(())
             }
             WindowCommand::SetAlwaysOnTop(id, on_top) => {

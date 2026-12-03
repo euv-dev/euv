@@ -15,12 +15,20 @@ pub(crate) fn push_simulated_system_event(
     let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
     let _: bool = sys_count_sig.set(next_seq);
     let entry: String = format!("#{next_seq}: {label}");
-    let _: bool = sys_log_sig.update(|items: &mut Vec<String>| {
-        items.insert(0, entry);
-        if items.len() > SYSTEM_LOG_MAX {
-            items.truncate(SYSTEM_LOG_MAX);
+    let _: bool = {
+        if let Some(mut updated_value) = sys_log_sig.try_get_untracked() {
+            {
+                let items: &mut Vec<String> = &mut updated_value;
+                items.insert(0, entry);
+                if items.len() > SYSTEM_LOG_MAX {
+                    items.truncate(SYSTEM_LOG_MAX);
+                }
+            }
+            sys_log_sig.set(updated_value)
+        } else {
+            false
         }
-    });
+    };
 }
 
 /// Mounts the Normalized OS System Event Monitor card with simulated diagnostic triggers.
@@ -37,8 +45,8 @@ pub(crate) fn mount_system_event_card(
     state: &ShowcaseState,
     tokens: ThemeTokens,
 ) -> (NodeId, Scope) {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = current_context();
     let app_state_sig: Signal<AppState> = use_app_state();
     let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
@@ -55,10 +63,30 @@ pub(crate) fn mount_system_event_card(
     let page_disappear_count: Signal<u32> = Signal::new(0);
     let (hook_scope, _): (Scope, SystemEventSubscription) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription = on_appear(move || {
-            let _: bool = page_appear_count.update(|n: &mut u32| *n = n.saturating_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = page_appear_count.try_get_untracked() {
+                    {
+                        let item_count: &mut u32 = &mut updated_value;
+                        *item_count = item_count.saturating_add(1);
+                    }
+                    page_appear_count.set(updated_value)
+                } else {
+                    false
+                }
+            };
         });
         on_disappear(move || {
-            let _: bool = page_disappear_count.update(|n: &mut u32| *n = n.saturating_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = page_disappear_count.try_get_untracked() {
+                    {
+                        let node_entry: &mut u32 = &mut updated_value;
+                        *node_entry = node_entry.saturating_add(1);
+                    }
+                    page_disappear_count.set(updated_value)
+                } else {
+                    false
+                }
+            };
         })
     });
     let sys_primary_line = move || -> String {
@@ -119,128 +147,138 @@ pub(crate) fn mount_system_event_card(
         let live_p: ThemePalette = live.get_palette();
         let entries: Vec<String> = sys_log_sig.get();
         if entries.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_twelfth_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_twelfth_style
+                        { SYSTEM_LOG_EMPTY }
                     }
-                    { SYSTEM_LOG_EMPTY }
                 }
             }];
         }
         entries
             .into_iter()
             .map(|entry: String| {
+                let text_eleventh_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_family: FontFamily::Monospace
-                            color: live_p.get_foreground()
-                        }
+                        style: text_eleventh_style
                         { entry }
                     }
                 }
             })
             .collect()
     };
+    let euv_card_style: Style = style! {
+        TextSelectMode::SelectAndCopy
+    };
+    let column_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_eighth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_ninth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::Medium
+        TextColor(palette.get_card_foreground())
+    };
+    let text_tenth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_foreground())
+    };
+    let column_sixth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
     let card: NodeId = view! {
         EuvCard {
             title: SYS_EVENTS_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: SYS_EVENTS_CARD_SUB
-            style: {
-                text_select: TextSelectMode::SelectAndCopy
-            }
+            style: euv_card_style
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_fifth_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_eighth_style
                     { sys_primary_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::Medium
-                        color: p.get_card_foreground()
-                    }
+                    style: text_ninth_style
                     { sys_freeze_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_foreground()
-                    }
+                    style: text_tenth_style
                     { sys_secondary_line }
                 }
                 EuvActionRow {
                     EuvButton {
                         label: SYSTEM_BTN_SIM_LIFECYCLE.to_string()
                         tokens: tokens
-                        sm()
+                        small()
                         on_click: on_sim_lifecycle
                     }
                     EuvButton {
                         label: SYSTEM_BTN_SIM_BATTERY.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sim_battery
                     }
                     EuvButton {
                         label: SYSTEM_BTN_SIM_THERMAL.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sim_thermal
                     }
                     EuvButton {
                         label: SYSTEM_BTN_SIM_MEMORY.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sim_memory
                     }
                     EuvButton {
                         label: SYSTEM_BTN_SIM_NETWORK.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_sim_network
                     }
                     EuvButton {
                         label: SYSTEM_BTN_CLEAR_LOG.to_string()
                         tokens: tokens
                         ghost()
-                        sm()
+                        small()
                         on_click: on_clear_log
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_sixth_style
                     bind_children: build_sys_log_rows
                 }
             }
@@ -260,8 +298,8 @@ pub(crate) fn mount_system_event_card(
 ///
 /// - `NodeId` - Mounted Freeze lifecycle monitor card node.
 pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let frozen_sig: Signal<usize> = state.get_router().get_frozen_count();
     let mounts_sig: Signal<u32> = state.get_lifecycle_mounts();
     let freezes_sig: Signal<u32> = state.get_lifecycle_freezes();
@@ -287,15 +325,18 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         let live_g: ThemeGeometry = live.get_geometry();
         let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();
         if entries.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_seventh_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_seventh_style
+                        { SYSTEM_CACHED_EMPTY }
                     }
-                    { SYSTEM_CACHED_EMPTY }
                 }
             }];
         }
@@ -309,28 +350,30 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
                 } else {
                     EuvTone::Primary
                 };
+                let row_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    AlignItems::Center
+                    JustifyContent::SpaceBetween
+                    Gap(SPACE_SM)
+                    Background(live_p.get_card())
+                    Border::new(live_g.get_border_width(), live_p.get_border())
+                    Radius(live_g.get_radius_sm())
+                    Overflow::Hidden
+                };
+                let text_sixth_style: Style = style! {
+                    FlexGrow(1.0)
+                    FlexShrink(1.0)
+                    MinWidth(Length::Px(0.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_card_foreground())
+                };
                 view! {
                     row {
-                        style: {
-                            width: Length::Percent(100.0)
-                            padding: Edges::symmetric(SPACE_XS, SPACE_SM)
-                            align: AlignItems::Center
-                            justify: JustifyContent::SpaceBetween
-                            gap: SPACE_SM
-                            background: live_p.get_card()
-                            border: (live_g.get_border_width(), live_p.get_border())
-                            radius: live_g.get_radius_sm()
-                            overflow: Overflow::Hidden
-                        }
+                        style: row_style
                         text {
-                            style: {
-                                flex_grow: 1.0
-                                flex_shrink: 1.0
-                                min_width: Length::Px(0.0)
-                                font_size: 12.0
-                                font_family: FontFamily::Monospace
-                                color: live_p.get_card_foreground()
-                            }
+                            style: text_sixth_style
                             { path_txt }
                         }
                         EuvBadge {
@@ -343,44 +386,48 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
             })
             .collect()
     };
+    let column_tertiary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(13.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let text_fifth_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+    };
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
     view! {
         EuvCard {
             title: SYSTEM_FREEZE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: SYSTEM_FREEZE_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_tertiary_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 13.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_quaternary_style
                     { counts_line }
                 }
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: p.get_muted_foreground()
-                    }
+                    style: text_fifth_style
                     { last_hook_line }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_quaternary_style
                     bind_children: build_cached_entries
                 }
             }
@@ -398,8 +445,8 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
 ///
 /// - `NodeId` - Mounted input diagnostics card node.
 pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
-    let p: ThemePalette = tokens.get_palette();
-    let g: ThemeGeometry = tokens.get_geometry();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let pointer_down: Signal<bool> = Signal::new(false);
     let pointer_state: Signal<String> = Signal::new(SYSTEM_PAD_IDLE.to_string());
     let pointer_pos: Signal<String> = Signal::new(SYSTEM_COORDS_ORIGIN.to_string());
@@ -409,12 +456,20 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
     let key_count: Signal<u32> = Signal::new(0);
     let input_log: Signal<Vec<String>> = Signal::new(Vec::new());
     let push_input_log = move |line: String| {
-        let _: bool = input_log.update(|entries: &mut Vec<String>| {
-            entries.insert(0, line);
-            if entries.len() > SYSTEM_INPUT_LOG_MAX {
-                entries.truncate(SYSTEM_INPUT_LOG_MAX);
+        let _: bool = {
+            if let Some(mut updated_value) = input_log.try_get_untracked() {
+                {
+                    let entries: &mut Vec<String> = &mut updated_value;
+                    entries.insert(0, line);
+                    if entries.len() > SYSTEM_INPUT_LOG_MAX {
+                        entries.truncate(SYSTEM_INPUT_LOG_MAX);
+                    }
+                }
+                input_log.set(updated_value)
+            } else {
+                false
             }
-        });
+        };
     };
     let summary_line = move || -> String {
         format!(
@@ -441,18 +496,19 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         } else {
             lp.get_border()
         };
-        Style::default()
-            .column()
-            .width(Length::Percent(100.0))
-            .height(Length::Px(112.0))
-            .padding(Edges::all(SPACE_MD))
-            .justify(JustifyContent::Center)
-            .gap(SPACE_XS)
-            .background(bg)
-            .border(lg.get_border_width().max(1.0), border_col)
-            .radius(lg.get_radius_md())
-            .cursor(CursorIcon::Pointer)
-            .overflow(Overflow::Hidden)
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Height(Length::Px(112.0))
+            Padding(Edges::all(SPACE_MD))
+            JustifyContent::Center
+            Gap(SPACE_XS)
+            Background(bg)
+            Border::new(lg.get_border_width().max(1.0), border_col)
+            Radius(lg.get_radius_md())
+            CursorIcon::Pointer
+            Overflow::Hidden
+        }
     };
     let pad_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -462,11 +518,12 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         } else {
             lp.get_foreground()
         };
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(13.0)
-            .font_weight(FontWeight::SemiBold)
-            .color(fg)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.0)
+            FontWeight::SemiBold
+            TextColor(fg)
+        }
     };
     let pad_coords_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -476,11 +533,12 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         } else {
             lp.get_muted_foreground()
         };
-        Style::default()
-            .width(Length::Percent(100.0))
-            .font_size(12.0)
-            .font_family(FontFamily::Monospace)
-            .color(fg)
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(fg)
+        }
     };
     let pad_coords_text = move || -> String {
         format!(
@@ -490,39 +548,62 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             key_draft.get().len()
         )
     };
-    let on_pad_down = move |ev: &UiEvent| {
+    let on_pad_down = move |ui_event: &UiEvent| {
         let _: bool = pointer_down.set_if_changed(true);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_PRESSED.to_string());
-        let _: bool = pointer_count.update(|n: &mut u32| *n = n.saturating_add(1));
-        if let UiEventKind::PointerDown(pt) = ev.get_kind() {
-            let coords: String = format!("{:.0}, {:.0}", pt.get_x(), pt.get_y());
+        let _: bool = {
+            if let Some(mut updated_value) = pointer_count.try_get_untracked() {
+                {
+                    let item_count: &mut u32 = &mut updated_value;
+                    *item_count = item_count.saturating_add(1);
+                }
+                pointer_count.set(updated_value)
+            } else {
+                false
+            }
+        };
+        if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind() {
+            let coords: String =
+                format!("{:.0}, {:.0}", sample_point.get_x(), sample_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords.clone());
             push_input_log(format!("PointerDown @ ({coords})"));
         }
     };
-    let on_pad_move = move |ev: &UiEvent| {
-        if let UiEventKind::PointerMove(pt) = ev.get_kind() {
-            let coords: String = format!("{:.0}, {:.0}", pt.get_x(), pt.get_y());
+    let on_pad_move = move |interaction_event: &UiEvent| {
+        if let UiEventKind::PointerMove(target_point) = interaction_event.get_kind() {
+            let coords: String =
+                format!("{:.0}, {:.0}", target_point.get_x(), target_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords);
             if !pointer_down.get_untracked() {
                 let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_HOVERED.to_string());
             }
         }
     };
-    let on_pad_up = move |ev: &UiEvent| {
+    let on_pad_up = move |event_payload: &UiEvent| {
         let _: bool = pointer_down.set_if_changed(false);
         let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
-        if let UiEventKind::PointerUp(pt) = ev.get_kind() {
-            let coords: String = format!("{:.0}, {:.0}", pt.get_x(), pt.get_y());
+        if let UiEventKind::PointerUp(vertex_point) = event_payload.get_kind() {
+            let coords: String =
+                format!("{:.0}, {:.0}", vertex_point.get_x(), vertex_point.get_y());
             let _: bool = pointer_pos.set_if_changed(coords.clone());
             push_input_log(format!("PointerUp @ ({coords})"));
         }
     };
-    let on_pad_key = move |ev: &UiEvent| {
-        if let UiEventKind::KeyDown(code, mods) = ev.get_kind() {
+    let on_pad_key = move |dispatched_event: &UiEvent| {
+        if let UiEventKind::KeyDown(code, mods) = dispatched_event.get_kind() {
             let desc: String = format!("{code:?} (mods={mods:?})");
             let _: bool = last_key.set_if_changed(desc.clone());
-            let _: bool = key_count.update(|n: &mut u32| *n = n.saturating_add(1));
+            let _: bool = {
+                if let Some(mut updated_value) = key_count.try_get_untracked() {
+                    {
+                        let node_entry: &mut u32 = &mut updated_value;
+                        *node_entry = node_entry.saturating_add(1);
+                    }
+                    key_count.set(updated_value)
+                } else {
+                    false
+                }
+            };
             push_input_log(format!("KeyDown: {desc}"));
         }
     };
@@ -541,34 +622,57 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         let live_p: ThemePalette = live.get_palette();
         let entries: Vec<String> = input_log.get();
         if entries.is_empty() {
-            return vec![view! {
-                text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.0
-                        font_family: FontFamily::Monospace
-                        color: live_p.get_muted_foreground()
+            return vec![{
+                let text_tertiary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_muted_foreground())
+                };
+                view! {
+                    text {
+                        style: text_tertiary_style
+                        { SYSTEM_INPUT_LOG_EMPTY }
                     }
-                    { SYSTEM_INPUT_LOG_EMPTY }
                 }
             }];
         }
         entries
             .into_iter()
             .map(|line: String| {
+                let text_secondary_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    FontFamily::Monospace
+                    TextColor(live_p.get_foreground())
+                };
                 view! {
                     text {
-                        style: {
-                            width: Length::Percent(100.0)
-                            font_size: 12.0
-                            font_family: FontFamily::Monospace
-                            color: live_p.get_foreground()
-                        }
+                        style: text_secondary_style
                         { line }
                     }
                 }
             })
             .collect()
+    };
+    let column_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    let text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_primary())
+    };
+    let column_secondary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -576,17 +680,9 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             tokens: tokens
             subtitle: SYSTEM_INPUT_CARD_SUB
             column {
-                style: {
-                    width: Length::Percent(100.0)
-                    gap: SPACE_SM
-                }
+                style: column_style
                 text {
-                    style: {
-                        width: Length::Percent(100.0)
-                        font_size: 12.5
-                        font_weight: FontWeight::SemiBold
-                        color: p.get_primary()
-                    }
+                    style: text_style
                     { summary_line }
                 }
                 view {
@@ -614,20 +710,12 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                         label: SYSTEM_BTN_RESET_PAD.to_string()
                         tokens: tokens
                         outline()
-                        sm()
+                        small()
                         on_click: on_reset_pad
                     }
                 }
                 column {
-                    style: {
-                        width: Length::Percent(100.0)
-                        padding: Edges::all(SPACE_SM)
-                        gap: SPACE_XS
-                        background: p.get_muted()
-                        border: (g.get_border_width(), p.get_border())
-                        radius: g.get_radius_md()
-                        overflow: Overflow::Hidden
-                    }
+                    style: column_secondary_style
                     bind_children: build_input_log
                 }
             }
