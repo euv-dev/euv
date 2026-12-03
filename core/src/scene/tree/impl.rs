@@ -120,6 +120,7 @@ impl Default for SceneTree {
             root: NodeId::new(0, 1),
             focus: FocusManager::default(),
             revision: 1,
+            topology_revision: 1,
             transitions: Vec::new(),
             caret_visible: true,
             portal_nodes: Vec::new(),
@@ -1135,6 +1136,8 @@ impl SceneTree {
         if child_z != 0 {
             self.recompute_nonzero_z_child(parent_idx);
         }
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
     }
 
     /// Links an unattached `child_idx` at the tail of `parent_idx` in O(1) via intrusive doubly-linked sibling pointers.
@@ -1168,6 +1171,8 @@ impl SceneTree {
                 self.get_meta()[parent_idx].get_flags() | NODE_FLAG_HAS_NONZERO_Z_CHILD;
             let _: &mut NodeMeta = self.get_mut_meta()[parent_idx].set_flags(next_flags);
         }
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
     }
 
     /// Detaches all direct children from `parent_idx` without disposing them, clearing `HAS_NONZERO_Z_CHILD`.
@@ -1194,6 +1199,8 @@ impl SceneTree {
             let _: &mut SceneNode = self.get_mut_nodes()[ci].set_parent(None);
             cur = next;
         }
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
     }
 
     /// Reorders or filters `parent`'s direct children to match `new_children` without disposing detached nodes, returning `true` if modified.
@@ -1297,6 +1304,8 @@ impl SceneTree {
         let old_z: i32 = self.get_nodes()[old_idx].layout_ref().get_z_index();
         let new_z: i32 = self.get_nodes()[new_idx].layout_ref().get_z_index();
         self.sync_parent_nonzero_z(parent_idx, old_z, new_z);
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
         self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
         true
     }
@@ -1368,6 +1377,8 @@ impl SceneTree {
         self.set_live_count(next_live);
         let next_created: usize = self.get_created_since_damage().saturating_add(1);
         self.set_created_since_damage(next_created);
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
         self.set_layout_damage_pending(true);
         self.set_layout_invalidations(self.get_layout_invalidations().saturating_add(1));
         if next_created > DIRTY_PAINT_FULL_THRESHOLD {

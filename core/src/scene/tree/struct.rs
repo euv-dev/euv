@@ -49,6 +49,9 @@ pub struct SceneTree {
     /// Monotonic structural/visual mutation counter.
     #[get(type(copy))]
     pub(crate) revision: u64,
+    /// Monotonic tree-topology mutation counter bumped only on node attach, detach, reorder, replace, or creation.
+    #[get(type(copy))]
+    pub(crate) topology_revision: u64,
     /// Active paint/transform node transitions ticked on every frame until settled.
     pub(crate) transitions: Vec<NodeTransition>,
     /// Blinking visibility state of the focused text input caret (`true` = visible phase).

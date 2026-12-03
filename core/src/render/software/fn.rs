@@ -2294,37 +2294,30 @@ pub(crate) fn occlusion_tile_mask_overlapped(rect: Rect, phys_w: u32, phys_h: u3
     mask
 }
 
-/// Returns the process-wide `BandWorkerPool` only when already warm and ready, without ever blocking Frame 1.
+/// Returns the process-wide `BandWorkerPool` adapter only when the underlying `EngineWorkerPool` is warm and ready.
 ///
 /// # Returns
 ///
-/// - `Option<&'static BandWorkerPool>` - Warm worker pool reference if background initialization completed.
+/// - `Option<&'static BandWorkerPool>` - Warm band dispatcher backed by `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
 pub(crate) fn try_get_ready_band_worker_pool() -> Option<&'static BandWorkerPool> {
-    if BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY {
-        BAND_WORKER_POOL.get()
+    if try_get_ready_engine_worker_pool().is_some() {
+        Some(BAND_WORKER_POOL.get_or_init(BandWorkerPool::new))
     } else {
         None
     }
 }
 
-/// Returns `true` when the background `BandWorkerPool` has completed asynchronous post-Frame-1 warm-up.
+/// Returns `true` when the unified background `EngineWorkerPool` has completed asynchronous post-Frame-1 warm-up.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when worker threads are ready for lock-free dispatch.
 #[must_use]
 pub fn is_band_worker_pool_ready() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
-    }
+    is_engine_worker_pool_ready()
 }
 
 /// Returns the current adaptive worker spin iteration limit (`~3072` during active motion, `0` when idle).
@@ -2334,14 +2327,7 @@ pub fn is_band_worker_pool_ready() -> bool {
 /// - `u32` - Active adaptive spin iteration count.
 #[must_use]
 pub fn band_worker_active_spin_limit() -> u32 {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed) as u32
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        0
-    }
+    engine_worker_active_spin_limit()
 }
 
 /// Updates the adaptive worker hybrid spin limit (`~3072` active during animation/scroll, `0` immediately on idle).
@@ -2350,51 +2336,25 @@ pub fn band_worker_active_spin_limit() -> u32 {
 ///
 /// - `bool` - `true` for active high-frequency animation/scroll; `false` to drop spin to `0` immediately.
 pub(crate) fn set_band_worker_spin_active(active: bool) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let limit: usize = if active {
-            BAND_WORKER_SPIN_LIMIT_ACTIVE as usize
-        } else {
-            BAND_WORKER_SPIN_LIMIT_IDLE as usize
-        };
-        BAND_ACTIVE_SPIN_LIMIT.store(limit, Ordering::Relaxed);
-        if let Some(pool) = try_get_ready_band_worker_pool() {
-            pool.shared.spin_limit.store(limit, Ordering::Relaxed);
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _: bool = active;
-    }
+    set_engine_worker_spin_active(active);
 }
 
-/// Triggers non-blocking asynchronous background initialization of `BandWorkerPool` after Frame 1 completes.
+/// Triggers non-blocking asynchronous background initialization of the unified `EngineWorkerPool` after Frame 1 completes.
 pub fn warm_band_worker_pool_async() {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if BAND_POOL_STATE
-            .compare_exchange(
-                BAND_POOL_UNINITIALIZED,
-                BAND_POOL_SPAWNING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
-        {
-            return;
-        }
-        let spawned: io::Result<JoinHandle<()>> = Builder::new()
-            .name(BAND_POOL_INIT_THREAD_NAME.to_string())
-            .spawn(|| {
-                let pool: &BandWorkerPool = BAND_WORKER_POOL.get_or_init(BandWorkerPool::new);
-                let cur_spin: usize = BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
-                pool.shared.spin_limit.store(cur_spin, Ordering::Relaxed);
-                BAND_POOL_STATE.store(BAND_POOL_READY, Ordering::Release);
-            });
-        if spawned.is_err() {
-            BAND_POOL_STATE.store(BAND_POOL_UNINITIALIZED, Ordering::Release);
-        }
-    }
+    warm_engine_worker_pool_async();
+}
+
+/// Trampoline invoked by `EngineWorkerPool::dispatch_raw` to execute one `BandJob` work-stealing loop.
+///
+/// # Arguments
+///
+/// - `usize` - Raw pointer address of the stack-pinned `BandJob`.
+/// - `usize` - Executing worker lane index (unused by `BandJob`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) unsafe fn band_job_trampoline(payload_ptr: usize, _worker_lane: usize) {
+    // SAFETY: Caller pins `BandJob` on stack until `EngineWorkerPool::dispatch_raw` returns.
+    let job: &BandJob = unsafe { &*(payload_ptr as *const BandJob) };
+    run_band_job_loop(job);
 }
 
 /// Executes dynamic work-stealing horizontal band rasterization or separable blur strips for `job` until all strips are claimed.

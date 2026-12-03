@@ -6,6 +6,7 @@ mod game;
 mod hidpi_lossless;
 mod layout;
 mod media;
+mod parallel_layout;
 mod perf_platforms;
 mod perf_ui_tui;
 mod platform;

@@ -7,16 +7,7 @@ pub(crate) static EMPTY_FRAMEBUFFER: Framebuffer = Framebuffer {
     pixels: Vec::new(),
 };
 
-/// Asynchronous initialization state for `BAND_WORKER_POOL` (`0` = uninitialized, `1` = spawning, `2` = ready).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) static BAND_POOL_STATE: AtomicUsize = AtomicUsize::new(BAND_POOL_UNINITIALIZED);
-
-/// Active adaptive worker spin iteration limit mirrored lock-free across `BandWorkerPool` workers (`0` when idle).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) static BAND_ACTIVE_SPIN_LIMIT: AtomicUsize =
-    AtomicUsize::new(BAND_WORKER_SPIN_LIMIT_IDLE as usize);
-
-/// Lazily initialized process-wide persistent worker pool warmed asynchronously after Frame 1.
+/// Lazily initialized band-task scratch dispatcher backed by the unified `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static BAND_WORKER_POOL: OnceLock<BandWorkerPool> = OnceLock::new();
 

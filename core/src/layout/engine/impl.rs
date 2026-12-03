@@ -179,6 +179,154 @@ impl LayoutEngine {
         )
     }
 
+    /// Computes layout for the entire `tree` within `viewport` using serial `SplitLayoutCache` traversal exclusively.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Retained scene tree to lay out.
+    /// - `Size` - Logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `LayoutStats`: Computed vs cached subtree counts.
+    pub fn compute_serial(&mut self, tree: &mut SceneTree, viewport: Size) -> LayoutStats {
+        let Self {
+            track_damage,
+            damage_fallback,
+            layout_snapshots,
+            ..
+        } = self;
+        *track_damage = false;
+        *damage_fallback = LAYOUT_FALLBACK_NONE;
+        layout_snapshots.clear();
+        let root_id: NodeId = tree.get_root();
+        let space: AvailableSpace = AvailableSpace::root(viewport);
+        {
+            let Self {
+                split_cache,
+                last_split_stats,
+                ..
+            } = self;
+            split_cache.begin_pass();
+            *last_split_stats = SplitCacheStats::default();
+        }
+        let stats: LayoutStats = self.compute_serial_body(tree, root_id, space);
+        self.finish_layout_pass(tree, root_id, stats);
+        stats
+    }
+
+    /// Computes layout for the entire `tree` within `viewport` using `ParallelLayoutSolver`, `SceneLayoutSoa`, and SIMD kernels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Retained scene tree to lay out.
+    /// - `Size` - Logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `LayoutStats`: Computed vs cached subtree counts.
+    pub fn compute_parallel(&mut self, tree: &mut SceneTree, viewport: Size) -> LayoutStats {
+        let Self {
+            track_damage,
+            damage_fallback,
+            layout_snapshots,
+            split_cache,
+            last_split_stats,
+            layout_soa,
+            parallel_solver,
+            ..
+        } = self;
+        *track_damage = false;
+        *damage_fallback = LAYOUT_FALLBACK_NONE;
+        layout_snapshots.clear();
+        split_cache.begin_pass();
+        *last_split_stats = SplitCacheStats::default();
+        let root_id: NodeId = tree.get_root();
+        let solver: &mut ParallelLayoutSolver =
+            parallel_solver.get_or_insert_with(|| Box::new(ParallelLayoutSolver::default()));
+        let stats: LayoutStats =
+            solver.compute_synced(tree, layout_soa.as_mut(), split_cache, viewport);
+        self.finish_layout_pass(tree, root_id, stats);
+        stats
+    }
+
+    /// Enables or disables automatic parallel CPU layout dispatch inside `compute`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to enable automatic parallel dispatch above tree thresholds, `false` to force serial traversal.
+    pub fn set_parallel_enabled(&mut self, enabled: bool) {
+        let Self {
+            parallel_disabled, ..
+        } = self;
+        *parallel_disabled = !enabled;
+    }
+
+    /// Returns whether automatic parallel CPU layout dispatch is enabled inside `compute`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool`: `true` when parallel CPU layout dispatch is enabled.
+    #[must_use]
+    pub fn is_parallel_enabled(&self) -> bool {
+        let Self {
+            parallel_disabled, ..
+        } = self;
+        !*parallel_disabled
+    }
+
+    /// Synchronizes and returns a shared reference to the engine's dense `Send + Sync` `SceneLayoutSoa`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree to mirror into SoA slabs and BFS topology.
+    ///
+    /// # Returns
+    ///
+    /// - `&SceneLayoutSoa`: Synchronized layout SoA mirror.
+    pub fn sync_layout_soa(&mut self, tree: &SceneTree) -> &SceneLayoutSoa {
+        let Self { layout_soa, .. } = self;
+        let _: SoaSyncMode = layout_soa.sync_from_tree(tree);
+        layout_soa
+    }
+
+    /// Returns a shared reference to the cached `SceneLayoutSoa` snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `&SceneLayoutSoa`: Cached dense layout SoA reference.
+    #[must_use]
+    pub fn layout_soa(&self) -> &SceneLayoutSoa {
+        let Self { layout_soa, .. } = self;
+        layout_soa
+    }
+
+    /// Returns a mutable reference to the cached `SceneLayoutSoa` snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut SceneLayoutSoa`: Mutable cached dense layout SoA reference.
+    pub fn layout_soa_mut(&mut self) -> &mut SceneLayoutSoa {
+        let Self { layout_soa, .. } = self;
+        layout_soa
+    }
+
+    /// Returns per-pass parallel dispatch and SIMD acceleration diagnostics from the most recent parallel layout pass.
+    ///
+    /// # Returns
+    ///
+    /// - `ParallelLayoutStats`: Last parallel layout pass diagnostics.
+    #[must_use]
+    pub fn last_parallel_stats(&self) -> ParallelLayoutStats {
+        let Self {
+            parallel_solver, ..
+        } = self;
+        parallel_solver.as_deref().map_or(
+            ParallelLayoutStats::default(),
+            ParallelLayoutSolver::last_stats,
+        )
+    }
+
     /// Executes the core layout traversal over `tree` using the current `track_damage` mode.
     ///
     /// # Arguments
@@ -193,7 +341,6 @@ impl LayoutEngine {
     fn compute_inner(&mut self, tree: &mut SceneTree, viewport: Size) -> LayoutStats {
         let root_id: NodeId = tree.get_root();
         let space: AvailableSpace = AvailableSpace::root(viewport);
-        let mut stats: LayoutStats = LayoutStats::default();
         {
             let Self {
                 split_cache,
@@ -203,6 +350,88 @@ impl LayoutEngine {
             split_cache.begin_pass();
             *last_split_stats = SplitCacheStats::default();
         }
+        let use_parallel: bool = self.should_use_parallel_pass(tree, root_id, space);
+        let stats: LayoutStats = if use_parallel {
+            let Self {
+                layout_soa,
+                parallel_solver,
+                split_cache,
+                ..
+            } = self;
+            let solver: &mut ParallelLayoutSolver =
+                parallel_solver.get_or_insert_with(|| Box::new(ParallelLayoutSolver::default()));
+            solver.compute_synced(tree, layout_soa.as_mut(), split_cache, viewport)
+        } else {
+            self.compute_serial_body(tree, root_id, space)
+        };
+        self.finish_layout_pass(tree, root_id, stats);
+        stats
+    }
+
+    /// Evaluates whether the current pass should run via `ParallelLayoutSolver` or sparse serial `SplitLayoutCache`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree under layout.
+    /// - `NodeId` - Active root node handle.
+    /// - `AvailableSpace` - Root viewport constraint space.
+    ///
+    /// # Returns
+    ///
+    /// - `bool`: `true` when full/wide parallel dispatch wins over sparse serial caching.
+    fn should_use_parallel_pass(
+        &self,
+        tree: &SceneTree,
+        root_id: NodeId,
+        space: AvailableSpace,
+    ) -> bool {
+        let Self {
+            track_damage,
+            parallel_disabled,
+            last_topology_revision,
+            last_live_node_count,
+            ..
+        } = self;
+        if *track_damage || *parallel_disabled {
+            return false;
+        }
+        let live_nodes: usize = tree.live_node_count();
+        if live_nodes < PARALLEL_LAYOUT_TREE_THRESHOLD {
+            return false;
+        }
+        let Some(root_node) = tree.get_node(root_id) else {
+            return false;
+        };
+        let root_dirty: DirtyFlags = root_node.get_dirty();
+        let bulk_growth: bool = root_dirty.intersects(DIRTY_SUBTREE_LAYOUT)
+            && tree.get_topology_revision() != *last_topology_revision
+            && live_nodes >= last_live_node_count.saturating_add(PARALLEL_LAYOUT_TREE_THRESHOLD);
+        match root_node.cached_constraint() {
+            None => true,
+            Some(prev_space) => {
+                !prev_space.can_reuse(space) || root_dirty.intersects(DIRTY_LAYOUT) || bulk_growth
+            }
+        }
+    }
+
+    /// Runs the serial `SplitLayoutCache` traversal body over `tree` starting at `root_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Retained scene tree to lay out.
+    /// - `NodeId` - Active root node handle.
+    /// - `AvailableSpace` - Root viewport constraint space.
+    ///
+    /// # Returns
+    ///
+    /// - `LayoutStats`: Computed vs cached subtree counts.
+    fn compute_serial_body(
+        &mut self,
+        tree: &mut SceneTree,
+        root_id: NodeId,
+        space: AvailableSpace,
+    ) -> LayoutStats {
+        let mut stats: LayoutStats = LayoutStats::default();
         self.get_mut_children_scratch().clear();
         self.get_mut_flow_scratch().clear();
         self.get_mut_abs_scratch().clear();
@@ -222,9 +451,27 @@ impl LayoutEngine {
         debug_assert!(self.get_flex_items_scratch().is_empty());
         debug_assert!(self.get_flex_lines_scratch().is_empty());
         debug_assert!(self.get_mut_translate_scratch().is_empty());
+        stats
+    }
+
+    /// Commits post-pass sync metadata and cumulative `LayoutTelemetry` after either serial or parallel layout.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree whose layout just finished.
+    /// - `NodeId` - Active root node handle.
+    /// - `LayoutStats` - Completed pass statistics.
+    fn finish_layout_pass(&mut self, tree: &SceneTree, root_id: NodeId, stats: LayoutStats) {
         {
-            let Self { split_cache, .. } = self;
+            let Self {
+                split_cache,
+                last_topology_revision,
+                last_live_node_count,
+                ..
+            } = self;
             split_cache.mark_synced(root_id, tree.get_revision());
+            *last_topology_revision = tree.get_topology_revision();
+            *last_live_node_count = tree.live_node_count();
         }
         self.set_last_stats(stats);
         let invalidations: u64 = tree.get_layout_invalidations();
@@ -240,7 +487,6 @@ impl LayoutEngine {
                     .saturating_add(changed_now),
             );
         }
-        stats
     }
 
     /// Returns cumulative `LayoutTelemetry` counters (`invalidations`, `passes`, `changed_passes`, `changed_nodes_total`).
@@ -462,7 +708,7 @@ impl LayoutEngine {
         max_width: Option<f32>,
         dirty_text: bool,
     ) -> TextSizeMeasurement {
-        let measurer: DeterministicTextMeasurer = self.get_measurer();
+        let is_ascii: bool = text.is_ascii();
         let Self {
             text_size_cache,
             split_cache,
@@ -472,7 +718,8 @@ impl LayoutEngine {
         let Some((hash_a, hash_b, text_len, reused_hash)) =
             split_cache.text_hash_for_node(node_id, text, dirty_text)
         else {
-            let measured: Size = measurer.measure_size(text, style, max_width);
+            let (measured, _): (Size, bool) =
+                measure_text_simd_or_fallback(text, is_ascii, style, max_width);
             return TextSizeMeasurement {
                 size: measured,
                 unwrapped: false,
@@ -489,7 +736,7 @@ impl LayoutEngine {
             style,
             max_width,
             |raw: &str, text_style: TextStyle, limit: Option<f32>| {
-                measurer.measure_size(raw, text_style, limit)
+                measure_text_simd_or_fallback(raw, is_ascii, text_style, limit).0
             },
         );
         if result.cache_hit {

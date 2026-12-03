@@ -1,119 +1,18 @@
 use super::*;
 
-/// Persistent work-stealing multi-core band pool methods for `BandWorkerPool`.
+/// Persistent work-stealing multi-core band dispatcher delegating to `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 impl BandWorkerPool {
-    /// Creates a persistent worker pool sized to the host CPU count (clamped to `1..=16` total threads including the caller).
+    /// Creates a band dispatcher owning only reusable horizontal task scratch buffers on top of `EngineWorkerPool`.
     ///
     /// # Returns
     ///
-    /// - `Self` - Initialized worker pool with warm background threads.
+    /// - `Self` - Initialized band dispatcher.
     #[must_use]
     pub(crate) fn new() -> Self {
-        let total: usize = available_parallelism()
-            .map(usize::from)
-            .unwrap_or(4)
-            .clamp(1, BAND_WORKER_MAX_THREADS);
-        let requested_workers: usize = total.saturating_sub(1);
-        let mut slots: Vec<BandWorkerSlot> = Vec::with_capacity(requested_workers);
-        for _ in 0..requested_workers {
-            slots.push(BandWorkerSlot::default());
-        }
-        let shared: Arc<BandPoolShared> = Arc::new(BandPoolShared {
-            active_job: AtomicUsize::new(0),
-            active_workers: AtomicUsize::new(0),
-            spin_limit: AtomicUsize::new(BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed)),
-            shutdown: AtomicUsize::new(0),
-            caller_parked: AlignedAtomicUsize::default(),
-            caller_lock: Mutex::new(()),
-            wake_caller: Condvar::new(),
-            slots,
-        });
-        let mut handles: Vec<JoinHandle<()>> = Vec::with_capacity(requested_workers);
-        for idx in 0..requested_workers {
-            let shared_clone: Arc<BandPoolShared> = Arc::clone(&shared);
-            let name: String = format!("{BAND_WORKER_THREAD_PREFIX}-{idx}");
-            if let Ok(handle) = Builder::new().name(name).spawn(move || {
-                let slot: &BandWorkerSlot = &shared_clone.slots[idx];
-                let mut seen_epoch: usize = 0;
-                loop {
-                    let mut spins: u32 = 0;
-                    let mut spin_budget: u32 =
-                        shared_clone.spin_limit.load(Ordering::Relaxed) as u32;
-                    let job_ptr: usize = loop {
-                        let cur_epoch: usize = slot.epoch.load(Ordering::Acquire);
-                        if cur_epoch != seen_epoch {
-                            let ptr: usize = shared_clone.active_job.load(Ordering::Acquire);
-                            if ptr != 0 {
-                                seen_epoch = cur_epoch;
-                                break ptr;
-                            }
-                        }
-                        if shared_clone.shutdown.load(Ordering::Acquire) != 0 {
-                            return;
-                        }
-                        if spins < spin_budget {
-                            spins += 1;
-                            if (spins & 63) == 0 {
-                                spin_budget =
-                                    shared_clone.spin_limit.load(Ordering::Relaxed) as u32;
-                            }
-                            spin_loop();
-                            continue;
-                        }
-                        let Ok(mut guard) = slot.lock.lock() else {
-                            return;
-                        };
-                        slot.parked.store(1, Ordering::SeqCst);
-                        let parked_ptr: Option<usize> = loop {
-                            let locked_epoch: usize = slot.epoch.load(Ordering::SeqCst);
-                            if locked_epoch != seen_epoch {
-                                let ptr: usize = shared_clone.active_job.load(Ordering::Acquire);
-                                if ptr != 0 {
-                                    seen_epoch = locked_epoch;
-                                    break Some(ptr);
-                                }
-                            }
-                            if shared_clone.shutdown.load(Ordering::SeqCst) != 0 {
-                                break None;
-                            }
-                            let Ok(next_guard) = slot.wake.wait(guard) else {
-                                break None;
-                            };
-                            guard = next_guard;
-                        };
-                        slot.parked.store(0, Ordering::SeqCst);
-                        let Some(ptr) = parked_ptr else {
-                            return;
-                        };
-                        break ptr;
-                    };
-                    // SAFETY: Caller keeps `BandJob` pinned on its stack until `workers_done >= active_workers`.
-                    let job: &BandJob = unsafe { &*(job_ptr as *const BandJob) };
-                    run_band_job_loop(job);
-                    let expected: usize = shared_clone.active_workers.load(Ordering::Acquire);
-                    let finished: usize = job.workers_done.value.fetch_add(1, Ordering::SeqCst) + 1;
-                    if finished >= expected
-                        && shared_clone.caller_parked.value.load(Ordering::SeqCst) != 0
-                        && let Ok(_guard) = shared_clone.caller_lock.lock()
-                    {
-                        shared_clone.wake_caller.notify_one();
-                    }
-                }
-            }) {
-                handles.push(handle);
-            } else {
-                break;
-            }
-        }
-        let worker_count: usize = handles.len();
+        let initial_cap: usize = ENGINE_WORKER_MAX_THREADS.saturating_mul(2);
         Self {
-            worker_count,
-            dispatch_tasks: Mutex::new(Vec::with_capacity(
-                worker_count.saturating_add(1).saturating_mul(2),
-            )),
-            shared,
-            handles,
+            dispatch_tasks: Mutex::new(Vec::with_capacity(initial_cap)),
         }
     }
 
@@ -176,8 +75,7 @@ impl BandWorkerPool {
     /// - `usize` - Total active thread count in `1..=16`.
     #[must_use]
     pub(crate) fn total_threads(&self) -> usize {
-        let Self { worker_count, .. } = self;
-        worker_count.saturating_add(1)
+        try_get_ready_engine_worker_pool().map_or(1, EngineWorkerPool::total_threads)
     }
 
     /// Dispatches horizontal pixel strips across the persistent worker pool without per-frame task or band allocations.
@@ -204,11 +102,9 @@ impl BandWorkerPool {
         atlas: &GlyphAtlas,
         render_opts: (f32, AntialiasingMode, BandRestoreSpec<'_>),
     ) -> usize {
-        let Self {
-            worker_count,
-            dispatch_tasks,
-            ..
-        } = self;
+        let Self { dispatch_tasks } = self;
+        let worker_count: usize =
+            try_get_ready_engine_worker_pool().map_or(0, EngineWorkerPool::worker_count);
         let (y0, y1, band_count, max_workers): (u32, u32, usize, usize) = band_range;
         let (commands, prepped): (&[DrawCommand], &[PreppedCommand]) = cmd_slices;
         let BandAuxSlices {
@@ -233,7 +129,7 @@ impl BandWorkerPool {
             return 0;
         };
         let strip_count: usize = band_count.max(1).min(total_rows as usize);
-        let worker_budget: usize = (*worker_count).min(max_workers);
+        let worker_budget: usize = worker_count.min(max_workers);
         if worker_budget == 0 || strip_count <= 1 {
             return Self::execute_serial(
                 (slice, fb_w, start_y, total_rows, start_byte),
@@ -315,7 +211,6 @@ impl BandWorkerPool {
             aa,
             blur_desc: BlurPassDesc::default(),
             next_idx: AlignedAtomicUsize::default(),
-            workers_done: AlignedAtomicUsize::default(),
             total_shaded: AlignedAtomicUsize::default(),
         };
         let dispatch_workers: usize = worker_budget.min(tasks.len().saturating_sub(1));
@@ -340,12 +235,10 @@ impl BandWorkerPool {
         blur_desc: BlurPassDesc,
         max_workers: usize,
     ) -> usize {
-        let Self {
-            worker_count,
-            dispatch_tasks,
-            ..
-        } = self;
-        let worker_budget: usize = (*worker_count)
+        let Self { dispatch_tasks } = self;
+        let worker_count: usize =
+            try_get_ready_engine_worker_pool().map_or(0, EngineWorkerPool::worker_count);
+        let worker_budget: usize = worker_count
             .min(max_workers)
             .min(blur_desc.strip_count.saturating_sub(1));
         let job: BandJob = BandJob {
@@ -370,16 +263,15 @@ impl BandWorkerPool {
             aa: AntialiasingMode::None,
             blur_desc,
             next_idx: AlignedAtomicUsize::default(),
-            workers_done: AlignedAtomicUsize::default(),
             total_shaded: AlignedAtomicUsize::default(),
         };
         if worker_budget == 0 {
             run_band_job_loop(&job);
-            return job.total_shaded.value.load(Ordering::Acquire);
+            return job.total_shaded.load(Ordering::Acquire);
         }
         let Ok(_guard) = dispatch_tasks.try_lock() else {
             run_band_job_loop(&job);
-            return job.total_shaded.value.load(Ordering::Acquire);
+            return job.total_shaded.load(Ordering::Acquire);
         };
         self.dispatch_job(&job, worker_budget)
     }
@@ -402,12 +294,10 @@ impl BandWorkerPool {
     ) {
         let total_tiles: usize = hash_tiles.len();
         let total_chunks: usize = total_tiles.div_ceil(16);
-        let Self {
-            worker_count,
-            dispatch_tasks,
-            ..
-        } = self;
-        let worker_budget: usize = (*worker_count).min(5).min(total_chunks.saturating_sub(1));
+        let Self { dispatch_tasks } = self;
+        let worker_count: usize =
+            try_get_ready_engine_worker_pool().map_or(0, EngineWorkerPool::worker_count);
+        let worker_budget: usize = worker_count.min(5).min(total_chunks.saturating_sub(1));
         let job: BandJob = BandJob {
             kind: BandJobKind::HashTiles,
             tasks_ptr: (target_framebuffer as *const Framebuffer) as usize,
@@ -430,7 +320,6 @@ impl BandWorkerPool {
             aa: AntialiasingMode::None,
             blur_desc: BlurPassDesc::default(),
             next_idx: AlignedAtomicUsize::default(),
-            workers_done: AlignedAtomicUsize::default(),
             total_shaded: AlignedAtomicUsize::default(),
         };
         if worker_budget == 0 {
@@ -444,11 +333,10 @@ impl BandWorkerPool {
         let _: usize = self.dispatch_job(&job, worker_budget);
     }
 
-    /// Publishes `job` to `dispatch_workers` background workers, joins work-stealing on the caller, and awaits completion.
+    /// Publishes `job` to `dispatch_workers` background workers on the unified `EngineWorkerPool` and returns shaded pixels.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Worker pool reference.
     /// - `&BandJob` - Stack-pinned job descriptor valid until all workers complete.
     /// - `usize` - Number of background worker threads to wake.
     ///
@@ -456,81 +344,20 @@ impl BandWorkerPool {
     ///
     /// - `usize` - Accumulated `job.total_shaded` count.
     fn dispatch_job(&self, job: &BandJob, dispatch_workers: usize) -> usize {
-        let Self { shared, .. } = self;
         if dispatch_workers == 0 {
             run_band_job_loop(job);
-            return job.total_shaded.value.load(Ordering::Acquire);
+            return job.total_shaded.load(Ordering::Acquire);
         }
-        shared
-            .active_workers
-            .store(dispatch_workers, Ordering::Relaxed);
-        shared
-            .active_job
-            .store((job as *const BandJob) as usize, Ordering::Release);
-        let active_slots: &[BandWorkerSlot] = &shared.slots[..dispatch_workers];
-        for slot in active_slots.iter() {
-            let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
-            slot.epoch.store(next_epoch, Ordering::SeqCst);
-        }
-        for slot in active_slots.iter() {
-            if slot.parked.load(Ordering::SeqCst) != 0
-                && let Ok(_guard) = slot.lock.lock()
-            {
-                slot.wake.notify_one();
-            }
-        }
-        run_band_job_loop(job);
-        let caller_spin_limit: u32 = if shared.spin_limit.load(Ordering::Relaxed) > 0 {
-            BAND_CALLER_SPIN_LIMIT_ACTIVE
+        if let Some(pool) = try_get_ready_engine_worker_pool() {
+            pool.dispatch_raw(
+                (job as *const BandJob) as usize,
+                band_job_trampoline,
+                dispatch_workers,
+            );
         } else {
-            BAND_CALLER_SPIN_LIMIT_IDLE
-        };
-        let mut caller_spins: u32 = 0;
-        while job.workers_done.value.load(Ordering::Acquire) < dispatch_workers {
-            if caller_spins < caller_spin_limit {
-                caller_spins += 1;
-                spin_loop();
-                continue;
-            }
-            if let Ok(mut guard) = shared.caller_lock.lock() {
-                shared.caller_parked.value.store(1, Ordering::SeqCst);
-                while job.workers_done.value.load(Ordering::SeqCst) < dispatch_workers {
-                    let Ok(next_guard) = shared.wake_caller.wait(guard) else {
-                        break;
-                    };
-                    guard = next_guard;
-                }
-                shared.caller_parked.value.store(0, Ordering::SeqCst);
-            } else {
-                spin_loop();
-            }
+            run_band_job_loop(job);
         }
-        shared.active_job.store(0, Ordering::Release);
-        job.total_shaded.value.load(Ordering::Acquire)
-    }
-}
-
-/// Clean shutdown and thread join when a `BandWorkerPool` instance is dropped.
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for BandWorkerPool {
-    /// Signals all background worker threads to exit and joins every handle.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Dropping band worker pool.
-    fn drop(&mut self) {
-        let Self {
-            shared, handles, ..
-        } = self;
-        shared.shutdown.store(1, Ordering::SeqCst);
-        for slot in shared.slots.iter() {
-            if let Ok(_guard) = slot.lock.lock() {
-                slot.wake.notify_one();
-            }
-        }
-        for handle in handles.drain(..) {
-            let _: Result<(), Box<dyn Any + Send>> = handle.join();
-        }
+        job.total_shaded.load(Ordering::Acquire)
     }
 }
 
@@ -1804,8 +1631,7 @@ impl SoftwareRenderer {
             hash_dirty_bits.resize(dirty_words, 0);
             #[cfg(not(target_arch = "wasm32"))]
             let hashed_parallel: bool = if total_tiles >= 256
-                && BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
-                && let Some(pool) = BAND_WORKER_POOL.get()
+                && let Some(pool) = try_get_ready_band_worker_pool()
             {
                 pool.execute_hash_tiles(frame_pixels, hash_tiles.as_mut_slice(), None, tiles_x);
                 true
@@ -1834,8 +1660,7 @@ impl SoftwareRenderer {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if dirty_tile_count >= 256
-            && BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
-            && let Some(pool) = BAND_WORKER_POOL.get()
+            && let Some(pool) = try_get_ready_band_worker_pool()
         {
             pool.execute_hash_tiles(
                 frame_pixels,

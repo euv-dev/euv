@@ -2,11 +2,7 @@ use super::*;
 
 /// Active adaptive spin-loop iterations performed by band workers during animation/scroll before parking (~30-60us).
 #[cfg(not(target_arch = "wasm32"))]
-pub const BAND_WORKER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
-
-/// Idle spin-loop iterations performed by band workers when no active animation/scroll is running (`0` = immediate park).
-#[cfg(not(target_arch = "wasm32"))]
-pub const BAND_WORKER_SPIN_LIMIT_IDLE: u32 = 0;
+pub const BAND_WORKER_SPIN_LIMIT_ACTIVE: u32 = ENGINE_WORKER_SPIN_LIMIT_ACTIVE;
 
 /// Half-domain extent in standard deviations covered by `GAUSSIAN_ERFC_LUT` (`[-3.2σ, +3.2σ]`).
 pub(crate) const GAUSSIAN_LUT_RANGE: f32 = 3.2;
@@ -74,38 +70,6 @@ pub(crate) const CORNER_MASK_MAX_DIM: u32 = 96;
 
 /// Maximum cached quadrant corner coverage masks retained by `SoftwareRenderer` between frames.
 pub(crate) const CORNER_MASK_CACHE_LIMIT: usize = 128;
-
-/// Thread name prefix assigned to persistent horizontal-band rasterization workers.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_WORKER_THREAD_PREFIX: &str = "euv-band";
-
-/// Background initializer thread name warming `BandWorkerPool` asynchronously after Frame 1.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_POOL_INIT_THREAD_NAME: &str = "euv-band-init";
-
-/// Maximum total rasterizer threads (caller plus background workers) in `BandWorkerPool`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_WORKER_MAX_THREADS: usize = 16;
-
-/// Active spin-loop iterations performed by the calling thread before parking on `wake_caller`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_CALLER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
-
-/// Idle spin-loop iterations performed by the calling thread before parking on `wake_caller`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_CALLER_SPIN_LIMIT_IDLE: u32 = 64;
-
-/// Atomic state value indicating `BAND_WORKER_POOL` has not yet been requested.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_POOL_UNINITIALIZED: usize = 0;
-
-/// Atomic state value indicating `BAND_WORKER_POOL` is warming asynchronously on a background thread.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_POOL_SPAWNING: usize = 1;
-
-/// Atomic state value indicating `BAND_WORKER_POOL` is warm and ready for lock-free dispatch.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const BAND_POOL_READY: usize = 2;
 
 /// Maximum damaged pixel area executed directly on the calling thread without touching `BandWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
