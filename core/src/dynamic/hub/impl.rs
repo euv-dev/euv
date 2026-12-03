@@ -624,15 +624,21 @@ impl Drop for DynamicHubState {
             routes_signal,
             telemetry_signal,
             last_action,
+            hot_update_worker,
+            hot_update_status,
             runtime_epoch,
             ..
         } = self;
+        if let Some(mut worker) = hot_update_worker.take() {
+            worker.stop();
+        }
         if *runtime_epoch != current_runtime_epoch() {
             return;
         }
         routes_signal.dispose();
         telemetry_signal.dispose();
         last_action.dispose();
+        hot_update_status.dispose();
         for sig in component_signals.values() {
             sig.dispose();
         }
@@ -660,10 +666,17 @@ impl DynamicUpdateHub {
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
             action_handlers: Vec::new(),
+            hot_update_worker: None,
+            hot_update_cache_dir: None,
+            hot_update_sandbox: WasmSandboxConfig::default(),
+            deferred_hot_candidate: None,
+            hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
+            hot_update_connected: false,
             runtime_epoch: current_runtime_epoch(),
         };
         Self {
             inner: Rc::new(RefCell::new(state)),
+            hot_update_attention: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1734,7 +1747,7 @@ impl DynamicUpdateHub {
     /// - `Signal<u64>` - Reactive route-set revision signal.
     #[must_use]
     pub fn routes_signal(&self) -> Signal<u64> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         inner
             .try_borrow()
             .map(|state: Ref<'_, DynamicHubState>| state.routes_signal)
@@ -1752,7 +1765,7 @@ impl DynamicUpdateHub {
     /// - `Signal<DynamicTelemetry>` - Reactive dynamic update telemetry signal.
     #[must_use]
     pub fn telemetry(&self) -> Signal<DynamicTelemetry> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         inner
             .try_borrow()
             .map(|state: Ref<'_, DynamicHubState>| state.telemetry_signal)
@@ -1770,7 +1783,7 @@ impl DynamicUpdateHub {
     /// - `Signal<Option<DynamicActionEvent>>` - Reactive latest action signal.
     #[must_use]
     pub fn last_action(&self) -> Signal<Option<DynamicActionEvent>> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         inner
             .try_borrow()
             .map(|state: Ref<'_, DynamicHubState>| state.last_action)
@@ -1791,7 +1804,7 @@ impl DynamicUpdateHub {
     #[must_use]
     pub fn mount_component_or_fallback(&self, id: &str, node_id: &DynamicSlotFallback) -> NodeId {
         let key: &str = id.trim();
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         let native_builder: Option<DynamicSlotFallback> = if let Ok(state) = inner.try_borrow() {
             match state
                 .components
@@ -1839,7 +1852,7 @@ impl DynamicUpdateHub {
         } else {
             owned_key.as_str()
         };
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         let native_builder: Option<Rc<dyn Fn() -> NodeId>> = if let Ok(state) = inner.try_borrow() {
             match state
                 .pages
@@ -1890,7 +1903,7 @@ impl DynamicUpdateHub {
         CallbackFn: FnOnce(&DynamicHubState) -> ReturnValue,
         ReturnValue: Default,
     {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         match inner.try_borrow() {
             Ok(guard) => operation(&guard),
             Err(_) => ReturnValue::default(),
@@ -1911,7 +1924,7 @@ impl DynamicUpdateHub {
     where
         CallbackFn: FnOnce(&mut DynamicHubState) -> ReturnValue,
     {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         if let Ok(mut guard) = inner.try_borrow_mut() {
             return operation(&mut guard);
         }
@@ -1924,6 +1937,12 @@ impl DynamicUpdateHub {
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
             action_handlers: Vec::new(),
+            hot_update_worker: None,
+            hot_update_cache_dir: None,
+            hot_update_sandbox: WasmSandboxConfig::default(),
+            deferred_hot_candidate: None,
+            hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
+            hot_update_connected: false,
             runtime_epoch: current_runtime_epoch(),
         };
         operation(&mut fallback)

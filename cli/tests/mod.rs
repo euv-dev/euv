@@ -5,14 +5,14 @@ use euv_core::{
     ActivationReport, App, AppConfig, ArtifactKind, BlobArtifact, BusinessCommand,
     BusinessStateStore, CommandOutcome, Context, DefaultStateMigrator, DeliveryChannelMode,
     DynamicNodeSpec, DynamicPageUpdate, DynamicReleaseRuntime, DynamicUpdateBundle,
-    DynamicUpdateHub, FrameStats, HarmonyPlatform, HeadlessPlatform, HotUpdateProxyConfig,
-    InteractionSafePoint, Length, MiniAppPlatform, NodeId, PlatformBackend, ProductCardContract,
-    ProductCardEvent, ProductCardProps, QuickAppPlatform, ReleaseManifest, RenderConfig,
-    RouteManifest, RoutePinHandle, SafeAreaInsets, SceneTree, SlotKey, Style, TerminalHostMode,
-    TerminalPlatform, UpdateClientConfig, UpdateWorkerHandle, WasmSandboxConfig, WearablePlatform,
-    WindowConfig, current_context, encode_proxy_basic_auth, mount_dynamic_page_slot,
-    mount_dynamic_slot, mount_plain_text_str, render_static_plain_text, reset_reactive_runtime,
-    start_updates,
+    DynamicUpdateHub, FrameStats, HarmonyPlatform, HeadlessPlatform, HotUpdateLiveStatus,
+    HotUpdateProxyConfig, InteractionSafePoint, Length, MiniAppPlatform, NodeId, PlatformBackend,
+    PreparedReleaseCandidate, ProductCardContract, ProductCardEvent, ProductCardProps,
+    QuickAppPlatform, ReleaseManifest, RenderConfig, RouteManifest, RoutePinHandle, SafeAreaInsets,
+    SceneTree, SlotKey, Style, TerminalHostMode, TerminalPlatform, UpdateClientConfig,
+    UpdateWorkerHandle, WasmSandboxConfig, WearablePlatform, WindowConfig, current_context,
+    encode_proxy_basic_auth, mount_dynamic_page_slot, mount_dynamic_slot, mount_plain_text_str,
+    render_static_plain_text, reset_reactive_runtime, start_updates,
 };
 #[cfg(feature = "update-server")]
 use serde_json::{Value, json};

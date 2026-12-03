@@ -25,6 +25,14 @@ impl EuvModal {
         let Self { title, .. } = self;
         let title_owned: String = title.clone();
         let init_open: bool = open.get_untracked();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
+        let init_safe_pad: Edges = Edges::new(
+            init_safe.get_top().max(0.0),
+            init_safe.get_right().max(0.0),
+            init_safe.get_bottom().max(0.0),
+            init_safe.get_left().max(0.0),
+        );
         let mut dialog: NodeId = NodeId::default();
         let mut title_node: NodeId = NodeId::default();
         let portal_secondary_style: Style = style! {
@@ -32,6 +40,7 @@ impl EuvModal {
             Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             Width(Length::Percent(100.0))
             Height(Length::Percent(100.0))
+            Padding(init_safe_pad)
             JustifyContent::Center
             AlignItems::Center
             Background(theme_palette.get_overlay())
@@ -43,7 +52,7 @@ impl EuvModal {
         let column_style: Style = style! {
             Width(Length::Percent(92.0))
             MaxWidth(Length::Px(460.0))
-            MaxHeight(Length::Percent(88.0))
+            MaxHeight(Length::Percent(82.0))
             Padding(Edges::all(SPACE_XL))
             Gap(SPACE_MD)
             Background(card_s.get_bg())
@@ -93,11 +102,30 @@ impl EuvModal {
         }
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
+        let handle_safe: SceneHandle = handle.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
+            let _: Effect = Effect::new(move || {
+                let safe_area: SafeAreaInsets = safe_sig.get();
+                let next_pad: Edges = Edges::new(
+                    safe_area.get_top().max(0.0),
+                    safe_area.get_right().max(0.0),
+                    safe_area.get_bottom().max(0.0),
+                    safe_area.get_left().max(0.0),
+                );
+                handle_safe.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(backdrop) {
+                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                            tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             let _: Effect = Effect::new(move || {
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let prev_key: ThemeKey = prev_theme.replace(tok.key());

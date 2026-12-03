@@ -462,6 +462,181 @@ impl UpdateStore {
         Ok(report)
     }
 
+    /// Validates, wraps into a transitive-hash-closed `ReleaseManifest`, signs, and atomically publishes a raw `.json` `DynamicNodeSpec` or `.wasm` binary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical project identifier.
+    /// - `&str` - Release channel name.
+    /// - `Option<&str>` - Optional target route path to update.
+    /// - `Option<&str>` - Optional target component slot identifier to update.
+    /// - `&[u8]` - Raw artifact bytes (auto-detected `.wasm` binary or JSON `DynamicNodeSpec`).
+    /// - `&[u8]` - Offline HMAC-SHA256 signing secret bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<PublishReport>` - Atomic publish summary triggering live SSE broadcast.
+    pub fn publish_artifact_direct(
+        &self,
+        project: &str,
+        channel: &str,
+        route: Option<&str>,
+        slot: Option<&str>,
+        artifact_bytes: &[u8],
+        signing_key: &[u8],
+    ) -> io::Result<PublishReport> {
+        validate_store_identifier(project)?;
+        validate_store_identifier(channel)?;
+        if artifact_bytes.is_empty() {
+            return Err(Error::new(ErrorKind::InvalidData, ERR_PUSH_INVALID_SPEC));
+        }
+        let is_wasm: bool = artifact_bytes.starts_with(WASM_BINARY_MAGIC);
+        let (kind, delivery_mode, entrypoint): (ArtifactKind, DeliveryChannelMode, String) =
+            if is_wasm {
+                let sandbox: WasmSandboxConfig = WasmSandboxConfig::default();
+                let parsed: WasmParsedModule = parse_wasm_binary(artifact_bytes, &sandbox)
+                    .map_err(|err: WasmDynamicError| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            format!("{ERR_PUSH_INVALID_WASM}: {err}"),
+                        )
+                    })?;
+                let abi_out: WasmExecutionOutput =
+                    execute_wasm_export(&parsed, WASM_EXPORT_ABI, &[], &sandbox).map_err(
+                        |err: WasmDynamicError| {
+                            Error::new(
+                                ErrorKind::InvalidData,
+                                format!("{ERR_PUSH_INVALID_WASM}: {err}"),
+                            )
+                        },
+                    )?;
+                let mod_abi: u32 = abi_out.get_return_value().max(0) as u32;
+                if mod_abi != DYNAMIC_HOST_ABI_V1 {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!(
+                            "{ERR_PUSH_INVALID_WASM}: ABI v{mod_abi} != host v{DYNAMIC_HOST_ABI_V1}"
+                        ),
+                    ));
+                }
+                if !parsed.get_exports().contains_key(WASM_EXPORT_RENDER) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!("{ERR_PUSH_INVALID_WASM}: missing `{WASM_EXPORT_RENDER}` export"),
+                    ));
+                }
+                (
+                    ArtifactKind::WasmComponent,
+                    DeliveryChannelMode::WasmComponent,
+                    WASM_EXPORT_RENDER.to_string(),
+                )
+            } else {
+                let text: &str = from_utf8(artifact_bytes)
+                    .map_err(|_| Error::new(ErrorKind::InvalidData, ERR_PUSH_INVALID_SPEC))?;
+                let _: DynamicNodeSpec =
+                    from_str::<DynamicNodeSpec>(text).map_err(|err: serde_json::Error| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            format!("{ERR_PUSH_INVALID_SPEC}: {err}"),
+                        )
+                    })?;
+                (
+                    ArtifactKind::DeclarativeSpec,
+                    DeliveryChannelMode::DeclarativeData,
+                    String::new(),
+                )
+            };
+        let art_sha: String = sha256_hex(artifact_bytes);
+        let short_ver: String = format!("r{}", &art_sha[..8]);
+        let module_id: String = slot
+            .filter(|s: &&str| !s.trim().is_empty())
+            .unwrap_or(PUSH_ARTIFACT_MODULE_ID)
+            .to_string();
+        let art_key: String = format!("{module_id}@{short_ver}");
+        let mut artifact: BlobArtifact = BlobArtifact::new(
+            module_id,
+            short_ver,
+            art_sha.clone(),
+            artifact_bytes.len() as u64,
+            kind,
+        );
+        let _: &mut BlobArtifact = artifact
+            .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_entrypoint(entrypoint);
+        let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let _: Option<Vec<u8>> = blobs.insert(art_sha.clone(), artifact_bytes.to_vec());
+        let mut artifacts: BTreeMap<String, BlobArtifact> = BTreeMap::new();
+        let _: Option<BlobArtifact> = artifacts.insert(art_key.clone(), artifact);
+        let clean_route: Option<String> = route
+            .map(str::trim)
+            .filter(|r: &&str| !r.is_empty())
+            .map(str::to_string);
+        let clean_slot: Option<String> = slot
+            .map(str::trim)
+            .filter(|s: &&str| !s.is_empty())
+            .map(str::to_string);
+        let (target_route, update_page, target_slot): (String, bool, Option<String>) =
+            match (clean_route, clean_slot) {
+                (Some(r), Some(s)) => (r, true, Some(s)),
+                (Some(r), None) => (r, true, None),
+                (None, Some(s)) => (DEFAULT_UPDATE_ROUTE.to_string(), false, Some(s)),
+                (None, None) => (
+                    DEFAULT_UPDATE_ROUTE.to_string(),
+                    true,
+                    Some(DEFAULT_UPDATE_SLOT.to_string()),
+                ),
+            };
+        let mut transitive_hashes: BTreeSet<String> = BTreeSet::new();
+        let _: bool = transitive_hashes.insert(art_sha);
+        let entry_module_key: String = if update_page {
+            art_key.clone()
+        } else {
+            let marker_sha: String = sha256_hex(SLOT_CONTAINER_MARKER_BYTES);
+            let marker_key: String = format!("{SLOT_CONTAINER_MODULE_ID}@1");
+            let mut marker_art: BlobArtifact = BlobArtifact::new(
+                SLOT_CONTAINER_MODULE_ID.to_string(),
+                "1".to_string(),
+                marker_sha.clone(),
+                SLOT_CONTAINER_MARKER_BYTES.len() as u64,
+                ArtifactKind::AssetBundle,
+            );
+            let _: &mut BlobArtifact = marker_art
+                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+            let _: Option<Vec<u8>> =
+                blobs.insert(marker_sha.clone(), SLOT_CONTAINER_MARKER_BYTES.to_vec());
+            let _: Option<BlobArtifact> = artifacts.insert(marker_key.clone(), marker_art);
+            let _: bool = transitive_hashes.insert(marker_sha);
+            marker_key
+        };
+        let mut route_manifest: RouteManifest =
+            RouteManifest::new(target_route.clone(), entry_module_key);
+        if let Some(slot_id) = target_slot {
+            let mut bindings: BTreeMap<String, String> = BTreeMap::new();
+            let _: Option<String> = bindings.insert(slot_id, art_key);
+            let _: &mut RouteManifest = route_manifest.set_slot_bindings(bindings);
+        }
+        let _: &mut RouteManifest = route_manifest.set_transitive_hashes(transitive_hashes);
+        let mut routes: BTreeMap<String, RouteManifest> = BTreeMap::new();
+        let _: Option<RouteManifest> = routes.insert(target_route, route_manifest);
+        let track: String = default_track_for(DYNAMIC_HOST_ABI_V1, delivery_mode);
+        let mut manifest: ReleaseManifest = ReleaseManifest::new(
+            DYNAMIC_MANIFEST_SCHEMA_V1,
+            project.to_string(),
+            channel.to_string(),
+            track,
+            0,
+            delivery_mode,
+        );
+        let _: &mut ReleaseManifest = manifest
+            .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_artifacts(artifacts)
+            .set_routes(routes);
+        self.publish_direct(manifest, &blobs, signing_key)
+    }
+
     /// Executes a monotonic rollback by signing a NEW release sequence pointing back to `target_release_seq`'s blobs (Sec 11.3).
     ///
     /// # Arguments
@@ -600,6 +775,11 @@ impl UpdateStore {
                 candidate_seqs.push(ptr.get_active_release_seq());
             }
         }
+        if let Some(active_ptr) = self.read_channel_pointer(project, channel)?
+            && !candidate_seqs.contains(&active_ptr.get_active_release_seq())
+        {
+            candidate_seqs.push(active_ptr.get_active_release_seq());
+        }
         let inferred_track: String =
             default_track_for(negotiation.get_host_abi(), negotiation.get_delivery_mode());
         let inferred_path: PathBuf = tracks_dir.join(format!("{inferred_track}{EXT_JSON_DOT}"));
@@ -609,11 +789,6 @@ impl UpdateStore {
             && !candidate_seqs.contains(&ptr.get_active_release_seq())
         {
             candidate_seqs.push(ptr.get_active_release_seq());
-        }
-        if let Some(active_ptr) = self.read_channel_pointer(project, channel)?
-            && !candidate_seqs.contains(&active_ptr.get_active_release_seq())
-        {
-            candidate_seqs.push(active_ptr.get_active_release_seq());
         }
         if candidate_seqs.is_empty() {
             return Err(Error::new(

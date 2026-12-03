@@ -941,6 +941,67 @@ impl App {
         self.get_context().app_state_signal()
     }
 
+    /// Connects the application's `DynamicUpdateHub` to a live hot-update server so `App::step_frame()` automatically applies verified OTA releases at safe frame boundaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance.
+    /// - `UpdateClientConfig` - Hot-update server, proxy, verification key, delivery mode, and cache settings.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), DynamicReleaseError>` - `Ok(())` once the background hot-update worker is active.
+    pub fn enable_hot_updates(
+        &mut self,
+        config: UpdateClientConfig,
+    ) -> Result<(), DynamicReleaseError> {
+        self.get_dynamic_hub().connect_hot_updates(config)
+    }
+
+    /// Disconnects any active hub-managed hot-update worker on this application.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance.
+    pub fn disable_hot_updates(&mut self) {
+        self.get_dynamic_hub().disconnect_hot_updates();
+    }
+
+    /// Non-blockingly polls the hub-managed hot-update worker at the frame boundary, deferring swaps during active gestures or scroll inertia.
+    ///
+    /// Fast-paths on a single `AtomicBool::load` (`< 1 ns`, zero locks, zero heap allocations) during all steady-state frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    fn poll_hot_updates_if_connected(&mut self) {
+        let hub: &DynamicUpdateHub = self.get_dynamic_hub();
+        if !hub.needs_hot_update_poll() {
+            return;
+        }
+        let vel: Point = self.get_scroll_velocity();
+        let smooth: Point = self.get_smooth_scroll_pending();
+        let scroll_moving: bool =
+            vel.get_x().hypot(vel.get_y()) > 1.5 || smooth.get_x().hypot(smooth.get_y()) > 0.05;
+        let has_text_select: bool = {
+            let Self {
+                text_selecting_node,
+                ..
+            } = &*self;
+            text_selecting_node.is_some()
+        };
+        let active_gesture: bool = self.get_touch_dragging()
+            || self.get_scrollbar_dragging()
+            || has_text_select
+            || scroll_moving;
+        let mut boundary: InteractionSafePoint = InteractionSafePoint::default();
+        let _: &mut InteractionSafePoint = boundary.set_active_gesture(active_gesture);
+        if let Ok(Some(_)) = hub.poll_hot_updates_at_safe_boundary(&boundary) {
+            self.set_pending_full_damage(FullRedrawReason::Forced);
+        }
+    }
+
     /// Returns the reactive `Signal<SafeAreaInsets>` tracking OS status-bar, notch, and Atomic/Dynamic Island insets.
     ///
     /// # Arguments
@@ -2513,6 +2574,7 @@ impl App {
         if self.get_background_frozen() {
             return Ok(self.record_background_frozen_frame(input_us));
         }
+        self.poll_hot_updates_if_connected();
         self.flush_reactive_and_scene_updates();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;

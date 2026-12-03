@@ -1072,6 +1072,139 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
     }
 }
 
+/// Decodes minimal URL percent-encoding (`%XX` and `+`) inside `euv://hot-update?...` query parameters.
+///
+/// # Arguments
+///
+/// - `&str` - Raw query parameter value.
+///
+/// # Returns
+///
+/// - `String` - Decoded UTF-8 parameter string.
+fn decode_hot_update_query_value(raw: &str) -> String {
+    let bytes: &[u8] = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' && idx + 2 < bytes.len() {
+            let h1: Option<u8> = (bytes[idx + 1] as char).to_digit(16).map(|v: u32| v as u8);
+            let h2: Option<u8> = (bytes[idx + 2] as char).to_digit(16).map(|v: u32| v as u8);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push((a << 4) | b);
+                idx += 3;
+                continue;
+            }
+        } else if bytes[idx] == b'+' {
+            out.push(b' ');
+            idx += 1;
+            continue;
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Automatically restores offline cached hot updates and connects the live SSE worker on native startup when configured by environment variables.
+///
+/// # Arguments
+///
+/// - `&DynamicUpdateHub` - Shared application dynamic update hub.
+pub(crate) fn bootstrap_showcase_hot_updates(hub: &DynamicUpdateHub) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let has_server_env: bool = env::var(ENV_EUV_UPDATE_URL)
+            .ok()
+            .is_some_and(|v: String| !v.trim().is_empty());
+        let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+        let has_cache_dir: bool = env_cfg.cache_dir_path().is_some();
+        if !has_server_env && !has_cache_dir {
+            return;
+        }
+        let client_cfg: UpdateClientConfig = env_cfg.to_client_config(
+            DYNAMIC_PROXY_PROJECT.to_string(),
+            WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+        );
+        if has_server_env {
+            let _: Result<(), DynamicReleaseError> = hub.connect_hot_updates(client_cfg);
+        } else {
+            let _: Result<Option<PreparedReleaseCandidate>, DynamicReleaseError> =
+                hub.restore_cached_hot_updates(&client_cfg);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: &DynamicUpdateHub = hub;
+    }
+}
+
+/// Applies a live `euv://hot-update?server=...&proxy=...&channel=...&open=1` deep link to `hub`, returning whether `/dynamic` should be opened.
+///
+/// # Arguments
+///
+/// - `&DynamicUpdateHub` - Shared application dynamic update hub.
+/// - `&str` - Raw query string following `?`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the deep link requested navigating to `/dynamic`.
+pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) -> bool {
+    let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    let mut server: Option<String> = None;
+    let mut proxy: Option<String> = env_cfg.proxy_url_str().map(str::to_string);
+    let mut channel: String = env_cfg.get_channel().clone();
+    let mut open_dynamic: bool = false;
+    for pair in query.split('&') {
+        let Some((raw_k, raw_v)) = pair.split_once('=') else {
+            continue;
+        };
+        let key: &str = raw_k.trim();
+        let val: String = decode_hot_update_query_value(raw_v.trim());
+        if key == DEEP_LINK_PARAM_SERVER {
+            let trimmed: &str = val.trim();
+            if trimmed.is_empty() {
+                server = Some(String::new());
+            } else {
+                server = Some(trimmed.to_string());
+            }
+        } else if key == DEEP_LINK_PARAM_PROXY {
+            let trimmed: &str = val.trim();
+            proxy = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        } else if key == DEEP_LINK_PARAM_CHANNEL && !val.trim().is_empty() {
+            channel = val.trim().to_string();
+        } else if key == DEEP_LINK_PARAM_OPEN {
+            open_dynamic = val == "1" || val.eq_ignore_ascii_case(DEEP_LINK_TRUE_VALUE);
+        }
+    }
+    if let Some(srv) = server {
+        if srv.is_empty() {
+            hub.disconnect_hot_updates();
+            return open_dynamic;
+        }
+        let cfg: HotUpdateProxyConfig =
+            HotUpdateProxyConfig::new(srv, proxy, None, channel, true, DEFAULT_POLL_FALLBACK_SECS)
+                .with_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
+        let client_cfg: UpdateClientConfig = cfg.to_client_config(
+            DYNAMIC_PROXY_PROJECT.to_string(),
+            WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+        );
+        let _: Result<(), DynamicReleaseError> = hub.connect_hot_updates(client_cfg);
+    } else if !hub.is_hot_updates_connected() {
+        let client_cfg: UpdateClientConfig = env_cfg.to_client_config(
+            DYNAMIC_PROXY_PROJECT.to_string(),
+            WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+        );
+        let _: Result<(), DynamicReleaseError> = hub.connect_hot_updates(client_cfg);
+    } else {
+        let _: bool = hub.request_hot_update_reconcile();
+    }
+    open_dynamic
+}
+
 /// Reads a persisted hot-update preference from browser `localStorage` on `wasm32`.
 ///
 /// # Arguments
@@ -1085,7 +1218,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
 fn read_hot_update_storage(key: &str) -> Option<String> {
     window()
         .and_then(|win: Window| win.local_storage().ok().flatten())
-        .and_then(|storage: web_sys::Storage| storage.get_item(key).ok().flatten())
+        .and_then(|storage: Storage| storage.get_item(key).ok().flatten())
         .map(|val: String| val.trim().to_string())
         .filter(|val: &String| !val.is_empty())
 }
@@ -1108,6 +1241,191 @@ fn write_hot_update_storage(key: &str, value: &str) {
     }
 }
 
+/// Executes a CORS browser `fetch()` request on `wasm32` and validates an HTTP 2xx response.
+///
+/// # Arguments
+///
+/// - `&str` - Target HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<Response, String>` - Successful `Response` or formatted error string.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_web_response(url: &str) -> Result<Response, String> {
+    let win: Window = window().ok_or_else(|| WEB_OTA_ERR_NO_WINDOW.to_string())?;
+    let opts: RequestInit = RequestInit::new();
+    opts.set_mode(RequestMode::Cors);
+    let promise: Promise = win.fetch_with_str_and_init(url, &opts);
+    let resp_val: JsValue = JsFuture::from(promise)
+        .await
+        .map_err(|err: JsValue| format!("{WEB_OTA_ERR_FETCH}: {err:?}"))?;
+    let resp: Response = resp_val
+        .dyn_into::<Response>()
+        .map_err(|_| WEB_OTA_ERR_FETCH.to_string())?;
+    if !resp.ok() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    Ok(resp)
+}
+
+/// Fetches a UTF-8 response body over browser `fetch()` on `wasm32`.
+///
+/// # Arguments
+///
+/// - `&str` - Target HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Response text payload or error string.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_web_text(url: &str) -> Result<String, String> {
+    let resp: Response = fetch_web_response(url).await?;
+    let text_promise: Promise = resp
+        .text()
+        .map_err(|err: JsValue| format!("{WEB_OTA_ERR_FETCH}: {err:?}"))?;
+    let text_val: JsValue = JsFuture::from(text_promise)
+        .await
+        .map_err(|err: JsValue| format!("{WEB_OTA_ERR_FETCH}: {err:?}"))?;
+    text_val
+        .as_string()
+        .ok_or_else(|| WEB_OTA_ERR_FETCH.to_string())
+}
+
+/// Fetches raw binary bytes over browser `fetch()` on `wasm32`.
+///
+/// # Arguments
+///
+/// - `&str` - Target HTTP or HTTPS URL.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Raw response bytes or error string.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_web_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let resp: Response = fetch_web_response(url).await?;
+    let buf_promise: Promise = resp
+        .array_buffer()
+        .map_err(|err: JsValue| format!("{WEB_OTA_ERR_FETCH}: {err:?}"))?;
+    let buf_val: JsValue = JsFuture::from(buf_promise)
+        .await
+        .map_err(|err: JsValue| format!("{WEB_OTA_ERR_FETCH}: {err:?}"))?;
+    Ok(Uint8Array::new(&buf_val).to_vec())
+}
+
+/// Asynchronously fetches, HMAC-verifies, SHA-256-verifies, warms, and atomically applies the latest hot-update release in the browser on `wasm32`.
+///
+/// # Arguments
+///
+/// - `DynamicUpdateHub` - Target live dynamic update hub.
+/// - `HotUpdateProxyConfig` - Active browser hot-update URL and channel configuration.
+/// - `Signal<String>` - Live status detail message signal.
+#[cfg(target_arch = "wasm32")]
+fn spawn_web_hot_update_pull(
+    hub: DynamicUpdateHub,
+    cfg: HotUpdateProxyConfig,
+    detail_sig: Signal<String>,
+) {
+    spawn_local(async move {
+        let web_base: String = cfg.effective_web_base_url();
+        let channel: String = cfg.get_channel().clone();
+        let manifest_url: String = format!(
+            "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{channel}/manifest?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={DYNAMIC_HOST_ABI_V1}&mode={WEB_OTA_MODE_QUERY}"
+        );
+        let manifest_json: String = match fetch_web_text(&manifest_url).await {
+            Ok(text) => text,
+            Err(err) => {
+                let mut st: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+                let _: &mut HotUpdateLiveStatus = st.set_last_error(err.clone());
+                hub.update_hot_update_status(st);
+                let _: bool = detail_sig.set(format!("{WEB_OTA_ERR_MANIFEST}: {err}"));
+                return;
+            }
+        };
+        let manifest: ReleaseManifest = match parse_release_manifest_json(&manifest_json) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let msg: String = err.to_string();
+                let mut st: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+                let _: &mut HotUpdateLiveStatus = st.set_last_error(msg.clone());
+                hub.update_hot_update_status(st);
+                let _: bool = detail_sig.set(msg);
+                return;
+            }
+        };
+        let cur_seq: u64 = hub
+            .hot_update_status_signal()
+            .get_untracked()
+            .get_active_release_seq();
+        if manifest.get_release_seq() <= cur_seq {
+            let _: bool = detail_sig.set(format!(
+                "{WEB_OTA_UP_TO_DATE_PREFIX} v{cur_seq} ({channel})"
+            ));
+            return;
+        }
+        let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for sha in manifest.all_blob_hashes().into_iter() {
+            let blob_url: String = format!("{web_base}/v1/blobs/{sha}");
+            match fetch_web_bytes(&blob_url).await {
+                Ok(bytes) => {
+                    let _: Option<Vec<u8>> = blobs.insert(sha, bytes);
+                }
+                Err(err) => {
+                    let mut st: HotUpdateLiveStatus =
+                        hub.hot_update_status_signal().get_untracked();
+                    let _: &mut HotUpdateLiveStatus = st.set_last_error(err.clone());
+                    hub.update_hot_update_status(st);
+                    let _: bool = detail_sig.set(format!("{WEB_OTA_ERR_BLOB}: {err}"));
+                    return;
+                }
+            }
+        }
+        let client_cfg: UpdateClientConfig = cfg.to_client_config(
+            DYNAMIC_PROXY_PROJECT.to_string(),
+            WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+        );
+        let candidate: PreparedReleaseCandidate =
+            match prepare_verified_release_from_blobs(&client_cfg, &manifest_json, &blobs) {
+                Ok(cand) => cand,
+                Err(err) => {
+                    let msg: String = err.to_string();
+                    let mut st: HotUpdateLiveStatus =
+                        hub.hot_update_status_signal().get_untracked();
+                    let _: &mut HotUpdateLiveStatus = st.set_last_error(msg.clone());
+                    hub.update_hot_update_status(st);
+                    let _: bool = detail_sig.set(msg);
+                    return;
+                }
+            };
+        match hub.apply_prepared_release(&candidate) {
+            Ok(_) => {
+                let seq: u64 = candidate.get_manifest().get_release_seq();
+                let full_sha: String = candidate.get_manifest_sha256().clone();
+                let short_sha: String = full_sha.chars().take(12).collect::<String>();
+                let mut st: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+                let next_applied: u64 = st.get_applied_count().saturating_add(1);
+                let _: &mut HotUpdateLiveStatus = st
+                    .set_active_release_seq(seq)
+                    .set_active_manifest_sha256(full_sha)
+                    .set_applied_count(next_applied)
+                    .set_restored_from_cache(false)
+                    .set_pending_safe_boundary(false)
+                    .set_last_error(String::new());
+                hub.update_hot_update_status(st);
+                let _: bool = detail_sig.set(format!(
+                    "{WEB_OTA_APPLIED_PREFIX} v{seq} (sha256={short_sha}..)"
+                ));
+            }
+            Err(err) => {
+                let msg: String = err.to_string();
+                let mut st: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+                let _: &mut HotUpdateLiveStatus = st.set_last_error(msg.clone());
+                hub.update_hot_update_status(st);
+                let _: bool = detail_sig.set(msg);
+            }
+        }
+    });
+}
+
 /// Mounts the Proxy-Aware On-Device Hot Update control card connected to `euv update serve` + `DynamicUpdateHub`.
 ///
 /// # Arguments
@@ -1124,32 +1442,52 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
+    let hub: DynamicUpdateHub = state.get_dynamic_hub().clone();
+    let live_status_sig: Signal<HotUpdateLiveStatus> = hub.hot_update_status_signal();
+    let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
     let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    let cache_dir_opt: Option<PathBuf> = env_cfg.cache_dir_path().map(Path::to_path_buf);
     #[cfg(target_arch = "wasm32")]
-    let init_server: String = read_hot_update_storage(DYNAMIC_LS_SERVER_KEY)
-        .unwrap_or_else(|| env_cfg.get_server_url().clone());
+    let init_server: String = if !init_live.get_server_url().is_empty() {
+        init_live.get_server_url().clone()
+    } else {
+        read_hot_update_storage(DYNAMIC_LS_SERVER_KEY)
+            .unwrap_or_else(|| env_cfg.get_server_url().clone())
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let init_server: String = env_cfg.get_server_url().clone();
+    let init_server: String = if !init_live.get_server_url().is_empty() {
+        init_live.get_server_url().clone()
+    } else {
+        env_cfg.get_server_url().clone()
+    };
     #[cfg(target_arch = "wasm32")]
-    let init_proxy: String = read_hot_update_storage(DYNAMIC_LS_PROXY_KEY)
-        .or_else(|| env_cfg.proxy_url_str().map(str::to_string))
-        .unwrap_or_default();
+    let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
+        init_live.get_proxy_url().clone()
+    } else {
+        read_hot_update_storage(DYNAMIC_LS_PROXY_KEY)
+            .or_else(|| env_cfg.proxy_url_str().map(str::to_string))
+            .unwrap_or_default()
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let init_proxy: String = env_cfg
-        .proxy_url_str()
-        .map(str::to_string)
-        .unwrap_or_default();
-    let channel_name: String = env_cfg.get_channel().clone();
+    let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
+        init_live.get_proxy_url().clone()
+    } else {
+        env_cfg
+            .proxy_url_str()
+            .map(str::to_string)
+            .unwrap_or_default()
+    };
+    let channel_name: String = if !init_live.get_channel().is_empty() {
+        init_live.get_channel().clone()
+    } else {
+        env_cfg.get_channel().clone()
+    };
     let server_sig: Signal<String> = Signal::new(init_server);
     let proxy_sig: Signal<String> = Signal::new(init_proxy);
-    let connected_sig: Signal<bool> = Signal::new(false);
-    let version_sig: Signal<u64> = Signal::new(0);
-    let sha_sig: Signal<String> = Signal::new("none".to_string());
-    let detail_sig: Signal<String> = Signal::new(
-        "Idle — ready to connect via direct URL, reverse proxy, or HTTP forward proxy.".to_string(),
-    );
-    #[cfg(not(target_arch = "wasm32"))]
-    let worker_slot: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::new(RefCell::new(None));
+    let detail_sig: Signal<String> = Signal::new(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
+    #[cfg(target_arch = "wasm32")]
+    let web_sse_slot: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
+        Rc::new(RefCell::new(None));
     #[cfg(target_arch = "wasm32")]
     {
         let s_persist: Signal<String> = server_sig;
@@ -1162,48 +1500,15 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         });
     }
     let ch_toggle: String = channel_name.clone();
-    #[cfg(not(target_arch = "wasm32"))]
-    let worker_pull: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot);
-    let hub_pull: DynamicUpdateHub = state.get_dynamic_hub().clone();
+    let hub_pull: DynamicUpdateHub = hub.clone();
     let ch_pull: String = channel_name.clone();
+    let cache_pull: Option<PathBuf> = cache_dir_opt.clone();
     let on_pull_now = move |_: &UiEvent| {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Ok(guard) = worker_pull.try_borrow()
-                && let Some(handle) = guard.as_ref()
-            {
-                handle.request_reconcile();
-                match hub_pull.sync_from_worker(handle) {
-                    Ok(Some(cand)) => {
-                        let seq: u64 = cand.get_manifest().get_release_seq();
-                        let sha: String = cand
-                            .get_manifest_sha256()
-                            .chars()
-                            .take(12)
-                            .collect::<String>();
-                        let _: bool = version_sig.set_if_changed(seq);
-                        let _: bool = sha_sig.set_if_changed(sha.clone());
-                        let _: bool = detail_sig.set(format!(
-                            "Applied verified release v{seq} (sha256={sha}..) atomically!"
-                        ));
-                        return;
-                    }
-                    Ok(None) => {
-                        if let Some(err) = handle.last_error() {
-                            let _: bool =
-                                detail_sig.set(format!("Reconcile requested (last: {err})"));
-                        } else {
-                            let _: bool = detail_sig.set(format!(
-                                "Reconcile requested on channel `{ch_pull}` — up to date."
-                            ));
-                        }
-                        return;
-                    }
-                    Err(err) => {
-                        let _: bool = detail_sig.set(format!("Apply failed (rolled back): {err}"));
-                        return;
-                    }
-                }
+            if hub_pull.request_hot_update_reconcile() {
+                let _: bool = detail_sig.set(DYNAMIC_PROXY_RECONCILE_SENT_MSG.to_string());
+                return;
             }
             let srv: String = server_sig.get_untracked();
             let prx: String = proxy_sig.get_untracked();
@@ -1219,41 +1524,24 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 ch_pull.clone(),
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
+            )
+            .with_cache_dir(cache_pull.clone());
+            let client_cfg: UpdateClientConfig = config_spec.to_client_config(
+                DYNAMIC_PROXY_PROJECT.to_string(),
+                WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
             );
-            let mut transport: HttpReleaseTransport =
-                HttpReleaseTransport::new(config_spec.get_server_url().clone(), 1_500);
-            if let Some(proxy) = config_spec.proxy_url_str() {
-                let _: &mut HttpReleaseTransport = transport.set_proxy_url(Some(proxy.to_string()));
-            }
-            let neg: ClientNegotiation = ClientNegotiation::new(
-                DYNAMIC_PROTOCOL_VERSION_V1,
-                DYNAMIC_HOST_ABI_V1,
-                DeliveryChannelMode::DeclarativeData,
-            );
-            match transport.fetch_manifest(DYNAMIC_PROXY_PROJECT, config_spec.get_channel(), &neg) {
-                Ok(manifest) => {
-                    let seq: u64 = manifest.get_release_seq();
-                    let sha: String = manifest
-                        .manifest_sha256()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(12)
-                        .collect::<String>();
-                    let _: bool = version_sig.set_if_changed(seq);
-                    let _: bool = sha_sig.set_if_changed(sha.clone());
-                    let _: bool = detail_sig.set(format!(
-                        "Fetched manifest v{seq} (sha256={sha}..) from {}",
-                        config_spec.get_server_url()
-                    ));
+            match hub_pull.connect_hot_updates(client_cfg) {
+                Ok(()) => {
+                    let _: bool = detail_sig.set(DYNAMIC_PROXY_RECONCILE_SENT_MSG.to_string());
                 }
                 Err(err) => {
-                    let _: bool = detail_sig.set(format!("Manifest check failed: {err}"));
+                    let _: bool = detail_sig.set(err.to_string());
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&DynamicUpdateHub, &String) = (&hub_pull, &ch_pull);
+            let _: &Option<PathBuf> = &cache_pull;
             let srv: String = server_sig.get_untracked();
             let prx: String = proxy_sig.get_untracked();
             let prx_opt: Option<String> = if prx.trim().is_empty() {
@@ -1269,75 +1557,128 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
             );
-            let _: bool = detail_sig.set(format!(
-                "Checked {} (channel={})",
-                active_config.effective_web_base_url(),
-                active_config.get_channel()
-            ));
+            spawn_web_hot_update_pull(hub_pull.clone(), active_config, detail_sig);
         }
     };
-    let hub_rb: DynamicUpdateHub = state.get_dynamic_hub().clone();
+    let hub_rb: DynamicUpdateHub = hub.clone();
     let on_rollback_hot = move |_: &UiEvent| {
         let page_rb: bool = hub_rb.rollback_page(ROUTE_DYNAMIC_PANEL).is_ok();
         let comp_rb: bool = hub_rb.rollback_component(SLOT_PROMO_BANNER).is_ok();
         if page_rb || comp_rb {
-            let _: bool = {
-                if let Some(mut updated_value) = version_sig.try_get_untracked() {
-                    {
-                        let item_val: &mut u64 = &mut updated_value;
-                        *item_val = item_val.saturating_sub(1);
-                    }
-                    version_sig.set(updated_value)
-                } else {
-                    false
-                }
-            };
-            let _: bool = detail_sig.set("Rolled back active hot-update revision.".to_string());
+            let _: bool = detail_sig.set(DYNAMIC_PROXY_ROLLBACK_OK_MSG.to_string());
         } else {
-            let _: bool = detail_sig.set("No prior hot-update revision to roll back.".to_string());
+            let _: bool = detail_sig.set(DYNAMIC_PROXY_ROLLBACK_EMPTY_MSG.to_string());
         }
     };
     let ch_badge: String = channel_name;
     let status_badge_text = move || -> String {
-        let is_conn: bool = connected_sig.get();
-        let prx: String = proxy_sig.get();
-        let mode: &str = if !is_conn {
-            "Disconnected"
-        } else if prx.trim().is_empty() {
-            "Connected (Direct)"
+        let st: HotUpdateLiveStatus = live_status_sig.get();
+        let prx: String = if !st.get_proxy_url().is_empty() {
+            st.get_proxy_url().clone()
         } else {
-            "Connected (Proxy)"
+            proxy_sig.get()
+        };
+        let mode: &str = if !st.get_connected() {
+            if st.get_restored_from_cache() {
+                DYNAMIC_PROXY_MODE_OFFLINE_CACHE
+            } else {
+                DYNAMIC_PROXY_MODE_OFF
+            }
+        } else if !st.get_sse_live() {
+            if st.get_restored_from_cache() || st.get_active_release_seq() > 0 {
+                DYNAMIC_PROXY_MODE_OFFLINE_CACHE
+            } else {
+                DYNAMIC_PROXY_MODE_CONNECTING
+            }
+        } else if prx.trim().is_empty() {
+            DYNAMIC_PROXY_MODE_DIRECT
+        } else {
+            DYNAMIC_PROXY_MODE_PROXY
+        };
+        let ch: &str = if st.get_channel().is_empty() {
+            ch_badge.as_str()
+        } else {
+            st.get_channel().as_str()
+        };
+        let sha_short: String = if st.get_active_manifest_sha256().is_empty() {
+            DYNAMIC_PROXY_SHA_NONE.to_string()
+        } else {
+            st.get_active_manifest_sha256()
+                .chars()
+                .take(12)
+                .collect::<String>()
+        };
+        let cache_tag: &str = if st.get_restored_from_cache() {
+            DYNAMIC_PROXY_CACHE_TAG
+        } else {
+            ""
+        };
+        let defer_tag: &str = if st.get_pending_safe_boundary() {
+            DYNAMIC_PROXY_DEFERRED_TAG
+        } else {
+            ""
         };
         format!(
-            "State: {mode} | Channel: {ch_badge} | Version: v{} | SHA-256: {}",
-            version_sig.get(),
-            sha_sig.get()
+            "State: {mode} | Channel: {ch} | Version: v{} | SHA-256: {sha_short}{cache_tag}{defer_tag}",
+            st.get_active_release_seq()
         )
     };
-    let detail_text = move || -> String { detail_sig.get() };
-    #[cfg(not(target_arch = "wasm32"))]
-    let worker_slot_slot: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot);
+    let detail_text = move || -> String {
+        let st: HotUpdateLiveStatus = live_status_sig.get();
+        if st.get_active_release_seq() > 0 {
+            let short_sha: String = st
+                .get_active_manifest_sha256()
+                .chars()
+                .take(12)
+                .collect::<String>();
+            let cache_note: &str = if st.get_restored_from_cache() {
+                DYNAMIC_PROXY_CACHE_TAG
+            } else {
+                ""
+            };
+            return format!(
+                "Active verified release v{} (sha256={short_sha}.., applied={}{cache_note})",
+                st.get_active_release_seq(),
+                st.get_applied_count()
+            );
+        }
+        if !st.get_last_error().is_empty() {
+            return st.get_last_error().clone();
+        }
+        if st.get_sse_live() {
+            return DYNAMIC_PROXY_WAITING_RELEASE_MSG.to_string();
+        }
+        detail_sig.get()
+    };
+    let hub_slot: DynamicUpdateHub = hub;
     let ch_slot: String = ch_toggle;
+    let cache_slot: Option<PathBuf> = cache_dir_opt;
+    #[cfg(target_arch = "wasm32")]
+    let web_sse_btn: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
+        Rc::clone(&web_sse_slot);
     let connect_btn_slot = move || -> Vec<NodeId> {
-        let is_conn: bool = connected_sig.get();
+        let is_conn: bool = live_status_sig.get().get_connected();
         let label: String = if is_conn {
             DYNAMIC_PROXY_BTN_DISCONNECT.to_string()
         } else {
             DYNAMIC_PROXY_BTN_CONNECT.to_string()
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let w_cb: Rc<RefCell<Option<UpdateWorkerHandle>>> = Rc::clone(&worker_slot_slot);
+        let hub_cb: DynamicUpdateHub = hub_slot.clone();
         let ch_cb: String = ch_slot.clone();
+        let cache_cb: Option<PathBuf> = cache_slot.clone();
+        #[cfg(target_arch = "wasm32")]
+        let sse_cb: Rc<RefCell<Option<(EventSource, Closure<dyn FnMut(MessageEvent)>)>>> =
+            Rc::clone(&web_sse_btn);
         let on_toggle_click = move |_: &UiEvent| {
-            if connected_sig.get_untracked() {
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Ok(mut guard) = w_cb.try_borrow_mut()
-                    && let Some(mut handle) = guard.take()
+            if live_status_sig.get_untracked().get_connected() {
+                #[cfg(target_arch = "wasm32")]
+                if let Ok(mut guard) = sse_cb.try_borrow_mut()
+                    && let Some((es, _)) = guard.take()
                 {
-                    handle.stop();
+                    es.close();
                 }
-                let _: bool = connected_sig.set_if_changed(false);
-                let _: bool = detail_sig.set("Disconnected from live SSE feed.".to_string());
+                hub_cb.disconnect_hot_updates();
+                let _: bool = detail_sig.set(DYNAMIC_PROXY_DISCONNECTED_MSG.to_string());
                 return;
             }
             let srv: String = server_sig.get_untracked();
@@ -1354,48 +1695,81 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 ch_cb.clone(),
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
-            );
+            )
+            .with_cache_dir(cache_cb.clone());
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let mut client_cfg: UpdateClientConfig = config_spec_primary.to_client_config(
+                let client_cfg: UpdateClientConfig = config_spec_primary.to_client_config(
                     DYNAMIC_PROXY_PROJECT.to_string(),
                     WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
                 );
-                let _: &mut UpdateClientConfig =
-                    client_cfg.set_delivery_mode(DeliveryChannelMode::DeclarativeData);
-                match start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None) {
-                    Ok(handle) => {
-                        if let Ok(mut guard) = w_cb.try_borrow_mut() {
-                            if let Some(mut prev) = guard.take() {
-                                prev.stop();
-                            }
-                            *guard = Some(handle);
-                        }
-                        let _: bool = connected_sig.set_if_changed(true);
-                        let via: &str = if prx_opt.is_some() { "proxy" } else { "direct" };
+                match hub_cb.connect_hot_updates(client_cfg) {
+                    Ok(()) => {
                         let _: bool = detail_sig.set(format!(
-                            "Connected SSE ({via}) -> {}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events",
+                            "{}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events",
                             config_spec_primary.get_server_url()
                         ));
                     }
                     Err(err) => {
-                        let _: bool = detail_sig.set(format!("SSE start error: {err}"));
+                        let _: bool = detail_sig.set(err.to_string());
                     }
                 }
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: bool = connected_sig.set_if_changed(true);
                 let web_base: String = config_spec_primary.effective_web_base_url();
-                let _: bool = detail_sig.set(format!(
-                    "Browser SSE configured -> {web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events"
-                ));
+                let events_url: String = format!(
+                    "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={DYNAMIC_HOST_ABI_V1}&mode={WEB_OTA_MODE_QUERY}"
+                );
+                match EventSource::new(&events_url) {
+                    Ok(es) => {
+                        let hub_ev: DynamicUpdateHub = hub_cb.clone();
+                        let cfg_ev: HotUpdateProxyConfig = config_spec_primary.clone();
+                        let on_release: Closure<dyn FnMut(MessageEvent)> =
+                            Closure::new(move |_: MessageEvent| {
+                                spawn_web_hot_update_pull(
+                                    hub_ev.clone(),
+                                    cfg_ev.clone(),
+                                    detail_sig,
+                                );
+                            });
+                        let _: Result<(), JsValue> = es.add_event_listener_with_callback(
+                            SSE_EVENT_RELEASE_ACTIVATED,
+                            on_release.as_ref().unchecked_ref(),
+                        );
+                        if let Ok(mut guard) = sse_cb.try_borrow_mut() {
+                            if let Some((prev_es, _)) = guard.take() {
+                                prev_es.close();
+                            }
+                            *guard = Some((es, on_release));
+                        }
+                        let mut st: HotUpdateLiveStatus = live_status_sig.get_untracked();
+                        let _: &mut HotUpdateLiveStatus = st
+                            .set_connected(true)
+                            .set_sse_live(true)
+                            .set_server_url(config_spec_primary.get_server_url().clone())
+                            .set_proxy_url(prx_opt.unwrap_or_default())
+                            .set_channel(ch_cb.clone())
+                            .set_last_error(String::new());
+                        hub_cb.update_hot_update_status(st);
+                        let _: bool =
+                            detail_sig.set(format!("{WEB_OTA_SSE_CONNECTED_PREFIX} {events_url}"));
+                        spawn_web_hot_update_pull(hub_cb.clone(), config_spec_primary, detail_sig);
+                    }
+                    Err(err) => {
+                        let _: bool = detail_sig.set(format!("{WEB_OTA_SSE_ERR_PREFIX} {err:?}"));
+                    }
+                }
             }
+        };
+        let btn_fill: Style = style! {
+            Width(Length::Percent(100.0))
         };
         let node_id: NodeId = view! {
             EuvButton {
                 label: label
                 tokens: tokens
+                style: btn_fill
                 on_click: on_toggle_click
             }
         };
@@ -1407,7 +1781,28 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         Overflow::Hidden
     };
     let row_style: Style = style! {
+        FlexGrow(1.0)
+        MinWidth(Length::Px(0.0))
         AlignItems::Center
+    };
+    let live_slot_label_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(11.5)
+        FontWeight::SemiBold
+        TextColor(palette.get_muted_foreground())
+    };
+    let live_slot_box_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_sm())
+        Overflow::Hidden
+    };
+    let live_slot_text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        FontSize(12.5)
+        TextColor(palette.get_foreground())
     };
     let column_secondary_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -1437,6 +1832,31 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             subtitle: DYNAMIC_PROXY_CARD_SUB
             column {
                 style: column_style
+                text {
+                    style: live_slot_label_style
+                    { DYNAMIC_PROXY_LIVE_SLOT_LABEL }
+                }
+                slot {
+                    id: SLOT_PROMO_BANNER
+                    column {
+                        style: live_slot_box_style
+                        text {
+                            style: live_slot_text_style
+                            { DYNAMIC_SLOT_BANNER_FALLBACK }
+                        }
+                    }
+                }
+                column {
+                    style: column_secondary_style
+                    text {
+                        style: text_style
+                        { status_badge_text }
+                    }
+                    text {
+                        style: text_secondary_style
+                        { detail_text }
+                    }
+                }
                 EuvInput {
                     value: server_sig
                     placeholder: DYNAMIC_PROXY_SERVER_PLACEHOLDER
@@ -1463,17 +1883,6 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                         tokens: tokens
                         outline()
                         on_click: on_rollback_hot
-                    }
-                }
-                column {
-                    style: column_secondary_style
-                    text {
-                        style: text_style
-                        { status_badge_text }
-                    }
-                    text {
-                        style: text_secondary_style
-                        { detail_text }
                     }
                 }
             }
@@ -1507,9 +1916,9 @@ pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId 
             subtitle: DYNAMIC_SUBTITLE.to_string()
             tokens: tokens
             { proxy_card }
+            { slots_grid }
             { wasm_grid }
             { fault_card }
-            { slots_grid }
         }
     }
 }

@@ -87,6 +87,10 @@ where
     }
     let server_url: String = lookup_non_empty(&get_var, ENV_EUV_UPDATE_URL)
         .unwrap_or_else(|| DEFAULT_HOT_UPDATE_SERVER_URL.to_string());
+    let channel: String = lookup_non_empty(&get_var, ENV_EUV_UPDATE_CHANNEL)
+        .unwrap_or_else(|| DEFAULT_HOT_UPDATE_CHANNEL.to_string());
+    let cache_dir: Option<PathBuf> =
+        lookup_non_empty(&get_var, ENV_EUV_UPDATE_CACHE_DIR).map(PathBuf::from);
     let proxy_url: Option<String> = lookup_non_empty(&get_var, ENV_EUV_PROXY_URL)
         .or_else(|| lookup_non_empty(&get_var, ENV_HTTPS_PROXY))
         .or_else(|| lookup_non_empty(&get_var, ENV_HTTP_PROXY))
@@ -96,10 +100,11 @@ where
         server_url,
         proxy_url,
         None,
-        DEFAULT_HOT_UPDATE_CHANNEL.to_string(),
+        channel,
         true,
         DEFAULT_POLL_FALLBACK_SECS,
     )
+    .with_cache_dir(cache_dir)
 }
 
 /// Resolves a `HotUpdateProxyConfig` from standard process environment variables (`EUV_UPDATE_URL`, `EUV_PROXY_URL`, `HTTPS_PROXY`, `HTTP_PROXY`).
@@ -135,29 +140,90 @@ pub fn start_updates(
     migrator: Arc<dyn StateMigrator>,
     initial_manifest: Option<ReleaseManifest>,
 ) -> Result<UpdateWorkerHandle, DynamicReleaseError> {
-    let initial_seq: u64 = initial_manifest
+    start_updates_with_attention(
+        config,
+        migrator,
+        initial_manifest,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+/// Starts the dedicated background `UpdateWorker` thread bound to a shared lock-free `ui_attention_flag`.
+///
+/// # Arguments
+///
+/// - `UpdateClientConfig` - Client connection, negotiation, verification key, and budget configuration.
+/// - `Arc<dyn StateMigrator>` - Pure background state migrator.
+/// - `Option<ReleaseManifest>` - Optional currently active built-in or cached manifest baseline.
+/// - `Arc<AtomicBool>` - Lock-free attention flag set ONLY when a new candidate arrives or error state transitions.
+///
+/// # Returns
+///
+/// - `Result<UpdateWorkerHandle, DynamicReleaseError>` - Running handle with non-blocking candidate mailbox.
+pub(crate) fn start_updates_with_attention(
+    config: UpdateClientConfig,
+    migrator: Arc<dyn StateMigrator>,
+    initial_manifest: Option<ReleaseManifest>,
+    ui_attention_flag: Arc<AtomicBool>,
+) -> Result<UpdateWorkerHandle, DynamicReleaseError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let restored_pair: Option<PersistedReleaseRestore> = if initial_manifest.is_none() {
+        load_persisted_release_with_blobs(&config)
+    } else {
+        None
+    };
+    #[cfg(target_arch = "wasm32")]
+    let restored_pair: Option<PersistedReleaseRestore> = None;
+    let seed_manifest: Option<ReleaseManifest>;
+    let seed_blobs: HashMap<String, Arc<Vec<u8>>>;
+    let restored_candidate: Option<PreparedReleaseCandidate>;
+    match restored_pair {
+        Some(restored) => {
+            seed_manifest = Some(restored.candidate.get_manifest().clone());
+            seed_blobs = restored.blobs;
+            restored_candidate = Some(restored.candidate);
+        }
+        None => {
+            seed_manifest = initial_manifest;
+            seed_blobs = HashMap::new();
+            restored_candidate = None;
+        }
+    }
+    let initial_seq: u64 = seed_manifest
         .as_ref()
         .map(ReleaseManifest::get_release_seq)
         .unwrap_or(0);
+    let mailbox_baseline_seq: u64 = if restored_candidate.is_some() {
+        0
+    } else {
+        initial_seq
+    };
     let mailbox: CandidateMailbox =
-        CandidateMailbox::new(config.get_mailbox_capacity(), initial_seq);
+        CandidateMailbox::new(config.get_mailbox_capacity(), mailbox_baseline_seq);
+    if let Some(cand) = restored_candidate {
+        mailbox.push_candidate(cand);
+        ui_attention_flag.store(true, Ordering::Release);
+        notify_frame_needed();
+    }
     let shared: Arc<UpdateWorkerShared> = Arc::new(UpdateWorkerShared {
         config,
         mailbox,
-        blob_cache: Mutex::new(HashMap::new()),
+        blob_cache: Mutex::new(seed_blobs),
         fetched_hashes_log: Mutex::new(Vec::new()),
         last_event_id: Mutex::new(if initial_seq > 0 {
             Some(initial_seq.to_string())
         } else {
             None
         }),
-        last_prepared_manifest: Mutex::new(initial_manifest),
+        last_prepared_manifest: Mutex::new(seed_manifest),
         last_error: Mutex::new(None),
         pending_snapshot: Mutex::new(None),
         migrator,
         running: AtomicBool::new(true),
         reconcile_requested: AtomicBool::new(true),
         sse_connect_count: AtomicU64::new(0),
+        sse_live: AtomicBool::new(false),
+        ui_attention_flag,
     });
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -226,6 +292,241 @@ pub(crate) fn parse_http_base_url(base_url: &str) -> Result<(&str, &str), Dynami
     } else {
         Ok((rest, ""))
     }
+}
+
+/// Resolves an HTTP authority (`host`, `host:port`, or `[ipv6]:port`) into a `SocketAddr`, defaulting to port `80`.
+///
+/// # Arguments
+///
+/// - `&str` - Authority slice extracted from `parse_http_base_url`.
+///
+/// # Returns
+///
+/// - `Result<SocketAddr, DynamicReleaseError>` - First resolved TCP socket address or network error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resolve_http_socket_addr(authority: &str) -> Result<SocketAddr, DynamicReleaseError> {
+    let trimmed: &str = authority.trim();
+    let has_port: bool = if trimmed.starts_with('[') {
+        trimmed.contains("]:")
+    } else {
+        trimmed.matches(':').count() == 1
+    };
+    let host_port: Cow<'_, str> = if has_port {
+        Cow::Borrowed(trimmed)
+    } else if trimmed.contains(':') && !trimmed.starts_with('[') {
+        Cow::Owned(format!("[{trimmed}]:{DEFAULT_UPDATE_HTTP_PORT}"))
+    } else {
+        Cow::Owned(format!("{trimmed}:{DEFAULT_UPDATE_HTTP_PORT}"))
+    };
+    host_port
+        .as_ref()
+        .to_socket_addrs()
+        .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
+        .next()
+        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_INVALID_HTTP_BASE_URL.to_string()))
+}
+
+/// Computes the on-disk content-addressed blob cache path for `sha256` under `cache_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root hot-update cache directory.
+/// - `&str` - Lowercase 64-character SHA-256 hex digest.
+///
+/// # Returns
+///
+/// - `PathBuf` - Destination blob file path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn cache_blob_path(cache_dir: &Path, sha256: &str) -> PathBuf {
+    cache_dir.join(HOT_UPDATE_CACHE_BLOBS_DIR).join(sha256)
+}
+
+/// Atomically persists a verified SHA-256 blob into `cache_dir/blobs/<sha256>`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root hot-update cache directory.
+/// - `&str` - Verified lowercase 64-character SHA-256 hex digest.
+/// - `&[u8]` - Raw blob payload bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_verified_blob(cache_dir: &Path, sha256: &str, bytes: &[u8]) {
+    if !is_valid_sha256_hex(sha256) {
+        return;
+    }
+    let blobs_dir: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_BLOBS_DIR);
+    if fs::create_dir_all(&blobs_dir).is_err() {
+        return;
+    }
+    let target: PathBuf = cache_blob_path(cache_dir, sha256);
+    if let Ok(meta) = fs::metadata(&target)
+        && meta.len() == bytes.len() as u64
+    {
+        return;
+    }
+    let tmp: PathBuf = blobs_dir.join(format!("{sha256}{HOT_UPDATE_CACHE_TMP_SUFFIX}"));
+    if fs::write(&tmp, bytes).is_ok() {
+        let _: io::Result<()> = fs::rename(&tmp, &target);
+    }
+}
+
+/// Loads and re-verifies a content-addressed blob from `cache_dir/blobs/<sha256>`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root hot-update cache directory.
+/// - `&str` - Expected lowercase 64-character SHA-256 hex digest.
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Verified bytes when present and digest-matching, `None` otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn load_verified_blob(cache_dir: &Path, sha256: &str) -> Option<Vec<u8>> {
+    if !is_valid_sha256_hex(sha256) {
+        return None;
+    }
+    let bytes: Vec<u8> = fs::read(cache_blob_path(cache_dir, sha256)).ok()?;
+    let actual_sha: String = sha256_hex(&bytes);
+    if constant_time_eq(actual_sha.as_bytes(), sha256.as_bytes()) {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
+/// Atomically persists the active `ReleaseManifest` to `active_manifest.json`, preserving any prior manifest in `previous_manifest.json`.
+///
+/// # Arguments
+///
+/// - `&Path` - Root hot-update cache directory.
+/// - `&ReleaseManifest` - Verified applied release manifest.
+///
+/// # Returns
+///
+/// - `Result<(), DynamicReleaseError>` - Persistence outcome.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn persist_active_manifest(
+    cache_dir: &Path,
+    manifest: &ReleaseManifest,
+) -> Result<(), DynamicReleaseError> {
+    fs::create_dir_all(cache_dir)
+        .map_err(|err: io::Error| DynamicReleaseError::StorageError(err.to_string()))?;
+    let serialized: String = to_string_pretty(manifest).map_err(|err: serde_json::Error| {
+        DynamicReleaseError::StorageError(format!("{ERR_MANIFEST_SERIALIZE}: {err}"))
+    })?;
+    let active_path: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_ACTIVE_MANIFEST);
+    let prev_path: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_PREV_MANIFEST);
+    if let Ok(existing) = fs::read_to_string(&active_path)
+        && existing != serialized
+    {
+        let prev_tmp: PathBuf = cache_dir.join(format!(
+            "{HOT_UPDATE_CACHE_PREV_MANIFEST}{HOT_UPDATE_CACHE_TMP_SUFFIX}"
+        ));
+        if fs::write(&prev_tmp, existing.as_bytes()).is_ok() {
+            let _: io::Result<()> = fs::rename(&prev_tmp, &prev_path);
+        }
+    }
+    let active_tmp: PathBuf = cache_dir.join(format!(
+        "{HOT_UPDATE_CACHE_ACTIVE_MANIFEST}{HOT_UPDATE_CACHE_TMP_SUFFIX}"
+    ));
+    fs::write(&active_tmp, serialized.as_bytes())
+        .map_err(|err: io::Error| DynamicReleaseError::StorageError(err.to_string()))?;
+    fs::rename(&active_tmp, &active_path)
+        .map_err(|err: io::Error| DynamicReleaseError::StorageError(err.to_string()))
+}
+
+/// Attempts to load, verify, and warm a single persisted manifest file and all of its cached SHA-256 blobs.
+///
+/// # Arguments
+///
+/// - `&Path` - Root hot-update cache directory.
+/// - `&Path` - Path to `active_manifest.json` or `previous_manifest.json`.
+/// - `&UpdateClientConfig` - Client verification key, ABI, delivery mode, and sandbox ceilings.
+///
+/// # Returns
+///
+/// - `Option<PersistedReleaseRestore>` - Warmed candidate and loaded blobs when valid.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn load_manifest_candidate_from_file(
+    cache_dir: &Path,
+    manifest_path: &Path,
+    config: &UpdateClientConfig,
+) -> Option<PersistedReleaseRestore> {
+    let raw: String = fs::read_to_string(manifest_path).ok()?;
+    let manifest: ReleaseManifest = from_str::<ReleaseManifest>(&raw).ok()?;
+    if manifest.get_project() != config.get_project()
+        || manifest.get_channel() != config.get_channel()
+    {
+        return None;
+    }
+    manifest.verify_signature(config.get_verify_key()).ok()?;
+    manifest
+        .validate_for_host(
+            config.get_host_abi(),
+            config.get_capabilities(),
+            config.get_delivery_mode(),
+            config.get_max_artifact_bytes(),
+        )
+        .ok()?;
+    let mut blobs: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
+    let mut reused_hashes: Vec<String> = Vec::new();
+    for sha in manifest.all_blob_hashes().into_iter() {
+        let bytes: Vec<u8> = load_verified_blob(cache_dir, &sha)?;
+        let _: Option<Arc<Vec<u8>>> = blobs.insert(sha.clone(), Arc::new(bytes));
+        reused_hashes.push(sha);
+    }
+    let mut warmed_artifacts: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    for (art_key, artifact) in manifest.get_artifacts().iter() {
+        let blob: &Arc<Vec<u8>> = blobs.get(artifact.get_sha256())?;
+        let warmed: WarmedArtifact = warm_verified_artifact(
+            artifact,
+            blob.as_slice(),
+            config.get_host_abi(),
+            &config.get_sandbox_config(),
+        )
+        .ok()?;
+        let _: Option<WarmedArtifact> = warmed_artifacts.insert(art_key.clone(), warmed);
+    }
+    let manifest_sha256: String = manifest.manifest_sha256().ok()?;
+    let affected_routes: Vec<String> = manifest.affected_routes_since(None);
+    let candidate: PreparedReleaseCandidate = PreparedReleaseCandidate {
+        manifest,
+        manifest_sha256,
+        warmed_artifacts,
+        affected_routes,
+        newly_fetched_hashes: Vec::new(),
+        reused_cached_hashes: reused_hashes,
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: 0,
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: UPDATE_CACHE_RESTORE_SOURCE.to_string(),
+    };
+    Some(PersistedReleaseRestore { candidate, blobs })
+}
+
+/// Restores the active verified hot-update release from `config.cache_dir`, falling back to `previous_manifest.json` on corruption.
+///
+/// # Arguments
+///
+/// - `&UpdateClientConfig` - Client configuration carrying `cache_dir`, `verify_key`, and host constraints.
+///
+/// # Returns
+///
+/// - `Option<PersistedReleaseRestore>` - Verified restored candidate and cached blobs, if present.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_persisted_release_with_blobs(
+    config: &UpdateClientConfig,
+) -> Option<PersistedReleaseRestore> {
+    let cache_dir: &Path = config.cache_dir_path()?;
+    let active_path: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_ACTIVE_MANIFEST);
+    if let Some(restored) = load_manifest_candidate_from_file(cache_dir, &active_path, config) {
+        return Some(restored);
+    }
+    let prev_path: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_PREV_MANIFEST);
+    load_manifest_candidate_from_file(cache_dir, &prev_path, config)
 }
 
 /// Decodes an HTTP/1.1 `Transfer-Encoding: chunked` body into contiguous bytes.
@@ -306,11 +607,7 @@ pub(crate) fn http_get_once_with_proxy(
     } else {
         (authority, path_and_query.to_string())
     };
-    let addr: SocketAddr = dial_authority
-        .to_socket_addrs()
-        .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
-        .next()
-        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_INVALID_HTTP_BASE_URL.to_string()))?;
+    let addr: SocketAddr = resolve_http_socket_addr(dial_authority)?;
     let timeout: Duration = Duration::from_millis(timeout_ms.max(100));
     let mut stream: TcpStream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?;
@@ -388,6 +685,90 @@ pub(crate) fn http_get_once_with_proxy(
         body_slice.to_vec()
     };
     Ok((status, body))
+}
+
+/// Parses a JSON-encoded `ReleaseManifest` payload (used by both native transports and `wasm32` browser `fetch` clients).
+///
+/// # Arguments
+///
+/// - `&str` - Raw manifest JSON string.
+///
+/// # Returns
+///
+/// - `Result<ReleaseManifest, DynamicReleaseError>` - Parsed `ReleaseManifest` or typed storage error.
+pub fn parse_release_manifest_json(json: &str) -> Result<ReleaseManifest, DynamicReleaseError> {
+    from_str::<ReleaseManifest>(json).map_err(|err: serde_json::Error| {
+        DynamicReleaseError::StorageError(format!("{ERR_MANIFEST_SERIALIZE}: {err}"))
+    })
+}
+
+/// Verifies a signed JSON manifest and pre-fetched SHA-256 blobs, warming both declarative and WASM artifacts for immediate atomic apply.
+///
+/// # Arguments
+///
+/// - `&UpdateClientConfig` - Client verification key, ABI, capabilities, delivery mode, and sandbox limits.
+/// - `&str` - Signed `ReleaseManifest` JSON payload.
+/// - `&BTreeMap<String, Vec<u8>>` - Raw downloaded blob bytes keyed by lowercase 64-character SHA-256 digest.
+///
+/// # Returns
+///
+/// - `Result<PreparedReleaseCandidate, DynamicReleaseError>` - Verified, warmed candidate ready for `DynamicUpdateHub::apply_prepared_release`.
+pub fn prepare_verified_release_from_blobs(
+    config: &UpdateClientConfig,
+    manifest_json: &str,
+    blobs: &BTreeMap<String, Vec<u8>>,
+) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
+    let manifest: ReleaseManifest = parse_release_manifest_json(manifest_json)?;
+    manifest.verify_signature(config.get_verify_key())?;
+    manifest.validate_for_host(
+        config.get_host_abi(),
+        config.get_capabilities(),
+        config.get_delivery_mode(),
+        config.get_max_artifact_bytes(),
+    )?;
+    let mut warmed_artifacts: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    let mut newly_fetched_hashes: Vec<String> = Vec::new();
+    for sha in manifest.all_blob_hashes().into_iter() {
+        let Some(bytes) = blobs.get(&sha) else {
+            return Err(DynamicReleaseError::BlobMissing(sha));
+        };
+        let actual_sha: String = sha256_hex(bytes);
+        if !constant_time_eq(actual_sha.as_bytes(), sha.as_bytes()) {
+            return Err(DynamicReleaseError::HashMismatch {
+                expected: sha,
+                actual: actual_sha,
+            });
+        }
+        newly_fetched_hashes.push(sha);
+    }
+    for (art_key, artifact) in manifest.get_artifacts().iter() {
+        let Some(bytes) = blobs.get(artifact.get_sha256()) else {
+            return Err(DynamicReleaseError::BlobMissing(
+                artifact.get_sha256().clone(),
+            ));
+        };
+        let warmed: WarmedArtifact = warm_verified_artifact(
+            artifact,
+            bytes.as_slice(),
+            config.get_host_abi(),
+            &config.get_sandbox_config(),
+        )?;
+        let _: Option<WarmedArtifact> = warmed_artifacts.insert(art_key.clone(), warmed);
+    }
+    let manifest_sha256: String = manifest.manifest_sha256()?;
+    let affected_routes: Vec<String> = manifest.affected_routes_since(None);
+    Ok(PreparedReleaseCandidate {
+        manifest,
+        manifest_sha256,
+        warmed_artifacts,
+        affected_routes,
+        newly_fetched_hashes,
+        reused_cached_hashes: Vec::new(),
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: 0,
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: UPDATE_WORKER_THREAD_NAME.to_string(),
+    })
 }
 
 /// Validates, warms up, and compiles a verified blob into a `WarmedArtifact` off the UI thread.
@@ -519,6 +900,15 @@ pub(crate) fn prepare_release_with_shared(
     let missing_hashes: Vec<String> = manifest.missing_blob_hashes(&cached_keys);
     let mut newly_fetched_hashes: Vec<String> = Vec::with_capacity(missing_hashes.len());
     for sha in missing_hashes.iter() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(cache_dir) = config_spec.cache_dir_path()
+            && let Some(disk_bytes) = load_verified_blob(cache_dir, sha)
+        {
+            if let Ok(mut cache) = shared.blob_cache.lock() {
+                let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(disk_bytes));
+            }
+            continue;
+        }
         let downloaded: Vec<u8> = transport.fetch_blob(sha, 0)?;
         let actual_sha: String = sha256_hex(&downloaded);
         if !constant_time_eq(actual_sha.as_bytes(), sha.as_bytes()) {
@@ -526,6 +916,10 @@ pub(crate) fn prepare_release_with_shared(
                 expected: sha.clone(),
                 actual: actual_sha,
             });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(cache_dir) = config_spec.cache_dir_path() {
+            persist_verified_blob(cache_dir, sha, &downloaded);
         }
         if let Ok(mut cache) = shared.blob_cache.lock() {
             let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(downloaded));
@@ -615,6 +1009,20 @@ pub(crate) fn prepare_release_with_shared(
     })
 }
 
+/// Updates `shared.sse_live` and signals `ui_attention_flag` ONLY when live connectivity actually transitions.
+///
+/// # Arguments
+///
+/// - `&UpdateWorkerShared` - Shared background worker state.
+/// - `bool` - Whether the SSE stream currently holds a live HTTP 200 connection.
+#[cfg(not(target_arch = "wasm32"))]
+fn set_worker_sse_live(shared: &UpdateWorkerShared, live: bool) {
+    if shared.sse_live.swap(live, Ordering::AcqRel) != live {
+        shared.ui_attention_flag.store(true, Ordering::Release);
+        notify_frame_needed();
+    }
+}
+
 /// Runs the dedicated background `UpdateWorker` SSE + manifest reconciliation loop until stopped.
 ///
 /// # Arguments
@@ -638,11 +1046,29 @@ fn run_update_worker_loop(shared: Arc<UpdateWorkerShared>) {
             reconcile_manifest_once(&shared, &transport);
         }
         let _: Result<(), DynamicReleaseError> = stream_sse_session(&shared, &transport);
+        set_worker_sse_live(&shared, false);
         if !shared.running.load(Ordering::Acquire) {
             break;
         }
         shared.reconcile_requested.store(true, Ordering::Release);
         sleep(backoff);
+    }
+}
+
+/// Updates `shared.last_error` and signals `ui_attention_flag` ONLY when the error state actually changed.
+///
+/// # Arguments
+///
+/// - `&UpdateWorkerShared` - Shared background worker state.
+/// - `Option<DynamicReleaseError>` - New error value or `None` when healthy.
+#[cfg(not(target_arch = "wasm32"))]
+fn record_worker_error(shared: &UpdateWorkerShared, next_err: Option<DynamicReleaseError>) {
+    if let Ok(mut err_slot) = shared.last_error.lock()
+        && *err_slot != next_err
+    {
+        *err_slot = next_err;
+        shared.ui_attention_flag.store(true, Ordering::Release);
+        notify_frame_needed();
     }
 }
 
@@ -671,20 +1097,26 @@ fn reconcile_manifest_once(shared: &UpdateWorkerShared, transport: &HttpReleaseT
                     if let Ok(mut cur) = shared.last_event_id.lock() {
                         *cur = Some(seq.to_string());
                     }
-                    shared.mailbox.push_candidate(candidate);
-                }
-                Err(DynamicReleaseError::NonMonotonicRelease { .. }) => {}
-                Err(err) => {
                     if let Ok(mut err_slot) = shared.last_error.lock() {
-                        *err_slot = Some(err);
+                        *err_slot = None;
                     }
+                    shared.mailbox.push_candidate(candidate);
+                    shared.ui_attention_flag.store(true, Ordering::Release);
+                    notify_frame_needed();
+                }
+                Err(DynamicReleaseError::NonMonotonicRelease { .. }) => {
+                    record_worker_error(shared, None);
+                }
+                Err(err) => {
+                    record_worker_error(shared, Some(err));
                 }
             }
         }
+        Err(DynamicReleaseError::RouteNotFound(_)) => {
+            record_worker_error(shared, None);
+        }
         Err(err) => {
-            if let Ok(mut err_slot) = shared.last_error.lock() {
-                *err_slot = Some(err);
-            }
+            record_worker_error(shared, Some(err));
         }
     }
 }
@@ -716,11 +1148,7 @@ fn stream_sse_session(
     } else {
         authority
     };
-    let addr: SocketAddr = dial_authority
-        .to_socket_addrs()
-        .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
-        .next()
-        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_INVALID_HTTP_BASE_URL.to_string()))?;
+    let addr: SocketAddr = resolve_http_socket_addr(dial_authority)?;
     let timeout: Duration = Duration::from_millis(shared.config.get_http_timeout_ms().max(100));
     let mut stream: TcpStream = TcpStream::connect_timeout(&addr, timeout)
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?;
@@ -783,6 +1211,7 @@ fn stream_sse_session(
             "{ERR_HTTP_NON_OK}: {status_line}"
         )));
     }
+    let mut is_chunked: bool = false;
     loop {
         let mut hdr_line: String = String::new();
         let n_hdr: usize = reader
@@ -791,20 +1220,37 @@ fn stream_sse_session(
         if n_hdr == 0 || hdr_line == "\r\n" || hdr_line == "\n" {
             break;
         }
+        if let Some((k, v)) = hdr_line.split_once(':')
+            && k.trim().eq_ignore_ascii_case(HDR_TRANSFER_ENCODING_KEY)
+            && v.trim()
+                .to_ascii_lowercase()
+                .contains(HDR_TRANSFER_ENCODING_CHUNKED)
+        {
+            is_chunked = true;
+        }
     }
     let _: u64 = shared.sse_connect_count.fetch_add(1, Ordering::AcqRel);
+    set_worker_sse_live(shared, true);
     reconcile_manifest_once(shared, transport);
     let mut cur_id: Option<String> = None;
     let mut cur_event: Option<String> = None;
     let mut cur_data: String = String::new();
+    let mut chunk_remaining: usize = 0;
+    let mut expect_chunk_crlf: bool = false;
+    let mut pending_sse_bytes: Vec<u8> = Vec::with_capacity(256);
     while shared.running.load(Ordering::Acquire) {
         if shared.reconcile_requested.swap(false, Ordering::AcqRel) {
             reconcile_manifest_once(shared, transport);
         }
-        let mut line: String = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
+        match read_next_sse_line(
+            &mut reader,
+            is_chunked,
+            &mut chunk_remaining,
+            &mut expect_chunk_crlf,
+            &mut pending_sse_bytes,
+        ) {
+            Ok(None) => break,
+            Ok(Some(line)) => {
                 let trimmed: &str = line.trim_end_matches(['\r', '\n']);
                 if trimmed.is_empty() {
                     if !cur_data.is_empty() {
@@ -849,4 +1295,85 @@ fn stream_sse_session(
         }
     }
     Ok(())
+}
+
+/// Reads the next `\n`-terminated SSE line from `reader`, transparently decoding HTTP/1.1 chunked framing when active.
+///
+/// # Arguments
+///
+/// - `&mut BufReader<TcpStream>` - Active SSE socket reader.
+/// - `bool` - Whether `Transfer-Encoding: chunked` was negotiated in the HTTP response head.
+/// - `&mut usize` - Remaining unread byte count inside the active chunk.
+/// - `&mut bool` - Whether the trailing `\r\n` terminator of a finished chunk must be consumed next.
+/// - `&mut Vec<u8>` - Incremental decoded byte buffer preserving partial lines across read timeouts.
+///
+/// # Returns
+///
+/// - `io::Result<Option<String>>` - Next decoded line (`Some`), clean EOF (`None`), or I/O error (`WouldBlock`/`TimedOut`).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_next_sse_line(
+    reader: &mut BufReader<TcpStream>,
+    is_chunked: bool,
+    chunk_remaining: &mut usize,
+    expect_chunk_crlf: &mut bool,
+    pending_bytes: &mut Vec<u8>,
+) -> io::Result<Option<String>> {
+    loop {
+        if let Some(nl_pos) = pending_bytes.iter().position(|b: &u8| *b == b'\n') {
+            let line_bytes: Vec<u8> = pending_bytes.drain(..=nl_pos).collect();
+            let text: String = String::from_utf8_lossy(&line_bytes).into_owned();
+            return Ok(Some(text));
+        }
+        if !is_chunked {
+            let mut raw_line: String = String::new();
+            let n: usize = reader.read_line(&mut raw_line)?;
+            if n == 0 {
+                if pending_bytes.is_empty() {
+                    return Ok(None);
+                }
+                let tail: Vec<u8> = take(pending_bytes);
+                return Ok(Some(String::from_utf8_lossy(&tail).into_owned()));
+            }
+            pending_bytes.extend_from_slice(raw_line.as_bytes());
+            continue;
+        }
+        if *expect_chunk_crlf {
+            let mut crlf: String = String::new();
+            let n: usize = reader.read_line(&mut crlf)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            *expect_chunk_crlf = false;
+        }
+        if *chunk_remaining == 0 {
+            let mut size_line: String = String::new();
+            let n: usize = reader.read_line(&mut size_line)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            let hex_part: &str = size_line
+                .trim_end_matches(['\r', '\n'])
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim();
+            let chunk_len: usize = usize::from_str_radix(hex_part, 16)
+                .map_err(|_| io::Error::new(ErrorKind::InvalidData, ERR_MALFORMED_HTTP_RESP))?;
+            if chunk_len == 0 {
+                return Ok(None);
+            }
+            *chunk_remaining = chunk_len;
+        }
+        let mut scratch: [u8; 2048] = [0; 2048];
+        let to_read: usize = (*chunk_remaining).min(scratch.len());
+        let n: usize = reader.read(&mut scratch[..to_read])?;
+        if n == 0 {
+            return Ok(None);
+        }
+        pending_bytes.extend_from_slice(&scratch[..n]);
+        *chunk_remaining = chunk_remaining.saturating_sub(n);
+        if *chunk_remaining == 0 {
+            *expect_chunk_crlf = true;
+        }
+    }
 }

@@ -311,7 +311,175 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 update_store.status(project.as_deref(), channel.as_deref())?;
             serialize_json(&status)
         }
+        UpdateAction::Push {
+            store,
+            project,
+            channel,
+            route,
+            slot,
+            file,
+            title,
+            body,
+            wasm_widget,
+            accent_hex,
+            signing_key,
+            signing_key_env,
+        } => {
+            let secret: String = resolve_signing_secret(signing_key.as_deref(), signing_key_env)?;
+            let artifact_bytes: Vec<u8> = resolve_push_artifact_bytes(
+                file.as_deref(),
+                title.as_deref(),
+                body.as_deref(),
+                *wasm_widget,
+                accent_hex.as_deref(),
+            )?;
+            let mut update_store: UpdateStore = UpdateStore::new(store.clone());
+            update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+            let report: PublishReport = update_store.publish_artifact_direct(
+                project,
+                channel,
+                route.as_deref(),
+                slot.as_deref(),
+                &artifact_bytes,
+                secret.as_bytes(),
+            )?;
+            serialize_json(&report)
+        }
+        UpdateAction::Watch {
+            store,
+            project,
+            channel,
+            route,
+            slot,
+            file,
+            poll_ms,
+            once,
+            signing_key,
+            signing_key_env,
+        } => {
+            let secret: String = resolve_signing_secret(signing_key.as_deref(), signing_key_env)?;
+            let mut update_store: UpdateStore = UpdateStore::new(store.clone());
+            update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+            let initial_bytes: Vec<u8> = fs::read(file)?;
+            let mut last_sha: String = sha256_hex(&initial_bytes);
+            let initial_report: PublishReport = update_store.publish_artifact_direct(
+                project,
+                channel,
+                route.as_deref(),
+                slot.as_deref(),
+                &initial_bytes,
+                secret.as_bytes(),
+            )?;
+            let initial_json: String = serialize_json(&initial_report)?;
+            if *once {
+                return Ok(initial_json);
+            }
+            println!("{initial_json}");
+            let poll_delay: Duration = Duration::from_millis((*poll_ms).max(50));
+            loop {
+                thread::sleep(poll_delay);
+                let Ok(next_bytes) = fs::read(file) else {
+                    continue;
+                };
+                let next_sha: String = sha256_hex(&next_bytes);
+                if next_sha == last_sha {
+                    continue;
+                }
+                match update_store.publish_artifact_direct(
+                    project,
+                    channel,
+                    route.as_deref(),
+                    slot.as_deref(),
+                    &next_bytes,
+                    secret.as_bytes(),
+                ) {
+                    Ok(report) => {
+                        last_sha = next_sha;
+                        if let Ok(encoded) = serialize_json(&report) {
+                            println!("{encoded}");
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("euv update watch skipped invalid change: {err}");
+                    }
+                }
+            }
+        }
     }
+}
+
+/// Resolves raw artifact bytes for `euv update push` from either `--file` or inline `--title` / `--body` / `--wasm-widget`.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Optional path to a `.json` or `.wasm` artifact file.
+/// - `Option<&str>` - Optional inline card title.
+/// - `Option<&str>` - Optional inline card body text.
+/// - `bool` - Whether to generate a `.wasm` binary when using `--title`.
+/// - `Option<&str>` - Optional RGB hex accent string (e.g. `"0x16A34A"` or `"16A34A"`).
+///
+/// # Returns
+///
+/// - `io::Result<Vec<u8>>` - Raw artifact bytes ready for `publish_artifact_direct`.
+fn resolve_push_artifact_bytes(
+    file: Option<&Path>,
+    title: Option<&str>,
+    body: Option<&str>,
+    wasm_widget: bool,
+    accent_hex: Option<&str>,
+) -> io::Result<Vec<u8>> {
+    if let Some(path) = file {
+        return fs::read(path);
+    }
+    let Some(title_text) = title.map(str::trim).filter(|t: &&str| !t.is_empty()) else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_PUSH_SOURCE_REQUIRED,
+        ));
+    };
+    let accent_rgb: u32 = accent_hex
+        .map(str::trim)
+        .filter(|h: &&str| !h.is_empty())
+        .and_then(|h: &str| {
+            let clean: &str = h
+                .strip_prefix("0x")
+                .or_else(|| h.strip_prefix("0X"))
+                .or_else(|| h.strip_prefix('#'))
+                .unwrap_or(h);
+            u32::from_str_radix(clean, 16).ok()
+        })
+        .unwrap_or(DEFAULT_UPDATE_ACCENT_RGB);
+    if wasm_widget {
+        return Ok(build_partial_widget_wasm(title_text, 1, accent_rgb));
+    }
+    let body_text: &str = body
+        .map(str::trim)
+        .filter(|b: &&str| !b.is_empty())
+        .unwrap_or(DEFAULT_PUSH_INLINE_BODY);
+    let mut card_style: DynamicStyleSpec = DynamicStyleSpec::default();
+    let _: &mut DynamicStyleSpec = card_style
+        .set_padding(Some(14.0))
+        .set_gap(Some(8.0))
+        .set_radius(Some(10.0))
+        .set_background_hex(Some(accent_rgb));
+    let mut title_style: DynamicStyleSpec = DynamicStyleSpec::default();
+    let _: &mut DynamicStyleSpec = title_style
+        .set_font_size(Some(15.0))
+        .set_color_hex(Some(0xFFFFFF));
+    let mut body_style: DynamicStyleSpec = DynamicStyleSpec::default();
+    let _: &mut DynamicStyleSpec = body_style
+        .set_font_size(Some(13.0))
+        .set_color_hex(Some(0xF8FAFC));
+    let mut title_node: DynamicNodeSpec = DynamicNodeSpec::text(title_text.to_string());
+    let _: &mut DynamicNodeSpec = title_node.set_style(title_style);
+    let mut body_node: DynamicNodeSpec = DynamicNodeSpec::text(body_text.to_string());
+    let _: &mut DynamicNodeSpec = body_node.set_style(body_style);
+    let mut card_node: DynamicNodeSpec =
+        DynamicNodeSpec::column().child(title_node).child(body_node);
+    let _: &mut DynamicNodeSpec = card_node.set_style(card_style);
+    to_string_pretty(&card_node)
+        .map(String::into_bytes)
+        .map_err(|err: serde_json::Error| Error::other(err.to_string()))
 }
 
 /// Resolves an offline signing secret from an explicit CLI flag or named environment variable.

@@ -21,13 +21,13 @@ impl EuvChromeLayoutPolicy {
         if watch.matches(metrics) {
             return watch.resolve(metrics);
         }
-        let side_rail: VerticalSafeRailStrategy = VerticalSafeRailStrategy;
+        let side_rail: SideSafeRailStrategy = SideSafeRailStrategy;
         if side_rail.matches(metrics) {
             return side_rail.resolve(metrics);
         }
-        let edge_strip: EdgeSafeStripStrategy = EdgeSafeStripStrategy;
-        if edge_strip.matches(metrics) {
-            return edge_strip.resolve(metrics);
+        let top_safe: TopSafeHeaderStrategy = TopSafeHeaderStrategy;
+        if top_safe.matches(metrics) {
+            return top_safe.resolve(metrics);
         }
         BottomFloatingDockStrategy.resolve(metrics)
     }
@@ -60,18 +60,33 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
     ///
     /// - `ResolvedChromeLayout` - Desktop layout plan.
     fn resolve(&self, metrics: &ShellViewportMetrics) -> ResolvedChromeLayout {
+        let vp_w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
+        let vp_h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
         let safe: SafeAreaInsets = metrics.get_safe_area();
-        let top_stage: f32 = 0.0;
+        let top_raw: f32 = safe.get_top().max(0.0);
+        let right_raw: f32 = safe.get_right().max(0.0);
+        let left_raw: f32 = safe.get_left().max(0.0);
+        let top_in_safe: bool = top_raw >= CHROME_TOP_SAFE_HEADER_MIN_HEIGHT;
+        let corner_h: f32 = resolve_curved_corner_header_inset(vp_w, vp_h, safe);
+        let (mobile_header_height, mobile_header_padding): (f32, Edges) = if top_in_safe {
+            resolve_top_safe_header(vp_w, top_raw, left_raw, right_raw)
+        } else {
+            resolve_standard_mobile_header(top_raw, left_raw, right_raw, corner_h)
+        };
         let stage_right: f32 = if metrics.get_is_fullscreen() {
             0.0
         } else {
-            safe.get_right().max(0.0)
+            right_raw
         };
         ResolvedChromeLayout {
             posture: ChromePosture::Desktop,
             dock_placement: NavDockPlacement::Hidden,
             dock_orientation: NavDockOrientation::Horizontal,
             dock_icon_only: false,
+            dock_frameless: false,
+            dock_allow_auto_hide: false,
+            top_bar_in_safe_area: top_in_safe,
+            top_bar_allow_auto_hide: !top_in_safe,
             show_dock: false,
             dock_left: 0.0,
             dock_top: None,
@@ -80,8 +95,10 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
             dock_height: 0.0,
             dock_hide_dx: 0.0,
             dock_hide_dy: 0.0,
-            mobile_header_top_inset: safe.get_top().max(0.0),
-            route_stage_insets: Edges::new(top_stage, stage_right, 0.0, 0.0),
+            mobile_header_top_inset: top_raw,
+            mobile_header_height,
+            mobile_header_padding,
+            route_stage_insets: Edges::new(0.0, stage_right, 0.0, 0.0),
             content_extra_bottom_pad: safe.get_bottom().max(0.0),
             top_divider_left_inset: 0.0,
             top_divider_right_inset: 0.0,
@@ -102,9 +119,9 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
     ///
     /// - `bool` - `true` for smartwatch viewports.
     fn matches(&self, metrics: &ShellViewportMetrics) -> bool {
-        let width_val: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
-        let height_val: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
-        width_val < CHROME_WATCH_VIEWPORT_MAX || height_val < CHROME_WATCH_VIEWPORT_MAX
+        let w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
+        let h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
+        w < CHROME_WATCH_VIEWPORT_MAX || h < CHROME_WATCH_VIEWPORT_MAX
     }
 
     /// Resolves round/squircle watch layout with centered icon-only bottom dock inside the lower chord.
@@ -145,6 +162,9 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
         } else {
             bottom_raw
         };
+        let eff_top: f32 = (top_raw * 0.55).min(20.0);
+        let (mobile_header_height, mobile_header_padding): (f32, Edges) =
+            resolve_standard_mobile_header(eff_top, left_raw, right_raw, 0.0);
         ResolvedChromeLayout {
             posture: ChromePosture::WatchCompact,
             dock_placement: if show_dock {
@@ -154,6 +174,10 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
             },
             dock_orientation: NavDockOrientation::Horizontal,
             dock_icon_only: true,
+            dock_frameless: false,
+            dock_allow_auto_hide: true,
+            top_bar_in_safe_area: false,
+            top_bar_allow_auto_hide: true,
             show_dock,
             dock_left,
             dock_top: None,
@@ -162,7 +186,9 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
             dock_height: dock_h,
             dock_hide_dx: 0.0,
             dock_hide_dy: dock_h + dock_bottom + 12.0,
-            mobile_header_top_inset: (top_raw * 0.55).min(20.0),
+            mobile_header_top_inset: eff_top,
+            mobile_header_height,
+            mobile_header_padding,
             route_stage_insets: Edges::new(0.0, stage_right, 0.0, stage_left),
             content_extra_bottom_pad: extra_bottom,
             top_divider_left_inset: stage_left,
@@ -171,9 +197,9 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
     }
 }
 
-/// Vertical safe-area rail strategy for iPhone Duo folded/unfolded/split and landscape side cutouts.
-impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
-    /// Matches mobile/foldable/split viewports where the right or left safe-area strip is wide enough for a vertical navigation rail.
+/// Borderless, persistent vertical left/right safe-area rail strategy for iPhone Duo folded/unfolded/rotated/split postures.
+impl ChromeLayoutStrategy for SideSafeRailStrategy {
+    /// Matches viewports with an asymmetric left or right hardware safe-area strip wide and tall enough for vertical navigation buttons.
     ///
     /// # Arguments
     ///
@@ -182,17 +208,22 @@ impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when right or left safe-area strip meets minimum vertical rail dimensions.
+    /// - `bool` - `true` when either left or right safe-area strip is wide, asymmetric over the opposite edge, and tall enough for vertical buttons.
     fn matches(&self, metrics: &ShellViewportMetrics) -> bool {
         let vp_h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
         let safe: SafeAreaInsets = metrics.get_safe_area();
-        let max_side: f32 = safe.get_right().max(safe.get_left());
+        let right_raw: f32 = safe.get_right().max(0.0);
+        let left_raw: f32 = safe.get_left().max(0.0);
+        let has_right_rail: bool = right_raw >= CHROME_SIDE_SAFE_RAIL_MIN_WIDTH
+            && (right_raw - left_raw) >= CHROME_SIDE_SAFE_RAIL_ASYMMETRY_MIN;
+        let has_left_rail: bool = left_raw >= CHROME_SIDE_SAFE_RAIL_MIN_WIDTH
+            && (left_raw - right_raw) >= CHROME_SIDE_SAFE_RAIL_ASYMMETRY_MIN;
         metrics.get_has_bottom_nav()
-            && max_side >= CHROME_SIDE_SAFE_RAIL_MIN_WIDTH
             && vp_h >= CHROME_SIDE_SAFE_RAIL_MIN_HEIGHT
+            && (has_right_rail || has_left_rail)
     }
 
-    /// Docks navigation vertically inside the signal-bearing right or left safe-area strip while clearing the signal cluster and clipping route transitions strictly inside the remaining content stage.
+    /// Docks borderless, non-auto-hiding vertical navigation buttons directly inside the active left or right hardware safe-area strip, centered strictly within the clear vertical span after excluding signal icons and the camera punch hole.
     ///
     /// # Arguments
     ///
@@ -201,7 +232,7 @@ impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
     ///
     /// # Returns
     ///
-    /// - `ResolvedChromeLayout` - Vertical side-rail layout plan.
+    /// - `ResolvedChromeLayout` - Frameless persistent left or right safe-rail layout plan.
     fn resolve(&self, metrics: &ShellViewportMetrics) -> ResolvedChromeLayout {
         let vp_w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
         let vp_h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
@@ -210,32 +241,43 @@ impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
         let right_raw: f32 = safe.get_right().max(0.0);
         let bottom_raw: f32 = safe.get_bottom().max(0.0);
         let left_raw: f32 = safe.get_left().max(0.0);
-        let on_right: bool = right_raw >= left_raw;
-        let rail_strip_w: f32 = if on_right { right_raw } else { left_raw };
+        let is_right: bool = right_raw >= left_raw;
+        let strip_w: f32 = if is_right { right_raw } else { left_raw };
         let show_dock: bool = metrics.get_has_bottom_nav() && !metrics.get_is_fullscreen();
-        let dock_w: f32 = (rail_strip_w - CHROME_SIDE_RAIL_INSET_PAD * 2.0)
+        let dock_w: f32 = (strip_w - CHROME_SIDE_RAIL_INSET_PAD * 2.0)
             .clamp(CHROME_SIDE_RAIL_MIN_DOCK_W, CHROME_SIDE_RAIL_MAX_DOCK_W)
-            .min((rail_strip_w - 4.0).max(40.0));
-        let dock_left: f32 = if on_right {
-            vp_w - rail_strip_w + (rail_strip_w - dock_w) * 0.5
+            .min((strip_w - 8.0).max(40.0));
+        let optical_shift: f32 = if strip_w >= 76.0 {
+            CHROME_SIDE_RAIL_OPTICAL_INSET
         } else {
-            (rail_strip_w - dock_w) * 0.5
+            0.0
         };
-        let signal_top: f32 = compute_side_rail_signal_clearance(vp_w, vp_h, safe);
-        let bottom_clear: f32 = bottom_raw.max(CHROME_SIDE_RAIL_BOTTOM_CORNER_GAP);
-        let available_h: f32 = (vp_h - signal_top - bottom_clear).max(160.0);
-        let icon_only: bool = available_h < CHROME_VERTICAL_RAIL_LABEL_MIN_HEIGHT || dock_w < 54.0;
+        let dock_left: f32 = if is_right {
+            let centered_left: f32 = vp_w - right_raw + (right_raw - dock_w) * 0.5;
+            (centered_left - optical_shift).clamp(vp_w - right_raw + 4.0, vp_w - dock_w - 4.0)
+        } else {
+            let centered_left: f32 = (left_raw - dock_w) * 0.5;
+            (centered_left + optical_shift).clamp(4.0, (left_raw - dock_w - 4.0).max(4.0))
+        };
+        let (usable_top, usable_bottom): (f32, f32) =
+            compute_side_rail_vertical_bounds(vp_w, vp_h, safe, is_right);
+        let usable_span: f32 = (usable_bottom - usable_top).max(160.0);
+        let max_dock_h: f32 = if vp_w > vp_h && vp_h < 600.0 {
+            CHROME_SIDE_RAIL_LANDSCAPE_MAX_DOCK_H
+        } else {
+            CHROME_SIDE_RAIL_MAX_DOCK_H
+        };
+        let icon_only: bool = usable_span < CHROME_VERTICAL_RAIL_LABEL_MIN_HEIGHT || dock_w < 50.0;
         let target_h: f32 = if icon_only {
-            available_h.clamp(160.0, 260.0)
+            usable_span.clamp(160.0, 224.0)
         } else {
-            available_h.clamp(
-                CHROME_VERTICAL_RAIL_LABEL_MIN_HEIGHT,
-                CHROME_SIDE_RAIL_MAX_DOCK_H,
-            )
+            usable_span.clamp(CHROME_VERTICAL_RAIL_LABEL_MIN_HEIGHT, max_dock_h)
         };
-        let dock_h: f32 = target_h.min(available_h);
-        let dock_top: f32 = signal_top + ((available_h - dock_h) * 0.5).max(0.0);
-        let stage_top: f32 = 0.0;
+        let dock_h: f32 = target_h.min(usable_span);
+        let raw_top: f32 = usable_top + (usable_span - dock_h) * 0.5;
+        let max_safe_top: f32 =
+            (vp_h - CHROME_SIDE_RAIL_BOTTOM_CORNER_GAP - dock_h).max(usable_top);
+        let dock_top: f32 = raw_top.clamp(usable_top, max_safe_top);
         let stage_left: f32 = if metrics.get_is_fullscreen() {
             0.0
         } else {
@@ -246,36 +288,42 @@ impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
         } else {
             right_raw
         };
-        let hide_dx: f32 = if on_right {
-            rail_strip_w + 16.0
+        let corner_h: f32 = resolve_curved_corner_header_inset(vp_w, vp_h, safe);
+        let (mobile_header_height, mobile_header_padding): (f32, Edges) =
+            resolve_standard_mobile_header(top_raw, left_raw, right_raw, corner_h);
+        let posture: ChromePosture = if is_right {
+            ChromePosture::SideSafeRailRight
         } else {
-            -(rail_strip_w + 16.0)
+            ChromePosture::SideSafeRailLeft
+        };
+        let dock_placement: NavDockPlacement = if !show_dock {
+            NavDockPlacement::Hidden
+        } else if is_right {
+            NavDockPlacement::RightSafeRail
+        } else {
+            NavDockPlacement::LeftSafeRail
         };
         ResolvedChromeLayout {
-            posture: if on_right {
-                ChromePosture::SideSafeRailRight
-            } else {
-                ChromePosture::SideSafeRailLeft
-            },
-            dock_placement: if !show_dock {
-                NavDockPlacement::Hidden
-            } else if on_right {
-                NavDockPlacement::RightSafeRail
-            } else {
-                NavDockPlacement::LeftSafeRail
-            },
+            posture,
+            dock_placement,
             dock_orientation: NavDockOrientation::Vertical,
             dock_icon_only: icon_only,
+            dock_frameless: true,
+            dock_allow_auto_hide: false,
+            top_bar_in_safe_area: false,
+            top_bar_allow_auto_hide: true,
             show_dock,
             dock_left,
             dock_top: Some(dock_top),
             dock_bottom: None,
             dock_width: dock_w,
             dock_height: dock_h,
-            dock_hide_dx: hide_dx,
+            dock_hide_dx: 0.0,
             dock_hide_dy: 0.0,
             mobile_header_top_inset: top_raw,
-            route_stage_insets: Edges::new(stage_top, stage_right, 0.0, stage_left),
+            mobile_header_height,
+            mobile_header_padding,
+            route_stage_insets: Edges::new(0.0, stage_right, 0.0, stage_left),
             content_extra_bottom_pad: bottom_raw,
             top_divider_left_inset: left_raw,
             top_divider_right_inset: right_raw,
@@ -283,9 +331,9 @@ impl ChromeLayoutStrategy for VerticalSafeRailStrategy {
     }
 }
 
-/// Rotated wide top or bottom hardware safe-area strip strategy (e.g. rotated iPhone Duo landscape).
-impl ChromeLayoutStrategy for EdgeSafeStripStrategy {
-    /// Matches wide viewports (`>= 460dp`) whose top (`>= 72dp`) or bottom (`>= 68dp`) safe-area strip hosts the signal bar with horizontal space for navigation.
+/// Tall top safe-area header strategy (e.g. iPhone Duo unfolded portrait / rotated top-safe) hosting the page top bar inside the top safe strip while keeping tab navigation docked at the bottom.
+impl ChromeLayoutStrategy for TopSafeHeaderStrategy {
+    /// Matches wide viewports (`>= 440dp`) with a tall top safe-area strip (`>= 72dp`) and no right safe-area rail.
     ///
     /// # Arguments
     ///
@@ -294,18 +342,15 @@ impl ChromeLayoutStrategy for EdgeSafeStripStrategy {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when wide rotated top/bottom hardware strip should host navigation.
+    /// - `bool` - `true` when the page top bar should dock inside the top safe area avoiding top-right signals while tab navigation sits at the bottom.
     fn matches(&self, metrics: &ShellViewportMetrics) -> bool {
         let vp_w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
         let safe: SafeAreaInsets = metrics.get_safe_area();
-        let top_match: bool = safe.get_top() >= CHROME_TOP_SAFE_RAIL_MIN_HEIGHT
-            && vp_w >= CHROME_TOP_SAFE_RAIL_MIN_VIEWPORT_WIDTH;
-        let bottom_match: bool = safe.get_bottom() >= CHROME_BOTTOM_SAFE_RAIL_MIN_HEIGHT
-            && vp_w >= CHROME_TOP_SAFE_RAIL_MIN_VIEWPORT_WIDTH;
-        metrics.get_has_bottom_nav() && (top_match || bottom_match)
+        safe.get_top() >= CHROME_TOP_SAFE_HEADER_MIN_HEIGHT
+            && vp_w >= CHROME_TOP_SAFE_HEADER_MIN_WIDTH
     }
 
-    /// Docks navigation horizontally inside the wide top or bottom safe-area strip, offset clear of the signal cluster.
+    /// Places the page top bar inside the tall top safe area (avoiding the top-right hardware safe/signal zone and occupying only the remaining left region), disables top-bar auto-hide, and places `EuvBottomNav` cleanly at the bottom.
     ///
     /// # Arguments
     ///
@@ -314,24 +359,17 @@ impl ChromeLayoutStrategy for EdgeSafeStripStrategy {
     ///
     /// # Returns
     ///
-    /// - `ResolvedChromeLayout` - Edge safe-strip layout plan.
+    /// - `ResolvedChromeLayout` - Top-safe header with bottom navigation dock layout plan.
     fn resolve(&self, metrics: &ShellViewportMetrics) -> ResolvedChromeLayout {
         let vp_w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
         let safe: SafeAreaInsets = metrics.get_safe_area();
         let top_raw: f32 = safe.get_top().max(0.0);
         let right_raw: f32 = safe.get_right().max(0.0);
-        let bottom_raw: f32 = safe.get_bottom().max(0.0);
         let left_raw: f32 = safe.get_left().max(0.0);
-        let use_top: bool = top_raw >= CHROME_TOP_SAFE_RAIL_MIN_HEIGHT && top_raw >= bottom_raw;
         let show_dock: bool = metrics.get_has_bottom_nav() && !metrics.get_is_fullscreen();
-        let strip_h: f32 = if use_top { top_raw } else { bottom_raw };
-        let dock_h: f32 = (strip_h - 12.0).clamp(40.0, CHROME_EDGE_STRIP_BAR_HEIGHT);
-        let free_start_x: f32 = left_raw.max(CHROME_HORIZONTAL_SIGNAL_CLEARANCE);
-        let free_end_x: f32 = vp_w - right_raw.max(16.0);
-        let avail_w: f32 = (free_end_x - free_start_x).max(220.0);
-        let dock_w: f32 = avail_w.clamp(220.0, SHELL_BOTTOM_NAV_MAX_WIDTH);
-        let dock_left: f32 = free_start_x + ((avail_w - dock_w) * 0.5).max(0.0);
-        let edge_offset: f32 = ((strip_h - dock_h) * 0.5).max(6.0);
+        let dock_box: BottomFloatingDockBox = resolve_bottom_floating_dock_box(metrics, show_dock);
+        let (mobile_header_height, mobile_header_padding): (f32, Edges) =
+            resolve_top_safe_header(vp_w, top_raw, left_raw, right_raw);
         let stage_left: f32 = if metrics.get_is_fullscreen() {
             0.0
         } else {
@@ -342,55 +380,41 @@ impl ChromeLayoutStrategy for EdgeSafeStripStrategy {
         } else {
             right_raw
         };
-        let stage_top: f32 = if use_top && !metrics.get_is_fullscreen() {
-            top_raw
-        } else {
-            0.0
-        };
-        let stage_bottom: f32 = if !use_top && !metrics.get_is_fullscreen() {
-            bottom_raw
-        } else {
-            0.0
-        };
         ResolvedChromeLayout {
-            posture: if use_top {
-                ChromePosture::TopSafeRail
+            posture: ChromePosture::TopSafeHeader,
+            dock_placement: if show_dock {
+                NavDockPlacement::BottomHorizontal
             } else {
-                ChromePosture::BottomSafeRail
-            },
-            dock_placement: if !show_dock {
                 NavDockPlacement::Hidden
-            } else if use_top {
-                NavDockPlacement::TopSafeStrip
-            } else {
-                NavDockPlacement::BottomSafeStrip
             },
             dock_orientation: NavDockOrientation::Horizontal,
-            dock_icon_only: dock_h < 46.0,
+            dock_icon_only: false,
+            dock_frameless: false,
+            dock_allow_auto_hide: true,
+            top_bar_in_safe_area: true,
+            top_bar_allow_auto_hide: false,
             show_dock,
-            dock_left,
-            dock_top: if use_top { Some(edge_offset) } else { None },
-            dock_bottom: if use_top { None } else { Some(edge_offset) },
-            dock_width: dock_w,
-            dock_height: dock_h,
+            dock_left: dock_box.get_dock_left(),
+            dock_top: None,
+            dock_bottom: Some(dock_box.get_dock_bottom()),
+            dock_width: dock_box.get_dock_width(),
+            dock_height: dock_box.get_dock_height(),
             dock_hide_dx: 0.0,
-            dock_hide_dy: if use_top {
-                -(strip_h + 12.0)
-            } else {
-                strip_h + 12.0
-            },
+            dock_hide_dy: dock_box.get_dock_height() + dock_box.get_dock_bottom() + 12.0,
             mobile_header_top_inset: top_raw,
-            route_stage_insets: Edges::new(stage_top, stage_right, stage_bottom, stage_left),
-            content_extra_bottom_pad: if use_top { bottom_raw } else { 0.0 },
+            mobile_header_height,
+            mobile_header_padding,
+            route_stage_insets: Edges::new(0.0, stage_right, 0.0, stage_left),
+            content_extra_bottom_pad: dock_box.get_content_extra_bottom_pad(),
             top_divider_left_inset: left_raw,
             top_divider_right_inset: right_raw,
         }
     }
 }
 
-/// Standard mobile / tablet portrait / MiniApp / QuickApp strategy preserving the canonical floating bottom dock.
+/// Standard mobile / tablet portrait / MiniApp / QuickApp / left-safe landscape strategy preserving the canonical floating bottom dock.
 impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
-    /// Catch-all fallback strategy for standard mobile viewports.
+    /// Catch-all fallback strategy for standard mobile viewports and postures without a right safe-area rail.
     ///
     /// # Arguments
     ///
@@ -416,30 +440,16 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
     /// - `ResolvedChromeLayout` - Standard mobile layout plan.
     fn resolve(&self, metrics: &ShellViewportMetrics) -> ResolvedChromeLayout {
         let vp_w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
+        let vp_h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
         let safe: SafeAreaInsets = metrics.get_safe_area();
         let top_raw: f32 = safe.get_top().max(0.0);
         let right_raw: f32 = safe.get_right().max(0.0);
-        let bottom_raw: f32 = safe.get_bottom().max(0.0);
         let left_raw: f32 = safe.get_left().max(0.0);
         let show_dock: bool = metrics.get_has_bottom_nav() && !metrics.get_is_fullscreen();
-        let float_gap: f32 = if metrics.get_is_compact_bp() {
-            SHELL_BOTTOM_NAV_FLOAT_COMPACT
-        } else {
-            SHELL_BOTTOM_NAV_FLOAT_WIDE
-        };
-        let dock_h: f32 = SHELL_BOTTOM_NAV_HEIGHT;
-        let dock_bottom: f32 = float_gap + bottom_raw;
-        let usable_w: f32 = (vp_w - left_raw - right_raw).max(200.0);
-        let side_margin: f32 = if metrics.get_is_compact_bp() {
-            SHELL_BOTTOM_NAV_SIDE_MARGIN
-        } else {
-            SHELL_BOTTOM_NAV_SIDE_MARGIN_WIDE
-        };
-        let min_dock_w: f32 = 240.0_f32.min((usable_w - 16.0).max(160.0));
-        let dock_w: f32 =
-            (usable_w - side_margin * 2.0).clamp(min_dock_w, SHELL_BOTTOM_NAV_MAX_WIDTH);
-        let dock_left: f32 = left_raw + ((usable_w - dock_w) * 0.5).max(8.0);
-        let stage_top: f32 = 0.0;
+        let dock_box: BottomFloatingDockBox = resolve_bottom_floating_dock_box(metrics, show_dock);
+        let corner_h: f32 = resolve_curved_corner_header_inset(vp_w, vp_h, safe);
+        let (mobile_header_height, mobile_header_padding): (f32, Edges) =
+            resolve_standard_mobile_header(top_raw, left_raw, right_raw, corner_h);
         let stage_left: f32 = if metrics.get_is_fullscreen() {
             0.0
         } else {
@@ -450,11 +460,6 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
         } else {
             right_raw
         };
-        let extra_bottom: f32 = if show_dock {
-            dock_h + dock_bottom + 12.0
-        } else {
-            bottom_raw
-        };
         ResolvedChromeLayout {
             posture: ChromePosture::StandardMobile,
             dock_placement: if show_dock {
@@ -464,17 +469,23 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
             },
             dock_orientation: NavDockOrientation::Horizontal,
             dock_icon_only: false,
+            dock_frameless: false,
+            dock_allow_auto_hide: true,
+            top_bar_in_safe_area: false,
+            top_bar_allow_auto_hide: true,
             show_dock,
-            dock_left,
+            dock_left: dock_box.get_dock_left(),
             dock_top: None,
-            dock_bottom: Some(dock_bottom),
-            dock_width: dock_w,
-            dock_height: dock_h,
+            dock_bottom: Some(dock_box.get_dock_bottom()),
+            dock_width: dock_box.get_dock_width(),
+            dock_height: dock_box.get_dock_height(),
             dock_hide_dx: 0.0,
-            dock_hide_dy: dock_h + dock_bottom + 12.0,
+            dock_hide_dy: dock_box.get_dock_height() + dock_box.get_dock_bottom() + 12.0,
             mobile_header_top_inset: top_raw,
-            route_stage_insets: Edges::new(stage_top, stage_right, 0.0, stage_left),
-            content_extra_bottom_pad: extra_bottom,
+            mobile_header_height,
+            mobile_header_padding,
+            route_stage_insets: Edges::new(0.0, stage_right, 0.0, stage_left),
+            content_extra_bottom_pad: dock_box.get_content_extra_bottom_pad(),
             top_divider_left_inset: left_raw,
             top_divider_right_inset: right_raw,
         }

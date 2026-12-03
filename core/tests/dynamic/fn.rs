@@ -1425,3 +1425,250 @@ fn hot_update_proxy_env_resolution_auth_and_client_config_work() {
         assert_eq!(plat_cfg.get_delivery_mode(), expected_mode);
     }
 }
+
+#[test]
+fn wasm_vm_executes_rustc_style_globals_memory_copy_grow_select_and_byte_ops() {
+    fn encode_section(id: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        out.push(id);
+        write_uleb128(&mut out, payload.len() as u32);
+        out.extend_from_slice(payload);
+        out
+    }
+    let mut wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut type_sec, 1);
+    type_sec.extend_from_slice(&[0x60, 0x00, 0x01, 0x7F]);
+    wasm.extend_from_slice(&encode_section(1, &type_sec));
+    let mut func_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut func_sec, 1);
+    write_uleb128(&mut func_sec, 0);
+    wasm.extend_from_slice(&encode_section(3, &func_sec));
+    let mut mem_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut mem_sec, 1);
+    mem_sec.push(0x00);
+    write_uleb128(&mut mem_sec, 1);
+    wasm.extend_from_slice(&encode_section(5, &mem_sec));
+    let mut global_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut global_sec, 1);
+    global_sec.push(0x7F);
+    global_sec.push(0x01);
+    global_sec.push(0x41);
+    write_sleb128(&mut global_sec, 4096);
+    global_sec.push(0x0B);
+    wasm.extend_from_slice(&encode_section(6, &global_sec));
+    let mut exp_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut exp_sec, 1);
+    let name: &[u8] = b"run_probe";
+    write_uleb128(&mut exp_sec, name.len() as u32);
+    exp_sec.extend_from_slice(name);
+    exp_sec.push(0x00);
+    write_uleb128(&mut exp_sec, 0);
+    wasm.extend_from_slice(&encode_section(7, &exp_sec));
+    let mut body: Vec<u8> = Vec::new();
+    write_uleb128(&mut body, 1);
+    write_uleb128(&mut body, 2);
+    body.push(0x7F);
+    body.push(0x23);
+    write_uleb128(&mut body, 0);
+    body.push(0x41);
+    write_sleb128(&mut body, 64);
+    body.push(0x6B);
+    body.push(0x22);
+    write_uleb128(&mut body, 0);
+    body.push(0x24);
+    write_uleb128(&mut body, 0);
+    body.push(0x20);
+    write_uleb128(&mut body, 0);
+    body.push(0x41);
+    write_sleb128(&mut body, 0xAB);
+    body.push(0x3A);
+    write_uleb128(&mut body, 0);
+    write_uleb128(&mut body, 0);
+    body.push(0x20);
+    write_uleb128(&mut body, 0);
+    body.push(0x41);
+    write_sleb128(&mut body, 16);
+    body.push(0x6A);
+    body.push(0x20);
+    write_uleb128(&mut body, 0);
+    body.push(0x41);
+    write_sleb128(&mut body, 1);
+    body.push(0xFC);
+    write_uleb128(&mut body, 0x0A);
+    body.push(0x00);
+    body.push(0x00);
+    body.push(0x20);
+    write_uleb128(&mut body, 0);
+    body.push(0x2D);
+    write_uleb128(&mut body, 0);
+    write_uleb128(&mut body, 16);
+    body.push(0x41);
+    write_sleb128(&mut body, 1);
+    body.push(0x40);
+    body.push(0x00);
+    body.push(0x6A);
+    body.push(0x41);
+    write_sleb128(&mut body, 999);
+    body.push(0x41);
+    write_sleb128(&mut body, 1);
+    body.push(0x1B);
+    body.push(0x21);
+    write_uleb128(&mut body, 1);
+    body.push(0x20);
+    write_uleb128(&mut body, 1);
+    body.push(0x3F);
+    body.push(0x00);
+    body.push(0x6A);
+    body.push(0x0B);
+    let mut code_sec: Vec<u8> = Vec::new();
+    write_uleb128(&mut code_sec, 1);
+    write_uleb128(&mut code_sec, body.len() as u32);
+    code_sec.extend_from_slice(&body);
+    wasm.extend_from_slice(&encode_section(10, &code_sec));
+    let sandbox: WasmSandboxConfig = WasmSandboxConfig::default();
+    let parsed: WasmParsedModule = parse_wasm_binary(&wasm, &sandbox).unwrap();
+    assert_eq!(parsed.get_globals().len(), 1);
+    assert_eq!(parsed.get_globals()[0].get_init_i32(), 4096);
+    let out: WasmExecutionOutput =
+        execute_wasm_export(&parsed, "run_probe", &[], &sandbox).unwrap();
+    assert_eq!(out.get_return_value(), 0xAB + 1 + 2);
+}
+
+#[test]
+fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previous_fallback() {
+    reset_reactive_runtime();
+    let key: &[u8] = b"euv-core-ota-test-key";
+    let wasm_bytes: Vec<u8> = build_partial_widget_wasm("Live WASM Banner v1", 1, 0x2563EB);
+    let wasm_sha: String = sha256_hex(&wasm_bytes);
+    let mut art_v1: BlobArtifact = BlobArtifact::new(
+        "promo_banner".to_string(),
+        "1.0.0".to_string(),
+        wasm_sha.clone(),
+        wasm_bytes.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let _: &mut BlobArtifact = art_v1
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_entrypoint(WASM_EXPORT_RENDER.to_string());
+    let mut r1: RouteManifest = RouteManifest::new(
+        "/dynamic-panel".to_string(),
+        "promo_banner@1.0.0".to_string(),
+    );
+    let _: &mut RouteManifest = r1
+        .set_slot_bindings(BTreeMap::from([(
+            "promo_banner".to_string(),
+            "promo_banner@1.0.0".to_string(),
+        )]))
+        .set_transitive_hashes(BTreeSet::from([wasm_sha.clone()]));
+    let mut m1: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent),
+        1,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = m1
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_artifacts(BTreeMap::from([("promo_banner@1.0.0".to_string(), art_v1)]))
+        .set_routes(BTreeMap::from([("/dynamic-panel".to_string(), r1)]));
+    let _: &mut ReleaseManifest = m1.sign(key).unwrap();
+    let m1_json: String = to_string_pretty(&m1).unwrap();
+    let blobs_v1: BTreeMap<String, Vec<u8>> =
+        BTreeMap::from([(wasm_sha.clone(), wasm_bytes.clone())]);
+
+    let decl_spec: DynamicNodeSpec = DynamicNodeSpec::card("Declarative Banner v2".to_string());
+    let decl_bytes: Vec<u8> = to_string_pretty(&decl_spec).unwrap().into_bytes();
+    let decl_sha: String = sha256_hex(&decl_bytes);
+    let mut art_v2: BlobArtifact = BlobArtifact::new(
+        "promo_banner".to_string(),
+        "2.0.0".to_string(),
+        decl_sha.clone(),
+        decl_bytes.len() as u64,
+        ArtifactKind::DeclarativeSpec,
+    );
+    let _: &mut BlobArtifact = art_v2
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let mut r2: RouteManifest = RouteManifest::new(
+        "/dynamic-panel".to_string(),
+        "promo_banner@2.0.0".to_string(),
+    );
+    let _: &mut RouteManifest = r2
+        .set_slot_bindings(BTreeMap::from([(
+            "promo_banner".to_string(),
+            "promo_banner@2.0.0".to_string(),
+        )]))
+        .set_transitive_hashes(BTreeSet::from([decl_sha.clone()]));
+    let mut m2: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+        2,
+        DeliveryChannelMode::DeclarativeData,
+    );
+    let _: &mut ReleaseManifest = m2
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_artifacts(BTreeMap::from([("promo_banner@2.0.0".to_string(), art_v2)]))
+        .set_routes(BTreeMap::from([("/dynamic-panel".to_string(), r2)]));
+    let _: &mut ReleaseManifest = m2.sign(key).unwrap();
+
+    let cache_dir: PathBuf = env::temp_dir().join("euv_core_ota_cache_fallback_test");
+    let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
+    let client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        "http://127.0.0.1:8787".to_string(),
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        key.to_vec(),
+    )
+    .with_cache_dir(Some(cache_dir.clone()));
+
+    let cand1: PreparedReleaseCandidate =
+        prepare_verified_release_from_blobs(&client_cfg, &m1_json, &blobs_v1).unwrap();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let applied_v1: usize = hub.apply_prepared_release(&cand1).unwrap();
+    assert_eq!(applied_v1, 2);
+    assert_eq!(hub.component_version("promo_banner"), 1);
+    assert_eq!(hub.page_version("/dynamic-panel"), 1);
+
+    let blobs_dir: PathBuf = cache_dir.join(HOT_UPDATE_CACHE_BLOBS_DIR);
+    fs::create_dir_all(&blobs_dir).unwrap();
+    fs::write(blobs_dir.join(&wasm_sha), &wasm_bytes).unwrap();
+    fs::write(blobs_dir.join(&decl_sha), &decl_bytes).unwrap();
+    persist_active_manifest(&cache_dir, &m1).unwrap();
+    persist_active_manifest(&cache_dir, &m2).unwrap();
+
+    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let restored_v2: PreparedReleaseCandidate = cold_hub
+        .restore_cached_hot_updates(&client_cfg)
+        .unwrap()
+        .expect("cold start restores v2 from active_manifest.json");
+    assert_eq!(restored_v2.get_manifest().get_release_seq(), 2);
+    assert!(restored_v2.is_restored_from_cache());
+    assert_eq!(cold_hub.component_version("promo_banner"), 2);
+    assert!(
+        cold_hub
+            .hot_update_status_signal()
+            .get_untracked()
+            .get_restored_from_cache()
+    );
+
+    fs::write(
+        cache_dir.join(HOT_UPDATE_CACHE_ACTIVE_MANIFEST),
+        b"{corrupt",
+    )
+    .unwrap();
+    let fallback_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let restored_v1: PreparedReleaseCandidate = fallback_hub
+        .restore_cached_hot_updates(&client_cfg)
+        .unwrap()
+        .expect("corrupt active manifest falls back to previous_manifest.json");
+    assert_eq!(restored_v1.get_manifest().get_release_seq(), 1);
+    assert_eq!(fallback_hub.component_version("promo_banner"), 1);
+    let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
+}

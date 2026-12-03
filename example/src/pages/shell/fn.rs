@@ -51,6 +51,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
             tokens: tokens
             query: cmd_query
             placeholder: CMD_PLACEHOLDER
+            frameless: true
         }
     };
     let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -140,6 +141,37 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 reset_fullscreen_state();
             } else if matches!(system_event, SystemEvent::Foreground) {
                 sys_state.restore_from_foreground();
+            } else if let SystemEvent::DeepLink(raw_uri) = system_event {
+                let stripped: &str = raw_uri
+                    .trim()
+                    .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+                    .unwrap_or(raw_uri.trim());
+                let (path_part, query_part): (&str, &str) = stripped
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .split_once('?')
+                    .unwrap_or((stripped.split('#').next().unwrap_or(""), ""));
+                let trimmed: &str = path_part.trim_matches('/');
+                if trimmed.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
+                    if apply_hot_update_deep_link(sys_state.get_dynamic_hub(), query_part) {
+                        let _: bool = sys_state
+                            .get_route()
+                            .set_if_changed(ROUTE_DYNAMIC.to_string());
+                    }
+                } else {
+                    let candidate: String = if trimmed.is_empty() {
+                        ROUTE_OVERVIEW.to_string()
+                    } else {
+                        format!("/{trimmed}")
+                    };
+                    if SHOWCASE_ROUTES
+                        .iter()
+                        .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
+                    {
+                        let _: bool = sys_state.get_route().set_if_changed(candidate);
+                    }
+                }
             }
             let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
             let _: bool = sys_count_sig.set(next_seq);
@@ -179,7 +211,6 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     let build_root_children = move || -> Vec<NodeId> {
         let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
         let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
-        let _: u64 = hub.routes_signal().get();
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
         let column_quaternary_style: Style = style! {
             Position::Absolute
@@ -274,27 +305,49 @@ pub(crate) fn mount_native_app_shell(
     hub_shell: &DynamicUpdateHub,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let mut nav_items: Vec<EuvNavItem> = ShowcaseState::nav_items();
-    for dyn_route in hub_shell.registered_routes().into_iter() {
-        if dyn_route == ROUTE_DYNAMIC_PANEL {
-            continue;
+    let hub_sidebar: DynamicUpdateHub = hub_shell.clone();
+    let route_sidebar: Signal<String> = state_shell.get_route();
+    let dynamic_route_list: Memo<Vec<(String, String)>> = Memo::new(move || {
+        let _: u64 = hub_sidebar.routes_signal().get();
+        hub_sidebar
+            .registered_routes()
+            .into_iter()
+            .filter(|route_path: &String| route_path != ROUTE_DYNAMIC_PANEL)
+            .map(|route_path: String| {
+                let label: String = hub_sidebar
+                    .page_title(&route_path)
+                    .filter(|title_str: &String| !title_str.is_empty())
+                    .unwrap_or_else(|| route_path.clone());
+                (route_path, label)
+            })
+            .collect()
+    });
+    let build_sidebar_children = move || -> Vec<NodeId> {
+        let mut nav_items: Vec<EuvNavItem> = ShowcaseState::nav_items();
+        for (dyn_route, label) in dynamic_route_list.get().into_iter() {
+            if !nav_items
+                .iter()
+                .any(|item: &EuvNavItem| item.get_path().as_str() == dyn_route.as_str())
+            {
+                nav_items.push(EuvNavItem::new(dyn_route, label).section(NAV_SEC_RUNTIME));
+            }
         }
-        if !nav_items
-            .iter()
-            .any(|item: &EuvNavItem| item.get_path().as_str() == dyn_route.as_str())
-        {
-            let label: String = hub_shell
-                .page_title(&dyn_route)
-                .filter(|text_value: &String| !text_value.is_empty())
-                .unwrap_or_else(|| dyn_route.clone());
-            nav_items.push(EuvNavItem::new(dyn_route, label).section(NAV_SEC_RUNTIME));
-        }
-    }
+        let sidebar_node: NodeId = view! {
+            EuvSidebarNav {
+                items: nav_items
+                active_route: route_sidebar
+                tokens: tokens
+            }
+        };
+        vec![sidebar_node]
+    };
+    let nav_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let nav: NodeId = view! {
-        EuvSidebarNav {
-            items: nav_items
-            active_route: state_shell.get_route()
-            tokens: tokens
+        column {
+            style: nav_col_style
+            bind_children: build_sidebar_children
         }
     };
     let bottom_items: Vec<EuvNavItem> = vec![

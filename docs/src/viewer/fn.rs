@@ -4737,6 +4737,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             tokens: tokens
             query: cmd_query
             placeholder: CMD_PLACEHOLDER
+            frameless: true
         }
     };
     let cmd_state: DocsViewerState = state.clone();

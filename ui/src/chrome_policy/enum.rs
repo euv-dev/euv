@@ -1,10 +1,10 @@
 /// Axis orientation of the adaptive navigation dock rendered by `EuvBottomNav`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum NavDockOrientation {
-    /// Horizontal row of tabs (standard mobile bottom dock, compact watch dock, or wide top/bottom safe strip).
+    /// Horizontal row of tabs (standard mobile bottom dock or compact watch dock).
     #[default]
     Horizontal,
-    /// Vertical column of tabs docked inside a right or left hardware safe-area strip (e.g. iPhone Duo folded/unfolded/split).
+    /// Vertical column of tabs docked borderless inside an asymmetric left or right hardware safe-area strip (e.g. iPhone Duo folded/unfolded/rotated/split).
     Vertical,
 }
 
@@ -18,14 +18,10 @@ pub enum NavDockPlacement {
     BottomHorizontal,
     /// Compact icon-only horizontal capsule centered inside a round/squircle smartwatch bezel.
     WatchBottomCompact,
-    /// Vertical navigation rail docked inside the right hardware safe-area strip below the signal cluster.
-    RightSafeRail,
-    /// Vertical navigation rail docked inside the left hardware safe-area strip below the signal cluster.
+    /// Borderless vertical navigation buttons docked inside the left hardware safe-area strip avoiding the camera and signal cluster.
     LeftSafeRail,
-    /// Horizontal navigation capsule docked inside a wide top hardware safe-area strip clear of the signal cluster.
-    TopSafeStrip,
-    /// Horizontal navigation capsule docked inside a tall bottom hardware safe-area strip clear of the signal cluster.
-    BottomSafeStrip,
+    /// Borderless vertical navigation buttons docked inside the right hardware safe-area strip avoiding the camera and signal cluster.
+    RightSafeRail,
 }
 
 /// Normalized hardware display posture inferred purely from viewport dimensions and safe-area geometry.
@@ -35,15 +31,13 @@ pub enum ChromePosture {
     Desktop,
     /// Compact smartwatch dial (`< 300dp` on either axis).
     WatchCompact,
-    /// Asymmetric right-side hardware safe-area strip (iPhone Duo folded/unfolded/split or landscape right cutout).
-    SideSafeRailRight,
-    /// Asymmetric left-side hardware safe-area strip (iPhone Duo 180-degree rotated or landscape left cutout).
+    /// Asymmetric left-side hardware safe-area strip hosting borderless persistent vertical navigation (iPhone Duo rotated left-safe / split).
     SideSafeRailLeft,
-    /// Wide rotated top hardware safe-area strip (iPhone Duo landscape with top signal rail).
-    TopSafeRail,
-    /// Wide rotated bottom hardware safe-area strip (iPhone Duo landscape inverted).
-    BottomSafeRail,
-    /// Standard mobile / tablet portrait / MiniApp / QuickApp layout.
+    /// Asymmetric right-side hardware safe-area strip hosting borderless persistent vertical navigation (iPhone Duo folded/unfolded/split).
+    SideSafeRailRight,
+    /// Wide top hardware safe-area strip hosting the page top bar (avoiding the top-right hardware zone) while navigation docks at the bottom (iPhone Duo unfolded portrait).
+    TopSafeHeader,
+    /// Standard mobile / tablet portrait / MiniApp / QuickApp / symmetric landscape layout with bottom navigation dock.
     #[default]
     StandardMobile,
 }

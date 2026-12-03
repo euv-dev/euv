@@ -952,6 +952,8 @@ fn mount_water_fullscreen_portal(
             Border::new(dark_g.get_border_width(), dark_p.get_border())
             CursorIcon::Pointer
             PointerEvents::Auto
+            StopEventPropagation(true)
+            ZIndex(2)
         }
     };
     let paint_exit_icon = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -1001,6 +1003,7 @@ fn mount_water_fullscreen_portal(
             Gap(SPACE_SM)
             Padding(Edges::all(0.0))
             PointerEvents::Auto
+            ZIndex(2)
         }
     };
     let portal: NodeId = view! {

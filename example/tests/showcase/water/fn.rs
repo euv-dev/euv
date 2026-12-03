@@ -352,3 +352,87 @@ fn shader_precompilation_ui_cards_on_render_game3d_and_water_are_interactive() {
     assert!(scene_contains_text_fragment(&app, "Ocean PSO"));
     assert!(scene_contains_text_fragment(&app, "(4/4)"));
 }
+
+#[test]
+fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let postures: [(u32, u32, SafeAreaInsets); 3] = [
+        (466, 678, SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0)),
+        (669, 951, SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0)),
+        (951, 669, SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0)),
+    ];
+    for &(vw, vh, safe) in postures.iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: bool = safe_sig.set(safe);
+        let _: FrameStats = step_water_frames(&mut app, 4);
+        let _: bool = state.get_water_fullscreen_open().set_if_changed(true);
+        let _: FrameStats = step_water_frames(&mut app, 4);
+        assert!(state.get_water_fullscreen_open().get_untracked());
+        assert!(is_fullscreen_active());
+        let exit_bounds: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let is_exit_btn: bool =
+                        node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                            props.get_role() == A11yRole::Button
+                                && props.get_label().as_str() == "Exit Fullscreen"
+                        });
+                    if is_exit_btn {
+                        let bounds: Rect = tree
+                            .node_screen_bounds(nid)
+                            .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                        if bounds.get_width() > 0.0
+                            && bounds.get_height() > 0.0
+                            && bounds.get_y() < 200.0
+                        {
+                            return bounds;
+                        }
+                    }
+                }
+                Rect::default()
+            },
+            Rect::default(),
+        );
+        assert!(
+            exit_bounds.get_width() >= 32.0 && exit_bounds.get_height() >= 32.0,
+            "expected laid-out top-right exit button at {vw}x{vh}, got {:?}",
+            exit_bounds
+        );
+        assert!(
+            exit_bounds.get_x() + exit_bounds.get_width()
+                <= (vw as f32) - safe.get_right() - SPACE_SM + 1.0,
+            "top-right exit button must clear right safe rail at {vw}x{vh}, got {:?}",
+            exit_bounds
+        );
+        assert!(
+            exit_bounds.get_y() >= safe.get_top() + SPACE_SM - 1.0,
+            "top-right exit button must clear top safe strip at {vw}x{vh}, got {:?}",
+            exit_bounds
+        );
+        let tap_pt: Point = Point::new(
+            exit_bounds.get_x() + exit_bounds.get_width() * 0.5,
+            exit_bounds.get_y() + exit_bounds.get_height() * 0.5,
+        );
+        let _: FrameStats = click_at(&mut app, tap_pt);
+        let _: FrameStats = step_water_frames(&mut app, 3);
+        assert!(
+            !state.get_water_fullscreen_open().get_untracked(),
+            "clicking top-right exit button at {:?} must close water fullscreen at {vw}x{vh}",
+            tap_pt
+        );
+        assert!(!is_fullscreen_active());
+    }
+}

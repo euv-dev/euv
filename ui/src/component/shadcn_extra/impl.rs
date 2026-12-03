@@ -813,6 +813,22 @@ impl EuvCommand {
         self.set_placeholder(placeholder.into());
         self
     }
+
+    /// Configures whether the command palette omits its outer card border, shadow, background, and inset padding when already hosted inside a modal or popover container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source command palette.
+    /// - `bool` - `true` to render frameless inside a parent surface; `false` for standalone card framing.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated command palette.
+    #[must_use]
+    pub fn frameless(mut self, frameless: bool) -> Self {
+        self.set_frameless(frameless);
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvCommand`.
@@ -834,6 +850,7 @@ impl EuvCommand {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<Option<usize>> = self.get_selected();
+        let is_frameless: bool = self.get_frameless();
         let Self {
             query: query_opt,
             placeholder,
@@ -891,6 +908,7 @@ impl EuvCommand {
                 let row_seventh_style: Style = style! {
                     Width(Length::Percent(100.0))
                     Height(Length::Px(live_g.get_control_sm()))
+                    FlexShrink(0.0)
                     AlignItems::Center
                     Padding(Edges::symmetric(0.0, SPACE_MD))
                     Radius(item_radius)
@@ -939,26 +957,45 @@ impl EuvCommand {
             }
             nodes
         };
-        let column_seventh_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
-            Gap(CONTROL_INSET)
-            Background(theme_palette.get_card())
-            Border::new(geometry.get_border_width(), theme_palette.get_border())
-            Radius(geometry.get_radius_lg())
-            Overflow::Hidden
-            geometry.get_shadow_md()
+        let cmd_root_style: Style = if is_frameless {
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                FlexShrink(1.0)
+                MinHeight(Length::Px(0.0))
+                Overflow::Hidden
+                Padding(Edges::all(0.0))
+                Gap(SPACE_SM)
+                Border::new(0.0, COLOR_TRANSPARENT)
+                Radius(0.0)
+            }
+        } else {
+            style! {
+                FlexDirection::Column
+                Width(Length::Percent(100.0))
+                FlexShrink(1.0)
+                MinHeight(Length::Px(0.0))
+                Overflow::Hidden
+                Padding(Edges::all(CONTROL_INSET))
+                Gap(CONTROL_INSET)
+                Background(theme_palette.get_card())
+                Border::new(geometry.get_border_width(), theme_palette.get_border())
+                Radius(geometry.get_radius_lg())
+                geometry.get_shadow_md()
+            }
         };
         let scroll_style: Style = style! {
             FlexDirection::Column
             Width(Length::Percent(100.0))
-            MaxHeight(Length::Px(360.0))
+            FlexShrink(1.0)
+            MinHeight(Length::Px(0.0))
+            MaxHeight(Length::Px(COMMAND_LIST_MAX_HEIGHT))
             Gap(CONTROL_INSET)
             StopScrollPropagation(true)
         };
         view! {
             column {
-                style: column_seventh_style
+                style: cmd_root_style
                 EuvInput {
                     value: query
                     placeholder: resolved_ph
