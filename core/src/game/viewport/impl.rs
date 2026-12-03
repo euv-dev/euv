@@ -1101,6 +1101,9 @@ impl GameEngineHost {
     /// - `&Self` - Engine host reference.
     /// - `&WindowEvent` - Event received from the OS window.
     pub fn ingest_event(&self, event: &WindowEvent) {
+        if self.is_paused() {
+            return;
+        }
         if let Ok(mut input) = self.get_input().try_borrow_mut() {
             input.ingest(event);
         }

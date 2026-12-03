@@ -6,6 +6,7 @@
 //! diagnostics, project scaffolding, shell completions, and live/artifact inspection.
 
 mod args;
+mod blender;
 mod builder;
 mod command;
 mod config;
@@ -20,7 +21,7 @@ mod update_server;
 mod tests;
 
 pub use {
-    args::*, builder::*, command::*, config::*, dx::*, fmt::*, hot::*, platform::*,
+    args::*, blender::*, builder::*, command::*, config::*, dx::*, fmt::*, hot::*, platform::*,
     update_server::*,
 };
 
@@ -52,7 +53,7 @@ use std::{
     num::{NonZeroUsize, TryFromIntError},
     path::{Component, Path, PathBuf, StripPrefixError},
     process::{self, Child, Command, ExitStatus, Output, Stdio},
-    str::{Chars, SplitWhitespace, from_utf8},
+    str::{Chars, SplitWhitespace, Utf8Error, from_utf8},
     string::FromUtf8Error,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -66,16 +67,22 @@ use {
     clap::{ArgAction, Args, Parser, Subcommand, ValueEnum},
     crate_cli::{UnifiedFmtReport, execute_unified_fmt, format_workspace_text_files},
     euv_core::{
-        ArtifactKind, BlobArtifact, ClientNegotiation, DEFAULT_MAX_ARTIFACT_BYTES,
+        ArtifactKind, BLEND_MAGIC, BakedAssetBundle3D, BlendCompression, BlendInspectionReport,
+        BlobArtifact, ClientNegotiation, CollectionEntry3D, DEFAULT_MAX_ARTIFACT_BYTES,
         DYNAMIC_EVENT_SCHEMA_V1, DYNAMIC_HOST_ABI_V1, DYNAMIC_MANIFEST_SCHEMA_V1,
-        DYNAMIC_PROTOCOL_VERSION_V1, DeliveryChannelMode, DynamicNodeSpec, DynamicReleaseError,
-        DynamicStyleSpec, ENV_EUV_UPDATE_CACHE_DIR, ENV_EUV_UPDATE_CHANNEL, ENV_EUV_UPDATE_URL,
-        GraphicsBackend, PlatformCapabilities, PlatformKind, ReleaseActivatedEvent,
-        ReleaseManifest, RenderConfig, RenderMode, Renderer, RouteManifest,
-        SSE_EVENT_RELEASE_ACTIVATED, WASM_EXPORT_ABI, WASM_EXPORT_RENDER, WasmDynamicError,
-        WasmExecutionOutput, WasmParsedModule, WasmSandboxConfig, build_partial_widget_wasm,
-        compute_wasm_checksum, compute_wasm_signature, constant_time_eq, default_track_for,
-        execute_wasm_export, is_valid_sha256_hex, parse_wasm_binary, sha256_bytes, sha256_hex,
+        DYNAMIC_PROTOCOL_VERSION_V1, DeliveryChannelMode, DirectoryGltfResolver, DynamicNodeSpec,
+        DynamicReleaseError, DynamicStyleSpec, ENV_EUV_UPDATE_CACHE_DIR, ENV_EUV_UPDATE_CHANNEL,
+        ENV_EUV_UPDATE_URL, EUV3D_DEFAULT_LOD_LEVELS, EUV3D_MAGIC, EUV3D_SECTION_ALIGNMENT,
+        Euv3dBakeConfig, Euv3dHeader, Euv3dPackage, Euv3dPackageView, Euv3dSectionEntry,
+        Euv3dSectionKind, GraphicsBackend, ImportedAnimationClip3D, ImportedModel3D,
+        ImportedScene3D, Mesh3D, MeshLodChain, ModelImporter3D, PbrMaterial, PlatformCapabilities,
+        PlatformKind, PrincipledMaterial3D, ReleaseActivatedEvent, ReleaseManifest, RenderConfig,
+        RenderMode, Renderer, RouteManifest, SSE_EVENT_RELEASE_ACTIVATED, SceneGraph3D,
+        SceneNode3D, WASM_EXPORT_ABI, WASM_EXPORT_RENDER, WasmDynamicError, WasmExecutionOutput,
+        WasmParsedModule, WasmSandboxConfig, build_partial_widget_wasm, compute_wasm_checksum,
+        compute_wasm_signature, constant_time_eq, default_track_for, execute_wasm_export,
+        inspect_blend_bytes, is_valid_sha256_hex, parse_gltf_or_glb_bytes, parse_wasm_binary,
+        sha256_bytes, sha256_hex,
     },
     euv_docs::{
         DocSiteConfig, DocsBuildOptions, GeneratedSiteReport, build_docs_bundle,
@@ -83,7 +90,7 @@ use {
     },
     lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},
-    serde_json::{Map, Value, from_str, to_string, to_string_pretty},
+    serde_json::{self, Map, Value, from_str, to_string, to_string_pretty},
     tokio::runtime::{Builder, Runtime},
 };
 #[cfg(feature = "update-server")]
@@ -97,5 +104,6 @@ use {
         },
     },
     hyperlane_plugin_sse::{SseConfig, SseError, SseEvent, SseHub, SseStream, SseSubscription},
+    lombok_macros::CustomDebug,
     serde_json::to_vec,
 };

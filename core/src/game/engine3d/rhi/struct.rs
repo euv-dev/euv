@@ -63,7 +63,7 @@ pub struct RenderGraph3D {
     pub(crate) passes: Vec<RenderGraphPass3D>,
 }
 
-/// 96-byte GPU-aligned instanced 3D object payload matching `WGSL`/`MSL`/`GLSL`/`HLSL` `InstanceData` layouts.
+/// 112-byte GPU-aligned instanced 3D object payload matching `WGSL`/`MSL`/`GLSL`/`HLSL` `InstanceData` layouts.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
 pub struct GpuInstanceData3D {
@@ -76,6 +76,9 @@ pub struct GpuInstanceData3D {
     /// Linear HDR emissive RGB and roughness factor in `.w`.
     #[get(type(copy))]
     pub(crate) emissive_roughness: [f32; 4],
+    /// Material slot, bone palette offset, morph weight offset, and instance flags `[mat_id, skin_off, morph_off, flags]`.
+    #[get(type(copy))]
+    pub(crate) material_skin_morph_flags: [u32; 4],
 }
 
 /// Deduplicated GPU instanced mesh draw batch emitted from `World3D` for hardware RHI submission.
@@ -98,7 +101,19 @@ pub struct GpuMeshDrawBatch3D {
     pub(crate) triangles_per_instance: u32,
 }
 
-/// Zero-readback GPU 3D frame submission packet packing camera uniforms, sorted instanced batches, and shader targets.
+/// Reusable sorting scratch arena enabling zero-allocation `GpuFramePacket3D::build_from_world_into` updates.
+#[derive(Clone, Data, Debug, Default)]
+pub struct GpuFramePacketScratch3D {
+    /// Reusable instance sort key table `(mesh_id, lod_idx, tri_count, instance_data)`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) keyed_instances: Vec<(usize, usize, u32, GpuInstanceData3D)>,
+    /// Reusable skin matrix evaluation workspace.
+    pub(crate) skin_scratch: SkinPaletteScratch3D,
+}
+
+/// Zero-readback GPU 3D frame submission packet packing camera uniforms, Principled materials, 4-cascade CSM, IBL SH9, bone palettes, and sorted instanced batches.
 #[derive(Clone, Data, Debug)]
 pub struct GpuFramePacket3D {
     /// Active frame view-projection matrix.
@@ -117,6 +132,25 @@ pub struct GpuFramePacket3D {
     pub(crate) instances: Vec<GpuInstanceData3D>,
     /// Deduplicated instanced draw call descriptors referencing slices of `instances`.
     pub(crate) batches: Vec<GpuMeshDrawBatch3D>,
+    /// Packed 160-byte std140 Principled BSDF material buffer uploaded to GPU storage memory.
+    pub(crate) materials: Vec<GpuMaterialData3D>,
+    /// Four Practical-Split directional CSM light view-projection matrices.
+    #[get(type(copy))]
+    pub(crate) csm_matrices: [Mat4; VSM_CASCADE_COUNT],
+    /// Camera-space far split depth bounds for the 4 CSM cascades.
+    #[get(type(copy))]
+    pub(crate) csm_split_depths: [f32; VSM_CASCADE_COUNT],
+    /// Precomputed L2 9-band Spherical Harmonics diffuse IBL irradiance coefficients.
+    #[get(type(copy))]
+    pub(crate) ibl_sh: [[f32; 3]; 9],
+    /// Flattened contiguous bone skinning matrices across all active skinned meshes.
+    pub(crate) bone_matrices: Vec<Mat4>,
+    /// Whether Blender AgX (`true`) or ACES Filmic (`false`) tonemapping is active.
+    #[get(type(copy))]
+    pub(crate) use_agx_tonemap: bool,
+    /// Number of active render-graph passes scheduled for this frame.
+    #[get(type(copy))]
+    pub(crate) active_pass_count: usize,
     /// Total hardware instanced triangles queued for submission.
     #[get(type(copy))]
     pub(crate) total_triangles: usize,

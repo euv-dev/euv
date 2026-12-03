@@ -1,3 +1,4 @@
+mod blender;
 mod builder_core;
 mod builder_mobile;
 mod cli;
@@ -5,6 +6,7 @@ mod dx;
 mod hot_ota;
 mod pipeline;
 
+use euv_core::compute_crc32;
 #[cfg(feature = "update-server")]
 use euv_core::{
     ActivationReport, App, AppConfig, ArtifactKind, BlobArtifact, BusinessCommand,

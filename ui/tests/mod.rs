@@ -11,6 +11,7 @@ mod uitc_2;
 mod uitc_3;
 mod uitc_4;
 mod uitc_5;
+mod viewport3d;
 
 use std::{
     env::var,

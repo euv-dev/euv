@@ -414,3 +414,41 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
         String::from_utf8_lossy(&val_out.stderr)
     );
 }
+
+#[test]
+fn parallel_ab_suite_verifies_real_gpu_parity_and_json() {
+    let mut engine: GpuComputeLayoutEngine = GpuComputeLayoutEngine::probe();
+    let workers: usize = global_engine_worker_pool().total_threads();
+    let ab1: ParallelAbCaseResult = run_parallel_ab1_sparse_reactive(&mut engine, workers, 16);
+    let ab3: ParallelAbCaseResult = run_parallel_ab3_massive_grid_20k(&mut engine, workers, 2);
+    let ab6: ParallelAbCaseResult = run_parallel_ab6_pipelined_dirty_span(&mut engine, 16);
+    assert!(ab1.get_passed());
+    assert!(ab3.get_passed());
+    assert!(ab3.get_max_error_px() <= 0.01);
+    assert!(ab6.get_passed());
+    assert!(ab6.get_upload_savings_ratio() >= 0.90);
+    assert_eq!(ab6.get_steady_state_allocs(), 0);
+    if engine.is_hardware_compute_ready() {
+        assert!(ab3.get_gpu_exec_ns() > 0);
+        assert!(ab3.get_draw_calls() > 0);
+        assert!(ab6.get_gpu_exec_ns() > 0);
+        assert!(ab6.get_draw_calls() > 0);
+    }
+    let report: ParallelAbReport = ParallelAbReport::new(
+        if engine.is_hardware_compute_ready() {
+            "MetalHardware".to_string()
+        } else {
+            "CpuReferenceParity".to_string()
+        },
+        engine.is_hardware_compute_ready(),
+        allocation_tracking_active(),
+        workers,
+        vec![ab1, ab3, ab6],
+        true,
+    );
+    let formatted: String = format_parallel_ab_report(&report);
+    let json: String = parallel_ab_report_to_json(&report);
+    assert!(formatted.contains(PARALLEL_AB1_NAME));
+    assert!(json.contains(PARALLEL_AB3_NAME));
+    assert!(json.contains(PARALLEL_AB6_NAME));
+}

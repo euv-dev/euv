@@ -1,4 +1,6 @@
 mod app;
+mod blender_assets;
+mod blender_runtime;
 mod dynamic;
 mod fluid;
 mod font;

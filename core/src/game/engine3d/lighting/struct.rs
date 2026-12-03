@@ -46,6 +46,44 @@ pub struct SpotLight3D {
     pub(crate) outer_cos: f32,
 }
 
+/// Physically based Blender rectangular or disk area light evaluated with representative-point GGX and horizon-clamped irradiance.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct AreaLight3D {
+    /// World-space emitter center position in meters.
+    #[get(type(copy))]
+    pub(crate) position: Vec3,
+    /// Unit emitting surface normal pointing outward from the light plane.
+    #[get(type(copy))]
+    pub(crate) direction: Vec3,
+    /// Unit tangent axis along emitter width.
+    #[get(type(copy))]
+    pub(crate) right: Vec3,
+    /// Unit bitangent axis along emitter height.
+    #[get(type(copy))]
+    pub(crate) up: Vec3,
+    /// Linear HDR RGB emission color.
+    #[get(type(copy))]
+    pub(crate) color: Vec3,
+    /// Luminous radiance intensity multiplier.
+    #[get(type(copy))]
+    pub(crate) intensity: f32,
+    /// Emitter aperture width in meters.
+    #[get(type(copy))]
+    pub(crate) width: f32,
+    /// Emitter aperture height in meters.
+    #[get(type(copy))]
+    pub(crate) height: f32,
+    /// Smooth attenuation cutoff range in meters (`KHR_lights_punctual` style window).
+    #[get(type(copy))]
+    pub(crate) range: f32,
+    /// Aperture shape (`Rectangle` or `Disk`).
+    #[get(type(copy))]
+    pub(crate) shape: AreaLightShape3D,
+    /// Whether the emitter radiates from both front and back faces.
+    #[get(type(copy))]
+    pub(crate) two_sided: bool,
+}
+
 /// Cache-compact 64-byte unified local light record stored contiguously inside `LightClusterGrid3D`.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -142,13 +180,14 @@ pub struct VsmCascade {
     pub(crate) active_depth: Vec<f32>,
 }
 
-/// UE5-style 2-Cascade Virtual Shadow Map with texel-snapped static page caching and 4-tap PCF soft filtering.
+/// 4-Cascade Practical Split Cascaded Shadow Map with texel-snapped static page caching, real-mesh rasterization, and rotated 16-tap Vogel-disk PCF.
 #[derive(Clone, Data, Debug)]
 pub struct VirtualShadowMap {
-    /// Near high-resolution shadow cascade (`0..36m`).
-    pub(crate) cascade_near: VsmCascade,
-    /// Far city-wide shadow cascade (`36..120m`).
-    pub(crate) cascade_far: VsmCascade,
+    /// Four Practical-Split directional cascades ordered from finest near contact (`[0]`) to farthest skyline (`[3]`).
+    pub(crate) cascades: [VsmCascade; VSM_CASCADE_COUNT],
+    /// Camera-space far split distance in meters for each of the four cascades.
+    #[get(type(copy))]
+    pub(crate) cascade_split_depths: [f32; VSM_CASCADE_COUNT],
     /// Cached sun direction validating static shadow pages.
     #[get(type(copy))]
     pub(crate) cached_sun_dir: Vec3,

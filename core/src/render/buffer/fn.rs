@@ -296,18 +296,37 @@ pub(crate) fn fill_rgba_span_32(span: &mut [u8], rgba: [u8; 4]) {
         span.fill(rgba[0]);
         return;
     }
-    let wide32: [u8; 32] = [
-        rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1],
-        rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3],
-        rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1],
-        rgba[2], rgba[3],
-    ];
-    let (blocks, tail): (&mut [[u8; 32]], &mut [u8]) = span.as_chunks_mut::<32>();
-    for chunk in blocks.iter_mut() {
-        *chunk = wide32;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        let packed_px: u32 = u32::from_ne_bytes(rgba);
+        let vec4: v128 = u32x4_splat(packed_px);
+        let (blocks, tail): (&mut [[u8; 16]], &mut [u8]) = span.as_chunks_mut::<16>();
+        for blk in blocks.iter_mut() {
+            // SAFETY: SIMD128 is enabled under this cfg and `[u8; 16]` is 16 bytes wide.
+            unsafe {
+                v128_store(blk.as_mut_ptr().cast::<v128>(), vec4);
+            }
+        }
+        for px in tail.as_chunks_mut::<4>().0.iter_mut() {
+            *px = rgba;
+        }
+        return;
     }
-    for px in tail.as_chunks_mut::<4>().0.iter_mut() {
-        *px = rgba;
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        let wide32: [u8; 32] = [
+            rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0],
+            rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1],
+            rgba[2], rgba[3], rgba[0], rgba[1], rgba[2], rgba[3], rgba[0], rgba[1], rgba[2],
+            rgba[3], rgba[0], rgba[1], rgba[2], rgba[3],
+        ];
+        let (blocks, tail): (&mut [[u8; 32]], &mut [u8]) = span.as_chunks_mut::<32>();
+        for chunk in blocks.iter_mut() {
+            *chunk = wide32;
+        }
+        for px in tail.as_chunks_mut::<4>().0.iter_mut() {
+            *px = rgba;
+        }
     }
 }
 

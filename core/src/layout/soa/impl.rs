@@ -748,4 +748,95 @@ impl SceneLayoutSoa {
             };
         }
     }
+
+    /// Exports this synchronized `SceneLayoutSoa` directly into a `GpuComputeSceneInput` sharing the exact unified `GpuLayoutNodeInput` and `GpuVisualStyleInput` ABI.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Physical viewport width in pixels.
+    /// - `f32` - Physical viewport height in pixels.
+    /// - `f32` - Simulation frame delta time in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuComputeSceneInput` - Ready-to-dispatch compute layout scene mirroring `topology` and `gpu_visuals`.
+    #[must_use]
+    pub fn to_gpu_compute_scene(
+        &self,
+        viewport_width: f32,
+        viewport_height: f32,
+        dt_secs: f32,
+    ) -> GpuComputeSceneInput {
+        let bfs_to_arena: &[u32] = self.get_topology().get_bfs_to_arena().as_slice();
+        let node_count: usize = bfs_to_arena.len();
+        let mut nodes: Vec<GpuLayoutNodeInput> = Vec::with_capacity(node_count);
+        for (bfs_idx, &arena_u32) in bfs_to_arena.iter().enumerate() {
+            let mut input: GpuLayoutNodeInput = self
+                .get_gpu_inputs()
+                .get(bfs_idx)
+                .copied()
+                .unwrap_or_default();
+            let style: LayoutStyle = self
+                .get_layout_styles()
+                .get(arena_u32 as usize)
+                .copied()
+                .unwrap_or_default();
+            let mode: GpuLayoutMode = match style.get_display() {
+                Display::None | Display::Block => GpuLayoutMode::Block,
+                Display::Grid => GpuLayoutMode::Grid,
+                Display::Flex => match style.get_flex_direction() {
+                    FlexDirection::Row | FlexDirection::RowReverse => GpuLayoutMode::FlexRow,
+                    FlexDirection::Column | FlexDirection::ColumnReverse => {
+                        GpuLayoutMode::FlexColumn
+                    }
+                },
+            };
+            let justify: GpuJustifyMode = match style.get_justify_content() {
+                JustifyContent::Start => GpuJustifyMode::Start,
+                JustifyContent::Center => GpuJustifyMode::Center,
+                JustifyContent::End => GpuJustifyMode::End,
+                JustifyContent::SpaceBetween
+                | JustifyContent::SpaceAround
+                | JustifyContent::SpaceEvenly => GpuJustifyMode::SpaceBetween,
+            };
+            let align: GpuAlignMode = match style.get_align_items() {
+                AlignItems::Start => GpuAlignMode::Start,
+                AlignItems::Center => GpuAlignMode::Center,
+                AlignItems::End => GpuAlignMode::End,
+                AlignItems::Stretch => GpuAlignMode::Stretch,
+            };
+            let visible: bool = style.get_display() != Display::None;
+            let clips: bool = matches!(style.get_overflow(), Overflow::Hidden | Overflow::Scroll);
+            let visual_color: u32 = self
+                .get_gpu_visuals()
+                .get(bfs_idx)
+                .map_or(0, GpuVisualStyleInput::get_color_rgba);
+            let emit_visual: bool = visible && (visual_color >> 24) > 0;
+            input.set_flags_kind(pack_gpu_layout_flags(
+                mode,
+                justify,
+                align,
+                visible,
+                clips,
+                emit_visual,
+            ));
+            nodes.push(input);
+        }
+        let safe_w: f32 = viewport_width.max(1.0);
+        let safe_h: f32 = viewport_height.max(1.0);
+        GpuComputeSceneInput {
+            nodes,
+            visuals: self.get_gpu_visuals().clone(),
+            level_offsets: self.get_topology().get_level_offsets().clone(),
+            viewport_size: [safe_w, safe_h],
+            root_boundary_rect: [0.0, 0.0, safe_w, safe_h],
+            dt_secs: if dt_secs.is_finite() && dt_secs > 0.0 {
+                dt_secs
+            } else {
+                1.0 / 120.0
+            },
+            pick_point: None,
+            clear_color: Color::rgba(0, 0, 0, 0),
+        }
+    }
 }

@@ -2,7 +2,7 @@ use super::*;
 
 /// Default identity `Transform3D`.
 impl Default for Transform3D {
-    /// Returns identity transform at origin with unit scale.
+    /// Returns identity transform at origin with unit quaternion rotation and unit scale.
     ///
     /// # Returns
     ///
@@ -10,17 +10,15 @@ impl Default for Transform3D {
     fn default() -> Self {
         Self {
             position: Vec3::zero(),
-            yaw_rad: 0.0,
-            pitch_rad: 0.0,
-            roll_rad: 0.0,
+            rotation: Quat::identity(),
             scale: Vec3::splat(1.0),
         }
     }
 }
 
-/// Matrix and point transformation helpers for `Transform3D`.
+/// Quaternion-backed matrix, Euler compatibility, SLERP interpolation, and point transformation helpers for `Transform3D`.
 impl Transform3D {
-    /// Constructs a `Transform3D` from position, Y-axis yaw, and non-uniform scale.
+    /// Constructs a `Transform3D` from position, Y-axis yaw in radians, and non-uniform scale.
     ///
     /// # Arguments
     ///
@@ -30,19 +28,72 @@ impl Transform3D {
     ///
     /// # Returns
     ///
-    /// - `Self` - Constructed 3D transform.
+    /// - `Self` - Constructed quaternion-backed 3D transform.
     #[must_use]
-    pub const fn new(position: Vec3, yaw_rad: f32, scale: Vec3) -> Self {
+    pub fn new(position: Vec3, yaw_rad: f32, scale: Vec3) -> Self {
         Self {
             position,
-            yaw_rad,
-            pitch_rad: 0.0,
-            roll_rad: 0.0,
+            rotation: Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), yaw_rad),
             scale,
         }
     }
 
-    /// Returns a copy of this transform with full yaw, pitch, and roll Euler rotation in radians.
+    /// Constructs a `Transform3D` directly from translation, unit quaternion rotation, and scale.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space translation.
+    /// - `Quat` - Orientation quaternion.
+    /// - `Vec3` - Non-uniform scale.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed 3D transform.
+    #[must_use]
+    pub fn from_trs(position: Vec3, rotation: Quat, scale: Vec3) -> Self {
+        Self {
+            position,
+            rotation: rotation.normalize(),
+            scale,
+        }
+    }
+
+    /// Decomposes an affine 4x4 matrix into a quaternion-backed `Transform3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Mat4` - Column-major affine transformation matrix.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Decomposed 3D transform.
+    #[must_use]
+    pub fn from_matrix(matrix: Mat4) -> Self {
+        let (position, rotation, scale): (Vec3, Quat, Vec3) = matrix.decompose_trs();
+        Self {
+            position,
+            rotation: rotation.normalize(),
+            scale,
+        }
+    }
+
+    /// Returns a copy of this transform rotated by `rotation`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source transform.
+    /// - `Quat` - Orientation quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated transform.
+    #[must_use]
+    pub fn with_rotation(mut self, rotation: Quat) -> Self {
+        self.set_rotation(rotation.normalize());
+        self
+    }
+
+    /// Returns a copy of this transform with full yaw, pitch, and roll Euler rotation in radians (`Ry * Rx * Rz`).
     ///
     /// # Arguments
     ///
@@ -56,13 +107,101 @@ impl Transform3D {
     /// - `Self` - Rotated 3D transform.
     #[must_use]
     pub fn with_euler(mut self, yaw_rad: f32, pitch_rad: f32, roll_rad: f32) -> Self {
-        self.set_yaw_rad(yaw_rad);
-        self.set_pitch_rad(pitch_rad);
-        self.set_roll_rad(roll_rad);
+        self.set_rotation(Quat::from_euler_yxz(yaw_rad, pitch_rad, roll_rad));
         self
     }
 
-    /// Linearly interpolates position, Euler angles, and scale between `self` and `other`.
+    /// Extracts `(yaw_rad, pitch_rad, roll_rad)` Euler angles matching `Ry(yaw) * Rx(pitch) * Rz(roll)` from this transform's quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32)` - Extracted `(yaw_rad, pitch_rad, roll_rad)` in radians.
+    #[must_use]
+    pub fn euler_yxz(&self) -> (f32, f32, f32) {
+        let elems: [f32; 16] = self.get_rotation().to_mat4().get_elements();
+        let rot00: f32 = elems[0];
+        let rot10: f32 = elems[1];
+        let rot20: f32 = elems[2];
+        let rot11: f32 = elems[5];
+        let rot02: f32 = elems[8];
+        let rot12: f32 = elems[9];
+        let rot22: f32 = elems[10];
+        let sin_pitch: f32 = (-rot12).clamp(-1.0, 1.0);
+        let pitch_rad: f32 = sin_pitch.asin();
+        if rot12.abs() < 0.99999 {
+            let yaw_rad: f32 = rot02.atan2(rot22);
+            let roll_rad: f32 = rot10.atan2(rot11);
+            (yaw_rad, pitch_rad, roll_rad)
+        } else {
+            let yaw_rad: f32 = (-rot20).atan2(rot00);
+            (yaw_rad, pitch_rad, 0.0)
+        }
+    }
+
+    /// Returns the horizontal Y-axis yaw angle extracted from this transform's quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Yaw angle in radians.
+    #[must_use]
+    pub fn get_yaw_rad(&self) -> f32 {
+        self.euler_yxz().0
+    }
+
+    /// Returns the vertical X-axis pitch angle extracted from this transform's quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Pitch angle in radians.
+    #[must_use]
+    pub fn get_pitch_rad(&self) -> f32 {
+        self.euler_yxz().1
+    }
+
+    /// Returns the longitudinal Z-axis roll angle extracted from this transform's quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Roll angle in radians.
+    #[must_use]
+    pub fn get_roll_rad(&self) -> f32 {
+        self.euler_yxz().2
+    }
+
+    /// Updates horizontal Y-axis yaw while preserving current pitch and roll angles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable transform.
+    /// - `f32` - New Y-axis yaw angle in radians.
+    pub fn set_yaw_rad(&mut self, yaw_rad: f32) {
+        let (_, pitch_rad, roll_rad): (f32, f32, f32) = self.euler_yxz();
+        self.set_rotation(Quat::from_euler_yxz(yaw_rad, pitch_rad, roll_rad));
+    }
+
+    /// Updates vertical X-axis pitch while preserving current yaw and roll angles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable transform.
+    /// - `f32` - New X-axis pitch angle in radians.
+    pub fn set_pitch_rad(&mut self, pitch_rad: f32) {
+        let (yaw_rad, _, roll_rad): (f32, f32, f32) = self.euler_yxz();
+        self.set_rotation(Quat::from_euler_yxz(yaw_rad, pitch_rad, roll_rad));
+    }
+
+    /// Updates longitudinal Z-axis roll while preserving current yaw and pitch angles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable transform.
+    /// - `f32` - New Z-axis roll angle in radians.
+    pub fn set_roll_rad(&mut self, roll_rad: f32) {
+        let (yaw_rad, pitch_rad, _): (f32, f32, f32) = self.euler_yxz();
+        self.set_rotation(Quat::from_euler_yxz(yaw_rad, pitch_rad, roll_rad));
+    }
+
+    /// Interpolates position, shortest-arc quaternion rotation (SLERP), and scale between `self` and `other`.
     ///
     /// # Arguments
     ///
@@ -72,22 +211,18 @@ impl Transform3D {
     ///
     /// # Returns
     ///
-    /// - `Self` - Interpolated transform.
+    /// - `Self` - Smoothly interpolated transform.
     #[must_use]
     pub fn lerp(self, other: Self, blend_factor: f32) -> Self {
-        let entry_index: f32 = blend_factor.clamp(0.0, 1.0);
+        let clamped_t: f32 = blend_factor.clamp(0.0, 1.0);
         Self {
-            position: self.get_position().lerp(other.get_position(), entry_index),
-            yaw_rad: self.get_yaw_rad() + (other.get_yaw_rad() - self.get_yaw_rad()) * entry_index,
-            pitch_rad: self.get_pitch_rad()
-                + (other.get_pitch_rad() - self.get_pitch_rad()) * entry_index,
-            roll_rad: self.get_roll_rad()
-                + (other.get_roll_rad() - self.get_roll_rad()) * entry_index,
-            scale: self.get_scale().lerp(other.get_scale(), entry_index),
+            position: self.get_position().lerp(other.get_position(), clamped_t),
+            rotation: self.get_rotation().slerp(other.get_rotation(), clamped_t),
+            scale: self.get_scale().lerp(other.get_scale(), clamped_t),
         }
     }
 
-    /// Interpolates position, scale, and shortest-arc Euler angles between `self` and `other` for render-time snapshot blending.
+    /// Interpolates position, scale, and shortest-arc quaternion rotation (SLERP) between `self` and `other` for render-time snapshot blending.
     ///
     /// # Arguments
     ///
@@ -97,43 +232,13 @@ impl Transform3D {
     ///
     /// # Returns
     ///
-    /// - `Self` - Shortest-arc interpolated transform.
+    /// - `Self` - Shortest-arc SLERP interpolated transform.
     #[must_use]
     pub fn lerp_shortest_angle(self, other: Self, blend_factor: f32) -> Self {
-        let entry_index: f32 = blend_factor.clamp(0.0, 1.0);
-        Self {
-            position: self.get_position().lerp(other.get_position(), entry_index),
-            yaw_rad: Self::lerp_angle_rad(self.get_yaw_rad(), other.get_yaw_rad(), entry_index),
-            pitch_rad: Self::lerp_angle_rad(
-                self.get_pitch_rad(),
-                other.get_pitch_rad(),
-                entry_index,
-            ),
-            roll_rad: Self::lerp_angle_rad(self.get_roll_rad(), other.get_roll_rad(), entry_index),
-            scale: self.get_scale().lerp(other.get_scale(), entry_index),
-        }
+        self.lerp(other, blend_factor)
     }
 
-    /// Interpolates two angles along the shortest signed angular arc in radians.
-    ///
-    /// # Arguments
-    ///
-    /// - `f32` - Starting angle in radians.
-    /// - `f32` - Target angle in radians.
-    /// - `f32` - Clamped interpolation weight in `[0.0, 1.0]`.
-    ///
-    /// # Returns
-    ///
-    /// - `f32` - Interpolated angle in radians.
-    #[must_use]
-    fn lerp_angle_rad(alpha_val: f32, blue_val: f32, entry_index: f32) -> f32 {
-        let diff: f32 = blue_val - alpha_val;
-        let raw: f32 = diff - (diff / TAU).floor() * TAU;
-        let delta: f32 = if raw > PI { raw - TAU } else { raw };
-        alpha_val + delta * entry_index
-    }
-
-    /// Converts this TRS transform into a column-major `Mat4`.
+    /// Converts this quaternion-backed TRS transform into a column-major `Mat4`.
     ///
     /// # Arguments
     ///
@@ -144,16 +249,10 @@ impl Transform3D {
     /// - `Mat4` - Model matrix.
     #[must_use]
     pub fn to_mat4(&self) -> Mat4 {
-        Mat4::from_trs_euler(
-            self.get_position(),
-            self.get_yaw_rad(),
-            self.get_pitch_rad(),
-            self.get_roll_rad(),
-            self.get_scale(),
-        )
+        Mat4::from_trs_quat(self.get_position(), self.get_rotation(), self.get_scale())
     }
 
-    /// Computes the exact analytical inverse TRS matrix (`S^-1 * R^T * T^-1`) for object-space raytracing.
+    /// Computes the exact inverse TRS matrix mapping world space back to local object space.
     ///
     /// # Arguments
     ///
@@ -161,19 +260,13 @@ impl Transform3D {
     ///
     /// # Returns
     ///
-    /// - `Mat4` - Inverse model matrix mapping world space back to local object space.
+    /// - `Mat4` - Inverse model matrix.
     #[must_use]
     pub fn to_inv_mat4(&self) -> Mat4 {
-        Mat4::inverse_trs_euler(
-            self.get_position(),
-            self.get_yaw_rad(),
-            self.get_pitch_rad(),
-            self.get_roll_rad(),
-            self.get_scale(),
-        )
+        self.to_mat4().inverse().unwrap_or_else(Mat4::identity)
     }
 
-    /// Precomputes the inverse-transpose 3x3 normal basis `[col_x, col_y, col_z]` once per object.
+    /// Precomputes the exact cofactor-transpose 3x3 normal basis `[col_x, col_y, col_z]` valid under non-uniform and negative scale.
     ///
     /// # Arguments
     ///
@@ -181,18 +274,13 @@ impl Transform3D {
     ///
     /// # Returns
     ///
-    /// - `[Vec3; 3]` - Inverse-transpose 3x3 normal basis columns.
+    /// - `[Vec3; 3]` - Cofactor 3x3 normal basis columns.
     #[must_use]
     pub fn normal_mat3(&self) -> [Vec3; 3] {
-        Mat4::normal_basis_from_euler_scale(
-            self.get_yaw_rad(),
-            self.get_pitch_rad(),
-            self.get_roll_rad(),
-            self.get_scale(),
-        )
+        self.to_mat4().normal_matrix_3x3()
     }
 
-    /// Rotates vector `v` by this transform's `(yaw, pitch, roll)` Euler orientation.
+    /// Rotates vector `vec_value` by this transform's unit quaternion orientation.
     ///
     /// # Arguments
     ///
@@ -204,26 +292,7 @@ impl Transform3D {
     /// - `Vec3` - Rotated vector.
     #[must_use]
     fn rotate_vec(&self, vec_value: Vec3) -> Vec3 {
-        let pitch: f32 = self.get_pitch_rad();
-        let roll: f32 = self.get_roll_rad();
-        let yaw: f32 = self.get_yaw_rad();
-        let (cy, sy): (f32, f32) = (yaw.cos(), yaw.sin());
-        if pitch.abs() < 1e-6 && roll.abs() < 1e-6 {
-            return Vec3::new(
-                vec_value.get_x() * cy + vec_value.get_z() * sy,
-                vec_value.get_y(),
-                -vec_value.get_x() * sy + vec_value.get_z() * cy,
-            );
-        }
-        let (cr, sr): (f32, f32) = (roll.cos(), roll.sin());
-        let x1: f32 = vec_value.get_x() * cr - vec_value.get_y() * sr;
-        let y1: f32 = vec_value.get_x() * sr + vec_value.get_y() * cr;
-        let z1: f32 = vec_value.get_z();
-        let (cp, sp): (f32, f32) = (pitch.cos(), pitch.sin());
-        let x2: f32 = x1;
-        let y2: f32 = y1 * cp - z1 * sp;
-        let z2: f32 = y1 * sp + z1 * cp;
-        Vec3::new(x2 * cy + z2 * sy, y2, -x2 * sy + z2 * cy)
+        self.get_rotation().rotate_vec3(vec_value)
     }
 
     /// Transforms a local-space 3D point into world space.
@@ -834,6 +903,19 @@ impl Default for World3D {
             atmosphere_preset: 0,
             traffic_vehicles: Vec::new(),
             world_time_secs: 0.0,
+            scene_graph: SceneGraph3D::default(),
+            principled_materials: Vec::new(),
+            textures: Vec::new(),
+            skins: Vec::new(),
+            animation_mixer: AnimationMixer3D::default(),
+            environment_ibl: None,
+            area_lights: Vec::new(),
+            scene_cameras: Vec::new(),
+            active_scene_camera: None,
+            node_object_map: Vec::new(),
+            skin_scratch: SkinPaletteScratch3D::default(),
+            deformed_meshes: Vec::new(),
+            use_agx_tonemap: false,
         }
     }
 }
@@ -903,7 +985,14 @@ impl World3D {
             spin_speed: 0.0,
             is_dynamic: false,
             teleport_epoch: 0,
+            node_id: None,
+            principled_material_id: None,
+            skin_id: None,
         });
+        let Self {
+            deformed_meshes, ..
+        } = self;
+        deformed_meshes.push(None);
         if ray_trace_caster {
             self.set_bvh_dirty(true);
         }
@@ -3323,6 +3412,12 @@ impl World3D {
         if self.get_niagara().get_active_count() > 0 {
             let _: usize = self.get_mut_niagara().update(dt, 0.0);
         }
+        if !self.get_animation_mixer().get_layers().is_empty() {
+            let anim_updates: usize = self.tick_animations(dt);
+            if anim_updates > 0 {
+                any_dynamic_moved = true;
+            }
+        }
         if any_static_moved {
             self.set_bvh_dirty(true);
         }
@@ -3332,5 +3427,1261 @@ impl World3D {
         if any_static_moved || any_dynamic_moved {
             self.bump_world_revision();
         }
+    }
+
+    /// Returns the optional precomputed IBL environment attached to this world.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&EnvironmentIbl3D>` - Borrowed IBL environment if configured.
+    #[must_use]
+    pub fn environment_ibl(&self) -> Option<&EnvironmentIbl3D> {
+        let Self {
+            environment_ibl, ..
+        } = self;
+        environment_ibl.as_ref()
+    }
+
+    /// Replaces the world's active IBL environment and increments the world revision.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `Option<EnvironmentIbl3D>` - New IBL environment or `None` to clear.
+    pub fn set_environment_ibl(&mut self, ibl: Option<EnvironmentIbl3D>) {
+        let Self {
+            environment_ibl, ..
+        } = self;
+        *environment_ibl = ibl;
+        self.bump_world_revision();
+    }
+
+    /// Returns the currently active multi-camera index inside `scene_cameras`, if selected.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Active camera index in `scene_cameras`, or `None` when using `camera`.
+    #[must_use]
+    pub fn active_scene_camera_index(&self) -> Option<usize> {
+        let Self {
+            active_scene_camera,
+            ..
+        } = self;
+        *active_scene_camera
+    }
+
+    /// Selects an active camera from `scene_cameras` (or `None` to revert to the default `camera`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `Option<usize>` - Target camera index inside `scene_cameras`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the requested camera selection succeeded.
+    pub fn set_active_scene_camera(&mut self, camera_index: Option<usize>) -> bool {
+        let cam_count: usize = self.get_scene_cameras().len();
+        if let Some(target_idx) = camera_index
+            && target_idx >= cam_count
+        {
+            return false;
+        }
+        let Self {
+            active_scene_camera,
+            ..
+        } = self;
+        *active_scene_camera = camera_index;
+        if let Some(target_idx) = camera_index
+            && let Some(scene_cam) = self.get_scene_cameras().get(target_idx).cloned()
+        {
+            self.set_camera(scene_cam.to_camera3d());
+        }
+        self.bump_world_revision();
+        true
+    }
+
+    /// Returns the active camera's view-projection matrix (respecting Perspective or Orthographic `SceneCamera3D` when selected).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `f32` - Viewport width-to-height aspect ratio.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Active view-projection matrix.
+    #[must_use]
+    pub fn active_view_projection(&self, viewport_aspect: f32) -> Mat4 {
+        if let Some(cam_idx) = self.active_scene_camera_index()
+            && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+        {
+            return scene_cam.view_projection(viewport_aspect);
+        }
+        self.get_camera().view_projection(viewport_aspect)
+    }
+
+    /// Returns the live deformed (morphed and/or skinned) `Mesh3D` for `obj_idx` if active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `usize` - Target object index in `objects`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Mesh3D>` - Borrowed deformed mesh when shape keys or armature skinning are active on `obj_idx`.
+    #[must_use]
+    pub fn deformed_mesh_for_object(&self, obj_idx: usize) -> Option<&Mesh3D> {
+        let Self {
+            deformed_meshes, ..
+        } = self;
+        deformed_meshes.get(obj_idx).and_then(Option::as_ref)
+    }
+
+    /// Returns whether `obj_idx` is effectively visible after evaluating hierarchical node visibility and 64-bit Blender Collections masks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `usize` - Target object index in `objects`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the object should be rendered.
+    #[must_use]
+    pub fn is_object_visible(&self, obj_idx: usize) -> bool {
+        let Some(obj) = self.get_objects().get(obj_idx) else {
+            return false;
+        };
+        if let Some(node_id) = obj.try_get_node_id() {
+            return self.get_scene_graph().is_node_effectively_visible(node_id);
+        }
+        true
+    }
+
+    /// Updates the deformation algorithm (`LinearBlend` or `DualQuaternion`) for skin `skin_idx` and refreshes deformed meshes immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `usize` - Skin index inside `skins`.
+    /// - `SkinningMode` - Desired skinning mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `skin_idx` existed.
+    pub fn set_skinning_mode(&mut self, skin_idx: usize, mode: SkinningMode) -> bool {
+        let Some(skin) = self.get_mut_skins().get_mut(skin_idx) else {
+            return false;
+        };
+        skin.set_skinning_mode(mode);
+        let _: usize = self.update_deformed_meshes();
+        self.bump_world_revision();
+        true
+    }
+
+    /// Toggles viewport visibility for Blender Collection `collection_name` in `scene_graph`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    /// - `&str` - Collection name.
+    /// - `bool` - Desired viewport visibility state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching collection was updated.
+    pub fn set_collection_visible(&mut self, collection_name: &str, visible: bool) -> bool {
+        let updated: bool = self
+            .get_mut_scene_graph()
+            .get_mut_collections()
+            .set_collection_visible(collection_name, visible);
+        if updated {
+            self.bump_world_revision();
+        }
+        updated
+    }
+
+    /// Loads an `ImportedScene3D` (from glTF 2.0 / binary GLB / `.euv3d`) directly into `World3D`, wiring hierarchy, collections, Principled BSDF materials, mipmapped textures, skins, animations, cameras, and lights.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D world.
+    /// - `&ImportedScene3D` - Parsed Blender/glTF 2.0 scene bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<usize>` - Indices of all spawned `SceneObject3D` entries inside `World3D::objects`.
+    pub fn load_imported_scene(&mut self, scene: &ImportedScene3D) -> Vec<usize> {
+        let texture_base: u32 = self.get_textures().len() as u32;
+        self.get_mut_textures()
+            .extend(scene.get_textures().iter().cloned());
+        let material_base: u32 = self.get_principled_materials().len() as u32;
+        for raw_mat in scene.get_materials().iter() {
+            let mut rebased: PrincipledMaterial3D = raw_mat.clone();
+            Self::rebase_material_textures(&mut rebased, texture_base);
+            self.get_mut_principled_materials().push(rebased);
+        }
+        let mesh_base: usize = self.get_mesh_library().len();
+        for raw_mesh in scene.get_meshes().iter() {
+            let mut mesh_copy: Mesh3D = raw_mesh.clone();
+            if let Some(local_mat_id) = mesh_copy.try_get_material_index() {
+                mesh_copy.set_material_index(Some(local_mat_id.saturating_add(material_base)));
+            }
+            let lod_chain: MeshLodChain = if mesh_copy.get_indices().len() > 24 {
+                build_qem_lod_chain(&mesh_copy, 3)
+            } else {
+                MeshLodChain::from_mesh(mesh_copy)
+            };
+            let _: usize = self.register_mesh(lod_chain);
+        }
+        let node_base: u32 = self.get_scene_graph().get_nodes().len() as u32;
+        let skin_base: u32 = self.get_skins().len() as u32;
+        let mut collection_bit_remap: Vec<u64> = Vec::new();
+        for coll_entry in scene
+            .get_scene_graph()
+            .get_collections()
+            .get_entries()
+            .iter()
+        {
+            let mask_val: u64 = self
+                .get_mut_scene_graph()
+                .get_mut_collections()
+                .register_collection(coll_entry.get_name());
+            if !coll_entry.get_visible_viewport() {
+                let _: bool = self
+                    .get_mut_scene_graph()
+                    .get_mut_collections()
+                    .set_collection_visible(coll_entry.get_name(), false);
+            }
+            collection_bit_remap.push(mask_val);
+        }
+        let src_graph: &SceneGraph3D = scene.get_scene_graph();
+        let src_nodes: &[SceneNode3D] = src_graph.get_nodes().as_slice();
+        for (src_idx, src_node) in src_nodes.iter().enumerate() {
+            let rebased_parent: Option<u32> = src_node
+                .try_get_parent()
+                .map(|parent_idx: u32| parent_idx.saturating_add(node_base));
+            let node_label: &str = if src_node.get_name().is_empty() {
+                BLENDER_IMPORTED_NODE_FALLBACK
+            } else {
+                src_node.get_name().as_str()
+            };
+            let mut dst_node: SceneNode3D = SceneNode3D::from_name(node_label, rebased_parent);
+            dst_node.set_local_translation(src_node.get_local_translation());
+            dst_node.set_local_rotation(src_node.get_local_rotation());
+            dst_node.set_local_scale(src_node.get_local_scale());
+            dst_node.set_visible(src_node.get_visible());
+            dst_node.set_extras(src_node.get_extras().clone());
+            let mut mapped_mask: u64 = 0;
+            let raw_mask: u64 = src_node.get_collection_mask();
+            for (bit_pos, &dst_bit) in collection_bit_remap.iter().enumerate() {
+                if (raw_mask & (1_u64 << (bit_pos as u32))) != 0 {
+                    mapped_mask |= dst_bit;
+                }
+            }
+            dst_node.set_collection_mask(if mapped_mask == 0 { 1 } else { mapped_mask });
+            if let Some(src_mesh_id) = src_node.try_get_mesh_id() {
+                dst_node.set_mesh_id(Some((mesh_base as u32).saturating_add(src_mesh_id)));
+            }
+            if let Some(src_skin_id) = src_node.try_get_skin_id() {
+                dst_node.set_skin_id(Some(skin_base.saturating_add(src_skin_id)));
+            }
+            dst_node.set_camera_id(src_node.try_get_camera_id());
+            dst_node.set_light_id(src_node.try_get_light_id());
+            let dst_node_id: u32 = self.get_mut_scene_graph().add_node(dst_node);
+            let src_weights: &[f32] = src_graph.morph_weights_for_node(src_idx as u32);
+            if !src_weights.is_empty() {
+                self.get_mut_scene_graph()
+                    .attach_morph_weights(dst_node_id, src_weights);
+            }
+            let Self {
+                node_object_map, ..
+            } = self;
+            node_object_map.push(None);
+        }
+        let _: usize = self.get_mut_scene_graph().propagate_world_matrices();
+        for src_skin in scene.get_skins().iter() {
+            let mut runtime_skin: Skin3D = Skin3D::from_imported(src_skin);
+            for joint_node in runtime_skin.get_mut_joints().iter_mut() {
+                *joint_node = joint_node.saturating_add(node_base);
+            }
+            if let Some(root_idx) = runtime_skin.try_get_skeleton_root() {
+                runtime_skin.set_skeleton_root(Some(root_idx.saturating_add(node_base)));
+            }
+            self.get_mut_skins().push(runtime_skin);
+        }
+        let mut first_clip_added: Option<usize> = None;
+        for src_clip in scene.get_animations().iter() {
+            let mut rebased_clip: ImportedAnimationClip3D = src_clip.clone();
+            for chan in rebased_clip.get_mut_channels().iter_mut() {
+                chan.set_target_node(chan.get_target_node().saturating_add(node_base));
+            }
+            let clip_idx: usize = self.get_mut_animation_mixer().add_clip(rebased_clip);
+            if first_clip_added.is_none() {
+                first_clip_added = Some(clip_idx);
+            }
+        }
+        let graph_snapshot: SceneGraph3D = self.get_scene_graph().clone();
+        self.get_mut_animation_mixer()
+            .capture_rest_pose(&graph_snapshot);
+        if let Some(clip_idx) = first_clip_added
+            && self.get_animation_mixer().get_layers().is_empty()
+        {
+            let _: usize = self
+                .get_mut_animation_mixer()
+                .push_layer(NlaLayer3D::new(clip_idx));
+        }
+        let mut spawned_objects: Vec<usize> = Vec::new();
+        let total_nodes: usize = self.get_scene_graph().get_nodes().len();
+        for node_idx in (node_base as usize)..total_nodes {
+            let node_copy: SceneNode3D = self.get_scene_graph().get_nodes()[node_idx].clone();
+            let world_mat: Mat4 = node_copy.get_world_matrix();
+            let world_tr: Transform3D = Transform3D::from_matrix(world_mat);
+            if let Some(global_mesh_id) = node_copy.try_get_mesh_id() {
+                let mesh_usize: usize = global_mesh_id as usize;
+                let principled_id: Option<u32> = self
+                    .get_mesh_library()
+                    .get(mesh_usize)
+                    .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                    .and_then(|mesh_ref: &Mesh3D| mesh_ref.try_get_material_index());
+                let legacy_mat: PbrMaterial = principled_id
+                    .and_then(|mat_idx: u32| self.get_principled_materials().get(mat_idx as usize))
+                    .map_or_else(
+                        || {
+                            self.get_mesh_library()
+                                .get(mesh_usize)
+                                .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                                .map_or_else(PbrMaterial::default, Mesh3D::get_material)
+                        },
+                        PrincipledMaterial3D::to_legacy_pbr,
+                    );
+                let cast_shadows: bool = node_copy.get_extras().get_cast_shadows();
+                let obj_idx: usize = self.spawn_object(
+                    node_copy.get_name(),
+                    mesh_usize,
+                    world_tr,
+                    legacy_mat,
+                    cast_shadows,
+                );
+                let skin_opt: Option<u32> = node_copy.try_get_skin_id();
+                let is_deformable: bool =
+                    skin_opt.is_some() || node_copy.get_morph_weight_count() > 0;
+                if let Some(obj_mut) = self.get_mut_objects().get_mut(obj_idx) {
+                    obj_mut.set_node_id(Some(node_idx as u32));
+                    obj_mut.set_principled_material_id(principled_id);
+                    obj_mut.set_skin_id(skin_opt);
+                }
+                if is_deformable {
+                    let _: bool = self.set_object_dynamic(obj_idx, true);
+                }
+                let Self {
+                    node_object_map, ..
+                } = self;
+                if let Some(slot) = node_object_map.get_mut(node_idx) {
+                    *slot = Some(obj_idx);
+                }
+                spawned_objects.push(obj_idx);
+            }
+            if let Some(src_cam_id) = node_copy.try_get_camera_id()
+                && let Some(imp_cam) = scene.get_cameras().get(src_cam_id as usize)
+            {
+                self.get_mut_scene_cameras()
+                    .push(SceneCamera3D::from_imported(
+                        imp_cam,
+                        Some(node_idx as u32),
+                        world_tr.get_position(),
+                        world_tr.get_rotation(),
+                    ));
+            }
+            if let Some(src_light_id) = node_copy.try_get_light_id()
+                && let Some(imp_light) = scene.get_lights().get(src_light_id as usize)
+            {
+                let emit_dir: Vec3 = world_tr
+                    .get_rotation()
+                    .rotate_vec3(Vec3::new(0.0, 0.0, -1.0))
+                    .normalize();
+                let light_color: Vec3 = imp_light.get_color();
+                let light_intensity: f32 = imp_light.get_intensity();
+                match imp_light.get_kind() {
+                    GltfLightKind::Directional => {
+                        let mut sun_val: DirectionalLight3D = self.get_sun();
+                        sun_val.set_direction(emit_dir.scale(-1.0).normalize());
+                        sun_val.set_color(light_color.scale(light_intensity.max(0.05)));
+                        self.set_sun(sun_val);
+                    }
+                    GltfLightKind::Point { range } => {
+                        let resolved_range: f32 = range.unwrap_or(24.0).max(0.5);
+                        self.get_mut_point_lights().push(PointLight3D::from_linear(
+                            world_tr.get_position(),
+                            light_color,
+                            light_intensity,
+                            resolved_range,
+                        ));
+                    }
+                    GltfLightKind::Spot {
+                        range,
+                        inner_cone_angle,
+                        outer_cone_angle,
+                    } => {
+                        let resolved_range: f32 = range.unwrap_or(32.0).max(0.5);
+                        self.get_mut_spot_lights().push(SpotLight3D::from_linear(
+                            world_tr.get_position(),
+                            emit_dir,
+                            light_color,
+                            light_intensity,
+                            resolved_range,
+                            (inner_cone_angle, outer_cone_angle),
+                        ));
+                    }
+                    GltfLightKind::Area { width, height } => {
+                        self.get_mut_area_lights().push(AreaLight3D::new_rect(
+                            world_tr.get_position(),
+                            emit_dir,
+                            light_color,
+                            light_intensity,
+                            (width, height),
+                            28.0,
+                        ));
+                    }
+                }
+            }
+        }
+        let _: usize = self.update_deformed_meshes();
+        if self.environment_ibl().is_none() {
+            let sun_ref: DirectionalLight3D = self.get_sun();
+            let baked_ibl: EnvironmentIbl3D = EnvironmentIbl3D::from_procedural_sky(
+                &sun_ref,
+                WORLD_DEFAULT_IBL_OCT_SIZE,
+                WORLD_DEFAULT_IBL_LUT_SIZE,
+            );
+            self.set_environment_ibl(Some(baked_ibl));
+        }
+        self.set_use_agx_tonemap(true);
+        self.set_imported_model_count(self.get_imported_model_count().saturating_add(1));
+        self.set_bvh_dirty(true);
+        self.set_dynamic_bvh_dirty(true);
+        self.set_dynamic_topology_dirty(true);
+        self.bump_world_revision();
+        spawned_objects
+    }
+
+    /// Parses binary `.glb` or `.gltf` JSON bytes and loads the resulting Blender scene directly into `World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D world.
+    /// - `&[u8]` - Raw `.glb` or `.gltf` bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<usize>, String>` - Spawned object indices or structured glTF import error.
+    pub fn load_glb_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
+        let imported: ImportedScene3D = parse_gltf_or_glb_bytes(bytes, None)?;
+        Ok(self.load_imported_scene(&imported))
+    }
+
+    /// Advances active glTF/NLA animations by `dt_secs`, propagates dirty scene-graph transforms, synchronizes object/camera transforms, and evaluates Shape Keys + Armature Skinning with zero steady-state heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D world.
+    /// - `f32` - Frame delta time in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of updated scene nodes, morph channels, and deformed meshes.
+    pub fn tick_animations(&mut self, dt_secs: f32) -> usize {
+        let anim_updates: usize = {
+            let Self {
+                scene_graph,
+                animation_mixer,
+                ..
+            } = self;
+            animation_mixer.advance_and_apply(dt_secs, scene_graph)
+        };
+        let propagated: usize = self.get_mut_scene_graph().propagate_world_matrices();
+        let synced: usize = self.sync_objects_from_scene_graph();
+        let deformed: usize = self.update_deformed_meshes();
+        let total: usize = anim_updates + propagated + synced + deformed;
+        if total > 0 {
+            self.set_dynamic_bvh_dirty(true);
+            self.bump_world_revision();
+        }
+        total
+    }
+
+    /// Evaluates Shape Keys (pre-skinning) and Armature Skinning (LBS or DQS) for all deformable objects into reusable `deformed_meshes` buffers with zero steady-state allocations.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of objects whose deformed mesh was updated.
+    pub fn update_deformed_meshes(&mut self) -> usize {
+        let obj_count: usize = self.get_objects().len();
+        let Self {
+            mesh_library,
+            objects,
+            scene_graph,
+            skins,
+            skin_scratch,
+            deformed_meshes,
+            ..
+        } = self;
+        if deformed_meshes.len() < obj_count {
+            deformed_meshes.resize(obj_count, None);
+        }
+        let mut updated_count: usize = 0;
+        for obj_idx in 0..obj_count {
+            let obj_ref: &SceneObject3D = &objects[obj_idx];
+            let Some(node_id) = obj_ref.try_get_node_id() else {
+                continue;
+            };
+            let morph_weights: &[f32] = scene_graph.morph_weights_for_node(node_id);
+            let skin_opt: Option<u32> = obj_ref.try_get_skin_id();
+            if skin_opt.is_none() && morph_weights.is_empty() {
+                continue;
+            }
+            let Some(base_mesh) = mesh_library
+                .get(obj_ref.get_mesh_id())
+                .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            else {
+                continue;
+            };
+            let mesh_world: Mat4 = scene_graph.get_nodes().get(node_id as usize).map_or_else(
+                || obj_ref.get_transform().to_mat4(),
+                SceneNode3D::get_world_matrix,
+            );
+            let did_deform: bool = if let Some(skin_id) = skin_opt
+                && let Some(skin_ref) = skins.get(skin_id as usize)
+            {
+                skin_ref.deform_mesh_into(
+                    base_mesh,
+                    morph_weights,
+                    mesh_world,
+                    scene_graph,
+                    skin_scratch,
+                )
+            } else {
+                let morphed: bool = apply_morph_targets_into(
+                    base_mesh.get_vertices().as_slice(),
+                    base_mesh.get_morph_targets().as_slice(),
+                    morph_weights,
+                    skin_scratch.get_mut_skinned_vertices(),
+                );
+                morphed
+            };
+            if did_deform {
+                let deformed_verts: &[Vertex3D] = skin_scratch.get_skinned_vertices().as_slice();
+                let mut local_bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+                for vert_item in deformed_verts.iter() {
+                    local_bounds.expand_point(vert_item.get_position());
+                }
+                let target_slot: &mut Option<Mesh3D> = &mut deformed_meshes[obj_idx];
+                if let Some(existing_mesh) = target_slot.as_mut() {
+                    let dst_verts: &mut Vec<Vertex3D> = existing_mesh.get_mut_vertices();
+                    dst_verts.clear();
+                    dst_verts.extend_from_slice(deformed_verts);
+                    existing_mesh.set_bounds(local_bounds);
+                } else {
+                    let mut cloned_mesh: Mesh3D = base_mesh.clone();
+                    let dst_verts: &mut Vec<Vertex3D> = cloned_mesh.get_mut_vertices();
+                    dst_verts.clear();
+                    dst_verts.extend_from_slice(deformed_verts);
+                    cloned_mesh.set_bounds(local_bounds);
+                    *target_slot = Some(cloned_mesh);
+                }
+                if let Some(deformed_ref) = target_slot.as_ref() {
+                    let world_tr: Transform3D = objects[obj_idx].get_transform();
+                    objects[obj_idx]
+                        .set_world_bounds(world_tr.transform_bounds(deformed_ref.get_bounds()));
+                }
+                updated_count += 1;
+            }
+        }
+        updated_count
+    }
+
+    /// Applies an incremental Blender Live-Link delta in place without resetting camera state or rebuilding unrelated geometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D world.
+    /// - `&BlenderLiveDelta3D` - Structured Live-Link delta command.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one scene entity was mutated.
+    pub fn apply_live_delta(&mut self, delta: &BlenderLiveDelta3D) -> bool {
+        match delta {
+            BlenderLiveDelta3D::NodeTransform {
+                node_name,
+                translation,
+                rotation,
+                scale,
+                blender_z_up,
+            } => {
+                let found_id: Option<u32> = self
+                    .get_scene_graph()
+                    .get_nodes()
+                    .iter()
+                    .position(|node_ref: &SceneNode3D| node_ref.get_name() == node_name)
+                    .map(|idx: usize| idx as u32);
+                let Some(node_id) = found_id else {
+                    return false;
+                };
+                let raw_t: Vec3 = Vec3::from_array(*translation);
+                let raw_r: Quat = Quat::from_array(*rotation).normalize();
+                let raw_s: Vec3 = Vec3::from_array(*scale);
+                let (dst_t, dst_r, dst_s): (Vec3, Quat, Vec3) = if *blender_z_up {
+                    (
+                        raw_t.blender_z_up_to_y_up(),
+                        raw_r.blender_z_up_to_y_up(),
+                        Vec3::new(raw_s.get_x(), raw_s.get_z(), raw_s.get_y()),
+                    )
+                } else {
+                    (raw_t, raw_r, raw_s)
+                };
+                self.get_mut_scene_graph()
+                    .set_local_trs(node_id, dst_t, dst_r, dst_s);
+                let _: usize = self.get_mut_scene_graph().propagate_world_matrices();
+                let _: usize = self.sync_objects_from_scene_graph();
+                let _: usize = self.update_deformed_meshes();
+                self.set_dynamic_bvh_dirty(true);
+                self.bump_world_revision();
+                true
+            }
+            BlenderLiveDelta3D::MaterialParams {
+                material_name,
+                base_color_factor,
+                metallic_factor,
+                roughness_factor,
+                clearcoat_factor,
+                clearcoat_roughness_factor,
+                sheen_color_factor,
+                sheen_roughness_factor,
+                emissive_factor,
+                emissive_strength,
+                transmission_factor,
+                ior,
+            } => {
+                let found_idx: Option<usize> = self
+                    .get_principled_materials()
+                    .iter()
+                    .position(|mat_ref: &PrincipledMaterial3D| mat_ref.get_name() == material_name);
+                let Some(mat_idx) = found_idx else {
+                    return false;
+                };
+                let updated_legacy: PbrMaterial = {
+                    let mat_mut: &mut PrincipledMaterial3D =
+                        &mut self.get_mut_principled_materials()[mat_idx];
+                    if let Some(val) = *base_color_factor {
+                        mat_mut.set_base_color_factor(val);
+                    }
+                    if let Some(val) = *metallic_factor {
+                        mat_mut.set_metallic_factor(val.clamp(0.0, 1.0));
+                    }
+                    if let Some(val) = *roughness_factor {
+                        mat_mut.set_roughness_factor(val.clamp(0.04, 1.0));
+                    }
+                    if let Some(val) = *clearcoat_factor {
+                        mat_mut.set_clearcoat_factor(val.clamp(0.0, 1.0));
+                    }
+                    if let Some(val) = *clearcoat_roughness_factor {
+                        mat_mut.set_clearcoat_roughness_factor(val.clamp(0.0, 1.0));
+                    }
+                    if let Some(val) = *sheen_color_factor {
+                        mat_mut.set_sheen_color_factor(val);
+                    }
+                    if let Some(val) = *sheen_roughness_factor {
+                        mat_mut.set_sheen_roughness_factor(val.clamp(0.0, 1.0));
+                    }
+                    if let Some(val) = *emissive_factor {
+                        mat_mut.set_emissive_factor(val);
+                    }
+                    if let Some(val) = *emissive_strength {
+                        mat_mut.set_emissive_strength(val.max(0.0));
+                    }
+                    if let Some(val) = *transmission_factor {
+                        mat_mut.set_transmission_factor(val.clamp(0.0, 1.0));
+                    }
+                    if let Some(val) = *ior {
+                        mat_mut.set_ior(val.clamp(1.0, 3.0));
+                    }
+                    mat_mut.to_legacy_pbr()
+                };
+                let mat_u32: u32 = mat_idx as u32;
+                for obj_mut in self.get_mut_objects().iter_mut() {
+                    if obj_mut.try_get_principled_material_id() == Some(mat_u32) {
+                        obj_mut.set_material(updated_legacy);
+                    }
+                }
+                self.bump_world_revision();
+                true
+            }
+            BlenderLiveDelta3D::MorphWeights { node_name, weights } => {
+                let found_id: Option<u32> = self
+                    .get_scene_graph()
+                    .get_nodes()
+                    .iter()
+                    .position(|node_ref: &SceneNode3D| node_ref.get_name() == node_name)
+                    .map(|idx: usize| idx as u32);
+                let Some(node_id) = found_id else {
+                    return false;
+                };
+                self.get_mut_scene_graph()
+                    .update_morph_weights(node_id, weights.as_slice());
+                let _: usize = self.update_deformed_meshes();
+                self.set_dynamic_bvh_dirty(true);
+                self.bump_world_revision();
+                true
+            }
+            BlenderLiveDelta3D::LightUpdate {
+                light_index,
+                color,
+                intensity,
+                position,
+                direction,
+            } => {
+                let mut changed: bool = false;
+                if let Some(point_mut) = self.get_mut_point_lights().get_mut(*light_index) {
+                    if let Some(col_arr) = *color {
+                        point_mut.set_color(Vec3::from_array(col_arr));
+                    }
+                    if let Some(int_val) = *intensity {
+                        point_mut.set_intensity(int_val.max(0.0));
+                    }
+                    if let Some(pos_arr) = *position {
+                        point_mut.set_position(Vec3::from_array(pos_arr));
+                    }
+                    changed = true;
+                } else if let Some(area_mut) = self.get_mut_area_lights().get_mut(*light_index) {
+                    if let Some(col_arr) = *color {
+                        area_mut.set_color(Vec3::from_array(col_arr));
+                    }
+                    if let Some(int_val) = *intensity {
+                        area_mut.set_intensity(int_val.max(0.0));
+                    }
+                    if let Some(pos_arr) = *position {
+                        area_mut.set_position(Vec3::from_array(pos_arr));
+                    }
+                    if let Some(dir_arr) = *direction {
+                        area_mut.set_direction(Vec3::from_array(dir_arr).normalize());
+                    }
+                    changed = true;
+                }
+                if changed {
+                    self.bump_world_revision();
+                }
+                changed
+            }
+            BlenderLiveDelta3D::CameraUpdate {
+                position,
+                yaw,
+                pitch,
+                fov_deg,
+            } => {
+                let mut cam: Camera3D = self.get_camera();
+                cam.set_position(Vec3::from_array(*position));
+                cam.set_yaw(*yaw);
+                cam.set_pitch(pitch.clamp(-1.4, 1.4));
+                cam.set_fov_deg(fov_deg.clamp(12.0, 120.0));
+                self.set_camera(cam);
+                self.bump_world_revision();
+                true
+            }
+            BlenderLiveDelta3D::CollectionVisibility {
+                collection_name,
+                visible,
+            } => self.set_collection_visible(collection_name, *visible),
+            BlenderLiveDelta3D::EnvironmentUpdate {
+                rotation_y_rad,
+                intensity,
+            } => {
+                let Self {
+                    environment_ibl, ..
+                } = self;
+                if let Some(ibl_mut) = environment_ibl.as_mut() {
+                    ibl_mut.set_rotation_y_rad(*rotation_y_rad);
+                    ibl_mut.set_intensity(intensity.max(0.0));
+                    self.bump_world_revision();
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Parses a JSON Live-Link delta payload and applies it in place to this world.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D world.
+    /// - `&str` - JSON Live-Link delta string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, String>` - `Ok(applied)` on valid payload, or parse error string.
+    pub fn apply_live_delta_json(&mut self, json_payload: &str) -> Result<bool, String> {
+        let root: Value =
+            from_str::<Value>(json_payload).map_err(|_| ERR_LIVE_DELTA_UNKNOWN_KIND.to_string())?;
+        let kind_str: &str = root
+            .get(LIVE_KEY_KIND)
+            .and_then(Value::as_str)
+            .ok_or_else(|| ERR_LIVE_DELTA_UNKNOWN_KIND.to_string())?;
+        let delta: BlenderLiveDelta3D = match kind_str {
+            LIVE_DELTA_KIND_TRANSFORM => BlenderLiveDelta3D::NodeTransform {
+                node_name: root
+                    .get(LIVE_KEY_NODE_NAME)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                translation: Self::json_f32_array3(root.get(LIVE_KEY_TRANSLATION))
+                    .unwrap_or([0.0, 0.0, 0.0]),
+                rotation: Self::json_f32_array4(root.get(LIVE_KEY_ROTATION))
+                    .unwrap_or([0.0, 0.0, 0.0, 1.0]),
+                scale: Self::json_f32_array3(root.get(LIVE_KEY_SCALE)).unwrap_or([1.0, 1.0, 1.0]),
+                blender_z_up: root
+                    .get(LIVE_KEY_BLENDER_Z_UP)
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+            LIVE_DELTA_KIND_MATERIAL => BlenderLiveDelta3D::MaterialParams {
+                material_name: root
+                    .get(LIVE_KEY_MATERIAL_NAME)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                base_color_factor: Self::json_f32_array4(root.get(LIVE_KEY_BASE_COLOR)),
+                metallic_factor: root
+                    .get(LIVE_KEY_METALLIC)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                roughness_factor: root
+                    .get(LIVE_KEY_ROUGHNESS)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                clearcoat_factor: root
+                    .get(LIVE_KEY_CLEARCOAT)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                clearcoat_roughness_factor: root
+                    .get(LIVE_KEY_CLEARCOAT_ROUGHNESS)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                sheen_color_factor: Self::json_f32_array3(root.get(LIVE_KEY_SHEEN_COLOR)),
+                sheen_roughness_factor: root
+                    .get(LIVE_KEY_SHEEN_ROUGHNESS)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                emissive_factor: Self::json_f32_array3(root.get(LIVE_KEY_EMISSIVE)),
+                emissive_strength: root
+                    .get(LIVE_KEY_EMISSIVE_STRENGTH)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                transmission_factor: root
+                    .get(LIVE_KEY_TRANSMISSION)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                ior: root
+                    .get("ior")
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+            },
+            LIVE_DELTA_KIND_MORPH => {
+                let parsed_weights: Vec<f32> = root
+                    .get(LIVE_KEY_WEIGHTS)
+                    .and_then(Value::as_array)
+                    .map(|items: &Vec<Value>| {
+                        items
+                            .iter()
+                            .filter_map(|elem: &Value| elem.as_f64().map(|val: f64| val as f32))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                BlenderLiveDelta3D::MorphWeights {
+                    node_name: root
+                        .get(LIVE_KEY_NODE_NAME)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    weights: parsed_weights,
+                }
+            }
+            LIVE_DELTA_KIND_LIGHT => BlenderLiveDelta3D::LightUpdate {
+                light_index: root
+                    .get(LIVE_KEY_LIGHT_INDEX)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize,
+                color: Self::json_f32_array3(root.get(LIVE_KEY_COLOR)),
+                intensity: root
+                    .get(LIVE_KEY_INTENSITY)
+                    .and_then(Value::as_f64)
+                    .map(|val: f64| val as f32),
+                position: Self::json_f32_array3(root.get(LIVE_KEY_POSITION)),
+                direction: Self::json_f32_array3(root.get(LIVE_KEY_DIRECTION)),
+            },
+            LIVE_DELTA_KIND_CAMERA => BlenderLiveDelta3D::CameraUpdate {
+                position: Self::json_f32_array3(root.get(LIVE_KEY_POSITION))
+                    .unwrap_or([0.0, 2.0, 6.0]),
+                yaw: root
+                    .get("yaw")
+                    .and_then(Value::as_f64)
+                    .map_or(0.0, |val: f64| val as f32),
+                pitch: root
+                    .get(LIVE_KEY_PITCH)
+                    .and_then(Value::as_f64)
+                    .map_or(0.0, |val: f64| val as f32),
+                fov_deg: root
+                    .get(LIVE_KEY_FOV_DEG)
+                    .and_then(Value::as_f64)
+                    .map_or(60.0, |val: f64| val as f32),
+            },
+            LIVE_DELTA_KIND_COLLECTION => BlenderLiveDelta3D::CollectionVisibility {
+                collection_name: root
+                    .get(LIVE_KEY_COLLECTION_NAME)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                visible: root
+                    .get(LIVE_KEY_VISIBLE)
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            },
+            LIVE_DELTA_KIND_ENVIRONMENT => BlenderLiveDelta3D::EnvironmentUpdate {
+                rotation_y_rad: root
+                    .get(LIVE_KEY_ROTATION_Y_RAD)
+                    .and_then(Value::as_f64)
+                    .map_or(0.0, |val: f64| val as f32),
+                intensity: root
+                    .get(LIVE_KEY_INTENSITY)
+                    .and_then(Value::as_f64)
+                    .map_or(1.0, |val: f64| val as f32),
+            },
+            _ => return Err(ERR_LIVE_DELTA_UNKNOWN_KIND.to_string()),
+        };
+        Ok(self.apply_live_delta(&delta))
+    }
+
+    /// Synchronizes linked `SceneObject3D` and `SceneCamera3D` transforms from `scene_graph` propagated world matrices.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of linked objects or cameras whose transforms were synchronized.
+    fn sync_objects_from_scene_graph(&mut self) -> usize {
+        let Self {
+            mesh_library,
+            objects,
+            scene_graph,
+            scene_cameras,
+            node_object_map,
+            deformed_meshes,
+            ..
+        } = self;
+        let nodes: &[SceneNode3D] = scene_graph.get_nodes().as_slice();
+        let mut synced_count: usize = 0;
+        for (node_idx, obj_slot) in node_object_map.iter().enumerate() {
+            let Some(obj_idx) = *obj_slot else {
+                continue;
+            };
+            if node_idx >= nodes.len() || obj_idx >= objects.len() {
+                continue;
+            }
+            let world_tr: Transform3D =
+                Transform3D::from_matrix(nodes[node_idx].get_world_matrix());
+            if objects[obj_idx].get_transform() != world_tr {
+                objects[obj_idx].set_transform(world_tr);
+                let local_bounds: AxisAlignedBox3D = deformed_meshes
+                    .get(obj_idx)
+                    .and_then(Option::as_ref)
+                    .map(Mesh3D::get_bounds)
+                    .or_else(|| {
+                        mesh_library
+                            .get(objects[obj_idx].get_mesh_id())
+                            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                            .map(Mesh3D::get_bounds)
+                    })
+                    .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+                objects[obj_idx].set_world_bounds(world_tr.transform_bounds(local_bounds));
+                synced_count += 1;
+            }
+        }
+        for cam_mut in scene_cameras.iter_mut() {
+            if let Some(node_id) = cam_mut.try_get_node_id()
+                && let Some(node_ref) = nodes.get(node_id as usize)
+            {
+                let (pos_val, rot_val, _scale_val): (Vec3, Quat, Vec3) =
+                    node_ref.get_world_matrix().decompose_trs();
+                cam_mut.set_position(pos_val);
+                cam_mut.set_rotation(rot_val);
+                synced_count += 1;
+            }
+        }
+        synced_count
+    }
+
+    /// Offsets all texture indices inside `material` by `texture_base` when merging an imported scene.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PrincipledMaterial3D` - Mutable material whose texture slots are rebased.
+    /// - `u32` - Texture pool offset.
+    fn rebase_material_textures(material: &mut PrincipledMaterial3D, texture_base: u32) {
+        if texture_base == 0 {
+            return;
+        }
+        let shift_slot: fn(Option<TextureSlot3D>, u32) -> Option<TextureSlot3D> =
+            |slot_opt: Option<TextureSlot3D>, base_val: u32| -> Option<TextureSlot3D> {
+                slot_opt.map(|mut slot: TextureSlot3D| {
+                    slot.set_texture_index(slot.get_texture_index().saturating_add(base_val));
+                    slot
+                })
+            };
+        material.set_base_color_texture(shift_slot(
+            material.try_get_base_color_texture(),
+            texture_base,
+        ));
+        material.set_metallic_roughness_texture(shift_slot(
+            material.try_get_metallic_roughness_texture(),
+            texture_base,
+        ));
+        material.set_normal_texture(shift_slot(material.try_get_normal_texture(), texture_base));
+        material.set_occlusion_texture(shift_slot(
+            material.try_get_occlusion_texture(),
+            texture_base,
+        ));
+        material.set_emissive_texture(shift_slot(
+            material.try_get_emissive_texture(),
+            texture_base,
+        ));
+        material.set_specular_texture(shift_slot(
+            material.try_get_specular_texture(),
+            texture_base,
+        ));
+        material.set_specular_color_texture(shift_slot(
+            material.try_get_specular_color_texture(),
+            texture_base,
+        ));
+        material.set_clearcoat_texture(shift_slot(
+            material.try_get_clearcoat_texture(),
+            texture_base,
+        ));
+        material.set_clearcoat_roughness_texture(shift_slot(
+            material.try_get_clearcoat_roughness_texture(),
+            texture_base,
+        ));
+        material.set_clearcoat_normal_texture(shift_slot(
+            material.try_get_clearcoat_normal_texture(),
+            texture_base,
+        ));
+        material.set_transmission_texture(shift_slot(
+            material.try_get_transmission_texture(),
+            texture_base,
+        ));
+        material.set_sheen_color_texture(shift_slot(
+            material.try_get_sheen_color_texture(),
+            texture_base,
+        ));
+        material.set_sheen_roughness_texture(shift_slot(
+            material.try_get_sheen_roughness_texture(),
+            texture_base,
+        ));
+    }
+
+    /// Extracts a 3-element `f32` array from an optional JSON array value.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&Value>` - Optional JSON node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<[f32; 3]>` - Decoded array when three numeric entries exist.
+    #[must_use]
+    fn json_f32_array3(val: Option<&Value>) -> Option<[f32; 3]> {
+        let arr: &Vec<Value> = val?.as_array()?;
+        if arr.len() < 3 {
+            return None;
+        }
+        Some([
+            arr[0].as_f64()? as f32,
+            arr[1].as_f64()? as f32,
+            arr[2].as_f64()? as f32,
+        ])
+    }
+
+    /// Extracts a 4-element `f32` array from an optional JSON array value.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&Value>` - Optional JSON node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<[f32; 4]>` - Decoded array when four numeric entries exist.
+    #[must_use]
+    fn json_f32_array4(val: Option<&Value>) -> Option<[f32; 4]> {
+        let arr: &Vec<Value> = val?.as_array()?;
+        if arr.len() < 4 {
+            return None;
+        }
+        Some([
+            arr[0].as_f64()? as f32,
+            arr[1].as_f64()? as f32,
+            arr[2].as_f64()? as f32,
+            arr[3].as_f64()? as f32,
+        ])
+    }
+}
+
+/// Perspective and Orthographic projection matrix builders for `SceneCamera3D`.
+impl SceneCamera3D {
+    /// Builds a `SceneCamera3D` from an imported glTF/Blender `ImportedCamera3D` and node world pose.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ImportedCamera3D` - Imported camera parameters.
+    /// - `Option<u32>` - Optional owning scene-graph node index.
+    /// - `Vec3` - World-space camera eye position.
+    /// - `Quat` - World-space camera orientation quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed multi-camera entry.
+    #[must_use]
+    pub fn from_imported(
+        imported: &ImportedCamera3D,
+        node_id: Option<u32>,
+        position: Vec3,
+        rotation: Quat,
+    ) -> Self {
+        Self {
+            name: imported.get_name().clone(),
+            node_id,
+            position,
+            rotation: rotation.normalize(),
+            projection: imported.get_projection(),
+        }
+    }
+
+    /// Returns the unit world-space forward direction along glTF local `-Z`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit forward vector.
+    #[must_use]
+    pub fn forward(&self) -> Vec3 {
+        self.get_rotation()
+            .rotate_vec3(Vec3::new(0.0, 0.0, -1.0))
+            .normalize()
+    }
+
+    /// Returns the unit world-space right direction along glTF local `+X`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit right vector.
+    #[must_use]
+    pub fn right(&self) -> Vec3 {
+        self.get_rotation()
+            .rotate_vec3(Vec3::new(1.0, 0.0, 0.0))
+            .normalize()
+    }
+
+    /// Returns the unit world-space up direction along glTF local `+Y`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit up vector.
+    #[must_use]
+    pub fn up(&self) -> Vec3 {
+        self.get_rotation()
+            .rotate_vec3(Vec3::new(0.0, 1.0, 0.0))
+            .normalize()
+    }
+
+    /// Returns `true` when this camera uses orthographic projection.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether projection is orthographic.
+    #[must_use]
+    pub fn is_orthographic(&self) -> bool {
+        matches!(
+            self.get_projection(),
+            GltfCameraProjection::Orthographic { .. }
+        )
+    }
+
+    /// Computes the combined `projection * view` matrix supporting both Perspective and Orthographic projections.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene camera reference.
+    /// - `f32` - Active viewport aspect ratio `width / height`.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Combined view-projection matrix.
+    #[must_use]
+    pub fn view_projection(&self, viewport_aspect: f32) -> Mat4 {
+        let pos: Vec3 = self.get_position();
+        let view: Mat4 = Mat4::look_at(pos, pos.add(self.forward()), self.up());
+        let proj: Mat4 = match self.get_projection() {
+            GltfCameraProjection::Perspective {
+                yfov_rad,
+                aspect_ratio,
+                znear,
+                zfar,
+            } => Mat4::perspective(
+                yfov_rad.clamp(0.15, 2.6),
+                aspect_ratio.unwrap_or(viewport_aspect).max(0.1),
+                znear.max(0.02),
+                zfar.unwrap_or(480.0).max(znear + 1.0),
+            ),
+            GltfCameraProjection::Orthographic {
+                xmag,
+                ymag,
+                znear,
+                zfar,
+            } => Mat4::orthographic_mag(xmag, ymag, znear.max(0.01), zfar.max(znear + 1.0)),
+        };
+        proj.mul(view)
+    }
+
+    /// Projects this scene camera to a compatible `Camera3D` for primary viewport synchronization.
+    ///
+    /// # Returns
+    ///
+    /// - `Camera3D` - Equivalent perspective viewport camera descriptor.
+    #[must_use]
+    pub fn to_camera3d(&self) -> Camera3D {
+        let fwd: Vec3 = self.forward();
+        let yaw_val: f32 = fwd.get_z().atan2(fwd.get_x());
+        let pitch_val: f32 = fwd.get_y().clamp(-0.98, 0.98).asin();
+        let (fov_deg, near_val, far_val): (f32, f32, f32) = match self.get_projection() {
+            GltfCameraProjection::Perspective {
+                yfov_rad,
+                znear,
+                zfar,
+                ..
+            } => (
+                yfov_rad.to_degrees().clamp(12.0, 120.0),
+                znear.max(0.05),
+                zfar.unwrap_or(480.0).max(10.0),
+            ),
+            GltfCameraProjection::Orthographic { znear, zfar, .. } => {
+                (45.0, znear.max(0.05), zfar.max(10.0))
+            }
+        };
+        let mut cam: Camera3D = Camera3D::default();
+        cam.set_position(self.get_position());
+        cam.set_yaw(yaw_val);
+        cam.set_pitch(pitch_val);
+        cam.set_fov_deg(fov_deg);
+        cam.set_near(near_val);
+        cam.set_far(far_val);
+        cam
     }
 }

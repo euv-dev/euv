@@ -2,7 +2,7 @@ use super::*;
 
 /// Default identity-camera `GpuFramePacket3D`.
 impl Default for GpuFramePacket3D {
-    /// Creates an empty `GpuFramePacket3D` initialized with identity camera matrices.
+    /// Creates an empty `GpuFramePacket3D` initialized with identity camera and CSM matrices.
     ///
     /// # Returns
     ///
@@ -15,6 +15,13 @@ impl Default for GpuFramePacket3D {
             sun: DirectionalLight3D::default(),
             instances: Vec::new(),
             batches: Vec::new(),
+            materials: Vec::new(),
+            csm_matrices: [Mat4::identity(); VSM_CASCADE_COUNT],
+            csm_split_depths: [12.0, 36.0, 84.0, 160.0],
+            ibl_sh: [[0.0; 3]; 9],
+            bone_matrices: Vec::new(),
+            use_agx_tonemap: false,
+            active_pass_count: 0,
             total_triangles: 0,
         }
     }
@@ -45,7 +52,7 @@ impl GpuShaderLanguage3D {
         }
     }
 
-    /// Returns the primary unified or vertex 3D PBR shader source for this shader language.
+    /// Returns the primary unified or vertex 3D Principled BSDF PBR shader source for this shader language.
     ///
     /// # Returns
     ///
@@ -74,9 +81,24 @@ impl GpuShaderLanguage3D {
             Self::Hlsl => HLSL_ENGINE3D_PBR_SHADER,
         }
     }
+
+    /// Returns the GPU compute shader source implementing pre-skinning Shape Key morphing, 8-bone LBS/DQS skinning, and frustum+Hi-Z+meshlet normal-cone culling.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Validated GPU compute shader source string.
+    #[must_use]
+    pub const fn compute_morph_skin_cull_shader_source(self) -> &'static str {
+        match self {
+            Self::Wgsl => WGSL_ENGINE3D_COMPUTE_SHADER,
+            Self::Msl => MSL_ENGINE3D_COMPUTE_SHADER,
+            Self::GlslEs3 => GLSL_ES3_ENGINE3D_COMPUTE_SHADER,
+            Self::Hlsl => HLSL_ENGINE3D_COMPUTE_SHADER,
+        }
+    }
 }
 
-/// Declarative UE5 Render Dependency Graph building, dead-pass culling, topological sorting, and transient memory aliasing for `RenderGraph3D`.
+/// Declarative UE5 Render Dependency Graph building, dead-pass culling, topological sorting, transient memory aliasing, and active pass execution for `RenderGraph3D`.
 impl RenderGraph3D {
     /// Resets all declared resources and passes while retaining vector capacities for zero-allocation per-frame graph rebuilds.
     pub fn reset(&mut self) {
@@ -266,7 +288,35 @@ impl RenderGraph3D {
         }
     }
 
-    /// Builds the canonical UE5-aligned 3D frame graph (VSM -> Hi-Z -> Nanite -> G-Buffer PBR -> Clustered Lights -> Lumen GI -> Niagara -> TSR -> Bloom -> Present) for a viewport size and quality config.
+    /// Executes every surviving pass in `schedule` in topological order by invoking `run_pass` with `(kind, name)`, recording zero-allocation pass execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render graph.
+    /// - `&RenderGraphSchedule3D` - Compiled pass schedule from `compile`.
+    /// - `F` - Callback executing each pass and returning its duration in microseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total number of active passes executed.
+    pub fn execute<F>(&mut self, schedule: &RenderGraphSchedule3D, mut run_pass: F) -> usize
+    where
+        F: FnMut(RenderPassKind3D, &str) -> u64,
+    {
+        let mut executed: usize = 0;
+        let passes: &mut Vec<RenderGraphPass3D> = self.get_mut_passes();
+        for &pass_id in schedule.get_ordered_passes().iter() {
+            if let Some(pass_mut) = passes.get_mut(pass_id) {
+                let kind: RenderPassKind3D = pass_mut.get_kind();
+                let duration_us: u64 = run_pass(kind, pass_mut.get_name().as_str());
+                pass_mut.set_last_duration_us(duration_us);
+                executed += 1;
+            }
+        }
+        executed
+    }
+
+    /// Builds the canonical UE5/Blender 3D frame graph (ComputeMorphSkin -> 4-Cascade CSM -> Hi-Z -> Nanite -> G-Buffer Principled PBR -> Clustered Lights -> Lumen GI -> Transmission -> Niagara -> TSR -> Bloom -> Present) for a viewport size and quality config.
     ///
     /// # Arguments
     ///
@@ -284,13 +334,15 @@ impl RenderGraph3D {
         quality: &RenderQualityConfig,
     ) -> Self {
         let mut graph: Self = Self::default();
-        let scale: f32 = quality.get_resolution_scale().clamp(0.40, 2.0);
-        let rw: usize = ((viewport_width as f32 * scale).round() as usize).max(160);
-        let rh: usize = ((viewport_height as f32 * scale).round() as usize).max(144);
-        let pixels: usize = rw * rh;
+        let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
+        let rw: usize = ((viewport_width as f32 * scale).round() as usize).max(1);
+        let rh: usize = ((viewport_height as f32 * scale).round() as usize).max(1);
+        let pixels: usize = rw.saturating_mul(rh);
         let out_pixels: usize =
-            (viewport_width.max(1) as usize) * (viewport_height.max(1) as usize);
-        let res_vsm: usize = graph.declare_resource(RDG_RES_VSM, 256 * 256 * 4 * 2, false);
+            (viewport_width.max(1) as usize).saturating_mul(viewport_height.max(1) as usize);
+        let res_deformed: usize = graph.declare_resource(RDG_RES_DEFORMED, 65_536 * 64, false);
+        let res_vsm: usize =
+            graph.declare_resource(RDG_RES_VSM, 256 * 256 * VSM_CASCADE_COUNT * 4, false);
         let res_hiz: usize = graph.declare_resource(RDG_RES_HIZ, (pixels / 64).max(64) * 8, false);
         let res_gbuf: usize = graph.declare_resource(RDG_RES_GBUFFER, pixels * 8, false);
         let res_clusters: usize = graph.declare_resource(RDG_RES_CLUSTERS, 2304 * 32, false);
@@ -302,16 +354,27 @@ impl RenderGraph3D {
             graph.declare_resource(RDG_RES_BLOOM, (pixels / 16).max(16) * 16, false);
         let res_swapchain: usize = graph.declare_resource(RDG_RES_SWAPCHAIN, out_pixels * 4, true);
         let _: usize = graph.add_pass(
+            RenderPassKind3D::ComputeMorphSkin,
+            RDG_PASS_MORPH_SKIN,
+            &[],
+            &[res_deformed],
+        );
+        let _: usize = graph.add_pass(
             RenderPassKind3D::VirtualShadowMap,
             RDG_PASS_VSM,
-            &[],
+            &[res_deformed],
             &[res_vsm],
         );
-        let _: usize = graph.add_pass(RenderPassKind3D::HiZPrePass, RDG_PASS_HIZ, &[], &[res_hiz]);
+        let _: usize = graph.add_pass(
+            RenderPassKind3D::HiZPrePass,
+            RDG_PASS_HIZ,
+            &[res_deformed],
+            &[res_hiz],
+        );
         let _: usize = graph.add_pass(
             RenderPassKind3D::NaniteVisibility,
             RDG_PASS_NANITE,
-            &[res_hiz],
+            &[res_deformed, res_hiz],
             &[res_gbuf],
         );
         let _: usize = graph.add_pass(
@@ -334,6 +397,12 @@ impl RenderGraph3D {
             RenderPassKind3D::DeferredGBufferPbr,
             RDG_PASS_DEFERRED,
             pbr_reads.as_slice(),
+            &[res_hdr],
+        );
+        let _: usize = graph.add_pass(
+            RenderPassKind3D::TransmissionAlphaBlend,
+            RDG_PASS_TRANSMISSION,
+            &[res_gbuf, res_hdr],
             &[res_hdr],
         );
         let _: usize = graph.add_pass(
@@ -379,8 +448,211 @@ impl RenderGraph3D {
     }
 }
 
-/// GPU instanced draw packet construction for `GpuFramePacket3D`.
+/// GPU instanced draw packet construction with zero steady-state heap allocations for `GpuFramePacket3D`.
 impl GpuFramePacket3D {
+    /// Populates this `GpuFramePacket3D` in place from `world` (culling, LOD selection, Principled materials, 4-cascade CSM, IBL SH9, and bone palettes) reusing all buffer capacities for zero steady-state allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reusable frame packet overwritten in place.
+    /// - `&World3D` - Active 3D scene graph.
+    /// - `u32` - Target viewport width in pixels.
+    /// - `u32` - Target viewport height in pixels.
+    /// - `&RenderQualityConfig` - Active quality, draw distance, and LOD settings.
+    /// - `Mat4` - Previous frame view-projection matrix for GPU TSR velocity vectors.
+    /// - `&mut GpuFramePacketScratch3D` - Reusable scratch arena for zero-alloc sorting and bone palettes.
+    pub fn build_from_world_into(
+        &mut self,
+        world: &World3D,
+        viewport_width: u32,
+        viewport_height: u32,
+        quality: &RenderQualityConfig,
+        prev_view_projection: Mat4,
+        scratch: &mut GpuFramePacketScratch3D,
+    ) {
+        let cam: Camera3D = world.get_camera();
+        let aspect: f32 = (viewport_width.max(1) as f32) / (viewport_height.max(1) as f32);
+        let view_proj: Mat4 = world.active_view_projection(aspect);
+        let frustum: Frustum3D = Frustum3D::from_view_proj(&view_proj);
+        let cam_pos: Vec3 = cam.get_position();
+        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan().max(0.05);
+        let focal_px: f32 = (viewport_height.max(1) as f32) * 0.5 / half_h;
+        let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
+        let frustum_on: bool = quality.get_frustum_culling();
+        let chunk_on: bool = quality.get_chunk_streaming();
+        let lod_bias: f32 = quality.get_lod_bias();
+        let objects: &[SceneObject3D] = world.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
+        let GpuFramePacketScratch3D {
+            keyed_instances,
+            skin_scratch,
+        } = scratch;
+        keyed_instances.clear();
+        if keyed_instances.capacity() < objects.len() {
+            keyed_instances.reserve(objects.len() - keyed_instances.len());
+        }
+        let Self {
+            instances,
+            batches,
+            materials,
+            bone_matrices,
+            ..
+        } = self;
+        materials.clear();
+        let src_mats: &[PrincipledMaterial3D] = world.get_principled_materials().as_slice();
+        if materials.capacity() < src_mats.len() {
+            materials.reserve(src_mats.len() - materials.len());
+        }
+        for mat_ref in src_mats.iter() {
+            materials.push(mat_ref.to_gpu_data());
+        }
+        bone_matrices.clear();
+        let scene_graph: &SceneGraph3D = world.get_scene_graph();
+        let skins: &[Skin3D] = world.get_skins().as_slice();
+        for (obj_idx, obj) in objects.iter().enumerate() {
+            if !world.is_object_visible(obj_idx) {
+                continue;
+            }
+            let wb: AxisAlignedBox3D = obj.get_world_bounds();
+            let dist_sq: f32 = wb.center().sub(cam_pos).length_sq();
+            if chunk_on && dist_sq > draw_dist_sq {
+                continue;
+            }
+            if frustum_on && !frustum.intersects_bounds(&wb) {
+                continue;
+            }
+            let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
+                continue;
+            };
+            let (mesh, lod_idx): (&Mesh3D, usize) =
+                chain.select_screen_error(dist_sq.sqrt(), wb.radius(), focal_px, lod_bias);
+            let mat: PbrMaterial = obj.get_material();
+            let albedo: Vec3 = mat.get_base_color();
+            let emissive: Vec3 = mat.get_emissive();
+            let model_mat: Mat4 = obj.get_transform().to_mat4();
+            let model_elems: [f32; 16] = model_mat.get_elements();
+            let mut skin_palette_offset: u32 = u32::MAX;
+            let mut inst_flags: u32 = 0;
+            if let Some(skin_idx) = obj.try_get_skin_id()
+                && let Some(skin_ref) = skins.get(skin_idx as usize)
+            {
+                skin_palette_offset = bone_matrices.len() as u32;
+                skin_ref.compute_skin_matrices_into(model_mat, scene_graph, skin_scratch);
+                let palette_slice: &[Mat4] = skin_scratch.get_skin_matrices().as_slice();
+                if bone_matrices.capacity() < bone_matrices.len() + palette_slice.len() {
+                    bone_matrices.reserve(palette_slice.len());
+                }
+                bone_matrices.extend_from_slice(palette_slice);
+                inst_flags |= 1;
+            }
+            let mat_slot: u32 = obj.try_get_principled_material_id().unwrap_or(u32::MAX);
+            if mat_slot != u32::MAX {
+                inst_flags |= 2;
+            }
+            let morph_off: u32 = obj
+                .try_get_node_id()
+                .and_then(|nid: u32| scene_graph.get_nodes().get(nid as usize))
+                .map_or(0, SceneNode3D::get_morph_weight_offset);
+            keyed_instances.push((
+                obj.get_mesh_id(),
+                lod_idx,
+                mesh.get_indices().len() as u32,
+                GpuInstanceData3D {
+                    model_matrix: model_elems,
+                    albedo_metallic: [
+                        albedo.get_x(),
+                        albedo.get_y(),
+                        albedo.get_z(),
+                        mat.get_metallic(),
+                    ],
+                    emissive_roughness: [
+                        emissive.get_x(),
+                        emissive.get_y(),
+                        emissive.get_z(),
+                        mat.get_roughness(),
+                    ],
+                    material_skin_morph_flags: [
+                        mat_slot,
+                        skin_palette_offset,
+                        morph_off,
+                        inst_flags,
+                    ],
+                },
+            ));
+        }
+        keyed_instances.sort_unstable_by(
+            |left: &(usize, usize, u32, GpuInstanceData3D),
+             right: &(usize, usize, u32, GpuInstanceData3D)| {
+                left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+            },
+        );
+        instances.clear();
+        batches.clear();
+        if instances.capacity() < keyed_instances.len() {
+            instances.reserve(keyed_instances.len() - instances.len());
+        }
+        let mut total_triangles: usize = 0;
+        let mut cursor: usize = 0;
+        while cursor < keyed_instances.len() {
+            let (mesh_id, lod_idx, tri_per_inst, _): (usize, usize, u32, GpuInstanceData3D) =
+                keyed_instances[cursor];
+            let first_inst: u32 = instances.len() as u32;
+            let mut count: u32 = 0;
+            while cursor < keyed_instances.len()
+                && keyed_instances[cursor].0 == mesh_id
+                && keyed_instances[cursor].1 == lod_idx
+            {
+                instances.push(keyed_instances[cursor].3);
+                count += 1;
+                cursor += 1;
+            }
+            total_triangles =
+                total_triangles.saturating_add((tri_per_inst as usize) * (count as usize));
+            batches.push(GpuMeshDrawBatch3D::new(
+                mesh_id,
+                lod_idx,
+                first_inst,
+                count,
+                tri_per_inst,
+            ));
+        }
+        let csm_splits: [f32; VSM_CASCADE_COUNT] = VirtualShadowMap::compute_practical_splits(
+            cam.get_near().max(0.15),
+            cam.get_far().min(VSM_CSM_MAX_DISTANCE_M),
+            VSM_CSM_LAMBDA,
+        );
+        let ibl_sh: [[f32; 3]; 9] = world
+            .environment_ibl()
+            .map_or([[0.0; 3]; 9], EnvironmentIbl3D::get_sh_irradiance);
+        let graph: RenderGraph3D =
+            RenderGraph3D::build_ue5_frame_graph(viewport_width, viewport_height, quality);
+        let schedule: RenderGraphSchedule3D = graph.compile();
+        self.set_view_projection(view_proj);
+        self.set_prev_view_projection(prev_view_projection);
+        self.set_camera_position(cam_pos);
+        self.set_sun(world.get_sun());
+        self.set_csm_split_depths(csm_splits);
+        self.set_ibl_sh(ibl_sh);
+        self.set_use_agx_tonemap(world.get_use_agx_tonemap());
+        self.set_active_pass_count(schedule.get_ordered_passes().len());
+        self.set_total_triangles(total_triangles);
+    }
+
+    /// Synchronizes the 4-cascade CSM light view-projection matrices from an updated `VirtualShadowMap`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable frame packet.
+    /// - `&VirtualShadowMap` - Updated 4-cascade directional shadow map.
+    pub fn apply_csm_matrices(&mut self, vsm: &VirtualShadowMap) {
+        let mut mats: [Mat4; VSM_CASCADE_COUNT] = [Mat4::identity(); VSM_CASCADE_COUNT];
+        for (cascade_idx, mat_slot) in mats.iter_mut().enumerate().take(VSM_CASCADE_COUNT) {
+            *mat_slot = vsm.cascade_light_view_proj(cascade_idx);
+        }
+        self.set_csm_matrices(mats);
+        self.set_csm_split_depths(vsm.get_cascade_split_depths());
+    }
+
     /// Builds a frustum-culled, LOD-selected, mesh-sorted instanced `GpuFramePacket3D` directly from `world` ready for Metal/WebGPU/WebGL2/D3D12 submission.
     ///
     /// # Arguments
@@ -402,98 +674,16 @@ impl GpuFramePacket3D {
         quality: &RenderQualityConfig,
         prev_view_projection: Mat4,
     ) -> Self {
-        let cam: Camera3D = world.get_camera();
-        let aspect: f32 = (viewport_width.max(1) as f32) / (viewport_height.max(1) as f32);
-        let view_proj: Mat4 = cam.view_projection(aspect);
-        let frustum: Frustum3D = Frustum3D::from_view_proj(&view_proj);
-        let cam_pos: Vec3 = cam.get_position();
-        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan().max(0.05);
-        let focal_px: f32 = (viewport_height.max(1) as f32) * 0.5 / half_h;
-        let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
-        let frustum_on: bool = quality.get_frustum_culling();
-        let chunk_on: bool = quality.get_chunk_streaming();
-        let lod_bias: f32 = quality.get_lod_bias();
-        let objects: &[SceneObject3D] = world.get_objects().as_slice();
-        let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
-        let mut keyed: Vec<(usize, usize, u32, GpuInstanceData3D)> =
-            Vec::with_capacity(objects.len());
-        for obj in objects.iter() {
-            let wb: AxisAlignedBox3D = obj.get_world_bounds();
-            let dist_sq: f32 = wb.center().sub(cam_pos).length_sq();
-            if chunk_on && dist_sq > draw_dist_sq {
-                continue;
-            }
-            if frustum_on && !frustum.intersects_bounds(&wb) {
-                continue;
-            }
-            let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
-                continue;
-            };
-            let (mesh, lod_idx): (&Mesh3D, usize) =
-                chain.select_screen_error(dist_sq.sqrt(), wb.radius(), focal_px, lod_bias);
-            let mat: PbrMaterial = obj.get_material();
-            let albedo: Vec3 = mat.get_base_color();
-            let emissive: Vec3 = mat.get_emissive();
-            let model_elems: [f32; 16] = obj.get_transform().to_mat4().get_elements();
-            keyed.push((
-                obj.get_mesh_id(),
-                lod_idx,
-                mesh.get_indices().len() as u32,
-                GpuInstanceData3D {
-                    model_matrix: model_elems,
-                    albedo_metallic: [
-                        albedo.get_x(),
-                        albedo.get_y(),
-                        albedo.get_z(),
-                        mat.get_metallic(),
-                    ],
-                    emissive_roughness: [
-                        emissive.get_x(),
-                        emissive.get_y(),
-                        emissive.get_z(),
-                        mat.get_roughness(),
-                    ],
-                },
-            ));
-        }
-        keyed.sort_unstable_by(
-            |left: &(usize, usize, u32, GpuInstanceData3D),
-             right: &(usize, usize, u32, GpuInstanceData3D)| {
-                left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
-            },
-        );
-        let mut instances: Vec<GpuInstanceData3D> = Vec::with_capacity(keyed.len());
-        let mut batches: Vec<GpuMeshDrawBatch3D> = Vec::new();
-        let mut total_triangles: usize = 0;
-        let mut cursor: usize = 0;
-        while cursor < keyed.len() {
-            let (mesh_id, lod_idx, tri_per_inst, _): (usize, usize, u32, GpuInstanceData3D) =
-                keyed[cursor];
-            let first_inst: u32 = instances.len() as u32;
-            let mut count: u32 = 0;
-            while cursor < keyed.len() && keyed[cursor].0 == mesh_id && keyed[cursor].1 == lod_idx {
-                instances.push(keyed[cursor].3);
-                count += 1;
-                cursor += 1;
-            }
-            total_triangles =
-                total_triangles.saturating_add((tri_per_inst as usize) * (count as usize));
-            batches.push(GpuMeshDrawBatch3D::new(
-                mesh_id,
-                lod_idx,
-                first_inst,
-                count,
-                tri_per_inst,
-            ));
-        }
-        Self {
-            view_projection: view_proj,
+        let mut packet: Self = Self::default();
+        let mut scratch: GpuFramePacketScratch3D = GpuFramePacketScratch3D::default();
+        packet.build_from_world_into(
+            world,
+            viewport_width,
+            viewport_height,
+            quality,
             prev_view_projection,
-            camera_position: cam_pos,
-            sun: world.get_sun(),
-            instances,
-            batches,
-            total_triangles,
-        }
+            &mut scratch,
+        );
+        packet
     }
 }

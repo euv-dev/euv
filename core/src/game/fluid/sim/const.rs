@@ -40,14 +40,14 @@ pub const FLUID_MAX_BUBBLES: usize = 220;
 /// Maximum pre-allocated buoyant floating rigid bodies inside the vessel.
 pub const FLUID_MAX_BUOYANT_BODIES: usize = 4;
 
-/// Default target particle count at 50% vessel fill ratio.
-pub(crate) const FLUID_BASE_PARTICLES_HALF_FILL: usize = 540;
+/// Default target particle count at maximum simulation fidelity (`FLUID_MAX_PARTICLES`).
+pub(crate) const FLUID_BASE_PARTICLES_HALF_FILL: usize = FLUID_MAX_PARTICLES;
 
-/// Default fixed physics substeps per frame tick.
-pub(crate) const FLUID_DEFAULT_SUBSTEPS: u32 = 2;
+/// Default fixed physics substeps per frame tick at maximum simulation fidelity.
+pub(crate) const FLUID_DEFAULT_SUBSTEPS: u32 = 4;
 
-/// Default PBF Jacobi density constraint iterations per substep.
-pub(crate) const FLUID_DEFAULT_SOLVER_ITERS: u32 = 4;
+/// Default PBF Jacobi density constraint iterations per substep at maximum simulation fidelity.
+pub(crate) const FLUID_DEFAULT_SOLVER_ITERS: u32 = 6;
 
 /// Silent hydrostatic PBF relaxation iterations executed during `reset_water` so Frame 1 starts in exact equilibrium.
 pub(crate) const FLUID_HYDROSTATIC_RELAX_ITERS: u32 = 10;

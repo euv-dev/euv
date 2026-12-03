@@ -37,8 +37,10 @@ use std::arch::aarch64::{
 };
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use std::arch::wasm32::{
-    f32x4, f32x4_add, f32x4_extract_lane, f32x4_ge, f32x4_le, f32x4_mul, f32x4_splat,
-    i32x4_bitmask, v128, v128_load, v128_or, v128_store,
+    f32x4, f32x4_add, f32x4_extract_lane, f32x4_ge, f32x4_le, f32x4_mul, f32x4_splat, i8x16,
+    i32x4_bitmask, u8x16_narrow_i16x8, u8x16_splat, u8x16_sub, u8x16_swizzle, u16x8_add,
+    u16x8_extend_high_u8x16, u16x8_extend_low_u8x16, u16x8_mul, u16x8_shr, u16x8_splat,
+    u32x4_splat, v128, v128_load, v128_or, v128_store,
 };
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{

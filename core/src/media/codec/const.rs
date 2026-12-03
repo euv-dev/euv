@@ -63,3 +63,11 @@ pub(crate) const HTML_TAG_A: &[u8] = b"a";
 pub(crate) const HTML_TAG_P_SPACE: &[u8] = b"p ";
 pub(crate) const HTML_TAG_P: &[u8] = b"p";
 pub(crate) const HTML_TAG_CLOSE_PREFIX: &[u8] = b"/";
+/// Format badge string for decoded PNG images.
+pub(crate) const FORMAT_LABEL_PNG: &str = "PNG";
+/// Format badge string for decoded JPEG images.
+pub(crate) const FORMAT_LABEL_JPEG: &str = "JPEG";
+/// Format badge string for decoded HDR images.
+pub(crate) const FORMAT_LABEL_HDR: &str = "HDR";
+/// Error string when image bytes cannot be decoded by any supported raster codec.
+pub(crate) const ERR_DECODE_IMAGE_UNSUPPORTED: &str = "unsupported image payload";

@@ -176,6 +176,46 @@ pub(crate) struct GShadeTri {
     pub(crate) do_refl: bool,
     /// Procedural surface detail mode attached to the triangle's material.
     pub(crate) surface_detail: SurfaceDetailMode,
+    /// Optional index into `smooth_tris` (`u32::MAX` selects the flat legacy fast path).
+    pub(crate) smooth_idx: u32,
+}
+
+/// Perspective-correct per-vertex triangle attribute record enabling smooth normal/tangent/UV/color interpolation and full Blender Principled BSDF shading.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GSmoothTri {
+    /// Clipped screen-space X coordinates `[sx0, sx1, sx2]`.
+    pub(crate) screen_x: [f32; 3],
+    /// Clipped screen-space Y coordinates `[sy0, sy1, sy2]`.
+    pub(crate) screen_y: [f32; 3],
+    /// Reciprocal clip W values `[inv_w0, inv_w1, inv_w2]` for perspective-correct interpolation.
+    pub(crate) inv_w: [f32; 3],
+    /// Reciprocal twice signed screen area `1.0 / area`.
+    pub(crate) inv_area: f32,
+    /// Per-vertex world-space unit surface normals.
+    pub(crate) normals: [Vec3; 3],
+    /// Per-vertex world-space tangent vectors `[tx, ty, tz, handedness_sign]`.
+    pub(crate) tangents: [[f32; 4]; 3],
+    /// Per-vertex primary UV coordinates (`TEXCOORD_0`).
+    pub(crate) uv0: [[f32; 2]; 3],
+    /// Per-vertex secondary UV coordinates (`TEXCOORD_1`).
+    pub(crate) uv1: [[f32; 2]; 3],
+    /// Per-vertex unpacked linear RGBA vertex colors (`COLOR_0`).
+    pub(crate) color0: [[f32; 4]; 3],
+    /// Optional index into `World3D::principled_materials` (`u32::MAX` uses legacy `PbrMaterial` with smooth normals).
+    pub(crate) principled_material_id: u32,
+    /// Whether back-facing fragments invert the interpolated normal (`double_sided`).
+    pub(crate) double_sided: bool,
+}
+
+/// Clipped near-plane triangle vertex carrying clip position, world position, and original triangle barycentric weights.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClippedBaryVert {
+    /// Homogeneous clip-space position `(x, y, z, w)`.
+    pub(crate) clip_pos: [f32; 4],
+    /// Interpolated world-space position.
+    pub(crate) world_pos: Vec3,
+    /// Original source-triangle barycentric weights `[b0, b1, b2]`.
+    pub(crate) bary: [f32; 3],
 }
 
 /// Structure-of-Arrays coarse deferred ray-tracing probe grid enabling contiguous SIMD bilateral denoise and upsampling.
@@ -488,6 +528,22 @@ pub(crate) struct ShadeBandInputs<'a> {
     pub(crate) g_tri_idx: &'a [u32],
     /// Precomputed GGX triangle shading records.
     pub(crate) shaded_tris: &'a [GShadeTri],
+    /// Perspective-correct smooth vertex attribute records indexed by `GShadeTri::smooth_idx`.
+    pub(crate) smooth_tris: &'a [GSmoothTri],
+    /// Blender Principled BSDF materials from `World3D`.
+    pub(crate) principled_materials: &'a [PrincipledMaterial3D],
+    /// Mipmapped 2D texture pool from `World3D`.
+    pub(crate) textures: &'a [Texture2D3D],
+    /// Active Blender rectangular and disk area lights.
+    pub(crate) area_lights: &'a [AreaLight3D],
+    /// Optional 3D clustered point/spot light grid for per-pixel Principled shading.
+    pub(crate) light_clusters: Option<&'a LightClusterGrid3D>,
+    /// Optional 4-cascade CSM shadow map for direct per-pixel Vogel-disk PCF visibility.
+    pub(crate) vsm: Option<&'a VirtualShadowMap>,
+    /// Optional precomputed SH9 + octahedral specular + BRDF LUT environment IBL.
+    pub(crate) environment_ibl: Option<&'a EnvironmentIbl3D>,
+    /// Whether Blender AgX (`true`) or ACES Filmic (`false`) tonemapping is active.
+    pub(crate) use_agx_tonemap: bool,
     /// Raw coarse RT probe SoA grid written by Barrier 1.
     pub(crate) raw_probes: &'a RtProbeGridSoa,
     /// Optional pre-denoised full probe grid used only when `gw > 256` (e.g. 4K viewports).
@@ -586,6 +642,8 @@ pub(crate) struct DeferredFrameContext {
 pub(crate) struct GeomChunkScratch {
     /// Per-chunk precomputed GGX shading triangle records.
     pub(crate) shaded_tris: Vec<GShadeTri>,
+    /// Per-chunk perspective-correct smooth vertex attribute records.
+    pub(crate) smooth_tris: Vec<GSmoothTri>,
     /// Per-chunk precomputed screen-space rasterization setup records.
     pub(crate) raster_tris: Vec<RasterTri2D>,
     /// Per-chunk transformed vertex scratch `(clip_pos, world_pos)`.
@@ -606,12 +664,18 @@ pub(crate) struct GeomChunkScratch {
     pub(crate) mesh_ids: Vec<usize>,
 }
 
-/// Shared read-only scene, frustum, Hi-Z, and lighting state passed to per-object geometry front-end projection.
+/// Shared read-only scene, frustum, Hi-Z, Nanite DAG, and lighting state passed to per-object geometry front-end projection.
 pub(crate) struct GeomPassContext<'a> {
     /// All scene objects in the world.
     pub(crate) objects: &'a [SceneObject3D],
     /// Mesh LOD chain library indexed by `mesh_id`.
     pub(crate) mesh_lib: &'a [MeshLodChain],
+    /// Optional per-object live deformed meshes (morphed/skinned).
+    pub(crate) deformed_meshes: &'a [Option<Mesh3D>],
+    /// Blender Principled BSDF materials from `World3D`.
+    pub(crate) principled_materials: &'a [PrincipledMaterial3D],
+    /// Cached `NaniteClusterDag` hierarchy per `mesh_id` for screen-error cluster LOD cuts.
+    pub(crate) nanite_dags: &'a [Option<NaniteClusterDag>],
     /// Conservative Hi-Z depth pyramid for occlusion queries.
     pub(crate) hiz_pyramid: &'a HiZPyramid,
     /// Flags marking near pre-pass occluders (`1` = stamped occluder).
@@ -652,12 +716,16 @@ pub(crate) struct GeomPassContext<'a> {
     pub(crate) hiz_active: bool,
     /// Whether ray-traced reflections are enabled.
     pub(crate) use_rt_refl: bool,
+    /// Whether Blender AgX tonemapping is active (forces smooth shading path for Principled parity).
+    pub(crate) use_agx_tonemap: bool,
 }
 
 /// Writable per-pass or per-chunk geometry buffers and counters updated by `process_visible_object_geom`.
 pub(crate) struct GeomPassOut<'a> {
     /// Destination precomputed GGX triangle shading list.
     pub(crate) shaded_tris: &'a mut Vec<GShadeTri>,
+    /// Destination perspective-correct smooth vertex attribute list.
+    pub(crate) smooth_tris: &'a mut Vec<GSmoothTri>,
     /// Destination 2D screen-space raster setup list.
     pub(crate) raster_tris: &'a mut Vec<RasterTri2D>,
     /// Reusable per-object transformed vertex buffer.
@@ -704,6 +772,29 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) shaded_tris: Vec<GShadeTri>,
+    /// Per-frame perspective-correct smooth vertex attribute records for Principled BSDF parity.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) smooth_tris: Vec<GSmoothTri>,
+    /// Lazily populated `NaniteClusterDag` hierarchy cache indexed by `World3D::mesh_library` ID.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) nanite_dags_cache: Vec<Option<NaniteClusterDag>>,
+    /// Cached compiled render-graph schedule executed actively during frame rendering.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_rdg_schedule: RenderGraphSchedule3D,
+    /// Viewport and quality key validating `cached_rdg_schedule` without per-frame recompilation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_rdg_key: u64,
+    /// Number of active `RenderGraph3D` passes executed during the most recent frame.
+    #[get(type(copy))]
+    pub(crate) last_executed_rdg_passes: usize,
     /// Persistent reusable RGBA8 final output buffer eliminating per-frame allocations in `render_world_rgba`.
     #[get(skip)]
     #[get_mut(skip)]

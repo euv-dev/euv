@@ -6,6 +6,7 @@
 
 mod allocator;
 mod observability;
+mod parallel_ab;
 mod stress;
 mod suite;
 mod ttff;
@@ -14,19 +15,21 @@ mod ttff;
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use {allocator::*, observability::*, stress::*, suite::*, ttff::*};
+pub use {allocator::*, observability::*, parallel_ab::*, stress::*, suite::*, ttff::*};
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     collections::{HashMap, HashSet},
     env::consts::OS,
-    fmt::Write,
+    fmt::{self, Write},
+    mem::size_of,
     rc::Rc,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
     },
+    thread::{self, ScopedJoinHandle},
     time::{Duration, Instant},
 };
 

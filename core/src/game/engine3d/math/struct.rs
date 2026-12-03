@@ -77,3 +77,59 @@ pub struct Camera3D {
     #[get(type(copy))]
     pub(crate) far: f32,
 }
+
+/// Two-dimensional floating-point vector for texture coordinates and 2D screen offsets.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct Vec2 {
+    /// X / U component.
+    #[get(type(copy))]
+    pub(crate) x: f32,
+    /// Y / V component.
+    #[get(type(copy))]
+    pub(crate) y: f32,
+}
+
+/// Four-dimensional floating-point vector for RGBA factors, tangents with handedness, and clip coordinates.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct Vec4 {
+    /// X / R component.
+    #[get(type(copy))]
+    pub(crate) x: f32,
+    /// Y / G component.
+    #[get(type(copy))]
+    pub(crate) y: f32,
+    /// Z / B component.
+    #[get(type(copy))]
+    pub(crate) z: f32,
+    /// W / A component.
+    #[get(type(copy))]
+    pub(crate) w: f32,
+}
+
+/// Unit Hamilton quaternion `(x, y, z, w)` representing gimbal-lock-free 3D rotations.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct Quat {
+    /// Imaginary X component.
+    #[get(type(copy))]
+    pub(crate) x: f32,
+    /// Imaginary Y component.
+    #[get(type(copy))]
+    pub(crate) y: f32,
+    /// Imaginary Z component.
+    #[get(type(copy))]
+    pub(crate) z: f32,
+    /// Scalar real W component (`1.0` for identity).
+    #[get(type(copy))]
+    pub(crate) w: f32,
+}
+
+/// Rigid-body dual quaternion `(real, dual)` for volume-preserving dual-quaternion skeletal skinning.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct DualQuat {
+    /// Unit rotation quaternion.
+    #[get(type(copy))]
+    pub(crate) real: Quat,
+    /// Dual translation quaternion `0.5 * t_quat * real`.
+    #[get(type(copy))]
+    pub(crate) dual: Quat,
+}

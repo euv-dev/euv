@@ -1056,6 +1056,65 @@ pub(crate) fn blit_1to1_rgba_span(src_span: &[u8], dst_span: &mut [u8]) {
         dst_s.copy_from_slice(src_s);
         return;
     }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if is_rgba_slice_opaque(dst_s) {
+        let alpha_shuffle: v128 = i8x16(3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+        let max_u8: v128 = u8x16_splat(255);
+        let half_round: v128 = u16x8_splat(128);
+        let opaque_alpha_mask: v128 = u32x4_splat(u32::from_ne_bytes([0, 0, 0, 255]));
+        let (src_blocks, src_tail): (&[[u8; 16]], &[u8]) = src_s.as_chunks::<16>();
+        let (dst_blocks, dst_tail): (&mut [[u8; 16]], &mut [u8]) = dst_s.as_chunks_mut::<16>();
+        for (src_blk, dst_blk) in src_blocks.iter().zip(dst_blocks.iter_mut()) {
+            // SAFETY: SIMD128 is enabled under this cfg and `[u8; 16]` holds 4 RGBA8 pixels.
+            unsafe {
+                let sv: v128 = v128_load(src_blk.as_ptr().cast::<v128>());
+                let dv: v128 = v128_load(dst_blk.as_ptr().cast::<v128>());
+                let sa: v128 = u8x16_swizzle(sv, alpha_shuffle);
+                let inv_sa: v128 = u8x16_sub(max_u8, sa);
+                let s_lo: v128 = u16x8_extend_low_u8x16(sv);
+                let d_lo: v128 = u16x8_extend_low_u8x16(dv);
+                let sa_lo: v128 = u16x8_extend_low_u8x16(sa);
+                let inv_lo: v128 = u16x8_extend_low_u8x16(inv_sa);
+                let p_lo: v128 = u16x8_add(
+                    u16x8_add(u16x8_mul(s_lo, sa_lo), u16x8_mul(d_lo, inv_lo)),
+                    half_round,
+                );
+                let out_lo: v128 = u16x8_shr(u16x8_add(p_lo, u16x8_shr(p_lo, 8)), 8);
+                let s_hi: v128 = u16x8_extend_high_u8x16(sv);
+                let d_hi: v128 = u16x8_extend_high_u8x16(dv);
+                let sa_hi: v128 = u16x8_extend_high_u8x16(sa);
+                let inv_hi: v128 = u16x8_extend_high_u8x16(inv_sa);
+                let p_hi: v128 = u16x8_add(
+                    u16x8_add(u16x8_mul(s_hi, sa_hi), u16x8_mul(d_hi, inv_hi)),
+                    half_round,
+                );
+                let out_hi: v128 = u16x8_shr(u16x8_add(p_hi, u16x8_shr(p_hi, 8)), 8);
+                let packed: v128 = v128_or(u8x16_narrow_i16x8(out_lo, out_hi), opaque_alpha_mask);
+                v128_store(dst_blk.as_mut_ptr().cast::<v128>(), packed);
+            }
+        }
+        for (sp, dp) in src_tail
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst_tail.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let sa: u32 = sp[3] as u32;
+            if sa == 0 {
+                continue;
+            }
+            if sa == 255 {
+                *dp = *sp;
+                continue;
+            }
+            let inv_sa: u32 = 255 - sa;
+            dp[0] = (((sp[0] as u32) * sa + (dp[0] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[1] = (((sp[1] as u32) * sa + (dp[1] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[2] = (((sp[2] as u32) * sa + (dp[2] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[3] = 255;
+        }
+        return;
+    }
     let src_chunks: &[[u8; 4]] = src_s.as_chunks::<4>().0;
     let dst_chunks: &mut [[u8; 4]] = dst_s.as_chunks_mut::<4>().0;
     for (sp, dp) in src_chunks.iter().zip(dst_chunks.iter_mut()) {

@@ -724,6 +724,48 @@ impl PlatformBackend for WindowsPlatform {
         Ok(())
     }
 
+    /// Presents `submission` directly to the Win32 window's DXGI 1.6 / D3D11 swapchain without CPU RGBA mirroring.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `WindowId` - Window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU primitive batches and atlas payloads.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Direct GPU presentation receipt or unsupported fallback signal.
+    fn present_gpu_frame(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        let has_hwnd: bool = self
+            .get_windows()
+            .get(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?
+            .get_hwnd()
+            != 0;
+        if !has_hwnd {
+            return Ok(GpuPresentReceipt::unsupported());
+        }
+        let batch: DirectGpuFrameBatch = submission.to_direct_gpu_frame_batch();
+        let draw_calls: usize = batch.get_draw_ranges().len().max(1);
+        let uploaded_instances: usize = batch.get_primitives().len();
+        match self.present_direct_gpu_batch(id, &batch) {
+            Ok(telemetry) => Ok(GpuPresentReceipt::new(
+                true,
+                draw_calls,
+                uploaded_instances,
+                telemetry.get_dxgi_sync_qpc_time(),
+                0,
+                false,
+            )),
+            Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::unsupported()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Reads cached clipboard text.
     ///
     /// # Arguments

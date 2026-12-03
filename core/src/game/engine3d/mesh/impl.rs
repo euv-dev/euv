@@ -1,5 +1,94 @@
 use super::*;
 
+/// Default neutral vertex positioned at origin with `+Y` normal, `+X` tangent, and white vertex color.
+impl Default for Vertex3D {
+    /// Returns a default 64-byte `Vertex3D`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `Vertex3D`.
+    fn default() -> Self {
+        Self::from_pos_normal(Vec3::zero(), Vec3::new(0.0, 1.0, 0.0))
+    }
+}
+
+/// Compact and full attribute constructors for `Vertex3D`.
+impl Vertex3D {
+    /// Constructs a `Vertex3D` from `position` and `normal` with identity tangent, zero UVs, and opaque white color.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Local-space 3D position.
+    /// - `Vec3` - Local-space unit surface normal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed 64-byte vertex.
+    #[must_use]
+    pub const fn new(position: Vec3, normal: Vec3) -> Self {
+        Self::from_pos_normal(position, normal)
+    }
+
+    /// Constructs a `Vertex3D` from `position` and `normal` with default tangent, UV, and color attributes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Local-space 3D position.
+    /// - `Vec3` - Local-space unit surface normal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed 64-byte vertex.
+    #[must_use]
+    pub const fn from_pos_normal(position: Vec3, normal: Vec3) -> Self {
+        Self {
+            position,
+            normal,
+            tangent: [1.0, 0.0, 0.0, 1.0],
+            uv0: [0.0, 0.0],
+            uv1: [0.0, 0.0],
+            color0: [255, 255, 255, 255],
+            flags: 0,
+        }
+    }
+
+    /// Constructs a fully populated 64-byte `Vertex3D` with tangent, dual UVs, vertex color, and attribute flags.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Local-space 3D position.
+    /// - `Vec3` - Local-space unit surface normal.
+    /// - `[f32; 4]` - Tangent vector `(tx, ty, tz, handedness_sign)`.
+    /// - `[f32; 2]` - Primary UV coordinate (`TEXCOORD_0`).
+    /// - `[f32; 2]` - Secondary UV coordinate (`TEXCOORD_1`).
+    /// - `[u8; 4]` - Packed UNORM8 RGBA vertex color (`COLOR_0`).
+    /// - `u32` - Attribute bitmask flags.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Fully populated 64-byte vertex.
+    #[must_use]
+    pub const fn from_full(
+        position: Vec3,
+        normal: Vec3,
+        tangent: [f32; 4],
+        uv0: [f32; 2],
+        uv1: [f32; 2],
+        color0: [u8; 4],
+        flags: u32,
+    ) -> Self {
+        Self {
+            position,
+            normal,
+            tangent,
+            uv0,
+            uv1,
+            color0,
+            flags,
+        }
+    }
+}
+
 /// Default neutral matte PBR material.
 impl Default for PbrMaterial {
     /// Returns a mid-gray dielectric PBR material.
@@ -429,7 +518,121 @@ impl Mesh3D {
             sub_materials: Vec::new(),
             tri_materials: Vec::new(),
             meshlets,
+            skin_influences: Vec::new(),
+            morph_targets: Vec::new(),
+            material_index: None,
             is_closed: false,
+        }
+    }
+
+    /// Recomputes area-weighted smooth per-vertex normals across all indexed triangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D mesh.
+    pub fn compute_smooth_normals(&mut self) {
+        let vert_count: usize = self.get_vertices().len();
+        if vert_count == 0 {
+            return;
+        }
+        let mut accum: Vec<Vec3> = vec![Vec3::zero(); vert_count];
+        let verts: &[Vertex3D] = self.get_vertices().as_slice();
+        for tri in self.get_indices().iter() {
+            let (i0, i1, i2): (usize, usize, usize) =
+                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 < vert_count && i1 < vert_count && i2 < vert_count {
+                let p0: Vec3 = verts[i0].get_position();
+                let p1: Vec3 = verts[i1].get_position();
+                let p2: Vec3 = verts[i2].get_position();
+                let weighted_n: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+                accum[i0] = accum[i0].add(weighted_n);
+                accum[i1] = accum[i1].add(weighted_n);
+                accum[i2] = accum[i2].add(weighted_n);
+            }
+        }
+        for (idx, vert) in self.get_mut_vertices().iter_mut().enumerate() {
+            let sum_n: Vec3 = accum[idx];
+            if sum_n.length_sq() > 1e-10 {
+                vert.set_normal(sum_n.normalize());
+            }
+        }
+    }
+
+    /// Computes MikkTSpace-compatible Lengyel tangent-space vectors `(tx, ty, tz, handedness)` from positions, normals, and `uv0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable 3D mesh.
+    pub fn compute_lengyel_tangents(&mut self) {
+        let vert_count: usize = self.get_vertices().len();
+        if vert_count == 0 {
+            return;
+        }
+        let mut tan1: Vec<Vec3> = vec![Vec3::zero(); vert_count];
+        let mut tan2: Vec<Vec3> = vec![Vec3::zero(); vert_count];
+        let verts: &[Vertex3D] = self.get_vertices().as_slice();
+        for tri in self.get_indices().iter() {
+            let (i0, i1, i2): (usize, usize, usize) =
+                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= vert_count || i1 >= vert_count || i2 >= vert_count {
+                continue;
+            }
+            let p0: Vec3 = verts[i0].get_position();
+            let p1: Vec3 = verts[i1].get_position();
+            let p2: Vec3 = verts[i2].get_position();
+            let w0: [f32; 2] = verts[i0].get_uv0();
+            let w1: [f32; 2] = verts[i1].get_uv0();
+            let w2: [f32; 2] = verts[i2].get_uv0();
+            let e1: Vec3 = p1.sub(p0);
+            let e2: Vec3 = p2.sub(p0);
+            let s1: f32 = w1[0] - w0[0];
+            let s2: f32 = w2[0] - w0[0];
+            let t1: f32 = w1[1] - w0[1];
+            let t2: f32 = w2[1] - w0[1];
+            let det: f32 = s1 * t2 - s2 * t1;
+            if det.abs() < 1e-10 {
+                continue;
+            }
+            let inv_det: f32 = 1.0 / det;
+            let sdir: Vec3 = Vec3::new(
+                (t2 * e1.get_x() - t1 * e2.get_x()) * inv_det,
+                (t2 * e1.get_y() - t1 * e2.get_y()) * inv_det,
+                (t2 * e1.get_z() - t1 * e2.get_z()) * inv_det,
+            );
+            let tdir: Vec3 = Vec3::new(
+                (s1 * e2.get_x() - s2 * e1.get_x()) * inv_det,
+                (s1 * e2.get_y() - s2 * e1.get_y()) * inv_det,
+                (s1 * e2.get_z() - s2 * e1.get_z()) * inv_det,
+            );
+            tan1[i0] = tan1[i0].add(sdir);
+            tan1[i1] = tan1[i1].add(sdir);
+            tan1[i2] = tan1[i2].add(sdir);
+            tan2[i0] = tan2[i0].add(tdir);
+            tan2[i1] = tan2[i1].add(tdir);
+            tan2[i2] = tan2[i2].add(tdir);
+        }
+        for (idx, vert) in self.get_mut_vertices().iter_mut().enumerate() {
+            let n: Vec3 = vert.get_normal().normalize();
+            let t: Vec3 = tan1[idx];
+            let ortho: Vec3 = t.sub(n.scale(n.dot(t)));
+            let unit_t: Vec3 = if ortho.length_sq() > 1e-10 {
+                ortho.normalize()
+            } else {
+                let fallback_axis: Vec3 = if n.get_y().abs() < 0.99 {
+                    Vec3::new(0.0, 1.0, 0.0)
+                } else {
+                    Vec3::new(1.0, 0.0, 0.0)
+                };
+                fallback_axis.cross(n).normalize()
+            };
+            let handedness: f32 = if n.cross(t).dot(tan2[idx]) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            vert.set_tangent([unit_t.get_x(), unit_t.get_y(), unit_t.get_z(), handedness]);
+            let next_flags: u32 = vert.get_flags() | 4;
+            vert.set_flags(next_flags);
         }
     }
 
@@ -1766,7 +1969,7 @@ impl MeshLodChain {
     }
 }
 
-/// Native Wavefront `.obj` and glTF 2.0 `.gltf` JSON parsers for `ModelImporter3D`.
+/// Native Wavefront `.obj`, Khronos glTF 2.0 `.gltf`/`.glb`, and baked binary model importers for `ModelImporter3D`.
 impl ModelImporter3D {
     /// Imports a 3D model from text source in the specified `ModelFormat` and generates LOD chains.
     ///
@@ -1787,25 +1990,204 @@ impl ModelImporter3D {
         match format {
             ModelFormat::Obj => Self::parse_obj(source, fallback_material),
             ModelFormat::GltfJson => Self::parse_gltf_json(source, fallback_material),
+            ModelFormat::GlbBinary | ModelFormat::Euv3dBinary | ModelFormat::BlendInspect => {
+                Err(ERR_TEXT_FORMAT_UNSUPPORTED.to_string())
+            }
         }
     }
 
-    /// Parses a Wavefront `.obj` mesh (`o`, `v`, `vn`, `f` with n-gon fan triangulation and auto-normals).
+    /// Imports a 3D model from raw binary or UTF-8 bytes in `Obj`, `GltfJson`, or `GlbBinary` format.
+    ///
+    /// # Arguments
+    ///
+    /// - `ModelFormat` - Source interchange format.
+    /// - `&[u8]` - Raw file bytes.
+    /// - `PbrMaterial` - Fallback PBR material when source omits material definitions.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImportedModel3D, String>` - Imported model bundle or parse error.
+    pub fn import_bytes(
+        format: ModelFormat,
+        bytes: &[u8],
+        fallback_material: PbrMaterial,
+    ) -> Result<ImportedModel3D, String> {
+        match format {
+            ModelFormat::Obj => {
+                let text: &str = from_utf8(bytes)
+                    .ok()
+                    .ok_or_else(|| ERR_OBJ_EMPTY.to_string())?;
+                Self::parse_obj(text, fallback_material)
+            }
+            ModelFormat::GltfJson => {
+                let text: &str = from_utf8(bytes)
+                    .ok()
+                    .ok_or_else(|| ERR_GLTF_EMPTY.to_string())?;
+                Self::parse_gltf_json(text, fallback_material)
+            }
+            ModelFormat::GlbBinary => {
+                let scene: ImportedScene3D = parse_glb_bytes(bytes)?;
+                if scene.get_meshes().is_empty() {
+                    return Err(ERR_GLTF_EMPTY.to_string());
+                }
+                let mut model: ImportedModel3D = scene.to_imported_model(ModelFormat::GlbBinary);
+                if scene.get_materials().is_empty() {
+                    for chain in model.get_mut_meshes().iter_mut() {
+                        for lvl in chain.get_mut_levels().iter_mut() {
+                            lvl.set_material(fallback_material);
+                        }
+                    }
+                }
+                Ok(model)
+            }
+            ModelFormat::Euv3dBinary => {
+                let bundle: BakedAssetBundle3D = Euv3dPackage::decode_bytes(bytes)?;
+                if bundle.get_lod_chains().is_empty() {
+                    return Err(ERR_GLTF_EMPTY.to_string());
+                }
+                let total_vertices: usize = bundle
+                    .get_lod_chains()
+                    .iter()
+                    .filter_map(|c: &MeshLodChain| c.get_levels().first())
+                    .map(|m: &Mesh3D| m.get_vertices().len())
+                    .sum();
+                let total_triangles: usize = bundle
+                    .get_lod_chains()
+                    .iter()
+                    .filter_map(|c: &MeshLodChain| c.get_levels().first())
+                    .map(|m: &Mesh3D| m.get_indices().len())
+                    .sum();
+                Ok(ImportedModel3D {
+                    name: bundle.get_scene().get_name().clone(),
+                    format: ModelFormat::Euv3dBinary,
+                    meshes: bundle.get_lod_chains().clone(),
+                    total_vertices,
+                    total_triangles,
+                })
+            }
+            ModelFormat::BlendInspect => Err(ERR_BINARY_FORMAT_UNSUPPORTED.to_string()),
+        }
+    }
+
+    /// Resolves a signed 1-based Wavefront OBJ index (positive or negative relative to `len`) into a 0-based index.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Signed 1-based OBJ index.
+    /// - `usize` - Current length of the corresponding attribute array.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Resolved 0-based index if in bounds.
+    #[must_use]
+    fn resolve_obj_index(raw: i32, len: usize) -> Option<usize> {
+        if raw > 0 {
+            let idx: usize = (raw - 1) as usize;
+            if idx < len { Some(idx) } else { None }
+        } else if raw < 0 {
+            let idx: isize = (len as isize) + (raw as isize);
+            if idx >= 0 && (idx as usize) < len {
+                Some(idx as usize)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Parses a Wavefront `.mtl` material library into a named `PbrMaterial` map (`Kd`, `Ke`, `Ns`, `Pm`, `Pr`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `.mtl` ASCII text.
+    /// - `PbrMaterial` - Base fallback material template.
+    ///
+    /// # Returns
+    ///
+    /// - `HashMap<String, PbrMaterial>` - Parsed material table keyed by `newmtl` identifier.
+    #[must_use]
+    pub fn parse_mtl(mtl_source: &str, fallback: PbrMaterial) -> HashMap<String, PbrMaterial> {
+        let mut table: HashMap<String, PbrMaterial> = HashMap::new();
+        let mut active_name: Option<String> = None;
+        let mut active_mat: PbrMaterial = fallback;
+        for raw_line in mtl_source.lines() {
+            let line: &str = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.is_empty() {
+                continue;
+            }
+            if parts[0] == MTL_DIRECTIVE_NEWMTL && parts.len() >= 2 {
+                if let Some(prev_name) = active_name.take() {
+                    let _: Option<PbrMaterial> = table.insert(prev_name, active_mat);
+                }
+                active_name = Some(parts[1].to_string());
+                active_mat = fallback;
+            } else if parts[0] == "Kd" && parts.len() >= 4 {
+                let r: f32 = parts[1].parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0);
+                let g: f32 = parts[2].parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0);
+                let b: f32 = parts[3].parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0);
+                active_mat.set_base_color(Vec3::new(r, g, b));
+            } else if parts[0] == "Ke" && parts.len() >= 4 {
+                let r: f32 = parts[1].parse::<f32>().unwrap_or(0.0).max(0.0);
+                let g: f32 = parts[2].parse::<f32>().unwrap_or(0.0).max(0.0);
+                let b: f32 = parts[3].parse::<f32>().unwrap_or(0.0).max(0.0);
+                active_mat.set_emissive(Vec3::new(r, g, b));
+            } else if parts[0] == "Pm" && parts.len() >= 2 {
+                let metal: f32 = parts[1].parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0);
+                active_mat.set_metallic(metal);
+            } else if parts[0] == "Pr" && parts.len() >= 2 {
+                let rough: f32 = parts[1].parse::<f32>().unwrap_or(0.5).clamp(0.04, 1.0);
+                active_mat.set_roughness(rough);
+                active_mat.set_reflectivity((1.0 - rough).clamp(0.05, 0.95));
+            } else if parts[0] == "Ns" && parts.len() >= 2 {
+                let ns: f32 = parts[1].parse::<f32>().unwrap_or(64.0).clamp(0.0, 1000.0);
+                let rough: f32 = (1.0 - (ns / 1000.0).sqrt()).clamp(0.04, 1.0);
+                active_mat.set_roughness(rough);
+                active_mat.set_reflectivity((1.0 - rough).clamp(0.05, 0.95));
+            }
+        }
+        if let Some(last_name) = active_name {
+            let _: Option<PbrMaterial> = table.insert(last_name, active_mat);
+        }
+        table
+    }
+
+    /// Parses a Wavefront `.obj` mesh (`o`, `g`, `v`, `vt`, `vn`, `f`, `mtllib`, `usemtl`) with optional `.mtl` library, negative index support, vertex deduplication, and Lengyel tangents.
     ///
     /// # Arguments
     ///
     /// - `&str` - Raw `.obj` ASCII text.
-    /// - `PbrMaterial` - Material assigned to the parsed mesh.
+    /// - `Option<&str>` - Optional companion `.mtl` ASCII text.
+    /// - `PbrMaterial` - Fallback PBR material.
     ///
     /// # Returns
     ///
     /// - `Result<ImportedModel3D, String>` - Parsed model or error string.
-    pub fn parse_obj(source: &str, material: PbrMaterial) -> Result<ImportedModel3D, String> {
+    pub fn parse_obj_with_mtl(
+        source: &str,
+        mtl_source: Option<&str>,
+        material: PbrMaterial,
+    ) -> Result<ImportedModel3D, String> {
+        let mtl_table: HashMap<String, PbrMaterial> = mtl_source
+            .map(|text: &str| Self::parse_mtl(text, material))
+            .unwrap_or_default();
         let mut positions: Vec<Vec3> = Vec::new();
+        let mut uvs: Vec<[f32; 2]> = Vec::new();
         let mut normals: Vec<Vec3> = Vec::new();
         let mut vertices: Vec<Vertex3D> = Vec::new();
         let mut indices: Vec<[u32; 3]> = Vec::new();
+        let mut dedup: HashMap<(usize, Option<usize>, Option<usize>), u32> = HashMap::new();
+        let mut sub_materials: Vec<PbrMaterial> = Vec::new();
+        let mut sub_mat_slots: HashMap<String, u16> = HashMap::new();
+        let mut tri_materials: Vec<u16> = Vec::new();
+        let mut active_slot: u16 = 0;
         let mut model_name: String = MESH_OBJ_DEFAULT_NAME.to_string();
+        let mut saw_any_uv: bool = false;
+        let mut saw_any_normal: bool = false;
         for raw_line in source.lines() {
             let line: &str = raw_line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -1819,64 +2201,114 @@ impl ModelImporter3D {
                 "o" | "g" if parts.len() >= 2 => {
                     model_name = parts[1].to_string();
                 }
+                token if token == OBJ_DIRECTIVE_MTLLIB => {}
+                token if token == OBJ_DIRECTIVE_USEMTL && parts.len() >= 2 => {
+                    let mat_name: &str = parts[1];
+                    if let Some(&slot) = sub_mat_slots.get(mat_name) {
+                        active_slot = slot;
+                    } else if let Some(&parsed_mat) = mtl_table.get(mat_name) {
+                        sub_materials.push(parsed_mat);
+                        let new_slot: u16 = sub_materials.len() as u16;
+                        let _: Option<u16> = sub_mat_slots.insert(mat_name.to_string(), new_slot);
+                        active_slot = new_slot;
+                    } else {
+                        active_slot = 0;
+                    }
+                }
                 "v" if parts.len() >= 4 => {
                     let pos_x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
                     let pos_y: f32 = parts[2].parse::<f32>().unwrap_or(0.0);
                     let pos_z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
                     positions.push(Vec3::new(pos_x, pos_y, pos_z));
                 }
+                "vt" if parts.len() >= 3 => {
+                    let coord_u: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
+                    let coord_v: f32 = parts[2].parse::<f32>().unwrap_or(0.0);
+                    uvs.push([coord_u, coord_v]);
+                    saw_any_uv = true;
+                }
                 "vn" if parts.len() >= 4 => {
                     let coord_x: f32 = parts[1].parse::<f32>().unwrap_or(0.0);
                     let coord_y: f32 = parts[2].parse::<f32>().unwrap_or(1.0);
                     let coord_z: f32 = parts[3].parse::<f32>().unwrap_or(0.0);
                     normals.push(Vec3::new(coord_x, coord_y, coord_z).normalize());
+                    saw_any_normal = true;
                 }
                 "f" if parts.len() >= 4 => {
-                    let mut face_verts: Vec<(Vec3, Option<Vec3>)> =
+                    let mut face_refs: Vec<(usize, Option<usize>, Option<usize>)> =
                         Vec::with_capacity(parts.len() - 1);
                     for token in parts.iter().skip(1) {
                         let comps: Vec<&str> = token.split('/').collect();
-                        let v_idx_raw: i32 = comps
+                        let v_raw: i32 = comps
                             .first()
-                            .and_then(|source_val: &&str| source_val.parse::<i32>().ok())
+                            .and_then(|s: &&str| s.parse::<i32>().ok())
                             .unwrap_or(0);
-                        let p_opt: Option<Vec3> = if v_idx_raw > 0 {
-                            positions.get((v_idx_raw - 1) as usize).copied()
-                        } else if v_idx_raw < 0 {
-                            let idx: isize = (positions.len() as isize) + (v_idx_raw as isize);
-                            if idx >= 0 {
-                                positions.get(idx as usize).copied()
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
+                        let Some(v_idx) = Self::resolve_obj_index(v_raw, positions.len()) else {
+                            continue;
                         };
-                        let n_opt: Option<Vec3> = comps
+                        let vt_idx: Option<usize> = comps
+                            .get(1)
+                            .and_then(|s: &&str| s.parse::<i32>().ok())
+                            .and_then(|raw: i32| Self::resolve_obj_index(raw, uvs.len()));
+                        let vn_idx: Option<usize> = comps
                             .get(2)
-                            .and_then(|scale_val: &&str| scale_val.parse::<i32>().ok())
-                            .and_then(|n_raw: i32| {
-                                if n_raw > 0 {
-                                    normals.get((n_raw - 1) as usize).copied()
-                                } else {
-                                    None
-                                }
-                            });
-                        if let Some(pos) = p_opt {
-                            face_verts.push((pos, n_opt));
-                        }
+                            .and_then(|s: &&str| s.parse::<i32>().ok())
+                            .and_then(|raw: i32| Self::resolve_obj_index(raw, normals.len()));
+                        face_refs.push((v_idx, vt_idx, vn_idx));
                     }
-                    if face_verts.len() >= 3 {
-                        for entry_index in 1..(face_verts.len() - 1) {
-                            let (p0, n0): (Vec3, Option<Vec3>) = face_verts[0];
-                            let (p1, n1): (Vec3, Option<Vec3>) = face_verts[entry_index];
-                            let (p2, n2): (Vec3, Option<Vec3>) = face_verts[entry_index + 1];
+                    if face_refs.len() >= 3 {
+                        for entry_index in 1..(face_refs.len() - 1) {
+                            let tri_keys: [(usize, Option<usize>, Option<usize>); 3] = [
+                                face_refs[0],
+                                face_refs[entry_index],
+                                face_refs[entry_index + 1],
+                            ];
+                            let p0: Vec3 = positions[tri_keys[0].0];
+                            let p1: Vec3 = positions[tri_keys[1].0];
+                            let p2: Vec3 = positions[tri_keys[2].0];
                             let face_n: Vec3 = p1.sub(p0).cross(p2.sub(p0)).normalize();
-                            let base: u32 = vertices.len() as u32;
-                            vertices.push(Vertex3D::new(p0, n0.unwrap_or(face_n)));
-                            vertices.push(Vertex3D::new(p1, n1.unwrap_or(face_n)));
-                            vertices.push(Vertex3D::new(p2, n2.unwrap_or(face_n)));
-                            indices.push([base, base + 1, base + 2]);
+                            let mut out_tri: [u32; 3] = [0u32; 3];
+                            for lane in 0..3usize {
+                                let key: (usize, Option<usize>, Option<usize>) = tri_keys[lane];
+                                let vert_id: u32 = if key.2.is_some() {
+                                    if let Some(&existing) = dedup.get(&key) {
+                                        existing
+                                    } else {
+                                        let id: u32 = vertices.len() as u32;
+                                        let mut v: Vertex3D = Vertex3D::new(
+                                            positions[key.0],
+                                            key.2
+                                                .and_then(|ni: usize| normals.get(ni).copied())
+                                                .unwrap_or(face_n),
+                                        );
+                                        if let Some(ti) = key.1
+                                            && let Some(&uv_pair) = uvs.get(ti)
+                                        {
+                                            v.set_uv0(uv_pair);
+                                            v.set_flags(1);
+                                        }
+                                        vertices.push(v);
+                                        let _: Option<u32> = dedup.insert(key, id);
+                                        id
+                                    }
+                                } else {
+                                    let id: u32 = vertices.len() as u32;
+                                    let mut v: Vertex3D = Vertex3D::new(positions[key.0], face_n);
+                                    if let Some(ti) = key.1
+                                        && let Some(&uv_pair) = uvs.get(ti)
+                                    {
+                                        v.set_uv0(uv_pair);
+                                        v.set_flags(1);
+                                    }
+                                    vertices.push(v);
+                                    id
+                                };
+                                out_tri[lane] = vert_id;
+                            }
+                            indices.push(out_tri);
+                            if !sub_materials.is_empty() {
+                                tri_materials.push(active_slot);
+                            }
                         }
                     }
                 }
@@ -1886,9 +2318,22 @@ impl ModelImporter3D {
         if indices.is_empty() {
             return Err(ERR_OBJ_EMPTY.to_string());
         }
-        let total_vertices: usize = vertices.len();
-        let total_triangles: usize = indices.len();
-        let mesh: Mesh3D = Mesh3D::from_parts(model_name.clone(), vertices, indices, material);
+        let mut mesh: Mesh3D = Mesh3D::from_parts(model_name.clone(), vertices, indices, material);
+        if !sub_materials.is_empty() {
+            if tri_materials.len() < mesh.get_indices().len() {
+                tri_materials.resize(mesh.get_indices().len(), 0);
+            }
+            mesh.set_sub_materials(sub_materials);
+            mesh.set_tri_materials(tri_materials);
+        }
+        if !saw_any_normal && dedup.len() < mesh.get_vertices().len() {
+            mesh.compute_smooth_normals();
+        }
+        if saw_any_uv {
+            mesh.compute_lengyel_tangents();
+        }
+        let total_vertices: usize = mesh.get_vertices().len();
+        let total_triangles: usize = mesh.get_indices().len();
         Ok(ImportedModel3D {
             name: model_name,
             format: ModelFormat::Obj,
@@ -1898,12 +2343,26 @@ impl ModelImporter3D {
         })
     }
 
-    /// Parses a glTF 2.0 JSON asset supporting inline PBR materials and embedded mesh positions/indices.
+    /// Parses a Wavefront `.obj` mesh (`o`, `g`, `v`, `vt`, `vn`, `f` with n-gon fan triangulation, negative indices, and auto-normals).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `.obj` ASCII text.
+    /// - `PbrMaterial` - Material assigned to the parsed mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImportedModel3D, String>` - Parsed model or error string.
+    pub fn parse_obj(source: &str, material: PbrMaterial) -> Result<ImportedModel3D, String> {
+        Self::parse_obj_with_mtl(source, None, material)
+    }
+
+    /// Parses a Khronos glTF 2.0 JSON asset (full buffers/bufferViews/accessors/Principled BSDF plus legacy inline geometry fallback).
     ///
     /// # Arguments
     ///
     /// - `&str` - Raw `.gltf` JSON string.
-    /// - `PbrMaterial` - Fallback PBR material when JSON omits `pbrMetallicRoughness`.
+    /// - `PbrMaterial` - Fallback PBR material when JSON omits `materials`.
     ///
     /// # Returns
     ///
@@ -1912,116 +2371,18 @@ impl ModelImporter3D {
         source: &str,
         fallback_material: PbrMaterial,
     ) -> Result<ImportedModel3D, String> {
-        let root: Value = from_str::<Value>(source)
-            .ok()
-            .ok_or_else(|| ERR_GLTF_JSON.to_string())?;
-        let name: String = root
-            .get(GLTF_KEY_ASSET)
-            .and_then(|alpha_val: &Value| alpha_val.get(GLTF_KEY_GENERATOR))
-            .and_then(Value::as_str)
-            .unwrap_or(MESH_GLTF_DEFAULT_NAME)
-            .to_string();
-        let mut mat: PbrMaterial = fallback_material;
-        if let Some(pbr) = root
-            .get(GLTF_KEY_MATERIALS)
-            .and_then(Value::as_array)
-            .and_then(|arr: &Vec<Value>| arr.first())
-            .and_then(|matrix_elems: &Value| matrix_elems.get(GLTF_KEY_PBR))
-        {
-            if let Some(bc) = pbr.get(GLTF_KEY_BASE_COLOR).and_then(Value::as_array)
-                && bc.len() >= 3
-            {
-                let red_val: f32 = bc[0].as_f64().unwrap_or(0.8) as f32;
-                let green_val: f32 = bc[1].as_f64().unwrap_or(0.8) as f32;
-                let blue_val: f32 = bc[2].as_f64().unwrap_or(0.8) as f32;
-                mat.set_base_color(Vec3::new(red_val, green_val, blue_val));
-            }
-            if let Some(met) = pbr.get(GLTF_KEY_METALLIC).and_then(Value::as_f64) {
-                mat.set_metallic((met as f32).clamp(0.0, 1.0));
-            }
-            if let Some(rough) = pbr.get(GLTF_KEY_ROUGHNESS).and_then(Value::as_f64) {
-                mat.set_roughness((rough as f32).clamp(0.04, 1.0));
-                mat.set_reflectivity((1.0 - (rough as f32)).clamp(0.05, 0.95));
-            }
+        let scene: ImportedScene3D = parse_gltf_document(source, None, None)?;
+        if scene.get_meshes().is_empty() {
+            return Err(ERR_GLTF_EMPTY.to_string());
         }
-        let mut chains: Vec<MeshLodChain> = Vec::new();
-        let mut total_vertices: usize = 0;
-        let mut total_triangles: usize = 0;
-        if let Some(meshes_arr) = root.get(GLTF_KEY_MESHES).and_then(Value::as_array) {
-            for (m_idx, m_val) in meshes_arr.iter().enumerate() {
-                let mesh_name: String = m_val
-                    .get(GLTF_KEY_NAME)
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("{name}_mesh_{m_idx}"));
-                let Some(prims) = m_val.get(GLTF_KEY_PRIMITIVES).and_then(Value::as_array) else {
-                    continue;
-                };
-                for prim in prims.iter() {
-                    let extras: &Value = prim.get(GLTF_KEY_EXTRAS).unwrap_or(prim);
-                    let pos_vals: Vec<f32> = extras
-                        .get(GLTF_KEY_POSITIONS)
-                        .and_then(Value::as_array)
-                        .map(|first_val: &Vec<Value>| {
-                            first_val
-                                .iter()
-                                .filter_map(|item_val: &Value| {
-                                    item_val.as_f64().map(|item_count: f64| item_count as f32)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let idx_vals: Vec<u32> = extras
-                        .get(GLTF_KEY_INDICES)
-                        .and_then(Value::as_array)
-                        .map(|area_val: &Vec<Value>| {
-                            area_val
-                                .iter()
-                                .filter_map(|tex_v: &Value| {
-                                    tex_v.as_u64().map(|node_entry: u64| node_entry as u32)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let mut raw_pts: Vec<Vec3> = Vec::new();
-                    for chunk in pos_vals.as_chunks::<3>().0 {
-                        raw_pts.push(Vec3::new(chunk[0], chunk[1], chunk[2]));
-                    }
-                    let mut verts: Vec<Vertex3D> = Vec::new();
-                    let mut tris: Vec<[u32; 3]> = Vec::new();
-                    for tri in idx_vals.as_chunks::<3>().0 {
-                        let (i0, i1, i2): (usize, usize, usize) =
-                            (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                        if i0 < raw_pts.len() && i1 < raw_pts.len() && i2 < raw_pts.len() {
-                            let p0: Vec3 = raw_pts[i0];
-                            let p1: Vec3 = raw_pts[i1];
-                            let p2: Vec3 = raw_pts[i2];
-                            let vec_value: Vec3 = p1.sub(p0).cross(p2.sub(p0)).normalize();
-                            let base: u32 = verts.len() as u32;
-                            verts.push(Vertex3D::new(p0, vec_value));
-                            verts.push(Vertex3D::new(p1, vec_value));
-                            verts.push(Vertex3D::new(p2, vec_value));
-                            tris.push([base, base + 1, base + 2]);
-                        }
-                    }
-                    if !tris.is_empty() {
-                        total_vertices += verts.len();
-                        total_triangles += tris.len();
-                        let mesh: Mesh3D = Mesh3D::from_parts(mesh_name.clone(), verts, tris, mat);
-                        chains.push(MeshLodChain::from_mesh(mesh));
-                    }
+        let mut model: ImportedModel3D = scene.to_imported_model(ModelFormat::GltfJson);
+        if scene.get_materials().is_empty() {
+            for chain in model.get_mut_meshes().iter_mut() {
+                for lvl in chain.get_mut_levels().iter_mut() {
+                    lvl.set_material(fallback_material);
                 }
             }
         }
-        if chains.is_empty() {
-            return Err(ERR_GLTF_EMPTY.to_string());
-        }
-        Ok(ImportedModel3D {
-            name,
-            format: ModelFormat::GltfJson,
-            meshes: chains,
-            total_vertices,
-            total_triangles,
-        })
+        Ok(model)
     }
 }

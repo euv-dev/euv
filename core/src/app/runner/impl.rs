@@ -2329,15 +2329,12 @@ impl App {
     /// - `u32` - Exact physical surface height in device pixels.
     /// - `f32` - Active display DPI scale factor.
     pub fn set_exact_physical_viewport(&mut self, phys_w: u32, phys_h: u32, scale: f32) {
-        let safe_scale: f32 = if scale.is_finite() {
-            scale.clamp(0.25, 16.0)
-        } else {
-            1.0
-        };
-        let pw: u32 = phys_w.max(1);
-        let ph: u32 = phys_h.max(1);
-        let lw: f32 = ((pw as f32) / safe_scale).max(1.0);
-        let lh: f32 = ((ph as f32) / safe_scale).max(1.0);
+        let metrics: ViewportMetrics = ViewportMetrics::from_physical(phys_w, phys_h, scale);
+        let safe_scale: f32 = metrics.get_scale_factor();
+        let pw: u32 = metrics.get_physical_width();
+        let ph: u32 = metrics.get_physical_height();
+        let lw: f32 = metrics.get_logical_width() as f32;
+        let lh: f32 = metrics.get_logical_height() as f32;
         let cur_ws: WindowState = self.get_window_state();
         if cur_ws.get_physical_width() == pw
             && cur_ws.get_physical_height() == ph
@@ -2387,6 +2384,37 @@ impl App {
             scale_factor: safe_scale,
         });
         notify_frame_needed();
+    }
+
+    /// Returns the authoritative lossless `ViewportMetrics` for the active window.
+    ///
+    /// # Returns
+    ///
+    /// - `ViewportMetrics` - Exact logical, physical, and scale metrics for this app.
+    #[must_use]
+    pub fn viewport_metrics(&self) -> ViewportMetrics {
+        let ws: WindowState = self.get_window_state();
+        ViewportMetrics::from_exact(
+            f64::from(ws.get_logical_width()),
+            f64::from(ws.get_logical_height()),
+            ws.get_physical_width(),
+            ws.get_physical_height(),
+            ws.get_scale_factor(),
+        )
+    }
+
+    /// Computes a lossless `TiledSurfacePlan` for the active window obeying `limits` without DPR reduction.
+    ///
+    /// # Arguments
+    ///
+    /// - `SurfaceTileLimit` - Maximum backing texture dimension and surface area supported by the target GPU.
+    ///
+    /// # Returns
+    ///
+    /// - `TiledSurfacePlan` - Single-surface or tiled 1:1 physical surface plan.
+    #[must_use]
+    pub fn plan_tiled_surface(&self, limits: SurfaceTileLimit) -> TiledSurfacePlan {
+        self.viewport_metrics().plan_tiled_surface(limits)
     }
 
     /// Processes a single incoming `WindowEvent`, updating state, hit-testing, and dispatching UI callbacks.

@@ -2117,7 +2117,13 @@ impl ExecutionCostModel {
     #[must_use]
     pub fn estimate(&self, workload: ExecutionWorkloadFeatures) -> ExecutionCostEstimate {
         let nd: f64 = workload.get_dirty_nodes() as f64;
-        let nv: f64 = workload.get_visible_nodes() as f64;
+        let dirty_count: usize = workload.get_dirty_nodes();
+        let repack_count: usize = if dirty_count < PARALLEL_LAYOUT_TREE_THRESHOLD {
+            dirty_count.min(workload.get_visible_nodes())
+        } else {
+            workload.get_visible_nodes()
+        };
+        let nv: f64 = repack_count as f64;
         let depth: f64 = (workload.get_tree_depth().max(1)) as f64;
         let ns: f64 = workload.get_gpu_eligible_nodes() as f64;
         let chrome_n: f64 = workload.get_cpu_chrome_nodes() as f64;
@@ -2126,9 +2132,9 @@ impl ExecutionCostModel {
         let workers: usize = workload.get_worker_threads().max(1);
         let per_dirty_us: f64 = self.get_c_node_us() + text_ratio * self.get_c_text_us();
         let cpu_serial_us: f64 = nd * per_dirty_us + nv * self.get_c_pack_us();
-        let s_dirty: f64 = Self::parallel_speedup(workload.get_dirty_nodes(), workers);
-        let s_vis: f64 = Self::parallel_speedup(workload.get_visible_nodes(), workers);
-        let cpu_parallel_us: f64 = if workers > 1 {
+        let s_dirty: f64 = Self::parallel_speedup(dirty_count, workers);
+        let s_vis: f64 = Self::parallel_speedup(repack_count, workers);
+        let cpu_parallel_us: f64 = if workers > 1 && dirty_count >= PARALLEL_LAYOUT_TREE_THRESHOLD {
             self.get_tau_sched_us()
                 + (nd * per_dirty_us) / s_dirty
                 + (nv * self.get_c_pack_us()) / s_vis

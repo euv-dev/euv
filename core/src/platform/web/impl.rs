@@ -667,6 +667,50 @@ impl WebPlatform {
         }
     }
 
+    /// Returns the authoritative lossless `ViewportMetrics` for web window `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ViewportMetrics>` - Exact viewport metrics when `id` exists.
+    #[must_use]
+    pub fn window_viewport_metrics(&self, id: WindowId) -> Option<ViewportMetrics> {
+        let rec: &WebWindowRecord = self.get_windows().get(&id)?;
+        let ws: WindowState = rec.get_state();
+        Some(ViewportMetrics::from_exact(
+            f64::from(ws.get_logical_width()),
+            f64::from(ws.get_logical_height()),
+            ws.get_physical_width(),
+            ws.get_physical_height(),
+            ws.get_scale_factor(),
+        ))
+    }
+
+    /// Plans a lossless 1:1 physical `TiledSurfacePlan` for web window `id` respecting its active GPU `MAX_TEXTURE_SIZE`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target web window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TiledSurfacePlan>` - Single-surface or tiled surface plan when `id` exists.
+    #[must_use]
+    pub fn window_tiled_surface_plan(&self, id: WindowId) -> Option<TiledSurfacePlan> {
+        let rec: &WebWindowRecord = self.get_windows().get(&id)?;
+        let metrics: ViewportMetrics = self.window_viewport_metrics(id)?;
+        let max_dim: u32 = if rec.get_gl2_max_tex_dim() > 0 {
+            rec.get_gl2_max_tex_dim()
+        } else {
+            DEFAULT_MAX_TEXTURE_DIM
+        };
+        let limits: SurfaceTileLimit = SurfaceTileLimit::new(max_dim, DEFAULT_MAX_SURFACE_AREA);
+        Some(metrics.plan_tiled_surface(limits))
+    }
+
     /// Enqueues a browser `SystemEvent` (e.g. from DOM visibility/focus/online/hashchange listeners).
     ///
     /// # Arguments

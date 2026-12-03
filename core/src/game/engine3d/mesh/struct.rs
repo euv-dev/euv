@@ -1,7 +1,8 @@
 use super::*;
 
-/// Single 3D mesh vertex storing local position and unit surface normal.
-#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+/// Single 64-byte cache/GPU-aligned 3D mesh vertex storing position, normal, Lengyel tangent, dual UVs, and vertex color.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct Vertex3D {
     /// Local-space 3D position.
     #[get(type(copy))]
@@ -9,6 +10,51 @@ pub struct Vertex3D {
     /// Local-space unit surface normal.
     #[get(type(copy))]
     pub(crate) normal: Vec3,
+    /// Tangent vector `(tx, ty, tz, handedness_sign)` with `w` in `{-1.0, +1.0}`.
+    #[get(type(copy))]
+    pub(crate) tangent: [f32; 4],
+    /// Primary texture coordinate (`TEXCOORD_0`).
+    #[get(type(copy))]
+    pub(crate) uv0: [f32; 2],
+    /// Secondary texture coordinate (`TEXCOORD_1`).
+    #[get(type(copy))]
+    pub(crate) uv1: [f32; 2],
+    /// Packed UNORM8 vertex RGBA color (`COLOR_0`, defaults to opaque white `[255, 255, 255, 255]`).
+    #[get(type(copy))]
+    pub(crate) color0: [u8; 4],
+    /// Bit flags indicating populated attributes (`bit0=uv0`, `bit1=uv1`, `bit2=tangent`, `bit3=color0`).
+    #[get(type(copy))]
+    pub(crate) flags: u32,
+}
+
+/// Optional per-vertex skeletal skinning sidecar supporting up to 8 bone influences (`JOINTS_0/1`, `WEIGHTS_0/1`).
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct MeshSkinInfluence3D {
+    /// Primary four influencing joint indices (`JOINTS_0`).
+    #[get(type(copy))]
+    pub(crate) joints_0: [u16; 4],
+    /// Primary four normalized weights (`WEIGHTS_0`).
+    #[get(type(copy))]
+    pub(crate) weights_0: [f32; 4],
+    /// Secondary four influencing joint indices (`JOINTS_1`).
+    #[get(type(copy))]
+    pub(crate) joints_1: [u16; 4],
+    /// Secondary four normalized weights (`WEIGHTS_1`).
+    #[get(type(copy))]
+    pub(crate) weights_1: [f32; 4],
+}
+
+/// Named Blender Shape Key / glTF morph target storing per-vertex displacement deltas.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct MorphTarget3D {
+    /// Human-readable Blender shape key name (e.g., `"BlinkLeft"`, `"Smile"`).
+    pub(crate) name: String,
+    /// Per-vertex local position deltas (`len == 0` or `len == vertices.len()`).
+    pub(crate) delta_positions: Vec<[f32; 3]>,
+    /// Per-vertex local normal deltas (`len == 0` or `len == vertices.len()`).
+    pub(crate) delta_normals: Vec<[f32; 3]>,
+    /// Per-vertex tangent XYZ deltas (`len == 0` or `len == vertices.len()`).
+    pub(crate) delta_tangents: Vec<[f32; 3]>,
 }
 
 /// Physically based metallic-roughness material parameters for 3D surfaces.
@@ -113,6 +159,13 @@ pub struct Mesh3D {
     pub(crate) tri_materials: Vec<u16>,
     /// Partitioned Nanite-style meshlet clusters for hierarchical culling and LOD streaming.
     pub(crate) meshlets: Vec<Meshlet3D>,
+    /// Optional per-vertex skeletal skinning sidecar (empty for static meshes -> zero overhead).
+    pub(crate) skin_influences: Vec<MeshSkinInfluence3D>,
+    /// Optional Blender shape key / glTF morph target sidecars (empty when unmorphed).
+    pub(crate) morph_targets: Vec<MorphTarget3D>,
+    /// Optional index into the scene `PrincipledMaterial3D` table.
+    #[get(type(copy))]
+    pub(crate) material_index: Option<u32>,
     /// Whether this mesh is a closed outward-wound volume eligible for screen-space backface and normal-cone culling.
     #[get(type(copy))]
     pub(crate) is_closed: bool,

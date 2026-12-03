@@ -580,6 +580,160 @@ pub enum UpdateAction {
     },
 }
 
+/// Subcommands under `euv blender` for Blender 4.x/5.x inspection, export, baking, Live-Link sync, and add-on installation.
+#[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
+pub enum BlenderAction {
+    /// Checks local Blender binary, version (4.0+/5.1+), glTF 2.0 exporter, Live-Link add-on, and Blender Lab MCP reachability.
+    Doctor {
+        /// Optional explicit path to a Blender executable overriding `EUV_BLENDER_BIN` and `PATH`.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Localhost TCP port probed for the official Blender Lab MCP bridge.
+        #[arg(long, default_value_t = DEFAULT_BLENDER_MCP_PORT)]
+        mcp_port: u16,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Inspects a `.blend`, `.glb`, `.gltf`, `.euv3d`, or `.obj` file natively in pure Rust with zero Blender installation required.
+    Inspect {
+        /// Path to the 3D asset file to inspect.
+        file: PathBuf,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Imports a `.blend`, `.glb`, `.gltf`, or `.obj` asset into an output directory with optional `.euv3d` compilation.
+    Import {
+        /// Source `.blend`, `.glb`, `.gltf`, or `.obj` file path.
+        input: PathBuf,
+        /// Output directory receiving the imported asset, manifest, and optional `.euv3d` archive.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional explicit path to a Blender executable for `.blend` files.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Also compile a 64-byte-aligned `.euv3d` package alongside the imported asset.
+        #[arg(long, default_value_t = false)]
+        bake: bool,
+        /// Number of Garland-Heckbert QEM LOD levels when `--bake` is enabled (`1..=4`).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_BAKE_LODS)]
+        lods: usize,
+        /// Enable spatially clustered meshlets when `--bake` is enabled.
+        #[arg(long, default_value_t = false)]
+        meshlets: bool,
+        /// Disable spatially clustered meshlets when `--bake` is enabled.
+        #[arg(long, default_value_t = false)]
+        no_meshlets: bool,
+        /// Enable pre-baked SIMD BVH4 acceleration structures when `--bake` is enabled.
+        #[arg(long, default_value_t = false)]
+        bvh4: bool,
+        /// Disable pre-baked SIMD BVH4 acceleration structures when `--bake` is enabled.
+        #[arg(long, default_value_t = false)]
+        no_bvh4: bool,
+        /// Print the planned import/export steps as JSON without executing.
+        #[arg(long, default_value_t = false)]
+        plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Compiles a `.blend`, `.glb`, `.gltf`, or `.obj` asset into a zero-copy 64-byte-aligned `.euv3d` package.
+    Bake {
+        /// Source `.blend`, `.glb`, `.gltf`, or `.obj` file path.
+        input: PathBuf,
+        /// Destination `.euv3d` output file path.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional explicit path to a Blender executable for `.blend` files.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Number of Garland-Heckbert QEM LOD levels to bake (`1..=4`).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_BAKE_LODS)]
+        lods: usize,
+        /// Explicitly enable spatially clustered meshlets (enabled by default unless `--no-meshlets` is set).
+        #[arg(long, default_value_t = false)]
+        meshlets: bool,
+        /// Disable spatially clustered meshlets.
+        #[arg(long, default_value_t = false)]
+        no_meshlets: bool,
+        /// Explicitly enable pre-baked SIMD BVH4 trees (enabled by default unless `--no-bvh4` is set).
+        #[arg(long, default_value_t = false)]
+        bvh4: bool,
+        /// Disable pre-baked SIMD BVH4 trees.
+        #[arg(long, default_value_t = false)]
+        no_bvh4: bool,
+        /// Print the planned bake steps as JSON without executing.
+        #[arg(long, default_value_t = false)]
+        plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Watches a 3D source file or directory, auto-baking `.euv3d` updates and streaming Live-Link SSE events.
+    Watch {
+        /// Source `.blend`, `.glb`, `.gltf`, `.obj` file or directory to watch.
+        path: PathBuf,
+        /// Output directory receiving compiled `.euv3d` artifacts.
+        #[arg(long)]
+        out: PathBuf,
+        /// Host bind interface for the embedded Live-Link HTTP/SSE server.
+        #[arg(long, default_value = DEFAULT_BLENDER_SYNC_HOST)]
+        host: String,
+        /// TCP port for the embedded Live-Link HTTP/SSE server (`0` selects an ephemeral port).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_SYNC_PORT)]
+        port: u16,
+        /// Optional explicit path to a Blender executable for `.blend` sources.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Watcher polling interval in milliseconds.
+        #[arg(long, default_value_t = DEFAULT_BLENDER_WATCH_POLL_MS)]
+        poll_ms: u64,
+        /// Number of Garland-Heckbert QEM LOD levels (`1..=4`).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_BAKE_LODS)]
+        lods: usize,
+        /// Execute one bake and Live-Link readiness check then exit immediately.
+        #[arg(long, default_value_t = false)]
+        once: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Runs the Hyperlane HTTP+SSE Live-Link daemon receiving fast JSON deltas and selective `.glb` hot-swaps.
+    LiveSync {
+        /// Host bind interface.
+        #[arg(long, default_value = DEFAULT_BLENDER_SYNC_HOST)]
+        host: String,
+        /// TCP listen port (default `9877`, avoiding Blender Lab MCP port `9876`; `0` selects an ephemeral port).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_SYNC_PORT)]
+        port: u16,
+        /// Optional directory mirroring uploaded `.glb` / `.euv3d` assets to disk.
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// SSE keep-alive heartbeat interval in milliseconds.
+        #[arg(long, default_value_t = DEFAULT_BLENDER_HEARTBEAT_MS)]
+        heartbeat_ms: u64,
+        /// Validate listener startup and exit immediately.
+        #[arg(long, default_value_t = false)]
+        once: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Installs or prints the production Blender 4.x/5.x `euv_live_link.py` Live-Link add-on.
+    AddonInstall {
+        /// Explicit output file or directory path for `euv_live_link.py`.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print raw `euv_live_link.py` Python source directly to stdout without writing to disk.
+        #[arg(long, default_value_t = false)]
+        print: bool,
+        /// Emit machine-readable JSON installation metadata (ignored when `--print` is set).
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+}
+
 /// Top-level `euv` CLI subcommands.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum Commands {
@@ -893,5 +1047,11 @@ pub enum Commands {
         /// Emit machine-readable JSON output.
         #[arg(long, default_value_t = false)]
         json: bool,
+    },
+    /// Manages Blender 4.x/5.x asset inspection, headless glTF import, `.euv3d` baking, Live-Link SSE sync, and add-on installation.
+    Blender {
+        /// Blender toolchain subcommand to run.
+        #[command(subcommand)]
+        action: BlenderAction,
     },
 }

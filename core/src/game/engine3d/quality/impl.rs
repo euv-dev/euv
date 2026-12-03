@@ -1,14 +1,14 @@
 use super::*;
 
-/// Default `High` AAA quality configuration with BVH ray-traced shadows and DRS enabled.
+/// Default `Ultra` max-quality lossless 1:1 native-resolution configuration.
 impl Default for RenderQualityConfig {
-    /// Builds the default `High` runtime graphics profile.
+    /// Builds the default `Ultra` runtime graphics profile at native 1:1 resolution without silent downscaling.
     ///
     /// # Returns
     ///
-    /// - `Self` - High quality graphics configuration.
+    /// - `Self` - Ultra max-quality lossless graphics configuration.
     fn default() -> Self {
-        Self::from_preset(QualityPreset::High)
+        Self::from_preset(QualityPreset::Ultra)
     }
 }
 
@@ -93,7 +93,7 @@ impl RenderQualityConfig {
             QualityPreset::High => Self {
                 preset,
                 resolution_preset: ResolutionPreset::Fhd1080,
-                resolution_scale: 0.95,
+                resolution_scale: 1.0,
                 dynamic_resolution: true,
                 target_fps: 60.0,
                 ray_tracing: RayTracingMode::ShadowsAndReflections,
@@ -113,16 +113,16 @@ impl RenderQualityConfig {
             },
             QualityPreset::Ultra => Self {
                 preset,
-                resolution_preset: ResolutionPreset::Qhd1440,
+                resolution_preset: ResolutionPreset::Uhd4k,
                 resolution_scale: 1.0,
                 dynamic_resolution: false,
-                target_fps: 60.0,
+                target_fps: 480.0,
                 ray_tracing: RayTracingMode::ShadowsAndReflections,
-                reflection_bounces: 2,
-                upscaler: UpscalerMode::Tsr,
+                reflection_bounces: 3,
+                upscaler: UpscalerMode::Native,
                 anti_aliasing: AntiAliasingMode::Tsr,
-                draw_distance: 420.0,
-                lod_bias: 0.8,
+                draw_distance: 640.0,
+                lod_bias: 0.6,
                 frustum_culling: true,
                 chunk_streaming: true,
                 volumetric_fog: true,
@@ -137,13 +137,13 @@ impl RenderQualityConfig {
                 resolution_preset: ResolutionPreset::Uhd4k,
                 resolution_scale: 1.0,
                 dynamic_resolution: false,
-                target_fps: 60.0,
+                target_fps: 480.0,
                 ray_tracing: RayTracingMode::FullPathTracedGi,
-                reflection_bounces: 2,
+                reflection_bounces: 3,
                 upscaler: UpscalerMode::Native,
                 anti_aliasing: AntiAliasingMode::Taa,
-                draw_distance: 520.0,
-                lod_bias: 0.6,
+                draw_distance: 640.0,
+                lod_bias: 0.5,
                 frustum_culling: true,
                 chunk_streaming: true,
                 volumetric_fog: true,
