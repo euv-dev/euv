@@ -2182,7 +2182,7 @@ impl World3D {
             let _: usize = world.spawn_object(
                 &format!("{CITY_SEAWALL_MESH_NAME}_{wall_idx}"),
                 tower_unit,
-                Transform3D::new(Vec3::new(wx, -1.25, wz), 0.0, Vec3::new(ww, 1.92, wd)),
+                Transform3D::new(Vec3::new(wx, -1.25, wz), 0.0, Vec3::new(ww, 1.51, wd)),
                 seawall_mat,
                 true,
             );
@@ -2323,12 +2323,12 @@ impl World3D {
             (14.0, 26.0),
         ));
         world.set_camera(Camera3D {
-            position: Vec3::new(0.0, 3.45, 15.8),
+            position: Vec3::new(0.0, 4.25, 15.8),
             yaw: -FRAC_PI_2,
-            pitch: -0.035,
+            pitch: -0.068,
             fov_deg: 60.0,
             near: 0.3,
-            far: 420.0,
+            far: 480.0,
         });
         world.ensure_bvh();
         world
@@ -3138,12 +3138,12 @@ impl World3D {
                 _ => {
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * 9.8,
-                        3.45,
+                        4.25,
                         car_pos.get_z() + yaw.cos() * 9.8,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 16.0,
-                        2.55,
+                        2.40,
                         car_pos.get_z() - yaw.cos() * 16.0,
                     );
                     (eye, tgt)

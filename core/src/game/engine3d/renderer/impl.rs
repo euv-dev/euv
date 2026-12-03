@@ -4576,8 +4576,8 @@ impl Renderer3D {
         let mut dh_dz: f32 = 0.0;
         for wave in OCEAN3D_WAVE_SPECTRUM.iter() {
             let freq: f32 = wave[2];
-            let aa_arg: f32 = pixel_foot * freq * 0.56;
-            if aa_arg > 3.5 {
+            let aa_arg: f32 = pixel_foot * freq * 0.30;
+            if aa_arg > 3.8 {
                 break;
             }
             let dir_x: f32 = wave[0];
@@ -4596,18 +4596,18 @@ impl Renderer3D {
             wx += warp_s * dir_x;
             wz += warp_s * dir_z;
         }
-        if pixel_foot < 0.75 {
-            let cap_aa: f32 = 1.0 / (1.0 + (pixel_foot * 4.5) * (pixel_foot * 4.5));
+        if pixel_foot < 0.90 {
+            let cap_aa: f32 = 1.0 / (1.0 + (pixel_foot * 3.8) * (pixel_foot * 3.8));
             let c1: f32 = Self::fast_sin_cos_3d(wx_orig * 2.6 + wz_orig * 3.8 + sim_t * 3.4).1
-                * 0.068
+                * 0.085
                 * cap_aa;
             let c2: f32 = Self::fast_sin_cos_3d(-wx_orig * 3.4 + wz_orig * 4.2 - sim_t * 4.1).1
-                * 0.052
+                * 0.068
                 * cap_aa;
             dh_dx += c1 * 0.58 - c2 * 0.62;
             dh_dz += c1 * 0.81 + c2 * 0.78;
         }
-        let near_steep: f32 = 1.0 + 0.52 * Self::fast_exp_neg_3d(depth * 0.018);
+        let near_steep: f32 = 1.48 + 0.58 * Self::fast_exp_neg_3d(depth * 0.015);
         dh_dx *= near_steep;
         dh_dz *= near_steep;
         let inv_nlen: f32 = 1.0 / (dh_dx * dh_dx + 1.0 + dh_dz * dh_dz).sqrt();
@@ -4620,11 +4620,11 @@ impl Renderer3D {
         let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.004, 1.0);
         let om_ndv: f32 = 1.0 - ndv;
         let om2: f32 = om_ndv * om_ndv;
-        let fresnel: f32 = (0.0204 + 0.9796 * om2 * om2 * om_ndv).clamp(0.03, 0.90);
+        let fresnel: f32 = (0.0204 + 0.9796 * om2 * om2 * om_ndv).clamp(0.024, 0.84);
         let two_ndv: f32 = 2.0 * ndv;
         let refl_dir: Vec3 = Vec3::new(
             two_ndv * nx - vx,
-            (two_ndv * ny - vy).max(0.012),
+            (two_ndv * ny - vy).max(0.010),
             two_ndv * nz - vz,
         );
         let sky_raw: Vec3 = Self::sample_sky_lut(sky_lut, refl_dir, &frame_context.sun);
@@ -4632,35 +4632,40 @@ impl Renderer3D {
         let sun_col: Vec3 = frame_context.sun.get_color();
         let sun_luma: f32 =
             (sun_col.get_x() * 0.30 + sun_col.get_y() * 0.55 + sun_col.get_z() * 0.15)
-                .clamp(0.45, 1.45);
+                .clamp(0.45, 1.40);
         let az_dx: f32 = refl_dir.get_x() - sun_dir.get_x();
         let az_dz: f32 = refl_dir.get_z() - sun_dir.get_z();
         let az_dist_sq: f32 = az_dx * az_dx + az_dz * az_dz;
-        let sun_az_glow: f32 = Self::fast_exp_neg_3d(az_dist_sq * 18.0);
+        let sun_az_glow: f32 = Self::fast_exp_neg_3d(az_dist_sq * 48.0);
+        let sky_elev: f32 = (refl_dir.get_y() * 2.4).clamp(0.0, 1.0);
+        let sky_fade: f32 = 1.0 - sky_elev * 0.72;
         let marine_refl: Vec3 = Vec3::new(
-            (0.008 + 0.24 * sun_az_glow) * sun_luma + sky_raw.get_x() * (0.14 + 0.34 * sun_az_glow),
-            (0.082 + 0.22 * sun_az_glow) * sun_luma + sky_raw.get_y() * (0.34 + 0.22 * sun_az_glow),
-            (0.155 + 0.18 * sun_az_glow) * sun_luma + sky_raw.get_z() * (0.48 + 0.16 * sun_az_glow),
+            ((0.003 * sky_fade + 0.18 * sun_az_glow) * sun_luma)
+                + sky_raw.get_x().min(1.2) * (0.025 + 0.14 * sun_az_glow),
+            ((0.068 * sky_fade + 0.16 * sun_az_glow) * sun_luma)
+                + sky_raw.get_y().min(1.2) * (0.12 + 0.10 * sun_az_glow),
+            ((0.142 * sky_fade + 0.11 * sun_az_glow) * sun_luma)
+                + sky_raw.get_z().min(1.2) * (0.20 + 0.08 * sun_az_glow),
         );
-        let near_sss: f32 = Self::fast_exp_neg_3d(depth * 0.0075);
-        let crest_elev: f32 = ((wave_h + 0.09) * 3.15).clamp(0.0, 1.0);
+        let near_sss: f32 = 0.24 + 0.76 * Self::fast_exp_neg_3d(depth * 0.0065);
+        let crest_elev: f32 = ((wave_h + 0.075) * 3.35).clamp(0.0, 1.0);
         let sss_back: f32 =
             (-(vx * sun_dir.get_x() + vy * sun_dir.get_y() + vz * sun_dir.get_z()) * 0.5 + 0.5)
                 .clamp(0.0, 1.0);
-        let sss_term: f32 = crest_elev * crest_elev * (0.44 + 0.56 * sss_back) * near_sss;
-        let caustic: f32 = if depth < 72.0 {
-            let cf: f32 = Self::fast_exp_neg_3d(depth * 0.040) * (1.0 - fresnel);
+        let sss_term: f32 = crest_elev * crest_elev * (0.42 + 0.58 * sss_back) * near_sss;
+        let caustic: f32 = if depth < 76.0 {
+            let cf: f32 = Self::fast_exp_neg_3d(depth * 0.036) * (1.0 - fresnel);
             let ca: f32 = Self::fast_sin_cos_3d(wx_orig * 0.72 + wz_orig * 0.58 + sim_t * 1.15).0;
             let cb: f32 = Self::fast_sin_cos_3d(-wx_orig * 0.64 + wz_orig * 0.86 - sim_t * 0.92).1;
             let cn: f32 = (ca * cb).abs();
-            cn * cn * cf * 0.18
+            cn * cn * cf * 0.20
         } else {
             0.0
         };
         let body_col: Vec3 = Vec3::new(
-            (0.001 + 0.004 * sss_term) * sun_luma,
-            (0.068 + 0.380 * sss_term + caustic * 0.90) * sun_luma,
-            (0.122 + 0.495 * sss_term + caustic * 1.12) * sun_luma,
+            (0.0004 + 0.0020 * sss_term) * sun_luma,
+            (0.052 + 0.365 * sss_term + caustic * 0.92) * sun_luma,
+            (0.105 + 0.480 * sss_term + caustic * 1.14) * sun_luma,
         );
         let hx_u: f32 = vx + sun_dir.get_x();
         let hy_u: f32 = vy + sun_dir.get_y();
@@ -4668,20 +4673,20 @@ impl Renderer3D {
         let inv_hlen: f32 = 1.0 / (hx_u * hx_u + hy_u * hy_u + hz_u * hz_u).sqrt().max(1.0e-5);
         let ndh: f32 = ((nx * hx_u + ny * hy_u + nz * hz_u) * inv_hlen).max(0.0);
         let ndh2: f32 = ndh * ndh;
-        let a1_sq: f32 = 0.000_14;
+        let a1_sq: f32 = 0.000_095;
         let d1_den: f32 = ndh2 * (a1_sq - 1.0) + 1.0;
-        let ggx_tight: f32 = (a1_sq / (PI * d1_den * d1_den)).min(26.0);
-        let a2_sq: f32 = 0.000_85;
+        let ggx_tight: f32 = (a1_sq / (PI * d1_den * d1_den)).min(28.0);
+        let a2_sq: f32 = 0.000_52;
         let d2_den: f32 = ndh2 * (a2_sq - 1.0) + 1.0;
         let ggx_mid: f32 = (a2_sq / (PI * d2_den * d2_den)).min(5.2);
-        let glint_t: f32 = ((ndh - 0.978) * (1.0 / 0.020)).clamp(0.0, 1.0);
+        let glint_t: f32 = ((ndh - 0.980) * (1.0 / 0.018)).clamp(0.0, 1.0);
         let glint_sharp: f32 = glint_t * glint_t * (3.0 - 2.0 * glint_t);
         let spec_scale: f32 =
-            (ggx_tight * 0.48 + ggx_mid * 0.14 + glint_sharp * 0.64) * (0.40 + 0.60 * shadow);
+            (ggx_tight * 0.56 + ggx_mid * 0.12 + glint_sharp * 0.68) * (0.45 + 0.55 * shadow);
         let spec_col: Vec3 = sun_col.scale(spec_scale);
-        let near_shore_rt: f32 = Self::fast_exp_neg_3d(depth * 0.020) * 0.34;
+        let near_shore_rt: f32 = Self::fast_exp_neg_3d(depth * 0.026) * 0.24;
         let combined_refl: Vec3 = marine_refl.lerp(rt_refl, near_shore_rt);
-        let refl_weight: f32 = (fresnel * 0.56 + 0.03).clamp(0.03, 0.68);
+        let refl_weight: f32 = (fresnel * 0.50 + 0.022).clamp(0.022, 0.58);
         let mut col: Vec3 = body_col.lerp(combined_refl, refl_weight).add(spec_col);
         let dx_shore: f32 = (wx_orig.abs() - CITY_ISLAND_HALF_X).max(0.0);
         let dz_shore: f32 = (CITY_ISLAND_Z_MIN - wz_orig)
@@ -4711,13 +4716,13 @@ impl Renderer3D {
             }
         }
         if frame_context.fog_on {
-            let fog_t: f32 = (1.0 - Self::fast_exp_neg_3d(depth * 0.0013)).clamp(0.0, 0.48);
+            let fog_t: f32 = (1.0 - Self::fast_exp_neg_3d(depth * 0.000_65)).clamp(0.0, 0.22);
             if fog_t > 0.005 {
-                let horiz_raw: Vec3 = sky_raw.lerp(frame_context.sun.get_sky_horizon(), 0.35);
+                let horiz_raw: Vec3 = frame_context.sun.get_sky_horizon();
                 let marine_mist: Vec3 = Vec3::new(
-                    horiz_raw.get_x() * 0.42,
-                    horiz_raw.get_y() * 0.68 + 0.04,
-                    horiz_raw.get_z() * 0.84 + 0.07,
+                    (0.010 + 0.06 * sun_az_glow) * sun_luma + horiz_raw.get_x().min(1.0) * 0.05,
+                    (0.068 + 0.05 * sun_az_glow) * sun_luma + horiz_raw.get_y().min(1.0) * 0.12,
+                    (0.118 + 0.04 * sun_az_glow) * sun_luma + horiz_raw.get_z().min(1.0) * 0.18,
                 );
                 col = col.lerp(marine_mist, fog_t);
             }

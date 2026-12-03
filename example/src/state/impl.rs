@@ -5633,7 +5633,7 @@ impl GameScene for DemoOpenWorld3DScene {
             )
         };
         let hud_w: f32 =
-            ((hud_text.len() as f32) * 6.5 + 22.0).clamp(180.0, size.get_width() - 20.0);
+            ((hud_text.len() as f32) * 5.2 + 20.0).clamp(180.0, size.get_width() - 20.0);
         let hud_rect: Rect = Rect::new(10.0, 10.0, hud_w, 26.0);
         ctx.fill_rounded_rect(hud_rect, Color::rgba(9, 13, 24, 212), 8.0);
         ctx.stroke_rect(hud_rect, 1.0, Color::rgba(148, 163, 184, 72));

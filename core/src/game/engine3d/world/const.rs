@@ -26,6 +26,6 @@ pub(crate) const CITY_ISLAND_Z_MIN: f32 = -110.0;
 /// Southernmost Z bound in meters of the solid coastal Vice Boulevard city island.
 pub(crate) const CITY_ISLAND_Z_MAX: f32 = 82.0;
 /// Vertical world elevation in meters of the surrounding liquid ocean water surface below the island deck.
-pub(crate) const CITY_OCEAN_SURFACE_Y: f32 = -0.58;
+pub(crate) const CITY_OCEAN_SURFACE_Y: f32 = -0.34;
 /// Horizontal span in meters of the surrounding liquid ocean surface extending to the horizon on all sides.
 pub(crate) const CITY_OCEAN_SPAN_M: f32 = 760.0;
