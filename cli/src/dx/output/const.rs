@@ -1,0 +1,15 @@
+pub(crate) const BADGE_PASS: &str = "PASS";
+pub(crate) const BADGE_SKIP: &str = "SKIP";
+pub(crate) const BADGE_FAIL: &str = "FAIL";
+pub(crate) const BADGE_WARN: &str = "WARN";
+pub(crate) const BADGE_INFO: &str = "INFO";
+pub(crate) const TABLE_COL_SEP: &str = "  ";
+pub(crate) const HEADER_STATUS: &str = "STATUS";
+pub(crate) const HEADER_STEP: &str = "STEP";
+pub(crate) const HEADER_ELAPSED: &str = "ELAPSED";
+pub(crate) const HEADER_DETAIL: &str = "DETAIL";
+pub(crate) const BYTES_UNIT_B: &str = "B";
+pub(crate) const BYTES_UNIT_KIB: &str = "KiB";
+pub(crate) const BYTES_UNIT_MIB: &str = "MiB";
+pub(crate) const BYTES_UNIT_GIB: &str = "GiB";
+pub(crate) const ERR_STREAM_COMMAND_FAILED: &str = "External command exited with non-zero status";

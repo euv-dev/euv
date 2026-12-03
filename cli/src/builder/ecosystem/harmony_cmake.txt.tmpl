@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16.0)
+project(euv_harmony_host LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_library(euv_harmony_host SHARED
+    napi_init.cpp
+)
+
+set(EUV_RUST_CORE "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/${OHOS_ARCH}/libeuv_harmony_core.a")
+if(EXISTS "${EUV_RUST_CORE}")
+    target_link_libraries(euv_harmony_host PUBLIC
+        -Wl,--whole-archive "${EUV_RUST_CORE}" -Wl,--no-whole-archive
+    )
+endif()
+
+target_link_libraries(euv_harmony_host PUBLIC
+    ace_napi.z
+    ace_ndk.z
+    native_window
+    native_vsync
+    EGL
+    GLESv3
+    hilog_ndk.z
+)

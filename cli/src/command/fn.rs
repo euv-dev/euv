@@ -11,57 +11,175 @@ use super::*;
 /// - `io::Result<String>` - Command output text or I/O execution error.
 pub fn execute_cli(cli: &Cli) -> io::Result<String> {
     match cli.get_command() {
-        Commands::Doctor { json } => {
-            let report: DoctorReport = collect_doctor_report();
+        Commands::Doctor { fix, targets, json } => {
+            let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
+            let report: FullDoctorReport = if *fix {
+                let fixes: Vec<DoctorFixResult> = run_doctor_fix(&probe);
+                let refreshed: HostCapabilityProbe = HostCapabilityProbe::detect();
+                let mut next: FullDoctorReport = collect_full_doctor_report_from_probe(&refreshed);
+                let _: &mut FullDoctorReport = next.set_fix_actions(fixes);
+                next
+            } else {
+                collect_full_doctor_report_from_probe(&probe)
+            };
             if *json {
                 serialize_json(&report)
             } else {
-                Ok(format_doctor_report(&report))
+                Ok(format_full_doctor_report(&report, *targets))
             }
         }
         Commands::Build {
             target,
+            all,
+            list_targets,
+            package,
+            out_dir,
+            out_file,
+            archive,
+            base,
+            skip_unavailable,
+            parallel,
+            jobs,
+            manifest,
+            verify,
+            raw_wasm,
+            skip_wasm_opt,
+            theme_variants,
+            no_launch,
+            install,
+            smoke,
+            include_cli,
+            version,
+            abi,
+            features,
+            device,
+            icon,
             form_factor,
             render,
             release,
             plan,
+            json,
         } => {
-            let plans: Vec<BuildPlan> =
-                resolve_build_plans_with_form_factor(*target, *form_factor, *render, *release);
-            if *plan {
-                serialize_json(&plans)
+            let requested: Vec<TargetArg> = if *all {
+                vec![TargetArg::All]
+            } else if target.is_empty() {
+                vec![TargetArg::Native]
             } else {
-                for item in plans.iter() {
-                    for step in item.get_steps().iter() {
-                        run_external_command(step.get_program(), step.get_args())?;
-                    }
-                    if item.get_target().get_name() == NAME_WEB {
-                        let _: PathBuf =
-                            package_zero_js_web_bundle(Path::new(OUT_DIR_WEB), WEB_BUNDLE_TITLE)?;
-                    }
-                }
-                serialize_json(&plans)
+                target.clone()
+            };
+            if *list_targets {
+                let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
+                let caps: Vec<TargetCapability> = if *all || target.is_empty() {
+                    probe.probe_all()
+                } else {
+                    probe.probe_targets(&requested)
+                };
+                return if *json {
+                    serialize_json(&caps)
+                } else {
+                    Ok(format_targets_table(&caps, false))
+                };
+            }
+            if *plan {
+                let plan_render: RenderArg = render.unwrap_or(RenderArg::Auto);
+                let plans: Vec<BuildPlan> = resolve_build_plans_for_targets(
+                    &requested,
+                    *form_factor,
+                    plan_render,
+                    *release,
+                );
+                return serialize_json(&plans);
+            }
+            let workspace_root: PathBuf = env::current_dir()?;
+            let mut pipeline_cfg: BuildPipelineConfig = BuildPipelineConfig::default();
+            let _: &mut BuildPipelineConfig = pipeline_cfg
+                .set_workspace_root(workspace_root)
+                .set_targets(target.clone())
+                .set_all(*all)
+                .set_package(package.clone())
+                .set_out_dir(out_dir.clone())
+                .set_out_file(out_file.clone())
+                .set_archive(archive.clone())
+                .set_base(base.clone())
+                .set_skip_unavailable(*skip_unavailable)
+                .set_parallel(*parallel)
+                .set_jobs(*jobs)
+                .set_manifest(*manifest)
+                .set_verify(*verify)
+                .set_raw_wasm(*raw_wasm)
+                .set_skip_wasm_opt(*skip_wasm_opt)
+                .set_theme_variants(*theme_variants)
+                .set_no_launch(*no_launch)
+                .set_install(*install)
+                .set_smoke(*smoke)
+                .set_include_cli(*include_cli)
+                .set_version(version.clone())
+                .set_abis(abi.clone())
+                .set_features(features.clone())
+                .set_device(device.clone())
+                .set_icon(icon.clone())
+                .set_form_factor(*form_factor)
+                .set_render(*render)
+                .set_release(*release);
+            let report: BuildPipelineReport = execute_build_pipeline(&pipeline_cfg)?;
+            let rendered: String = if *json {
+                serialize_json(&report)?
+            } else {
+                format_build_pipeline_report(&report)
+            };
+            if report.all_succeeded() {
+                Ok(rendered)
+            } else {
+                Err(Error::other(rendered))
             }
         }
         Commands::Check {
             all_targets,
             target,
+            deny_warnings,
             package,
             plan,
+            json,
         } => {
-            let resolved_target: TargetArg = if *all_targets {
-                TargetArg::All
+            let requested: Vec<TargetArg> = if *all_targets {
+                vec![TargetArg::All]
+            } else if target.is_empty() {
+                vec![TargetArg::Native]
             } else {
-                *target
+                target.clone()
             };
-            let steps: Vec<BuildStep> = resolve_check_steps(resolved_target, package.as_deref());
+            let steps: Vec<BuildStep> =
+                resolve_check_steps_many(&requested, package, *deny_warnings);
             if *plan {
                 serialize_json(&steps)
             } else {
+                let envs: Vec<(&str, &str)> = if *deny_warnings {
+                    vec![(ENV_RUSTFLAGS, RUSTFLAGS_DENY_WARNINGS)]
+                } else {
+                    Vec::new()
+                };
+                let inherit_tty: bool = !*json;
+                let mut timings: Vec<StepTiming> = Vec::with_capacity(steps.len());
                 for step in steps.iter() {
-                    run_external_command(step.get_program(), step.get_args())?;
+                    let metrics: CommandRunMetrics = run_command_streaming(
+                        step.get_program(),
+                        step.get_args(),
+                        None,
+                        &envs,
+                        inherit_tty,
+                    )?;
+                    timings.push(StepTiming::new(
+                        step.get_description().clone(),
+                        StatusBadge::Pass,
+                        metrics.get_elapsed_ms(),
+                        STATUS_OK.to_string(),
+                    ));
                 }
-                serialize_json(&steps)
+                if *json {
+                    serialize_json(&steps)
+                } else {
+                    Ok(format_step_summary(&timings))
+                }
             }
         }
         Commands::Run {
@@ -73,6 +191,8 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             watch,
             port,
             plan,
+            stream,
+            json,
         } => {
             if *watch {
                 let dev_target: DevTargetArg = dev_target_for_run(*target);
@@ -90,7 +210,10 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 if *plan {
                     return serialize_json(&config_spec);
                 }
-                let report: DevServerReport = run_dev_blocking(config_spec)?;
+                let report: DevServerReport = run_dev_blocking_with_hook(
+                    config_spec,
+                    Some(create_builder_dev_rebuild_hook()),
+                )?;
                 return serialize_json(&report);
             }
             let step: BuildStep = resolve_run_step_with_form_factor(
@@ -103,8 +226,26 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             if *plan {
                 serialize_json(&step)
             } else {
-                run_external_command(step.get_program(), step.get_args())?;
-                serialize_json(&step)
+                let inherit_tty: bool =
+                    *stream || matches!(*target, TargetArg::Tui | TargetArg::Cli);
+                let metrics: CommandRunMetrics = run_command_streaming(
+                    step.get_program(),
+                    step.get_args(),
+                    None,
+                    &[],
+                    inherit_tty,
+                )?;
+                if *json {
+                    serialize_json(&step)
+                } else {
+                    let timing: StepTiming = StepTiming::new(
+                        step.get_description().clone(),
+                        StatusBadge::Pass,
+                        metrics.get_elapsed_ms(),
+                        STATUS_OK.to_string(),
+                    );
+                    Ok(format_step_summary(&[timing]))
+                }
             }
         }
         Commands::Dev {
@@ -116,18 +257,31 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             package,
             server,
             ota,
+            hot_ota,
+            watch_ota,
+            coop_coep,
+            project,
+            channel,
+            signing_key,
+            debounce_ms,
             plan,
+            json,
         } => {
             let src_dir: PathBuf = match path {
-                Some(point_val) => point_val.clone(),
+                Some(project_path) => project_path.clone(),
                 None => env::current_dir()?,
             };
             let out_dir: PathBuf = match out {
                 Some(output_val) => output_val.clone(),
                 None => default_out_dir_for_dev(*target),
             };
+            let resolved_signing_key: String = signing_key
+                .clone()
+                .filter(|val: &String| !val.trim().is_empty())
+                .or_else(|| env::var(ENV_UPDATE_SIGNING_KEY).ok())
+                .unwrap_or_default();
             let mut active_config: DevServerConfig = DevServerConfig::default();
-            active_config
+            let _: &mut DevServerConfig = active_config
                 .set_target(*target)
                 .set_render(*render)
                 .set_release(*release)
@@ -138,11 +292,22 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_port(server.get_port())
                 .set_poll_ms(server.get_poll_ms())
                 .set_enable_ota(*ota)
-                .set_once(server.get_once());
+                .set_once(server.get_once())
+                .set_hot_ota(*hot_ota)
+                .set_watch_ota_path(watch_ota.clone())
+                .set_coop_coep(*coop_coep)
+                .set_ota_project(project.clone())
+                .set_ota_channel(channel.clone())
+                .set_ota_signing_key(resolved_signing_key)
+                .set_debounce_ms(*debounce_ms);
             if *plan {
                 serialize_json(&active_config)
             } else {
-                let report: DevServerReport = run_dev_blocking(active_config)?;
+                let report: DevServerReport = run_dev_blocking_with_hook(
+                    active_config,
+                    Some(create_builder_dev_rebuild_hook()),
+                )?;
+                let _: bool = *json;
                 serialize_json(&report)
             }
         }
@@ -172,25 +337,13 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             macros_only,
         } => {
             let target_root: PathBuf = match path {
-                Some(palette_val) => palette_val.clone(),
+                Some(fmt_path) => fmt_path.clone(),
                 None => env::current_dir()?,
             };
             let mut text_report: UnifiedFmtReport = UnifiedFmtReport::default();
-            let has_cargo_manifest: bool = if target_root.is_dir() {
-                target_root.join(CARGO_TOML_NAME).exists()
-            } else {
-                target_root.file_name().and_then(OsStr::to_str) == Some(CARGO_TOML_NAME)
-            };
             if !*macros_only {
                 text_report = run_unified_base_fmt(&target_root, *check)?;
-                if has_cargo_manifest {
-                    let mut args: Vec<String> = vec![ARG_FMT.to_string(), ARG_FMT_ALL.to_string()];
-                    if *check {
-                        args.push(ARG_DOUBLE_DASH.to_string());
-                        args.push(ARG_FMT_CHECK.to_string());
-                    }
-                    run_external_command(BIN_CARGO, &args)?;
-                }
+                let _: Option<CommandRunMetrics> = run_cargo_fmt_for_root(&target_root, *check)?;
             }
             let mut report: FmtReport = format_workspace_macros(&target_root, *check)?;
             report
@@ -199,19 +352,88 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             for changed in text_report.get_changed_files().iter() {
                 report.get_mut_changed_files().push(changed.clone());
             }
-            if !*macros_only && !*check && has_cargo_manifest && report.get_files_formatted() > 0 {
-                let args: Vec<String> = vec![ARG_FMT.to_string(), ARG_FMT_ALL.to_string()];
-                run_external_command(BIN_CARGO, &args)?;
+            if !*macros_only && !*check && report.get_files_formatted() > 0 {
+                let _: Option<CommandRunMetrics> = run_cargo_fmt_for_root(&target_root, false)?;
             }
             serialize_json(&report)
         }
-        Commands::New { name, path } => {
+        Commands::New {
+            name,
+            path,
+            template,
+            bundle_id,
+            json,
+        } => {
             let base: PathBuf = match path {
-                Some(pixel_slice) => pixel_slice.clone(),
+                Some(parent_path) => parent_path.clone(),
                 None => env::current_dir()?,
             };
-            let report: ScaffoldReport = scaffold_project(&base, name)?;
-            serialize_json(&report)
+            let mut opts: ScaffoldOptions = ScaffoldOptions::new(name.clone(), base, *template);
+            let _: &mut ScaffoldOptions = opts.set_bundle_id(bundle_id.clone());
+            let report: ScaffoldReport = scaffold_with_options(&opts)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_scaffold_report(&report, *template))
+            }
+        }
+        Commands::Targets {
+            target,
+            ready_only,
+            json,
+        } => {
+            let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
+            let caps: Vec<TargetCapability> = if target.is_empty() {
+                probe.probe_all()
+            } else {
+                probe.probe_targets(target)
+            };
+            if *json {
+                serialize_json(&caps)
+            } else {
+                Ok(format_targets_table(&caps, *ready_only))
+            }
+        }
+        Commands::Clean {
+            all,
+            path,
+            dry_run,
+            json,
+        } => {
+            let root: PathBuf = match path {
+                Some(clean_path) => clean_path.clone(),
+                None => env::current_dir()?,
+            };
+            let opts: CleanOptions = CleanOptions::new(root, *all, *dry_run);
+            let report: CleanReport = execute_clean(&opts)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_clean_report(&report))
+            }
+        }
+        Commands::Completions { shell } => Ok(generate_completions(*shell)),
+        Commands::Inspect {
+            url,
+            dist,
+            anomalies,
+            json,
+        } => {
+            if let Some(dist_dir) = dist {
+                let report: DistInspectReport = inspect_dist_directory(dist_dir)?;
+                if *json {
+                    serialize_json(&report)
+                } else {
+                    Ok(format_dist_inspect_report(&report))
+                }
+            } else {
+                let report: LiveInspectReport = inspect_live_bridge(url)?;
+                if *json {
+                    serialize_json(&report)
+                } else {
+                    Ok(format_live_inspect_report(&report, *anomalies))
+                }
+            }
         }
     }
 }
@@ -405,6 +627,211 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 }
             }
         }
+        UpdateAction::Init {
+            store,
+            project,
+            channel,
+            signing_key,
+            json,
+        } => {
+            let mut init_cfg: OtaInitConfig = OtaInitConfig::default();
+            let _: &mut OtaInitConfig = init_cfg
+                .set_store_root(store.clone())
+                .set_project(project.clone())
+                .set_channel(channel.clone())
+                .set_signing_key(
+                    signing_key
+                        .clone()
+                        .filter(|val: &String| !val.trim().is_empty()),
+                );
+            let report: OtaInitReport = init_ota_store(&init_cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Initialized OTA store at {} (project={}, channel={})\nexport {}={}\n",
+                    report.get_store_root(),
+                    report.get_project(),
+                    report.get_channel(),
+                    report.get_signing_key_env(),
+                    report.get_signing_key()
+                ))
+            }
+        }
+        UpdateAction::Keygen { bytes, json } => {
+            let clamped: usize = (*bytes).clamp(16, 128);
+            let mut report: KeygenReport = generate_ota_keygen_report()?;
+            if clamped != DEFAULT_KEYGEN_BYTES {
+                let target_hex_len: usize = clamped * 2;
+                let mut key: String = report.get_signing_key().clone();
+                while key.len() < target_hex_len {
+                    key.push_str(&generate_signing_key_hex()?);
+                }
+                key.truncate(target_hex_len);
+                let hint: String = format!("export {}={key}", report.get_env_var());
+                let _: &mut KeygenReport = report
+                    .set_signing_key(key)
+                    .set_export_hint(hint)
+                    .set_bit_length(clamped * 8);
+            }
+            if *json {
+                Ok(format!(
+                    "{{\n  \"bytes\": {clamped},\n  \"bit_length\": {},\n  \"env_var\": \"{}\",\n  \"export_hint\": \"{}\",\n  \"signing_key\": \"{}\"\n}}",
+                    report.get_bit_length(),
+                    report.get_env_var(),
+                    report.get_export_hint(),
+                    report.get_signing_key()
+                ))
+            } else {
+                Ok(report.get_signing_key().clone())
+            }
+        }
+        UpdateAction::Build {
+            package,
+            path,
+            out,
+            push,
+            store,
+            project,
+            channel,
+            route,
+            slot,
+            signing_key,
+            signing_key_env,
+            release,
+            json,
+        } => {
+            let manifest_dir: PathBuf = match path {
+                Some(dir) => dir.clone(),
+                None => env::current_dir()?,
+            };
+            let resolved_key: Option<String> = if *push {
+                Some(resolve_signing_secret(
+                    signing_key.as_deref(),
+                    signing_key_env,
+                )?)
+            } else {
+                signing_key.clone()
+            };
+            let mut build_cfg: OtaBuildConfig = OtaBuildConfig::default();
+            let _: &mut OtaBuildConfig = build_cfg
+                .set_manifest_dir(manifest_dir)
+                .set_package(package.clone())
+                .set_out_path(out.clone())
+                .set_release(*release)
+                .set_push(*push)
+                .set_store_root(store.clone())
+                .set_project(project.clone())
+                .set_channel(channel.clone())
+                .set_route(route.clone())
+                .set_slot(slot.clone())
+                .set_signing_key(resolved_key);
+            let report: OtaBuildReport = build_dynamic_wasm_widget(&build_cfg)?;
+            let _: bool = *json;
+            serialize_json(&report)
+        }
+        UpdateAction::Dev {
+            store,
+            host,
+            port,
+            proxy_base,
+            project,
+            channel,
+            route,
+            slot,
+            file,
+            poll_ms,
+            heartbeat_ms,
+            signing_key,
+            signing_key_env,
+            once,
+            json,
+        } => {
+            let resolved_key: String = signing_key
+                .clone()
+                .filter(|val: &String| !val.trim().is_empty())
+                .or_else(|| {
+                    env::var(signing_key_env)
+                        .ok()
+                        .filter(|val: &String| !val.trim().is_empty())
+                })
+                .unwrap_or_default();
+            let mut dev_cfg: OtaDevConfig = OtaDevConfig::default();
+            let _: &mut OtaDevConfig = dev_cfg
+                .set_store_root(store.clone())
+                .set_host(host.clone())
+                .set_port(*port)
+                .set_proxy_base(proxy_base.clone().unwrap_or_default())
+                .set_project(project.clone())
+                .set_channel(channel.clone())
+                .set_route(route.clone())
+                .set_slot(slot.clone())
+                .set_watch_path(file.clone())
+                .set_signing_key(resolved_key)
+                .set_heartbeat_ms(*heartbeat_ms)
+                .set_poll_ms(*poll_ms)
+                .set_once(*once);
+            let report: OtaDevReport = run_ota_dev_blocking(dev_cfg)?;
+            let _: bool = *json;
+            serialize_json(&report)
+        }
+        UpdateAction::Verify {
+            store,
+            project,
+            channel,
+            release,
+            signing_key,
+            signing_key_env,
+            json,
+        } => {
+            let resolved_key: Option<String> = signing_key
+                .clone()
+                .filter(|val: &String| !val.trim().is_empty())
+                .or_else(|| {
+                    env::var(signing_key_env)
+                        .ok()
+                        .filter(|val: &String| !val.trim().is_empty())
+                });
+            let mut verify_cfg: OtaVerifyConfig = OtaVerifyConfig::default();
+            let _: &mut OtaVerifyConfig = verify_cfg
+                .set_store_root(store.clone())
+                .set_project(Some(project.clone()))
+                .set_channel(Some(channel.clone()))
+                .set_signing_key(resolved_key)
+                .set_all_releases(release.is_none())
+                .set_release_seq(*release);
+            let report: OtaVerifyReport = verify_ota_store(&verify_cfg)?;
+            let _: bool = *json;
+            serialize_json(&report)
+        }
+        UpdateAction::Diff {
+            store,
+            project,
+            channel,
+            from,
+            to,
+            json,
+        } => {
+            let diff: OtaReleaseDiff = diff_ota_releases(store, project, channel, *from, *to)?;
+            let _: bool = *json;
+            serialize_json(&diff)
+        }
+        UpdateAction::Gc {
+            store,
+            keep,
+            dry_run,
+            json,
+        } => {
+            let mut gc_cfg: OtaGcConfig = OtaGcConfig::default();
+            let _: &mut OtaGcConfig = gc_cfg
+                .set_store_root(store.clone())
+                .set_keep_releases(*keep)
+                .set_dry_run(*dry_run)
+                .set_prune_staging(true);
+            let report: OtaGcReport = gc_ota_store(&gc_cfg)?;
+            let _: bool = *json;
+            serialize_json(&report)
+        }
     }
 }
 
@@ -586,9 +1013,27 @@ fn default_out_dir_for_dev(target: DevTargetArg) -> PathBuf {
 /// - `io::Result<String>` - JSON-serialized `GeneratedSiteReport` or I/O error.
 fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
     let root: PathBuf = match args.try_get_src() {
-        Some(point_val) => point_val.clone(),
+        Some(src_path) => src_path.clone(),
         None => env::current_dir()?,
     };
+    let config_prefers_wasm: bool = load_euv_config(&root)
+        .ok()
+        .flatten()
+        .is_some_and(|loaded: LoadedEuvConfig| loaded.get_config().get_docs().get_wasm());
+    let has_multilocale_frontmatter: bool = load_site_config(&root)
+        .is_some_and(|site_cfg: DocSiteConfig| !site_cfg.get_locales().is_empty());
+    let explicit_wasm: bool = args.get_wasm() || config_prefers_wasm;
+    let wants_wasm_site: bool = explicit_wasm || has_multilocale_frontmatter;
+    let use_wasm_site: bool = !args.get_static_html() && wants_wasm_site;
+    if use_wasm_site {
+        let report: GeneratedSiteReport = build_multilocale_wasm_site(
+            &root,
+            args.get_out(),
+            args.get_release(),
+            args.try_get_locale().as_deref(),
+        )?;
+        return serialize_json(&report);
+    }
     let mut opts: DocsBuildOptions = DocsBuildOptions::default();
     opts.set_title(args.try_get_title().clone())
         .set_base_url(args.get_base().clone())
@@ -628,7 +1073,7 @@ fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Resu
     serialize_json(&report)
 }
 
-/// Inspects the local Rust toolchain, installed cross-platform targets, and SDKs across all 27 targets.
+/// Inspects the local Rust toolchain, installed cross-platform targets, and SDKs across all 36 production targets.
 ///
 /// # Returns
 ///
@@ -688,7 +1133,31 @@ pub fn collect_doctor_report() -> DoctorReport {
 /// - `Vec<BuildStep>` - Ordered check steps with duplicate target triples removed.
 #[must_use]
 pub fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<BuildStep> {
-    let specs: Vec<TargetSpec> = resolve_target_specs(target);
+    let packages: Vec<String> = match package {
+        Some(pkg) => vec![pkg.to_string()],
+        None => Vec::new(),
+    };
+    resolve_check_steps_many(&[target], &packages, false)
+}
+
+/// Builds deduplicated `cargo check --target <triple>` steps across multiple targets, groups, and packages.
+///
+/// # Arguments
+///
+/// - `&[TargetArg]` - Requested targets or target groups.
+/// - `&[String]` - Optional Cargo package names (`-p`).
+/// - `bool` - Whether `--deny-warnings` is active.
+///
+/// # Returns
+///
+/// - `Vec<BuildStep>` - Ordered check steps with duplicate target triples removed.
+#[must_use]
+pub fn resolve_check_steps_many(
+    targets: &[TargetArg],
+    packages: &[String],
+    deny_warnings: bool,
+) -> Vec<BuildStep> {
+    let specs: Vec<TargetSpec> = resolve_target_specs_many(targets);
     let mut seen: Vec<String> = Vec::new();
     let mut steps: Vec<BuildStep> = Vec::new();
     for spec in specs.into_iter() {
@@ -702,15 +1171,16 @@ pub fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<Buil
             ARG_TARGET.to_string(),
             triple.clone(),
         ];
-        if let Some(pkg) = package {
+        for pkg in packages.iter() {
             args.push(ARG_PACKAGE.to_string());
-            args.push(pkg.to_string());
+            args.push(pkg.clone());
         }
-        steps.push(BuildStep::new(
-            format!("Check {} ({})", spec.get_name(), triple),
-            BIN_CARGO.to_string(),
-            args,
-        ));
+        let desc: String = if deny_warnings {
+            format!("Check {} ({triple}) [-D warnings]", spec.get_name())
+        } else {
+            format!("Check {} ({triple})", spec.get_name())
+        };
+        steps.push(BuildStep::new(desc, BIN_CARGO.to_string(), args));
     }
     steps
 }
@@ -1004,26 +1474,6 @@ fn escape_html_text(input: &str) -> String {
         }
     }
     out
-}
-
-/// Executes an external command and returns an I/O error if it exits non-zero.
-///
-/// # Arguments
-///
-/// - `&str` - Executable name.
-/// - `&[String]` - Argument list.
-///
-/// # Returns
-///
-/// - `io::Result<()>` - Execution status.
-fn run_external_command(program: &str, args: &[String]) -> io::Result<()> {
-    let output: Output = Command::new(program).args(args).output()?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
-        Err(Error::other(format!("{ERR_STEP_FAILED}: {stderr}")))
-    }
 }
 
 /// Probes an external CLI tool and returns its trimmed stdout or `"missing"`.

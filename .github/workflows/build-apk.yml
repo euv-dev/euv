@@ -85,9 +85,10 @@ jobs:
       - name: Verify Android NDK target compilation and build signed Release APK
         run: |
           set -euo pipefail
-          RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --target aarch64-linux-android
-          cargo run -p euv-cli -- build --target android --plan
-          bash scripts/build/build-android-apk.sh
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv check --target android -p euv-core -p euv -p euv-ui --deny-warnings
+          ./target/cli-fast/euv build --target android --plan
+          ./target/cli-fast/euv build --target android --release
           ls -lh dist/android/EuvShowcase.apk
 
       - name: Upload Android APK artifact

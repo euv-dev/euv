@@ -35,7 +35,7 @@ impl RenderArg {
 
 /// Wire string helpers for `HarmonyFormFactorArg`.
 impl HarmonyFormFactorArg {
-    /// Returns the canonical lowercase form factor label passed to `build-harmony.sh`.
+    /// Returns the canonical lowercase form factor label used by HarmonyOS builders.
     ///
     /// # Returns
     ///
@@ -50,6 +50,66 @@ impl HarmonyFormFactorArg {
             Self::Tv => HARMONY_FORM_TV,
             Self::Car => HARMONY_FORM_CAR,
             Self::Wearable => HARMONY_FORM_WEARABLE,
+        }
+    }
+}
+
+/// Classification helpers for `TargetArg`.
+impl TargetArg {
+    /// Returns `true` when this variant represents a multi-target group rather than a single concrete target.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether this selector expands to a group of concrete targets.
+    #[must_use]
+    pub const fn is_group(self) -> bool {
+        matches!(
+            self,
+            Self::Desktop
+                | Self::Mobile
+                | Self::Apple
+                | Self::Terminal
+                | Self::HarmonyAll
+                | Self::Wearables
+                | Self::Miniapps
+                | Self::Quickapps
+                | Self::All
+        )
+    }
+}
+
+/// Canonical string helpers for `ProjectTemplateArg`.
+impl ProjectTemplateArg {
+    /// Returns the canonical lowercase CLI label for this scaffolding template.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Lowercase template label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::App => TEMPLATE_NAME_APP,
+            Self::Web => TEMPLATE_NAME_WEB,
+            Self::DynamicWidget => TEMPLATE_NAME_DYNAMIC_WIDGET,
+            Self::Docs => TEMPLATE_NAME_DOCS,
+        }
+    }
+}
+
+/// Canonical string helpers for `ShellKindArg`.
+impl ShellKindArg {
+    /// Returns the canonical lowercase CLI label for this shell dialect.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Lowercase shell dialect label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bash => SHELL_NAME_BASH,
+            Self::Zsh => SHELL_NAME_ZSH,
+            Self::Fish => SHELL_NAME_FISH,
+            Self::Powershell => SHELL_NAME_POWERSHELL,
         }
     }
 }

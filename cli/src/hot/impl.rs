@@ -22,6 +22,17 @@ impl Default for DevServerConfig {
             poll_ms: 250,
             enable_ota: true,
             once: false,
+            hot_ota: false,
+            watch_ota_path: None,
+            ota_store_dir: None,
+            ota_project: DEFAULT_DEV_OTA_PROJECT.to_string(),
+            ota_channel: DEFAULT_DEV_OTA_CHANNEL.to_string(),
+            ota_signing_key: OTA_DEV_SIGNING_KEY.to_string(),
+            ota_route: None,
+            ota_slot: None,
+            debounce_ms: DEFAULT_DEV_DEBOUNCE_MS,
+            coop_coep: false,
+            spa_fallback: true,
         }
     }
 }
@@ -62,6 +73,207 @@ impl FileChangeSet {
         out.extend(self.get_modified().iter().cloned());
         out.extend(self.get_removed().iter().cloned());
         out
+    }
+
+    /// Merges another `FileChangeSet` into `self`, deduplicating paths cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Destination accumulator change set.
+    /// - `Self` - Newly detected file changes to merge.
+    pub fn merge(&mut self, other: Self) {
+        let Self {
+            added,
+            modified,
+            removed,
+        } = self;
+        for path in other.get_added().iter() {
+            if !added.contains(path) {
+                added.push(path.clone());
+            }
+        }
+        for path in other.get_modified().iter() {
+            if !modified.contains(path) {
+                modified.push(path.clone());
+            }
+        }
+        for path in other.get_removed().iter() {
+            if !removed.contains(path) {
+                removed.push(path.clone());
+            }
+        }
+    }
+}
+
+/// Coalescing debounce window operations on `DebouncedWatcher`.
+impl DebouncedWatcher {
+    /// Creates a new `DebouncedWatcher` with a quiet window of `debounce_ms` milliseconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Quiet debounce interval in milliseconds (`0` flushes immediately).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty debounced watcher.
+    #[must_use]
+    pub fn new(debounce_ms: u64) -> Self {
+        Self {
+            debounce_ms,
+            pending: FileChangeSet::default(),
+            last_change_at: None,
+        }
+    }
+
+    /// Records newly detected filesystem changes and restarts the debounce quiet timer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Debounced watcher state.
+    /// - `FileChangeSet` - Newly detected file change set.
+    /// - `Instant` - Monotonic timestamp when the change was observed.
+    pub fn record_changes(&mut self, changes: FileChangeSet, now: Instant) {
+        if changes.is_empty() {
+            return;
+        }
+        let Self {
+            pending,
+            last_change_at,
+            ..
+        } = self;
+        pending.merge(changes);
+        *last_change_at = Some(now);
+    }
+
+    /// Returns `true` when one or more file changes are queued awaiting the debounce window.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether pending changes exist.
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        !self.get_pending().is_empty()
+    }
+
+    /// Flushes and returns accumulated changes once the debounce quiet window has elapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Debounced watcher state.
+    /// - `Instant` - Current monotonic timestamp.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FileChangeSet>` - Coalesced change set if ready to rebuild.
+    pub fn flush_ready(&mut self, now: Instant) -> Option<FileChangeSet> {
+        let Self {
+            debounce_ms,
+            pending,
+            last_change_at,
+        } = self;
+        let last_seen: Instant = (*last_change_at)?;
+        if pending.is_empty() {
+            *last_change_at = None;
+            return None;
+        }
+        let elapsed_ms: u128 = now.saturating_duration_since(last_seen).as_millis();
+        if elapsed_ms < u128::from(*debounce_ms) {
+            return None;
+        }
+        *last_change_at = None;
+        Some(take(pending))
+    }
+}
+
+/// Zero-flicker build-before-swap coordination for native app hot restarts.
+impl BuildBeforeSwapController {
+    /// Records an initial launched process generation.
+    pub fn mark_initial_launched(&mut self) {
+        let next_gen: u64 = self.get_active_generation().saturating_add(1);
+        let _: &mut Self = self.set_active_generation(next_gen).set_last_error(None);
+    }
+
+    /// Compiles FIRST via `build_fn`; only invokes `stop_old_fn` and `spawn_new_fn` when compilation succeeds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Swap controller state.
+    /// - `BuildFn` - Build step executed while the existing process remains running.
+    /// - `StopFn` - Shutdown hook terminating the previous running process.
+    /// - `SpawnFn` - Launch hook starting the newly compiled binary.
+    ///
+    /// # Returns
+    ///
+    /// - `SwapOutcome` - `Swapped` / `LaunchedInitial` on success, or `KeptRunningOnError` when the old app stayed alive.
+    pub fn apply_rebuild<BuildFn, StopFn, SpawnFn>(
+        &mut self,
+        build_fn: BuildFn,
+        stop_old_fn: StopFn,
+        spawn_new_fn: SpawnFn,
+    ) -> SwapOutcome
+    where
+        BuildFn: FnOnce() -> io::Result<()>,
+        StopFn: FnOnce(),
+        SpawnFn: FnOnce() -> io::Result<()>,
+    {
+        if let Err(err) = build_fn() {
+            let err_msg: String = err.to_string();
+            let kept: u64 = self.get_kept_alive_on_error_count().saturating_add(1);
+            let _: &mut Self = self
+                .set_kept_alive_on_error_count(kept)
+                .set_last_error(Some(err_msg.clone()));
+            return SwapOutcome::KeptRunningOnError(err_msg);
+        }
+        let had_active: bool = self.get_active_generation() > 0;
+        if had_active {
+            stop_old_fn();
+        }
+        if let Err(err) = spawn_new_fn() {
+            let err_msg: String = err.to_string();
+            let _: &mut Self = self.set_last_error(Some(err_msg.clone()));
+            return SwapOutcome::KeptRunningOnError(err_msg);
+        }
+        let next_gen: u64 = self.get_active_generation().saturating_add(1);
+        let _: &mut Self = self.set_active_generation(next_gen).set_last_error(None);
+        if had_active {
+            let next_swaps: u64 = self.get_swap_count().saturating_add(1);
+            let _: &mut Self = self.set_swap_count(next_swaps);
+            SwapOutcome::Swapped
+        } else {
+            SwapOutcome::LaunchedInitial
+        }
+    }
+}
+
+/// Safe lifecycle management for spawned child processes preventing orphan leaks.
+impl ChildProcessGuard {
+    /// Terminates any existing child process and takes ownership of `next`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Guard owning the current child.
+    /// - `Child` - Newly spawned child process.
+    pub(crate) fn replace(&mut self, next: Child) {
+        self.terminate();
+        let Self { child } = self;
+        *child = Some(next);
+    }
+
+    /// Terminates and reaps the managed child process if currently running.
+    pub(crate) fn terminate(&mut self) {
+        let Self { child } = self;
+        if let Some(mut running) = child.take() {
+            drop(running.kill());
+            drop(running.wait());
+        }
+    }
+}
+
+/// Guarantees zero orphan child processes when `ChildProcessGuard` goes out of scope.
+impl Drop for ChildProcessGuard {
+    /// Terminates and reaps the active child process on drop.
+    fn drop(&mut self) {
+        self.terminate();
     }
 }
 
@@ -280,7 +492,7 @@ impl HmrHub {
         last_event
             .lock()
             .ok()
-            .and_then(|green_val: MutexGuard<'_, Option<HmrEvent>>| green_val.clone())
+            .and_then(|event_guard: MutexGuard<'_, Option<HmrEvent>>| event_guard.clone())
     }
 
     /// Returns a cloned snapshot of the active OTA manifest and `.wasm` bytes.
@@ -298,7 +510,7 @@ impl HmrHub {
         ota_state
             .lock()
             .ok()
-            .map(|green_val: MutexGuard<'_, OtaBundleState>| green_val.clone())
+            .map(|ota_guard: MutexGuard<'_, OtaBundleState>| ota_guard.clone())
     }
 
     /// Signals all background HTTP and watcher threads to exit cleanly.
@@ -373,7 +585,29 @@ impl DevServerHandle {
         hub.revision()
     }
 
-    /// Builds a structured `DevServerReport` describing this active server.
+    /// Returns a reference to the mounted v1 OTA `UpdateStore`.
+    ///
+    /// # Returns
+    ///
+    /// - `&UpdateStore` - Backing v1 OTA store reference.
+    #[must_use]
+    pub fn ota_store(&self) -> &UpdateStore {
+        let Self { ota_store, .. } = self;
+        ota_store
+    }
+
+    /// Returns a reference to the shared `HmrHub`.
+    ///
+    /// # Returns
+    ///
+    /// - `&Arc<HmrHub>` - Shared HMR hub handle.
+    #[must_use]
+    pub fn hub(&self) -> &Arc<HmrHub> {
+        let Self { hub, .. } = self;
+        hub
+    }
+
+    /// Builds a structured `DevServerReport` describing this active server and its v1 OTA endpoints.
     ///
     /// # Arguments
     ///
@@ -385,14 +619,26 @@ impl DevServerHandle {
     #[must_use]
     pub fn report(&self) -> DevServerReport {
         let Self {
+            address,
             out_dir,
             mode,
             page_count,
+            ota_project,
+            ota_channel,
             hub,
             ..
         } = self;
         let base_url: String = self.url();
-        DevServerReport::new(
+        let manifest_path: String =
+            format!("/v1/projects/{ota_project}/channels/{ota_channel}/manifest");
+        let events_path: String =
+            format!("/v1/projects/{ota_project}/channels/{ota_channel}/events");
+        let bound_port: u16 = address.port();
+        let lan_urls: Vec<String> = detect_lan_ip_addresses()
+            .into_iter()
+            .map(|lan_ip: String| format!("http://{lan_ip}:{bound_port}{manifest_path}"))
+            .collect();
+        let mut report: DevServerReport = DevServerReport::new(
             mode.clone(),
             base_url.clone(),
             format!("{base_url}{HMR_ENDPOINT}"),
@@ -400,7 +646,15 @@ impl DevServerHandle {
             out_dir.display().to_string(),
             hub.revision(),
             *page_count,
-        )
+        );
+        let _: &mut DevServerReport = report
+            .set_v1_manifest_url(format!("{base_url}{manifest_path}"))
+            .set_v1_events_url(format!("{base_url}{events_path}"))
+            .set_health_url(format!("{base_url}{UPDATE_ROUTE_HEALTHZ}"))
+            .set_lan_urls(lan_urls)
+            .set_ota_project(ota_project.clone())
+            .set_ota_channel(ota_channel.clone());
+        report
     }
 
     /// Gracefully stops the HTTP listener and file watcher threads and joins them.

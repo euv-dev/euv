@@ -1,16 +1,22 @@
 use super::*;
 
-/// CLI target selector covering all 36 supported euv platforms plus `native` and `all`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
+/// CLI target selector covering all 38 concrete euv targets plus target groups (`desktop`, `mobile`, `apple`, `terminal`, `harmony-all`, `wearables`, `miniapps`, `quickapps`, `native`, `all`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ValueEnum)]
 pub enum TargetArg {
     /// Browser WebAssembly target (`wasm32-unknown-unknown`).
     Web,
     /// Android native NDK target (`aarch64-linux-android`).
     Android,
-    /// iOS native UIKit/Metal target (`aarch64-apple-ios`).
+    /// iOS native UIKit/Metal device target (`aarch64-apple-ios`).
     Ios,
-    /// iPadOS native UIKit/Metal target (`aarch64-apple-ios`).
+    /// iOS Simulator UIKit/Metal target (`aarch64-apple-ios-sim`).
+    #[value(name = "ios-sim")]
+    IosSim,
+    /// iPadOS native UIKit/Metal device target (`aarch64-apple-ios`).
     Ipad,
+    /// iPadOS Simulator UIKit/Metal target (`aarch64-apple-ios-sim`).
+    #[value(name = "ipad-sim")]
+    IpadSim,
     /// macOS native AppKit/Metal target (`aarch64-apple-darwin` / `x86_64-apple-darwin`).
     Macos,
     /// Windows native Win32/D3D12 target (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`).
@@ -90,9 +96,26 @@ pub enum TargetArg {
     /// Huawei QuickApp (`@system.*` + `@service.*`) target.
     #[value(name = "quickapp-huawei")]
     QuickappHuawei,
+    /// Target group expanding to `macos`, `windows`, and `linux`.
+    Desktop,
+    /// Target group expanding to `android`, `ios`, `ipad`, `ios-sim`, `ipad-sim`, and `harmony`.
+    Mobile,
+    /// Target group expanding to `macos`, `ios`, `ipad`, `ios-sim`, `ipad-sim`, and `watchos`.
+    Apple,
+    /// Target group expanding to `tui` and `cli`.
+    Terminal,
+    /// Target group expanding to `harmony`, `harmony-pc`, `harmony-wearable`, and `harmony-atomic`.
+    #[value(name = "harmony-all")]
+    HarmonyAll,
+    /// Target group expanding to all 9 wearable targets.
+    Wearables,
+    /// Target group expanding to all 13 Mini-Program targets.
+    Miniapps,
+    /// Target group expanding to all 3 QuickApp targets.
+    Quickapps,
     /// Current host native target.
     Native,
-    /// Every supported euv platform.
+    /// Every supported production euv platform (36 targets).
     All,
 }
 
@@ -152,18 +175,47 @@ pub enum DevTargetArg {
     Quickapp,
 }
 
+/// Project scaffolding template selector for `euv new --template`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
+pub enum ProjectTemplateArg {
+    /// Cross-platform native + Web Rust UI application (`src/main.rs` + `src/lib.rs` + `euv.toml`).
+    #[default]
+    App,
+    /// WebAssembly zero-JS browser application (`cdylib` + `wasm-bindgen` entry + `euv.toml`).
+    Web,
+    /// Hot-updatable Dynamic WASM widget crate exporting `euv_abi_version` and `euv_render`.
+    #[value(name = "dynamic-widget")]
+    DynamicWidget,
+    /// Multi-locale VuePress-style Markdown documentation site configured for `euv docs`.
+    Docs,
+}
+
+/// Shell type selector for `euv completions <shell>`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
+pub enum ShellKindArg {
+    /// Bourne Again SHell completion script.
+    Bash,
+    /// Z shell completion function (`_euv`).
+    Zsh,
+    /// Friendly Interactive Shell completion rules.
+    Fish,
+    /// PowerShell `Register-ArgumentCompleter` script.
+    #[value(name = "powershell", alias = "pwsh")]
+    Powershell,
+}
+
 /// Subcommands under `euv docs` for building or live-serving project Markdown documentation.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum DocsAction {
-    /// Builds all Markdown files under a project or docs directory into a static site.
+    /// Builds all Markdown files under a project or docs directory into a static or WASM site.
     Build {
-        /// Shared source, output, title, and base URL flags.
+        /// Shared source, output, title, base URL, and WASM build flags.
         #[command(flatten)]
         build: DocsBuildArgs,
     },
     /// Builds and serves Markdown documentation with live file-watching and SSE hot reload.
     Dev {
-        /// Shared source, output, title, and base URL flags.
+        /// Shared source, output, title, base URL, and WASM build flags.
         #[command(flatten)]
         build: DocsBuildArgs,
         /// Shared dev server bind, poll interval, and smoke-run flags.
@@ -349,6 +401,183 @@ pub enum UpdateAction {
         #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
         signing_key_env: String,
     },
+    /// Initializes an atomic local OTA update store layout and optional project/channel config.
+    Init {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Default logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Default release channel name.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional explicit signing key (otherwise generates a fresh random hex secret).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Generates a cryptographically strong HMAC-SHA256 signing key hex string for OTA releases.
+    Keygen {
+        /// Number of random entropy bytes to generate (default `32` bytes = 64 hex chars).
+        #[arg(long, default_value_t = DEFAULT_KEYGEN_BYTES)]
+        bytes: usize,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Compiles a Rust dynamic widget crate to `wasm32-unknown-unknown`, validates ABI exports, and optionally pushes a live OTA release.
+    Build {
+        /// Optional Cargo package name to build.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Optional path to the widget crate directory.
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Destination file path for the verified `.wasm` widget binary.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Immediately sign and publish the compiled `.wasm` widget to `--store`.
+        #[arg(long, default_value_t = false)]
+        push: bool,
+        /// Local update store root directory when `--push` is set.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Logical project identifier when `--push` is set.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name when `--push` is set.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional target route path when `--push` is set.
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional target slot identifier when `--push` is set.
+        #[arg(long)]
+        slot: Option<String>,
+        /// Offline HMAC-SHA256 signing secret (or provide `--signing-key-env`).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Environment variable name holding the offline signing secret.
+        #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
+        signing_key_env: String,
+        /// Compile the dynamic widget crate with `--release`.
+        #[arg(long, default_value_t = false)]
+        release: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Runs a unified single-command Hyperlane OTA server + live file watcher printing localhost and LAN URLs.
+    Dev {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Host bind address.
+        #[arg(long, default_value = DEFAULT_UPDATE_SERVER_HOST)]
+        host: String,
+        /// TCP listen port (`0` selects an ephemeral port).
+        #[arg(long, default_value_t = DEFAULT_UPDATE_SERVER_PORT)]
+        port: u16,
+        /// Optional external reverse-proxy base URL.
+        #[arg(long)]
+        proxy_base: Option<String>,
+        /// Logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name.
+        #[arg(long, default_value = DEFAULT_DEV_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional target route path.
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional component slot identifier.
+        #[arg(long)]
+        slot: Option<String>,
+        /// Optional `.json` spec or `.wasm` artifact file watched for automatic live pushes.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Watcher polling interval in milliseconds.
+        #[arg(long, default_value_t = DEFAULT_UPDATE_WATCH_POLL_MS)]
+        poll_ms: u64,
+        /// SSE keep-alive heartbeat interval in milliseconds.
+        #[arg(long, default_value_t = DEFAULT_UPDATE_HEARTBEAT_MS)]
+        heartbeat_ms: u64,
+        /// Offline HMAC-SHA256 signing secret (or provide `--signing-key-env`).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Environment variable name holding the offline signing secret.
+        #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
+        signing_key_env: String,
+        /// Validate startup and optional initial push then exit immediately.
+        #[arg(long, default_value_t = false)]
+        once: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Audits offline HMAC-SHA256 signatures, channel pointers, and SHA-256 integrity of every referenced blob in a store.
+    Verify {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional specific release sequence to verify (defaults to active release).
+        #[arg(long)]
+        release: Option<u64>,
+        /// Offline HMAC-SHA256 verification secret (or provide `--signing-key-env`).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Environment variable name holding the verification secret.
+        #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
+        signing_key_env: String,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Compares two release sequences showing route, track, and content-addressed blob deltas.
+    Diff {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Baseline historical release sequence number.
+        #[arg(long)]
+        from: u64,
+        /// Target release sequence number to compare against `--from`.
+        #[arg(long)]
+        to: u64,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Garbage-collects unreferenced blobs and stale staging directories while preserving active and recent releases.
+    Gc {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Number of most recent releases per channel to preserve.
+        #[arg(long, default_value_t = DEFAULT_GC_KEEP)]
+        keep: usize,
+        /// Report reclaimable files and bytes without deleting anything.
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 /// Top-level `euv` CLI subcommands.
@@ -369,7 +598,7 @@ pub enum Commands {
         #[arg(long, default_value_t = false)]
         release: bool,
         /// Optional Cargo package name to run.
-        #[arg(long)]
+        #[arg(short = 'p', long)]
         package: Option<String>,
         /// Enable file-watching hot reload and live OTA update serving.
         #[arg(short = 'w', long, default_value_t = false)]
@@ -380,6 +609,12 @@ pub enum Commands {
         /// Print the execution plan without spawning Cargo.
         #[arg(long, default_value_t = false)]
         plan: bool,
+        /// Stream child process output directly to the terminal (defaults to `true` for interactive/TTY ergonomics).
+        #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true")]
+        stream: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
     /// Starts the hot-reload and Dynamic WASM OTA development server for Web, Native, Docs, Terminal, Harmony, Wearable, MiniApp, or QuickApp.
     Dev {
@@ -399,7 +634,7 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
         /// Optional Cargo package name to rebuild on changes.
-        #[arg(long)]
+        #[arg(short = 'p', long)]
         package: Option<String>,
         /// Shared dev server bind, poll interval, and smoke-run flags.
         #[command(flatten)]
@@ -407,22 +642,46 @@ pub enum Commands {
         /// Enable live Dynamic WASM OTA manifest + `.wasm` hot-update endpoint (`--ota=false` disables).
         #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true")]
         ota: bool,
+        /// Enable sub-second hot-OTA widget/spec live swapping without restarting the host app.
+        #[arg(long, default_value_t = false)]
+        hot_ota: bool,
+        /// Watch a dynamic widget crate or declarative JSON spec path for automatic v1 OTA hot pushes.
+        #[arg(long)]
+        watch_ota: Option<PathBuf>,
+        /// Emit `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers for SharedArrayBuffer / WASM threads.
+        #[arg(long, default_value_t = false)]
+        coop_coep: bool,
+        /// Logical project identifier used by the embedded v1 OTA server.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name used by the embedded v1 OTA server.
+        #[arg(long, default_value = DEFAULT_DEV_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional HMAC-SHA256 signing secret for the embedded v1 OTA server.
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// File watcher debounce interval in milliseconds before starting a rebuild.
+        #[arg(long, default_value_t = DEFAULT_DEV_DEBOUNCE_MS)]
+        debounce_ms: u64,
         /// Print the structured dev server plan without spawning processes.
         #[arg(long, default_value_t = false)]
         plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
-    /// Manages the Hyperlane HTTP + SSE dynamic update server and atomic local release store (`serve`, `stage`, `publish`, `rollback`, `status`).
+    /// Manages the Hyperlane HTTP + SSE dynamic update server and atomic local release store (`serve`, `stage`, `publish`, `rollback`, `status`, `push`, `watch`, `init`, `keygen`, `build`, `dev`, `verify`, `diff`, `gc`).
     Update {
         /// Dynamic update server or store management subcommand.
         #[command(subcommand)]
         action: UpdateAction,
     },
-    /// Builds or live-serves a static documentation site from all `.md` files in a project.
+    /// Builds or live-serves a static or multi-locale WASM documentation site from project `.md` files.
     Docs {
         /// Optional `build` or `dev` subcommand (defaults to building all project `.md` files).
         #[command(subcommand)]
         action: Option<DocsAction>,
-        /// Shared source, output, title, and base URL flags.
+        /// Shared source, output, title, base URL, and WASM flags.
         #[command(flatten)]
         build: DocsBuildArgs,
         /// Enable live watch and SSE hot-reload dev server directly from `euv docs --watch`.
@@ -432,38 +691,119 @@ pub enum Commands {
         #[command(flatten)]
         server: ServerBindArgs,
     },
-    /// Builds native, terminal, wearable, HarmonyOS, Mini-Program, QuickApp, or Web bundles for one or all targets.
+    /// Builds native, mobile, simulator, terminal, wearable, HarmonyOS, Mini-Program, QuickApp, or Web bundles for one, multiple, or all targets.
     Build {
-        /// Target platform (or `all`).
-        #[arg(long, value_enum, default_value_t = TargetArg::Native)]
-        target: TargetArg,
+        /// Target platform(s) or group(s) (repeatable and comma-separated, e.g. `--target web,android,macos`).
+        #[arg(long, value_enum, value_delimiter = ',', action = ArgAction::Append)]
+        target: Vec<TargetArg>,
+        /// Shorthand for `--target all` across every supported production platform.
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        /// Print the target readiness table for the current host and exit without building.
+        #[arg(long, default_value_t = false)]
+        list_targets: bool,
+        /// Optional Cargo package name to build.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Optional output directory for packaged artifacts.
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Optional exact output file path (e.g. APK path for single-file artifacts).
+        #[arg(long)]
+        out_file: Option<PathBuf>,
+        /// Optional archive file path (`.tar.gz` or `.zip`) packing the staged output directory.
+        #[arg(long)]
+        archive: Option<PathBuf>,
+        /// Optional asset URL base prefix for Web bundles (e.g. `./` or `/euv/`).
+        #[arg(long)]
+        base: Option<String>,
+        /// Skip targets whose required host OS or SDK toolchain is unavailable instead of aborting.
+        #[arg(long, default_value_t = false)]
+        skip_unavailable: bool,
+        /// Execute independent target builds in parallel across worker threads.
+        #[arg(long, default_value_t = false)]
+        parallel: bool,
+        /// Maximum concurrent target build jobs when `--parallel` is active.
+        #[arg(short = 'j', long)]
+        jobs: Option<usize>,
+        /// Emit a deterministic SHA-256 `euv-release.json` artifact inventory after building.
+        #[arg(long, default_value_t = false)]
+        manifest: bool,
+        /// Verify generated bundle integrity, SHA-256 manifest, zero-JS rules, and release AI-schema stripping.
+        #[arg(long, default_value_t = false)]
+        verify: bool,
+        /// Emit raw `.wasm` + icons + `build-plan.json` without running `wasm-bindgen-cli`.
+        #[arg(long, default_value_t = false)]
+        raw_wasm: bool,
+        /// Skip optional binaryen `wasm-opt` size optimization on Web builds.
+        #[arg(long, default_value_t = false)]
+        skip_wasm_opt: bool,
+        /// Build all compiled theme variants (`default` + `theme-*` features) for Web targets.
+        #[arg(long, default_value_t = false)]
+        theme_variants: bool,
+        /// Skip automatic simulator/emulator launch after mobile builds.
+        #[arg(long, default_value_t = false)]
+        no_launch: bool,
+        /// Install the built mobile/wearable/Harmony bundle onto a connected device or emulator.
+        #[arg(long, default_value_t = false)]
+        install: bool,
+        /// Run a headless smoke verification (`--headless --software`) after building native binaries.
+        #[arg(long, default_value_t = false)]
+        smoke: bool,
+        /// Include the `euv` CLI binary alongside the app binary in desktop bundles.
+        #[arg(long, default_value_t = false)]
+        include_cli: bool,
+        /// Explicit semantic version override (defaults to workspace `Cargo.toml` version).
+        #[arg(long)]
+        version: Option<String>,
+        /// Target native ABIs (repeatable/comma-separated, e.g. `--abi arm64-v8a,x86_64`).
+        #[arg(long, value_delimiter = ',', action = ArgAction::Append)]
+        abi: Vec<String>,
+        /// Additional Cargo feature flags to enable (repeatable/comma-separated).
+        #[arg(long, value_delimiter = ',', action = ArgAction::Append)]
+        features: Vec<String>,
+        /// Optional device or simulator identifier for `--install` or launch steps.
+        #[arg(long)]
+        device: Option<String>,
+        /// Optional custom PNG icon source path replacing the default euv brand mark.
+        #[arg(long)]
+        icon: Option<PathBuf>,
         /// Optional HarmonyOS device form factor (`phone`, `tablet`, `pc`, `foldable`, `tv`, `car`, `wearable`).
         #[arg(long, value_enum, default_value_t = HarmonyFormFactorArg::Phone)]
         form_factor: HarmonyFormFactorArg,
-        /// Rendering pipeline mode default.
-        #[arg(long, value_enum, default_value_t = RenderArg::Auto)]
-        render: RenderArg,
+        /// Rendering pipeline mode override (defaults to `hardware` on Apple mobile/watch targets and `auto` elsewhere).
+        #[arg(long, value_enum)]
+        render: Option<RenderArg>,
         /// Enable release optimization profile.
         #[arg(long, default_value_t = false)]
         release: bool,
         /// Print structured JSON build plans without executing.
         #[arg(long, default_value_t = false)]
         plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
-    /// Checks Rust compilation across one or all cross-platform targets.
+    /// Checks Rust compilation across one, multiple, or all cross-platform targets.
     Check {
         /// Check all supported platform targets in sequence.
         #[arg(long, default_value_t = false)]
         all_targets: bool,
-        /// Single target to check when `--all-targets` is omitted.
-        #[arg(long, value_enum, default_value_t = TargetArg::Native)]
-        target: TargetArg,
-        /// Optional Cargo package name to check.
-        #[arg(long)]
-        package: Option<String>,
+        /// Target platform(s) or group(s) to check (repeatable and comma-separated).
+        #[arg(long, value_enum, value_delimiter = ',', action = ArgAction::Append)]
+        target: Vec<TargetArg>,
+        /// Treat Rust compiler warnings as errors (`RUSTFLAGS="-D warnings"`).
+        #[arg(long, default_value_t = false)]
+        deny_warnings: bool,
+        /// Optional Cargo package name(s) to check (repeatable and comma-separated).
+        #[arg(short = 'p', long, value_delimiter = ',', action = ArgAction::Append)]
+        package: Vec<String>,
         /// Print the planned commands without running Cargo.
         #[arg(long, default_value_t = false)]
         plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
     /// Runs unified `crate-cli` text/Rust formatting first, then normalizes indentation inside all `euv` macro blocks (`view!`, `style!`, etc.).
     Fmt {
@@ -479,16 +819,79 @@ pub enum Commands {
     },
     /// Inspects installed Rust targets, SDKs, and cross-platform tooling readiness.
     Doctor {
+        /// Automatically install missing `rustup` targets applicable to this host OS.
+        #[arg(long, default_value_t = false)]
+        fix: bool,
+        /// Display the expanded per-target readiness matrix and install hints.
+        #[arg(long, default_value_t = false)]
+        targets: bool,
         /// Emit machine-readable JSON output.
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    /// Scaffolds a new cross-platform euv native project.
+    /// Scaffolds a new cross-platform euv native project using keyless `style!` and `view!`.
     New {
         /// Name of the new project directory and crate.
         name: String,
         /// Optional parent directory (defaults to current working directory).
         #[arg(long)]
         path: Option<PathBuf>,
+        /// Project template preset (`app`, `web`, `dynamic-widget`, `docs`).
+        #[arg(long, value_enum, default_value_t = ProjectTemplateArg::App)]
+        template: ProjectTemplateArg,
+        /// Optional reverse-DNS mobile/desktop bundle identifier (e.g. `com.example.myapp`).
+        #[arg(long)]
+        bundle_id: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Displays the per-target buildability matrix and required SDKs for the current host.
+    Targets {
+        /// Optional target or group filter(s) (repeatable and comma-separated).
+        #[arg(long, value_enum, value_delimiter = ',', action = ArgAction::Append)]
+        target: Vec<TargetArg>,
+        /// Show only targets that are ready to build on the current host.
+        #[arg(long, default_value_t = false)]
+        ready_only: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Cleans generated bundles (`dist/`), mobile host caches, icon caches, and stale OTA staging directories.
+    Clean {
+        /// Also invoke `cargo clean` for the current workspace or project.
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        /// Optional project root directory (defaults to current working directory).
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Preview directories and bytes to reclaim without deleting files.
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Generates shell tab-completion scripts (`bash`, `zsh`, `fish`, `powershell`) for all `euv` subcommands and targets.
+    Completions {
+        /// Target shell dialect.
+        #[arg(value_enum)]
+        shell: ShellKindArg,
+    },
+    /// Queries a live `DevAutomationBridge` for AI Schema / 9-rule layout anomalies or audits a local `dist/` artifact directory.
+    Inspect {
+        /// Live `DevAutomationBridge` base HTTP URL.
+        #[arg(long, default_value = DEFAULT_INSPECT_URL)]
+        url: String,
+        /// Local build output directory to audit (`euv-release.json`, SHA-256 integrity, zero-JS check, sizes).
+        #[arg(long)]
+        dist: Option<PathBuf>,
+        /// Focus output on 9-rule layout anomalies returned by the live automation bridge.
+        #[arg(long, default_value_t = false)]
+        anomalies: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 }

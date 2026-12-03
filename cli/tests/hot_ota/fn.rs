@@ -1,0 +1,728 @@
+use super::*;
+
+fn raw_http_exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+) -> String {
+    let mut stream: TcpStream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut req: String = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
+    for (name, val) in extra_headers.iter() {
+        req.push_str(&format!("{name}: {val}\r\n"));
+    }
+    req.push_str("Connection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    let mut bytes: Vec<u8> = Vec::new();
+    let _: usize = stream.read_to_end(&mut bytes).unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn extract_header_value(response: &str, header_name_lower: &str) -> Option<String> {
+    let head: &str = response.split("\r\n\r\n").next().unwrap_or(response);
+    for line in head.lines().skip(1) {
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case(header_name_lower)
+        {
+            return Some(value.trim().to_string());
+        }
+    }
+    None
+}
+
+fn split_http_body(response: &str) -> &str {
+    response
+        .split_once("\r\n\r\n")
+        .map_or("", |pair: (&str, &str)| pair.1)
+}
+
+#[test]
+fn hot_ota_keygen_and_init_create_store_and_config_without_leaking_secret() {
+    let key1: KeygenReport = generate_ota_keygen_report().unwrap();
+    let key2: KeygenReport = generate_ota_keygen_report().unwrap();
+    assert_eq!(key1.get_signing_key().len(), 64);
+    assert_eq!(key1.get_bit_length(), 256);
+    assert_eq!(key1.get_env_var(), DEFAULT_OTA_SIGNING_KEY_ENV);
+    assert!(key1.get_export_hint().contains(key1.get_signing_key()));
+    assert_ne!(key1.get_signing_key(), key2.get_signing_key());
+    assert!(is_valid_sha256_hex(key1.get_signing_key()));
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_init_test");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join(".euv-updates");
+    let config_file: PathBuf = base.join(DEFAULT_OTA_CONFIG_FILE);
+    let mut init_cfg: OtaInitConfig = OtaInitConfig::default();
+    let _: &mut OtaInitConfig = init_cfg
+        .set_store_root(store_dir.clone())
+        .set_project("demo-app".to_string())
+        .set_channel("staging".to_string())
+        .set_config_path(Some(config_file.clone()));
+    let report: OtaInitReport = init_ota_store(&init_cfg).unwrap();
+    assert_eq!(report.get_project(), "demo-app");
+    assert_eq!(report.get_channel(), "staging");
+    assert_eq!(report.get_signing_key().len(), 64);
+    assert!(store_dir.join(STORE_DIR_STAGING).is_dir());
+    assert!(
+        store_dir
+            .join(STORE_DIR_BLOBS)
+            .join(STORE_DIR_SHA256)
+            .is_dir()
+    );
+    assert!(store_dir.join(STORE_DIR_RELEASES).is_dir());
+    assert!(store_dir.join(STORE_DIR_CHANNELS).is_dir());
+    assert!(
+        store_dir
+            .join(STORE_DIR_STATE)
+            .join(STORE_DIR_EVENTS)
+            .is_dir()
+    );
+    assert!(config_file.is_file());
+    let raw_cfg: String = fs::read_to_string(&config_file).unwrap();
+    assert!(!raw_cfg.contains(report.get_signing_key()));
+    let parsed_cfg: OtaProjectConfig = from_str::<OtaProjectConfig>(&raw_cfg).unwrap();
+    assert_eq!(parsed_cfg.get_schema_version(), OTA_CONFIG_SCHEMA_V1);
+    assert_eq!(parsed_cfg.get_project(), "demo-app");
+    assert_eq!(parsed_cfg.get_channel(), "staging");
+    assert_eq!(
+        parsed_cfg.get_signing_key_env(),
+        DEFAULT_OTA_SIGNING_KEY_ENV
+    );
+    let default_srv: UpdateServerConfig = UpdateServerConfig::default();
+    assert_eq!(
+        default_srv.get_store_root(),
+        &PathBuf::from(DEFAULT_UPDATE_STORE_PATH)
+    );
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_validate_dynamic_wasm_accepts_valid_and_rejects_invalid_binaries() {
+    let valid_wasm: Vec<u8> = build_partial_widget_wasm("Widget OK", 1, 0x2563EB);
+    let validation: DynamicWasmValidation = validate_dynamic_wasm_bytes(&valid_wasm).unwrap();
+    assert_eq!(validation.get_abi_version(), DYNAMIC_HOST_ABI_V1);
+    assert_eq!(validation.get_size_bytes(), valid_wasm.len() as u64);
+    assert_eq!(validation.get_sha256(), &sha256_hex(&valid_wasm));
+    assert!(
+        validation
+            .get_exports()
+            .iter()
+            .any(|name: &String| name == WASM_EXPORT_RENDER)
+    );
+    assert!(validate_dynamic_wasm_bytes(b"not-a-wasm").is_err());
+    assert!(validate_dynamic_wasm_bytes(b"\0asm\x01\0\0\0\xff").is_err());
+}
+
+#[test]
+fn hot_ota_verify_detects_valid_store_wrong_key_tampered_signature_and_corrupted_blob() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_verify_test");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join("store");
+    let secret: &str = "verify-test-secret-key-2026";
+    let store: UpdateStore = UpdateStore::new(store_dir.clone());
+    let spec: DynamicNodeSpec = DynamicNodeSpec::card("Verify Card v1".to_string());
+    let spec_bytes: Vec<u8> = to_string_pretty(&spec).unwrap().into_bytes();
+    let pub_rep: PublishReport = store
+        .publish_artifact_direct(
+            "demo-proj",
+            "prod",
+            Some("/promo"),
+            Some("hero"),
+            &spec_bytes,
+            secret.as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(pub_rep.get_to_release(), 1);
+    let mut cfg: OtaVerifyConfig = OtaVerifyConfig::default();
+    let _: &mut OtaVerifyConfig = cfg
+        .set_store_root(store_dir.clone())
+        .set_signing_key(Some(secret.to_string()));
+    let ok_rep: OtaVerifyReport = verify_ota_store(&cfg).unwrap();
+    assert!(ok_rep.get_valid());
+    assert_eq!(ok_rep.get_channels_checked(), 1);
+    assert_eq!(ok_rep.get_releases_checked(), 1);
+    assert_eq!(ok_rep.get_signatures_verified(), 1);
+    assert!(ok_rep.get_blobs_verified() >= 1);
+    assert!(ok_rep.get_issues().is_empty());
+    let mut no_key_cfg: OtaVerifyConfig = OtaVerifyConfig::default();
+    let _: &mut OtaVerifyConfig = no_key_cfg.set_store_root(store_dir.clone());
+    let warn_rep: OtaVerifyReport = verify_ota_store(&no_key_cfg).unwrap();
+    assert!(warn_rep.get_valid());
+    assert_eq!(warn_rep.get_signatures_verified(), 0);
+    assert_eq!(warn_rep.get_issues().len(), 1);
+    let mut wrong_key_cfg: OtaVerifyConfig = OtaVerifyConfig::default();
+    let _: &mut OtaVerifyConfig = wrong_key_cfg
+        .set_store_root(store_dir.clone())
+        .set_signing_key(Some("wrong-secret-key".to_string()));
+    let bad_key_rep: OtaVerifyReport = verify_ota_store(&wrong_key_cfg).unwrap();
+    assert!(!bad_key_rep.get_valid());
+    let blob_sha: String = sha256_hex(&spec_bytes);
+    let blob_file: PathBuf = store.blob_path(&blob_sha).unwrap();
+    let original_blob: Vec<u8> = fs::read(&blob_file).unwrap();
+    fs::write(&blob_file, b"{\"tampered\":true}").unwrap();
+    let bad_blob_rep: OtaVerifyReport = verify_ota_store(&cfg).unwrap();
+    assert!(!bad_blob_rep.get_valid());
+    fs::write(&blob_file, &original_blob).unwrap();
+    let rel_file: PathBuf = store_dir
+        .join(STORE_DIR_RELEASES)
+        .join("demo-proj/prod/1.json");
+    let raw_manifest: String = fs::read_to_string(&rel_file).unwrap();
+    let mut parsed_manifest: ReleaseManifest = from_str::<ReleaseManifest>(&raw_manifest).unwrap();
+    let _: &mut ReleaseManifest = parsed_manifest.set_signature("00".repeat(32));
+    fs::write(&rel_file, to_string_pretty(&parsed_manifest).unwrap()).unwrap();
+    let bad_sig_rep: OtaVerifyReport = verify_ota_store(&cfg).unwrap();
+    assert!(!bad_sig_rep.get_valid());
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_diff_reports_metadata_track_routes_and_blob_size_deltas() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_diff_test");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join("store");
+    let secret: &str = "diff-test-secret-key";
+    let store: UpdateStore = UpdateStore::new(store_dir.clone());
+    let spec_v1: Vec<u8> = to_string_pretty(&DynamicNodeSpec::card("Diff v1".to_string()))
+        .unwrap()
+        .into_bytes();
+    let _: PublishReport = store
+        .publish_artifact_direct(
+            "demo-diff",
+            "prod",
+            Some("/home"),
+            Some("banner"),
+            &spec_v1,
+            secret.as_bytes(),
+        )
+        .unwrap();
+    let wasm_v2: Vec<u8> = build_partial_widget_wasm("Diff WASM v2", 2, 0x16A34A);
+    let _: PublishReport = store
+        .publish_artifact_direct(
+            "demo-diff",
+            "prod",
+            Some("/catalog"),
+            Some("banner"),
+            &wasm_v2,
+            secret.as_bytes(),
+        )
+        .unwrap();
+    let _: PublishReport = store
+        .rollback_release("demo-diff", "prod", 1, secret.as_bytes())
+        .unwrap();
+    let diff_1_2: OtaReleaseDiff =
+        diff_ota_releases(&store_dir, "demo-diff", "prod", 1, 2).unwrap();
+    assert_eq!(diff_1_2.get_from_seq(), 1);
+    assert_eq!(diff_1_2.get_to_seq(), 2);
+    assert!(diff_1_2.get_track_changed());
+    assert_ne!(
+        diff_1_2.get_from_delivery_mode(),
+        diff_1_2.get_to_delivery_mode()
+    );
+    assert!(
+        diff_1_2
+            .get_added_routes()
+            .contains(&"/catalog".to_string())
+    );
+    assert!(diff_1_2.get_removed_routes().contains(&"/home".to_string()));
+    assert!(!diff_1_2.get_artifact_diffs().is_empty());
+    assert_eq!(
+        diff_1_2.get_total_size_delta_bytes(),
+        (diff_1_2.get_total_to_bytes() as i64) - (diff_1_2.get_total_from_bytes() as i64)
+    );
+    let diff_2_3: OtaReleaseDiff =
+        diff_ota_releases(&store_dir, "demo-diff", "prod", 2, 3).unwrap();
+    assert_eq!(diff_2_3.try_get_rollback_of(), Some(1));
+    assert!(diff_2_3.get_track_changed());
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_gc_preserves_active_keep_n_and_rollback_targets_while_pruning_orphans() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_gc_test");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join("store");
+    let secret: &str = "gc-test-secret-key";
+    let store: UpdateStore = UpdateStore::new(store_dir.clone());
+    for version_num in 1..=5u64 {
+        let payload: Vec<u8> = to_string_pretty(&DynamicNodeSpec::card(format!(
+            "Release Payload v{version_num}"
+        )))
+        .unwrap()
+        .into_bytes();
+        let _: PublishReport = store
+            .publish_artifact_direct(
+                "demo-gc",
+                "prod",
+                Some("/panel"),
+                Some("slot_a"),
+                &payload,
+                secret.as_bytes(),
+            )
+            .unwrap();
+    }
+    let rb_rep: PublishReport = store
+        .rollback_release("demo-gc", "prod", 1, secret.as_bytes())
+        .unwrap();
+    assert_eq!(rb_rep.get_to_release(), 6);
+    let orphan_bytes: &[u8] = b"orphan-unreferenced-blob-payload";
+    let orphan_sha: String = sha256_hex(orphan_bytes);
+    let orphan_path: PathBuf = store.blob_path(&orphan_sha).unwrap();
+    fs::write(&orphan_path, orphan_bytes).unwrap();
+    let stale_stage_dir: PathBuf = store_dir.join(STORE_DIR_STAGING).join("abandoned-stage-01");
+    fs::create_dir_all(&stale_stage_dir).unwrap();
+    fs::write(stale_stage_dir.join("manifest.json"), b"{}").unwrap();
+    let mut dry_cfg: OtaGcConfig = OtaGcConfig::default();
+    let _: &mut OtaGcConfig = dry_cfg
+        .set_store_root(store_dir.clone())
+        .set_keep_releases(2)
+        .set_dry_run(true)
+        .set_prune_staging(true);
+    let dry_rep: OtaGcReport = gc_ota_store(&dry_cfg).unwrap();
+    assert!(dry_rep.get_dry_run());
+    assert_eq!(dry_rep.get_releases_kept(), 3);
+    assert_eq!(dry_rep.get_releases_removed(), 3);
+    assert!(dry_rep.get_blobs_removed() >= 1);
+    assert_eq!(dry_rep.get_staging_dirs_removed(), 1);
+    assert!(orphan_path.is_file());
+    assert!(stale_stage_dir.is_dir());
+    let mut real_cfg: OtaGcConfig = dry_cfg.clone();
+    let _: &mut OtaGcConfig = real_cfg.set_dry_run(false);
+    let real_rep: OtaGcReport = gc_ota_store(&real_cfg).unwrap();
+    assert!(!real_rep.get_dry_run());
+    assert_eq!(real_rep.get_releases_kept(), 3);
+    assert_eq!(real_rep.get_releases_removed(), 3);
+    assert!(real_rep.get_bytes_reclaimed() > 0);
+    assert!(!orphan_path.is_file());
+    assert!(!stale_stage_dir.exists());
+    let remaining: Vec<u64> = store.list_release_sequences("demo-gc", "prod").unwrap();
+    assert_eq!(remaining, vec![1, 5, 6]);
+    let mut verify_cfg: OtaVerifyConfig = OtaVerifyConfig::default();
+    let _: &mut OtaVerifyConfig = verify_cfg
+        .set_store_root(store_dir.clone())
+        .set_signing_key(Some(secret.to_string()));
+    let verify_rep: OtaVerifyReport = verify_ota_store(&verify_cfg).unwrap();
+    assert!(verify_rep.get_valid());
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_stale_writer_lock_recovers_dead_pid_and_expired_timestamp() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_lock_test");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join("store");
+    let store: UpdateStore = UpdateStore::new(store_dir.clone());
+    store.init_layout().unwrap();
+    let lock_path: PathBuf = store_dir.join(STORE_DIR_STATE).join("writer.lock");
+    fs::write(&lock_path, "pid=0\ncreated_unix=9999999999\n").unwrap();
+    let spec_bytes: Vec<u8> = to_string_pretty(&DynamicNodeSpec::card("Lock Recovery".to_string()))
+        .unwrap()
+        .into_bytes();
+    let rep: PublishReport = store
+        .publish_artifact_direct(
+            "demo-lock",
+            "prod",
+            Some("/lock"),
+            Some("slot"),
+            &spec_bytes,
+            b"lock-secret",
+        )
+        .unwrap();
+    assert_eq!(rep.get_to_release(), 1);
+    assert!(!lock_path.exists());
+    let expired_payload: String = format!("pid={}\ncreated_unix=1\n", process::id());
+    fs::write(&lock_path, expired_payload).unwrap();
+    let reclaimed: bool = store.recover_stale_writer_lock(60).unwrap();
+    assert!(reclaimed);
+    assert!(!lock_path.exists());
+    drop(fs::remove_dir_all(&base));
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hot_ota_hyperlane_server_supports_healthz_if_none_match_304_and_ota_dev_once() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_hyperlane_hardening");
+    drop(fs::remove_dir_all(&base));
+    let store_dir: PathBuf = base.join("store");
+    let watch_json: PathBuf = base.join("banner.json");
+    let secret: &str = "hyperlane-hardening-secret";
+    fs::create_dir_all(&base).unwrap();
+    let spec: DynamicNodeSpec = DynamicNodeSpec::card("Hyperlane Hardening v1".to_string());
+    let spec_bytes: Vec<u8> = to_string_pretty(&spec).unwrap().into_bytes();
+    fs::write(&watch_json, &spec_bytes).unwrap();
+    let mut dev_cfg: OtaDevConfig = OtaDevConfig::default();
+    let _: &mut OtaDevConfig = dev_cfg
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_project("demo-srv".to_string())
+        .set_channel("dev".to_string())
+        .set_watch_path(Some(watch_json.clone()))
+        .set_signing_key(secret.to_string())
+        .set_heartbeat_ms(0)
+        .set_once(true);
+    let dev_rep: OtaDevReport = run_ota_dev_blocking(dev_cfg).unwrap();
+    assert!(dev_rep.get_once());
+    assert!(
+        dev_rep
+            .get_manifest_url()
+            .contains("/v1/projects/demo-srv/channels/dev/manifest")
+    );
+    assert!(dev_rep.get_health_url().ends_with(UPDATE_ROUTE_HEALTHZ));
+    assert!(dev_rep.try_get_initial_release().is_some());
+    let mut srv_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = srv_cfg
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_heartbeat_ms(0)
+        .set_watch_poll_ms(50);
+    let mut handle: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
+    let addr: SocketAddr = handle.address();
+    let health_resp: String = raw_http_exchange(addr, "GET", UPDATE_ROUTE_HEALTHZ, &[]);
+    assert!(health_resp.contains("200 OK"));
+    let health_json: UpdateHealthResponse =
+        from_str::<UpdateHealthResponse>(split_http_body(&health_resp)).unwrap();
+    assert_eq!(health_json.get_status(), "ok");
+    assert_eq!(health_json.get_channel_count(), 1);
+    assert!(health_json.get_blob_count() >= 1);
+    let manifest_path: &str =
+        "/v1/projects/demo-srv/channels/dev/manifest?protocol=1&abi=1&mode=declarative_data";
+    let manifest_resp: String = raw_http_exchange(addr, "GET", manifest_path, &[]);
+    assert!(manifest_resp.contains("200 OK"));
+    let manifest_etag: String = extract_header_value(&manifest_resp, "etag").unwrap();
+    let manifest_304: String = raw_http_exchange(
+        addr,
+        "GET",
+        manifest_path,
+        &[("If-None-Match", manifest_etag.as_str())],
+    );
+    assert!(manifest_304.contains("304"));
+    let blob_sha: String = sha256_hex(&spec_bytes);
+    let blob_path: String = format!("/v1/blobs/{blob_sha}");
+    let blob_resp: String = raw_http_exchange(addr, "GET", &blob_path, &[]);
+    assert!(blob_resp.contains("200 OK"));
+    let weak_etag: String = format!("W/\"{blob_sha}\"");
+    let blob_304: String = raw_http_exchange(
+        addr,
+        "GET",
+        &blob_path,
+        &[("If-None-Match", weak_etag.as_str())],
+    );
+    assert!(blob_304.contains("304"));
+    handle.shutdown();
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_dev_server_mounts_v1_ota_healthz_304_range_sse_replay_and_live_hot_push() {
+    let base: PathBuf = env::temp_dir().join("euv_cli_dev_v1_ota_unified");
+    drop(fs::remove_dir_all(&base));
+    let src_dir: PathBuf = base.join("src");
+    let out_dir: PathBuf = base.join("dist");
+    let watched_spec: PathBuf = base.join("live_slot.json");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(src_dir.join("README.md"), "# Unified Dev\n\nInitial.\n").unwrap();
+    let spec_v1: DynamicNodeSpec = DynamicNodeSpec::card("Dev Slot v1".to_string());
+    let spec_v1_bytes: Vec<u8> = to_string_pretty(&spec_v1).unwrap().into_bytes();
+    fs::write(&watched_spec, &spec_v1_bytes).unwrap();
+    let mut cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(src_dir)
+        .set_out_dir(out_dir)
+        .set_port(0)
+        .set_poll_ms(40)
+        .set_debounce_ms(30)
+        .set_enable_ota(true)
+        .set_hot_ota(true)
+        .set_watch_ota_path(Some(watched_spec.clone()))
+        .set_ota_project("dev-app".to_string())
+        .set_ota_channel("dev".to_string())
+        .set_ota_signing_key("dev-v1-secret".to_string());
+    let env_vars: Vec<(String, String)> = build_child_dev_env(&cfg, "http://127.0.0.1:8080");
+    assert!(env_vars.iter().any(|pair: &(String, String)| {
+        pair.0 == ENV_EUV_UPDATE_URL && pair.1 == "http://127.0.0.1:8080"
+    }));
+    assert!(
+        env_vars
+            .iter()
+            .any(|pair: &(String, String)| { pair.0 == ENV_EUV_UPDATE_CHANNEL && pair.1 == "dev" })
+    );
+    assert!(env_vars.iter().any(|pair: &(String, String)| {
+        pair.0 == ENV_DEV_UPDATE_SIGNING_KEY && pair.1 == "dev-v1-secret"
+    }));
+    assert!(
+        env_vars
+            .iter()
+            .any(|pair: &(String, String)| pair.0 == ENV_EUV_UPDATE_CACHE_DIR)
+    );
+    let mut handle: DevServerHandle = start_dev_server(cfg).unwrap();
+    let addr: SocketAddr = handle.address();
+    let report: DevServerReport = handle.report();
+    assert!(
+        report
+            .get_v1_manifest_url()
+            .contains("/v1/projects/dev-app/channels/dev/manifest")
+    );
+    assert!(
+        report
+            .get_v1_events_url()
+            .contains("/v1/projects/dev-app/channels/dev/events")
+    );
+    assert!(report.get_health_url().ends_with(UPDATE_ROUTE_HEALTHZ));
+    let health_resp: String = raw_http_exchange(addr, "GET", UPDATE_ROUTE_HEALTHZ, &[]);
+    assert!(health_resp.contains("200 OK"));
+    assert!(health_resp.contains("\"status\":\"ok\""));
+    let manifest_path: &str =
+        "/v1/projects/dev-app/channels/dev/manifest?protocol=1&abi=1&mode=declarative_data";
+    let manifest_resp: String = raw_http_exchange(addr, "GET", manifest_path, &[]);
+    assert!(manifest_resp.contains("200 OK"));
+    let parsed_manifest: ReleaseManifest =
+        from_str::<ReleaseManifest>(split_http_body(&manifest_resp)).unwrap();
+    assert_eq!(parsed_manifest.get_release_seq(), 1);
+    assert!(parsed_manifest.verify_signature(b"dev-v1-secret").is_ok());
+    let etag: String = extract_header_value(&manifest_resp, "etag").unwrap();
+    let not_mod: String = raw_http_exchange(
+        addr,
+        "GET",
+        manifest_path,
+        &[("If-None-Match", etag.as_str())],
+    );
+    assert!(not_mod.contains("304 Not Modified"));
+    let blob_sha: String = sha256_hex(&spec_v1_bytes);
+    let blob_url: String = format!("/v1/blobs/{blob_sha}");
+    let range_resp: String = raw_http_exchange(addr, "GET", &blob_url, &[("Range", "bytes=0-7")]);
+    assert!(range_resp.contains("206 Partial Content"));
+    assert_eq!(split_http_body(&range_resp).len(), 8);
+    let mut sse_stream: TcpStream = TcpStream::connect(addr).unwrap();
+    sse_stream
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    let sse_req: String = "GET /v1/projects/dev-app/channels/dev/events HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 0\r\n\r\n".to_string();
+    sse_stream.write_all(sse_req.as_bytes()).unwrap();
+    sse_stream.flush().unwrap();
+    let mut reader: BufReader<TcpStream> = BufReader::new(sse_stream);
+    let mut saw_seq_1: bool = false;
+    for _ in 0..40 {
+        let mut line: String = String::new();
+        let read_len: usize = reader.read_line(&mut line).unwrap();
+        if read_len == 0 {
+            break;
+        }
+        if line.contains("\"to_release\":1") {
+            saw_seq_1 = true;
+            break;
+        }
+    }
+    assert!(saw_seq_1);
+    let spec_v2: DynamicNodeSpec = DynamicNodeSpec::card("Dev Slot v2 Live Push".to_string());
+    fs::write(&watched_spec, to_string_pretty(&spec_v2).unwrap()).unwrap();
+    let mut saw_seq_2: bool = false;
+    for _ in 0..60 {
+        let mut line: String = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if line.contains("\"to_release\":2") {
+                    saw_seq_2 = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(saw_seq_2);
+    handle.shutdown();
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn hot_ota_build_before_swap_keeps_old_process_alive_on_error_and_swaps_on_success() {
+    let mut ctrl: BuildBeforeSwapController = BuildBeforeSwapController::default();
+    ctrl.mark_initial_launched();
+    assert_eq!(ctrl.get_active_generation(), 1);
+    let mut stopped_count: usize = 0;
+    let mut spawned_count: usize = 0;
+    let failed_outcome: SwapOutcome = ctrl.apply_rebuild(
+        || Err(Error::other("simulated compile error")),
+        || {
+            stopped_count += 1;
+        },
+        || {
+            spawned_count += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(
+        failed_outcome,
+        SwapOutcome::KeptRunningOnError("simulated compile error".to_string())
+    );
+    assert_eq!(stopped_count, 0);
+    assert_eq!(spawned_count, 0);
+    assert_eq!(ctrl.get_active_generation(), 1);
+    assert_eq!(ctrl.get_kept_alive_on_error_count(), 1);
+    assert_eq!(ctrl.get_swap_count(), 0);
+    let ok_outcome: SwapOutcome = ctrl.apply_rebuild(
+        || Ok(()),
+        || {
+            stopped_count += 1;
+        },
+        || {
+            spawned_count += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(ok_outcome, SwapOutcome::Swapped);
+    assert_eq!(stopped_count, 1);
+    assert_eq!(spawned_count, 1);
+    assert_eq!(ctrl.get_active_generation(), 2);
+    assert_eq!(ctrl.get_swap_count(), 1);
+    assert!(ctrl.try_get_last_error().is_none());
+}
+
+#[test]
+fn hot_ota_debounced_watcher_coalesces_rapid_saves_and_flushes_after_quiet_window() {
+    let mut watcher: DebouncedWatcher = DebouncedWatcher::new(120);
+    let t0: Instant = Instant::now();
+    let burst_1: FileChangeSet = FileChangeSet::new(
+        vec!["src/a.rs".to_string()],
+        vec!["src/b.rs".to_string()],
+        Vec::new(),
+    );
+    watcher.record_changes(burst_1, t0);
+    assert!(watcher.has_pending());
+    assert!(
+        watcher
+            .flush_ready(t0 + Duration::from_millis(50))
+            .is_none()
+    );
+    let burst_2: FileChangeSet = FileChangeSet::new(
+        vec!["src/a.rs".to_string(), "src/c.rs".to_string()],
+        vec!["src/b.rs".to_string()],
+        vec!["src/old.rs".to_string()],
+    );
+    let t1: Instant = t0 + Duration::from_millis(60);
+    watcher.record_changes(burst_2, t1);
+    assert!(
+        watcher
+            .flush_ready(t1 + Duration::from_millis(80))
+            .is_none()
+    );
+    let flushed: FileChangeSet = watcher
+        .flush_ready(t1 + Duration::from_millis(125))
+        .unwrap();
+    assert!(!watcher.has_pending());
+    assert_eq!(
+        flushed.get_added(),
+        &vec!["src/a.rs".to_string(), "src/c.rs".to_string()]
+    );
+    assert_eq!(flushed.get_modified(), &vec!["src/b.rs".to_string()]);
+    assert_eq!(flushed.get_removed(), &vec!["src/old.rs".to_string()]);
+}
+
+#[test]
+fn hot_ota_dev_hmr_overlay_spa_fallback_mime_table_coop_coep_and_ecosystem_hook() {
+    let injected: String =
+        inject_dev_hmr_into_html("<html><body><h1>App</h1></body></html>", HMR_ENDPOINT);
+    assert!(injected.contains(HMR_ERROR_OVERLAY_ID));
+    assert!(injected.contains("addEventListener('error'"));
+    assert!(injected.contains("backdrop-filter"));
+    assert!(injected.contains("Escape"));
+    assert_eq!(
+        mime_type_for_path(Path::new("app.js")),
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_path(Path::new("mod.mjs")),
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_path(Path::new("app.wasm")),
+        "application/wasm"
+    );
+    assert_eq!(
+        mime_type_for_path(Path::new("bundle.euvz")),
+        "application/octet-stream"
+    );
+    assert_eq!(
+        mime_type_for_path(Path::new("bundle.br")),
+        "application/octet-stream"
+    );
+    assert_eq!(mime_type_for_path(Path::new("favicon.ico")), "image/x-icon");
+    assert_eq!(mime_type_for_path(Path::new("font.woff2")), "font/woff2");
+    assert_eq!(
+        mime_type_for_path(Path::new("robots.txt")),
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(run_target_for_dev(DevTargetArg::Tui), TargetArg::Tui);
+    assert_eq!(run_target_for_dev(DevTargetArg::Cli), TargetArg::Cli);
+    let base: PathBuf = env::temp_dir().join("euv_cli_dev_spa_coop_hook_test");
+    drop(fs::remove_dir_all(&base));
+    let out_dir: PathBuf = base.join("dist");
+    let src_dir: PathBuf = base.join("src");
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::create_dir_all(src_dir.join("example")).unwrap();
+    fs::write(
+        src_dir.join("example/Cargo.toml"),
+        "[package]\nname = \"euv-example\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_web_package_dir(&src_dir, Some("euv-example")),
+        src_dir.join("example")
+    );
+    fs::write(
+        out_dir.join("index.html"),
+        "<html><body>SPA_ROOT_INDEX</body></html>",
+    )
+    .unwrap();
+    assert!(resolve_static_file_with_spa(&out_dir, "/charts/overview", true).is_some());
+    assert!(resolve_static_file_with_spa(&out_dir, "/charts/overview", false).is_none());
+    assert!(resolve_static_file_with_spa(&out_dir, "/missing.wasm", true).is_none());
+    fs::write(src_dir.join("lib.rs"), "pub fn v1() {}\n").unwrap();
+    let hook_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let hook_counter: Arc<AtomicU64> = Arc::clone(&hook_hits);
+    let custom_hook: DevRebuildHook = Arc::new(
+        move |_cfg: &DevServerConfig, _changed: &[String]| -> io::Result<String> {
+            let _: u64 = hook_counter.fetch_add(1, Ordering::AcqRel);
+            Ok("Harmony custom hook rebuilt".to_string())
+        },
+    );
+    let mut cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = cfg
+        .set_target(DevTargetArg::Harmony)
+        .set_src_dir(src_dir.clone())
+        .set_out_dir(out_dir.clone())
+        .set_port(0)
+        .set_poll_ms(40)
+        .set_debounce_ms(30)
+        .set_coop_coep(true)
+        .set_spa_fallback(true)
+        .set_enable_ota(true);
+    let mut handle: DevServerHandle = start_dev_server_with_hook(cfg, Some(custom_hook)).unwrap();
+    let addr: SocketAddr = handle.address();
+    let spa_resp: String = raw_http_exchange(addr, "GET", "/dashboard/settings", &[]);
+    assert!(spa_resp.contains("200 OK"));
+    assert!(spa_resp.contains("SPA_ROOT_INDEX"));
+    assert!(spa_resp.contains("Cross-Origin-Opener-Policy: same-origin"));
+    assert!(spa_resp.contains("Cross-Origin-Embedder-Policy: require-corp"));
+    let missing_asset: String = raw_http_exchange(addr, "GET", "/does-not-exist.wasm", &[]);
+    assert!(missing_asset.contains("404 Not Found"));
+    thread::sleep(Duration::from_millis(60));
+    fs::write(src_dir.join("lib.rs"), "pub fn v2() {}\n").unwrap();
+    let mut hook_fired: bool = false;
+    for _ in 0..60 {
+        if hook_hits.load(Ordering::Acquire) >= 1 && handle.revision() >= 2 {
+            hook_fired = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert!(hook_fired);
+    let status_resp: String = raw_http_exchange(addr, "GET", DEV_STATUS_ENDPOINT, &[]);
+    assert!(status_resp.contains("Harmony custom hook rebuilt"));
+    handle.shutdown();
+    drop(fs::remove_dir_all(&base));
+}

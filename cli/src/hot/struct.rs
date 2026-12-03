@@ -75,10 +75,10 @@ pub struct HmrEvent {
     pub(crate) changed_files: Vec<String>,
 }
 
-/// Configuration for starting a live hot-reload and Dynamic WASM OTA development server.
+/// Configuration for starting a live hot-reload and v1 OTA development server.
 #[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DevServerConfig {
-    /// Development target (`Docs`, `Web`, or `Native`).
+    /// Development target (`Docs`, `Web`, `Native`, `Tui`, `Cli`, `Harmony`, `Wearable`, `Miniapp`, `Quickapp`).
     #[get(type(copy))]
     pub(crate) target: DevTargetArg,
     /// Render mode forwarded to native or web runs.
@@ -105,24 +105,61 @@ pub struct DevServerConfig {
     /// File watcher polling interval in milliseconds.
     #[get(type(copy))]
     pub(crate) poll_ms: u64,
-    /// Whether to expose Dynamic WASM OTA manifest and `.wasm` binary endpoints.
+    /// Whether to expose v1 OTA endpoints (and legacy compatibility shim) on the dev server.
     #[get(type(copy))]
     pub(crate) enable_ota: bool,
     /// When `true`, performs initial build and server check then exits immediately.
     #[get(type(copy))]
     pub(crate) once: bool,
+    /// When `true`, prioritizes live v1 OTA hot-push without restarting the host app.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) hot_ota: bool,
+    /// Optional watched `.json` spec, `.wasm` binary, or dynamic widget crate pushed via v1 OTA.
+    #[serde(default)]
+    pub(crate) watch_ota_path: Option<PathBuf>,
+    /// Optional explicit v1 OTA store root directory (defaults to `<out_dir>/.euv-updates`).
+    #[serde(default)]
+    pub(crate) ota_store_dir: Option<PathBuf>,
+    /// Logical v1 OTA project identifier mounted inside `euv dev`.
+    #[serde(default)]
+    pub(crate) ota_project: String,
+    /// Logical v1 OTA release channel mounted inside `euv dev` (default `"dev"`).
+    #[serde(default)]
+    pub(crate) ota_channel: String,
+    /// HMAC-SHA256 signing secret used for local v1 OTA releases.
+    #[serde(default)]
+    pub(crate) ota_signing_key: String,
+    /// Optional target route path updated by `--watch-ota` pushes.
+    #[serde(default)]
+    pub(crate) ota_route: Option<String>,
+    /// Optional target component slot identifier updated by `--watch-ota` pushes.
+    #[serde(default)]
+    pub(crate) ota_slot: Option<String>,
+    /// Debounce settle window in milliseconds coalescing rapid multi-file saves.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) debounce_ms: u64,
+    /// When `true`, emits `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers for `SharedArrayBuffer`.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) coop_coep: bool,
+    /// When `true`, falls back to `index.html` for non-asset client-side SPA routes.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) spa_fallback: bool,
 }
 
 /// Machine-readable report returned when starting or probing the dev/docs server.
-#[derive(Clone, Debug, Deserialize, Eq, Getter, New, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct DevServerReport {
-    /// Active dev mode (`docs`, `web`, or `native`).
+    /// Active dev mode (`docs`, `web`, `native`, `tui`, `cli`, `harmony`, `wearable`, `miniapp`, `quickapp`).
     pub(crate) mode: String,
     /// Base HTTP URL of the live dev server.
     pub(crate) url: String,
     /// SSE hot-reload stream URL.
     pub(crate) hmr_url: String,
-    /// Dynamic WASM OTA manifest URL.
+    /// Legacy Dynamic WASM OTA manifest compatibility URL.
     pub(crate) ota_manifest_url: String,
     /// Output bundle directory served by the dev server.
     pub(crate) out_dir: String,
@@ -132,6 +169,65 @@ pub struct DevServerReport {
     /// Total generated documentation pages (for Docs mode, `0` otherwise).
     #[get(type(copy))]
     pub(crate) page_count: usize,
+    /// Real v1 OTA signed manifest endpoint URL.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) v1_manifest_url: String,
+    /// Real v1 OTA SSE events endpoint URL.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) v1_events_url: String,
+    /// Health endpoint URL (`/healthz`).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) health_url: String,
+    /// Detected LAN IPv4 v1 OTA manifest URLs reachable from real mobile devices and emulators.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) lan_urls: Vec<String>,
+    /// Active v1 OTA logical project identifier.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) ota_project: String,
+    /// Active v1 OTA release channel name.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) ota_channel: String,
+}
+
+/// Coalescing debounced file-change accumulator preventing redundant rebuild bursts on multi-file saves.
+#[derive(Clone, Debug, Eq, Getter, PartialEq)]
+pub struct DebouncedWatcher {
+    /// Minimum quiet window in milliseconds before flushing accumulated changes.
+    #[get(type(copy))]
+    pub(crate) debounce_ms: u64,
+    /// Accumulated deduplicated file changes waiting for the quiet window to expire.
+    pub(crate) pending: FileChangeSet,
+    /// Timestamp of the most recently recorded filesystem change.
+    pub(crate) last_change_at: Option<Instant>,
+}
+
+/// Deterministic state machine tracking zero-flicker build-before-swap transitions for native targets.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BuildBeforeSwapController {
+    /// Active running process generation (`0` before initial launch).
+    #[get(type(copy))]
+    pub(crate) active_generation: u64,
+    /// Total successful build-then-swap replacements completed.
+    #[get(type(copy))]
+    pub(crate) swap_count: u64,
+    /// Number of failed rebuilds where the previous running app stayed alive.
+    #[get(type(copy))]
+    pub(crate) kept_alive_on_error_count: u64,
+    /// Most recent compiler error recorded when keeping the prior process running.
+    pub(crate) last_error: Option<String>,
+}
+
+/// RAII wrapper ensuring spawned native child processes are terminated and reaped on drop or shutdown.
+#[derive(Debug, Default)]
+pub(crate) struct ChildProcessGuard {
+    /// Active spawned child process handle, if running.
+    pub(crate) child: Option<Child>,
 }
 
 /// Shared concurrent state coordinating SSE reload notifications, OTA bundles, and server shutdown.
@@ -154,10 +250,16 @@ pub struct DevServerHandle {
     pub(crate) address: SocketAddr,
     /// Served output directory path.
     pub(crate) out_dir: PathBuf,
-    /// Active mode label (`docs`, `web`, `native`).
+    /// Active mode label (`docs`, `web`, `native`, `tui`, `cli`, `harmony`, `wearable`, `miniapp`, `quickapp`).
     pub(crate) mode: String,
     /// Initial page count produced during startup build.
     pub(crate) page_count: usize,
+    /// Backing v1 OTA `UpdateStore` mounted inside this dev server.
+    pub(crate) ota_store: UpdateStore,
+    /// Logical v1 OTA project identifier served by this handle.
+    pub(crate) ota_project: String,
+    /// Logical v1 OTA channel name served by this handle.
+    pub(crate) ota_channel: String,
     /// Shared HMR and OTA state hub.
     pub(crate) hub: Arc<HmrHub>,
     /// Background HTTP/SSE/OTA server thread.
@@ -175,9 +277,18 @@ pub(crate) struct HttpServeContext {
     /// Optional base URL prefix stripped from incoming static requests.
     #[get(pub(crate))]
     pub(crate) base_url: String,
-    /// Whether Dynamic WASM OTA endpoints are exposed.
+    /// Whether Dynamic WASM and v1 OTA endpoints are exposed.
     #[get(pub(crate), type(copy))]
     pub(crate) enable_ota: bool,
+    /// Whether `COOP`/`COEP` cross-origin isolation headers are emitted.
+    #[get(pub(crate), type(copy))]
+    pub(crate) coop_coep: bool,
+    /// Whether non-asset 404 routes fall back to `index.html`.
+    #[get(pub(crate), type(copy))]
+    pub(crate) spa_fallback: bool,
+    /// Backing v1 OTA store mounted on `/v1/*` and `/healthz`.
+    #[get(pub(crate))]
+    pub(crate) ota_store: UpdateStore,
     /// Shared HMR and OTA state hub.
     #[get(pub(crate))]
     pub(crate) hub: Arc<HmrHub>,

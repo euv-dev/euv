@@ -13,7 +13,7 @@ pub struct Cli {
     pub(crate) command: Commands,
 }
 
-/// Shared documentation source, output, title, and base URL arguments.
+/// Shared documentation source, output, title, base URL, and WASM site build arguments.
 #[derive(Args, Clone, Debug, Eq, Getter, PartialEq)]
 pub struct DocsBuildArgs {
     /// Optional source project or Markdown directory (defaults to current working directory).
@@ -27,6 +27,21 @@ pub struct DocsBuildArgs {
     /// Optional URL base prefix (for example `/docs`).
     #[arg(long, default_value = "")]
     pub(crate) base: String,
+    /// Build a zero-JS multi-locale WebAssembly documentation site via `euv-docs`.
+    #[arg(long, default_value_t = false)]
+    #[get(type(copy))]
+    pub(crate) wasm: bool,
+    /// Force static HTML site output even when multi-locale frontmatter is detected.
+    #[arg(long, default_value_t = false)]
+    #[get(type(copy))]
+    pub(crate) static_html: bool,
+    /// Optional single-locale filter (`dir`, `prefix`, `lang`, or `label`) for WASM docs builds.
+    #[arg(long)]
+    pub(crate) locale: Option<String>,
+    /// Compile WASM documentation bundles with the optimized release profile.
+    #[arg(long, default_value_t = false)]
+    #[get(type(copy))]
+    pub(crate) release: bool,
 }
 
 /// Shared local HTTP dev server bind, watcher poll interval, and smoke-run arguments.

@@ -44,23 +44,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release -p euv-example -p euv-cli
-          "./target/release/euv-example${{ matrix.ext }}" --headless --software
-          "./target/release/euv${{ matrix.ext }}" doctor
-          mkdir -p "dist/client-${{ matrix.platform }}"
-          cp "target/release/euv-example${{ matrix.ext }}" "dist/client-${{ matrix.platform }}/"
-          cp "target/release/euv${{ matrix.ext }}" "dist/client-${{ matrix.platform }}/"
-          case "${{ matrix.platform }}" in
-            macos)
-              python3 scripts/env/generate-icon.py --icns "dist/client-${{ matrix.platform }}/euv.icns"
-              ;;
-            windows)
-              python scripts/env/generate-icon.py --ico "dist/client-${{ matrix.platform }}/euv.ico"
-              ;;
-            linux)
-              python3 scripts/env/generate-icon.py "dist/client-${{ matrix.platform }}/euv.png" 512
-              ;;
-          esac
+          cargo build --profile cli-fast -p euv-cli
+          "./target/cli-fast/euv${{ matrix.ext }}" build \
+            --target "${{ matrix.platform }}" \
+            --release \
+            --include-cli \
+            --smoke \
+            --out-dir "dist/client-${{ matrix.platform }}"
           ls -lh "dist/client-${{ matrix.platform }}"
 
       - name: Upload ${{ matrix.platform }} client artifact
@@ -87,12 +77,12 @@ jobs:
       - name: Build release Web WASM module
         run: |
           set -euo pipefail
-          RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown --lib -p euv-example
-          mkdir -p dist/web
-          cp target/wasm32-unknown-unknown/release/euv_example.wasm dist/web/euv_example.wasm
-          python3 scripts/env/generate-icon.py dist/web/favicon.png 64
-          python3 scripts/env/generate-icon.py dist/web/apple-touch-icon.png 180
-          cargo run -p euv-cli -- build --target web --release --plan > dist/web/build-plan.json
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target web \
+            --release \
+            --raw-wasm \
+            --out-dir dist/web
           ls -lh dist/web
 
       - name: Upload Web WASM client artifact
@@ -119,8 +109,13 @@ jobs:
       - name: Build signed Release EuvShowcase.app bundle
         run: |
           set -euo pipefail
-          EUV_IOS_SKIP_LAUNCH=1 bash scripts/build/build-ios-sim.sh
-          tar -czf dist/ios/EuvShowcase-ios-sim.tar.gz -C dist/ios EuvShowcase.app
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target ios-sim \
+            --render hardware \
+            --release \
+            --no-launch \
+            --archive dist/ios/EuvShowcase-ios-sim.tar.gz
           ls -lh dist/ios/EuvShowcase-ios-sim.tar.gz
 
       - name: Upload iOS Simulator client artifact

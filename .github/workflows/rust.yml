@@ -119,16 +119,19 @@ jobs:
           targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-unknown-unknown,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
       - name: Check all 7 targets with warnings denied
         run: |
-          for target in aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android wasm32-unknown-unknown x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
-            echo "=== TARGET: $target ==="
-            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --target "$target"
-          done
+          set -euo pipefail
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv check \
+            --target macos,ios,ios-sim,android,web,windows,linux \
+            -p euv-core -p euv -p euv-ui \
+            --deny-warnings
       - name: Run headless smoke, CLI verification, and stress benchmark suite
         run: |
+          set -euo pipefail
           cargo run -p euv-example -- --headless --software
           cargo run -p euv-docs -- --headless
-          cargo run -p euv-cli -- doctor
-          cargo run -p euv-cli -- build --target all --plan
+          ./target/cli-fast/euv doctor
+          ./target/cli-fast/euv build --target all --plan
           bash scripts/bench/stress-bench.sh
           mkdir -p dist/bench
           cargo run --release -p euv-performance -- --json > dist/bench/stress-report.json
@@ -210,9 +213,12 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          bash scripts/build/build-android-apk.sh
-          mkdir -p dist/release-assets
-          cp dist/android/EuvShowcase.apk "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target android \
+            --release \
+            --version "${VERSION}" \
+            --out-file "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
           ls -lh dist/release-assets
       - name: Upload Android release asset
         uses: actions/upload-artifact@v4
@@ -258,30 +264,16 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          STAGE="dist/client-${{ matrix.platform }}"
-          OUT_DIR="dist/release-assets"
           ASSET_NAME="euv-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
-          cargo build --release -p euv-example -p euv-cli
-          mkdir -p "${STAGE}" "${OUT_DIR}"
-          cp "target/release/euv-example${{ matrix.ext }}" "${STAGE}/"
-          cp "target/release/euv${{ matrix.ext }}" "${STAGE}/"
-          case "${{ matrix.platform }}" in
-            macos)
-              python3 scripts/env/generate-icon.py --icns "${STAGE}/euv.icns"
-              ;;
-            windows)
-              python scripts/env/generate-icon.py --ico "${STAGE}/euv.ico"
-              ;;
-            linux)
-              python3 scripts/env/generate-icon.py "${STAGE}/euv.png" 512
-              ;;
-          esac
-          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
-            pwsh -NoProfile -Command "Compress-Archive -Path '${STAGE}/*' -DestinationPath '${OUT_DIR}/${ASSET_NAME}' -Force"
-          else
-            tar -czf "${OUT_DIR}/${ASSET_NAME}" -C "${STAGE}" .
-          fi
-          ls -lh "${OUT_DIR}/${ASSET_NAME}"
+          cargo build --profile cli-fast -p euv-cli
+          "./target/cli-fast/euv${{ matrix.ext }}" build \
+            --target "${{ matrix.platform }}" \
+            --release \
+            --include-cli \
+            --version "${VERSION}" \
+            --out-dir "dist/client-${{ matrix.platform }}" \
+            --archive "dist/release-assets/${ASSET_NAME}"
+          ls -lh "dist/release-assets/${ASSET_NAME}"
       - name: Upload ${{ matrix.platform }} release asset
         uses: actions/upload-artifact@v4
         with:
@@ -309,13 +301,14 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          cargo build --release --target wasm32-unknown-unknown --lib -p euv-example
-          mkdir -p dist/web dist/release-assets
-          cp target/wasm32-unknown-unknown/release/euv_example.wasm dist/web/euv_example.wasm
-          python3 scripts/env/generate-icon.py dist/web/favicon.png 64
-          python3 scripts/env/generate-icon.py dist/web/apple-touch-icon.png 180
-          cargo run -p euv-cli -- build --target web --release --plan > dist/web/build-plan.json
-          tar -czf "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz" -C dist/web .
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target web \
+            --release \
+            --raw-wasm \
+            --version "${VERSION}" \
+            --out-dir dist/web \
+            --archive "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
           ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
       - name: Upload Web WASM release asset
         uses: actions/upload-artifact@v4
@@ -344,9 +337,14 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          EUV_IOS_SKIP_LAUNCH=1 bash scripts/build/build-ios-sim.sh
-          mkdir -p dist/release-assets
-          tar -czf "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz" -C dist/ios EuvShowcase.app
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target ios-sim \
+            --render hardware \
+            --release \
+            --no-launch \
+            --version "${VERSION}" \
+            --archive "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
           ls -lh "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
       - name: Upload iOS Simulator release asset
         uses: actions/upload-artifact@v4

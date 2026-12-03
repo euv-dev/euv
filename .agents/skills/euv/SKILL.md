@@ -36,17 +36,18 @@ metadata:
 
 - **Cross-Theme Interaction, HiDPI Crispness & GPU Shader Precompilation**: Drive interactive hover/press/active colors via `ThemePalette::interaction_colors(InteractionRole, ...)` across all 34 Light/Dark theme pairs without hover border mutations. Thread physical `scale_factor` through text, ECharts tooltips, SVG rasterization, and chart cache keys (`scale_bits`), and re-stroke outer rounded borders after `PopClip`. Precompile all four built-in GPU shaders (`UiUber`, `BackdropBlur`, `Engine3dPbr`, `FluidOceanOptical`) via `precompile_shaders` / `precompile_shaders_async` and `RoutePrewarmer` (`PrewarmWorkKind::PipelineWarmup`) with process-wide PSO caches and Apple Metal `MTLBinaryArchive` persistence.
 - **Zero-Jitter Overlay Chrome, Safe-Area Policy & 3D/Fluid Engines**: Route posture geometry through `EuvChromeLayoutPolicy` (`SideSafeRailStrategy`, `TopSafeHeaderStrategy`, `WatchCompactStrategy`, `BottomFloatingDockStrategy`, `DesktopSidebarStrategy`) and four-sided fullscreen clearance through `resolve_fullscreen_safe_layout`. Keep auto-hiding top/bottom navigation bars out of document flow (`0.00px` layout shift), re-anchor touch drag baselines at scroll boundaries, preserve velocity-history inertia across dropped frames, auto-scroll active sidebar items into viewport (`request_scroll_into_view`, `SIDEBAR_BOTTOM_SPACER_PX = 8.0`), run UE5-aligned dynamic-resolution/TSR 13-axis SAT `OrientedBox3D` + BVH4/BVH8 SIMD in `World3D`, and render pre-baked LUT Beer-Lambert/Snell/Schlick ocean optics with a watertight origami boat on `/water`.
-- **Dual-Track Dynamic OTA (`euv update`) & 36-Target Ecosystem**: Use `euv update serve|stage|publish|push|watch|rollback|status`, `DynamicReleaseRuntime` (`WasmComponent` + `DeclarativeData` dual tracks, HTTP `407` proxy auth, authenticated forward + `/euv-edge` reverse proxy, lock-free `AtomicBool` frame-boundary auto-sync, persistent cache, iOS `euv://hot-update` deep links, Web browser `EventSource` + `fetch`), and maintain full parity across HarmonyOS, 13 MiniApps, QuickApps, 9 smartwatch ecosystems, and 36 `euv-cli` targets.
+- **Dual-Track Dynamic OTA (`euv update`) & Pure-Rust 38-Target CLI (`euv-cli`)**: Use `euv build --target <targets|groups|all> --skip-unavailable --parallel` (with `[profile.cli-fast]` in CI, `euv.toml` config, dynamic `Cargo.toml` versioning, pure-Rust PNG/ICO/ICNS icons, `.tar.gz`/`.zip` archiving, `--raw-wasm`, `--theme-variants`, `--verify`, `--include-cli`, `--smoke`), `euv dev --hot-ota --watch-ota` (unified v1 OTA + build-before-swap + browser error overlay), `euv update init|keygen|build|dev|serve|stage|publish|push|watch|verify|diff|gc|rollback|status`, `euv check --deny-warnings`, `euv docs --wasm`, `euv doctor --fix`, `euv targets`, `euv clean`, `euv completions`, and `euv inspect`. Maintain `DynamicReleaseRuntime` dual tracks (`WasmComponent` + `DeclarativeData`, HTTP `407` proxy auth, forward + `/euv-edge` reverse proxy, lock-free `AtomicBool` sync) across all 38 targets.
 
-5. Keep `euv fmt` layered on `crate-cli`: `euv fmt` runs `crate_cli::execute_unified_fmt` first, then `format_workspace_macros` and `cargo fmt --all`.
+5. Keep `euv fmt` layered on `crate-cli`: `euv fmt` runs `crate_cli::execute_unified_fmt` first, then `format_workspace_macros` and `cargo fmt --all` (forwarding `--manifest-path` for external directories).
 
 ## Mandatory Post-Development Verification & PR Auto-Merge Workflow
 
 Run every formatting, static-analysis, test, and audit gate locally before committing:
 
 ```sh
-cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt --check
+cargo run --profile cli-fast -p euv-cli -- fmt && cargo run --profile cli-fast -p euv-cli -- fmt && cargo run --profile cli-fast -p euv-cli -- fmt --check
 crate fmt && cargo fmt --all -- --check
+cargo clippy -p euv-cli --no-default-features --all-targets -- -D warnings
 cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
 cargo clippy --all-features --workspace --all-targets -- -D warnings
 cargo clippy --manifest-path performance/Cargo.toml --all-targets -- -D warnings
@@ -59,7 +60,7 @@ python3 ~/.agents/skills/rust-standards/scripts/verify_dep_order.py .
 
 ## Release & Auto-Merge Delivery
 
-1. Bump `[workspace.package].version`, internal `[workspace.dependencies]` pins in root `Cargo.toml`, and `scripts/build/build-{android-apk,ios-sim,web,harmony,miniapp,quickapp,wearable}.sh` (`versionName` + `versionCode`).
+1. Bump `[workspace.package].version` and internal `[workspace.dependencies]` pins in root `Cargo.toml` (`euv-cli` resolves workspace versions and `versionCode` dynamically; `scripts/build/build-*.sh` delegate to `euv build`).
 2. Validate English-only commit/PR text (`verify_english_only.py`), commit on a feature branch without `--no-verify`, push, create the PR via `gh pr create`, enable `gh pr merge --auto --squash --delete-branch`, and monitor `gh pr checks --watch` until all CI checks pass and auto-merge completes.
 3. Update `AGENTS.md`, `README.md`, and affected `.agents/skills/*/SKILL.md` (`<= 160` lines, synced with `~/.agents/skills/euv/SKILL.md`) in the same PR.
 

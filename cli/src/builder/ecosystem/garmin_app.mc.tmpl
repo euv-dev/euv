@@ -1,0 +1,104 @@
+import Toybox.Application;
+import Toybox.Application.Storage;
+import Toybox.Attention;
+import Toybox.Graphics;
+import Toybox.Lang;
+import Toybox.System;
+import Toybox.WatchUi;
+
+class EuvWatchView extends WatchUi.View {
+    private var mIsAmbient as Boolean = false;
+    private var mRouteIndex as Number = 0;
+    private var mRoutes as Array<String> = ["Overview", "Reactive", "Charts", "Settings"];
+
+    function initialize() {
+        View.initialize();
+        var saved = Storage.getValue("euv_route_idx");
+        if (saved instanceof Number) {
+            mRouteIndex = (saved as Number) % mRoutes.size();
+        }
+    }
+
+    function stepRoute(delta as Number) as Void {
+        var count = mRoutes.size();
+        mRouteIndex = (mRouteIndex + delta + count) % count;
+        Storage.setValue("euv_route_idx", mRouteIndex);
+        if (Attention has :vibrate) {
+            Attention.vibrate([new Attention.VibeProfile(40, 25)]);
+        }
+        WatchUi.requestUpdate();
+    }
+
+    function onUpdate(dc as Dc) as Void {
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var cx = w / 2;
+        var cy = h / 2;
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
+        dc.clear();
+        if (mIsAmbient) {
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(cx, cy - 12, Graphics.FONT_SMALL, "Euv AOD 1Hz", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.drawText(cx, cy + 16, Graphics.FONT_XTINY, mRoutes[mRouteIndex], Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            return;
+        }
+        dc.setColor(Graphics.COLOR_BLUE, Graphics.COLOR_TRANSPARENT);
+        dc.drawCircle(cx, cy, (w < h ? w : h) / 2 - 4);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy - 26, Graphics.FONT_SMALL, "Euv Studio", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy + 4, Graphics.FONT_MEDIUM, mRoutes[mRouteIndex], Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        var stats = System.getSystemStats();
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy + 36, Graphics.FONT_XTINY, "BAT " + stats.battery.format("%d") + "%", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    function onEnterSleep() as Void {
+        mIsAmbient = true;
+        WatchUi.requestUpdate();
+    }
+
+    function onExitSleep() as Void {
+        mIsAmbient = false;
+        WatchUi.requestUpdate();
+    }
+}
+
+class EuvWatchDelegate extends WatchUi.BehaviorDelegate {
+    private var mView as EuvWatchView;
+
+    function initialize(view as EuvWatchView) {
+        BehaviorDelegate.initialize();
+        mView = view;
+    }
+
+    function onNextPage() as Boolean {
+        mView.stepRoute(1);
+        return true;
+    }
+
+    function onPreviousPage() as Boolean {
+        mView.stepRoute(-1);
+        return true;
+    }
+
+    function onSelect() as Boolean {
+        mView.stepRoute(1);
+        return true;
+    }
+
+    function onBack() as Boolean {
+        return false;
+    }
+}
+
+class EuvWatchApp extends Application.AppBase {
+    function initialize() {
+        AppBase.initialize();
+    }
+
+    function getInitialView() as [Views] or [Views, InputDelegates] {
+        var view = new EuvWatchView();
+        return [view, new EuvWatchDelegate(view)];
+    }
+}

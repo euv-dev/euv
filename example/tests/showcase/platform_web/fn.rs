@@ -327,7 +327,7 @@ fn web_shell_and_core_css_suppress_tap_highlight_blue_overlay() {
     let manifest_dir: &Path = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo_root: &Path = manifest_dir.parent().unwrap();
     let build_web: String =
-        fs::read_to_string(repo_root.join("scripts/build/build-web.sh")).unwrap();
+        fs::read_to_string(repo_root.join("cli/src/builder/web/const.rs")).unwrap();
     assert!(build_web.contains("-webkit-tap-highlight-color:transparent"));
     assert!(build_web.contains("-webkit-touch-callout:none"));
     assert!(build_web.contains("user-select:none"));

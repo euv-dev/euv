@@ -1,0 +1,11 @@
+App({
+  globalData: {
+    active: false
+  },
+  onCreate() {
+    this.globalData.active = true;
+  },
+  onDestroy() {
+    this.globalData.active = false;
+  }
+});

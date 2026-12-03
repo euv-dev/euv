@@ -1,0 +1,73 @@
+export const euvHarmonyCreate: (
+  deviceType: string,
+  widthPx: number,
+  heightPx: number,
+  density: number
+) => number;
+export const euvHarmonyDestroy: (handle: number) => void;
+export const euvHarmonyOnLifecycle: (handle: number, hook: string, payload?: string) => void;
+export const euvHarmonySetAvoidArea: (
+  handle: number,
+  topVp: number,
+  rightVp: number,
+  bottomVp: number,
+  leftVp: number,
+  immersive: boolean
+) => void;
+export const euvHarmonyResize: (
+  handle: number,
+  widthPx: number,
+  heightPx: number,
+  density: number
+) => void;
+export const euvHarmonyOnMemoryLevel: (handle: number, level: number) => void;
+export const euvHarmonyOnConfigUpdate: (
+  handle: number,
+  isDark: boolean,
+  locale: string,
+  density: number,
+  foldStatus: number
+) => void;
+export const euvHarmonyOnKeyboardHeight: (handle: number, heightVp: number) => void;
+export const euvHarmonyTextInput: (handle: number, text: string) => void;
+export const euvHarmonyBackPress: (handle: number) => boolean;
+export const euvHarmonyOnDeviceMotion: (
+  handle: number,
+  gx: number,
+  gy: number,
+  gz: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  wx: number,
+  wy: number,
+  wz: number,
+  timestampNs: number
+) => void;
+export const euvHarmonyOnMouse: (
+  handle: number,
+  action: number,
+  button: number,
+  xPx: number,
+  yPx: number
+) => void;
+export const euvHarmonyOnScroll: (
+  handle: number,
+  deltaX: number,
+  deltaY: number
+) => void;
+export const euvHarmonyOnKey: (
+  handle: number,
+  keyCode: number,
+  isDown: boolean,
+  shift: boolean,
+  ctrl: boolean,
+  alt: boolean,
+  meta: boolean,
+  repeat: boolean
+) => void;
+export const euvHarmonyOnCrown: (handle: number, delta: number) => void;
+export const euvHarmonyOnWindowMode: (handle: number, modeTag: number) => void;
+export const euvHarmonyOnNetwork: (handle: number, statusTag: number) => void;
+export const euvHarmonyDrainHostCommands: (handle: number) => string;
+export const euvHarmonyStepFrame: (handle: number, dtSec: number) => number;

@@ -36,17 +36,17 @@ pub(crate) fn format_euv_macros_if_needed(source: &str) -> Option<(String, usize
     let mut idx: usize = 0;
     let mut count: usize = 0;
     while idx < len {
-        let blue_val: u8 = bytes[idx];
-        if (blue_val == BYTE_SLASH
-            || blue_val == BYTE_DQUOTE
-            || blue_val == BYTE_SQUOTE
-            || blue_val == BYTE_LOWER_R)
+        let current_byte: u8 = bytes[idx];
+        if (current_byte == BYTE_SLASH
+            || current_byte == BYTE_DQUOTE
+            || current_byte == BYTE_SQUOTE
+            || current_byte == BYTE_LOWER_R)
             && let Some(next_idx) = skip_string_or_comment(bytes, idx)
         {
             idx = next_idx;
             continue;
         }
-        if is_ident_start(blue_val) && (idx == 0 || !is_ident_continue(bytes[idx - 1])) {
+        if is_ident_start(current_byte) && (idx == 0 || !is_ident_continue(bytes[idx - 1])) {
             let ident_start: usize = idx;
             let mut ident_end: usize = idx + 1;
             while ident_end < len && is_ident_continue(bytes[ident_end]) {
@@ -157,6 +157,77 @@ pub fn run_unified_base_fmt(target_root: &Path, check: bool) -> io::Result<Unifi
     }
     let runtime: Runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(execute_unified_fmt(target_root, check))
+}
+
+/// Resolves the explicit `Cargo.toml` manifest path for `cargo fmt` when `target_root` is a project directory or manifest file.
+///
+/// # Arguments
+///
+/// - `&Path` - Root directory or file path passed to `euv fmt --path`.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Resolved `Cargo.toml` path if present.
+#[must_use]
+pub fn resolve_cargo_fmt_manifest_path(target_root: &Path) -> Option<PathBuf> {
+    if target_root.is_dir() {
+        let candidate: PathBuf = target_root.join(CARGO_TOML_NAME);
+        return candidate.is_file().then_some(candidate);
+    }
+    if target_root.file_name().and_then(OsStr::to_str) == Some(CARGO_TOML_NAME)
+        && target_root.is_file()
+    {
+        return Some(target_root.to_path_buf());
+    }
+    None
+}
+
+/// Constructs `cargo fmt` arguments forwarding `--manifest-path` to support external directories cleanly.
+///
+/// # Arguments
+///
+/// - `&Path` - Concrete `Cargo.toml` manifest path.
+/// - `bool` - When `true`, appends `-- --check`.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Argument vector passed to `cargo`.
+#[must_use]
+pub fn build_cargo_fmt_args(manifest_path: &Path, check: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        ARG_FMT.to_string(),
+        ARG_MANIFEST_PATH.to_string(),
+        manifest_path.display().to_string(),
+        ARG_FMT_ALL.to_string(),
+    ];
+    if check {
+        args.push(ARG_DOUBLE_DASH.to_string());
+        args.push(ARG_FMT_CHECK.to_string());
+    }
+    args
+}
+
+/// Executes `cargo fmt --manifest-path <path> --all` for `target_root` when a `Cargo.toml` manifest exists.
+///
+/// # Arguments
+///
+/// - `&Path` - Target project directory or manifest path.
+/// - `bool` - When `true`, verifies formatting without modifying files.
+///
+/// # Returns
+///
+/// - `io::Result<Option<CommandRunMetrics>>` - Execution metrics if `Cargo.toml` was found, or `None`.
+pub fn run_cargo_fmt_for_root(
+    target_root: &Path,
+    check: bool,
+) -> io::Result<Option<CommandRunMetrics>> {
+    let Some(manifest_path) = resolve_cargo_fmt_manifest_path(target_root) else {
+        return Ok(None);
+    };
+    let args: Vec<String> = build_cargo_fmt_args(&manifest_path, check);
+    let metrics: CommandRunMetrics =
+        run_command_streaming(BIN_CARGO, &args, manifest_path.parent(), &[], false)?;
+    Ok(Some(metrics))
 }
 
 /// Formats a contiguous slice of `.rs` files in order, returning chunk counters and changed paths.

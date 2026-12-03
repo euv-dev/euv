@@ -58,27 +58,34 @@ locales:
 
 ## Overview
 
-Official CLI for the `euv` native Rust UI framework: 36-target build orchestration (Desktop, Mobile, Web, HarmonyOS App & `harmony-pc` & `harmony-atomic`, 9-ecosystem Wearables incl. `vivo-watch`/`blueos`, `oppo-watch`, `garmin`, `zeppos`, 13 mainstream MiniApps, QuickApp Alliance & Huawei, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|push|watch|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`var!`/`watch!`/`computed!`/`on!`/`emit!`/`state!` macro blocks and workspace `cargo fmt`).
+Official CLI for the `euv` native Rust UI framework: pure-Rust 38-target parallel build & packaging pipeline (Desktop, Mobile, iOS/iPadOS Simulators, Web zero-JS & `--raw-wasm` + `--theme-variants`, HarmonyOS App & `harmony-pc` & `harmony-atomic`, 9-ecosystem Wearables incl. `vivo-watch`/`blueos`, `oppo-watch`, `garmin`, `zeppos`, 13 mainstream MiniApps, QuickApp Alliance & Huawei, TUI/CLI) with dynamic `Cargo.toml` version resolution, `euv.toml` project config, native PNG/ICO/ICNS icon generation, pure-Rust `.tar.gz`/`.zip` archiving, deterministic `euv-release.json` SHA-256 verification, embedded Hyperlane HTTP + SSE dynamic update lifecycle (`euv update init|keygen|build|dev|serve|stage|publish|push|watch|verify|diff|gc|rollback|status`), unified v1 OTA live hot-reload `euv dev` with zero-flicker build-before-swap, multi-locale WASM & static `euv docs`, 25-tool `euv doctor --fix`, `euv targets`, `euv clean`, `euv completions`, `euv inspect`, modern keyless `euv new`, and deterministic `euv fmt` layered on `crate-cli`.
 
 ## Responsibilities & Module Layout
 
-- `fmt` — Layered formatter invoking `crate_cli::execute_unified_fmt` (`.md`, `.yml`/`.yaml`, `.json`, `.toml`, derives, `cargo fmt`) followed by `euv` macro indentation normalization
-- `update_server` — Embedded Hyperlane HTTP + SSE dynamic update server (default feature `update-server`; opt out via `--no-default-features`) serving manifest negotiation, HTTP `Range` content-addressed blobs, and `Last-Event-ID` SSE replay
-- `build` / `dev` / `docs` — 36-target platform orchestration (`harmony`, `harmony-pc`, `harmony-atomic`, `wearos`, `watchos`, `harmony-wearable`, `vela`, `vivo-watch`/`blueos`/`vivo`, `oppo-watch`/`oppo`, `garmin`, `zeppos`/`amazfit`, `wearable`, `wechat`, `alipay`, `douyin`, `baidu`, `qq`, `kuaishou`, `jd`, `xhs`, `dingtalk`, `feishu`, `taobao`, `meituan`, `quickapp`, `quickapp-alliance`, `quickapp-huawei`, `tui`, `cli`, etc.), live SSE hot-reload server, and zero-JS static documentation bundling
-- `doctor` / `new` — Cross-platform toolchain verification and project scaffolding
+- `builder` (`archive`, `icon`, `web`, `desktop`, `android`, `apple`, `ecosystem`, `pipeline`) — Zero-Python, pure-Rust multi-platform build, native packaging, icon encoding, `.tar.gz`/`.zip` archiving, release manifest verification, AI-schema stripping gates, and bounded `--parallel` / `--skip-unavailable` orchestration
+- `config` & `platform` — Zero-dependency `euv.toml` manifest parser, dynamic `Cargo.toml`/`Cargo.lock` metadata resolver, 38-target `HostCapabilityProbe` readiness matrix, and target group expansion (`desktop`, `mobile`, `apple`, `terminal`, `harmony-all`, `wearables`, `miniapps`, `quickapps`, `all`)
+- `hot` & `update_server` — Unified v1 OTA + SSE hot-reload dev server (`--hot-ota`, `--watch-ota`, `--coop-coep`, build-before-swap, error overlay, LAN URLs) and Hyperlane HTTP + SSE update lifecycle (`init`, `keygen`, `build`, `dev`, `serve`, `stage`, `publish`, `push`, `watch`, `verify`, `diff`, `gc`, `rollback`, `status`, `/healthz`, `If-None-Match` `304`)
+- `dx` (`output`, `scaffold`, `doctor`, `clean`, `completions`, `inspect`) — Aligned `TerminalTable` output, live TTY streaming, keyless `style!`/`view!` templates (`app`, `web`, `dynamic-widget`, `docs`), 25-tool doctor with `--fix`, cache cleaner, 4-shell tab completions, and live `DevAutomationBridge` / `dist/` manifest auditing
+- `fmt` — Layered formatter invoking `crate_cli::execute_unified_fmt` (`.md`, `.yml`/`.yaml`, `.json`, `.toml`, derives, `cargo fmt` with `--manifest-path`) followed by `euv` macro indentation normalization
 
 ## Installation & Usage
 
 ```sh
 cargo install euv-cli
-euv doctor
+euv doctor --targets
+euv targets
+euv build --target all --skip-unavailable --parallel
+euv build --target web --release --verify
+euv dev --target web --hot-ota
+euv completions zsh
 euv fmt --check
 ```
 
 ## Verification
 
 ```sh
-cargo run -p euv-cli -- fmt --check
+cargo run --profile cli-fast -p euv-cli -- fmt --check
+cargo clippy -p euv-cli --no-default-features --all-targets -- -D warnings
 cargo clippy -p euv-cli --all-features --all-targets -- -D warnings
 cargo test -p euv-cli --all-features
 ```
