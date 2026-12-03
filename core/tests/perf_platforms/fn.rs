@@ -267,9 +267,20 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
 fn qa_round1_ultrawide_camera_fov_and_gpu_scene_pass_builders() {
     let fov_16_9: f32 = Camera3D::effective_vertical_fov_rad(56.0, 16.0 / 9.0);
     let fov_32_9: f32 = Camera3D::effective_vertical_fov_rad(56.0, 32.0 / 9.0);
+    let fov_ultra: f32 = Camera3D::effective_vertical_fov_rad(56.0, 6.69);
     assert!(fov_32_9 < fov_16_9);
+    assert!(fov_ultra.to_degrees() >= 41.9);
     let horiz_half_tan: f32 = (fov_32_9 * 0.5).tan() * (32.0 / 9.0);
     assert!(horiz_half_tan <= 1.66);
+    #[cfg(target_os = "macos")]
+    {
+        let cache: &MetalSharedPipelineCache =
+            init_apple_metal_shared_cache(GraphicsBackend::Metal);
+        assert_ne!(cache.scene_ocean_pipeline, 0);
+        assert_ne!(cache.scene_boat_pipeline, 0);
+        assert_ne!(cache.scene_3d_sky_pipeline, 0);
+        assert_ne!(cache.scene_3d_mesh_pipeline, 0);
+    }
     let solver: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
     solver.capture_snapshot_into(&mut snap);
@@ -296,6 +307,16 @@ fn qa_round1_ultrawide_camera_fov_and_gpu_scene_pass_builders() {
     );
     assert!(!pass3d.get_instances().is_empty());
     assert_eq!(pass3d.get_target_width(), 1280);
+    let has_road_detail: bool = pass3d
+        .get_instances()
+        .iter()
+        .any(|inst: &GpuWorld3dInstance| (inst.get_model()[15] - 1.0).abs() < 0.01);
+    let has_facade_detail: bool = pass3d
+        .get_instances()
+        .iter()
+        .any(|inst: &GpuWorld3dInstance| (inst.get_model()[15] - 2.0).abs() < 0.01);
+    assert!(has_road_detail);
+    assert!(has_facade_detail);
 }
 
 #[test]

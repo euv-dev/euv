@@ -470,6 +470,10 @@ impl WebPlatform {
                         last_telemetry: WebPresentTelemetry::default(),
                         resize_observer: None,
                         tiled_canvases: Vec::new(),
+                        cached_glyph_r8_atlas: None,
+                        cached_glyph_r8_rev: 0,
+                        cached_image_rgba8_atlas: None,
+                        cached_image_rgba8_rev: 0,
                     };
                     let uploaded: Option<u64> =
                         web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
@@ -1035,6 +1039,10 @@ impl PlatformBackend for WebPlatform {
                 },
                 resize_observer: None,
                 tiled_canvases: Vec::new(),
+                cached_glyph_r8_atlas: None,
+                cached_glyph_r8_rev: 0,
+                cached_image_rgba8_atlas: None,
+                cached_image_rgba8_rev: 0,
             },
         );
         Ok(state)

@@ -2672,6 +2672,8 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
                 WEB_ATTR_DATA_TILED,
                 &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
             ));
+        } else {
+            drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -2767,8 +2769,28 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         if app.adaptive_switch_mode() != desired_mode {
             app.set_adaptive_switch_mode(desired_mode);
         }
-        let hash: u64 = app
-            .step_game_frame(dt_secs)
+        let step_stats: Option<FrameStats> = app.step_game_frame(dt_secs).ok();
+        if let Some(stats) = step_stats {
+            let live_path: ShowcaseWebPresentationPath = if stats.get_gpu_direct_draw() {
+                ShowcaseWebPresentationPath::GpuDirect
+            } else if stats.get_active_mode() == RenderMode::Software {
+                ShowcaseWebPresentationPath::Canvas2d
+            } else {
+                ShowcaseWebPresentationPath::GpuUpload
+            };
+            WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+                if let Ok(mut coord_mut) = cell.try_borrow_mut()
+                    && coord_mut.get_active().get_path() != live_path
+                {
+                    coord_mut.get_mut_active().set_path(live_path);
+                    coord_mut
+                        .get_mut_active()
+                        .set_context_family(live_path.context_family());
+                    coord_mut.set_cpu_mirror_active(live_path.uses_cpu_mirror());
+                }
+            });
+        }
+        let hash: u64 = step_stats
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0);
         let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();
@@ -2818,6 +2840,8 @@ pub fn euv_example_web_start() -> u64 {
                 WEB_ATTR_DATA_TILED,
                 &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
             ));
+        } else {
+            drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -2864,8 +2888,28 @@ pub fn euv_example_web_start() -> u64 {
                 },
                 (),
             );
-            let hash: u64 = app
-                .step_frame()
+            let init_stats: Option<FrameStats> = app.step_frame().ok();
+            if let Some(stats) = init_stats {
+                let live_path: ShowcaseWebPresentationPath = if stats.get_gpu_direct_draw() {
+                    ShowcaseWebPresentationPath::GpuDirect
+                } else if stats.get_active_mode() == RenderMode::Software {
+                    ShowcaseWebPresentationPath::Canvas2d
+                } else {
+                    ShowcaseWebPresentationPath::GpuUpload
+                };
+                WEB_DUAL_CANVAS_COORDINATOR.with(
+                    |cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
+                        if let Ok(mut coord_mut) = cell.try_borrow_mut() {
+                            coord_mut.get_mut_active().set_path(live_path);
+                            coord_mut
+                                .get_mut_active()
+                                .set_context_family(live_path.context_family());
+                            coord_mut.set_cpu_mirror_active(live_path.uses_cpu_mirror());
+                        }
+                    },
+                );
+            }
+            let hash: u64 = init_stats
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
             let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();

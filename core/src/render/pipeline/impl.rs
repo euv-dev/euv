@@ -1184,7 +1184,10 @@ impl Renderer {
             ActiveRenderBackend::Hardware(hw) if !hw.get_enable_readback()
         ) && matches!(
             backend,
-            GraphicsBackend::Metal | GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs
+            GraphicsBackend::Metal
+                | GraphicsBackend::WebGl2
+                | GraphicsBackend::WebGpu
+                | GraphicsBackend::OpenGlEs
         );
         display_list.set_direct_gpu_scene_enabled(direct_scene_ok);
         PaintPass::build_retained(

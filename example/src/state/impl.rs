@@ -5703,6 +5703,7 @@ impl GameScene for DemoOpenWorld3DScene {
             && self.get_cached_quality() == quality
             && self.get_cached_alpha_milli() == alpha_milli;
         let mut blitted_pooled: bool = false;
+        let mut direct_gpu_submitted: bool = false;
         let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();
         if ctx.is_direct_gpu_active() {
             #[cfg(not(target_arch = "wasm32"))]
@@ -5744,6 +5745,16 @@ impl GameScene for DemoOpenWorld3DScene {
                     })
             };
             if let Some(scene_pass) = scene_pass_opt {
+                let inst_count: usize = scene_pass.get_instances().len();
+                let batch_count: usize = scene_pass.get_draw_batches().len();
+                let tri_count: usize = scene_pass
+                    .get_draw_batches()
+                    .iter()
+                    .map(|range: &GpuWorld3dMeshRange| {
+                        ((range.get_vertex_count() as usize) / 3)
+                            .saturating_mul(range.get_instance_count() as usize)
+                    })
+                    .sum();
                 ctx.submit_gpu_scene_pass(
                     dst_rect,
                     DirectGpuScenePass::World3d(Box::new(scene_pass)),
@@ -5756,11 +5767,15 @@ impl GameScene for DemoOpenWorld3DScene {
                 let last_stats: &mut RenderStats3D = self.get_mut_renderer().get_mut_last_stats();
                 last_stats.set_render_width(vw);
                 last_stats.set_render_height(vh);
+                last_stats.set_visible_objects(inst_count);
+                last_stats.set_instanced_batches(batch_count);
+                last_stats.set_triangles_drawn(tri_count);
                 let hud_rev: u64 = self.get_gpu_target().get_hud_revision();
                 let target: &mut GpuCompositeTarget = self.get_mut_gpu_target();
                 target.set_presented_world_revision(world_rev);
                 target.set_presented_hud_revision(hud_rev);
                 blitted_pooled = true;
+                direct_gpu_submitted = true;
             }
         } else if gpu_handle.is_valid() && ctx.composite_gpu_texture(dst_rect, gpu_handle) {
             let _: Option<GpuCompositeDescriptor> = self
@@ -5866,7 +5881,25 @@ impl GameScene for DemoOpenWorld3DScene {
         let compact_hud: bool = size.get_width() < 520.0;
         let render_ms: f32 = self.get_last_render_ms();
         let rays_k: f32 = (stats.get_rays_traced() as f32) * 0.001;
-        let hud_text: String = if compact_hud {
+        let tris_k: f32 = (stats.get_triangles_drawn() as f32) * 0.001;
+        let hud_text: String = if direct_gpu_submitted {
+            if compact_hud {
+                format!(
+                    "{fps:.0} FPS · GPU {}x{} · {render_ms:.2}ms · {tris_k:.1}k tris",
+                    stats.get_render_width(),
+                    stats.get_render_height(),
+                )
+            } else {
+                format!(
+                    "{fps:.0} FPS · GPU PBR {:?} · {}x{} · {render_ms:.2}ms · {} inst · {} draws · {tris_k:.1}k tris · Exp {exp_val:.2}",
+                    quality.get_preset(),
+                    stats.get_render_width(),
+                    stats.get_render_height(),
+                    stats.get_visible_objects(),
+                    stats.get_instanced_batches(),
+                )
+            }
+        } else if compact_hud {
             format!(
                 "{fps:.0} FPS · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays",
                 stats.get_render_width(),

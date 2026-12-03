@@ -4633,7 +4633,7 @@ impl World3D {
         let blend_alpha: f32 = alpha.clamp(0.0, 1.0);
         let prev_snap: &World3DSnapshot = snapshots.get_prev_state();
         let curr_snap: &World3DSnapshot = snapshots.get_curr_state();
-        let interp_cam: Camera3D = if curr_snap.get_camera_cut() {
+        let mut interp_cam: Camera3D = if curr_snap.get_camera_cut() {
             curr_snap.get_camera()
         } else {
             prev_snap
@@ -4641,6 +4641,13 @@ impl World3D {
                 .lerp(curr_snap.get_camera(), blend_alpha)
         };
         let aspect: f32 = (target_width.max(1) as f32) / (target_height.max(1) as f32);
+        if aspect > 3.5 {
+            let pull_back: f32 = ((aspect - 3.5) * 0.42).min(1.6);
+            let shifted_pos: Vec3 = interp_cam
+                .get_position()
+                .sub(interp_cam.forward().scale(pull_back));
+            interp_cam.set_position(shifted_pos);
+        }
         let view_proj_mat: Mat4 = if let Some(cam_idx) = self.active_scene_camera_index()
             && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
         {
@@ -4728,8 +4735,15 @@ impl World3D {
                     mat.get_emissive(),
                 )
             };
+            let mut model_elems: [f32; 16] = tr.to_mat4().get_elements();
+            model_elems[15] = match mat.get_surface_detail() {
+                SurfaceDetailMode::None => 0.0,
+                SurfaceDetailMode::RoadSurface => 1.0,
+                SurfaceDetailMode::ArchitecturalFacade => 2.0,
+                SurfaceDetailMode::OceanWater => 3.0,
+            };
             per_mesh[mesh_id].push(GpuWorld3dInstance::new(
-                tr.to_mat4().get_elements(),
+                model_elems,
                 [
                     albedo.get_x(),
                     albedo.get_y(),

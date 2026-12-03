@@ -2774,13 +2774,13 @@ fn metal_encode_gpu_scene_pass(
     let sel: &MetalSelectors = cached_metal_selectors();
     let (req_w, req_h, needs_depth): (u32, u32, bool) = match scene_pass {
         DirectGpuScenePass::OceanFluid(ocean) => (
-            ocean.get_target_width().clamp(64, 8192),
-            ocean.get_target_height().clamp(64, 8192),
+            ocean.get_target_width().clamp(64, 16384),
+            ocean.get_target_height().clamp(64, 16384),
             false,
         ),
         DirectGpuScenePass::World3d(world) => (
-            world.get_target_width().clamp(64, 8192),
-            world.get_target_height().clamp(64, 8192),
+            world.get_target_width().clamp(64, 16384),
+            world.get_target_height().clamp(64, 16384),
             true,
         ),
     };

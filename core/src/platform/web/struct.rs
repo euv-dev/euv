@@ -141,6 +141,10 @@ pub(crate) struct WebGl2InstancedPipeline {
     pub(crate) blur_dims: (u32, u32),
     /// Lazily compiled hardware GPU Ocean and 3D PBR offscreen scene pipeline.
     pub(crate) scene_gl: Option<WebGl2ScenePipeline>,
+    /// Latest window-level R8 glyph atlas revision synchronized into this context's `TEXTURE0`.
+    pub(crate) synced_glyph_r8_rev: u64,
+    /// Latest window-level RGBA8 image atlas revision synchronized into this context's `TEXTURE2`.
+    pub(crate) synced_image_rgba8_rev: u64,
 }
 
 /// Borrowed uniform location bundle passed to `web_draw_gl2_direct_batches`.
@@ -446,6 +450,24 @@ pub struct WebWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) tiled_canvases: Vec<WebGl2TileCanvas>,
+    /// Latest full R8 glyph atlas snapshot cached for seeding newly created tiled or returning main WebGL2 contexts.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_glyph_r8_atlas: Option<DirectGpuAtlasUpload>,
+    /// Monotonic revision counter incremented whenever `cached_glyph_r8_atlas` updates.
+    #[get(type(copy))]
+    pub(crate) cached_glyph_r8_rev: u64,
+    /// Latest full RGBA8 image atlas snapshot cached for seeding newly created tiled or returning main WebGL2 contexts.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_image_rgba8_atlas: Option<DirectGpuAtlasUpload>,
+    /// Monotonic revision counter incremented whenever `cached_image_rgba8_atlas` updates.
+    #[get(type(copy))]
+    pub(crate) cached_image_rgba8_rev: u64,
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.

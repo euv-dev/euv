@@ -1086,16 +1086,23 @@ pub(crate) fn render_scatter_series(
             (red_val + 6.0).max(10.0),
         ));
     }
-    for (label_rect, label_text) in pending_labels {
-        draw_label(
-            display_list,
-            label_rect,
-            label_text,
-            9.5,
-            FontWeight::Medium,
-            TextAlign::Center,
-            label_col,
-        );
+    if !pending_labels.is_empty()
+        && let Ok(mut overlay_dl) = ctx.get_annotation_overlay().try_borrow_mut()
+    {
+        let vis_clip: Rect = ctx.get_visible_clip();
+        overlay_dl.push(DrawCommand::PushClip(vis_clip));
+        for (label_rect, label_text) in pending_labels {
+            draw_label(
+                &mut overlay_dl,
+                label_rect,
+                label_text,
+                9.5,
+                FontWeight::Medium,
+                TextAlign::Center,
+                label_col,
+            );
+        }
+        overlay_dl.push(DrawCommand::PopClip);
     }
     render_cartesian_annotations(
         display_list,

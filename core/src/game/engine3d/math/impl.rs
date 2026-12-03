@@ -1660,9 +1660,10 @@ impl Camera3D {
         let base_rad: f32 = base_fov_deg.clamp(15.0, 115.0).to_radians();
         let safe_aspect: f32 = aspect.max(0.1);
         let base_tan_half_v: f32 = (base_rad * 0.5).tan();
+        let min_tan_half_v: f32 = (42.0_f32.to_radians() * 0.5).tan().min(base_tan_half_v);
         let max_tan_half_h: f32 = 1.65;
         let effective_tan_half_v: f32 = if base_tan_half_v * safe_aspect > max_tan_half_h {
-            (max_tan_half_h / safe_aspect).max(0.14)
+            (max_tan_half_h / safe_aspect).max(min_tan_half_v)
         } else {
             base_tan_half_v
         };

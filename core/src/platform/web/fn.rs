@@ -926,6 +926,8 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
         blur_full_tex: None,
         blur_dims: (0, 0),
         scene_gl: None,
+        synced_glyph_r8_rev: 0,
+        synced_image_rgba8_rev: 0,
     })
 }
 
@@ -2014,6 +2016,7 @@ fn web_execute_gl2_scene_pass(
         scene.scene_dims = (req_w, req_h);
     }
     gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(&scene.scene_fbo));
+    gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
     gl.viewport(0, 0, req_w as i32, req_h as i32);
     match pass {
         DirectGpuScenePass::OceanFluid(ocean) => {
@@ -2112,6 +2115,12 @@ fn web_execute_gl2_scene_pass(
                 // SAFETY: `raw` remains valid during synchronous `bufferSubData`.
                 let view: Uint8Array = unsafe { Uint8Array::view(raw) };
                 gl.enable(WebGl2RenderingContext::BLEND);
+                gl.blend_func_separate(
+                    WebGl2RenderingContext::SRC_ALPHA,
+                    WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+                    WebGl2RenderingContext::ONE,
+                    WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+                );
                 gl.use_program(Some(&scene.boat_program));
                 gl.bind_vertex_array(Some(&scene.boat_vao));
                 gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&scene.boat_vbo));
@@ -2412,6 +2421,8 @@ fn web_sync_gl2_image_rgba8_atlas(
 /// - `&GpuFrameSubmission` - Direct-GPU frame payload.
 /// - `(i32, i32)` - Active drawing buffer `(draw_w, draw_h)` in physical pixels.
 /// - `(f32, f32)` - Physical pixel origin `(tile_origin_x, tile_origin_y)` of this surface slice.
+/// - `(Option<&DirectGpuAtlasUpload>, u64, bool)` - Cached window R8 glyph atlas snapshot, revision, and incoming-frame flag.
+/// - `(Option<&DirectGpuAtlasUpload>, u64, bool)` - Cached window RGBA8 image atlas snapshot, revision, and incoming-frame flag.
 ///
 /// # Returns
 ///
@@ -2422,24 +2433,44 @@ fn web_draw_gl2_instanced_on_surface(
     submission: &GpuFrameSubmission,
     draw_dims: (i32, i32),
     tile_origin: (f32, f32),
+    glyph_cache: (Option<&DirectGpuAtlasUpload>, u64, bool),
+    image_cache: (Option<&DirectGpuAtlasUpload>, u64, bool),
 ) -> (usize, u32) {
     let (draw_w, draw_h): (i32, i32) = draw_dims;
     let (tile_ox, tile_oy): (f32, f32) = tile_origin;
-    if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref() {
-        web_sync_gl2_glyph_r8_atlas(
-            gl,
-            pipe,
-            glyph_atlas,
-            submission.get_glyph_dirty_rects().as_slice(),
-        );
+    let (glyph_snap, glyph_rev, glyph_incoming): (Option<&DirectGpuAtlasUpload>, u64, bool) =
+        glyph_cache;
+    let (image_snap, image_rev, image_incoming): (Option<&DirectGpuAtlasUpload>, u64, bool) =
+        image_cache;
+    if glyph_rev > 0
+        && pipe.synced_glyph_r8_rev != glyph_rev
+        && let Some(glyph_atlas) = glyph_snap
+    {
+        let incremental_ok: bool = glyph_incoming
+            && pipe.synced_glyph_r8_rev > 0
+            && pipe.synced_glyph_r8_rev.wrapping_add(1) == glyph_rev;
+        let dirty_slice: &[PixelDirtyRect] = if incremental_ok {
+            submission.get_glyph_dirty_rects().as_slice()
+        } else {
+            &[]
+        };
+        web_sync_gl2_glyph_r8_atlas(gl, pipe, glyph_atlas, dirty_slice);
+        pipe.synced_glyph_r8_rev = glyph_rev;
     }
-    if let Some(image_atlas) = submission.image_atlas_rgba8_ref() {
-        web_sync_gl2_image_rgba8_atlas(
-            gl,
-            pipe,
-            image_atlas,
-            submission.get_image_dirty_rects().as_slice(),
-        );
+    if image_rev > 0
+        && pipe.synced_image_rgba8_rev != image_rev
+        && let Some(image_atlas) = image_snap
+    {
+        let incremental_ok: bool = image_incoming
+            && pipe.synced_image_rgba8_rev > 0
+            && pipe.synced_image_rgba8_rev.wrapping_add(1) == image_rev;
+        let dirty_slice: &[PixelDirtyRect] = if incremental_ok {
+            submission.get_image_dirty_rects().as_slice()
+        } else {
+            &[]
+        };
+        web_sync_gl2_image_rgba8_atlas(gl, pipe, image_atlas, dirty_slice);
+        pipe.synced_image_rgba8_rev = image_rev;
     }
     let mut active_scene_tex: Option<WebGlTexture> = None;
     if let Some(scene_pass) = submission.gpu_scene_pass_ref() {
@@ -2682,11 +2713,35 @@ pub(crate) fn web_draw_gl2_instanced_submission(
         gl2,
         gl2_instanced,
         tiled_canvases,
+        cached_glyph_r8_atlas,
+        cached_glyph_r8_rev,
+        cached_image_rgba8_atlas,
+        cached_image_rgba8_rev,
         ..
     } = rec;
     let (Some(gl), Some(pipe)) = (gl2.as_ref(), gl2_instanced.as_mut()) else {
         return Ok(None);
     };
+    let glyph_incoming: bool = submission.glyph_atlas_r8_ref().is_some();
+    if let Some(atlas) = submission.glyph_atlas_r8_ref() {
+        *cached_glyph_r8_atlas = Some(atlas.clone());
+        *cached_glyph_r8_rev = cached_glyph_r8_rev.wrapping_add(1).max(1);
+    }
+    let image_incoming: bool = submission.image_atlas_rgba8_ref().is_some();
+    if let Some(atlas) = submission.image_atlas_rgba8_ref() {
+        *cached_image_rgba8_atlas = Some(atlas.clone());
+        *cached_image_rgba8_rev = cached_image_rgba8_rev.wrapping_add(1).max(1);
+    }
+    let glyph_cache: (Option<&DirectGpuAtlasUpload>, u64, bool) = (
+        cached_glyph_r8_atlas.as_ref(),
+        *cached_glyph_r8_rev,
+        glyph_incoming,
+    );
+    let image_cache: (Option<&DirectGpuAtlasUpload>, u64, bool) = (
+        cached_image_rgba8_atlas.as_ref(),
+        *cached_image_rgba8_rev,
+        image_incoming,
+    );
     let req_w: u32 = submission.get_width().max(1);
     let req_h: u32 = submission.get_height().max(1);
     let max_single_dim: u32 = pipe.max_tex_dim.clamp(256, WEB_TILED_BLIT_CHUNK_DIM);
@@ -2718,6 +2773,8 @@ pub(crate) fn web_draw_gl2_instanced_submission(
                 submission,
                 (draw_w, draw_h),
                 (0.0, 0.0),
+                glyph_cache,
+                image_cache,
             );
             return Ok(Some((draws, prims)));
         }
@@ -2784,6 +2841,8 @@ pub(crate) fn web_draw_gl2_instanced_submission(
             submission,
             (draw_w, draw_h),
             (tile.get_physical_x() as f32, tile.get_physical_y() as f32),
+            glyph_cache,
+            image_cache,
         );
         total_draws = total_draws.saturating_add(draws);
         total_prims = total_prims.saturating_add(prims);
