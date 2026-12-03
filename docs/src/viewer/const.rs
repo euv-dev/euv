@@ -217,3 +217,5 @@ pub(crate) const WEB_PROP_CLIPBOARD_DATA: &str = "clipboardData";
 pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_DOCS_WAKE: &str = "__euvDocsWake";

@@ -6,12 +6,25 @@ function createQuickAppBridge(services, wasmGlue) {
     page: null,
     canvas: null,
     ctx: null,
+    gl: null,
+    glProgram: null,
+    glVao: null,
+    glTexture: null,
+    glTexW: 0,
+    glTexH: 0,
     imgData: null,
     imgW: 0,
     imgH: 0,
+    rgbaBuf: null,
+    rgbaPtr: 0,
+    rgbaLen: 0,
+    rgbaView: null,
+    u8View: null,
     wasmApi: null,
     wasmMemory: null,
     running: false,
+    rafArmed: false,
+    lastTickTs: 0,
     rafId: 0,
     rafIsTimeout: false,
     metrics: {
@@ -152,6 +165,109 @@ function createQuickAppBridge(services, wasmGlue) {
     return [];
   }
 
+  function getCachedRgbaView(ptr, len) {
+    const buf = state.wasmMemory.buffer;
+    if (state.rgbaView && state.rgbaBuf === buf && state.rgbaPtr === ptr && state.rgbaLen === len) {
+      return state.rgbaView;
+    }
+    state.rgbaBuf = buf;
+    state.rgbaPtr = ptr;
+    state.rgbaLen = len;
+    state.rgbaView = new Uint8ClampedArray(buf, ptr, len);
+    state.u8View = new Uint8Array(buf, ptr, len);
+    return state.rgbaView;
+  }
+
+  function initWebGl2(canvas) {
+    if (!canvas || typeof canvas.getContext !== 'function') return false;
+    let gl = null;
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false
+      });
+    } catch (_e) {
+      gl = null;
+    }
+    if (!gl || typeof gl.drawArraysInstanced !== 'function' || typeof gl.texStorage2D !== 'function') {
+      return false;
+    }
+    const vsSrc = '#version 300 es\nconst vec2 P[6]=vec2[6](vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(-1.0,1.0),vec2(1.0,-1.0),vec2(1.0,1.0),vec2(-1.0,1.0));\nout vec2 v_uv;\nvoid main(){vec2 p=P[gl_VertexID];v_uv=vec2(p.x*0.5+0.5,0.5-p.y*0.5);gl_Position=vec4(p,0.0,1.0);}';
+    const fsSrc = '#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 o_col;\nvoid main(){o_col=texture(u_tex,v_uv);}';
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(vs, vsSrc);
+    gl.compileShader(vs);
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return false;
+    }
+    state.gl = gl;
+    state.glProgram = prog;
+    state.glVao = gl.createVertexArray();
+    state.glTexture = null;
+    state.glTexW = 0;
+    state.glTexH = 0;
+    return true;
+  }
+
+  function blitFrameWebGl2(pw, ph, dx, dy, dw, dh) {
+    const gl = state.gl;
+    if (!gl || !state.glProgram || !state.u8View) return false;
+    if (!state.glTexture || state.glTexW !== pw || state.glTexH !== ph) {
+      if (state.glTexture) gl.deleteTexture(state.glTexture);
+      state.glTexture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, pw, ph);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+      state.glTexW = pw;
+      state.glTexH = ph;
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+      } else {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, pw);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, dx);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, dy);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, dx, dy, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      }
+    }
+    gl.viewport(0, 0, pw, ph);
+    gl.useProgram(state.glProgram);
+    gl.bindVertexArray(state.glVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+    return true;
+  }
+
   function ensureImageData(pw, ph) {
     if (state.imgData && state.imgW === pw && state.imgH === ph) return state.imgData;
     if (state.ctx && typeof state.ctx.createImageData === 'function') {
@@ -167,7 +283,7 @@ function createQuickAppBridge(services, wasmGlue) {
   }
 
   function blitFrame(forceFull) {
-    if (!state.wasmApi || !state.wasmMemory || !state.ctx || !state.canvas) return false;
+    if (!state.wasmApi || !state.wasmMemory || !state.canvas || (!state.gl && !state.ctx)) return false;
     const ptr = state.wasmApi.euv_host_framebuffer_ptr();
     const len = state.wasmApi.euv_host_framebuffer_len();
     const pw = state.wasmApi.euv_host_framebuffer_width();
@@ -180,7 +296,10 @@ function createQuickAppBridge(services, wasmGlue) {
     const dw = forceFull ? pw : state.wasmApi.euv_host_dirty_w();
     const dh = forceFull ? ph : state.wasmApi.euv_host_dirty_h();
     if (!dw || !dh) return false;
-    const rgba = new Uint8ClampedArray(state.wasmMemory.buffer, ptr, len);
+    const rgba = getCachedRgbaView(ptr, len);
+    if (state.gl) {
+      return blitFrameWebGl2(pw, ph, dx, dy, dw, dh);
+    }
     const imgData = ensureImageData(pw, ph);
     if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
       imgData.data.set(rgba);
@@ -196,6 +315,14 @@ function createQuickAppBridge(services, wasmGlue) {
       state.ctx.putImageData(imgData, 0, 0, dx, dy, dw, dh);
     }
     return true;
+  }
+
+  function hostNeedsFrame() {
+    if (!state.wasmApi) return false;
+    if (typeof state.wasmApi.euv_host_needs_frame === 'function') {
+      return Boolean(state.wasmApi.euv_host_needs_frame());
+    }
+    return false;
   }
 
   function stepNow(dtSecs, forceRender) {
@@ -216,23 +343,39 @@ function createQuickAppBridge(services, wasmGlue) {
     }
   }
 
+  function frameTick(ts) {
+    state.rafArmed = false;
+    state.rafId = 0;
+    if (!state.running) return;
+    const now = typeof ts === 'number' && ts > 0 ? ts : Date.now();
+    const dt = state.lastTickTs > 0 ? Math.min(0.05, Math.max(0.002, (now - state.lastTickTs) / 1000)) : (1 / 60);
+    state.lastTickTs = now;
+    const rendered = stepNow(dt, false);
+    if (state.running && (rendered || hostNeedsFrame())) {
+      state.rafArmed = true;
+      scheduleNextFrame(frameTick);
+    } else {
+      state.lastTickTs = 0;
+    }
+  }
+
+  function wakeLoop() {
+    if (!state.running || !state.canvas || state.rafArmed) return;
+    state.rafArmed = true;
+    state.lastTickTs = 0;
+    scheduleNextFrame(frameTick);
+  }
+
   function startLoop() {
-    if (state.running || !state.canvas) return;
+    if (!state.canvas) return;
     state.running = true;
-    let lastTs = 0;
-    const tick = (ts) => {
-      if (!state.running) return;
-      const now = typeof ts === 'number' && ts > 0 ? ts : Date.now();
-      const dt = lastTs > 0 ? Math.min(0.05, Math.max(0.002, (now - lastTs) / 1000)) : (1 / 60);
-      lastTs = now;
-      stepNow(dt, false);
-      if (state.running) scheduleNextFrame(tick);
-    };
-    scheduleNextFrame(tick);
+    wakeLoop();
   }
 
   function stopLoop() {
     state.running = false;
+    state.rafArmed = false;
+    state.lastTickTs = 0;
     if (!state.rafId) return;
     if (state.rafIsTimeout) clearTimeout(state.rafId);
     else if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId);
@@ -242,7 +385,10 @@ function createQuickAppBridge(services, wasmGlue) {
   async function mount(page, canvas, deviceInfo) {
     state.page = page;
     state.canvas = canvas;
-    state.ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    state.gl = null;
+    state.ctx = initWebGl2(canvas)
+      ? null
+      : (canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null);
     applyDeviceInfo(deviceInfo);
     installOffscreenFontFactory();
     const glue = wasmGlue || (typeof globalThis !== 'undefined' && globalThis.__euvWasmBindgen) || null;
@@ -281,6 +427,7 @@ function createQuickAppBridge(services, wasmGlue) {
       state.wasmApi.euv_host_touch(phaseTag, Number(t.identifier || 0), designPxToDp(rawX), designPxToDp(rawY));
     }
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 
   function dispatchLifecycle(tag, payload) {
@@ -291,7 +438,10 @@ function createQuickAppBridge(services, wasmGlue) {
     }
     if (!state.wasmApi || typeof state.wasmApi.euv_host_lifecycle !== 'function') return false;
     const consumed = Boolean(state.wasmApi.euv_host_lifecycle(tag, String(payload || '')));
-    if (tag === 2 || tag === 5) stepNow(1 / 60, tag === 2);
+    if (tag === 2 || tag === 5) {
+      stepNow(1 / 60, tag === 2);
+      wakeLoop();
+    }
     return consumed;
   }
 
@@ -299,12 +449,14 @@ function createQuickAppBridge(services, wasmGlue) {
     if (!state.wasmApi || typeof state.wasmApi.euv_host_ime !== 'function') return;
     state.wasmApi.euv_host_ime(String(text || ''), Boolean(confirmed));
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 
   function dispatchTheme(isDark) {
     if (!state.wasmApi || typeof state.wasmApi.euv_host_theme !== 'function') return;
     state.wasmApi.euv_host_theme(Boolean(isDark));
     stepNow(1 / 60, true);
+    wakeLoop();
   }
 
   function dispatchNetwork(status) {
@@ -320,6 +472,7 @@ function createQuickAppBridge(services, wasmGlue) {
       state.lastAccel[0], state.lastAccel[1], state.lastAccel[2],
       state.lastGyro[0], state.lastGyro[1], state.lastGyro[2]
     );
+    if (hostNeedsFrame()) wakeLoop();
   }
 
   function navigate(route) {
@@ -327,6 +480,7 @@ function createQuickAppBridge(services, wasmGlue) {
     const hash = state.wasmApi.euv_host_navigate(String(route || '/'));
     blitFrame(true);
     drainCommands();
+    wakeLoop();
     return hash;
   }
 
@@ -346,7 +500,16 @@ function createQuickAppBridge(services, wasmGlue) {
     }
     state.canvas = null;
     state.ctx = null;
+    state.gl = null;
+    state.glProgram = null;
+    state.glVao = null;
+    state.glTexture = null;
+    state.glTexW = 0;
+    state.glTexH = 0;
     state.imgData = null;
+    state.rgbaBuf = null;
+    state.rgbaView = null;
+    state.u8View = null;
   }
 
   return {

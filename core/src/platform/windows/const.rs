@@ -199,6 +199,145 @@ pub(crate) const DXGI_PRESENT_ALLOW_TEARING: u32 = 0x0200;
 /// Win32 `CW_USEDEFAULT` position sentinel.
 pub(crate) const CW_USEDEFAULT: i32 = -2_147_483_648;
 
+/// Win32 `QS_ALLINPUT` wake mask (`0x04FF`) for blocking `MsgWaitForMultipleObjects`.
+pub(crate) const WIN32_QS_ALLINPUT: u32 = 0x04FF;
+
+/// Null-terminated ASCII `dxgi.dll` library name for `LoadLibraryA`.
+pub(crate) const WIN32_DLL_DXGI_ASCII: &str = "dxgi.dll\0";
+
+/// Null-terminated ASCII `d3d11.dll` library name for `LoadLibraryA`.
+pub(crate) const WIN32_DLL_D3D11_ASCII: &str = "d3d11.dll\0";
+
+/// Null-terminated ASCII `d3dcompiler_47.dll` library name for `LoadLibraryA`.
+pub(crate) const WIN32_DLL_D3DCOMPILER_ASCII: &str = "d3dcompiler_47.dll\0";
+
+/// Null-terminated ASCII symbol name for `D3D11CreateDevice`.
+pub(crate) const WIN32_SYM_D3D11_CREATE_DEVICE: &str = "D3D11CreateDevice\0";
+
+/// Null-terminated ASCII symbol name for `D3DCompile`.
+pub(crate) const WIN32_SYM_D3D_COMPILE: &str = "D3DCompile\0";
+
+/// Null-terminated HLSL vertex shader entry point matching `HLSL_UI_SHADER`.
+pub(crate) const WIN32_HLSL_ENTRY_VS: &str = "VSMain\0";
+
+/// Null-terminated HLSL pixel shader entry point matching `HLSL_UI_SHADER`.
+pub(crate) const WIN32_HLSL_ENTRY_PS: &str = "PSMain\0";
+
+/// Null-terminated HLSL shader model 5.0 vertex profile.
+pub(crate) const WIN32_HLSL_TARGET_VS: &str = "vs_5_0\0";
+
+/// Null-terminated HLSL shader model 5.0 pixel profile.
+pub(crate) const WIN32_HLSL_TARGET_PS: &str = "ps_5_0\0";
+
+/// `DXGI_FORMAT_UNKNOWN` (`0`) for structured buffer SRVs.
+pub(crate) const DXGI_FORMAT_UNKNOWN: u32 = 0;
+
+/// `DXGI_FORMAT_R8G8B8A8_UNORM` (`28`) for swapchain backbuffers and RGBA8 textures.
+pub(crate) const DXGI_FORMAT_R8G8B8A8_UNORM: u32 = 28;
+
+/// `DXGI_FORMAT_R8_UNORM` (`61`) for monochrome R8 glyph atlases.
+pub(crate) const DXGI_FORMAT_R8_UNORM: u32 = 61;
+
+/// `DXGI_USAGE_RENDER_TARGET_OUTPUT` (`0x20`).
+pub(crate) const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 0x0020;
+
+/// `DXGI_SWAP_EFFECT_FLIP_DISCARD` (`4`) for modern DXGI 1.6 flip-model presentation.
+pub(crate) const DXGI_SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
+
+/// `DXGI_SCALING_NONE` (`1`) preserving exact 1:1 physical pixels without DWM stretch.
+pub(crate) const DXGI_SCALING_NONE: u32 = 1;
+
+/// `DXGI_ALPHA_MODE_IGNORE` (`3`).
+pub(crate) const DXGI_ALPHA_MODE_IGNORE: u32 = 3;
+
+/// `D3D_DRIVER_TYPE_HARDWARE` (`1`).
+pub(crate) const D3D_DRIVER_TYPE_HARDWARE: u32 = 1;
+
+/// `D3D_FEATURE_LEVEL_11_0` (`0xB000`).
+pub(crate) const D3D_FEATURE_LEVEL_11_0: u32 = 0xB000;
+
+/// `D3D11_SDK_VERSION` (`7`).
+pub(crate) const D3D11_SDK_VERSION: u32 = 7;
+
+/// `D3D11_USAGE_DEFAULT` (`0`).
+pub(crate) const D3D11_USAGE_DEFAULT: u32 = 0;
+
+/// `D3D11_USAGE_DYNAMIC` (`2`).
+pub(crate) const D3D11_USAGE_DYNAMIC: u32 = 2;
+
+/// `D3D11_BIND_CONSTANT_BUFFER` (`0x0004`).
+pub(crate) const D3D11_BIND_CONSTANT_BUFFER: u32 = 0x0004;
+
+/// `D3D11_BIND_SHADER_RESOURCE` (`0x0008`).
+pub(crate) const D3D11_BIND_SHADER_RESOURCE: u32 = 0x0008;
+
+/// `D3D11_CPU_ACCESS_WRITE` (`0x0001_0000`).
+pub(crate) const D3D11_CPU_ACCESS_WRITE: u32 = 0x0001_0000;
+
+/// `D3D11_RESOURCE_MISC_BUFFER_STRUCTURED` (`0x0040`).
+pub(crate) const D3D11_RESOURCE_MISC_BUFFER_STRUCTURED: u32 = 0x0040;
+
+/// `D3D11_MAP_WRITE_DISCARD` (`4`).
+pub(crate) const D3D11_MAP_WRITE_DISCARD: u32 = 4;
+
+/// `D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST` (`4`).
+pub(crate) const D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST: u32 = 4;
+
+/// `D3D11_SRV_DIMENSION_BUFFER` (`1`).
+pub(crate) const D3D11_SRV_DIMENSION_BUFFER: u32 = 1;
+
+/// `D3D11_SRV_DIMENSION_TEXTURE2D` (`4`).
+pub(crate) const D3D11_SRV_DIMENSION_TEXTURE2D: u32 = 4;
+
+/// `D3D11_FILL_SOLID` (`3`).
+pub(crate) const D3D11_FILL_SOLID: u32 = 3;
+
+/// `D3D11_CULL_NONE` (`1`).
+pub(crate) const D3D11_CULL_NONE: u32 = 1;
+
+/// `D3D11_BLEND_ONE` (`2`).
+pub(crate) const D3D11_BLEND_ONE: u32 = 2;
+
+/// `D3D11_BLEND_SRC_ALPHA` (`5`).
+pub(crate) const D3D11_BLEND_SRC_ALPHA: u32 = 5;
+
+/// `D3D11_BLEND_INV_SRC_ALPHA` (`6`).
+pub(crate) const D3D11_BLEND_INV_SRC_ALPHA: u32 = 6;
+
+/// `D3D11_BLEND_OP_ADD` (`1`).
+pub(crate) const D3D11_BLEND_OP_ADD: u32 = 1;
+
+/// `D3D11_COLOR_WRITE_ENABLE_ALL` (`0x0F`).
+pub(crate) const D3D11_COLOR_WRITE_ENABLE_ALL: u8 = 0x0F;
+
+/// `D3D11_FILTER_MIN_MAG_MIP_LINEAR` (`0x15`).
+pub(crate) const D3D11_FILTER_MIN_MAG_MIP_LINEAR: u32 = 0x15;
+
+/// `D3D11_TEXTURE_ADDRESS_CLAMP` (`3`).
+pub(crate) const D3D11_TEXTURE_ADDRESS_CLAMP: u32 = 3;
+
+/// `D3D11_COMPARISON_NEVER` (`1`).
+pub(crate) const D3D11_COMPARISON_NEVER: u32 = 1;
+
+/// COM IID for `IDXGIFactory2` (`{50c83a1c-e072-4c48-87b0-3630fa36a6d0}`).
+pub(crate) const IID_IDXGI_FACTORY2: [u8; 16] = [
+    0x1C, 0x3A, 0xC8, 0x50, 0x72, 0xE0, 0x48, 0x4C, 0x87, 0xB0, 0x36, 0x30, 0xFA, 0x36, 0xA6, 0xD0,
+];
+
+/// COM IID for `IDXGISwapChain2` (`{a8be2ac4-199f-4946-b331-79599fb98de7}`).
+pub(crate) const IID_IDXGI_SWAP_CHAIN2: [u8; 16] = [
+    0xC4, 0x2A, 0xBE, 0xA8, 0x9F, 0x19, 0x46, 0x49, 0xB3, 0x31, 0x79, 0x59, 0x9F, 0xB9, 0x8D, 0xE7,
+];
+
+/// COM IID for `ID3D11Texture2D` (`{6f15aaf2-d208-4e89-9ab4-489535d34f9c}`).
+pub(crate) const IID_ID3D11_TEXTURE2D: [u8; 16] = [
+    0xF2, 0xAA, 0x15, 0x6F, 0x08, 0xD2, 0x89, 0x4E, 0x9A, 0xB4, 0x48, 0x95, 0x35, 0xD3, 0x4F, 0x9C,
+];
+
+/// Error text emitted when Windows D3D11/DXGI direct GPU presentation cannot be initialized.
+pub(crate) const ERR_WIN32_D3D11_PRESENT: &str =
+    "Windows D3D11/DXGI direct GPU presentation unavailable";
+
 /// Error message when `CreateWindowExW` returns a null `HWND`.
 pub(crate) const ERR_WIN32_CREATE_WINDOW: &str = "CreateWindowExW returned null HWND";
 

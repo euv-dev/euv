@@ -15,6 +15,7 @@
 @property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
 - (void)setDisplayLinkPaused:(BOOL)paused;
+- (void)wakeDisplayLink;
 - (void)startDeviceMotionUpdates;
 - (void)stopDeviceMotionUpdates;
 - (void)ensureLiveSession;
@@ -22,7 +23,7 @@
 - (void)syncSafeArea;
 - (void)syncThemeTrait;
 - (void)syncViewportScaleAndBounds;
-- (void)presentFrameWithDt:(float)dt force:(BOOL)force;
+- (BOOL)presentFrameWithDt:(float)dt force:(BOOL)force;
 - (void)openEmbeddedWebViewUrl:(NSString *)urlString title:(NSString *)titleString;
 - (void)updateEmbeddedWebViewFrameX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w height:(CGFloat)h alpha:(CGFloat)alpha;
 - (void)reloadEmbeddedWebViewFallbackUrl:(NSString *)fallbackUrl;
@@ -119,6 +120,20 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
     return 1;
 }
 
+void euv_ios_request_frame_wakeup(void) {
+    dispatch_block_t wakeBlock = ^{
+        EuvCanvasView *v = gEuvActiveCanvasView;
+        if (v) {
+            [v wakeDisplayLink];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        wakeBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), wakeBlock);
+    }
+}
+
 typedef struct EuvIosHandle EuvIosHandle;
 typedef struct {
     uint32_t x;
@@ -151,9 +166,14 @@ typedef struct {
     uint32_t glyph_r8_w;
     uint32_t glyph_r8_h;
     uint64_t glyph_r8_rev;
+    uint32_t glyph_r8_dirty_y;
+    uint32_t glyph_r8_dirty_h;
     const uint8_t *image_rgba8_ptr;
     uint32_t image_rgba8_w;
     uint32_t image_rgba8_h;
+    uint64_t image_rgba8_rev;
+    uint32_t image_rgba8_dirty_y;
+    uint32_t image_rgba8_dirty_h;
     uint64_t upload_bytes;
 } EuvIosDirectFrameDesc;
 typedef struct {
@@ -199,6 +219,7 @@ extern int32_t euv_ios_cpu_mirror_active(EuvIosHandle *handle);
 extern int32_t euv_ios_upload_strategy(EuvIosHandle *handle);
 extern uint64_t euv_ios_last_upload_bytes(EuvIosHandle *handle);
 extern int32_t euv_ios_timing_source(EuvIosHandle *handle);
+extern int32_t euv_ios_needs_frame(EuvIosHandle *handle);
 extern int32_t euv_ios_step_direct_gpu(EuvIosHandle *handle, float dt, int32_t force, EuvIosDirectFrameDesc *out_desc);
 extern void euv_ios_commit_direct_gpu_present(EuvIosHandle *handle, uint64_t glyph_rev);
 extern int32_t euv_ios_step_upload_plan(EuvIosHandle *handle, float dt, int32_t force, const uint8_t **out_ptr, uint32_t *out_w, uint32_t *out_h, const EuvIosDirtyRect **out_rects_ptr, size_t *out_rects_len, int32_t *out_strategy);
@@ -311,6 +332,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         float yaw = (float)motion.attitude.yaw;
         uint64_t tsNs = (uint64_t)(fmax(0.0, motion.timestamp) * 1e9);
         euv_ios_device_motion(strongSelf.handle, gx, gy, gz, lx, ly, lz, srx, sry, rz, pitch, roll, yaw, tsNs);
+        if (euv_ios_needs_frame(strongSelf.handle) != 0) {
+            [strongSelf wakeDisplayLink];
+        }
     }];
 }
 
@@ -419,6 +443,13 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+- (void)wakeDisplayLink {
+    if (_displayLink && _displayLink.paused) {
+        _displayLink.paused = NO;
+        _lastTimestamp = 0.0;
+    }
+}
+
 - (float)nominalFrameDt {
     float hz = _targetRefreshHz >= 24.0f ? _targetRefreshHz : 60.0f;
     return 1.0f / hz;
@@ -439,6 +470,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
     if (_handle) {
         euv_ios_keyboard(_handle, 1, (float)kbH);
+        [self wakeDisplayLink];
     }
 }
 
@@ -448,6 +480,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (_handle) {
         euv_ios_keyboard(_handle, 0, 0.0f);
         euv_ios_ime_disabled(_handle);
+        [self wakeDisplayLink];
     }
 }
 
@@ -455,6 +488,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     (void)note;
     if (_handle) {
         euv_ios_memory_warning(_handle);
+        [self wakeDisplayLink];
     }
 }
 
@@ -463,6 +497,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (_handle) {
         BOOL lowPower = [[NSProcessInfo processInfo] isLowPowerModeEnabled];
         euv_ios_low_power(_handle, lowPower ? 1 : 0);
+        [self wakeDisplayLink];
     }
 }
 
@@ -470,6 +505,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     (void)note;
     if (_handle) {
         euv_ios_clipboard_changed(_handle);
+        [self wakeDisplayLink];
     }
 }
 
@@ -479,6 +515,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         NSString *loc = [[NSLocale currentLocale] localeIdentifier];
         if (loc.length > 0) {
             euv_ios_locale(_handle, [loc UTF8String]);
+            [self wakeDisplayLink];
         }
     }
 }
@@ -487,6 +524,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (!_handle) return;
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     euv_ios_theme(_handle, isDark ? 1 : 0);
+    [self wakeDisplayLink];
 }
 
 - (UIEdgeInsets)resolveEffectiveSafeArea {
@@ -745,6 +783,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
           sbRect.origin.x, sbRect.origin.y, sbRect.size.width, sbRect.size.height,
           insets.top, insets.right, insets.bottom, insets.left);
     euv_ios_set_safe_area(_handle, (float)insets.top, (float)insets.right, (float)insets.bottom, (float)insets.left);
+    [self wakeDisplayLink];
 }
 
 - (void)safeAreaInsetsDidChange {
@@ -814,6 +853,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
     euv_ios_resize(_handle, physW, physH, (float)scale);
     [self syncSafeArea];
+    [self wakeDisplayLink];
     if (_hasPresentedFirstFrame) {
         [self presentFrameWithDt:[self nominalFrameDt] force:YES];
     }
@@ -865,7 +905,11 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         [self presentFrameWithDt:dt force:YES];
         return;
     }
-    [self presentFrameWithDt:dt force:NO];
+    BOOL presented = [self presentFrameWithDt:dt force:NO];
+    if (!presented && _handle && euv_ios_needs_frame(_handle) == 0) {
+        _displayLink.paused = YES;
+        _lastTimestamp = 0.0;
+    }
 }
 
 - (id<MTLBuffer>)acquireDirectInstanceBufferForBytes:(NSUInteger)neededBytes {
@@ -907,7 +951,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         dispatch_semaphore_wait(_inFlightSemaphore, DISPATCH_TIME_FOREVER);
     }
     if (frame->glyph_r8_ptr && frame->glyph_r8_w > 0 && frame->glyph_r8_h > 0) {
-        if (!_glyphR8Tex || _glyphR8Tex.width != frame->glyph_r8_w || _glyphR8Tex.height != frame->glyph_r8_h) {
+        BOOL glyphResized = (!_glyphR8Tex || _glyphR8Tex.width != frame->glyph_r8_w || _glyphR8Tex.height != frame->glyph_r8_h);
+        if (glyphResized) {
             MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
                                                                                           width:frame->glyph_r8_w
                                                                                          height:frame->glyph_r8_h
@@ -917,14 +962,21 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             _glyphR8Tex = [_metalDevice newTextureWithDescriptor:gd];
         }
         if (_glyphR8Tex) {
-            [_glyphR8Tex replaceRegion:MTLRegionMake2D(0, 0, frame->glyph_r8_w, frame->glyph_r8_h)
-                           mipmapLevel:0
-                             withBytes:frame->glyph_r8_ptr
-                           bytesPerRow:frame->glyph_r8_w];
+            uint32_t dy = glyphResized ? 0u : frame->glyph_r8_dirty_y;
+            uint32_t dh = glyphResized ? frame->glyph_r8_h : frame->glyph_r8_dirty_h;
+            if (dh > 0 && dy < frame->glyph_r8_h) {
+                uint32_t clampedH = (dy + dh > frame->glyph_r8_h) ? (frame->glyph_r8_h - dy) : dh;
+                size_t byteOff = (size_t)dy * (size_t)frame->glyph_r8_w;
+                [_glyphR8Tex replaceRegion:MTLRegionMake2D(0, dy, frame->glyph_r8_w, clampedH)
+                               mipmapLevel:0
+                                 withBytes:frame->glyph_r8_ptr + byteOff
+                               bytesPerRow:frame->glyph_r8_w];
+            }
         }
     }
     if (frame->image_rgba8_ptr && frame->image_rgba8_w > 0 && frame->image_rgba8_h > 0) {
-        if (!_imageTex || _imageTex.width != frame->image_rgba8_w || _imageTex.height != frame->image_rgba8_h) {
+        BOOL imgResized = (!_imageTex || _imageTex.width != frame->image_rgba8_w || _imageTex.height != frame->image_rgba8_h);
+        if (imgResized) {
             MTLTextureDescriptor *idsc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                                             width:frame->image_rgba8_w
                                                                                            height:frame->image_rgba8_h
@@ -934,10 +986,17 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             _imageTex = [_metalDevice newTextureWithDescriptor:idsc];
         }
         if (_imageTex) {
-            [_imageTex replaceRegion:MTLRegionMake2D(0, 0, frame->image_rgba8_w, frame->image_rgba8_h)
-                         mipmapLevel:0
-                           withBytes:frame->image_rgba8_ptr
-                         bytesPerRow:(NSUInteger)frame->image_rgba8_w * 4];
+            uint32_t dy = imgResized ? 0u : frame->image_rgba8_dirty_y;
+            uint32_t dh = imgResized ? frame->image_rgba8_h : frame->image_rgba8_dirty_h;
+            if (dh > 0 && dy < frame->image_rgba8_h) {
+                uint32_t clampedH = (dy + dh > frame->image_rgba8_h) ? (frame->image_rgba8_h - dy) : dh;
+                NSUInteger rowBytes = (NSUInteger)frame->image_rgba8_w * 4u;
+                size_t byteOff = (size_t)dy * (size_t)rowBytes;
+                [_imageTex replaceRegion:MTLRegionMake2D(0, dy, frame->image_rgba8_w, clampedH)
+                             mipmapLevel:0
+                               withBytes:frame->image_rgba8_ptr + byteOff
+                             bytesPerRow:rowBytes];
+            }
         }
     }
     NSUInteger primBytes = (NSUInteger)frame->primitives_len * 64u;
@@ -1156,8 +1215,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     return YES;
 }
 
-- (void)presentFrameWithDt:(float)dt force:(BOOL)force {
-    if (!_handle) return;
+- (BOOL)presentFrameWithDt:(float)dt force:(BOOL)force {
+    if (!_handle) return NO;
     CFTimeInterval t0 = CACurrentMediaTime();
     uint32_t w = 0, h = 0;
     BOOL presented = NO;
@@ -1254,6 +1313,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             _maxRenderMs = 0.0;
         }
     }
+    return presented;
 }
 
 - (void)syncLiveTouchesFromEvent:(UIEvent *)event forceInclude:(NSSet<UITouch *> *)forced {
@@ -1293,6 +1353,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         euv_ios_touch_down(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
     [self syncLiveTouchesFromEvent:event forceInclude:touches];
+    [self wakeDisplayLink];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1302,6 +1363,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         euv_ios_touch_move(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
     [self syncLiveTouchesFromEvent:event forceInclude:touches];
+    [self wakeDisplayLink];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1311,6 +1373,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         euv_ios_touch_up(_handle, (uint64_t)(uintptr_t)t, (float)p.x, (float)p.y);
     }
     [self syncLiveTouchesFromEvent:event forceInclude:nil];
+    [self wakeDisplayLink];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -1332,6 +1395,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (!anyLive) {
         euv_ios_touch_cancel(_handle, 0);
     }
+    [self wakeDisplayLink];
 }
 
 - (BOOL)canBecomeFirstResponder {
@@ -1346,17 +1410,20 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (!_handle || text.length == 0) return;
     if ([text isEqualToString:@"\n"]) {
         euv_ios_key_down(_handle, 2);
+        [self wakeDisplayLink];
         return;
     }
     const char *utf8 = [text UTF8String];
     if (utf8) {
         euv_ios_text_input(_handle, utf8);
+        [self wakeDisplayLink];
     }
 }
 
 - (void)deleteBackward {
     if (!_handle) return;
     euv_ios_key_down(_handle, 1);
+    [self wakeDisplayLink];
 }
 
 - (void)ensureEmbeddedWebView {
@@ -1831,6 +1898,7 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
         NSString *urlStr = ctx.URL.absoluteString;
         if (urlStr.length > 0) {
             euv_ios_deep_link(vc.canvasView.handle, [urlStr UTF8String]);
+            [vc.canvasView wakeDisplayLink];
         }
     }
 }

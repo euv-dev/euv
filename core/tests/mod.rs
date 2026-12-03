@@ -6,6 +6,7 @@ mod game;
 mod hidpi_lossless;
 mod layout;
 mod media;
+mod perf_platforms;
 mod platform;
 mod platform_bridge;
 mod reactive;

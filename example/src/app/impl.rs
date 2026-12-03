@@ -250,3 +250,66 @@ impl ShowcaseWebDualCanvasCoordinator {
         }
     }
 }
+
+/// Zero-allocation adaptive telemetry digest builders for `ShowcaseAdaptiveSyncKey`.
+impl ShowcaseAdaptiveSyncKey {
+    /// Captures a stack-only telemetry digest from `app` and `auto_switch` for native showcase change detection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active showcase application.
+    /// - `bool` - Active `/settings` adaptive auto-switch preference.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Comparable stack telemetry snapshot.
+    #[must_use]
+    pub fn capture_app(app: &App, auto_switch: bool) -> Self {
+        let metrics: AdaptiveFrameMetrics = app.adaptive_frame_metrics();
+        let snap: AdaptiveRouterSnapshot = metrics.get_adaptive_router();
+        Self {
+            auto_switch,
+            active_backend: app.get_renderer().get_active_backend(),
+            active_candidate: snap.get_active_candidate(),
+            recommended_candidate: snap.get_recommended_candidate(),
+            cpu_mirror_active: metrics.get_cpu_mirror_active(),
+            timing_source: metrics.get_present_timing_source(),
+            upload_strategy: metrics.get_upload_strategy(),
+            handoff_successes: snap.get_seamless_handoff_successes(),
+            handoff_aborts: snap.get_handoff_aborts(),
+            web_path: ShowcaseWebPresentationPath::Canvas2d,
+            web_timing: ShowcaseWebTimingSource::Unobservable,
+            web_cpu_mirror: false,
+            web_completed_swaps: 0,
+            web_aborted_swaps: 0,
+        }
+    }
+
+    /// Captures a stack-only telemetry digest combining `app` and the Web dual-canvas coordinator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active WebAssembly showcase application.
+    /// - `bool` - Active `/settings` adaptive auto-switch preference.
+    /// - `&ShowcaseWebDualCanvasCoordinator` - Active dual-canvas coordinator snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Comparable stack telemetry snapshot.
+    #[must_use]
+    pub fn capture_web(
+        app: &App,
+        auto_switch: bool,
+        coord: &ShowcaseWebDualCanvasCoordinator,
+    ) -> Self {
+        let base: Self = Self::capture_app(app, auto_switch);
+        Self {
+            web_path: coord.get_active().get_path(),
+            web_timing: coord.get_timing_source(),
+            web_cpu_mirror: coord.get_cpu_mirror_active(),
+            web_completed_swaps: coord.get_completed_swaps(),
+            web_aborted_swaps: coord.get_aborted_swaps(),
+            ..base
+        }
+    }
+}

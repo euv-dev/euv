@@ -66,6 +66,53 @@ pub struct ShowcaseWebDualCanvasCoordinator {
     pub(crate) retired_canvas_ids: Vec<u64>,
 }
 
+/// Zero-allocation stack snapshot of adaptive renderer telemetry used to skip redundant signal/string updates when unchanged.
+#[derive(Clone, Copy, Debug, Eq, Getter, PartialEq)]
+pub struct ShowcaseAdaptiveSyncKey {
+    /// Active `/settings` auto-switch toggle state.
+    #[get(type(copy))]
+    pub(crate) auto_switch: bool,
+    /// Active low-level graphics backend.
+    #[get(type(copy))]
+    pub(crate) active_backend: GraphicsBackend,
+    /// Active adaptive render candidate.
+    #[get(type(copy))]
+    pub(crate) active_candidate: RenderBackendCandidate,
+    /// Recommended adaptive render candidate.
+    #[get(type(copy))]
+    pub(crate) recommended_candidate: RenderBackendCandidate,
+    /// Active CPU mirror flag reported by the renderer.
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Honest present timing source reported by the renderer.
+    #[get(type(copy))]
+    pub(crate) timing_source: PresentTimingSource,
+    /// Active pixel/instance upload strategy.
+    #[get(type(copy))]
+    pub(crate) upload_strategy: UploadStrategy,
+    /// Cumulative seamless handoff successes on the native/core router.
+    #[get(type(copy))]
+    pub(crate) handoff_successes: u64,
+    /// Cumulative handoff aborts on the native/core router.
+    #[get(type(copy))]
+    pub(crate) handoff_aborts: u64,
+    /// Active Web dual-canvas presentation path (`Canvas2d` on non-Web targets).
+    #[get(type(copy))]
+    pub(crate) web_path: ShowcaseWebPresentationPath,
+    /// Active Web timing source (`Unobservable` on non-Web targets).
+    #[get(type(copy))]
+    pub(crate) web_timing: ShowcaseWebTimingSource,
+    /// Active Web CPU mirror flag (`false` on non-Web targets).
+    #[get(type(copy))]
+    pub(crate) web_cpu_mirror: bool,
+    /// Cumulative Web dual-canvas completed swaps.
+    #[get(type(copy))]
+    pub(crate) web_completed_swaps: u64,
+    /// Cumulative Web dual-canvas aborted swaps.
+    #[get(type(copy))]
+    pub(crate) web_aborted_swaps: u64,
+}
+
 /// Persistent zero-DOM WebAssembly canvas host runtime backing Mini-Programs, QuickApps, and WASM Wearables.
 #[cfg(target_arch = "wasm32")]
 #[derive(Data)]

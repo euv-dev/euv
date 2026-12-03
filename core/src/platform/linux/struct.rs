@@ -49,6 +49,8 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) lookup_string: usize,
     /// `XResourceManagerString` symbol address.
     pub(crate) resource_manager_string: usize,
+    /// `XConnectionNumber` symbol address returning the display socket fd for `poll()`.
+    pub(crate) connection_number: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.
@@ -96,6 +98,14 @@ pub(crate) struct LinuxWaylandSyms {
     pub(crate) display_roundtrip: usize,
     /// `wl_display_get_error` symbol address.
     pub(crate) display_get_error: usize,
+    /// `wl_display_get_fd` symbol address for blocking `poll()`.
+    pub(crate) display_get_fd: usize,
+    /// `wl_display_prepare_read` symbol address for race-free Wayland `poll()`.
+    pub(crate) display_prepare_read: usize,
+    /// `wl_display_read_events` symbol address for draining events after `poll()`.
+    pub(crate) display_read_events: usize,
+    /// `wl_display_cancel_read` symbol address canceling a prepared read on wakeup pipe signal.
+    pub(crate) display_cancel_read: usize,
     /// `wl_proxy_marshal_flags` symbol address.
     pub(crate) proxy_marshal_flags: usize,
     /// `wl_proxy_add_listener` symbol address.
@@ -116,10 +126,299 @@ pub(crate) struct LinuxWaylandSyms {
     pub(crate) shm_pool_interface: usize,
     /// Exported `wl_buffer_interface` pointer address.
     pub(crate) buffer_interface: usize,
+    /// Exported `wl_callback_interface` pointer address for `wl_surface.frame` VSync pacing.
+    pub(crate) callback_interface: usize,
     /// True when `vkCreateWaylandSurfaceKHR` is available in `libvulkan.so.1`.
     pub(crate) vulkan_wsi_available: bool,
     /// True when `vkCreateXlibSurfaceKHR` is available in `libvulkan.so.1`.
     pub(crate) xlib_vulkan_wsi_available: bool,
+}
+
+/// POSIX `struct pollfd` ABI layout for blocking `poll(display_fd, wakeup_pipe)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxPollFd {
+    /// Target file descriptor.
+    pub(crate) fd: i32,
+    /// Requested event bitmask (`LINUX_POLLIN`).
+    pub(crate) events: i16,
+    /// Returned event bitmask populated by kernel `poll()`.
+    pub(crate) revents: i16,
+}
+
+/// Raw `wl_callback_listener` ABI table tracking `wl_surface.frame` VSync completion.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlCallbackListener {
+    /// Callback invoked on compositor VBlank (`(data, callback, callback_data)`).
+    pub(crate) done: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+}
+
+/// Cached `libEGL.so.1`, `libGLESv2.so.2`, and `libwayland-egl.so.1` symbol table resolved once per process.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct LinuxEglGlesSyms {
+    /// True when core EGL and GLES3 instanced symbols resolved cleanly.
+    #[get(type(copy))]
+    pub(crate) ready: bool,
+    /// True when `libwayland-egl.so.1` resolved cleanly.
+    #[get(type(copy))]
+    pub(crate) wayland_egl_ready: bool,
+    /// `eglGetDisplay` address.
+    #[get(type(copy))]
+    pub(crate) egl_get_display: usize,
+    /// `eglInitialize` address.
+    #[get(type(copy))]
+    pub(crate) egl_initialize: usize,
+    /// `eglBindAPI` address.
+    #[get(type(copy))]
+    pub(crate) egl_bind_api: usize,
+    /// `eglChooseConfig` address.
+    #[get(type(copy))]
+    pub(crate) egl_choose_config: usize,
+    /// `eglCreateContext` address.
+    #[get(type(copy))]
+    pub(crate) egl_create_context: usize,
+    /// `eglCreateWindowSurface` address.
+    #[get(type(copy))]
+    pub(crate) egl_create_window_surface: usize,
+    /// `eglMakeCurrent` address.
+    #[get(type(copy))]
+    pub(crate) egl_make_current: usize,
+    /// `eglSwapInterval` address.
+    #[get(type(copy))]
+    pub(crate) egl_swap_interval: usize,
+    /// `eglSwapBuffers` address.
+    #[get(type(copy))]
+    pub(crate) egl_swap_buffers: usize,
+    /// `eglDestroySurface` address.
+    #[get(type(copy))]
+    pub(crate) egl_destroy_surface: usize,
+    /// `eglDestroyContext` address.
+    #[get(type(copy))]
+    pub(crate) egl_destroy_context: usize,
+    /// `eglTerminate` address.
+    #[get(type(copy))]
+    pub(crate) egl_terminate: usize,
+    /// `wl_egl_window_create` address.
+    #[get(type(copy))]
+    pub(crate) wl_egl_window_create: usize,
+    /// `wl_egl_window_resize` address.
+    #[get(type(copy))]
+    pub(crate) wl_egl_window_resize: usize,
+    /// `wl_egl_window_destroy` address.
+    #[get(type(copy))]
+    pub(crate) wl_egl_window_destroy: usize,
+    /// `glCreateShader` address.
+    #[get(type(copy))]
+    pub(crate) gl_create_shader: usize,
+    /// `glShaderSource` address.
+    #[get(type(copy))]
+    pub(crate) gl_shader_source: usize,
+    /// `glCompileShader` address.
+    #[get(type(copy))]
+    pub(crate) gl_compile_shader: usize,
+    /// `glGetShaderiv` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_shaderiv: usize,
+    /// `glDeleteShader` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_shader: usize,
+    /// `glCreateProgram` address.
+    #[get(type(copy))]
+    pub(crate) gl_create_program: usize,
+    /// `glAttachShader` address.
+    #[get(type(copy))]
+    pub(crate) gl_attach_shader: usize,
+    /// `glLinkProgram` address.
+    #[get(type(copy))]
+    pub(crate) gl_link_program: usize,
+    /// `glGetProgramiv` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_programiv: usize,
+    /// `glDeleteProgram` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_program: usize,
+    /// `glUseProgram` address.
+    #[get(type(copy))]
+    pub(crate) gl_use_program: usize,
+    /// `glGetUniformLocation` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_uniform_location: usize,
+    /// `glUniform1i` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform1i: usize,
+    /// `glUniform2f` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform2f: usize,
+    /// `glGenVertexArrays` address.
+    #[get(type(copy))]
+    pub(crate) gl_gen_vertex_arrays: usize,
+    /// `glBindVertexArray` address.
+    #[get(type(copy))]
+    pub(crate) gl_bind_vertex_array: usize,
+    /// `glDeleteVertexArrays` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_vertex_arrays: usize,
+    /// `glGenBuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_gen_buffers: usize,
+    /// `glBindBuffer` address.
+    #[get(type(copy))]
+    pub(crate) gl_bind_buffer: usize,
+    /// `glBufferData` address.
+    #[get(type(copy))]
+    pub(crate) gl_buffer_data: usize,
+    /// `glBufferSubData` address.
+    #[get(type(copy))]
+    pub(crate) gl_buffer_sub_data: usize,
+    /// `glDeleteBuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_buffers: usize,
+    /// `glEnableVertexAttribArray` address.
+    #[get(type(copy))]
+    pub(crate) gl_enable_vertex_attrib_array: usize,
+    /// `glVertexAttribPointer` address.
+    #[get(type(copy))]
+    pub(crate) gl_vertex_attrib_pointer: usize,
+    /// `glVertexAttribIPointer` address.
+    #[get(type(copy))]
+    pub(crate) gl_vertex_attrib_ipointer: usize,
+    /// `glVertexAttribDivisor` address.
+    #[get(type(copy))]
+    pub(crate) gl_vertex_attrib_divisor: usize,
+    /// `glGenTextures` address.
+    #[get(type(copy))]
+    pub(crate) gl_gen_textures: usize,
+    /// `glBindTexture` address.
+    #[get(type(copy))]
+    pub(crate) gl_bind_texture: usize,
+    /// `glTexParameteri` address.
+    #[get(type(copy))]
+    pub(crate) gl_tex_parameteri: usize,
+    /// `glTexStorage2D` address.
+    #[get(type(copy))]
+    pub(crate) gl_tex_storage_2d: usize,
+    /// `glTexImage2D` address.
+    #[get(type(copy))]
+    pub(crate) gl_tex_image_2d: usize,
+    /// `glTexSubImage2D` address.
+    #[get(type(copy))]
+    pub(crate) gl_tex_sub_image_2d: usize,
+    /// `glDeleteTextures` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_textures: usize,
+    /// `glActiveTexture` address.
+    #[get(type(copy))]
+    pub(crate) gl_active_texture: usize,
+    /// `glPixelStorei` address.
+    #[get(type(copy))]
+    pub(crate) gl_pixel_storei: usize,
+    /// `glViewport` address.
+    #[get(type(copy))]
+    pub(crate) gl_viewport: usize,
+    /// `glEnable` address.
+    #[get(type(copy))]
+    pub(crate) gl_enable: usize,
+    /// `glDisable` address.
+    #[get(type(copy))]
+    pub(crate) gl_disable: usize,
+    /// `glBlendFuncSeparate` address.
+    #[get(type(copy))]
+    pub(crate) gl_blend_func_separate: usize,
+    /// `glScissor` address.
+    #[get(type(copy))]
+    pub(crate) gl_scissor: usize,
+    /// `glClearColor` address.
+    #[get(type(copy))]
+    pub(crate) gl_clear_color: usize,
+    /// `glClear` address.
+    #[get(type(copy))]
+    pub(crate) gl_clear: usize,
+    /// `glDrawArraysInstanced` address.
+    #[get(type(copy))]
+    pub(crate) gl_draw_arrays_instanced: usize,
+}
+
+/// Live dynamic EGL + GLES3 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).
+#[derive(Data, Debug)]
+pub(crate) struct LinuxEglGlesSurface {
+    /// Active `EGLDisplay` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) egl_display: usize,
+    /// Active `EGLContext` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) egl_context: usize,
+    /// Active `EGLSurface` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) egl_surface: usize,
+    /// Active `wl_egl_window*` pointer (`0` on X11).
+    #[get(type(copy))]
+    pub(crate) wl_egl_window: usize,
+    /// Compiled GLES3 instanced UI uber-shader program ID.
+    #[get(type(copy))]
+    pub(crate) program: u32,
+    /// Vertex array object binding quad + instanced attribute descriptors.
+    #[get(type(copy))]
+    pub(crate) vao: u32,
+    /// Static 6-vertex unit quad buffer bound at attribute location `0`.
+    #[get(type(copy))]
+    pub(crate) quad_vbo: u32,
+    /// Streaming 64-byte `GpuPrimitiveInstance` VBO.
+    #[get(type(copy))]
+    pub(crate) instance_vbo: u32,
+    /// Allocated byte capacity of `instance_vbo`.
+    #[get(type(copy))]
+    pub(crate) instance_vbo_cap: usize,
+    /// Persistent `GL_R8` glyph atlas texture ID.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_tex: u32,
+    /// Width of `glyph_r8_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_w: u32,
+    /// Height of `glyph_r8_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_h: u32,
+    /// Uploaded revision of `glyph_r8_tex`.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_rev: u64,
+    /// Color `GL_RGBA8` glyph texture ID.
+    #[get(type(copy))]
+    pub(crate) glyph_rgba8_tex: u32,
+    /// Persistent `GL_RGBA8` image atlas texture ID.
+    #[get(type(copy))]
+    pub(crate) image_tex: u32,
+    /// Width of `image_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) image_w: u32,
+    /// Height of `image_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) image_h: u32,
+    /// Uploaded revision of `image_tex`.
+    #[get(type(copy))]
+    pub(crate) image_rev: u64,
+    /// External/video `GL_RGBA8` texture ID.
+    #[get(type(copy))]
+    pub(crate) external_tex: u32,
+    /// Cached uniform location for `u_viewport`.
+    #[get(type(copy))]
+    pub(crate) viewport_loc: i32,
+    /// Cached uniform location for `u_scroll_offset`.
+    #[get(type(copy))]
+    pub(crate) scroll_loc: i32,
+    /// Active surface width in physical pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Active surface height in physical pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// True when backed by `wl_egl_window`; false when backed by X11 `Window`.
+    #[get(type(copy))]
+    pub(crate) is_wayland: bool,
+    /// Heap-stable atomic VSync latch cleared by `wl_surface.frame` callback on Wayland.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) vsync_pending: Box<AtomicBool>,
 }
 
 /// Raw `wl_registry_listener` ABI table registered during Wayland global discovery.
@@ -528,6 +827,11 @@ pub struct LinuxWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) wayland_shm: Option<Arc<Mutex<WaylandShmSwapchain>>>,
+    /// Optional dynamically loaded EGL + GLES3 instanced direct-GPU surface over Wayland or X11.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) egl_gles: Option<Arc<Mutex<LinuxEglGlesSurface>>>,
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.
@@ -554,4 +858,12 @@ pub struct LinuxPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pump_paused: bool,
+    /// Non-blocking wakeup pipe read end passed to `poll(display_fd, wakeup_pipe)` (`-1` when unavailable).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) wake_read_fd: i32,
+    /// Non-blocking wakeup pipe write end signaled by `wake_event_loop()` (`-1` when unavailable).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) wake_write_fd: i32,
 }

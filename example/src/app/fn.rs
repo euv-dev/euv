@@ -5,7 +5,7 @@ use super::*;
 /// # Arguments
 ///
 /// - `RenderMode` - Requested pipeline mode.
-/// - `bool` - When `true`, enables zero-readback GPU direct-draw on explicit `RenderMode::Hardware`.
+/// - `bool` - When `true`, enables zero-readback GPU direct-draw on `RenderMode::Hardware` and `RenderMode::Auto`.
 ///
 /// # Returns
 ///
@@ -22,8 +22,89 @@ pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool)
             }
         }
         RenderMode::Hybrid => RenderConfig::hybrid(),
-        RenderMode::Auto => RenderConfig::default(),
+        RenderMode::Auto => {
+            if prefer_direct_gpu {
+                RenderConfig::adaptive()
+            } else {
+                RenderConfig::default()
+            }
+        }
     }
+}
+
+/// Synchronizes `/settings` adaptive switch mode and telemetry signals from `app` ONLY when stack-compared counters or backend states actually changed (zero per-frame heap allocations on steady frames).
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state reference.
+/// - `&mut App` - Active showcase application.
+/// - `&mut Option<ShowcaseAdaptiveSyncKey>` - Caller-owned cache of the most recently synced telemetry key.
+///
+/// # Returns
+///
+/// - `bool` - `true` when telemetry changed and signals were updated; `false` when skipped cleanly.
+pub fn sync_showcase_adaptive_if_changed(
+    state: &ShowcaseState,
+    app: &mut App,
+    last_key: &mut Option<ShowcaseAdaptiveSyncKey>,
+) -> bool {
+    let auto_switch: bool = state.get_adaptive_auto_switch().get_untracked();
+    let desired_mode: AdaptiveSwitchMode = if auto_switch {
+        AdaptiveSwitchMode::AutoSwitch
+    } else {
+        AdaptiveSwitchMode::RecommendOnly
+    };
+    if app.adaptive_switch_mode() != desired_mode {
+        app.set_adaptive_switch_mode(desired_mode);
+    }
+    let next_key: ShowcaseAdaptiveSyncKey = ShowcaseAdaptiveSyncKey::capture_app(app, auto_switch);
+    if *last_key == Some(next_key) {
+        return false;
+    }
+    *last_key = Some(next_key);
+    state.sync_adaptive_from_app(app);
+    true
+}
+
+/// Returns whether any interactive game/simulation viewport (`/game`, `/game3d`, `/water`) is mounted and unpaused without allocating a route `String`.
+///
+/// # Arguments
+///
+/// - `&App` - Active showcase application.
+/// - `&ShowcaseState` - Shared showcase state owning game hosts.
+/// - `&mut Vec<Rect>` - Reusable caller-owned scratch buffer avoiding per-frame allocations.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one unpaused game viewport requires continuous frames.
+pub fn showcase_has_active_game_viewport(
+    app: &App,
+    state: &ShowcaseState,
+    scratch: &mut Vec<Rect>,
+) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let game_active: bool = !state.get_game_host().is_paused()
+                && state
+                    .get_game_host()
+                    .collect_active_viewport_bounds(tree, scratch);
+            if game_active {
+                return true;
+            }
+            let game3d_active: bool = !state.get_game3d_host().is_paused()
+                && state
+                    .get_game3d_host()
+                    .collect_active_viewport_bounds(tree, scratch);
+            if game3d_active {
+                return true;
+            }
+            !state.get_water_host().is_paused()
+                && state
+                    .get_water_host()
+                    .collect_active_viewport_bounds(tree, scratch)
+        },
+        false,
+    )
 }
 
 /// Builds an `App` and reactive `ShowcaseState` using the default max-performance configuration (`RenderMode::Auto`).
@@ -93,7 +174,11 @@ pub fn create_showcase_app_with_viewport(
     } else {
         1.0
     };
-    let prefer_direct_gpu: bool = headless || cfg!(target_os = "macos");
+    let prefer_direct_gpu: bool = headless
+        || cfg!(target_os = "macos")
+        || cfg!(target_arch = "wasm32")
+        || cfg!(target_os = "windows")
+        || cfg!(target_os = "linux");
     let render_cfg: RenderConfig = default_showcase_render_config(mode, prefer_direct_gpu);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
@@ -888,9 +973,8 @@ pub fn euv_web_boot() {
     drop(doc.add_event_listener_with_callback(WEB_EVENT_COPY, on_copy.as_ref().unchecked_ref()));
     on_copy.forget();
     let win_resize: Window = win.clone();
-    let canvas_resize: HtmlCanvasElement = canvas.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_apply_viewport_resize_immediate(&win_resize, &canvas_resize);
+        web_schedule_viewport_resize(&win_resize);
     }) as Box<dyn FnMut(Event)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_RESIZE, on_resize.as_ref().unchecked_ref()),
@@ -905,16 +989,30 @@ pub fn euv_web_boot() {
     }
     on_resize.forget();
     let win_ro: Window = win.clone();
-    let canvas_ro: HtmlCanvasElement = canvas.clone();
-    let on_ro: Closure<dyn FnMut(f64, f64)> = Closure::wrap(Box::new(move |pw: f64, ph: f64| {
-        let valid_dims: bool = pw.is_finite() && ph.is_finite();
-        if valid_dims && pw >= 64.0 && ph >= 64.0 {
-            let obs_w: u32 = pw.round().max(1.0) as u32;
-            let obs_h: u32 = ph.round().max(1.0) as u32;
-            WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
-        }
-        web_apply_viewport_resize_immediate(&win_ro, &canvas_ro);
-    }) as Box<dyn FnMut(f64, f64)>);
+    let on_ro: Closure<dyn FnMut(f64, f64, f64, f64)> =
+        Closure::wrap(Box::new(move |pw: f64, ph: f64, css_w: f64, css_h: f64| {
+            let valid_dims: bool = pw.is_finite() && ph.is_finite();
+            if valid_dims && pw >= 64.0 && ph >= 64.0 {
+                let obs_w: u32 = pw.round().max(1.0) as u32;
+                let obs_h: u32 = ph.round().max(1.0) as u32;
+                WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
+            }
+            if css_w.is_finite() && css_h.is_finite() && css_w >= 64.0 && css_h >= 64.0 {
+                let dpr_raw: f64 = win_ro.device_pixel_ratio();
+                let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
+                    clamp_viewport_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                } else {
+                    1.0
+                };
+                let (left, top, _, _, _): (f64, f64, f64, f64, f32) =
+                    WEB_CACHED_VIEWPORT.with(Cell::get);
+                WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                    cell.set((left, top, css_w, css_h, dpr));
+                });
+                WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
+            }
+            web_schedule_viewport_resize(&win_ro);
+        }) as Box<dyn FnMut(f64, f64, f64, f64)>);
     let attach_ro_fn: Function =
         Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
     drop(attach_ro_fn.call2(
@@ -924,9 +1022,8 @@ pub fn euv_web_boot() {
     ));
     on_ro.forget();
     let win_dpr: Window = win.clone();
-    let canvas_dpr: HtmlCanvasElement = canvas.clone();
     let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        web_apply_viewport_resize_immediate(&win_dpr, &canvas_dpr);
+        web_schedule_viewport_resize(&win_dpr);
     }) as Box<dyn FnMut()>);
     let attach_dpr_fn: Function =
         Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_DPR_BODY);
@@ -977,34 +1074,52 @@ pub fn euv_web_boot() {
                     1.0
                 };
                 let cached_dpr: f32 = WEB_CACHED_VIEWPORT.with(Cell::get).4;
-                if (live_dpr - cached_dpr).abs() > 0.001 {
-                    let _: bool = web_refresh_cached_viewport(&win_raf, &canvas_raf);
-                }
-                let resized_or_scaled: bool =
-                    if WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.replace(false)) {
-                        web_apply_cached_viewport(&canvas_raf)
+                let resize_pending: bool = WEB_PENDING_RESIZE
+                    .with(|flag: &Cell<bool>| flag.replace(false))
+                    || (live_dpr - cached_dpr).abs() > 0.001;
+                let mut resized_or_scaled: bool = false;
+                if resize_pending {
+                    let refreshed: bool = if WEB_OBSERVER_HAS_RECT.with(Cell::get) {
+                        let (left, top, css_w, css_h, prev_dpr): (f64, f64, f64, f64, f32) =
+                            WEB_CACHED_VIEWPORT.with(Cell::get);
+                        if (live_dpr - prev_dpr).abs() > 0.001 {
+                            WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                                cell.set((left, top, css_w, css_h, live_dpr));
+                            });
+                            true
+                        } else {
+                            false
+                        }
                     } else {
-                        false
+                        web_refresh_cached_viewport(&win_raf, &canvas_raf)
                     };
-                let cur_route: String = euv_web_current_route();
-                let on_game: bool = cur_route == ROUTE_GAME
-                    || cur_route == ROUTE_GAME_3D
-                    || cur_route == ROUTE_WATER;
+                    let safe_changed: bool = web_sync_safe_area();
+                    let applied: bool = web_apply_cached_viewport(&canvas_raf);
+                    WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+                    resized_or_scaled = (refreshed || safe_changed) || applied;
+                } else if WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.replace(false)) {
+                    resized_or_scaled = web_apply_cached_viewport(&canvas_raf);
+                }
+                let input_changed: bool = web_drain_pending_inputs_for_raf();
+                let on_game: bool = web_has_active_game_viewport();
                 let animating: bool = web_has_active_animations();
                 let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
                     || is_frame_needed();
                 let needs_continuous: bool = resized_or_scaled || on_game;
-                let needs_redraw: bool = animating || dirty;
+                let needs_redraw: bool = (animating || dirty) || input_changed;
                 if needs_continuous || needs_redraw {
                     let _: u64 = web_flush_frame(dt);
                     web_record_raf_submission_proxy_tick(&canvas_raf);
                 }
-                let calibrated: bool = WEB_RAF_CALIBRATED.with(Cell::get);
                 let still_active: bool = on_game
                     || web_has_active_animations()
                     || WEB_NEEDS_FRAME.with(Cell::get)
-                    || is_frame_needed()
-                    || !calibrated;
+                    || WEB_PENDING_RESIZE.with(Cell::get)
+                    || WEB_PENDING_POINTER_MOVE
+                        .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
+                    || WEB_PENDING_SCROLL
+                        .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
+                    || is_frame_needed();
                 if still_active && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
                 } else {
@@ -1406,25 +1521,17 @@ fn web_ensure_visible_foreground() {
     }
 }
 
-/// Immediately applies viewport/DPR/safe-area changes to the `<canvas>` and `App`, renders synchronously to prevent blank-buffer flicker, and schedules a follow-up rAF settle frame without waiting for user input.
+/// Marks viewport geometry dirty and schedules one coalesced resize update on the next `requestAnimationFrame` without synchronous DOM reflow thrashing.
 ///
 /// # Arguments
 ///
 /// - `&Window` - Active browser `Window`.
-/// - `&HtmlCanvasElement` - Mounted showcase canvas element.
 #[cfg(target_arch = "wasm32")]
-fn web_apply_viewport_resize_immediate(win: &Window, canvas: &HtmlCanvasElement) {
+fn web_schedule_viewport_resize(win: &Window) {
     web_ensure_visible_foreground();
-    let viewport_changed: bool = web_refresh_cached_viewport(win, canvas);
-    let safe_changed: bool = web_sync_safe_area();
-    let applied: bool = web_apply_cached_viewport(canvas);
-    let changed_metrics: bool = viewport_changed || safe_changed;
-    if changed_metrics || applied {
-        WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
-        let _: u64 = web_flush_frame(0.0);
-        web_mark_needs_frame();
-        web_start_raf_pump(win);
-    }
+    WEB_PENDING_RESIZE.with(|flag: &Cell<bool>| flag.set(true));
+    WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
+    web_start_raf_pump(win);
 }
 
 /// Reconciles `euv` immersive fullscreen state after a browser `fullscreenchange` event (including user `Escape` exit).
@@ -1489,18 +1596,16 @@ fn web_dispatch_theme_changed(mode: ThemeMode) {
 /// - `&Window` - Active browser `Window`.
 /// - `&HtmlCanvasElement` - Mounted showcase canvas element.
 #[cfg(target_arch = "wasm32")]
-fn web_handle_orientation_change(win: &Window, canvas: &HtmlCanvasElement) {
-    web_apply_viewport_resize_immediate(win, canvas);
-    let (_, _, css_w, css_h, _): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
+fn web_handle_orientation_change(win: &Window, _canvas: &HtmlCanvasElement) {
+    web_schedule_viewport_resize(win);
+    let (css_w, css_h): (f64, f64) = web_read_window_css_viewport(win);
     let orient: ScreenOrientation = if css_w > css_h {
         ScreenOrientation::Landscape
     } else {
         ScreenOrientation::Portrait
     };
     web_dispatch_system_event(SystemEvent::OrientationChanged(orient));
-    let _: u64 = web_flush_frame(0.0);
     web_mark_needs_frame();
-    web_start_raf_pump(win);
 }
 
 /// Attaches browser DOM lifecycle, focus, connectivity, color-scheme, history, fullscreen, orientation, and soft-keyboard listeners onto `win`, `doc`, and `canvas`.
@@ -1839,38 +1944,111 @@ fn web_pointer_from_dom(
     )
 }
 
-/// Enqueues a browser pointer move into the active WebAssembly runtime without forcing redundant repaints on no-op hover movement.
+/// Returns whether any interactive game/simulation viewport is active in the WebAssembly showcase without allocating a route `String`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an unpaused game viewport requires continuous frames.
+#[cfg(target_arch = "wasm32")]
+fn web_has_active_game_viewport() -> bool {
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        let Ok(borrow) = slot.try_borrow() else {
+            return false;
+        };
+        let Some((app, state)) = borrow.as_ref() else {
+            return false;
+        };
+        WEB_GAME_BOUNDS_SCRATCH.with(|scratch_cell: &RefCell<Vec<Rect>>| {
+            let Ok(mut scratch) = scratch_cell.try_borrow_mut() else {
+                return false;
+            };
+            showcase_has_active_game_viewport(app, state, &mut scratch)
+        })
+    })
+}
+
+/// Flushes coalesced pointer-move and wheel scroll slots into `app` once per rAF or before a discrete pointer/key event.
+///
+/// # Arguments
+///
+/// - `&mut App` - Active WebAssembly showcase application.
+///
+/// # Returns
+///
+/// - `bool` - `true` when drained inputs modified scene revision, cursor, drag state, or scroll position.
+#[cfg(target_arch = "wasm32")]
+fn web_flush_pending_inputs(app: &mut App) -> bool {
+    let mut needs_redraw: bool = false;
+    let pending_move: Option<PointerEvent> =
+        WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.take());
+    if let Some(ptr) = pending_move {
+        let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+        let cursor_before: CursorIcon = app.get_last_cursor();
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
+        let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+        let cursor_after: CursorIcon = app.get_last_cursor();
+        let active_drag: bool =
+            ptr.get_pressure() > 0.0 || ptr.get_device() != PointerDevice::Mouse;
+        let has_anim: bool = app
+            .get_scene()
+            .with_read(SceneTree::has_active_transitions, false);
+        needs_redraw = rev_after != rev_before
+            || cursor_after != cursor_before
+            || active_drag
+            || has_anim
+            || is_frame_needed();
+    }
+    let pending_scroll: Option<(f32, f32, f32, f32)> =
+        WEB_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.take());
+    if let Some((pos_x, pos_y, dx, dy)) = pending_scroll {
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        needs_redraw = true;
+    }
+    needs_redraw
+}
+
+/// Drains coalesced Web pointer-move and wheel slots once at the start of a browser `requestAnimationFrame` tick.
+///
+/// # Returns
+///
+/// - `bool` - `true` when drained inputs require rendering a new frame.
+#[cfg(target_arch = "wasm32")]
+fn web_drain_pending_inputs_for_raf() -> bool {
+    let has_pending: bool = WEB_PENDING_POINTER_MOVE
+        .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
+        || WEB_PENDING_SCROLL
+            .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some());
+    if !has_pending {
+        return false;
+    }
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, _)) = borrow.as_mut()
+        {
+            web_flush_pending_inputs(app)
+        } else {
+            false
+        }
+    })
+}
+
+/// Coalesces a browser pointer move into a single rAF-drained pending slot without dispatching 120–1000Hz raw DOM events synchronously into `App`.
 ///
 /// # Arguments
 ///
 /// - `PointerEvent` - Normalized pointer move event.
 #[cfg(target_arch = "wasm32")]
 fn web_queue_pointer_move_event(ptr: PointerEvent) {
-    let mut needs_redraw: bool = false;
-    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
-        if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
-        {
-            let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
-            let cursor_before: CursorIcon = app.get_last_cursor();
-            let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
-            let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
-            let cursor_after: CursorIcon = app.get_last_cursor();
-            let active_drag: bool =
-                ptr.get_pressure() > 0.0 || ptr.get_device() != PointerDevice::Mouse;
-            let has_anim: bool = app
-                .get_scene()
-                .with_read(SceneTree::has_active_transitions, false);
-            needs_redraw = rev_after != rev_before
-                || cursor_after != cursor_before
-                || active_drag
-                || has_anim
-                || is_frame_needed();
-        }
-    });
-    if needs_redraw {
-        web_mark_needs_frame();
+    WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.set(Some(ptr)));
+    let idle: bool = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
+    if idle && let Some(win) = window() {
+        web_start_raf_pump(&win);
     }
 }
 
@@ -1887,6 +2065,7 @@ fn web_queue_pointer_down_event(ptr: PointerEvent) {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
+            let _: bool = web_flush_pending_inputs(app);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
             queued = true;
@@ -1910,6 +2089,7 @@ fn web_queue_pointer_up_event(ptr: PointerEvent) {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
+            let _: bool = web_flush_pending_inputs(app);
             let was_fs: bool = app.is_immersive_fullscreen() || is_fullscreen_active();
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
@@ -1938,6 +2118,7 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
         {
+            let _: bool = web_flush_pending_inputs(app);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
             queued = true;
@@ -1948,7 +2129,7 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
     }
 }
 
-/// Enqueues a normalized browser wheel scroll delta at `(x, y)` for coalesced VSync rendering.
+/// Coalesces a normalized browser wheel scroll delta at `(pos_x, pos_y)` into a single rAF-drained pending slot for VSync rendering.
 ///
 /// # Arguments
 ///
@@ -1959,23 +2140,14 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
 #[cfg(target_arch = "wasm32")]
 fn web_queue_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) {
     web_ensure_visible_foreground();
-    let mut queued: bool = false;
-    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
-        if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
-        {
-            let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::PointerMove(
-                wid,
-                PointerEvent::mouse(pos_x, pos_y),
-            ));
-            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
-            queued = true;
-        }
+    WEB_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
+        let next: (f32, f32, f32, f32) = match cell.get() {
+            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + dx, prev_dy + dy),
+            None => (pos_x, pos_y, dx, dy),
+        };
+        cell.set(Some(next));
     });
-    if queued {
-        web_mark_needs_frame();
-    }
+    web_mark_needs_frame();
 }
 
 /// Enqueues a browser key-down and optional printable text event for the next animation frame.
@@ -2575,13 +2747,29 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
-        let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();
-        state.sync_adaptive_from_web_coordinator(app, &coord);
+        let auto_switch: bool = state.get_adaptive_auto_switch().get_untracked();
+        let desired_mode: AdaptiveSwitchMode = if auto_switch {
+            AdaptiveSwitchMode::AutoSwitch
+        } else {
+            AdaptiveSwitchMode::RecommendOnly
+        };
+        if app.adaptive_switch_mode() != desired_mode {
+            app.set_adaptive_switch_mode(desired_mode);
+        }
         let hash: u64 = app
             .step_game_frame(dt_secs)
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0);
-        state.sync_adaptive_from_web_coordinator(app, &coord);
+        let coord: ShowcaseWebDualCanvasCoordinator = web_dual_canvas_snapshot();
+        let next_key: ShowcaseAdaptiveSyncKey =
+            ShowcaseAdaptiveSyncKey::capture_web(app, auto_switch, &coord);
+        let changed: bool = WEB_ADAPTIVE_SYNC_KEY
+            .with(|cell: &Cell<Option<ShowcaseAdaptiveSyncKey>>| cell.get() != Some(next_key));
+        if changed {
+            WEB_ADAPTIVE_SYNC_KEY
+                .with(|cell: &Cell<Option<ShowcaseAdaptiveSyncKey>>| cell.set(Some(next_key)));
+            state.sync_adaptive_from_web_coordinator(app, &coord);
+        }
         let pump: bool = app.should_pump_frames();
         WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
         hash
@@ -4550,6 +4738,45 @@ pub fn euv_host_is_paused() -> bool {
                 guard.as_ref().map(HostCanvasRuntime::get_paused)
             })
             .unwrap_or(true)
+    })
+}
+
+/// Returns whether the zero-DOM canvas host runtime currently needs another frame (dirty state, active animation, or live interactive game/water viewport).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the JS host bridge should schedule another animation frame; `false` when safe to park at 0 rAF/s.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn euv_host_needs_frame() -> bool {
+    HOST_CANVAS_RUNTIME.with(|slot: &RefCell<Option<HostCanvasRuntime>>| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<HostCanvasRuntime>>| {
+                guard.as_ref().map(|runtime_ref: &HostCanvasRuntime| {
+                    if runtime_ref.get_paused() {
+                        return false;
+                    }
+                    let has_game: bool =
+                        WEB_GAME_BOUNDS_SCRATCH.with(|scratch_cell: &RefCell<Vec<Rect>>| {
+                            if let Ok(mut scratch) = scratch_cell.try_borrow_mut() {
+                                showcase_has_active_game_viewport(
+                                    runtime_ref.get_app(),
+                                    runtime_ref.get_state(),
+                                    &mut scratch,
+                                )
+                            } else {
+                                false
+                            }
+                        });
+                    runtime_ref.get_dirty()
+                        || runtime_ref.get_app().has_active_animations()
+                        || !runtime_ref.get_app().is_idle()
+                        || is_frame_needed()
+                        || has_game
+                })
+            })
+            .unwrap_or(false)
     })
 }
 

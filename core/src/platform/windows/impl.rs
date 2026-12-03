@@ -1,5 +1,38 @@
 use super::*;
 
+/// Releases all owned COM interfaces and DXGI waitable handles when `Win32D3d11SwapChain` is dropped.
+impl Drop for Win32D3d11SwapChain {
+    /// Releases D3D11/DXGI COM resources in reverse dependency order and closes any waitable handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable swapchain being destroyed.
+    fn drop(&mut self) {
+        win32_close_handle(self.get_waitable_handle());
+        win32_com_release(self.get_external_srv());
+        win32_com_release(self.get_external_tex());
+        win32_com_release(self.get_image_srv());
+        win32_com_release(self.get_image_tex());
+        win32_com_release(self.get_glyph_rgba8_srv());
+        win32_com_release(self.get_glyph_rgba8_tex());
+        win32_com_release(self.get_glyph_r8_srv());
+        win32_com_release(self.get_glyph_r8_tex());
+        win32_com_release(self.get_sampler_state());
+        win32_com_release(self.get_rasterizer_state());
+        win32_com_release(self.get_blend_state());
+        win32_com_release(self.get_instance_srv());
+        win32_com_release(self.get_instance_buffer());
+        win32_com_release(self.get_constant_buffer());
+        win32_com_release(self.get_pixel_shader());
+        win32_com_release(self.get_vertex_shader());
+        win32_com_release(self.get_rtv());
+        win32_com_release(self.get_swap_chain2());
+        win32_com_release(self.get_swap_chain());
+        win32_com_release(self.get_context());
+        win32_com_release(self.get_device());
+    }
+}
+
 /// Default initialization for `WindowsPlatform`.
 impl Default for WindowsPlatform {
     /// Creates an empty Windows Win32 platform backend.
@@ -15,6 +48,7 @@ impl Default for WindowsPlatform {
             pending_events: Vec::new(),
             clipboard_cache: None,
             pump_paused: false,
+            wake_event: win32_create_wake_event(),
         }
     }
 }
@@ -85,6 +119,74 @@ impl WindowsPlatform {
         self.get_windows()
             .get(&id)
             .map(WindowsWindowRecord::get_last_telemetry)
+    }
+
+    /// Signals the Win32 kernel wakeup event so a thread blocked in `MsgWaitForMultipleObjects` resumes immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Windows platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the wakeup event was signaled.
+    pub fn wake_event_loop(&self) -> bool {
+        win32_signal_wake_event(self.get_wake_event())
+    }
+
+    /// Presents a compiled `DirectGpuFrameBatch` directly via dynamically loaded D3D11 (`DrawInstanced`) and DXGI 1.6 waitable swapchain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform backend.
+    /// - `WindowId` - Target Windows window identifier.
+    /// - `&DirectGpuFrameBatch` - Compiled 64-byte `GpuPrimitiveInstance` batch and atlas updates.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WindowsPresentTelemetry, PlatformError>` - Direct GPU telemetry (`cpu_mirror_active = false`) on success, or `Err` so caller falls back cleanly to 1:1 `SetDIBitsToDevice`.
+    pub fn present_direct_gpu_batch(
+        &mut self,
+        id: WindowId,
+        batch: &DirectGpuFrameBatch,
+    ) -> Result<WindowsPresentTelemetry, PlatformError> {
+        let (hwnd, dxgi_cfg, existing_sc): (
+            usize,
+            Win32DxgiSwapChainConfig,
+            Option<Arc<Mutex<Win32D3d11SwapChain>>>,
+        ) = {
+            let rec: &WindowsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let WindowsWindowRecord { d3d11, .. } = rec;
+            (rec.get_hwnd(), rec.get_dxgi_config(), d3d11.clone())
+        };
+        let swapchain_arc: Arc<Mutex<Win32D3d11SwapChain>> = match existing_sc {
+            Some(sc) => sc,
+            None => {
+                let created: Win32D3d11SwapChain = win32_d3d11_create_swapchain(
+                    hwnd,
+                    batch.get_viewport_width(),
+                    batch.get_viewport_height(),
+                    dxgi_cfg,
+                )
+                .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+                let wrapped: Arc<Mutex<Win32D3d11SwapChain>> = Arc::new(Mutex::new(created));
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let WindowsWindowRecord { d3d11, .. } = rec;
+                    *d3d11 = Some(wrapped.clone());
+                }
+                wrapped
+            }
+        };
+        let (sync_qpc_time, present_count): (u64, u32) = {
+            let mut guard: MutexGuard<'_, Win32D3d11SwapChain> = swapchain_arc
+                .lock()
+                .map_err(|_| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            win32_d3d11_present_batch(&mut guard, batch)?
+        };
+        self.present_gpu_direct(id, sync_qpc_time, present_count)
     }
 
     /// Records a native DXGI/D3D11/D3D12 GPU swapchain direct present (`cpu_mirror_active = false`, `upload_bytes = 0`) with explicit DXGI timing telemetry.
@@ -458,6 +560,7 @@ impl PlatformBackend for WindowsPlatform {
                     software_fallback_frames: 0,
                     failed_frames: 0,
                 },
+                d3d11: None,
             },
         );
         Ok(state)
@@ -518,7 +621,7 @@ impl PlatformBackend for WindowsPlatform {
         take(pending_events)
     }
 
-    /// Blocks via Win32 `WaitMessage` with zero CPU usage until an OS message arrives, then drains all messages.
+    /// Blocks via Win32 `MsgWaitForMultipleObjects` with zero CPU usage until an OS message, DXGI waitable swapchain, or explicit wakeup event arrives, then drains all messages.
     ///
     /// # Arguments
     ///
@@ -529,7 +632,31 @@ impl PlatformBackend for WindowsPlatform {
     /// - `Vec<WindowEvent>` - Events received upon wake.
     fn wait_for_events(&mut self) -> Vec<WindowEvent> {
         if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
-            win32_wait_for_message();
+            let mut wait_handles: [isize; 16] = [0; 16];
+            let mut handle_count: usize = 0;
+            let wake_handle: isize = self.get_wake_event();
+            if wake_handle != 0 {
+                wait_handles[handle_count] = wake_handle;
+                handle_count += 1;
+            }
+            if !self.get_pump_paused() {
+                for rec in self.get_windows().values() {
+                    if handle_count >= wait_handles.len() {
+                        break;
+                    }
+                    let WindowsWindowRecord { d3d11, .. } = rec;
+                    if let Some(sc_arc) = d3d11.as_ref()
+                        && let Ok(guard) = sc_arc.lock()
+                    {
+                        let wh: isize = guard.get_waitable_handle();
+                        if wh != 0 {
+                            wait_handles[handle_count] = wh;
+                            handle_count += 1;
+                        }
+                    }
+                }
+            }
+            let _: u32 = win32_wait_for_events(&wait_handles[..handle_count], WIN32_WAIT_INFINITE);
         }
         self.poll_events()
     }

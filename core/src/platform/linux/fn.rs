@@ -105,6 +105,53 @@ unsafe extern "C" {
     ///
     /// - `i32` - Current POSIX PID.
     fn getpid() -> i32;
+    /// Blocks with zero CPU usage until one of `fds` becomes readable or `timeout` elapses.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Array of watched `LinuxPollFd` descriptors.
+    /// - `usize` - Number of descriptors in `fds`.
+    /// - `i32` - Timeout in milliseconds (`-1` for infinite wait).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Count of ready descriptors, `0` on timeout, or `-1` on error.
+    fn poll(fds: *mut c_void, nfds: usize, timeout: i32) -> i32;
+    /// Creates an anonymous non-blocking close-on-exec POSIX pipe pair for waking `poll()`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut i32` - Two-element output array `[read_fd, write_fd]`.
+    /// - `i32` - Flags (`LINUX_PIPE_NONBLOCK_CLOEXEC`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn pipe2(fds: *mut i32, flags: i32) -> i32;
+    /// Reads up to `count` bytes from POSIX file descriptor `fd`.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Source file descriptor.
+    /// - `*mut c_void` - Destination byte buffer.
+    /// - `usize` - Maximum byte count.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Bytes read, `0` on EOF, or `-1` on error/EAGAIN.
+    fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
+    /// Writes up to `count` bytes to POSIX file descriptor `fd`.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Destination file descriptor.
+    /// - `*const c_void` - Source byte buffer.
+    /// - `usize` - Byte count.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Bytes written or `-1` on error.
+    fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
 }
 
 /// Loads a symbol pointer from a `dlopen` handle.
@@ -162,6 +209,7 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 next_event: linux_dlsym(x11, SYM_X_NEXT_EVENT) as usize,
                 lookup_string: linux_dlsym(x11, SYM_X_LOOKUP_STRING) as usize,
                 resource_manager_string: linux_dlsym(x11, SYM_X_RESOURCE_MANAGER_STRING) as usize,
+                connection_number: linux_dlsym(x11, SYM_X_CONNECTION_NUMBER) as usize,
             }
         }
     })
@@ -245,6 +293,10 @@ pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
                 display_flush: linux_dlsym(wl, SYM_WL_DISPLAY_FLUSH) as usize,
                 display_roundtrip: linux_dlsym(wl, SYM_WL_DISPLAY_ROUNDTRIP) as usize,
                 display_get_error: linux_dlsym(wl, SYM_WL_DISPLAY_GET_ERROR) as usize,
+                display_get_fd: linux_dlsym(wl, SYM_WL_DISPLAY_GET_FD) as usize,
+                display_prepare_read: linux_dlsym(wl, SYM_WL_DISPLAY_PREPARE_READ) as usize,
+                display_read_events: linux_dlsym(wl, SYM_WL_DISPLAY_READ_EVENTS) as usize,
+                display_cancel_read: linux_dlsym(wl, SYM_WL_DISPLAY_CANCEL_READ) as usize,
                 proxy_marshal_flags: linux_dlsym(wl, SYM_WL_PROXY_MARSHAL_FLAGS) as usize,
                 proxy_add_listener: linux_dlsym(wl, SYM_WL_PROXY_ADD_LISTENER) as usize,
                 proxy_destroy: linux_dlsym(wl, SYM_WL_PROXY_DESTROY) as usize,
@@ -255,11 +307,1124 @@ pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
                 shm_interface: linux_dlsym(wl, SYM_WL_SHM_INTERFACE) as usize,
                 shm_pool_interface: linux_dlsym(wl, SYM_WL_SHM_POOL_INTERFACE) as usize,
                 buffer_interface: linux_dlsym(wl, SYM_WL_BUFFER_INTERFACE) as usize,
+                callback_interface: linux_dlsym(wl, SYM_WL_CALLBACK_INTERFACE) as usize,
                 vulkan_wsi_available,
                 xlib_vulkan_wsi_available,
             }
         }
     })
+}
+
+/// Resolves and caches `libEGL.so.1`, `libGLESv2.so.2`, and optional `libwayland-egl.so.1` symbols once per process.
+///
+/// # Returns
+///
+/// - `&'static LinuxEglGlesSyms` - Cached dynamic EGL/GLES3 symbol table.
+pub(crate) fn linux_egl_gles_syms() -> &'static LinuxEglGlesSyms {
+    LINUX_EGL_GLES_SYMS.get_or_init(|| -> LinuxEglGlesSyms {
+        // SAFETY: Opens Linux EGL, GLESv2, and Wayland-EGL shared libraries once for the process lifetime.
+        unsafe {
+            let egl: *mut c_void = dlopen(LINUX_LIB_EGL.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            let gles: *mut c_void = dlopen(LINUX_LIB_GLESV2.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            let wl_egl: *mut c_void =
+                dlopen(LINUX_LIB_WAYLAND_EGL.as_ptr().cast::<c_char>(), RTLD_LAZY);
+            if egl.is_null() || gles.is_null() {
+                return LinuxEglGlesSyms::default();
+            }
+            let syms: LinuxEglGlesSyms = LinuxEglGlesSyms {
+                ready: false,
+                wayland_egl_ready: false,
+                egl_get_display: linux_dlsym(egl, SYM_EGL_GET_DISPLAY) as usize,
+                egl_initialize: linux_dlsym(egl, SYM_EGL_INITIALIZE) as usize,
+                egl_bind_api: linux_dlsym(egl, SYM_EGL_BIND_API) as usize,
+                egl_choose_config: linux_dlsym(egl, SYM_EGL_CHOOSE_CONFIG) as usize,
+                egl_create_context: linux_dlsym(egl, SYM_EGL_CREATE_CONTEXT) as usize,
+                egl_create_window_surface: linux_dlsym(egl, SYM_EGL_CREATE_WINDOW_SURFACE) as usize,
+                egl_make_current: linux_dlsym(egl, SYM_EGL_MAKE_CURRENT) as usize,
+                egl_swap_interval: linux_dlsym(egl, SYM_EGL_SWAP_INTERVAL) as usize,
+                egl_swap_buffers: linux_dlsym(egl, SYM_EGL_SWAP_BUFFERS) as usize,
+                egl_destroy_surface: linux_dlsym(egl, SYM_EGL_DESTROY_SURFACE) as usize,
+                egl_destroy_context: linux_dlsym(egl, SYM_EGL_DESTROY_CONTEXT) as usize,
+                egl_terminate: linux_dlsym(egl, SYM_EGL_TERMINATE) as usize,
+                wl_egl_window_create: linux_dlsym(wl_egl, SYM_WL_EGL_WINDOW_CREATE) as usize,
+                wl_egl_window_resize: linux_dlsym(wl_egl, SYM_WL_EGL_WINDOW_RESIZE) as usize,
+                wl_egl_window_destroy: linux_dlsym(wl_egl, SYM_WL_EGL_WINDOW_DESTROY) as usize,
+                gl_create_shader: linux_dlsym(gles, SYM_GL_CREATE_SHADER) as usize,
+                gl_shader_source: linux_dlsym(gles, SYM_GL_SHADER_SOURCE) as usize,
+                gl_compile_shader: linux_dlsym(gles, SYM_GL_COMPILE_SHADER) as usize,
+                gl_get_shaderiv: linux_dlsym(gles, SYM_GL_GET_SHADERIV) as usize,
+                gl_delete_shader: linux_dlsym(gles, SYM_GL_DELETE_SHADER) as usize,
+                gl_create_program: linux_dlsym(gles, SYM_GL_CREATE_PROGRAM) as usize,
+                gl_attach_shader: linux_dlsym(gles, SYM_GL_ATTACH_SHADER) as usize,
+                gl_link_program: linux_dlsym(gles, SYM_GL_LINK_PROGRAM) as usize,
+                gl_get_programiv: linux_dlsym(gles, SYM_GL_GET_PROGRAMIV) as usize,
+                gl_delete_program: linux_dlsym(gles, SYM_GL_DELETE_PROGRAM) as usize,
+                gl_use_program: linux_dlsym(gles, SYM_GL_USE_PROGRAM) as usize,
+                gl_get_uniform_location: linux_dlsym(gles, SYM_GL_GET_UNIFORM_LOCATION) as usize,
+                gl_uniform1i: linux_dlsym(gles, SYM_GL_UNIFORM1I) as usize,
+                gl_uniform2f: linux_dlsym(gles, SYM_GL_UNIFORM2F) as usize,
+                gl_gen_vertex_arrays: linux_dlsym(gles, SYM_GL_GEN_VERTEX_ARRAYS) as usize,
+                gl_bind_vertex_array: linux_dlsym(gles, SYM_GL_BIND_VERTEX_ARRAY) as usize,
+                gl_delete_vertex_arrays: linux_dlsym(gles, SYM_GL_DELETE_VERTEX_ARRAYS) as usize,
+                gl_gen_buffers: linux_dlsym(gles, SYM_GL_GEN_BUFFERS) as usize,
+                gl_bind_buffer: linux_dlsym(gles, SYM_GL_BIND_BUFFER) as usize,
+                gl_buffer_data: linux_dlsym(gles, SYM_GL_BUFFER_DATA) as usize,
+                gl_buffer_sub_data: linux_dlsym(gles, SYM_GL_BUFFER_SUB_DATA) as usize,
+                gl_delete_buffers: linux_dlsym(gles, SYM_GL_DELETE_BUFFERS) as usize,
+                gl_enable_vertex_attrib_array: linux_dlsym(gles, SYM_GL_ENABLE_VERTEX_ATTRIB_ARRAY)
+                    as usize,
+                gl_vertex_attrib_pointer: linux_dlsym(gles, SYM_GL_VERTEX_ATTRIB_POINTER) as usize,
+                gl_vertex_attrib_ipointer: linux_dlsym(gles, SYM_GL_VERTEX_ATTRIB_IPOINTER)
+                    as usize,
+                gl_vertex_attrib_divisor: linux_dlsym(gles, SYM_GL_VERTEX_ATTRIB_DIVISOR) as usize,
+                gl_gen_textures: linux_dlsym(gles, SYM_GL_GEN_TEXTURES) as usize,
+                gl_bind_texture: linux_dlsym(gles, SYM_GL_BIND_TEXTURE) as usize,
+                gl_tex_parameteri: linux_dlsym(gles, SYM_GL_TEX_PARAMETERI) as usize,
+                gl_tex_storage_2d: linux_dlsym(gles, SYM_GL_TEX_STORAGE_2D) as usize,
+                gl_tex_image_2d: linux_dlsym(gles, SYM_GL_TEX_IMAGE_2D) as usize,
+                gl_tex_sub_image_2d: linux_dlsym(gles, SYM_GL_TEX_SUB_IMAGE_2D) as usize,
+                gl_delete_textures: linux_dlsym(gles, SYM_GL_DELETE_TEXTURES) as usize,
+                gl_active_texture: linux_dlsym(gles, SYM_GL_ACTIVE_TEXTURE) as usize,
+                gl_pixel_storei: linux_dlsym(gles, SYM_GL_PIXEL_STOREI) as usize,
+                gl_viewport: linux_dlsym(gles, SYM_GL_VIEWPORT) as usize,
+                gl_enable: linux_dlsym(gles, SYM_GL_ENABLE) as usize,
+                gl_disable: linux_dlsym(gles, SYM_GL_DISABLE) as usize,
+                gl_blend_func_separate: linux_dlsym(gles, SYM_GL_BLEND_FUNC_SEPARATE) as usize,
+                gl_scissor: linux_dlsym(gles, SYM_GL_SCISSOR) as usize,
+                gl_clear_color: linux_dlsym(gles, SYM_GL_CLEAR_COLOR) as usize,
+                gl_clear: linux_dlsym(gles, SYM_GL_CLEAR) as usize,
+                gl_draw_arrays_instanced: linux_dlsym(gles, SYM_GL_DRAW_ARRAYS_INSTANCED) as usize,
+            };
+            let core_ok: bool = syms.get_egl_get_display() != 0
+                && syms.get_egl_initialize() != 0
+                && syms.get_egl_choose_config() != 0
+                && syms.get_egl_create_context() != 0
+                && syms.get_egl_create_window_surface() != 0
+                && syms.get_egl_make_current() != 0
+                && syms.get_egl_swap_buffers() != 0
+                && syms.get_gl_create_shader() != 0
+                && syms.get_gl_create_program() != 0
+                && syms.get_gl_draw_arrays_instanced() != 0
+                && syms.get_gl_vertex_attrib_divisor() != 0;
+            let wl_ok: bool = syms.get_wl_egl_window_create() != 0
+                && syms.get_wl_egl_window_resize() != 0
+                && syms.get_wl_egl_window_destroy() != 0;
+            LinuxEglGlesSyms {
+                ready: core_ok,
+                wayland_egl_ready: core_ok && wl_ok,
+                ..syms
+            }
+        }
+    })
+}
+
+/// Creates a non-blocking close-on-exec POSIX wakeup pipe pair `(read_fd, write_fd)` for interrupting `poll()`.
+///
+/// # Returns
+///
+/// - `(i32, i32)` - `(read_fd, write_fd)` or `(-1, -1)` if pipe creation failed.
+pub(crate) fn linux_create_wake_pipe() -> (i32, i32) {
+    let mut fds: [i32; 2] = [-1, -1];
+    // SAFETY: Standard Linux `pipe2` syscall writing two file descriptors into `fds`.
+    let rc: i32 = unsafe { pipe2(fds.as_mut_ptr(), LINUX_PIPE_NONBLOCK_CLOEXEC) };
+    if rc == 0 { (fds[0], fds[1]) } else { (-1, -1) }
+}
+
+/// Writes a single wakeup byte into `write_fd` so a thread blocked in `poll(display_fd, wakeup_pipe)` resumes immediately.
+///
+/// # Arguments
+///
+/// - `i32` - Non-blocking wakeup pipe write descriptor.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the byte was written.
+pub(crate) fn linux_signal_wake_pipe(write_fd: i32) -> bool {
+    if write_fd < 0 {
+        return false;
+    }
+    let byte: [u8; 1] = [1];
+    // SAFETY: Writes 1 byte to a valid non-blocking pipe write descriptor.
+    unsafe { write(write_fd, byte.as_ptr().cast::<c_void>(), 1) == 1 }
+}
+
+/// Drains all queued bytes from the non-blocking wakeup pipe read descriptor.
+///
+/// # Arguments
+///
+/// - `i32` - Non-blocking wakeup pipe read descriptor.
+pub(crate) fn linux_drain_wake_pipe(read_fd: i32) {
+    if read_fd < 0 {
+        return;
+    }
+    let mut scratch: [u8; 64] = [0; 64];
+    // SAFETY: Drains non-blocking wakeup bytes until EAGAIN/EOF.
+    unsafe {
+        while read(
+            read_fd,
+            scratch.as_mut_ptr().cast::<c_void>(),
+            scratch.len(),
+        ) > 0
+        {}
+    }
+}
+
+/// Wayland `wl_callback.done` listener callback clearing the surface's pending VSync flag and destroying the one-shot `wl_callback` proxy.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to the surface's heap-stable `AtomicBool` VSync latch.
+/// - `*mut c_void` - Completed `wl_callback*` proxy handle.
+/// - `u32` - Compositor frame timestamp in milliseconds.
+pub(crate) unsafe extern "C" fn linux_wl_frame_callback_done(
+    data: *mut c_void,
+    callback: *mut c_void,
+    _callback_data: u32,
+) {
+    if !data.is_null() {
+        // SAFETY: `data` points to `LinuxEglGlesSurface::vsync_pending` alive for the surface lifetime.
+        let pending: &AtomicBool = unsafe { &*data.cast::<AtomicBool>() };
+        pending.store(false, Ordering::Release);
+    }
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if !callback.is_null() && wl.proxy_destroy != 0 {
+        // SAFETY: Destroys the one-shot Wayland frame callback proxy delivered by the compositor.
+        unsafe {
+            let destroy_fn: unsafe extern "C" fn(*mut c_void) =
+                transmute(wl.proxy_destroy as *const c_void);
+            destroy_fn(callback);
+        }
+    }
+}
+
+/// Requests a `wl_surface.frame` VSync callback on `wl_surface` bound to `vsync_flag`.
+///
+/// # Arguments
+///
+/// - `usize` - Live `wl_surface*` proxy handle.
+/// - `&AtomicBool` - Surface-owned VSync pending latch cleared when compositor emits `wl_callback.done`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `wl_surface.frame` was successfully armed.
+pub(crate) fn linux_wl_arm_frame_callback(wl_surface: usize, vsync_flag: &AtomicBool) -> bool {
+    let wl: &LinuxWaylandSyms = linux_wayland_syms();
+    if wl_surface == 0
+        || wl.proxy_marshal_flags == 0
+        || wl.proxy_add_listener == 0
+        || wl.callback_interface == 0
+    {
+        return false;
+    }
+    if vsync_flag.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    // SAFETY: Standard Wayland `wl_surface.frame` (opcode 3) returning a new `wl_callback*`.
+    unsafe {
+        let marshal: unsafe extern "C" fn(
+            *mut c_void,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            ...
+        ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+        let add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i32 =
+            transmute(wl.proxy_add_listener as *const c_void);
+        let cb: *mut c_void = marshal(
+            wl_surface as *mut c_void,
+            WL_OPCODE_SURFACE_FRAME,
+            wl.callback_interface as *const c_void,
+            1,
+            0,
+            null_mut::<c_void>(),
+        );
+        if cb.is_null() {
+            vsync_flag.store(false, Ordering::Release);
+            return false;
+        }
+        let listener_ptr: *const c_void =
+            (&WL_CALLBACK_LISTENER as *const WlCallbackListener).cast();
+        let data_ptr: *mut c_void = (vsync_flag as *const AtomicBool).cast_mut().cast();
+        let _: i32 = add_listener(cb, listener_ptr, data_ptr);
+        true
+    }
+}
+
+/// Compiles a GLES 3.0 shader stage from UTF-8 source via dynamically loaded `libGLESv2.so.2`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `u32` - Shader stage (`LINUX_GL_VERTEX_SHADER` or `LINUX_GL_FRAGMENT_SHADER`).
+/// - `&str` - GLSL ES 3.0 source code.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Compiled GL shader object ID on success.
+unsafe fn linux_gles_compile_shader(
+    syms: &LinuxEglGlesSyms,
+    stage: u32,
+    source: &str,
+) -> Option<u32> {
+    // SAFETY: Invokes standard GLES 3.0 shader compilation entry points resolved from `libGLESv2.so.2`.
+    unsafe {
+        let create_shader: unsafe extern "C" fn(u32) -> u32 =
+            transmute(syms.get_gl_create_shader() as *const c_void);
+        let shader_source: unsafe extern "C" fn(u32, i32, *const *const c_char, *const i32) =
+            transmute(syms.get_gl_shader_source() as *const c_void);
+        let compile_shader: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_compile_shader() as *const c_void);
+        let get_shaderiv: unsafe extern "C" fn(u32, u32, *mut i32) =
+            transmute(syms.get_gl_get_shaderiv() as *const c_void);
+        let delete_shader: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_delete_shader() as *const c_void);
+        let shader: u32 = create_shader(stage);
+        if shader == 0 {
+            return None;
+        }
+        let ptrs: [*const c_char; 1] = [source.as_ptr().cast::<c_char>()];
+        let lens: [i32; 1] = [source.len() as i32];
+        shader_source(shader, 1, ptrs.as_ptr(), lens.as_ptr());
+        compile_shader(shader);
+        let mut ok: i32 = 0;
+        get_shaderiv(shader, LINUX_GL_COMPILE_STATUS, &mut ok);
+        if ok == 0 {
+            delete_shader(shader);
+            return None;
+        }
+        Some(shader)
+    }
+}
+
+/// Initializes a single persistent GLES3 texture with `GL_LINEAR` + `GL_CLAMP_TO_EDGE` filtering and initial pixel upload.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `u32` - Internal GL format (`LINUX_GL_R8` or `LINUX_GL_RGBA8`).
+/// - `u32` - Pixel format (`LINUX_GL_RED` or `LINUX_GL_RGBA`).
+/// - `u32` - Width in texels.
+/// - `u32` - Height in texels.
+/// - `&[u8]` - Initial texel payload.
+/// - `i32` - Unpack byte alignment (`1` or `4`).
+///
+/// # Returns
+///
+/// - `u32` - Created GL texture object ID.
+unsafe fn linux_gles_create_texture(
+    syms: &LinuxEglGlesSyms,
+    internal_fmt: u32,
+    pixel_fmt: u32,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    alignment: i32,
+) -> u32 {
+    // SAFETY: Standard GLES 3.0 texture allocation via dynamically loaded `libGLESv2.so.2`.
+    unsafe {
+        let gen_textures: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_textures() as *const c_void);
+        let bind_texture: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let tex_param: unsafe extern "C" fn(u32, u32, i32) =
+            transmute(syms.get_gl_tex_parameteri() as *const c_void);
+        let pixel_store: unsafe extern "C" fn(u32, i32) =
+            transmute(syms.get_gl_pixel_storei() as *const c_void);
+        let tex_sub: unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void) =
+            transmute(syms.get_gl_tex_sub_image_2d() as *const c_void);
+        let mut tex: u32 = 0;
+        gen_textures(1, &mut tex);
+        bind_texture(LINUX_GL_TEXTURE_2D, tex);
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MIN_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MAG_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_WRAP_S,
+            LINUX_GL_CLAMP_TO_EDGE,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_WRAP_T,
+            LINUX_GL_CLAMP_TO_EDGE,
+        );
+        pixel_store(LINUX_GL_UNPACK_ALIGNMENT, alignment);
+        pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+        if syms.get_gl_tex_storage_2d() != 0 {
+            let tex_storage: unsafe extern "C" fn(u32, i32, u32, i32, i32) =
+                transmute(syms.get_gl_tex_storage_2d() as *const c_void);
+            tex_storage(
+                LINUX_GL_TEXTURE_2D,
+                1,
+                internal_fmt,
+                width.max(1) as i32,
+                height.max(1) as i32,
+            );
+            tex_sub(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                width.max(1) as i32,
+                height.max(1) as i32,
+                pixel_fmt,
+                LINUX_GL_UNSIGNED_BYTE,
+                pixels.as_ptr().cast::<c_void>(),
+            );
+        } else {
+            let tex_image: unsafe extern "C" fn(
+                u32,
+                i32,
+                i32,
+                i32,
+                i32,
+                i32,
+                u32,
+                u32,
+                *const c_void,
+            ) = transmute(syms.get_gl_tex_image_2d() as *const c_void);
+            tex_image(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                internal_fmt as i32,
+                width.max(1) as i32,
+                height.max(1) as i32,
+                0,
+                pixel_fmt,
+                LINUX_GL_UNSIGNED_BYTE,
+                pixels.as_ptr().cast::<c_void>(),
+            );
+        }
+        tex
+    }
+}
+
+/// Initializes a dynamic EGL + GLES 3.0 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).
+///
+/// # Arguments
+///
+/// - `bool` - `true` for Wayland (`wl_display*` + `wl_surface*`), `false` for X11 (`Display*` + `Window`).
+/// - `usize` - Native display pointer (`wl_display*` or X11 `Display*`).
+/// - `u64` - Native window handle (`wl_surface*` cast to `u64` or X11 `Window` XID).
+/// - `u32` - Initial physical width in pixels.
+/// - `u32` - Initial physical height in pixels.
+///
+/// # Returns
+///
+/// - `Option<LinuxEglGlesSurface>` - Initialized EGL/GLES3 presenter, or `None` when EGL/GLES3 is unavailable.
+pub(crate) fn linux_egl_create_surface(
+    is_wayland: bool,
+    display: usize,
+    window: u64,
+    width: u32,
+    height: u32,
+) -> Option<LinuxEglGlesSurface> {
+    let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
+    if display == 0 || window == 0 || !syms.get_ready() {
+        return None;
+    }
+    if is_wayland && !syms.get_wayland_egl_ready() {
+        return None;
+    }
+    let w: u32 = width.max(1);
+    let h: u32 = height.max(1);
+    // SAFETY: Dynamically invokes standard EGL 1.4/1.5 + GLES 3.0 + Wayland-EGL functions with null checks.
+    unsafe {
+        let egl_get_display: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
+            transmute(syms.get_egl_get_display() as *const c_void);
+        let egl_initialize: unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32) -> u32 =
+            transmute(syms.get_egl_initialize() as *const c_void);
+        let egl_bind_api: unsafe extern "C" fn(u32) -> u32 =
+            transmute(syms.get_egl_bind_api() as *const c_void);
+        let egl_choose_config: unsafe extern "C" fn(
+            *mut c_void,
+            *const i32,
+            *mut *mut c_void,
+            i32,
+            *mut i32,
+        ) -> u32 = transmute(syms.get_egl_choose_config() as *const c_void);
+        let egl_create_context: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *const i32,
+        ) -> *mut c_void = transmute(syms.get_egl_create_context() as *const c_void);
+        let egl_create_window_surface: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            *const i32,
+        ) -> *mut c_void = transmute(syms.get_egl_create_window_surface() as *const c_void);
+        let egl_make_current: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
+        let egl_swap_interval: unsafe extern "C" fn(*mut c_void, i32) -> u32 =
+            transmute(syms.get_egl_swap_interval() as *const c_void);
+        let egl_dpy: *mut c_void = egl_get_display(display as *mut c_void);
+        if egl_dpy.is_null() {
+            return None;
+        }
+        let mut major: i32 = 0;
+        let mut minor: i32 = 0;
+        if egl_initialize(egl_dpy, &mut major, &mut minor) == 0 {
+            return None;
+        }
+        let _: u32 = egl_bind_api(LINUX_EGL_OPENGL_ES_API);
+        let cfg_attribs: [i32; 13] = [
+            LINUX_EGL_SURFACE_TYPE,
+            LINUX_EGL_WINDOW_BIT,
+            LINUX_EGL_RENDERABLE_TYPE,
+            LINUX_EGL_OPENGL_ES3_BIT,
+            LINUX_EGL_RED_SIZE,
+            8,
+            LINUX_EGL_GREEN_SIZE,
+            8,
+            LINUX_EGL_BLUE_SIZE,
+            8,
+            LINUX_EGL_ALPHA_SIZE,
+            8,
+            LINUX_EGL_NONE,
+        ];
+        let mut cfg: *mut c_void = null_mut();
+        let mut num_cfg: i32 = 0;
+        if egl_choose_config(egl_dpy, cfg_attribs.as_ptr(), &mut cfg, 1, &mut num_cfg) == 0
+            || num_cfg < 1
+            || cfg.is_null()
+        {
+            return None;
+        }
+        let ctx_attribs: [i32; 3] = [LINUX_EGL_CONTEXT_CLIENT_VERSION, 3, LINUX_EGL_NONE];
+        let egl_ctx: *mut c_void =
+            egl_create_context(egl_dpy, cfg, null_mut(), ctx_attribs.as_ptr());
+        if egl_ctx.is_null() {
+            return None;
+        }
+        let mut wl_egl_win: usize = 0;
+        let native_win_handle: usize = if is_wayland {
+            let create_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32) -> *mut c_void =
+                transmute(syms.get_wl_egl_window_create() as *const c_void);
+            let created: *mut c_void =
+                create_wl_egl(window as usize as *mut c_void, w as i32, h as i32);
+            if created.is_null() {
+                return None;
+            }
+            wl_egl_win = created as usize;
+            wl_egl_win
+        } else {
+            window as usize
+        };
+        let egl_surf: *mut c_void =
+            egl_create_window_surface(egl_dpy, cfg, native_win_handle, null());
+        let mut state: LinuxEglGlesSurface = LinuxEglGlesSurface {
+            egl_display: egl_dpy as usize,
+            egl_context: egl_ctx as usize,
+            egl_surface: egl_surf as usize,
+            wl_egl_window: wl_egl_win,
+            program: 0,
+            vao: 0,
+            quad_vbo: 0,
+            instance_vbo: 0,
+            instance_vbo_cap: 0,
+            glyph_r8_tex: 0,
+            glyph_r8_w: 1,
+            glyph_r8_h: 1,
+            glyph_r8_rev: 0,
+            glyph_rgba8_tex: 0,
+            image_tex: 0,
+            image_w: 1,
+            image_h: 1,
+            image_rev: 0,
+            external_tex: 0,
+            viewport_loc: -1,
+            scroll_loc: -1,
+            width: w,
+            height: h,
+            is_wayland,
+            vsync_pending: Box::new(AtomicBool::new(false)),
+        };
+        if egl_surf.is_null() || egl_make_current(egl_dpy, egl_surf, egl_surf, egl_ctx) == 0 {
+            return None;
+        }
+        if syms.get_egl_swap_interval() != 0 {
+            let _: u32 = egl_swap_interval(egl_dpy, 1);
+        }
+        let vs: u32 =
+            linux_gles_compile_shader(syms, LINUX_GL_VERTEX_SHADER, GLSL_ES3_UI_VERTEX_SHADER)?;
+        let fs: u32 = match linux_gles_compile_shader(
+            syms,
+            LINUX_GL_FRAGMENT_SHADER,
+            GLSL_ES3_UI_FRAGMENT_SHADER,
+        ) {
+            Some(shader) => shader,
+            None => {
+                let delete_shader: unsafe extern "C" fn(u32) =
+                    transmute(syms.get_gl_delete_shader() as *const c_void);
+                delete_shader(vs);
+                return None;
+            }
+        };
+        let create_program: unsafe extern "C" fn() -> u32 =
+            transmute(syms.get_gl_create_program() as *const c_void);
+        let attach_shader: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_attach_shader() as *const c_void);
+        let link_program: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_link_program() as *const c_void);
+        let get_programiv: unsafe extern "C" fn(u32, u32, *mut i32) =
+            transmute(syms.get_gl_get_programiv() as *const c_void);
+        let delete_shader: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_delete_shader() as *const c_void);
+        let program: u32 = create_program();
+        attach_shader(program, vs);
+        attach_shader(program, fs);
+        link_program(program);
+        delete_shader(vs);
+        delete_shader(fs);
+        let mut linked: i32 = 0;
+        get_programiv(program, LINUX_GL_LINK_STATUS, &mut linked);
+        if linked == 0 {
+            let delete_program: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_delete_program() as *const c_void);
+            delete_program(program);
+            return None;
+        }
+        state.set_program(program);
+        let use_program: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let get_uniform: unsafe extern "C" fn(u32, *const c_char) -> i32 =
+            transmute(syms.get_gl_get_uniform_location() as *const c_void);
+        let uniform1i: unsafe extern "C" fn(i32, i32) =
+            transmute(syms.get_gl_uniform1i() as *const c_void);
+        use_program(program);
+        state.set_viewport_loc(get_uniform(
+            program,
+            LINUX_GL_UNIFORM_VIEWPORT.as_ptr().cast::<c_char>(),
+        ));
+        state.set_scroll_loc(get_uniform(
+            program,
+            LINUX_GL_UNIFORM_SCROLL_OFFSET.as_ptr().cast::<c_char>(),
+        ));
+        let u_gr8: i32 = get_uniform(program, LINUX_GL_UNIFORM_GLYPH_R8.as_ptr().cast::<c_char>());
+        if u_gr8 >= 0 {
+            uniform1i(u_gr8, 0);
+        }
+        let u_grgba: i32 = get_uniform(
+            program,
+            LINUX_GL_UNIFORM_GLYPH_RGBA8.as_ptr().cast::<c_char>(),
+        );
+        if u_grgba >= 0 {
+            uniform1i(u_grgba, 1);
+        }
+        let u_img: i32 = get_uniform(
+            program,
+            LINUX_GL_UNIFORM_IMAGE_TEX.as_ptr().cast::<c_char>(),
+        );
+        if u_img >= 0 {
+            uniform1i(u_img, 2);
+        }
+        let u_ext: i32 = get_uniform(
+            program,
+            LINUX_GL_UNIFORM_EXTERNAL_TEX.as_ptr().cast::<c_char>(),
+        );
+        if u_ext >= 0 {
+            uniform1i(u_ext, 3);
+        }
+        let gen_vaos: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_vertex_arrays() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let gen_bufs: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_buffers() as *const c_void);
+        let bind_buf: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_buffer() as *const c_void);
+        let buf_data: unsafe extern "C" fn(u32, isize, *const c_void, u32) =
+            transmute(syms.get_gl_buffer_data() as *const c_void);
+        let enable_attrib: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_enable_vertex_attrib_array() as *const c_void);
+        let attrib_ptr: unsafe extern "C" fn(u32, i32, u32, u8, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_pointer() as *const c_void);
+        let mut vao: u32 = 0;
+        let mut bufs: [u32; 2] = [0; 2];
+        gen_vaos(1, &mut vao);
+        gen_bufs(2, bufs.as_mut_ptr());
+        state.set_vao(vao);
+        state.set_quad_vbo(bufs[0]);
+        state.set_instance_vbo(bufs[1]);
+        bind_vao(vao);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[0]);
+        buf_data(
+            LINUX_GL_ARRAY_BUFFER,
+            (LINUX_GL_UNIT_QUAD.len() * size_of::<f32>()) as isize,
+            LINUX_GL_UNIT_QUAD.as_ptr().cast::<c_void>(),
+            LINUX_GL_STATIC_DRAW,
+        );
+        enable_attrib(0);
+        attrib_ptr(
+            0,
+            2,
+            LINUX_GL_FLOAT,
+            0,
+            (2 * size_of::<f32>()) as i32,
+            null(),
+        );
+        let one_r8: [u8; 1] = [255];
+        let one_rgba: [u8; 4] = [255, 255, 255, 255];
+        state.set_glyph_r8_tex(linux_gles_create_texture(
+            syms,
+            LINUX_GL_R8,
+            LINUX_GL_RED,
+            1,
+            1,
+            &one_r8,
+            1,
+        ));
+        state.set_glyph_rgba8_tex(linux_gles_create_texture(
+            syms,
+            LINUX_GL_RGBA8,
+            LINUX_GL_RGBA,
+            1,
+            1,
+            &one_rgba,
+            4,
+        ));
+        state.set_image_tex(linux_gles_create_texture(
+            syms,
+            LINUX_GL_RGBA8,
+            LINUX_GL_RGBA,
+            1,
+            1,
+            &one_rgba,
+            4,
+        ));
+        state.set_external_tex(linux_gles_create_texture(
+            syms,
+            LINUX_GL_RGBA8,
+            LINUX_GL_RGBA,
+            1,
+            1,
+            &one_rgba,
+            4,
+        ));
+        Some(state)
+    }
+}
+
+/// Binds instanced 64-byte `GpuPrimitiveInstance` vertex attributes starting at byte offset `base_bytes`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `u32` - Streaming instance VBO handle.
+/// - `usize` - Base byte offset (`base_instance * 64`).
+unsafe fn linux_gles_bind_instance_attribs(
+    syms: &LinuxEglGlesSyms,
+    instance_vbo: u32,
+    base_bytes: usize,
+) {
+    // SAFETY: Standard GLES 3.0 instanced attribute setup using `gles3_ui_instance_attribs()`.
+    unsafe {
+        let bind_buf: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_buffer() as *const c_void);
+        let enable_attrib: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_enable_vertex_attrib_array() as *const c_void);
+        let attrib_ptr: unsafe extern "C" fn(u32, i32, u32, u8, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_pointer() as *const c_void);
+        let attrib_iptr: unsafe extern "C" fn(u32, i32, u32, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_ipointer() as *const c_void);
+        let attrib_div: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_vertex_attrib_divisor() as *const c_void);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, instance_vbo);
+        let attribs: [Gles3InstanceAttribSpec; 5] = gles3_ui_instance_attribs();
+        for spec in attribs.iter() {
+            let loc: u32 = spec.get_location();
+            let offset: *const c_void =
+                (base_bytes.saturating_add(spec.get_byte_offset())) as *const c_void;
+            enable_attrib(loc);
+            if spec.get_is_integer() {
+                attrib_iptr(
+                    loc,
+                    spec.get_components(),
+                    LINUX_GL_UNSIGNED_INT,
+                    spec.get_stride(),
+                    offset,
+                );
+            } else {
+                attrib_ptr(
+                    loc,
+                    spec.get_components(),
+                    LINUX_GL_FLOAT,
+                    0,
+                    spec.get_stride(),
+                    offset,
+                );
+            }
+            attrib_div(loc, 1);
+        }
+    }
+}
+
+/// Renders a compiled `DirectGpuFrameBatch` directly via dynamic EGL/GLES3 `glDrawArraysInstanced`, arming `wl_surface.frame` VSync pacing on Wayland.
+///
+/// # Arguments
+///
+/// - `&mut LinuxEglGlesSurface` - Live EGL/GLES3 presentation surface.
+/// - `usize` - Wayland `wl_surface*` proxy (`0` on X11).
+/// - `&DirectGpuFrameBatch` - Compiled 64-byte `GpuPrimitiveInstance` batch and optional atlas updates.
+///
+/// # Returns
+///
+/// - `Result<(), PlatformError>` - Presentation status (`Err` triggers clean `wl_shm`/X11 fallback).
+pub(crate) fn linux_egl_present_batch(
+    surface: &mut LinuxEglGlesSurface,
+    wl_surface: usize,
+    batch: &DirectGpuFrameBatch,
+) -> Result<(), PlatformError> {
+    let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
+    if !syms.get_ready()
+        || surface.get_egl_display() == 0
+        || surface.get_egl_surface() == 0
+        || surface.get_egl_context() == 0
+    {
+        return Err(PlatformError::SurfaceError(
+            ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+        ));
+    }
+    let vw: u32 = batch.get_viewport_width().max(1);
+    let vh: u32 = batch.get_viewport_height().max(1);
+    // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
+    unsafe {
+        if surface.get_is_wayland()
+            && surface.get_wl_egl_window() != 0
+            && (vw != surface.get_width() || vh != surface.get_height())
+            && syms.get_wl_egl_window_resize() != 0
+        {
+            let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
+                transmute(syms.get_wl_egl_window_resize() as *const c_void);
+            resize_wl_egl(
+                surface.get_wl_egl_window() as *mut c_void,
+                vw as i32,
+                vh as i32,
+                0,
+                0,
+            );
+            surface.set_width(vw);
+            surface.set_height(vh);
+        }
+        let egl_make_current: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
+        if egl_make_current(
+            surface.get_egl_display() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+            surface.get_egl_context() as *mut c_void,
+        ) == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+            ));
+        }
+        let active_tex: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_active_texture() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let pixel_store: unsafe extern "C" fn(u32, i32) =
+            transmute(syms.get_gl_pixel_storei() as *const c_void);
+        let tex_sub: unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void) =
+            transmute(syms.get_gl_tex_sub_image_2d() as *const c_void);
+        let del_tex: unsafe extern "C" fn(i32, *const u32) =
+            transmute(syms.get_gl_delete_textures() as *const c_void);
+        if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
+            && glyph_atlas.get_width() > 0
+            && glyph_atlas.get_height() > 0
+            && glyph_atlas.get_revision() != surface.get_glyph_r8_rev()
+        {
+            let gw: u32 = glyph_atlas.get_width();
+            let gh: u32 = glyph_atlas.get_height();
+            active_tex(LINUX_GL_TEXTURE0);
+            if gw == surface.get_glyph_r8_w() && gh == surface.get_glyph_r8_h() {
+                bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+                pixel_store(LINUX_GL_UNPACK_ALIGNMENT, 1);
+                pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+                tex_sub(
+                    LINUX_GL_TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    gw as i32,
+                    gh as i32,
+                    LINUX_GL_RED,
+                    LINUX_GL_UNSIGNED_BYTE,
+                    glyph_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                );
+            } else {
+                let old_tex: u32 = surface.get_glyph_r8_tex();
+                if old_tex != 0 {
+                    del_tex(1, &old_tex);
+                }
+                let new_tex: u32 = linux_gles_create_texture(
+                    syms,
+                    LINUX_GL_R8,
+                    LINUX_GL_RED,
+                    gw,
+                    gh,
+                    glyph_atlas.get_pixels().as_slice(),
+                    1,
+                );
+                surface.set_glyph_r8_tex(new_tex);
+                surface.set_glyph_r8_w(gw);
+                surface.set_glyph_r8_h(gh);
+            }
+            surface.set_glyph_r8_rev(glyph_atlas.get_revision());
+        }
+        if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
+            && img_atlas.get_width() > 0
+            && img_atlas.get_height() > 0
+            && img_atlas.get_revision() != surface.get_image_rev()
+        {
+            let iw: u32 = img_atlas.get_width();
+            let ih: u32 = img_atlas.get_height();
+            active_tex(LINUX_GL_TEXTURE2);
+            if iw == surface.get_image_w() && ih == surface.get_image_h() {
+                bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
+                pixel_store(LINUX_GL_UNPACK_ALIGNMENT, 4);
+                pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+                tex_sub(
+                    LINUX_GL_TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    iw as i32,
+                    ih as i32,
+                    LINUX_GL_RGBA,
+                    LINUX_GL_UNSIGNED_BYTE,
+                    img_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                );
+            } else {
+                let old_tex: u32 = surface.get_image_tex();
+                if old_tex != 0 {
+                    del_tex(1, &old_tex);
+                }
+                let new_tex: u32 = linux_gles_create_texture(
+                    syms,
+                    LINUX_GL_RGBA8,
+                    LINUX_GL_RGBA,
+                    iw,
+                    ih,
+                    img_atlas.get_pixels().as_slice(),
+                    4,
+                );
+                surface.set_image_tex(new_tex);
+                surface.set_image_w(iw);
+                surface.set_image_h(ih);
+            }
+            surface.set_image_rev(img_atlas.get_revision());
+        }
+        let gl_viewport: unsafe extern "C" fn(i32, i32, i32, i32) =
+            transmute(syms.get_gl_viewport() as *const c_void);
+        let gl_disable: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable() as *const c_void);
+        let gl_enable: unsafe extern "C" fn(u32) = transmute(syms.get_gl_enable() as *const c_void);
+        let gl_clear_color: unsafe extern "C" fn(f32, f32, f32, f32) =
+            transmute(syms.get_gl_clear_color() as *const c_void);
+        let gl_clear: unsafe extern "C" fn(u32) = transmute(syms.get_gl_clear() as *const c_void);
+        gl_viewport(0, 0, vw as i32, vh as i32);
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        let clear: [f32; 4] = batch.get_clear_rgba();
+        gl_clear_color(clear[0], clear[1], clear[2], clear[3]);
+        gl_clear(LINUX_GL_COLOR_BUFFER_BIT);
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+        let total_prims: usize = prims.len();
+        let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        if byte_len > 0 {
+            let bind_buf: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_buffer() as *const c_void);
+            let buf_data: unsafe extern "C" fn(u32, isize, *const c_void, u32) =
+                transmute(syms.get_gl_buffer_data() as *const c_void);
+            let buf_sub: unsafe extern "C" fn(u32, isize, isize, *const c_void) =
+                transmute(syms.get_gl_buffer_sub_data() as *const c_void);
+            bind_buf(LINUX_GL_ARRAY_BUFFER, surface.get_instance_vbo());
+            if byte_len > surface.get_instance_vbo_cap() {
+                let alloc: usize = byte_len.max(4096).next_power_of_two();
+                buf_data(
+                    LINUX_GL_ARRAY_BUFFER,
+                    alloc as isize,
+                    null(),
+                    LINUX_GL_STREAM_DRAW,
+                );
+                surface.set_instance_vbo_cap(alloc);
+            }
+            buf_sub(
+                LINUX_GL_ARRAY_BUFFER,
+                0,
+                byte_len as isize,
+                prims.as_ptr().cast::<c_void>(),
+            );
+            let blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
+                transmute(syms.get_gl_blend_func_separate() as *const c_void);
+            let use_program: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_use_program() as *const c_void);
+            let uniform2f: unsafe extern "C" fn(i32, f32, f32) =
+                transmute(syms.get_gl_uniform2f() as *const c_void);
+            let bind_vao: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+            let gl_scissor: unsafe extern "C" fn(i32, i32, i32, i32) =
+                transmute(syms.get_gl_scissor() as *const c_void);
+            let draw_instanced: unsafe extern "C" fn(u32, i32, i32, i32) =
+                transmute(syms.get_gl_draw_arrays_instanced() as *const c_void);
+            gl_enable(LINUX_GL_BLEND);
+            blend_sep(
+                LINUX_GL_SRC_ALPHA,
+                LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                LINUX_GL_ONE,
+                LINUX_GL_ONE_MINUS_SRC_ALPHA,
+            );
+            gl_enable(LINUX_GL_SCISSOR_TEST);
+            use_program(surface.get_program());
+            if surface.get_viewport_loc() >= 0 {
+                uniform2f(surface.get_viewport_loc(), vw as f32, vh as f32);
+            }
+            active_tex(LINUX_GL_TEXTURE0);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+            active_tex(LINUX_GL_TEXTURE1);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_rgba8_tex());
+            active_tex(LINUX_GL_TEXTURE2);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
+            active_tex(LINUX_GL_TEXTURE3);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_external_tex());
+            bind_vao(surface.get_vao());
+            for range in batch.get_draw_ranges().iter() {
+                let base_inst: usize = range.get_base_instance() as usize;
+                let count: usize = range.get_instance_count() as usize;
+                if count == 0 || base_inst >= total_prims {
+                    continue;
+                }
+                let draw_count: usize = count.min(total_prims - base_inst);
+                let sc: [i32; 4] = gles3_scissor_from_top_down(
+                    vh,
+                    range.get_scissor_x(),
+                    range.get_scissor_y(),
+                    range.get_scissor_w(),
+                    range.get_scissor_h(),
+                );
+                gl_scissor(sc[0], sc[1], sc[2], sc[3]);
+                if surface.get_scroll_loc() >= 0 {
+                    uniform2f(
+                        surface.get_scroll_loc(),
+                        range.get_scroll_x(),
+                        range.get_scroll_y(),
+                    );
+                }
+                let base_bytes: usize = base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                linux_gles_bind_instance_attribs(syms, surface.get_instance_vbo(), base_bytes);
+                draw_instanced(LINUX_GL_TRIANGLES, 0, 6, draw_count as i32);
+            }
+            gl_disable(LINUX_GL_SCISSOR_TEST);
+        }
+        if surface.get_is_wayland() && wl_surface != 0 {
+            let LinuxEglGlesSurface { vsync_pending, .. } = surface;
+            let _: bool = linux_wl_arm_frame_callback(wl_surface, vsync_pending.as_ref());
+        }
+        let swap_buffers: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
+            transmute(syms.get_egl_swap_buffers() as *const c_void);
+        if swap_buffers(
+            surface.get_egl_display() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+        ) == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Releases all GLES3 textures/buffers/program, EGL surface/context/display, and `wl_egl_window` owned by `surface`.
+///
+/// # Arguments
+///
+/// - `&mut LinuxEglGlesSurface` - Surface being destroyed.
+pub(crate) fn linux_egl_destroy_surface(surface: &mut LinuxEglGlesSurface) {
+    let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
+    let dpy: *mut c_void = surface.get_egl_display() as *mut c_void;
+    let ctx: *mut c_void = surface.get_egl_context() as *mut c_void;
+    let surf: *mut c_void = surface.get_egl_surface() as *mut c_void;
+    // SAFETY: Releases owned GL and EGL handles through validated dynamically loaded function pointers.
+    unsafe {
+        if !dpy.is_null() && !ctx.is_null() && !surf.is_null() && syms.get_egl_make_current() != 0 {
+            let make_current: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+            ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
+            if make_current(dpy, surf, surf, ctx) != 0 {
+                if syms.get_gl_delete_textures() != 0 {
+                    let del_tex: unsafe extern "C" fn(i32, *const u32) =
+                        transmute(syms.get_gl_delete_textures() as *const c_void);
+                    let texs: [u32; 4] = [
+                        surface.get_glyph_r8_tex(),
+                        surface.get_glyph_rgba8_tex(),
+                        surface.get_image_tex(),
+                        surface.get_external_tex(),
+                    ];
+                    del_tex(4, texs.as_ptr());
+                }
+                if syms.get_gl_delete_buffers() != 0 {
+                    let del_buf: unsafe extern "C" fn(i32, *const u32) =
+                        transmute(syms.get_gl_delete_buffers() as *const c_void);
+                    let bufs: [u32; 2] = [surface.get_quad_vbo(), surface.get_instance_vbo()];
+                    del_buf(2, bufs.as_ptr());
+                }
+                if syms.get_gl_delete_vertex_arrays() != 0 && surface.get_vao() != 0 {
+                    let del_vao: unsafe extern "C" fn(i32, *const u32) =
+                        transmute(syms.get_gl_delete_vertex_arrays() as *const c_void);
+                    let vao: u32 = surface.get_vao();
+                    del_vao(1, &vao);
+                }
+                if syms.get_gl_delete_program() != 0 && surface.get_program() != 0 {
+                    let del_prog: unsafe extern "C" fn(u32) =
+                        transmute(syms.get_gl_delete_program() as *const c_void);
+                    del_prog(surface.get_program());
+                }
+            }
+            let _: u32 = make_current(dpy, null_mut(), null_mut(), null_mut());
+        }
+        if !dpy.is_null() && !surf.is_null() && syms.get_egl_destroy_surface() != 0 {
+            let del_surf: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
+                transmute(syms.get_egl_destroy_surface() as *const c_void);
+            let _: u32 = del_surf(dpy, surf);
+        }
+        if !dpy.is_null() && !ctx.is_null() && syms.get_egl_destroy_context() != 0 {
+            let del_ctx: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
+                transmute(syms.get_egl_destroy_context() as *const c_void);
+            let _: u32 = del_ctx(dpy, ctx);
+        }
+        if surface.get_wl_egl_window() != 0 && syms.get_wl_egl_window_destroy() != 0 {
+            let del_wl_egl: unsafe extern "C" fn(*mut c_void) =
+                transmute(syms.get_wl_egl_window_destroy() as *const c_void);
+            del_wl_egl(surface.get_wl_egl_window() as *mut c_void);
+        }
+        if !dpy.is_null() && syms.get_egl_terminate() != 0 {
+            let term: unsafe extern "C" fn(*mut c_void) -> u32 =
+                transmute(syms.get_egl_terminate() as *const c_void);
+            let _: u32 = term(dpy);
+        }
+    }
 }
 
 /// Allocates an anonymous shared-memory file descriptor (`memfd_create` with `/dev/shm` fallback) and `mmap`s `size` bytes.
@@ -1648,15 +2813,17 @@ pub(crate) fn linux_x11_pump_events(
     }
 }
 
-/// Blocks on Wayland `wl_display_dispatch` or X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection.
+/// Blocks via POSIX `poll(display_fd, wakeup_pipe)` with zero CPU usage until a Wayland/X11 event or wakeup pipe signal arrives, then drains all pending events.
 ///
 /// # Arguments
 ///
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
+/// - `i32` - Optional non-blocking wakeup pipe read descriptor (`-1` when unavailable).
 pub(crate) fn linux_x11_wait_events(
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
+    wake_read_fd: i32,
 ) {
     if windows.is_empty() {
         return;
@@ -1667,8 +2834,62 @@ pub(crate) fn linux_x11_wait_events(
         .map(LinuxWindowRecord::get_display)
     {
         let wl: &LinuxWaylandSyms = linux_wayland_syms();
+        if wl.display_get_fd != 0
+            && wl.display_prepare_read != 0
+            && wl.display_read_events != 0
+            && wl.display_cancel_read != 0
+            && wl.display_dispatch_pending != 0
+        {
+            // SAFETY: Canonical race-free Wayland `wl_display_prepare_read` + `poll(wl_fd, wake_fd)` wait.
+            unsafe {
+                let get_fd: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_get_fd as *const c_void);
+                let prepare_read: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_prepare_read as *const c_void);
+                let read_events: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_read_events as *const c_void);
+                let cancel_read: unsafe extern "C" fn(*mut c_void) =
+                    transmute(wl.display_cancel_read as *const c_void);
+                let dispatch_pending: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(wl.display_dispatch_pending as *const c_void);
+                let dpy_ptr: *mut c_void = wl_disp as *mut c_void;
+                while prepare_read(dpy_ptr) != 0 {
+                    let _: i32 = dispatch_pending(dpy_ptr);
+                }
+                if wl.display_flush != 0 {
+                    let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                        transmute(wl.display_flush as *const c_void);
+                    let _: i32 = flush_fn(dpy_ptr);
+                }
+                let wl_fd: i32 = get_fd(dpy_ptr);
+                let mut fds: [LinuxPollFd; 2] = [
+                    LinuxPollFd {
+                        fd: wl_fd,
+                        events: LINUX_POLLIN,
+                        revents: 0,
+                    },
+                    LinuxPollFd {
+                        fd: wake_read_fd,
+                        events: LINUX_POLLIN,
+                        revents: 0,
+                    },
+                ];
+                let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
+                let ready: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                if ready > 0 && (fds[0].revents & LINUX_POLLIN) != 0 {
+                    let _: i32 = read_events(dpy_ptr);
+                    let _: i32 = dispatch_pending(dpy_ptr);
+                } else {
+                    cancel_read(dpy_ptr);
+                }
+                if nfds == 2 && (fds[1].revents & LINUX_POLLIN) != 0 {
+                    linux_drain_wake_pipe(wake_read_fd);
+                }
+            }
+            return;
+        }
         if wl.display_dispatch != 0 {
-            // SAFETY: Standard blocking Wayland `wl_display_dispatch` on live `wl_display*`.
+            // SAFETY: Fallback blocking Wayland `wl_display_dispatch` on live `wl_display*`.
             unsafe {
                 let wl_dispatch: unsafe extern "C" fn(*mut c_void) -> i32 =
                     transmute(wl.display_dispatch as *const c_void);
@@ -1686,11 +2907,48 @@ pub(crate) fn linux_x11_wait_events(
         return;
     }
     let syms: &LinuxX11Syms = linux_x11_syms();
+    if syms.connection_number != 0 && syms.pending != 0 {
+        // SAFETY: Standard Xlib socket `poll(XConnectionNumber(disp), wake_read_fd)` blocking wait.
+        unsafe {
+            let x_pending: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.pending as *const c_void);
+            let x_conn_fd: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.connection_number as *const c_void);
+            let dpy_ptr: *mut c_void = first_disp as *mut c_void;
+            if x_pending(dpy_ptr) == 0 {
+                if syms.flush != 0 {
+                    let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
+                        transmute(syms.flush as *const c_void);
+                    let _: i32 = x_flush(dpy_ptr);
+                }
+                let x_fd: i32 = x_conn_fd(dpy_ptr);
+                let mut fds: [LinuxPollFd; 2] = [
+                    LinuxPollFd {
+                        fd: x_fd,
+                        events: LINUX_POLLIN,
+                        revents: 0,
+                    },
+                    LinuxPollFd {
+                        fd: wake_read_fd,
+                        events: LINUX_POLLIN,
+                        revents: 0,
+                    },
+                ];
+                let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
+                let _: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                if nfds == 2 && (fds[1].revents & LINUX_POLLIN) != 0 {
+                    linux_drain_wake_pipe(wake_read_fd);
+                }
+            }
+        }
+        linux_x11_pump_events(windows, out_events);
+        return;
+    }
     if syms.next_event == 0 {
         return;
     }
     let lookup_sym: *mut c_void = syms.lookup_string as *mut c_void;
-    // SAFETY: Standard blocking Xlib `XNextEvent` wait on active `Display*`.
+    // SAFETY: Fallback blocking Xlib `XNextEvent` wait on active `Display*`.
     unsafe {
         let x_next: unsafe extern "C" fn(*mut c_void, *mut X11EventRaw) -> i32 =
             transmute(syms.next_event as *const c_void);

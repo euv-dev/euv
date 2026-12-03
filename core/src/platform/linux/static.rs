@@ -12,6 +12,14 @@ pub(crate) static LINUX_XSHM_SYMS: OnceLock<LinuxXShmSyms> = OnceLock::new();
 /// Process-wide cached `libwayland-client.so.0` + Vulkan WSI dynamic symbol table.
 pub(crate) static LINUX_WAYLAND_SYMS: OnceLock<LinuxWaylandSyms> = OnceLock::new();
 
+/// Process-wide cached `libEGL.so.1` + `libGLESv2.so.2` + `libwayland-egl.so.1` symbol table.
+pub(crate) static LINUX_EGL_GLES_SYMS: OnceLock<LinuxEglGlesSyms> = OnceLock::new();
+
+/// Static `wl_callback_listener` clearing the surface's pending VSync flag on compositor frame done.
+pub(crate) static WL_CALLBACK_LISTENER: WlCallbackListener = WlCallbackListener {
+    done: linux_wl_frame_callback_done,
+};
+
 /// Monotonic sequence counter guaranteeing unique `/dev/shm` fallback filenames per process.
 pub(crate) static LINUX_SHM_SEQ: AtomicU64 = AtomicU64::new(1);
 

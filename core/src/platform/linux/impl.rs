@@ -764,14 +764,27 @@ impl LinuxWindowRecord {
     }
 }
 
+/// Releases GLES3 textures/buffers/program, EGL context/surface/display, and `wl_egl_window` on drop.
+impl Drop for LinuxEglGlesSurface {
+    /// Destroys all owned GLES3 and EGL handles cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable EGL/GLES3 surface being destroyed.
+    fn drop(&mut self) {
+        linux_egl_destroy_surface(self);
+    }
+}
+
 /// Default initialization for `LinuxPlatform`.
 impl Default for LinuxPlatform {
-    /// Creates an empty Linux X11 / Wayland platform backend.
+    /// Creates an empty Linux X11 / Wayland platform backend with a non-blocking wakeup pipe for `poll()`.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized Linux backend.
     fn default() -> Self {
+        let (wake_read_fd, wake_write_fd): (i32, i32) = linux_create_wake_pipe();
         Self {
             next_id: 1,
             x11_lib: 0,
@@ -779,6 +792,8 @@ impl Default for LinuxPlatform {
             pending_events: Vec::new(),
             clipboard_cache: None,
             pump_paused: false,
+            wake_read_fd,
+            wake_write_fd,
         }
     }
 }
@@ -936,6 +951,106 @@ impl LinuxPlatform {
         } else {
             res
         }
+    }
+
+    /// Signals the non-blocking Linux wakeup pipe so a thread blocked in `poll(display_fd, wakeup_pipe)` resumes immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Linux platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the wakeup byte was written to the pipe.
+    pub fn wake_event_loop(&self) -> bool {
+        linux_signal_wake_pipe(self.get_wake_write_fd())
+    }
+
+    /// Presents a compiled `DirectGpuFrameBatch` directly via dynamically loaded EGL + GLES3 (`glDrawArraysInstanced`) over Wayland (`wl_egl_window`) or X11 (`Window`) with `wl_surface.frame` VSync pacing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform backend.
+    /// - `WindowId` - Target Linux window handle.
+    /// - `&DirectGpuFrameBatch` - Compiled 64-byte `GpuPrimitiveInstance` batch and atlas updates.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LinuxPresentTelemetry, PlatformError>` - Direct GPU telemetry (`cpu_mirror_active = false`, `upload_bytes = 0`), or `Err` so caller falls back cleanly to `wl_shm` / X11 software.
+    pub fn present_direct_gpu_batch(
+        &mut self,
+        id: WindowId,
+        batch: &DirectGpuFrameBatch,
+    ) -> Result<LinuxPresentTelemetry, PlatformError> {
+        let (is_wayland, display, window, should_map, existing_egl): (
+            bool,
+            usize,
+            u64,
+            bool,
+            Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+        ) = {
+            let rec: &LinuxWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let LinuxWindowRecord { egl_gles, .. } = rec;
+            (
+                rec.get_is_wayland(),
+                rec.get_display(),
+                rec.get_window(),
+                !rec.get_is_wayland() && !rec.get_revealed() && rec.get_config().get_visible(),
+                egl_gles.clone(),
+            )
+        };
+        let egl_arc: Arc<Mutex<LinuxEglGlesSurface>> = match existing_egl {
+            Some(surf) => surf,
+            None => {
+                let created: LinuxEglGlesSurface = linux_egl_create_surface(
+                    is_wayland,
+                    display,
+                    window,
+                    batch.get_viewport_width(),
+                    batch.get_viewport_height(),
+                )
+                .ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string())
+                })?;
+                let wrapped: Arc<Mutex<LinuxEglGlesSurface>> = Arc::new(Mutex::new(created));
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let LinuxWindowRecord { egl_gles, .. } = rec;
+                    *egl_gles = Some(wrapped.clone());
+                }
+                wrapped
+            }
+        };
+        let wl_surface: usize = if is_wayland { window as usize } else { 0 };
+        {
+            let mut guard: MutexGuard<'_, LinuxEglGlesSurface> = egl_arc
+                .lock()
+                .map_err(|_| PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string()))?;
+            linux_egl_present_batch(&mut guard, wl_surface, batch)?;
+        }
+        if should_map {
+            linux_x11_map_window(display, window);
+        }
+        let rec: &mut LinuxWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_map {
+            rec.set_revealed(true);
+        }
+        let mut telemetry: LinuxPresentTelemetry = rec.get_last_telemetry();
+        telemetry.set_mode(LinuxPresentationMode::GpuDirect);
+        telemetry.set_outcome(LinuxPresentOutcome::Submitted);
+        telemetry.set_cpu_mirror_active(false);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_submitted_frames(telemetry.get_submitted_frames().saturating_add(1));
+        rec.set_presentation_mode(LinuxPresentationMode::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(telemetry);
+        Ok(telemetry)
     }
 
     /// Records a direct Vulkan WSI GPU presentation on Wayland (`VK_KHR_wayland_surface`) or X11 (`VK_KHR_xlib_surface`) with `cpu_mirror_active = false`.
@@ -1200,6 +1315,7 @@ impl PlatformBackend for LinuxPlatform {
                 } else {
                     None
                 },
+                egl_gles: None,
             },
         );
         Ok(state)
@@ -1269,19 +1385,20 @@ impl PlatformBackend for LinuxPlatform {
         take(pending_events)
     }
 
-    /// Blocks on Wayland `wl_display_dispatch` or X11 `XNextEvent` with zero CPU usage until an OS event wakes the connection.
+    /// Blocks via POSIX `poll(display_fd, wakeup_pipe)` with zero CPU usage until a Wayland/X11 event or wakeup signal arrives.
     ///
     /// # Returns
     ///
     /// - `Vec<WindowEvent>` - Events received upon wake.
     fn wait_for_events(&mut self) -> Vec<WindowEvent> {
+        let wake_fd: i32 = self.get_wake_read_fd();
         let Self {
             windows,
             pending_events,
             ..
         } = self;
         if pending_events.is_empty() && !windows.is_empty() {
-            linux_x11_wait_events(windows, pending_events);
+            linux_x11_wait_events(windows, pending_events, wake_fd);
         }
         take(pending_events)
     }

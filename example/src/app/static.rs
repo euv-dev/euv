@@ -29,6 +29,18 @@ thread_local! {
     pub(crate) static WEB_OBSERVED_PHYS_SIZE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
     /// Dirty flag raised by `ResizeObserver`, `resize`, or DPR listeners when `WEB_CACHED_VIEWPORT` must be applied to `App`.
     pub(crate) static WEB_VIEWPORT_DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// Coalesced flag set by DOM resize/visualViewport/ResizeObserver/DPR events and drained once per rAF.
+    pub(crate) static WEB_PENDING_RESIZE: Cell<bool> = const { Cell::new(false) };
+    /// Set once `ResizeObserver` supplies exact CSS `contentRect` dimensions so resize ticks avoid `getBoundingClientRect`.
+    pub(crate) static WEB_OBSERVER_HAS_RECT: Cell<bool> = const { Cell::new(false) };
+    /// Single rAF-drained pending pointer-move slot coalescing 120–1000Hz raw DOM pointer streams.
+    pub(crate) static WEB_PENDING_POINTER_MOVE: Cell<Option<PointerEvent>> = const { Cell::new(None) };
+    /// Single rAF-drained accumulated wheel scroll slot `(pos_x, pos_y, sum_dx, sum_dy)`.
+    pub(crate) static WEB_PENDING_SCROLL: Cell<Option<(f32, f32, f32, f32)>> = const { Cell::new(None) };
+    /// Last adaptive telemetry key synced into `ShowcaseState` so unchanged frames allocate zero strings.
+    pub(crate) static WEB_ADAPTIVE_SYNC_KEY: Cell<Option<ShowcaseAdaptiveSyncKey>> = const { Cell::new(None) };
+    /// Reusable scratch vector checking active game viewports per rAF with zero heap allocations.
+    pub(crate) static WEB_GAME_BOUNDS_SCRATCH: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     /// Lock-free mirror of `App::should_pump_frames()` readable without borrowing `WEB_SHOWCASE_RUNTIME` during re-entrant wakeups.
     pub(crate) static WEB_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
     /// Re-entrancy guard suppressing outbound `location.set_hash` writes while syncing route state from browser `popstate`/`hashchange`.

@@ -274,6 +274,376 @@ pub struct WindowsPresentTelemetry {
     pub(crate) failed_frames: u64,
 }
 
+/// Dynamically loaded `dxgi.dll`, `d3d11.dll`, and `d3dcompiler_47.dll` procedure addresses resolved once per process.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct Win32D3d11Syms {
+    /// `CreateDXGIFactory1` procedure address.
+    #[get(type(copy))]
+    pub(crate) create_dxgi_factory1: usize,
+    /// `D3D11CreateDevice` procedure address.
+    #[get(type(copy))]
+    pub(crate) d3d11_create_device: usize,
+    /// `D3DCompile` procedure address.
+    #[get(type(copy))]
+    pub(crate) d3d_compile: usize,
+}
+
+/// DXGI `DXGI_SAMPLE_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DxgiSampleDesc {
+    /// Multisample count (`1`).
+    pub(crate) count: u32,
+    /// Multisample quality (`0`).
+    pub(crate) quality: u32,
+}
+
+/// DXGI 1.2+ `DXGI_SWAP_CHAIN_DESC1` ABI struct for flip-discard waitable swapchains.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DxgiSwapChainDesc1 {
+    /// Physical backbuffer width in pixels.
+    pub(crate) width: u32,
+    /// Physical backbuffer height in pixels.
+    pub(crate) height: u32,
+    /// Pixel format (`DXGI_FORMAT_R8G8B8A8_UNORM`).
+    pub(crate) format: u32,
+    /// Stereo presentation flag (`0`).
+    pub(crate) stereo: i32,
+    /// Multisampling parameters.
+    pub(crate) sample_desc: DxgiSampleDesc,
+    /// Surface usage mask (`DXGI_USAGE_RENDER_TARGET_OUTPUT`).
+    pub(crate) buffer_usage: u32,
+    /// Swapchain buffer count (`2` or `3`).
+    pub(crate) buffer_count: u32,
+    /// Scaling mode (`DXGI_SCALING_NONE`).
+    pub(crate) scaling: u32,
+    /// Swap effect (`DXGI_SWAP_EFFECT_FLIP_DISCARD`).
+    pub(crate) swap_effect: u32,
+    /// Alpha compositing mode (`DXGI_ALPHA_MODE_IGNORE`).
+    pub(crate) alpha_mode: u32,
+    /// Swapchain flags (`FRAME_LATENCY_WAITABLE_OBJECT | ALLOW_TEARING`).
+    pub(crate) flags: u32,
+}
+
+/// DXGI `DXGI_FRAME_STATISTICS` ABI struct queried after `IDXGISwapChain::Present`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DxgiFrameStatistics {
+    /// Cumulative present count reported by DWM.
+    pub(crate) present_count: u32,
+    /// Cumulative present refresh count.
+    pub(crate) present_refresh_count: u32,
+    /// Synchronized display refresh count.
+    pub(crate) sync_refresh_count: u32,
+    /// High-resolution QPC timestamp synchronized with VBlank.
+    pub(crate) sync_qpc_time: i64,
+    /// GPU timestamp synchronized with VBlank.
+    pub(crate) sync_gpu_time: i64,
+}
+
+/// D3D11 `D3D11_BUFFER_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11BufferDesc {
+    /// Buffer byte size.
+    pub(crate) byte_width: u32,
+    /// Memory usage (`D3D11_USAGE_DYNAMIC` or `D3D11_USAGE_DEFAULT`).
+    pub(crate) usage: u32,
+    /// Pipeline bind flags.
+    pub(crate) bind_flags: u32,
+    /// CPU access flags (`D3D11_CPU_ACCESS_WRITE`).
+    pub(crate) cpu_access_flags: u32,
+    /// Miscellaneous flags (`D3D11_RESOURCE_MISC_BUFFER_STRUCTURED`).
+    pub(crate) misc_flags: u32,
+    /// Element byte stride for structured buffers (`64`).
+    pub(crate) structure_byte_stride: u32,
+}
+
+/// D3D11 `D3D11_SUBRESOURCE_DATA` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct D3d11SubresourceData {
+    /// Pointer to initial texel or vertex payload.
+    pub(crate) sys_mem: *const c_void,
+    /// Row stride in bytes.
+    pub(crate) sys_mem_pitch: u32,
+    /// Depth slice stride in bytes.
+    pub(crate) sys_mem_slice_pitch: u32,
+}
+
+/// D3D11 `D3D11_MAPPED_SUBRESOURCE` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct D3d11MappedSubresource {
+    /// Mapped write pointer.
+    pub(crate) data: *mut c_void,
+    /// Row pitch in bytes.
+    pub(crate) row_pitch: u32,
+    /// Depth pitch in bytes.
+    pub(crate) depth_pitch: u32,
+}
+
+/// D3D11 `D3D11_TEXTURE2D_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11Texture2dDesc {
+    /// Texture width in texels.
+    pub(crate) width: u32,
+    /// Texture height in texels.
+    pub(crate) height: u32,
+    /// Mipmap count (`1`).
+    pub(crate) mip_levels: u32,
+    /// Array slice count (`1`).
+    pub(crate) array_size: u32,
+    /// DXGI pixel format.
+    pub(crate) format: u32,
+    /// Multisample descriptor.
+    pub(crate) sample_desc: DxgiSampleDesc,
+    /// Resource usage.
+    pub(crate) usage: u32,
+    /// Bind flags.
+    pub(crate) bind_flags: u32,
+    /// CPU access flags.
+    pub(crate) cpu_access_flags: u32,
+    /// Miscellaneous flags.
+    pub(crate) misc_flags: u32,
+}
+
+/// D3D11 `D3D11_SHADER_RESOURCE_VIEW_DESC` ABI struct supporting both `BUFFER` and `TEXTURE2D` views.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11SrvDesc {
+    /// DXGI format (`DXGI_FORMAT_UNKNOWN` for structured buffer).
+    pub(crate) format: u32,
+    /// View dimension (`D3D11_SRV_DIMENSION_BUFFER` or `D3D11_SRV_DIMENSION_TEXTURE2D`).
+    pub(crate) view_dimension: u32,
+    /// Union word 0 (`FirstElement` / `MostDetailedMip`).
+    pub(crate) union_first: u32,
+    /// Union word 1 (`NumElements` / `MipLevels`).
+    pub(crate) union_second: u32,
+    /// Union padding words.
+    pub(crate) union_pad: [u32; 2],
+}
+
+/// D3D11 `D3D11_VIEWPORT` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11Viewport {
+    /// Top-left X coordinate.
+    pub(crate) top_left_x: f32,
+    /// Top-left Y coordinate.
+    pub(crate) top_left_y: f32,
+    /// Viewport width in physical pixels.
+    pub(crate) width: f32,
+    /// Viewport height in physical pixels.
+    pub(crate) height: f32,
+    /// Minimum depth (`0.0`).
+    pub(crate) min_depth: f32,
+    /// Maximum depth (`1.0`).
+    pub(crate) max_depth: f32,
+}
+
+/// D3D11 `D3D11_RENDER_TARGET_BLEND_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11RenderTargetBlendDesc {
+    /// Non-zero to enable alpha blending.
+    pub(crate) blend_enable: i32,
+    /// Source color blend factor.
+    pub(crate) src_blend: u32,
+    /// Destination color blend factor.
+    pub(crate) dest_blend: u32,
+    /// Color blend operator.
+    pub(crate) blend_op: u32,
+    /// Source alpha blend factor.
+    pub(crate) src_blend_alpha: u32,
+    /// Destination alpha blend factor.
+    pub(crate) dest_blend_alpha: u32,
+    /// Alpha blend operator.
+    pub(crate) blend_op_alpha: u32,
+    /// Output color write mask.
+    pub(crate) render_target_write_mask: u8,
+}
+
+/// D3D11 `D3D11_BLEND_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11BlendDesc {
+    /// Alpha-to-coverage toggle.
+    pub(crate) alpha_to_coverage_enable: i32,
+    /// Independent blend toggle.
+    pub(crate) independent_blend_enable: i32,
+    /// Per-render-target blend descriptors.
+    pub(crate) render_target: [D3d11RenderTargetBlendDesc; 8],
+}
+
+/// D3D11 `D3D11_RASTERIZER_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11RasterizerDesc {
+    /// Polygon fill mode (`D3D11_FILL_SOLID`).
+    pub(crate) fill_mode: u32,
+    /// Face culling mode (`D3D11_CULL_NONE`).
+    pub(crate) cull_mode: u32,
+    /// Front-face winding order.
+    pub(crate) front_counter_clockwise: i32,
+    /// Depth bias.
+    pub(crate) depth_bias: i32,
+    /// Depth bias clamp.
+    pub(crate) depth_bias_clamp: f32,
+    /// Slope-scaled depth bias.
+    pub(crate) slope_scaled_depth_bias: f32,
+    /// Depth clip enable flag.
+    pub(crate) depth_clip_enable: i32,
+    /// Scissor rectangle clipping enable flag (`1`).
+    pub(crate) scissor_enable: i32,
+    /// Multisample enable flag.
+    pub(crate) multisample_enable: i32,
+    /// Antialiased line enable flag.
+    pub(crate) antialiased_line_enable: i32,
+}
+
+/// D3D11 `D3D11_SAMPLER_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11SamplerDesc {
+    /// Texture filter mode (`D3D11_FILTER_MIN_MAG_MIP_LINEAR`).
+    pub(crate) filter: u32,
+    /// U address mode (`D3D11_TEXTURE_ADDRESS_CLAMP`).
+    pub(crate) address_u: u32,
+    /// V address mode (`D3D11_TEXTURE_ADDRESS_CLAMP`).
+    pub(crate) address_v: u32,
+    /// W address mode (`D3D11_TEXTURE_ADDRESS_CLAMP`).
+    pub(crate) address_w: u32,
+    /// Mip LOD bias.
+    pub(crate) mip_lod_bias: f32,
+    /// Max anisotropy.
+    pub(crate) max_anisotropy: u32,
+    /// Comparison function (`D3D11_COMPARISON_NEVER`).
+    pub(crate) comparison_func: u32,
+    /// Border RGBA color.
+    pub(crate) border_color: [f32; 4],
+    /// Minimum mip LOD.
+    pub(crate) min_lod: f32,
+    /// Maximum mip LOD.
+    pub(crate) max_lod: f32,
+}
+
+/// 16-byte `LayerUniforms` constant buffer uploaded to HLSL slot `b0`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11LayerUniforms {
+    /// Physical viewport width and height `[w, h]`.
+    pub(crate) viewport_size: [f32; 2],
+    /// Active scroll container offset `[scroll_x, scroll_y]`.
+    pub(crate) scroll_offset: [f32; 2],
+}
+
+/// Live dynamic-loaded D3D11 + DXGI 1.6 waitable swapchain and instanced uber-shader presenter.
+#[derive(Data, Debug, Default)]
+pub(crate) struct Win32D3d11SwapChain {
+    /// `ID3D11Device*` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) device: usize,
+    /// `ID3D11DeviceContext*` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) context: usize,
+    /// `IDXGISwapChain1*` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) swap_chain: usize,
+    /// `IDXGISwapChain2*` handle stored as `usize` (`0` if unavailable).
+    #[get(type(copy))]
+    pub(crate) swap_chain2: usize,
+    /// `ID3D11RenderTargetView*` handle stored as `usize`.
+    #[get(type(copy))]
+    pub(crate) rtv: usize,
+    /// DXGI waitable frame-latency `HANDLE` passed into `MsgWaitForMultipleObjects`.
+    #[get(type(copy))]
+    pub(crate) waitable_handle: isize,
+    /// Compiled `ID3D11VertexShader*` for `HLSL_UI_SHADER::VSMain`.
+    #[get(type(copy))]
+    pub(crate) vertex_shader: usize,
+    /// Compiled `ID3D11PixelShader*` for `HLSL_UI_SHADER::PSMain`.
+    #[get(type(copy))]
+    pub(crate) pixel_shader: usize,
+    /// `ID3D11Buffer*` constant buffer bound at `b0`.
+    #[get(type(copy))]
+    pub(crate) constant_buffer: usize,
+    /// Dynamic `ID3D11Buffer*` structured instance buffer bound at `t0`.
+    #[get(type(copy))]
+    pub(crate) instance_buffer: usize,
+    /// `ID3D11ShaderResourceView*` over `instance_buffer`.
+    #[get(type(copy))]
+    pub(crate) instance_srv: usize,
+    /// Allocated capacity of `instance_buffer` in `GpuPrimitiveInstance` elements.
+    #[get(type(copy))]
+    pub(crate) instance_capacity: usize,
+    /// `ID3D11BlendState*` configured for straight/premultiplied UI alpha blending.
+    #[get(type(copy))]
+    pub(crate) blend_state: usize,
+    /// `ID3D11RasterizerState*` with scissor clipping enabled.
+    #[get(type(copy))]
+    pub(crate) rasterizer_state: usize,
+    /// `ID3D11SamplerState*` bound at `s0`.
+    #[get(type(copy))]
+    pub(crate) sampler_state: usize,
+    /// Persistent `R8_UNORM` glyph atlas texture (`t1`).
+    #[get(type(copy))]
+    pub(crate) glyph_r8_tex: usize,
+    /// SRV for `glyph_r8_tex`.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_srv: usize,
+    /// Width of `glyph_r8_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_w: u32,
+    /// Height of `glyph_r8_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_h: u32,
+    /// Uploaded revision of `glyph_r8_tex`.
+    #[get(type(copy))]
+    pub(crate) glyph_r8_rev: u64,
+    /// Placeholder/color `RGBA8_UNORM` glyph texture (`t2`).
+    #[get(type(copy))]
+    pub(crate) glyph_rgba8_tex: usize,
+    /// SRV for `glyph_rgba8_tex`.
+    #[get(type(copy))]
+    pub(crate) glyph_rgba8_srv: usize,
+    /// Persistent `RGBA8_UNORM` image atlas texture (`t3`).
+    #[get(type(copy))]
+    pub(crate) image_tex: usize,
+    /// SRV for `image_tex`.
+    #[get(type(copy))]
+    pub(crate) image_srv: usize,
+    /// Width of `image_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) image_w: u32,
+    /// Height of `image_tex` in texels.
+    #[get(type(copy))]
+    pub(crate) image_h: u32,
+    /// Uploaded revision of `image_tex`.
+    #[get(type(copy))]
+    pub(crate) image_rev: u64,
+    /// External/video `RGBA8_UNORM` texture (`t4`).
+    #[get(type(copy))]
+    pub(crate) external_tex: usize,
+    /// SRV for `external_tex`.
+    #[get(type(copy))]
+    pub(crate) external_srv: usize,
+    /// Current physical backbuffer width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Current physical backbuffer height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Active DXGI swapchain flags.
+    #[get(type(copy))]
+    pub(crate) swap_chain_flags: u32,
+    /// Active `IDXGISwapChain::Present` flags.
+    #[get(type(copy))]
+    pub(crate) present_flags: u32,
+}
+
 /// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, fullscreen geometry, and GPU/GDI telemetry.
 #[derive(Clone, Data, Debug)]
 pub struct WindowsWindowRecord {
@@ -311,6 +681,11 @@ pub struct WindowsWindowRecord {
     /// Most recent Windows presentation telemetry snapshot.
     #[get(type(copy))]
     pub(crate) last_telemetry: WindowsPresentTelemetry,
+    /// Optional dynamic-loaded D3D11 + DXGI 1.6 waitable swapchain presenter.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) d3d11: Option<Arc<Mutex<Win32D3d11SwapChain>>>,
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.
@@ -337,4 +712,8 @@ pub struct WindowsPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) pump_paused: bool,
+    /// Kernel auto-reset `HANDLE` created via `CreateEventW` to wake `MsgWaitForMultipleObjects`.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) wake_event: isize,
 }
