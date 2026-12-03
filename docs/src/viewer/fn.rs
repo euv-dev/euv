@@ -6583,18 +6583,14 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
     let width_val: u32 = width.max(64);
     let height_val: u32 = height.max(64);
-    let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-        dpr.clamp(0.5, 6.0)
-    } else {
-        1.0
-    };
-    let phys_w: u32 = ((width_val as f64) * (scale as f64))
-        .round()
-        .clamp(64.0, 8192.0) as u32;
-    let phys_h: u32 = ((height_val as f64) * (scale as f64))
-        .round()
-        .clamp(64.0, 8192.0) as u32;
-    wasm_docs_resize_physical(phys_w, phys_h, scale)
+    let scale: f32 = clamp_viewport_scale(dpr);
+    let metrics: ViewportMetrics =
+        ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
+    wasm_docs_resize_physical(
+        metrics.get_physical_width(),
+        metrics.get_physical_height(),
+        scale,
+    )
 }
 
 /// Resizes the active WebAssembly documentation canvas and `App` to exact compositor physical pixels `(phys_w, phys_h)` at `dpr` and re-renders.
@@ -6619,18 +6615,22 @@ pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
         let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
-        let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(0.5, 6.0)
-        } else {
-            1.0
-        };
-        let pw: u32 = phys_w.clamp(64, 8192);
-        let ph: u32 = phys_h.clamp(64, 8192);
+        let scale: f32 = clamp_viewport_scale(dpr);
+        let pw: u32 = phys_w.max(64);
+        let ph: u32 = phys_h.max(64);
+        let metrics: ViewportMetrics = ViewportMetrics::from_physical(pw, ph, scale);
+        let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
         if let Some(win) = window()
             && let Some(doc) = win.document()
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
             && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
         {
+            if tile_plan.get_tiled() {
+                drop(canvas.set_attribute(
+                    WEB_ATTR_DATA_TILED,
+                    &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
+                ));
+            }
             if canvas.width() != pw {
                 canvas.set_width(pw);
             }

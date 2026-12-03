@@ -171,7 +171,7 @@ function createWearableBridge(services, wasmGlue) {
     state.canvas = canvas;
     state.ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
     if (profile) {
-      state.dpr = Math.max(1.0, Number(profile.dpr || DEFAULT_DPR));
+      state.dpr = Math.min(16.0, Math.max(0.25, Number(profile.dpr || DEFAULT_DPR)));
       state.logicalW = Math.max(120, Math.round(Number(profile.width || DEFAULT_PHYS_W) / state.dpr));
       state.logicalH = Math.max(120, Math.round(Number(profile.height || DEFAULT_PHYS_H) / state.dpr));
       if (profile.shape) state.shape = profile.shape;

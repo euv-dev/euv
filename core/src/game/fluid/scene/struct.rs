@@ -39,6 +39,9 @@ pub(crate) struct GyroLiquidSceneState {
     /// Cached read-only live telemetry snapshot.
     #[get(type(copy))]
     pub(crate) stats: GyroLiquidStats,
+    /// Optional explicit user-configured optical resolution scale (`1.0` default = lossless 1:1 physical pixels).
+    #[get(type(copy))]
+    pub(crate) resolution_scale: f32,
 }
 
 /// Shareable high-fidelity gyroscope liquid water `GameScene` ready for `GameEngineHost`, arbitrary dynamic resize, and edge-to-edge fullscreen.

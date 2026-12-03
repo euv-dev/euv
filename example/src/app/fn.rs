@@ -909,8 +909,8 @@ pub fn euv_web_boot() {
     let on_ro: Closure<dyn FnMut(f64, f64)> = Closure::wrap(Box::new(move |pw: f64, ph: f64| {
         let valid_dims: bool = pw.is_finite() && ph.is_finite();
         if valid_dims && pw >= 64.0 && ph >= 64.0 {
-            let obs_w: u32 = pw.round().clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
-            let obs_h: u32 = ph.round().clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+            let obs_w: u32 = pw.round().max(1.0) as u32;
+            let obs_h: u32 = ph.round().max(1.0) as u32;
             WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
         }
         web_apply_viewport_resize_immediate(&win_ro, &canvas_ro);
@@ -972,12 +972,12 @@ pub fn euv_web_boot() {
                 }
                 let live_dpr_raw: f64 = win_raf.device_pixel_ratio();
                 let live_dpr: f32 = if live_dpr_raw.is_finite() && live_dpr_raw > 0.0 {
-                    (live_dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                    clamp_viewport_scale(live_dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
                 } else {
                     1.0
                 };
                 let cached_dpr: f32 = WEB_CACHED_VIEWPORT.with(Cell::get).4;
-                if (live_dpr - cached_dpr).abs() > 0.005 {
+                if (live_dpr - cached_dpr).abs() > 0.001 {
                     let _: bool = web_refresh_cached_viewport(&win_raf, &canvas_raf);
                 }
                 let resized_or_scaled: bool =
@@ -2450,21 +2450,19 @@ fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool
 #[cfg(target_arch = "wasm32")]
 fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let (_, _, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
-    let dpr_f64: f64 = f64::from(dpr);
-    let est_w: u32 = (css_w * dpr_f64)
-        .round()
-        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
-    let est_h: u32 = (css_h * dpr_f64)
-        .round()
-        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let safe_dpr: f32 = clamp_viewport_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
+    let est_w: u32 = compute_lossless_physical_dim(css_w, safe_dpr);
+    let est_h: u32 = compute_lossless_physical_dim(css_h, safe_dpr);
     let (obs_w, obs_h): (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
     let has_obs: bool = obs_w >= 64 && obs_h >= 64;
-    let matches_obs: bool = has_obs && obs_w.abs_diff(est_w) <= 2 && obs_h.abs_diff(est_h) <= 2;
-    let (phys_w, phys_h): (u32, u32) = if matches_obs {
+    let (phys_w, phys_h): (u32, u32) = if has_obs {
         (obs_w, obs_h)
     } else {
         (est_w, est_h)
     };
+    let metrics: ViewportMetrics =
+        ViewportMetrics::from_exact(css_w, css_h, phys_w, phys_h, safe_dpr);
+    let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
             return false;
@@ -2473,13 +2471,24 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             return false;
         };
         let ws: WindowState = app.get_window_state();
-        let size_diff: bool = ws.get_physical_width() != phys_w
-            || ws.get_physical_height() != phys_h
-            || (ws.get_scale_factor() - dpr).abs() > 0.005
+        let prev_metrics: ViewportMetrics = ViewportMetrics::from_exact(
+            f64::from(ws.get_logical_width()),
+            f64::from(ws.get_logical_height()),
+            ws.get_physical_width(),
+            ws.get_physical_height(),
+            ws.get_scale_factor(),
+        );
+        let size_diff: bool = metrics.has_changed(prev_metrics)
             || canvas.width() != phys_w
             || canvas.height() != phys_h;
         if !size_diff {
             return false;
+        }
+        if tile_plan.get_tiled() {
+            drop(canvas.set_attribute(
+                WEB_ATTR_DATA_TILED,
+                &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
+            ));
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -2487,7 +2496,7 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
         if canvas.height() != phys_h {
             canvas.set_height(phys_h);
         }
-        app.set_exact_physical_viewport(phys_w, phys_h, dpr);
+        app.set_exact_physical_viewport(phys_w, phys_h, safe_dpr);
         true
     })
 }
@@ -2596,17 +2605,21 @@ pub fn euv_example_web_start() -> u64 {
     WEB_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
     let logical_w: u32 = css_w.round().max(64.0) as u32;
     let logical_h: u32 = css_h.round().max(64.0) as u32;
-    let phys_w: u32 = (css_w * f64::from(dpr))
-        .round()
-        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
-    let phys_h: u32 = (css_h * f64::from(dpr))
-        .round()
-        .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+    let metrics: ViewportMetrics = ViewportMetrics::from_logical(css_w, css_h, dpr);
+    let phys_w: u32 = metrics.get_physical_width();
+    let phys_h: u32 = metrics.get_physical_height();
+    let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
     if let Some(win) = window()
         && let Some(doc) = win.document()
         && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
         && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
     {
+        if tile_plan.get_tiled() {
+            drop(canvas.set_attribute(
+                WEB_ATTR_DATA_TILED,
+                &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
+            ));
+        }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
         }
@@ -2940,17 +2953,12 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         };
         let width_val: u32 = width.max(64);
         let height_val: u32 = height.max(64);
-        let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(WEB_DPR_MIN, WEB_DPR_MAX)
-        } else {
-            1.0
-        };
-        let phys_w: u32 = ((width_val as f64) * (scale as f64))
-            .round()
-            .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
-        let phys_h: u32 = ((height_val as f64) * (scale as f64))
-            .round()
-            .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+        let scale: f32 = clamp_viewport_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
+        let metrics: ViewportMetrics =
+            ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
+        let phys_w: u32 = metrics.get_physical_width();
+        let phys_h: u32 = metrics.get_physical_height();
+        let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
         WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
         let (prev_l, prev_t, _, _, _): (f64, f64, f64, f64, f32) =
             WEB_CACHED_VIEWPORT.with(Cell::get);
@@ -2969,6 +2977,12 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
             && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
         {
+            if tile_plan.get_tiled() {
+                drop(canvas.set_attribute(
+                    WEB_ATTR_DATA_TILED,
+                    &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
+                ));
+            }
             if canvas.width() != phys_w {
                 canvas.set_width(phys_w);
             }

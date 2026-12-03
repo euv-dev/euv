@@ -567,14 +567,33 @@ impl WaylandShmCommitOps for NativeWaylandShmTransport {
             ));
         }
         let surface_ver: u32 = self.get_surface_version().max(1);
+        let buffer_scale: i32 = self.get_buffer_scale().max(1);
         let damage_opcode: u32 = if surface_ver >= WL_COMPOSITOR_MAX_VERSION {
             WL_OPCODE_SURFACE_DAMAGE_BUFFER
         } else {
             WL_OPCODE_SURFACE_DAMAGE
         };
-        // SAFETY: Marshals `wl_surface.attach`, `wl_surface.damage_buffer`/`damage`, `wl_surface.commit`, and `wl_display_flush`.
+        // SAFETY: Marshals `wl_surface.set_buffer_scale`, `wl_surface.attach`, `wl_surface.damage_buffer`/`damage`, `wl_surface.commit`, and `wl_display_flush`.
         unsafe {
             let surface_ptr: *mut c_void = self.get_surface() as *mut c_void;
+            if surface_ver >= WL_SURFACE_BUFFER_SCALE_MIN_VERSION {
+                let marshal_scale: unsafe extern "C" fn(
+                    *mut c_void,
+                    u32,
+                    *const c_void,
+                    u32,
+                    u32,
+                    i32,
+                ) -> *mut c_void = transmute(wl.proxy_marshal_flags as *const c_void);
+                let _: *mut c_void = marshal_scale(
+                    surface_ptr,
+                    WL_OPCODE_SURFACE_SET_BUFFER_SCALE,
+                    null(),
+                    surface_ver,
+                    0,
+                    buffer_scale,
+                );
+            }
             let marshal_attach: unsafe extern "C" fn(
                 *mut c_void,
                 u32,
@@ -997,18 +1016,18 @@ impl WindowController for LinuxPlatform {
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 let width_val: u32 = width.max(1);
                 let height_val: u32 = height.max(1);
+                let scale: f32 = clamp_viewport_scale(rec.get_state().get_scale_factor());
+                let phys_w: u32 = compute_lossless_physical_dim(f64::from(width_val), scale);
+                let phys_h: u32 = compute_lossless_physical_dim(f64::from(height_val), scale);
                 if !rec.get_is_wayland() {
-                    linux_x11_resize(rec.get_display(), rec.get_window(), width_val, height_val);
+                    linux_x11_resize(rec.get_display(), rec.get_window(), phys_w, phys_h);
                 }
-                let scale: f32 = rec.get_state().get_scale_factor();
                 rec.get_mut_config().set_width(width_val);
                 rec.get_mut_config().set_height(height_val);
                 rec.get_mut_state().set_logical_width(width_val as f32);
                 rec.get_mut_state().set_logical_height(height_val as f32);
-                rec.get_mut_state()
-                    .set_physical_width(((width_val as f32) * scale).round() as u32);
-                rec.get_mut_state()
-                    .set_physical_height(((height_val as f32) * scale).round() as u32);
+                rec.get_mut_state().set_physical_width(phys_w);
+                rec.get_mut_state().set_physical_height(phys_h);
                 Ok(())
             }
             WindowCommand::Close(id) => {

@@ -296,8 +296,14 @@ pub(crate) const WL_OPCODE_SURFACE_DAMAGE: u32 = 2;
 /// Wayland `wl_surface.commit` request opcode.
 pub(crate) const WL_OPCODE_SURFACE_COMMIT: u32 = 6;
 
+/// Wayland `wl_surface.set_buffer_scale` request opcode (surface version >= 3).
+pub(crate) const WL_OPCODE_SURFACE_SET_BUFFER_SCALE: u32 = 8;
+
 /// Wayland `wl_surface.damage_buffer` request opcode (surface version >= 4).
 pub(crate) const WL_OPCODE_SURFACE_DAMAGE_BUFFER: u32 = 9;
+
+/// Minimum `wl_surface` interface version required for `wl_surface.set_buffer_scale`.
+pub(crate) const WL_SURFACE_BUFFER_SCALE_MIN_VERSION: u32 = 3;
 
 /// Wayland `WL_MARSHAL_FLAG_DESTROY` flag destroying a client proxy on marshal.
 pub(crate) const WL_MARSHAL_FLAG_DESTROY: u32 = 1;

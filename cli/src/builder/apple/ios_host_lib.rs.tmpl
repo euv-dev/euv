@@ -100,7 +100,7 @@ pub extern "C" fn euv_ios_create(
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200);
     let ph: u32 = phys_height.max(200);
-    let s: f32 = scale.clamp(1.0, 4.5);
+    let s: f32 = scale.clamp(0.25, 16.0);
     app.set_exact_physical_viewport(pw, ph, s);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn euv_ios_resize(
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     let pw: u32 = phys_width.max(200);
     let ph: u32 = phys_height.max(200);
-    let s: f32 = scale.clamp(1.0, 4.5);
+    let s: f32 = scale.clamp(0.25, 16.0);
     h.app.set_exact_physical_viewport(pw, ph, s);
 }
 

@@ -600,15 +600,15 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
 ///
 /// # Returns
 ///
-/// - `f32` - Clamped DPI scale factor in `[1.0, 4.0]`.
+/// - `f32` - Clamped DPI scale factor in `[VIEWPORT_SCALE_MIN, VIEWPORT_SCALE_MAX]`.
 pub(crate) fn linux_x11_query_scale_factor(display: *mut c_void) -> f32 {
     for var_name in LINUX_DPI_ENV_VARS.iter() {
         if let Ok(val) = env::var(var_name)
             && let Ok(parsed) = val.trim().parse::<f32>()
             && parsed.is_finite()
-            && parsed >= 1.0
+            && parsed > 0.0
         {
-            return parsed.clamp(1.0, 4.0);
+            return clamp_viewport_scale(parsed);
         }
     }
     let syms: &LinuxX11Syms = linux_x11_syms();
@@ -626,15 +626,29 @@ pub(crate) fn linux_x11_query_scale_factor(display: *mut c_void) -> f32 {
                     if let Some(rest) = trimmed.strip_prefix(XFT_DPI_PREFIX)
                         && let Ok(dpi) = rest.trim().parse::<f32>()
                         && dpi.is_finite()
-                        && dpi > 48.0
+                        && dpi > 24.0
                     {
-                        return (dpi / X11_DEFAULT_DPI).clamp(1.0, 4.0);
+                        return clamp_viewport_scale(dpi / X11_DEFAULT_DPI);
                     }
                 }
             }
         }
     }
     1.0
+}
+
+/// Resolves the positive integer Wayland `wl_surface.set_buffer_scale` multiplier for a fractional or integer DPI scale.
+///
+/// # Arguments
+///
+/// - `f32` - Active display DPI scale factor.
+///
+/// # Returns
+///
+/// - `i32` - Wayland buffer scale integer (`>= 1`) matching ceiling physical pixel density.
+pub(crate) fn linux_wayland_resolve_buffer_scale(scale_factor: f32) -> i32 {
+    let safe_scale: f32 = clamp_viewport_scale(scale_factor);
+    safe_scale.ceil().clamp(1.0, VIEWPORT_SCALE_MAX) as i32
 }
 
 /// Checks whether the X11 server supports MIT-SHM shared-memory image blitting via cached `XShmQueryExtension`.
@@ -1067,8 +1081,11 @@ pub(crate) fn linux_present_window_region(
         let surface: usize = rec.get_window() as usize;
         let wl_shm: usize = rec.get_wl_shm();
         let surface_version: u32 = rec.get_wl_surface_version();
+        let buffer_scale: i32 =
+            linux_wayland_resolve_buffer_scale(rec.get_state().get_scale_factor());
         let mut transport: NativeWaylandShmTransport =
             NativeWaylandShmTransport::new(display, surface, wl_shm, surface_version);
+        transport.set_buffer_scale(buffer_scale);
         let shm_arc: Arc<Mutex<WaylandShmSwapchain>> = rec.wayland_shm_handle();
         let result: Result<LinuxPresentTelemetry, PlatformError> = match shm_arc.lock() {
             Ok(mut guard) => guard.present_framebuffer(framebuffer, damage, &mut transport),

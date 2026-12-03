@@ -1,3 +1,15 @@
+/// Minimum configurable single-page texture dimension in pixels for multi-page glyph atlases.
+pub const GLYPH_ATLAS_MIN_PAGE_DIM: u32 = 128;
+
+/// Default maximum single-page texture dimension (`2048 x 2048`) for multi-page shelf glyph atlases.
+pub const GLYPH_ATLAS_DEFAULT_PAGE_DIM: u32 = 2048;
+
+/// Default maximum resident page count before LRU page eviction activates during multi-page packing.
+pub const GLYPH_ATLAS_DEFAULT_MAX_PAGES: usize = 8;
+
+/// Number of recent DPI snapshots retained for hysteresis when moving windows across 1x/2x/3x displays.
+pub const GLYPH_ATLAS_DPI_HYSTERESIS_SLOTS: usize = 2;
+
 /// Empty-slot sentinel inside `GlyphAtlas::glyph_index` (`u64::MAX` can never match a packed key).
 pub(crate) const GLYPH_INDEX_EMPTY: u64 = u64::MAX;
 

@@ -294,7 +294,7 @@ impl AndroidPlatform {
     pub fn attach_native_window(&mut self, native_window: usize, density_scale: f32) {
         let hz: f32 = self.get_refresh_rate_hz();
         self.set_attached_native_window(native_window);
-        self.set_density_scale(density_scale.max(0.75));
+        self.set_density_scale(clamp_viewport_scale(density_scale));
         self.get_mut_failover()
             .set_surface_valid(native_window != 0);
         for rec in self.get_mut_windows().values_mut() {

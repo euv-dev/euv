@@ -402,7 +402,7 @@ impl MiniAppPlatform {
         let safe: SafeAreaInsets = resolve_miniapp_safe_area(&info, true);
         let width_val: u32 = info.get_window_width().max(1);
         let height_val: u32 = info.get_window_height().max(1);
-        let dpr: f32 = info.get_pixel_ratio().clamp(0.5, 4.5);
+        let dpr: f32 = clamp_viewport_scale(info.get_pixel_ratio());
         self.set_system_info(info);
         self.set_resolved_safe_area(safe);
         for rec in self.get_mut_windows().values_mut() {
@@ -550,11 +550,7 @@ impl MiniAppPlatform {
             } => {
                 let width_val: u32 = width.max(1);
                 let height_val: u32 = height.max(1);
-                let dpr: f32 = if pixel_ratio.is_finite() {
-                    pixel_ratio.clamp(0.5, 4.5)
-                } else {
-                    1.0
-                };
+                let dpr: f32 = clamp_viewport_scale(pixel_ratio);
                 self.get_mut_system_info()
                     .set_window_width(width_val)
                     .set_window_height(height_val)

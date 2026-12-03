@@ -174,7 +174,24 @@ impl GlyphAtlas {
         reclaimed
     }
 
-    /// Invalidates bitmap atlas entries independently of text shaping whenever DPI scale, AA mode, or font chain changes.
+    /// Returns the number of recent DPI snapshots currently cached for hysteresis restore (`0..=2`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of retained recent-DPI hysteresis snapshots.
+    #[must_use]
+    pub fn recent_dpi_slot_count(&self) -> usize {
+        let Self {
+            recent_dpi_slots, ..
+        } = self;
+        recent_dpi_slots.len()
+    }
+
+    /// Invalidates bitmap atlas entries independently of text shaping whenever DPI scale, AA mode, or font chain changes, retaining up to two recent DPI snapshots for zero-thrash multi-monitor transitions while never reusing wrong-DPI glyphs.
     ///
     /// # Arguments
     ///
@@ -185,36 +202,127 @@ impl GlyphAtlas {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when atlas bitmaps were invalidated and queued for fence-deferred release.
+    /// - `bool` - `true` when active atlas bitmaps changed and outgoing GPU allocations were queued for fence-deferred release.
     pub fn invalidate_for_render_params(
         &mut self,
         dpi_scale: f32,
         aa: AntialiasingMode,
         font_chain_revision: u64,
     ) -> bool {
-        let next_dpi_bits: u32 = dpi_scale.max(0.5).to_bits();
-        let Self {
-            active_dpi_scale_bits,
-            active_aa_mode,
-            font_chain_revision: cur_font_rev,
-            ..
-        } = self;
-        if *active_dpi_scale_bits == 0 {
+        let next_dpi_bits: u32 = clamp_viewport_scale(dpi_scale).to_bits();
+        let prev_dpi_bits: u32 = self.get_active_dpi_scale_bits();
+        let prev_aa: AntialiasingMode = self.get_active_aa_mode();
+        let prev_font_rev: u64 = self.get_font_chain_revision();
+        if prev_dpi_bits == 0 {
+            let Self {
+                active_dpi_scale_bits,
+                active_aa_mode,
+                font_chain_revision: cur_font_rev,
+                ..
+            } = self;
             *active_dpi_scale_bits = next_dpi_bits;
             *active_aa_mode = aa;
             *cur_font_rev = font_chain_revision;
             return false;
         }
-        let unchanged: bool = *active_dpi_scale_bits == next_dpi_bits
-            && *active_aa_mode == aa
-            && *cur_font_rev == font_chain_revision;
+        let unchanged: bool =
+            prev_dpi_bits == next_dpi_bits && prev_aa == aa && prev_font_rev == font_chain_revision;
         if unchanged {
             return false;
         }
-        *active_dpi_scale_bits = next_dpi_bits;
-        *active_aa_mode = aa;
-        *cur_font_rev = font_chain_revision;
+        let same_render_family: bool = prev_aa == aa && prev_font_rev == font_chain_revision;
+        let outgoing_snapshot: Option<DpiAtlasSnapshot> = if same_render_family {
+            let Self {
+                entries,
+                entry_last_used,
+                resident_bytes,
+                lru_clock,
+                ..
+            } = self;
+            if entries.is_empty() {
+                None
+            } else {
+                Some(DpiAtlasSnapshot {
+                    dpi_scale_bits: prev_dpi_bits,
+                    aa_mode: prev_aa,
+                    font_chain_revision: prev_font_rev,
+                    entries: entries.clone(),
+                    entry_last_used: entry_last_used.clone(),
+                    resident_bytes: *resident_bytes,
+                    stashed_tick: *lru_clock,
+                })
+            }
+        } else {
+            None
+        };
+        {
+            let Self {
+                active_dpi_scale_bits,
+                active_aa_mode,
+                font_chain_revision: cur_font_rev,
+                recent_dpi_slots,
+                ..
+            } = self;
+            *active_dpi_scale_bits = next_dpi_bits;
+            *active_aa_mode = aa;
+            *cur_font_rev = font_chain_revision;
+            if !same_render_family {
+                recent_dpi_slots.clear();
+            }
+        }
         self.clear_with_fence_deferral();
+        let restored: Option<DpiAtlasSnapshot> = if same_render_family {
+            let Self {
+                recent_dpi_slots, ..
+            } = self;
+            let matched_pos: Option<usize> =
+                recent_dpi_slots.iter().position(|slot: &DpiAtlasSnapshot| {
+                    slot.dpi_scale_bits == next_dpi_bits
+                        && slot.aa_mode == aa
+                        && slot.font_chain_revision == font_chain_revision
+                });
+            let taken: Option<DpiAtlasSnapshot> =
+                matched_pos.map(|pos: usize| recent_dpi_slots.remove(pos));
+            if let Some(stash) = outgoing_snapshot {
+                recent_dpi_slots
+                    .retain(|slot: &DpiAtlasSnapshot| slot.dpi_scale_bits != stash.dpi_scale_bits);
+                if recent_dpi_slots.len() >= GLYPH_ATLAS_DPI_HYSTERESIS_SLOTS
+                    && let Some((oldest_idx, _)) = recent_dpi_slots
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, slot): &(usize, &DpiAtlasSnapshot)| slot.stashed_tick)
+                {
+                    let _: DpiAtlasSnapshot = recent_dpi_slots.remove(oldest_idx);
+                }
+                recent_dpi_slots.push(stash);
+            }
+            taken
+        } else {
+            None
+        };
+        if let Some(snapshot) = restored {
+            let active_fence: u64 = self.get_active_fence_id();
+            let Self {
+                glyph_index,
+                entries,
+                entry_last_used,
+                entry_fence_ids,
+                resident_bytes,
+                dpi_hysteresis_restores,
+                ..
+            } = self;
+            let count: usize = snapshot.entries.len();
+            *entries = snapshot.entries;
+            *entry_last_used = snapshot.entry_last_used;
+            *entry_fence_ids = vec![active_fence; count];
+            *resident_bytes = snapshot.resident_bytes;
+            glyph_index.fill(GLYPH_INDEX_EMPTY);
+            for (slot_idx, (key, _)) in entries.iter().enumerate() {
+                let packed_key: u64 = Self::pack_glyph_key(*key);
+                Self::insert_index(glyph_index, slot_idx + 1, packed_key, slot_idx as u32);
+            }
+            *dpi_hysteresis_restores = dpi_hysteresis_restores.saturating_add(1);
+        }
         true
     }
 
@@ -1207,7 +1315,61 @@ impl GlyphAtlas {
         }
     }
 
-    /// Shelf-packs all cached glyphs into a single GPU-uploadable RGBA8 texture atlas.
+    /// Blits up to `(max_w, max_h)` texels of one glyph's 8-bit coverage bitmap into a white-RGB RGBA8 atlas slice at `(rx, ry)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&RasterizedGlyph` - Source coverage bitmap.
+    /// - `&mut [u8]` - Destination RGBA8 atlas pixel buffer.
+    /// - `usize` - Atlas width in pixels.
+    /// - `u32` - Destination X pixel offset.
+    /// - `u32` - Destination Y pixel offset.
+    /// - `u32` - Maximum width in pixels to copy.
+    /// - `u32` - Maximum height in pixels to copy.
+    #[inline]
+    fn blit_glyph_to_rgba_bounded(
+        glyph: &RasterizedGlyph,
+        pixels: &mut [u8],
+        atlas_w: usize,
+        rx: u32,
+        ry: u32,
+        max_w: u32,
+        max_h: u32,
+    ) {
+        let full_w: usize = glyph.get_width() as usize;
+        let gw: usize = full_w.min(max_w as usize);
+        let gh: usize = (glyph.get_height() as usize).min(max_h as usize);
+        if gw == 0 || gh == 0 {
+            return;
+        }
+        let cov: &[u8] = glyph.get_coverage().as_slice();
+        let row_stride: usize = atlas_w * 4;
+        let mut src_off: usize = 0;
+        let mut dst_off: usize = ((ry as usize) * atlas_w + (rx as usize)) * 4;
+        for _ in 0..gh {
+            let src_row: &[u8] = &cov[src_off..src_off + gw];
+            let dst_row: &mut [u8] = &mut pixels[dst_off..dst_off + gw * 4];
+            let (src_quads, src_rem): (&[[u8; 4]], &[u8]) = src_row.as_chunks::<4>();
+            let (dst_quads, dst_rem): (&mut [[u8; 16]], &mut [u8]) = dst_row.as_chunks_mut::<16>();
+            for (a4, dst16) in src_quads.iter().zip(dst_quads.iter_mut()) {
+                *dst16 = [
+                    255, 255, 255, a4[0], 255, 255, 255, a4[1], 255, 255, 255, a4[2], 255, 255,
+                    255, a4[3],
+                ];
+            }
+            for (alpha, dst4) in src_rem
+                .iter()
+                .copied()
+                .zip(dst_rem.as_chunks_mut::<4>().0.iter_mut())
+            {
+                *dst4 = [255, 255, 255, alpha];
+            }
+            src_off += full_w;
+            dst_off += row_stride;
+        }
+    }
+
+    /// Shelf-packs all cached glyphs into a single GPU-uploadable RGBA8 texture atlas using up to `GLYPH_ATLAS_DEFAULT_PAGE_DIM` width.
     ///
     /// # Arguments
     ///
@@ -1230,7 +1392,9 @@ impl GlyphAtlas {
             }
         }
         let min_needed_w: u32 = max_glyph_w.saturating_add(2).max(ATLAS_MIN_DIM);
-        let preferred_w: u32 = if glyph_count > 160 || total_row_w > ATLAS_DEFAULT_WIDTH * 8 {
+        let preferred_w: u32 = if glyph_count > 320 || total_row_w > ATLAS_DEFAULT_WIDTH * 16 {
+            GLYPH_ATLAS_DEFAULT_PAGE_DIM.max(min_needed_w.next_power_of_two())
+        } else if glyph_count > 160 || total_row_w > ATLAS_DEFAULT_WIDTH * 8 {
             (ATLAS_DEFAULT_WIDTH * 2).max(min_needed_w.next_power_of_two())
         } else {
             ATLAS_DEFAULT_WIDTH.max(min_needed_w.next_power_of_two())
@@ -1288,12 +1452,203 @@ impl GlyphAtlas {
         PackedGlyphAtlas::new(atlas_w, atlas_h, pixels, regions, self.get_revision())
     }
 
+    /// Shelf-packs cached glyphs into a multi-page RGBA8 atlas where every page obeys `<= min(max_texture_dim, 2048)` per axis and LRU page eviction bounds total page count to `max_pages`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    /// - `u32` - Hardware GPU maximum texture dimension in pixels.
+    /// - `usize` - Maximum resident page count (`0` uses `GLYPH_ATLAS_DEFAULT_MAX_PAGES`).
+    ///
+    /// # Returns
+    ///
+    /// - `PackedMultiPageGlyphAtlas` - Bounded multi-page RGBA8 glyph atlas with per-glyph page placements and LRU eviction count.
+    #[must_use]
+    pub fn pack_multipage_rgba_atlas(
+        &self,
+        max_texture_dim: u32,
+        max_pages: usize,
+    ) -> PackedMultiPageGlyphAtlas {
+        let page_limit: u32 =
+            max_texture_dim.clamp(GLYPH_ATLAS_MIN_PAGE_DIM, GLYPH_ATLAS_DEFAULT_PAGE_DIM);
+        let effective_max_pages: usize = if max_pages == 0 {
+            GLYPH_ATLAS_DEFAULT_MAX_PAGES
+        } else {
+            max_pages
+        };
+        let entries: &[(GlyphKey, RasterizedGlyph)] = self.get_entries().as_slice();
+        let Self {
+            entry_last_used, ..
+        } = self;
+        if entries.is_empty() {
+            return PackedMultiPageGlyphAtlas::new(
+                page_limit,
+                Vec::new(),
+                HashMap::new(),
+                self.get_revision(),
+                0,
+            );
+        }
+        let max_cell_dim: u32 = page_limit.saturating_sub(2).max(1);
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        order.sort_unstable_by(|lhs: &usize, rhs: &usize| {
+            let lhs_tick: u64 = entry_last_used.get(*lhs).copied().unwrap_or(0);
+            let rhs_tick: u64 = entry_last_used.get(*rhs).copied().unwrap_or(0);
+            rhs_tick
+                .cmp(&lhs_tick)
+                .then_with(|| {
+                    entries[*rhs]
+                        .1
+                        .get_height()
+                        .cmp(&entries[*lhs].1.get_height())
+                })
+                .then_with(|| entries[*lhs].0.cmp(&entries[*rhs].0))
+        });
+        let mut raw_pages: Vec<RawGlyphPageBucket> = Vec::new();
+        let mut cur_x: u32 = 1;
+        let mut cur_y: u32 = 1;
+        let mut shelf_h: u32 = 0;
+        let mut page_used_w: u32 = ATLAS_MIN_DIM;
+        let mut page_max_tick: u64 = 0;
+        let mut page_items: Vec<RawGlyphPageItem> = Vec::new();
+        for entry_idx in order.into_iter() {
+            let glyph: &RasterizedGlyph = &entries[entry_idx].1;
+            let gw: u32 = glyph.get_width().min(max_cell_dim);
+            let gh: u32 = glyph.get_height().min(max_cell_dim);
+            let tick: u64 = entry_last_used.get(entry_idx).copied().unwrap_or(0);
+            if cur_x > 1 && cur_x.saturating_add(gw).saturating_add(1) > page_limit {
+                cur_x = 1;
+                cur_y = cur_y.saturating_add(shelf_h).saturating_add(1);
+                shelf_h = 0;
+            }
+            if !page_items.is_empty() && cur_y.saturating_add(gh).saturating_add(1) > page_limit {
+                let final_w: u32 = page_used_w
+                    .max(ATLAS_MIN_DIM)
+                    .next_power_of_two()
+                    .min(page_limit);
+                let final_h: u32 = cur_y
+                    .saturating_add(shelf_h)
+                    .saturating_add(1)
+                    .clamp(ATLAS_MIN_DIM, page_limit);
+                raw_pages.push(RawGlyphPageBucket {
+                    width: final_w,
+                    height: final_h,
+                    last_used_tick: page_max_tick,
+                    items: take(&mut page_items),
+                });
+                cur_x = 1;
+                cur_y = 1;
+                shelf_h = 0;
+                page_used_w = ATLAS_MIN_DIM;
+                page_max_tick = 0;
+            }
+            page_items.push(RawGlyphPageItem {
+                entry_idx,
+                x: cur_x,
+                y: cur_y,
+                width: gw,
+                height: gh,
+            });
+            cur_x = cur_x.saturating_add(gw).saturating_add(1);
+            page_used_w = page_used_w.max(cur_x);
+            shelf_h = shelf_h.max(gh);
+            page_max_tick = page_max_tick.max(tick);
+        }
+        if !page_items.is_empty() {
+            let final_w: u32 = page_used_w
+                .max(ATLAS_MIN_DIM)
+                .next_power_of_two()
+                .min(page_limit);
+            let final_h: u32 = cur_y
+                .saturating_add(shelf_h)
+                .saturating_add(1)
+                .clamp(ATLAS_MIN_DIM, page_limit);
+            raw_pages.push(RawGlyphPageBucket {
+                width: final_w,
+                height: final_h,
+                last_used_tick: page_max_tick,
+                items: page_items,
+            });
+        }
+        let mut evicted_pages: u64 = 0;
+        if raw_pages.len() > effective_max_pages {
+            let mut page_order: Vec<usize> = (0..raw_pages.len()).collect();
+            page_order.sort_unstable_by(|lhs: &usize, rhs: &usize| {
+                raw_pages[*rhs]
+                    .last_used_tick
+                    .cmp(&raw_pages[*lhs].last_used_tick)
+                    .then_with(|| lhs.cmp(rhs))
+            });
+            page_order.truncate(effective_max_pages);
+            page_order.sort_unstable();
+            let mut keep_flags: Vec<bool> = vec![false; raw_pages.len()];
+            for keep_idx in page_order.into_iter() {
+                keep_flags[keep_idx] = true;
+            }
+            evicted_pages = (raw_pages.len() - effective_max_pages) as u64;
+            let mut kept_raw: Vec<RawGlyphPageBucket> = Vec::with_capacity(effective_max_pages);
+            for (idx, page) in raw_pages.into_iter().enumerate() {
+                if keep_flags[idx] {
+                    kept_raw.push(page);
+                }
+            }
+            raw_pages = kept_raw;
+        }
+        let mut pages: Vec<GlyphAtlasPage> = Vec::with_capacity(raw_pages.len());
+        let mut placements: HashMap<GlyphKey, GlyphPagePlacement> =
+            HashMap::with_capacity(entries.len());
+        for (page_idx_usize, page_bucket) in raw_pages.into_iter().enumerate() {
+            let page_idx: u32 = page_idx_usize as u32;
+            let page_w: u32 = page_bucket.width;
+            let page_h: u32 = page_bucket.height;
+            let page_w_usize: usize = page_w as usize;
+            let mut pixels: Vec<u8> = vec![0; page_w_usize * (page_h as usize) * 4];
+            let glyph_count: usize = page_bucket.items.len();
+            for item in page_bucket.items.into_iter() {
+                let key: GlyphKey = entries[item.entry_idx].0;
+                let glyph: &RasterizedGlyph = &entries[item.entry_idx].1;
+                Self::blit_glyph_to_rgba_bounded(
+                    glyph,
+                    &mut pixels,
+                    page_w_usize,
+                    item.x,
+                    item.y,
+                    item.width,
+                    item.height,
+                );
+                let _: Option<GlyphPagePlacement> = placements.insert(
+                    key,
+                    GlyphPagePlacement::new(page_idx, item.x, item.y, item.width, item.height),
+                );
+            }
+            pages.push(GlyphAtlasPage::new(
+                page_idx,
+                page_w,
+                page_h,
+                pixels,
+                glyph_count,
+                page_bucket.last_used_tick,
+            ));
+        }
+        PackedMultiPageGlyphAtlas::new(
+            page_limit,
+            pages,
+            placements,
+            self.get_revision(),
+            evicted_pages,
+        )
+    }
+
     /// Clears all cached glyphs and increments the atlas revision.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable reference to the glyph atlas.
     pub fn clear(&mut self) {
+        let Self {
+            recent_dpi_slots, ..
+        } = self;
+        recent_dpi_slots.clear();
         self.clear_with_fence_deferral();
     }
 }

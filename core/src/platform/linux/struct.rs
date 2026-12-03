@@ -239,6 +239,10 @@ pub struct NativeWaylandShmTransport {
     /// Negotiated `wl_surface` interface version (`>= 4` uses `damage_buffer`, `< 4` uses `damage`).
     #[get(type(copy))]
     pub(crate) surface_version: u32,
+    /// Integer `wl_surface.set_buffer_scale` divisor applied prior to commit (`<= 0` defaults to `1`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) buffer_scale: i32,
 }
 
 /// Explicit per-frame Linux presentation telemetry separating direct GPU vs Wayland shm vs X11 software blits.

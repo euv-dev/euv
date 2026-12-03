@@ -5483,24 +5483,23 @@ impl GameScene for DemoOpenWorld3DScene {
                 .get_mut_renderer()
                 .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
         }
-        let dpr: f32 = ctx.scale_factor().clamp(1.0, 2.5);
-        let preset_boost: f32 = match quality.get_preset() {
-            QualityPreset::Low => 1.05,
-            QualityPreset::Medium => 1.25,
-            QualityPreset::High => 1.38,
-            QualityPreset::Ultra => 1.45,
-            QualityPreset::Cinematic => 1.52,
-        };
-        let dpi_boost: f32 = preset_boost.max(dpr.min(2.0));
-        let raw_w: f32 = (size.get_width().max(64.0) * dpi_boost).max(160.0);
-        let raw_h: f32 = (size.get_height().max(64.0) * dpi_boost).max(160.0);
-        let max_dim: f32 = 960.0;
-        let max_pixels: f32 = 960.0 * 540.0;
-        let dim_scale: f32 = (max_dim / raw_w.max(raw_h)).min(1.0);
-        let area_scale: f32 = (max_pixels / (raw_w * raw_h).max(1.0)).sqrt().min(1.0);
-        let fit_scale: f32 = dim_scale.min(area_scale);
-        let vw: u32 = ((raw_w * fit_scale).round() as u32).clamp(160, 960);
-        let vh: u32 = ((raw_h * fit_scale).round() as u32).clamp(160, 960);
+        let dpr: f32 = clamp_viewport_scale(ctx.scale_factor());
+        let user_res_scale: f32 =
+            if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
+                quality.get_resolution_scale().clamp(0.25, 2.0)
+            } else {
+                1.0
+            };
+        let phys_w: u32 = compute_lossless_physical_dim(
+            f64::from(size.get_width().max(64.0)) * f64::from(user_res_scale),
+            dpr,
+        );
+        let phys_h: u32 = compute_lossless_physical_dim(
+            f64::from(size.get_height().max(64.0)) * f64::from(user_res_scale),
+            dpr,
+        );
+        let vw: u32 = phys_w.clamp(160, 16_384);
+        let vh: u32 = phys_h.clamp(160, 16_384);
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);
         let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());

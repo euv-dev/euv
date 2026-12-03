@@ -917,10 +917,12 @@ pub(crate) const HARMONY_WIN_MODE_ALL: &str = "[\"fullscreen\", \"split\", \"flo
 /// HarmonyOS `module.json5` window dimension limits for tablet.
 pub(crate) const HARMONY_WIN_LIMIT_TABLET: &str =
     "\n        \"minWindowWidth\": 520,\n        \"minWindowHeight\": 400,";
-/// HarmonyOS `module.json5` window dimension limits for 2in1 PC.
-pub(crate) const HARMONY_WIN_LIMIT_2IN1: &str = "\n        \"minWindowWidth\": 640,\n        \"minWindowHeight\": 480,\n        \"maxWindowWidth\": 4096,\n        \"maxWindowHeight\": 2560,";
-/// HarmonyOS `module.json5` window dimension limits for universal profile.
-pub(crate) const HARMONY_WIN_LIMIT_UNIVERSAL: &str = "\n        \"minWindowWidth\": 360,\n        \"minWindowHeight\": 480,\n        \"maxWindowWidth\": 4096,\n        \"maxWindowHeight\": 2560,";
+/// HarmonyOS `module.json5` window dimension limits for 2in1 PC (uncapped upper size for lossless ultrawide/4K/5K/8K).
+pub(crate) const HARMONY_WIN_LIMIT_2IN1: &str =
+    "\n        \"minWindowWidth\": 640,\n        \"minWindowHeight\": 480,";
+/// HarmonyOS `module.json5` window dimension limits for universal profile (uncapped upper size for lossless displays).
+pub(crate) const HARMONY_WIN_LIMIT_UNIVERSAL: &str =
+    "\n        \"minWindowWidth\": 360,\n        \"minWindowHeight\": 480,";
 /// HarmonyOS `ohos` clang wrapper script filename prefix.
 pub(crate) const HARMONY_WRAPPER_PREFIX: &str = "ohos-";
 /// HarmonyOS `ohos` clang wrapper script filename suffix on Unix hosts.

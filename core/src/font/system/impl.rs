@@ -81,7 +81,7 @@ impl SystemFontProvider for NativeSystemFont {
         self.get_info().clone()
     }
 
-    /// Rasterizes `key` via the native OS font engine, falling back to deterministic rasterization.
+    /// Rasterizes `key` via the native OS font engine, routing gigantic sizes (`> 512px`) through exact Euclidean SDF reconstruction and falling back to deterministic rasterization.
     ///
     /// # Arguments
     ///
@@ -92,6 +92,22 @@ impl SystemFontProvider for NativeSystemFont {
     ///
     /// - `Option<RasterizedGlyph>` - Rasterized alpha8 coverage bitmap.
     fn rasterize(&self, key: GlyphKey) -> Option<RasterizedGlyph> {
+        if key.uses_analytic_sdf_fallback() {
+            let canonical_key: GlyphKey = key.with_physical_size(GLYPH_SDF_CANONICAL_PX);
+            let canonical_glyph: RasterizedGlyph = if !self.get_deterministic_only()
+                && let Some(native_canonical) = rasterize_native_glyph(canonical_key)
+            {
+                native_canonical
+            } else {
+                rasterize_glyph(canonical_key)
+            };
+            let sdf_field: SdfGlyphField = build_glyph_sdf_field(
+                &canonical_glyph,
+                GLYPH_SDF_CANONICAL_PX,
+                GLYPH_SDF_DEFAULT_SPREAD_PX,
+            );
+            return Some(evaluate_glyph_sdf(&sdf_field, key.physical_size_px()));
+        }
         if !self.get_deterministic_only()
             && let Some(native_glyph) = rasterize_native_glyph(key)
         {
@@ -100,7 +116,7 @@ impl SystemFontProvider for NativeSystemFont {
         Some(rasterize_glyph(key))
     }
 
-    /// Batch-rasterizes `keys` in a single OS/Web pass (`<= 1` readback on Web software fallback) with deterministic fallback.
+    /// Batch-rasterizes `keys` in a single OS/Web pass (`<= 1` readback on Web software fallback) with analytic SDF reconstruction for gigantic sizes and deterministic fallback.
     ///
     /// # Arguments
     ///
@@ -118,6 +134,14 @@ impl SystemFontProvider for NativeSystemFont {
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 results.push(Some(rasterize_glyph(key)));
+            }
+            return results;
+        }
+        let has_oversized: bool = keys.iter().any(GlyphKey::uses_analytic_sdf_fallback);
+        if has_oversized {
+            let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
+            for &key in keys.iter() {
+                results.push(self.rasterize(key));
             }
             return results;
         }
@@ -148,6 +172,12 @@ impl SystemFontProvider for NativeSystemFont {
     ///
     /// - `Option<(u32, u32, u32)>` - Tuple `(width, height, advance)` when rasterization succeeded.
     fn rasterize_into(&self, key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u32, u32, u32)> {
+        if key.uses_analytic_sdf_fallback() {
+            let glyph: RasterizedGlyph = self.rasterize(key)?;
+            dst.clear();
+            dst.extend_from_slice(glyph.get_coverage().as_slice());
+            return Some((glyph.get_width(), glyph.get_height(), glyph.get_advance()));
+        }
         if !self.get_deterministic_only()
             && let Some(metrics) = rasterize_native_glyph_into(key, dst)
         {

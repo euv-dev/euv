@@ -3,6 +3,7 @@ mod dynamic;
 mod fluid;
 mod font;
 mod game;
+mod hidpi_lossless;
 mod layout;
 mod media;
 mod platform;

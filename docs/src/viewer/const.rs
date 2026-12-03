@@ -118,6 +118,8 @@ pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 228.0;
 pub(crate) const DOCS_LANG_PREFIX_EN: &str = "en";
 pub(crate) const DOCS_LANG_PREFIX_ZH: &str = "zh";
 pub(crate) const DOCS_LANG_PREFIX_JA: &str = "ja";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_ATTR_DATA_TILED: &str = "data-euv-tiled";
 pub(crate) const DOCS_LANG_PREFIX_KO: &str = "ko";
 pub(crate) const DOCS_KNOWN_LOCALE_SEGMENTS: [&str; 4] = [
     DOCS_LANG_PREFIX_EN,

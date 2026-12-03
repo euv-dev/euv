@@ -111,3 +111,17 @@ pub struct EuvHtmlView {
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
 }
+
+/// Cached live-DPR SVG vector display-list entry keyed by logical bounds, DPI scale bits, and physical pixel dimensions.
+pub(crate) struct SvgPaintCacheEntry {
+    /// Logical canvas bounds when cached.
+    pub(crate) bounds: Rect,
+    /// Display DPI scale factor raw `f32` bits when cached.
+    pub(crate) scale_bits: u32,
+    /// Resolved physical pixel width when cached.
+    pub(crate) physical_width: u32,
+    /// Resolved physical pixel height when cached.
+    pub(crate) physical_height: u32,
+    /// Cached vector draw commands.
+    pub(crate) commands: Vec<DrawCommand>,
+}

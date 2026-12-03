@@ -34,6 +34,9 @@ pub(crate) const SWP_NOMOVE_NOSIZE: u32 = 0x0003;
 /// Win32 `SWP_NOMOVE | SWP_NOZORDER` flags.
 pub(crate) const SWP_NOMOVE_NOZORDER: u32 = 0x0006;
 
+/// Win32 `SWP_NOZORDER | SWP_NOACTIVATE` flags honoring `WM_DPICHANGED` suggested rectangles.
+pub(crate) const SWP_NOZORDER_NOACTIVATE: u32 = 0x0014;
+
 /// Win32 `BI_RGB` uncompressed bitmap compression constant.
 pub(crate) const BI_RGB: u32 = 0;
 

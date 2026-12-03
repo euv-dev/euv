@@ -43,30 +43,55 @@ impl LiquidOpticalRenderer {
         }
     }
 
-    /// Computes capped optical render dimensions `(render_w, render_h)` preserving viewport aspect ratio for arbitrary resize and fullscreen modes.
+    /// Resolves lossless 1:1 physical optical render dimensions `(render_w, render_h)` without dropping DPR or clamping desktop/4K/5K/ultrawide sizes.
     ///
     /// # Arguments
     ///
-    /// - `u32` - Target viewport width in logical pixels.
-    /// - `u32` - Target viewport height in logical pixels.
+    /// - `u32` - Target viewport physical width in device pixels.
+    /// - `u32` - Target viewport physical height in device pixels.
     ///
     /// # Returns
     ///
-    /// - `(u32, u32)` - Optimal internal optical RGBA8 `(width, height)` clamped to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
+    /// - `(u32, u32)` - Native 1:1 physical optical RGBA8 `(width, height)` clamped only to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
     #[must_use]
     pub fn resolve_render_dimensions(viewport_w: u32, viewport_h: u32) -> (u32, u32) {
-        let vw: f32 = (viewport_w.max(FLUID_RENDER_MIN_DIM)) as f32;
-        let vh: f32 = (viewport_h.max(FLUID_RENDER_MIN_DIM)) as f32;
-        let max_dim: f32 = FLUID_RENDER_MAX_DIM as f32;
-        let dim_scale: f32 = (max_dim / vw.max(vh)).min(1.0);
-        let area_scale: f32 = (FLUID_RENDER_MAX_PIXELS / (vw * vh).max(1.0))
-            .sqrt()
-            .min(1.0);
-        let scale: f32 = dim_scale.min(area_scale);
-        let rw: u32 =
-            ((vw * scale).round() as u32).clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
-        let rh: u32 =
-            ((vh * scale).round() as u32).clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
+        Self::resolve_render_dimensions_with_scale(
+            viewport_w,
+            viewport_h,
+            FLUID_DEFAULT_RESOLUTION_SCALE,
+        )
+    }
+
+    /// Resolves optical render dimensions `(render_w, render_h)` applying an explicit user-configured `resolution_scale` (`1.0` = lossless 1:1 physical).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target viewport physical width in device pixels.
+    /// - `u32` - Target viewport physical height in device pixels.
+    /// - `f32` - Explicit quality scale multiplier clamped to `[FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE]`.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - Scaled optical RGBA8 `(width, height)` clamped strictly to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
+    #[must_use]
+    pub fn resolve_render_dimensions_with_scale(
+        viewport_w: u32,
+        viewport_h: u32,
+        resolution_scale: f32,
+    ) -> (u32, u32) {
+        let safe_scale: f32 = if resolution_scale.is_finite() && resolution_scale > 0.0 {
+            resolution_scale.clamp(FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE)
+        } else {
+            FLUID_DEFAULT_RESOLUTION_SCALE
+        };
+        let rw: u32 = ((viewport_w as f32) * safe_scale)
+            .round()
+            .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+            as u32;
+        let rh: u32 = ((viewport_h as f32) * safe_scale)
+            .round()
+            .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+            as u32;
         (rw, rh)
     }
 

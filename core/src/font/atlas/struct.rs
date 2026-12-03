@@ -9,6 +9,111 @@ pub(crate) struct AsciiGlyphStyleTable {
     pub(crate) slots: [u32; 128],
 }
 
+/// Intermediate shelf placement record for one glyph prior to multi-page RGBA8 raster blitting.
+pub(crate) struct RawGlyphPageItem {
+    /// Index into `GlyphAtlas::entries`.
+    pub(crate) entry_idx: usize,
+    /// Horizontal pixel offset inside the target page.
+    pub(crate) x: u32,
+    /// Vertical pixel offset inside the target page.
+    pub(crate) y: u32,
+    /// Clamped glyph width in pixels.
+    pub(crate) width: u32,
+    /// Clamped glyph height in pixels.
+    pub(crate) height: u32,
+}
+
+/// Intermediate shelf-packed page bucket collected prior to LRU eviction and RGBA8 allocation.
+pub(crate) struct RawGlyphPageBucket {
+    /// Packed page width in pixels.
+    pub(crate) width: u32,
+    /// Packed page height in pixels.
+    pub(crate) height: u32,
+    /// Highest LRU access tick among glyphs assigned to this page.
+    pub(crate) last_used_tick: u64,
+    /// Glyph placements belonging to this page.
+    pub(crate) items: Vec<RawGlyphPageItem>,
+}
+
+/// Retained CPU glyph bitmap snapshot for one recent DPI scale enabling zero-thrash hysteresis across multi-monitor drags.
+#[derive(Clone, Debug)]
+pub(crate) struct DpiAtlasSnapshot {
+    /// IEEE-754 bits of the DPI scale factor bound to these rasterized bitmaps.
+    pub(crate) dpi_scale_bits: u32,
+    /// Anti-aliasing policy bound to these rasterized bitmaps.
+    pub(crate) aa_mode: AntialiasingMode,
+    /// Font fallback chain revision bound to these rasterized bitmaps.
+    pub(crate) font_chain_revision: u64,
+    /// Saved `(GlyphKey, RasterizedGlyph)` entries for exact-DPI instant restore.
+    pub(crate) entries: Vec<(GlyphKey, RasterizedGlyph)>,
+    /// Saved per-entry LRU timestamps aligned 1:1 with `entries`.
+    pub(crate) entry_last_used: Vec<u64>,
+    /// Total resident byte footprint of `entries`.
+    pub(crate) resident_bytes: usize,
+    /// Monotonic LRU clock value when this DPI snapshot was stashed.
+    pub(crate) stashed_tick: u64,
+}
+
+/// Multi-page atlas UV placement assigning a cached `GlyphKey` to one bounded texture page and pixel rectangle.
+#[derive(Clone, Copy, Debug, Default, Eq, Getter, New, PartialEq)]
+pub struct GlyphPagePlacement {
+    /// Zero-based index of the owning `GlyphAtlasPage`.
+    #[get(type(copy))]
+    pub(crate) page_index: u32,
+    /// Horizontal pixel offset inside the owning page texture.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Vertical pixel offset inside the owning page texture.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Packed glyph width in pixels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Packed glyph height in pixels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+}
+
+/// Single shelf-packed RGBA8 glyph texture page strictly bounded by `<= min(max_texture_dim, 2048)` per axis.
+#[derive(Clone, Debug, Default, Getter, New)]
+pub struct GlyphAtlasPage {
+    /// Zero-based sequential page identifier inside `PackedMultiPageGlyphAtlas`.
+    #[get(type(copy))]
+    pub(crate) page_index: u32,
+    /// Page texture width in physical pixels (`<= page_dim_limit`).
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Page texture height in physical pixels (`<= page_dim_limit`).
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Packed RGBA8 pixel data (white RGB with glyph alpha coverage).
+    pub(crate) pixels: Vec<u8>,
+    /// Number of glyph bitmaps packed onto this page.
+    #[get(type(copy))]
+    pub(crate) glyph_count: usize,
+    /// Highest LRU access tick among glyphs resident on this page for LRU page eviction.
+    #[get(type(copy))]
+    pub(crate) last_used_tick: u64,
+}
+
+/// Multi-page shelf-packed RGBA8 glyph texture atlas enforcing per-page GPU texture bounds and LRU page eviction.
+#[derive(Clone, Debug, Default, Getter, New)]
+pub struct PackedMultiPageGlyphAtlas {
+    /// Effective maximum per-page width and height in pixels enforced across all pages.
+    #[get(type(copy))]
+    pub(crate) page_dim_limit: u32,
+    /// Resident shelf-packed RGBA8 texture pages strictly within `page_dim_limit x page_dim_limit`.
+    pub(crate) pages: Vec<GlyphAtlasPage>,
+    /// Per-glyph page index and pixel UV rectangles for every retained glyph.
+    pub(crate) placements: HashMap<GlyphKey, GlyphPagePlacement>,
+    /// Source `GlyphAtlas` revision number captured at pack time.
+    #[get(type(copy))]
+    pub(crate) revision: u64,
+    /// Number of coldest pages evicted during packing to stay within the configured page cap.
+    #[get(type(copy))]
+    pub(crate) evicted_pages: u64,
+}
+
 /// Memoized glyph rasterization cache shared across frames with O(1) slot indexing, ASCII direct tables, bounded LRU budget, and hit/miss telemetry.
 #[derive(Clone, Data, Debug, Default)]
 pub struct GlyphAtlas {
@@ -127,4 +232,14 @@ pub struct GlyphAtlas {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) reclaimed_entries: u64,
+    /// Bounded 2-slot recent-DPI hysteresis snapshots preventing rasterization thrash across multi-DPI monitors.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) recent_dpi_slots: Vec<DpiAtlasSnapshot>,
+    /// Cumulative number of exact-DPI restores served from `recent_dpi_slots` without OS re-rasterization.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dpi_hysteresis_restores: u64,
 }

@@ -329,15 +329,15 @@ pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 /// DOM `VisualViewport.scale` property key guarding pinch-zoom from shrinking the layout canvas.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_SCALE: &str = "scale";
-/// Minimum supported Web `devicePixelRatio` multiplier.
+/// Minimum supported Web `devicePixelRatio` multiplier (`0.25x`, preserving sub-100% browser zoom cleanly).
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_DPR_MIN: f32 = 1.0;
-/// Maximum supported Web `devicePixelRatio` multiplier covering 3x Retina displays at up to 200% zoom.
+pub(crate) const WEB_DPR_MIN: f32 = 0.25;
+/// Maximum supported Web `devicePixelRatio` multiplier (`16.0x`, covering 4x Retina displays at up to 400% zoom).
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_DPR_MAX: f32 = 6.0;
-/// Maximum safe physical Web `<canvas>` dimension per axis preventing GPU allocation failures.
+pub(crate) const WEB_DPR_MAX: f32 = 16.0;
+/// DOM `data-euv-tiled` attribute recording active lossless tile grid geometry when exceeding single-surface GPU ceilings.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 8192.0;
+pub(crate) const WEB_ATTR_DATA_TILED: &str = "data-euv-tiled";
 /// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;

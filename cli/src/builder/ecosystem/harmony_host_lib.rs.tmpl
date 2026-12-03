@@ -74,7 +74,7 @@ pub extern "C" fn euv_harmony_host_create(
     let device: HarmonyDeviceType =
         HarmonyDeviceType::from_str_id(&requested).unwrap_or(host_config::HOST_HARMONY_DEVICE);
     let mut platform: HarmonyPlatform = HarmonyPlatform::for_device_type(device);
-    let d: f32 = density.clamp(0.75, 4.5);
+    let d: f32 = density.clamp(0.25, 16.0);
     let lw: u32 = ((phys_width.max(1) as f32) / d).round().max(1.0) as u32;
     let lh: u32 = ((phys_height.max(1) as f32) / d).round().max(1.0) as u32;
     let mut cfg: WindowConfig = WindowConfig::default();
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn euv_harmony_host_attach_surface(
         phys_width.max(1),
         phys_height.max(1),
     );
-    let d: f32 = host.platform.get_profile().get_density().clamp(0.75, 4.5);
+    let d: f32 = host.platform.get_profile().get_density().clamp(0.25, 16.0);
     if phys_width > 0 && phys_height > 0 {
         host.app.set_exact_physical_viewport(phys_width, phys_height, d);
     }
@@ -210,7 +210,7 @@ pub unsafe extern "C" fn euv_harmony_host_resize(
         return;
     }
     let host: &mut EuvHarmonyHost = unsafe { &mut *ptr };
-    let d: f32 = density.clamp(0.75, 4.5);
+    let d: f32 = density.clamp(0.25, 16.0);
     host.platform.get_mut_profile().set_density(d);
     host.app
         .set_exact_physical_viewport(phys_width.max(1), phys_height.max(1), d);

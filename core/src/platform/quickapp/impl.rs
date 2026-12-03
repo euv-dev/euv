@@ -345,32 +345,31 @@ impl QuickAppPlatform {
     /// - `f32` - Updated screen density scale factor.
     pub fn handle_resize(&mut self, width_px: u32, height_px: u32, density: f32) {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
-        let delta_val: f32 = if density.is_finite() {
-            density.clamp(0.75, 4.5)
-        } else {
-            1.0
-        };
+        let delta_val: f32 = clamp_viewport_scale(density);
+        let pw: u32 = width_px.max(1);
+        let ph: u32 = height_px.max(1);
         self.get_mut_device_metrics()
-            .set_screen_width_px(width_px.max(1))
-            .set_screen_height_px(height_px.max(1))
+            .set_screen_width_px(pw)
+            .set_screen_height_px(ph)
             .set_screen_density(delta_val);
-        let metrics: QuickAppDeviceMetrics = self.get_device_metrics();
-        let lw: u32 = metrics.logical_width();
-        let lh: u32 = metrics.logical_height();
+        let exact_lw: f32 = ((pw as f32) / delta_val).max(1.0);
+        let exact_lh: f32 = ((ph as f32) / delta_val).max(1.0);
+        let lw: u32 = exact_lw.round().max(1.0) as u32;
+        let lh: u32 = exact_lh.round().max(1.0) as u32;
         for rec in self.get_mut_windows().values_mut() {
             rec.get_mut_state()
-                .set_logical_width(lw as f32)
-                .set_logical_height(lh as f32)
-                .set_physical_width(width_px.max(1))
-                .set_physical_height(height_px.max(1))
+                .set_logical_width(exact_lw)
+                .set_logical_height(exact_lh)
+                .set_physical_width(pw)
+                .set_physical_height(ph)
                 .set_scale_factor(delta_val);
         }
         self.get_mut_pending_events()
             .push(WindowEvent::Resized(wid, lw, lh, delta_val));
         self.get_mut_pending_events()
             .push(WindowEvent::System(SystemEvent::Resize {
-                width: lw as f32,
-                height: lh as f32,
+                width: exact_lw,
+                height: exact_lh,
                 scale_factor: delta_val,
             }));
     }

@@ -456,6 +456,40 @@ unsafe extern "system" {
     ///
     /// - `i32` - Queried capability value.
     fn GetDeviceCaps(hdc: isize, index: i32) -> i32;
+    /// Copies exact 1:1 pixel rows from a top-down DIB directly to a Win32 device context with zero GDI resampling.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Destination `HDC`.
+    /// - `i32` - Destination X coordinate.
+    /// - `i32` - Destination Y coordinate.
+    /// - `u32` - Exact width in physical pixels.
+    /// - `u32` - Exact height in physical pixels.
+    /// - `i32` - Source X coordinate.
+    /// - `i32` - Source Y coordinate.
+    /// - `u32` - Starting scanline index.
+    /// - `u32` - Number of scanlines in `bits`.
+    /// - `*const c_void` - Pixel data pointer.
+    /// - `*const BitmapInfo` - DIB header descriptor.
+    /// - `u32` - Color table usage (`DIB_RGB_COLORS`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Scanlines copied.
+    fn SetDIBitsToDevice(
+        hdc: isize,
+        x_dest: i32,
+        y_dest: i32,
+        width: u32,
+        height: u32,
+        x_src: i32,
+        y_src: i32,
+        start_scan: u32,
+        scan_lines: u32,
+        bits: *const c_void,
+        lpbmi: *const BitmapInfo,
+        color_use: u32,
+    ) -> i32;
     /// Copies pixel rows from a top-down DIB directly to a Win32 device context.
     ///
     /// # Arguments
@@ -809,11 +843,30 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         }
         WM_DPICHANGED => {
             let dpi: u32 = (w_param & 0xFFFF) as u32;
-            let scale: f32 = if dpi > 0 {
+            let raw_scale: f32 = if dpi > 0 {
                 (dpi as f32) / WIN32_DEFAULT_DPI
             } else {
                 1.0
             };
+            let scale: f32 = clamp_viewport_scale(raw_scale);
+            if l_param != 0 {
+                // SAFETY: Win32 guarantees `l_param` in `WM_DPICHANGED` points to a valid `RECT` containing OS-suggested bounds.
+                let suggested: Win32Rect = unsafe { *(l_param as *const Win32Rect) };
+                let sug_w: i32 = (suggested.right - suggested.left).max(1);
+                let sug_h: i32 = (suggested.bottom - suggested.top).max(1);
+                // SAFETY: Valid `HWND` and OS-suggested bounds applied via `SetWindowPos`.
+                let _: i32 = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        0,
+                        suggested.left,
+                        suggested.top,
+                        sug_w,
+                        sug_h,
+                        SWP_NOZORDER_NOACTIVATE,
+                    )
+                };
+            }
             let mut rect: Win32Rect = Win32Rect::default();
             // SAFETY: Valid `HWND` and stack `Win32Rect`.
             let _: i32 = unsafe { GetClientRect(hwnd, &mut rect) };
@@ -1103,20 +1156,19 @@ pub(crate) fn win32_present_dib(
                     },
                     colors: [0],
                 };
-                let _: i32 = StretchDIBits(
+                let _: i32 = SetDIBitsToDevice(
                     hdc,
                     x0 as i32,
                     y0 as i32,
-                    rw as i32,
-                    rh as i32,
+                    rw,
+                    rh,
                     0,
                     0,
-                    rw as i32,
-                    rh as i32,
+                    0,
+                    rh,
                     bgra.as_ptr().cast::<c_void>(),
                     &info,
                     DIB_RGB_COLORS,
-                    SRCCOPY,
                 );
                 let _: i32 = ReleaseDC(hwnd as isize, hdc);
                 return Ok(());
@@ -1139,24 +1191,39 @@ pub(crate) fn win32_present_dib(
             },
             colors: [0],
         };
-        if dst_w != src_w || dst_h != src_h {
+        if dst_w == src_w && dst_h == src_h {
+            let _: i32 = SetDIBitsToDevice(
+                hdc,
+                0,
+                0,
+                fb_w,
+                fb_h,
+                0,
+                0,
+                0,
+                fb_h,
+                bgra.as_ptr().cast::<c_void>(),
+                &info,
+                DIB_RGB_COLORS,
+            );
+        } else {
             let _: i32 = SetStretchBltMode(hdc, STRETCH_HALFTONE);
+            let _: i32 = StretchDIBits(
+                hdc,
+                0,
+                0,
+                dst_w,
+                dst_h,
+                0,
+                0,
+                src_w,
+                src_h,
+                bgra.as_ptr().cast::<c_void>(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
         }
-        let _: i32 = StretchDIBits(
-            hdc,
-            0,
-            0,
-            dst_w,
-            dst_h,
-            0,
-            0,
-            src_w,
-            src_h,
-            bgra.as_ptr().cast::<c_void>(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
         let _: i32 = ReleaseDC(hwnd as isize, hdc);
     }
     Ok(())
@@ -1212,7 +1279,7 @@ pub(crate) fn win32_pump_messages(
                 events.push(WindowEvent::CloseRequested(wid));
             }
             Win32EventPayload::Resized(phys_w, phys_h, new_scale) => {
-                let source_val: f32 = new_scale.clamp(1.0, 4.0);
+                let source_val: f32 = clamp_viewport_scale(new_scale);
                 let exact_lw: f32 = ((phys_w as f32) / source_val).max(1.0);
                 let exact_lh: f32 = ((phys_h as f32) / source_val).max(1.0);
                 let log_w: u32 = exact_lw.round().max(1.0) as u32;

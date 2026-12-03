@@ -41,7 +41,8 @@ impl GlyphKey {
     /// - `Self` - Quantized cache key.
     #[must_use]
     pub fn from_style(codepoint: char, physical_size: f32, weight: FontWeight) -> Self {
-        let clamped: f32 = physical_size.clamp(6.0, 256.0);
+        let clamped: f32 =
+            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         Self::new(codepoint, size_tenths, weight.is_bold())
     }
@@ -59,7 +60,8 @@ impl GlyphKey {
     /// - `Self` - Quantized cache key distinguishing sans, monospace, bold, and italic faces.
     #[must_use]
     pub fn from_text_style(codepoint: char, physical_size: f32, style: TextStyle) -> Self {
-        let clamped: f32 = physical_size.clamp(6.0, 256.0);
+        let clamped: f32 =
+            physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
         let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
         Self {
             codepoint,
@@ -67,6 +69,58 @@ impl GlyphKey {
             bold: style.get_weight().is_bold(),
             monospace: style.get_family() == FontFamily::Monospace,
             italic: style.get_italic(),
+        }
+    }
+
+    /// Returns the decoded physical font size in pixels represented by `size_tenths`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Quantized glyph lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Physical glyph size in pixels.
+    #[must_use]
+    pub fn physical_size_px(&self) -> f32 {
+        (self.get_size_tenths() as f32) * 0.1
+    }
+
+    /// Returns `true` when the requested physical size exceeds `GLYPH_DIRECT_RASTER_MAX_PX` (`512px`) and routes through analytic SDF reconstruction.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Quantized glyph lookup key.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when gigantic-scale analytic SDF reconstruction applies.
+    #[must_use]
+    pub fn uses_analytic_sdf_fallback(&self) -> bool {
+        self.physical_size_px() > GLYPH_DIRECT_RASTER_MAX_PX
+    }
+
+    /// Returns a cloned key re-sized to `target_physical_px` while preserving codepoint, weight, monospace, and italic flags.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source glyph lookup key.
+    /// - `f32` - Replacement physical pixel size.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resized glyph key.
+    #[must_use]
+    pub fn with_physical_size(&self, target_physical_px: f32) -> Self {
+        let clamped: f32 =
+            target_physical_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+        let size_tenths: u16 = (clamped * 10.0 + 0.5) as u16;
+        Self {
+            codepoint: self.get_codepoint(),
+            size_tenths,
+            bold: self.get_bold(),
+            monospace: self.get_monospace(),
+            italic: self.get_italic(),
         }
     }
 }

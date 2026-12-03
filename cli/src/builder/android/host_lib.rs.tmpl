@@ -135,7 +135,7 @@ fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() {
         return None;
     }
-    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 256.0);
+    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 512.0);
     let style_flags: i32 = (if key.get_bold() { 1 } else { 0 })
         | (if key.get_italic() { 2 } else { 0 })
         | (if key.get_monospace() { 4 } else { 0 });
@@ -861,8 +861,16 @@ impl EglPresenter {
         if let Err(st) = self.ensure_current_and_wait_sync() {
             return (st, None);
         }
-        let vw: u32 = self.surface_w.max(batch.get_viewport_width()).max(1);
-        let vh: u32 = self.surface_h.max(batch.get_viewport_height()).max(1);
+        let vw: u32 = if self.surface_w > 0 {
+            self.surface_w
+        } else {
+            batch.get_viewport_width().max(1)
+        };
+        let vh: u32 = if self.surface_h > 0 {
+            self.surface_h
+        } else {
+            batch.get_viewport_height().max(1)
+        };
         unsafe {
             if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
                 && glyph_atlas.get_width() > 0
@@ -1435,7 +1443,7 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
-    let s: f32 = scale.clamp(1.0, 6.0);
+    let s: f32 = scale.clamp(0.25, 16.0);
     app.set_exact_physical_viewport(pw, ph, s);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -1564,7 +1572,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
         if !win.is_null() {
             let pw: u32 = phys_width.max(200) as u32;
             let ph: u32 = phys_height.max(200) as u32;
-            let s: f32 = scale.clamp(1.0, 4.5);
+            let s: f32 = scale.clamp(0.25, 16.0);
             let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
             let sw_only: bool = host_config::HOST_RENDER_MODE == RenderMode::Software;
             h.egl_fallback_software = sw_only;
@@ -2024,7 +2032,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeResize
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
-    let s: f32 = scale.clamp(1.0, 4.5);
+    let s: f32 = scale.clamp(0.25, 16.0);
     h.app.set_exact_physical_viewport(pw, ph, s);
 }
 

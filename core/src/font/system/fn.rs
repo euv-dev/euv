@@ -2410,7 +2410,7 @@ fn rasterize_freetype_entry_into(
     }
     let size_px: u32 = ((key.get_size_tenths() as f32) * 0.1)
         .round()
-        .clamp(6.0, 256.0) as u32;
+        .clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX) as u32;
     #[cfg(target_os = "linux")]
     let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
         &LINUX_BOLD_FONT_CANDIDATES,
