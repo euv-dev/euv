@@ -158,6 +158,38 @@ pub(crate) const UNIX_SIGWINCH: i32 = 28;
 #[cfg(unix)]
 pub(crate) const UNIX_POLLIN: i16 = 0x0001;
 
+#[cfg(unix)]
+pub(crate) const UNIX_F_SETFD: i32 = 2;
+
+#[cfg(unix)]
+pub(crate) const UNIX_F_GETFL: i32 = 3;
+
+#[cfg(unix)]
+pub(crate) const UNIX_F_SETFL: i32 = 4;
+
+#[cfg(unix)]
+pub(crate) const UNIX_FD_CLOEXEC: i32 = 1;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "watchos",
+    target_os = "freebsd"
+))]
+pub(crate) const UNIX_O_NONBLOCK: i32 = 0x0004;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const UNIX_O_NONBLOCK: i32 = 0x0800;
+
+#[cfg(unix)]
+pub(crate) const UNIX_INVALID_FD: i32 = -1;
+
+/// Infinite blocking timeout sentinel passed to `terminal_wait_pty_event`.
+pub(crate) const TERMINAL_POLL_INFINITE: i32 = -1;
+
+#[cfg(unix)]
+pub(crate) const UNIX_WAKE_BYTE: u8 = 1;
+
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",

@@ -1,5 +1,6 @@
 mod r#const;
 mod r#enum;
+mod r#fn;
 mod r#impl;
 mod r#struct;
 mod r#type;
@@ -11,9 +12,10 @@ pub use {
         SHELL_TOPBAR_SAFE_TOP_GAP, SIDEBAR_BOTTOM_SPACER_PX,
     },
     r#enum::*,
+    r#fn::{resolve_shell_fps_bucket, resolve_shell_hz_bucket},
     r#struct::*,
 };
 
-pub(crate) use {r#const::*, r#type::*};
+pub(crate) use {r#const::*, r#fn::*, r#type::*};
 
 use super::*;

@@ -3,6 +3,7 @@ mod chrome_policy;
 mod components;
 mod hidpi_lossless;
 mod markdown_fixes;
+mod perf_ui_charts;
 mod reactive_coherency;
 mod theme;
 mod uitc_1;

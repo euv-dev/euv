@@ -7,6 +7,7 @@ mod hidpi_lossless;
 mod layout;
 mod media;
 mod perf_platforms;
+mod perf_ui_tui;
 mod platform;
 mod platform_bridge;
 mod reactive;

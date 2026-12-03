@@ -797,13 +797,50 @@ fn build_pictorial_custom_option() -> EuvChartOption {
         ))
 }
 
-/// Wraps a static `EuvChartOption` inside a responsive `EuvCard` wired with optional live interaction callbacks.
+/// Builds a lightweight header/toolbox/DataZoom metadata shell for a lazily materialized showcase chart card without allocating series data upfront.
+///
+/// # Arguments
+///
+/// - `&'static str` - Chart canvas title text.
+/// - `Option<&'static str>` - Optional chart canvas subtitle text.
+/// - `bool` - Whether the MagicType toolbox icon is enabled.
+/// - `bool` - Whether Inside+Slider DataZoom interaction is enabled (`10%..85%` initial window).
+///
+/// # Returns
+///
+/// - `EuvChartOption` - Lightweight shell option containing zero series arrays.
+fn build_lazy_chart_shell(
+    chart_title: &'static str,
+    chart_subtext: Option<&'static str>,
+    allow_magic_type: bool,
+    has_data_zoom: bool,
+) -> EuvChartOption {
+    let title: EuvChartTitle = match chart_subtext {
+        Some(subtext) => EuvChartTitle::new(chart_title).subtext(subtext),
+        None => EuvChartTitle::new(chart_title),
+    };
+    let toolbox: EuvChartToolbox = if allow_magic_type {
+        EuvChartToolbox::full()
+    } else {
+        EuvChartToolbox::full().magic_type(false)
+    };
+    let mut shell: EuvChartOption = EuvChartOption::new().title(title).toolbox(toolbox);
+    if has_data_zoom {
+        shell = shell
+            .data_zoom(EuvChartDataZoom::inside())
+            .data_zoom(EuvChartDataZoom::slider().range(10.0, 85.0));
+    }
+    shell
+}
+
+/// Wraps a lazily constructed `EuvChartOption` factory inside a responsive `EuvCard` wired with live interaction callbacks so off-screen cards stay unmaterialized until scrolled into view.
 ///
 /// # Arguments
 ///
 /// - `&'static str` - Card heading title.
 /// - `&'static str` - Card descriptive subtitle.
-/// - `EuvChartOption` - Declarative ECharts option document.
+/// - `EuvChartOption` - Lightweight header/toolbox/DataZoom metadata shell.
+/// - `EuvChartOptionLoader` - Deferred chart option factory materialized on first visible paint.
 /// - `f32` - Chart canvas height in logical pixels.
 /// - `ThemeTokens` - Active UI theme tokens.
 /// - `Signal<String>` - Live interaction log signal updated on datum click, legend toggle, and DataZoom.
@@ -814,7 +851,8 @@ fn build_pictorial_custom_option() -> EuvChartOption {
 fn build_static_chart_card(
     title: &'static str,
     subtitle: &'static str,
-    option: EuvChartOption,
+    shell_option: EuvChartOption,
+    loader: EuvChartOptionLoader,
     height: f32,
     tokens: ThemeTokens,
     event_log: Signal<String>,
@@ -849,7 +887,8 @@ fn build_static_chart_card(
             tokens: tokens
             subtitle: subtitle
             EuvEChart {
-                option: option
+                option: shell_option
+                option_loader: loader
                 tokens: tokens
                 style: euv_e_chart_tertiary_style
                 on_point_click: on_hit
@@ -1113,7 +1152,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_LINE_TITLE,
             CARD_LINE_SUB,
-            build_line_option(),
+            build_lazy_chart_shell(TITLE_LINE_CHART, Some(SUB_LINE_CHART), true, true),
+            Rc::new(build_line_option),
             CHART_CARD_TALL_HEIGHT,
             tokens,
             event_log,
@@ -1121,7 +1161,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_BAR_TITLE,
             CARD_BAR_SUB,
-            build_bar_dataset_option(),
+            build_lazy_chart_shell(TITLE_BAR_CHART, None, true, false),
+            Rc::new(build_bar_dataset_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1129,7 +1170,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_HBAR_TITLE,
             CARD_HBAR_SUB,
-            build_horizontal_bar_option(),
+            build_lazy_chart_shell(TITLE_HBAR_CHART, None, false, false),
+            Rc::new(build_horizontal_bar_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1137,7 +1179,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_SCATTER_TITLE,
             CARD_SCATTER_SUB,
-            build_scatter_option(),
+            build_lazy_chart_shell(TITLE_SCATTER_CHART, None, false, false),
+            Rc::new(build_scatter_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1147,7 +1190,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_CANDLE_TITLE,
             CARD_CANDLE_SUB,
-            build_candlestick_option(),
+            build_lazy_chart_shell(TITLE_CANDLE_CHART, None, false, true),
+            Rc::new(build_candlestick_option),
             CHART_CARD_TALL_HEIGHT,
             tokens,
             event_log,
@@ -1155,7 +1199,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_BOXPLOT_TITLE,
             CARD_BOXPLOT_SUB,
-            build_boxplot_option(),
+            build_lazy_chart_shell(TITLE_BOXPLOT_CHART, None, false, false),
+            Rc::new(build_boxplot_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1163,7 +1208,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_HEATMAP_TITLE,
             CARD_HEATMAP_SUB,
-            build_heatmap_option(),
+            build_lazy_chart_shell(TITLE_HEATMAP_CHART, None, false, false),
+            Rc::new(build_heatmap_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1171,7 +1217,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_CALENDAR_TITLE,
             CARD_CALENDAR_SUB,
-            build_calendar_heatmap_option(),
+            build_lazy_chart_shell(TITLE_CALENDAR_CHART, None, false, false),
+            Rc::new(build_calendar_heatmap_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1181,7 +1228,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_PIE_TITLE,
             CARD_PIE_SUB,
-            build_pie_option(),
+            build_lazy_chart_shell(TITLE_PIE_CHART, None, false, false),
+            Rc::new(build_pie_option),
             CHART_CARD_TALL_HEIGHT,
             tokens,
             event_log,
@@ -1189,7 +1237,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_RADAR_TITLE,
             CARD_RADAR_SUB,
-            build_radar_option(),
+            build_lazy_chart_shell(TITLE_RADAR_CHART, None, false, false),
+            Rc::new(build_radar_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1197,7 +1246,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_GAUGE_TITLE,
             CARD_GAUGE_SUB,
-            build_gauge_option(),
+            build_lazy_chart_shell(TITLE_GAUGE_CHART, None, false, false),
+            Rc::new(build_gauge_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1207,7 +1257,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_TREEMAP_TITLE,
             CARD_TREEMAP_SUB,
-            build_treemap_option(),
+            build_lazy_chart_shell(TITLE_TREEMAP_CHART, None, false, false),
+            Rc::new(build_treemap_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1215,7 +1266,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_SUNBURST_TITLE,
             CARD_SUNBURST_SUB,
-            build_sunburst_option(),
+            build_lazy_chart_shell(TITLE_SUNBURST_CHART, None, false, false),
+            Rc::new(build_sunburst_option),
             CHART_CARD_TALL_HEIGHT,
             tokens,
             event_log,
@@ -1223,7 +1275,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_SANKEY_TITLE,
             CARD_SANKEY_SUB,
-            build_sankey_option(),
+            build_lazy_chart_shell(TITLE_SANKEY_CHART, None, false, false),
+            Rc::new(build_sankey_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1231,7 +1284,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_FUNNEL_TITLE,
             CARD_FUNNEL_SUB,
-            build_funnel_option(),
+            build_lazy_chart_shell(TITLE_FUNNEL_CHART, None, false, false),
+            Rc::new(build_funnel_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1243,7 +1297,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_GEO_TITLE,
             CARD_GEO_SUB,
-            build_geo_lines_option(),
+            build_lazy_chart_shell(TITLE_GEO_CHART, None, false, false),
+            Rc::new(build_geo_lines_option),
             CHART_CARD_TALL_HEIGHT,
             tokens,
             event_log,
@@ -1251,7 +1306,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_PARALLEL_TITLE,
             CARD_PARALLEL_SUB,
-            build_parallel_option(),
+            build_lazy_chart_shell(TITLE_PARALLEL_CHART, None, false, false),
+            Rc::new(build_parallel_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1259,7 +1315,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_RIVER_TITLE,
             CARD_RIVER_SUB,
-            build_themeriver_option(),
+            build_lazy_chart_shell(TITLE_RIVER_CHART, None, false, false),
+            Rc::new(build_themeriver_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,
@@ -1267,7 +1324,8 @@ fn build_filtered_chart_cards(
         cards.push(build_static_chart_card(
             CARD_PIC_CUSTOM_TITLE,
             CARD_PIC_CUSTOM_SUB,
-            build_pictorial_custom_option(),
+            build_lazy_chart_shell(TITLE_PIC_CUSTOM_CHART, None, false, false),
+            Rc::new(build_pictorial_custom_option),
             CHART_CARD_HEIGHT,
             tokens,
             event_log,

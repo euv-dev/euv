@@ -82,6 +82,50 @@ unsafe extern "C" {
     ///
     /// - `isize` - Bytes read, `0` on EOF, or `-1` on error.
     fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
+    /// Writes up to `count` bytes to POSIX file descriptor `fd` (async-signal-safe).
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - File descriptor.
+    /// - `*const c_void` - Source byte buffer.
+    /// - `usize` - Number of bytes to write.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Bytes written or `-1` on error.
+    fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
+    /// Creates an anonymous unidirectional POSIX pipe `[read_fd, write_fd]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut i32` - Two-element output file descriptor array.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn pipe(fds: *mut i32) -> i32;
+    /// Performs POSIX file descriptor control commands (`F_GETFL`, `F_SETFL`, `F_SETFD`).
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - File descriptor.
+    /// - `i32` - Control command identifier.
+    /// - `...` - Optional integer flag argument.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Command result or `-1` on error.
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    /// Closes a POSIX file descriptor.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - File descriptor to close.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, `-1` on error.
+    fn close(fd: i32) -> i32;
 }
 
 #[cfg(target_os = "windows")]
@@ -146,21 +190,114 @@ unsafe extern "system" {
 }
 
 #[cfg(unix)]
-/// Async-signal-safe `SIGWINCH` signal handler marking the global terminal resize flag.
+/// Lazily creates the non-blocking Unix self-pipe used to wake `poll()` on `SIGWINCH`.
+///
+/// # Returns
+///
+/// - `(i32, i32)` - `(read_fd, write_fd)` pair, or `(-1, -1)` if pipe creation fails.
+fn terminal_ensure_sigwinch_pipe() -> (i32, i32) {
+    let existing_read: i32 = TERMINAL_SIGWINCH_PIPE_READ.load(Ordering::Acquire);
+    let existing_write: i32 = TERMINAL_SIGWINCH_PIPE_WRITE.load(Ordering::Acquire);
+    if existing_read >= 0 && existing_write >= 0 {
+        return (existing_read, existing_write);
+    }
+    let mut fds: [i32; 2] = [UNIX_INVALID_FD, UNIX_INVALID_FD];
+    // SAFETY: Creates a valid POSIX pipe and configures `FD_CLOEXEC` and `O_NONBLOCK` on both ends.
+    unsafe {
+        if pipe(fds.as_mut_ptr()) != 0 {
+            return (UNIX_INVALID_FD, UNIX_INVALID_FD);
+        }
+        for fd in fds {
+            let _: i32 = fcntl(fd, UNIX_F_SETFD, UNIX_FD_CLOEXEC);
+            let cur_flags: i32 = fcntl(fd, UNIX_F_GETFL);
+            if cur_flags >= 0 {
+                let _: i32 = fcntl(fd, UNIX_F_SETFL, cur_flags | UNIX_O_NONBLOCK);
+            }
+        }
+        if TERMINAL_SIGWINCH_PIPE_READ
+            .compare_exchange(UNIX_INVALID_FD, fds[0], Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            TERMINAL_SIGWINCH_PIPE_WRITE.store(fds[1], Ordering::Release);
+            (fds[0], fds[1])
+        } else {
+            let _: i32 = close(fds[0]);
+            let _: i32 = close(fds[1]);
+            (
+                TERMINAL_SIGWINCH_PIPE_READ.load(Ordering::Acquire),
+                TERMINAL_SIGWINCH_PIPE_WRITE.load(Ordering::Acquire),
+            )
+        }
+    }
+}
+
+#[cfg(unix)]
+/// Drains all pending wakeup bytes from the non-blocking `SIGWINCH` self-pipe read descriptor.
+///
+/// # Arguments
+///
+/// - `i32` - Non-blocking pipe read file descriptor.
+fn terminal_drain_sigwinch_pipe(read_fd: i32) {
+    if read_fd < 0 {
+        return;
+    }
+    let mut drain_buf: [u8; 64] = [0; 64];
+    // SAFETY: `read_fd` is configured `O_NONBLOCK`, so draining returns immediately once empty.
+    unsafe {
+        while read(
+            read_fd,
+            drain_buf.as_mut_ptr().cast::<c_void>(),
+            drain_buf.len(),
+        ) > 0
+        {}
+    }
+}
+
+#[cfg(unix)]
+/// Async-signal-safe `SIGWINCH` signal handler marking the global resize flag and waking `poll()` via the self-pipe.
 ///
 /// # Arguments
 ///
 /// - `i32` - Delivered POSIX signal number.
 extern "C" fn terminal_sigwinch_handler(_sig: i32) {
     TERMINAL_SIGWINCH_FLAG.store(true, Ordering::Release);
+    let write_fd: i32 = TERMINAL_SIGWINCH_PIPE_WRITE.load(Ordering::Acquire);
+    if write_fd >= 0 {
+        let wake: u8 = UNIX_WAKE_BYTE;
+        // SAFETY: POSIX `write(2)` on a non-blocking pipe fd is async-signal-safe.
+        unsafe {
+            let _: isize = write(write_fd, (&wake as *const u8).cast::<c_void>(), 1);
+        }
+    }
 }
 
-/// Installs the Unix `SIGWINCH` signal handler once per process (no-op on non-Unix targets).
+/// Signals a `SIGWINCH` resize wakeup across both the atomic flag and the Unix self-pipe.
+pub fn terminal_signal_sigwinch_wakeup() {
+    #[cfg(unix)]
+    {
+        let (_, write_fd): (i32, i32) = terminal_ensure_sigwinch_pipe();
+        TERMINAL_SIGWINCH_FLAG.store(true, Ordering::Release);
+        if write_fd >= 0 {
+            let wake: u8 = UNIX_WAKE_BYTE;
+            // SAFETY: Non-blocking 1-byte write wakes any thread blocked in `terminal_wait_pty_event`.
+            unsafe {
+                let _: isize = write(write_fd, (&wake as *const u8).cast::<c_void>(), 1);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        TERMINAL_SIGWINCH_FLAG.store(true, Ordering::Release);
+    }
+}
+
+/// Installs the Unix `SIGWINCH` signal handler and wakeup self-pipe once per process (no-op on non-Unix targets).
 pub fn terminal_install_sigwinch_handler() {
     #[cfg(unix)]
     {
+        let _: (i32, i32) = terminal_ensure_sigwinch_pipe();
         if !TERMINAL_SIGWINCH_INSTALLED.swap(true, Ordering::AcqRel) {
-            // SAFETY: `terminal_sigwinch_handler` only performs an async-signal-safe atomic store.
+            // SAFETY: `terminal_sigwinch_handler` only performs async-signal-safe atomic and non-blocking `write` operations.
             unsafe {
                 let _: usize = signal(UNIX_SIGWINCH, terminal_sigwinch_handler);
             }
@@ -168,14 +305,88 @@ pub fn terminal_install_sigwinch_handler() {
     }
 }
 
-/// Consumes and clears any pending `SIGWINCH` resize signal notification.
+/// Consumes and clears any pending `SIGWINCH` resize signal notification and drains the wakeup pipe.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` if a `SIGWINCH` signal arrived since the last check.
 #[must_use]
 pub fn terminal_take_sigwinch_resized() -> bool {
+    #[cfg(unix)]
+    {
+        let read_fd: i32 = TERMINAL_SIGWINCH_PIPE_READ.load(Ordering::Acquire);
+        terminal_drain_sigwinch_pipe(read_fd);
+    }
     TERMINAL_SIGWINCH_FLAG.swap(false, Ordering::AcqRel)
+}
+
+/// Blocks on POSIX `poll(stdin_fd, sigwinch_pipe)` until terminal input or `SIGWINCH` arrives, consuming `0%` CPU while idle.
+///
+/// # Arguments
+///
+/// - `i32` - Poll timeout in milliseconds (`-1` for infinite kernel sleep on an interactive TTY, `>= 0` for bounded wait).
+///
+/// # Returns
+///
+/// - `bool` - `true` when input or a `SIGWINCH` wakeup became ready before timeout.
+#[must_use]
+pub fn terminal_wait_pty_event(timeout_ms: i32) -> bool {
+    #[cfg(unix)]
+    {
+        let (pipe_read_fd, _): (i32, i32) = terminal_ensure_sigwinch_pipe();
+        if TERMINAL_SIGWINCH_FLAG.load(Ordering::Acquire) {
+            terminal_drain_sigwinch_pipe(pipe_read_fd);
+            return true;
+        }
+        let stdin_tty: bool = terminal_fd_is_tty(UNIX_STDIN_FD);
+        if !stdin_tty {
+            if timeout_ms < 0 || pipe_read_fd < 0 {
+                return false;
+            }
+            let mut pipe_pfd: UnixPollFd = UnixPollFd {
+                fd: pipe_read_fd,
+                events: UNIX_POLLIN,
+                revents: 0,
+            };
+            // SAFETY: Standard POSIX `poll` over the valid non-blocking self-pipe read descriptor.
+            let ready: i32 = unsafe {
+                poll(
+                    (&mut pipe_pfd as *mut UnixPollFd).cast::<c_void>(),
+                    1,
+                    timeout_ms,
+                )
+            };
+            if (pipe_pfd.revents & UNIX_POLLIN) != 0 {
+                terminal_drain_sigwinch_pipe(pipe_read_fd);
+            }
+            return ready > 0 || TERMINAL_SIGWINCH_FLAG.load(Ordering::Acquire);
+        }
+        let mut poll_fds: [UnixPollFd; 2] = [
+            UnixPollFd {
+                fd: UNIX_STDIN_FD,
+                events: UNIX_POLLIN,
+                revents: 0,
+            },
+            UnixPollFd {
+                fd: pipe_read_fd,
+                events: UNIX_POLLIN,
+                revents: 0,
+            },
+        ];
+        let fd_count: usize = if pipe_read_fd >= 0 { 2 } else { 1 };
+        // SAFETY: Standard POSIX `poll` over `STDIN_FILENO` and the optional `SIGWINCH` wakeup self-pipe.
+        let ready: i32 =
+            unsafe { poll(poll_fds.as_mut_ptr().cast::<c_void>(), fd_count, timeout_ms) };
+        if fd_count == 2 && (poll_fds[1].revents & UNIX_POLLIN) != 0 {
+            terminal_drain_sigwinch_pipe(pipe_read_fd);
+        }
+        ready > 0 || TERMINAL_SIGWINCH_FLAG.load(Ordering::Acquire)
+    }
+    #[cfg(not(unix))]
+    {
+        let _: i32 = timeout_ms;
+        TERMINAL_SIGWINCH_FLAG.load(Ordering::Acquire)
+    }
 }
 
 /// Checks whether the given standard file descriptor (`0`=stdin, `1`=stdout, `2`=stderr) is attached to a TTY.

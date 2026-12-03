@@ -188,7 +188,7 @@ pub struct TerminalSessionGuard {
 }
 
 /// Stateful double-buffered terminal renderer projecting a retained `SceneTree` into coalesced ANSI TUI diffs or zero-ANSI static CLI plain text.
-#[derive(Clone, Data, Debug, Default, PartialEq)]
+#[derive(Clone, Data, Debug, PartialEq)]
 pub struct TerminalRenderer {
     /// Persistent previously presented cell grid swapped in-place with `current` via `swap` (zero per-frame full-grid clones; unallocated in `StaticPlainText` mode).
     pub(crate) previous: TerminalCellGrid,

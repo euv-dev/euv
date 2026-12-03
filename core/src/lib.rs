@@ -38,8 +38,6 @@ use std::ffi::c_char;
 use std::ffi::c_void;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
-#[cfg(unix)]
-use std::mem::zeroed;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
@@ -81,6 +79,8 @@ use std::{
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
 };
+#[cfg(unix)]
+use std::{mem::zeroed, sync::atomic::AtomicI32};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{net::TcpListener, thread::spawn};
 
