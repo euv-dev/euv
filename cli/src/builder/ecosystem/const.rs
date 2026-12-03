@@ -923,8 +923,10 @@ pub(crate) const HARMONY_WIN_LIMIT_2IN1: &str = "\n        \"minWindowWidth\": 6
 pub(crate) const HARMONY_WIN_LIMIT_UNIVERSAL: &str = "\n        \"minWindowWidth\": 360,\n        \"minWindowHeight\": 480,\n        \"maxWindowWidth\": 4096,\n        \"maxWindowHeight\": 2560,";
 /// HarmonyOS `ohos` clang wrapper script filename prefix.
 pub(crate) const HARMONY_WRAPPER_PREFIX: &str = "ohos-";
-/// HarmonyOS `ohos` clang wrapper script filename suffix.
+/// HarmonyOS `ohos` clang wrapper script filename suffix on Unix hosts.
 pub(crate) const HARMONY_WRAPPER_SUFFIX: &str = "-cc.sh";
+/// HarmonyOS `ohos` clang wrapper script filename suffix on Windows hosts.
+pub(crate) const HARMONY_WRAPPER_WIN_SUFFIX: &str = "-cc.cmd";
 /// Error message when `wasm-bindgen` does not emit expected files.
 pub(crate) const ERR_WASM_BINDGEN_OUTPUTS_MISSING: &str =
     "wasm-bindgen did not emit expected euv_example_bg.wasm / euv_example.js outputs";

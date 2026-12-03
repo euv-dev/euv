@@ -771,9 +771,9 @@ pub enum Commands {
         /// Optional HarmonyOS device form factor (`phone`, `tablet`, `pc`, `foldable`, `tv`, `car`, `wearable`).
         #[arg(long, value_enum, default_value_t = HarmonyFormFactorArg::Phone)]
         form_factor: HarmonyFormFactorArg,
-        /// Rendering pipeline mode default.
-        #[arg(long, value_enum, default_value_t = RenderArg::Auto)]
-        render: RenderArg,
+        /// Rendering pipeline mode override (defaults to `hardware` on Apple mobile/watch targets and `auto` elsewhere).
+        #[arg(long, value_enum)]
+        render: Option<RenderArg>,
         /// Enable release optimization profile.
         #[arg(long, default_value_t = false)]
         release: bool,

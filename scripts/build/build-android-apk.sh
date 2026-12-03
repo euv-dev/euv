@@ -8,9 +8,9 @@ load_local_env
 
 TARGET="android"
 RENDER_MODE="${EUV_ANDROID_RENDER_MODE:-auto}"
-INSTALL_FLAG=()
-RELEASE_FLAG=("--release")
-EXTRA_ARGS=()
+INSTALL_APK=0
+RELEASE_MODE=1
+ARGS=()
 
 if [ "${EUV_ANDROID_TARGET:-phone}" = "wearos" ] || [ "${EUV_ANDROID_TARGET:-phone}" = "watch" ]; then
   TARGET="wearos"
@@ -19,7 +19,7 @@ fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --install)
-      INSTALL_FLAG=("--install")
+      INSTALL_APK=1
       shift
       ;;
     --wearos)
@@ -39,25 +39,32 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --debug)
-      RELEASE_FLAG=()
+      RELEASE_MODE=0
       shift
       ;;
     --release)
-      RELEASE_FLAG=("--release")
+      RELEASE_MODE=1
       shift
       ;;
     *)
-      EXTRA_ARGS+=("$1")
+      ARGS+=("$1")
       shift
       ;;
   esac
 done
 
+CMD_ARGS=("build" "--target" "${TARGET}" "--render" "${RENDER_MODE}")
+if [ "${RELEASE_MODE}" = "1" ]; then
+  CMD_ARGS+=("--release")
+fi
+if [ "${INSTALL_APK}" = "1" ]; then
+  CMD_ARGS+=("--install")
+fi
+if [ "${#ARGS[@]}" -gt 0 ]; then
+  CMD_ARGS+=("${ARGS[@]}")
+fi
+
+EUV_BIN="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/cli-fast/euv"
 cd "${REPO_ROOT}"
 cargo build --profile cli-fast -p euv-cli
-exec "${REPO_ROOT}/target/cli-fast/euv" build \
-  --target "${TARGET}" \
-  --render "${RENDER_MODE}" \
-  "${RELEASE_FLAG[@]}" \
-  "${INSTALL_FLAG[@]}" \
-  "${EXTRA_ARGS[@]}"
+exec "${EUV_BIN}" "${CMD_ARGS[@]}"

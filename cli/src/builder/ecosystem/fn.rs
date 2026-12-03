@@ -1294,14 +1294,26 @@ fn compile_harmony_abi_so(
 ) -> io::Result<PathBuf> {
     let abi_dir: &str = abi.as_abi_dir();
     let clang_triple: &str = abi.clang_triple();
-    let wrapper_path: PathBuf = build_dir.join(format!(
-        "{HARMONY_WRAPPER_PREFIX}{abi_dir}{HARMONY_WRAPPER_SUFFIX}"
-    ));
-    let wrapper_body: String = format!(
-        "#!/usr/bin/env bash\nexec \"{}\" --target={clang_triple} --sysroot=\"{}\" \"$@\"\n",
-        clang_bin.display(),
-        sysroot_dir.display()
-    );
+    let wrapper_suffix: &str = if cfg!(windows) {
+        HARMONY_WRAPPER_WIN_SUFFIX
+    } else {
+        HARMONY_WRAPPER_SUFFIX
+    };
+    let wrapper_path: PathBuf =
+        build_dir.join(format!("{HARMONY_WRAPPER_PREFIX}{abi_dir}{wrapper_suffix}"));
+    let wrapper_body: String = if cfg!(windows) {
+        format!(
+            "@echo off\r\n\"{}\" --target={clang_triple} --sysroot=\"{}\" %*\r\n",
+            clang_bin.display(),
+            sysroot_dir.display()
+        )
+    } else {
+        format!(
+            "#!/usr/bin/env bash\nexec \"{}\" --target={clang_triple} --sysroot=\"{}\" \"$@\"\n",
+            clang_bin.display(),
+            sysroot_dir.display()
+        )
+    };
     fs::write(&wrapper_path, wrapper_body)?;
     mark_executable_if_unix(&wrapper_path)?;
     let cc_key: String = format!("CC_{}", abi.env_triple());
@@ -1444,11 +1456,35 @@ fn find_ohos_tools_in_tree(
 /// - `Option<(PathBuf, PathBuf, PathBuf)>` - Validated `(clang, clang++, sysroot)` tuple.
 fn check_ohos_native_dir(native_dir: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let llvm_bin: PathBuf = native_dir.join(DIR_LLVM).join(MOBILE_DIR_BIN);
-    let clang_path: PathBuf = llvm_bin.join(TOOL_CLANG);
-    let clangxx_path: PathBuf = llvm_bin.join(TOOL_CLANGXX);
+    let clang_path: PathBuf = resolve_ohos_llvm_tool(&llvm_bin, TOOL_CLANG)?;
+    let clangxx_path: PathBuf = resolve_ohos_llvm_tool(&llvm_bin, TOOL_CLANGXX)?;
     let sysroot_path: PathBuf = native_dir.join(DIR_SYSROOT);
-    if clang_path.is_file() && clangxx_path.is_file() && sysroot_path.is_dir() {
+    if sysroot_path.is_dir() {
         return Some((clang_path, clangxx_path, sysroot_path));
+    }
+    None
+}
+
+/// Resolves an OpenHarmony LLVM executable inside `llvm_bin`, preferring `.exe` on Windows.
+///
+/// # Arguments
+///
+/// - `&Path` - OpenHarmony `llvm/bin` directory.
+/// - `&str` - Tool stem (`clang` or `clang++`).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Matching executable path when present on disk.
+fn resolve_ohos_llvm_tool(llvm_bin: &Path, tool_name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let exe_path: PathBuf = llvm_bin.join(format!("{tool_name}{MOBILE_WIN_EXE_EXT}"));
+        if exe_path.is_file() {
+            return Some(exe_path);
+        }
+    }
+    let direct: PathBuf = llvm_bin.join(tool_name);
+    if direct.is_file() {
+        return Some(direct);
     }
     None
 }

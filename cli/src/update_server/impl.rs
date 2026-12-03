@@ -107,6 +107,7 @@ impl Default for OtaVerifyConfig {
             channel: None,
             signing_key: None,
             all_releases: true,
+            release_seq: None,
         }
     }
 }
@@ -1191,7 +1192,9 @@ impl UpdateStore {
                     }
                 }
             }
-            let seqs_to_check: Vec<u64> = if config.get_all_releases() {
+            let seqs_to_check: Vec<u64> = if let Some(explicit_seq) = config.get_release_seq() {
+                vec![explicit_seq]
+            } else if config.get_all_releases() {
                 self.list_release_sequences(project, channel)?
             } else {
                 vec![ptr.get_active_release_seq()]

@@ -959,11 +959,12 @@ fn dispatch_android_target(
     } else {
         None
     };
+    let android_render: RenderArg = config.get_render().unwrap_or(RenderArg::Auto);
     let mut android_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
     let _: &mut AndroidBuildConfig = android_cfg
         .set_workspace_root(ctx.workspace_root.clone())
         .set_target_kind(kind)
-        .set_render_mode(config.get_render())
+        .set_render_mode(android_render)
         .set_app_version(Some(ctx.version.clone()))
         .set_app_label(ctx.app_label.clone())
         .set_out_file(out_file)
@@ -1049,11 +1050,12 @@ fn dispatch_apple_target(
             .as_ref()
             .map(|dest: &PathBuf| resolve_against_root(&ctx.workspace_root, dest))
     };
+    let apple_render: RenderArg = config.get_render().unwrap_or(RenderArg::Hardware);
     let mut apple_cfg: AppleBuildConfig = AppleBuildConfig::default();
     let _: &mut AppleBuildConfig = apple_cfg
         .set_workspace_root(ctx.workspace_root.clone())
         .set_target_kind(kind)
-        .set_render_mode(config.get_render())
+        .set_render_mode(apple_render)
         .set_app_version(Some(ctx.version.clone()))
         .set_bundle_id(ctx.bundle_id.clone())
         .set_out_dir(out_dir)

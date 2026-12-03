@@ -35,7 +35,7 @@ impl Default for BuildPipelineConfig {
             device: None,
             icon: None,
             form_factor: HarmonyFormFactorArg::Phone,
-            render: RenderArg::Auto,
+            render: None,
             release: false,
         }
     }

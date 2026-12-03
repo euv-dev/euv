@@ -12,6 +12,18 @@ use super::*;
 pub fn execute_clean(options: &CleanOptions) -> io::Result<CleanReport> {
     let root: &Path = options.get_root_dir();
     let dry_run: bool = options.get_dry_run();
+    let ota_store_dir: PathBuf = load_euv_config(root)
+        .ok()
+        .flatten()
+        .and_then(|loaded: LoadedEuvConfig| loaded.get_config().get_ota().try_get_store().clone())
+        .map(|configured: PathBuf| {
+            if configured.is_absolute() {
+                configured
+            } else {
+                root.join(configured)
+            }
+        })
+        .unwrap_or_else(|| root.join(DEFAULT_UPDATE_STORE_DIR));
     let targets: [(PathBuf, &str); 4] = [
         (root.join(CLEAN_DIR_DIST), CLEAN_CAT_DIST),
         (
@@ -22,10 +34,7 @@ pub fn execute_clean(options: &CleanOptions) -> io::Result<CleanReport> {
             root.join(CLEAN_DIR_TARGET).join(CLEAN_DIR_ICON_CACHE),
             CLEAN_CAT_ICON_CACHE,
         ),
-        (
-            root.join(DEFAULT_UPDATE_STORE_DIR).join(STORE_DIR_STAGING),
-            CLEAN_CAT_OTA_STAGING,
-        ),
+        (ota_store_dir.join(STORE_DIR_STAGING), CLEAN_CAT_OTA_STAGING),
     ];
     let mut entries: Vec<CleanEntry> = Vec::new();
     let mut total_bytes: u64 = 0;

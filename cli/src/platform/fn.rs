@@ -968,7 +968,7 @@ pub(crate) fn record_android_sdk_tool(
     }
 }
 
-/// Checks for `tool_name` (or `tool_name.exe` / `tool_name.bat`) inside `dir`.
+/// Checks for `tool_name` (prioritizing `.exe`/`.cmd`/`.bat` on Windows hosts) inside `dir`.
 ///
 /// # Arguments
 ///
@@ -979,17 +979,28 @@ pub(crate) fn record_android_sdk_tool(
 ///
 /// - `Option<PathBuf>` - Existing binary path if found.
 fn find_executable_in_dir(dir: &Path, tool_name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
+            let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+        }
+        let direct: PathBuf = dir.join(tool_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        return None;
+    }
     let direct: PathBuf = dir.join(tool_name);
     if direct.is_file() {
         return Some(direct);
     }
-    let exe_candidate: PathBuf = dir.join(format!("{tool_name}.exe"));
-    if exe_candidate.is_file() {
-        return Some(exe_candidate);
-    }
-    let bat_candidate: PathBuf = dir.join(format!("{tool_name}.bat"));
-    if bat_candidate.is_file() {
-        return Some(bat_candidate);
+    for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
+        let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
+        if with_ext.is_file() {
+            return Some(with_ext);
+        }
     }
     None
 }

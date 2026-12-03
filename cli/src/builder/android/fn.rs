@@ -308,7 +308,11 @@ pub fn resolve_android_ndk_linker(
             left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
         },
     );
-    if let Some((_, _, best_path)) = candidates.pop() {
+    if let Some((_, best_name, best_path)) = candidates.pop() {
+        let stripped: &str = strip_windows_script_ext(&best_name);
+        if let Some(preferred) = find_host_executable(ndk_llvm_bin, stripped) {
+            return Ok(preferred);
+        }
         return Ok(best_path);
     }
     Err(Error::new(
@@ -1596,6 +1600,19 @@ pub(crate) fn run_checked_command(
 ///
 /// - `Option<PathBuf>` - Matching executable path when present on disk.
 fn find_host_executable(dir: &Path, tool_name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        for suffix in [MOBILE_WIN_EXE_EXT, MOBILE_WIN_CMD_EXT, MOBILE_WIN_BAT_EXT] {
+            let with_ext: PathBuf = dir.join(format!("{tool_name}{suffix}"));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+        }
+        let direct: PathBuf = dir.join(tool_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        return None;
+    }
     let direct: PathBuf = dir.join(tool_name);
     if direct.is_file() {
         return Some(direct);

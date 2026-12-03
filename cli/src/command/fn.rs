@@ -81,8 +81,13 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 };
             }
             if *plan {
-                let plans: Vec<BuildPlan> =
-                    resolve_build_plans_for_targets(&requested, *form_factor, *render, *release);
+                let plan_render: RenderArg = render.unwrap_or(RenderArg::Auto);
+                let plans: Vec<BuildPlan> = resolve_build_plans_for_targets(
+                    &requested,
+                    *form_factor,
+                    plan_render,
+                    *release,
+                );
                 return serialize_json(&plans);
             }
             let workspace_root: PathBuf = env::current_dir()?;
@@ -793,7 +798,8 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_project(Some(project.clone()))
                 .set_channel(Some(channel.clone()))
                 .set_signing_key(resolved_key)
-                .set_all_releases(release.is_none());
+                .set_all_releases(release.is_none())
+                .set_release_seq(*release);
             let report: OtaVerifyReport = verify_ota_store(&verify_cfg)?;
             let _: bool = *json;
             serialize_json(&report)

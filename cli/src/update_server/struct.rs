@@ -459,6 +459,10 @@ pub struct OtaVerifyConfig {
     /// When `true`, audits every historical release manifest in addition to active pointers.
     #[get(type(copy))]
     pub(crate) all_releases: bool,
+    /// Optional explicit release sequence number to audit instead of active/all releases.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) release_seq: Option<u64>,
 }
 
 /// Individual integrity finding recorded during `euv update verify`.

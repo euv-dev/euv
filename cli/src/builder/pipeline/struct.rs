@@ -69,9 +69,9 @@ pub struct BuildPipelineConfig {
     /// Optional HarmonyOS form factor profile (`--form-factor`).
     #[get(type(copy))]
     pub(crate) form_factor: HarmonyFormFactorArg,
-    /// Default render pipeline mode (`--render`).
+    /// Optional render pipeline mode override (`--render`; defaults to `hardware` on Apple mobile/watch and `auto` elsewhere).
     #[get(type(copy))]
-    pub(crate) render: RenderArg,
+    pub(crate) render: Option<RenderArg>,
     /// When `true`, compiles targets in release optimization profile (`--release`).
     #[get(type(copy))]
     pub(crate) release: bool,

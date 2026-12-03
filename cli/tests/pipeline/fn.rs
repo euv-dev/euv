@@ -179,6 +179,50 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
     let verify_report: OtaVerifyReport = from_str::<OtaVerifyReport>(&verify_json).unwrap();
     assert!(verify_report.get_valid());
     assert!(verify_report.get_signatures_verified() >= 2);
+    let verify_one_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "verify",
+        "--store",
+        &store_str,
+        "--project",
+        "pipeline-app",
+        "--channel",
+        "prod",
+        "--release",
+        "1",
+        "--signing-key",
+        &secret,
+        "--json",
+    ])
+    .unwrap();
+    let verify_one_json: String = execute_cli(&verify_one_cli).unwrap();
+    let verify_one_report: OtaVerifyReport = from_str::<OtaVerifyReport>(&verify_one_json).unwrap();
+    assert!(verify_one_report.get_valid());
+    assert_eq!(verify_one_report.get_releases_checked(), 1);
+    let verify_missing_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "verify",
+        "--store",
+        &store_str,
+        "--project",
+        "pipeline-app",
+        "--channel",
+        "prod",
+        "--release",
+        "999",
+        "--signing-key",
+        &secret,
+        "--json",
+    ])
+    .unwrap();
+    let verify_missing_json: String = execute_cli(&verify_missing_cli).unwrap();
+    let verify_missing_report: OtaVerifyReport =
+        from_str::<OtaVerifyReport>(&verify_missing_json).unwrap();
+    assert!(!verify_missing_report.get_valid());
+    assert_eq!(verify_missing_report.get_releases_checked(), 0);
+    assert!(!verify_missing_report.get_issues().is_empty());
     let diff_cli: Cli = Cli::try_parse_from([
         "euv",
         "update",
@@ -321,5 +365,30 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
     assert!(check_json.contains("euv-core"));
     assert!(check_json.contains("euv-ui"));
     assert!(check_json.contains("wasm32-unknown-unknown"));
+    let widget_opts: ScaffoldOptions = ScaffoldOptions::new(
+        "qa_widget".to_string(),
+        base.clone(),
+        ProjectTemplateArg::DynamicWidget,
+    );
+    let _: ScaffoldReport = scaffold_with_options(&widget_opts).unwrap();
+    let widget_lib: String = fs::read_to_string(base.join("qa_widget/src/lib.rs")).unwrap();
+    assert!(widget_lib.contains("#[link(wasm_import_module = \"env\")]"));
+    let ios_default_cli: Cli =
+        Cli::try_parse_from(["euv", "build", "--target", "ios-sim"]).unwrap();
+    assert!(matches!(
+        ios_default_cli.get_command(),
+        Commands::Build { render: None, .. }
+    ));
+    let ios_explicit_cli: Cli = Cli::try_parse_from([
+        "euv", "build", "--target", "ios-sim", "--render", "software",
+    ])
+    .unwrap();
+    assert!(matches!(
+        ios_explicit_cli.get_command(),
+        Commands::Build {
+            render: Some(RenderArg::Software),
+            ..
+        }
+    ));
     drop(fs::remove_dir_all(&base));
 }

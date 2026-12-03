@@ -340,6 +340,7 @@ jobs:
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
             --target ios-sim \
+            --render hardware \
             --release \
             --no-launch \
             --version "${VERSION}" \

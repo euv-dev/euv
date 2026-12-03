@@ -112,7 +112,8 @@ pub fn start_web_app() {
     }
 }
 "#;
-pub(crate) const SCAFFOLD_DYNAMIC_WIDGET_LIB_RS: &str = r##"unsafe extern "C" {
+pub(crate) const SCAFFOLD_DYNAMIC_WIDGET_LIB_RS: &str = r##"#[link(wasm_import_module = "env")]
+unsafe extern "C" {
     fn euv_emit_ui(ptr: *const u8, len: usize);
 }
 
