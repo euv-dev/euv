@@ -138,6 +138,8 @@ impl Default for SceneTree {
             last_collect_composite_only: false,
             theme_entries: HashMap::new(),
             paint_epochs: vec![0],
+            node_mutation_epochs: vec![1],
+            serial_layout_epoch: 0,
             style_sigs: vec![root_sigs],
             has_stale_hidden_dirty: false,
             pending_scroll_into_view: Vec::new(),
@@ -1350,6 +1352,9 @@ impl SceneTree {
             if let Some(ep) = self.get_mut_paint_epochs().get_mut(slot_idx) {
                 *ep = ep.wrapping_add(1);
             }
+            if let Some(ep) = self.get_mut_node_mutation_epochs().get_mut(slot_idx) {
+                *ep = ep.wrapping_add(1).max(1);
+            }
             if let Some(sigs) = self.get_mut_style_sigs().get_mut(slot_idx) {
                 *sigs = init_sigs;
             }
@@ -1362,6 +1367,7 @@ impl SceneTree {
             self.get_mut_topology().push(NodeTopology::default());
             self.get_mut_compact_paints().push(compact_paint);
             self.get_mut_paint_epochs().push(0);
+            self.get_mut_node_mutation_epochs().push(1);
             self.get_mut_style_sigs().push(init_sigs);
             NodeId::new(index, 1)
         };
@@ -2274,6 +2280,7 @@ impl SceneTree {
             }
         }
         if changed {
+            self.bump_node_mutation_epoch(id.as_usize());
             if let Some(meta) = self.get_mut_meta().get_mut(id.as_usize()) {
                 let next_flags: u16 = meta.get_flags() | NODE_FLAG_HAS_EXTRAS;
                 let _: &mut NodeMeta = meta.set_flags(next_flags);
@@ -3150,6 +3157,30 @@ impl SceneTree {
             .unwrap_or(0)
     }
 
+    /// Increments the monotonic mutation epoch of `arena_index` when layout or visual state changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `usize` - Dense arena slot index of the modified node.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn bump_node_mutation_epoch(&mut self, arena_index: usize) {
+        if let Some(epoch) = self.get_mut_node_mutation_epochs().get_mut(arena_index) {
+            *epoch = epoch.wrapping_add(1);
+        }
+    }
+
+    /// Increments `serial_layout_epoch` after a serial layout pass computes nodes or clears dirty layout flags.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn bump_serial_layout_epoch(&mut self) {
+        let next_epoch: u64 = self.get_serial_layout_epoch().wrapping_add(1);
+        self.set_serial_layout_epoch(next_epoch);
+    }
+
     /// Returns `true` when the root node currently carries any layout-pass dirty flag.
     ///
     /// # Arguments
@@ -3241,6 +3272,9 @@ impl SceneTree {
             && let Some(epoch) = self.get_mut_paint_epochs().get_mut(node_idx)
         {
             *epoch = epoch.wrapping_add(1);
+        }
+        if mask != DIRTY_NONE {
+            self.bump_node_mutation_epoch(node_idx);
         }
         let prev_meta_flags: u16 = if let Some(meta) = self.get_mut_meta().get_mut(node_idx) {
             let next_dirty: u16 = meta.get_dirty() | mask;

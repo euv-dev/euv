@@ -3225,6 +3225,8 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
                     WEB_ATTR_DATA_TILED,
                     &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
                 ));
+            } else {
+                drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
             }
             if canvas.width() != phys_w {
                 canvas.set_width(phys_w);

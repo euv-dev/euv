@@ -491,8 +491,10 @@ impl SceneLayoutSoa {
     pub fn sync_from_tree(&mut self, tree: &SceneTree) -> SoaSyncMode {
         let tree_rev: u64 = tree.get_revision();
         let tree_topo_rev: u64 = tree.get_topology_revision();
+        let tree_serial_epoch: u64 = tree.get_serial_layout_epoch();
         if self.get_synced_revision() == tree_rev
             && self.get_synced_topology_revision() == tree_topo_rev
+            && self.get_synced_serial_epoch() == tree_serial_epoch
             && !self.get_topology().get_bfs_to_arena().is_empty()
         {
             self.get_mut_input_dirty_spans().clear();
@@ -506,6 +508,7 @@ impl SceneLayoutSoa {
         let Self {
             synced_revision,
             synced_topology_revision,
+            synced_serial_epoch,
             last_sync_mode,
             topology,
             node_ids,
@@ -516,6 +519,7 @@ impl SceneLayoutSoa {
             transforms,
             layout_boxes,
             dirty_masks,
+            synced_node_epochs,
             text_slices,
             text_bytes,
             image_sizes,
@@ -525,8 +529,10 @@ impl SceneLayoutSoa {
             input_dirty_spans,
             visual_dirty_spans,
         } = self;
+        let serial_diverged: bool = *synced_serial_epoch != tree_serial_epoch;
         let force_full: bool = topo_rebuilt
             || node_ids.len() != arena_len
+            || synced_node_epochs.len() != arena_len
             || gpu_inputs.len() != bfs_len
             || gpu_visuals.len() != bfs_len;
         input_dirty_spans.clear();
@@ -540,6 +546,7 @@ impl SceneLayoutSoa {
             transforms.resize(arena_len, Transform2D::default());
             layout_boxes.resize(arena_len, LayoutBox::default());
             dirty_masks.resize(arena_len, 0);
+            synced_node_epochs.resize(arena_len, 0);
             text_slices.resize(arena_len, SoaTextSlice::default());
             image_sizes.resize(arena_len, Size::default());
             text_bytes.clear();
@@ -549,6 +556,7 @@ impl SceneLayoutSoa {
         }
         let nodes: &[SceneNode] = tree.get_nodes().as_slice();
         let meta_slice: &[NodeMeta] = tree.get_meta().as_slice();
+        let tree_epochs: &[u32] = tree.get_node_mutation_epochs().as_slice();
         let bfs_to_arena: &[u32] = topology.get_bfs_to_arena().as_slice();
         let parent_bfs: &[u32] = topology.get_parent_bfs().as_slice();
         let child_first: &[u32] = topology.get_child_first().as_slice();
@@ -557,13 +565,37 @@ impl SceneLayoutSoa {
             let arena_idx: usize = bfs_to_arena[bfs_idx] as usize;
             let node: &SceneNode = &nodes[arena_idx];
             let dirty_bits: u16 = meta_slice[arena_idx].get_dirty();
+            let node_epoch: u32 = tree_epochs.get(arena_idx).copied().unwrap_or(0);
             let node_changed: bool = force_full
                 || dirty_bits != 0
                 || dirty_masks[arena_idx] != dirty_bits
+                || synced_node_epochs[arena_idx] != node_epoch
                 || node_ids[arena_idx].get_generation() != node.get_generation();
             if !node_changed {
+                if serial_diverged {
+                    let cur_box: LayoutBox = node.get_layout_box();
+                    layout_boxes[arena_idx] = cur_box;
+                    dirty_masks[arena_idx] = dirty_bits;
+                    let bounds: Rect = cur_box.get_bounds();
+                    let content_bounds: Rect = cur_box.get_content_bounds();
+                    gpu_outputs[bfs_idx] = GpuLayoutNodeOutput {
+                        rect: [
+                            bounds.get_x(),
+                            bounds.get_y(),
+                            bounds.get_width(),
+                            bounds.get_height(),
+                        ],
+                        content_rect: [
+                            content_bounds.get_x(),
+                            content_bounds.get_y(),
+                            content_bounds.get_width(),
+                            content_bounds.get_height(),
+                        ],
+                    };
+                }
                 continue;
             }
+            synced_node_epochs[arena_idx] = node_epoch;
             node_ids[arena_idx] = NodeId::new(arena_idx as u32, node.get_generation());
             let kind_tag: SoaNodeKindTag = soa_kind_from_node_kind(node.get_kind());
             node_kinds[arena_idx] = kind_tag;
@@ -714,6 +746,7 @@ impl SceneLayoutSoa {
         }
         *synced_revision = tree_rev;
         *synced_topology_revision = tree_topo_rev;
+        *synced_serial_epoch = tree_serial_epoch;
         let sync_mode: SoaSyncMode = if force_full {
             SoaSyncMode::FullRebuild
         } else {

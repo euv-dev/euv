@@ -132,6 +132,16 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) paint_epochs: Vec<u32>,
+    /// Dense per-node monotonic mutation epoch parallel to `nodes` preserving lossless `SceneLayoutSoa` coherence across serial and paint dirty-clear passes.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) node_mutation_epochs: Vec<u32>,
+    /// Monotonic counter bumped whenever a serial layout pass computes nodes or clears dirty layout flags.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) serial_layout_epoch: u64,
     /// Dense per-node `(layout_sig, text_metric_sig)` fingerprints parallel to `nodes` for automatic dirty-flag promotion on direct style mutations.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

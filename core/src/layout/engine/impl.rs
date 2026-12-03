@@ -451,6 +451,9 @@ impl LayoutEngine {
         debug_assert!(self.get_flex_items_scratch().is_empty());
         debug_assert!(self.get_flex_lines_scratch().is_empty());
         debug_assert!(self.get_mut_translate_scratch().is_empty());
+        if stats.get_nodes_computed() > 0 {
+            tree.bump_serial_layout_epoch();
+        }
         stats
     }
 

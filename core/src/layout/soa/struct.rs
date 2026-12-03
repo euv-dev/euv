@@ -163,6 +163,9 @@ pub struct SceneLayoutSoa {
     /// Last `SceneTree::topology_revision` synchronized into `topology`.
     #[get(type(copy))]
     pub(crate) synced_topology_revision: u64,
+    /// Last `SceneTree::serial_layout_epoch` synchronized into `layout_boxes` and `gpu_outputs`.
+    #[get(type(copy))]
+    pub(crate) synced_serial_epoch: u64,
     /// Synchronization strategy executed during the most recent `sync_from_tree`.
     #[get(type(copy))]
     pub(crate) last_sync_mode: SoaSyncMode,
@@ -184,6 +187,8 @@ pub struct SceneLayoutSoa {
     pub(crate) layout_boxes: Vec<LayoutBox>,
     /// Arena-indexed dirty bitmasks mirrored from `SceneTree::meta`.
     pub(crate) dirty_masks: Vec<u16>,
+    /// Arena-indexed monotonic mutation epochs mirrored from `SceneTree::node_mutation_epochs`.
+    pub(crate) synced_node_epochs: Vec<u32>,
     /// Arena-indexed text slices referencing `text_bytes`.
     pub(crate) text_slices: Vec<SoaTextSlice>,
     /// Contiguous UTF-8 text byte slab shared read-only across parallel CPU layout workers.

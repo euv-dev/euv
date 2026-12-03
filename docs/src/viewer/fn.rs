@@ -6216,6 +6216,8 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
                     WEB_ATTR_DATA_TILED,
                     &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
                 ));
+            } else {
+                drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
             }
             if canvas.width() != pw {
                 canvas.set_width(pw);

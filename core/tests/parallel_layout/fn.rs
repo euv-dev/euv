@@ -673,3 +673,207 @@ fn parallel_layout_scales_large_2400_node_grid_reflow() {
     }
     assert!(serial_elapsed_us > 0 || parallel_elapsed_us > 0);
 }
+
+fn build_dual_route_parallel_scene() -> (SceneTree, NodeId, NodeId, Vec<NodeId>) {
+    let mut tree: SceneTree = SceneTree::default();
+    let root_id: NodeId = tree.get_root();
+    let _: bool = tree.mutate_style(root_id, |root_style: &mut Style| {
+        let _: &mut LayoutStyle = root_style
+            .get_mut_layout()
+            .set_display(Display::Flex)
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Percent(100.0));
+    });
+    let mut tracked: Vec<NodeId> = vec![root_id];
+    let route_home: NodeId = tree.create_view(
+        Style::default()
+            .display(Display::None)
+            .direction(FlexDirection::Column)
+            .width(Length::Percent(100.0))
+            .flex_grow(1.0),
+    );
+    let route_game: NodeId = tree.create_view(
+        Style::default()
+            .display(Display::Flex)
+            .direction(FlexDirection::Column)
+            .width(Length::Percent(100.0))
+            .flex_grow(1.0),
+    );
+    tree.append_child(root_id, route_home);
+    tree.append_child(root_id, route_game);
+    tracked.push(route_home);
+    tracked.push(route_game);
+    for route_index in 0..2usize {
+        let route_host: NodeId = if route_index == 0 {
+            route_home
+        } else {
+            route_game
+        };
+        for card_index in 0..64usize {
+            let card_id: NodeId = tree.create_view(
+                Style::default()
+                    .display(Display::Flex)
+                    .direction(FlexDirection::Row)
+                    .width(Length::Percent(100.0))
+                    .height(Length::Px(32.0)),
+            );
+            let label_id: NodeId = tree.create_text(
+                format!("Route {route_index} Item {card_index}"),
+                Style::default().flex_grow(1.0).font_size(14.0),
+            );
+            tree.append_child(card_id, label_id);
+            tree.append_child(route_host, card_id);
+            tracked.push(card_id);
+            tracked.push(label_id);
+        }
+    }
+    (tree, route_home, route_game, tracked)
+}
+
+#[test]
+fn parallel_layout_preserves_soa_coherence_across_serial_route_swap_and_resize() {
+    let (mut serial_tree, serial_home, serial_game, serial_nodes): (
+        SceneTree,
+        NodeId,
+        NodeId,
+        Vec<NodeId>,
+    ) = build_dual_route_parallel_scene();
+    let (mut hybrid_tree, hybrid_home, hybrid_game, hybrid_nodes): (
+        SceneTree,
+        NodeId,
+        NodeId,
+        Vec<NodeId>,
+    ) = build_dual_route_parallel_scene();
+    assert!(hybrid_tree.live_node_count() >= PARALLEL_LAYOUT_TREE_THRESHOLD);
+    let node_pairs: Vec<(NodeId, NodeId)> = serial_nodes.into_iter().zip(hybrid_nodes).collect();
+    let mut serial_engine: LayoutEngine = LayoutEngine::default();
+    let mut hybrid_engine: LayoutEngine = LayoutEngine::default();
+    let initial_viewport: Size = Size::new(1440.0, 900.0);
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, initial_viewport);
+    let _: LayoutStats = hybrid_engine.compute(&mut hybrid_tree, initial_viewport);
+    assert_trees_layout_parity(&serial_tree, &hybrid_tree, node_pairs.as_slice());
+    let home_initial: Rect = hybrid_tree
+        .get_node(hybrid_home)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let game_initial: Rect = hybrid_tree
+        .get_node(hybrid_game)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert_rect_within_epsilon(home_initial, Rect::default(), 0.01);
+    assert_rect_within_epsilon(game_initial, Rect::new(0.0, 0.0, 1440.0, 900.0), 0.01);
+    for (tree_ref, home_id, game_id) in [
+        (&mut serial_tree, serial_home, serial_game),
+        (&mut hybrid_tree, hybrid_home, hybrid_game),
+    ] {
+        let _: bool = tree_ref.mutate_style(home_id, |home_style: &mut Style| {
+            let _: &mut LayoutStyle = home_style
+                .get_mut_layout()
+                .set_display(Display::Flex)
+                .set_position(Position::Relative);
+        });
+        let _: bool = tree_ref.mutate_style(game_id, |game_style: &mut Style| {
+            let _: &mut LayoutStyle = game_style
+                .get_mut_layout()
+                .set_display(Display::None)
+                .set_position(Position::Absolute);
+        });
+    }
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, initial_viewport);
+    let _: LayoutStats = hybrid_engine.compute(&mut hybrid_tree, initial_viewport);
+    assert_trees_layout_parity(&serial_tree, &hybrid_tree, node_pairs.as_slice());
+    let home_after_swap: Rect = hybrid_tree
+        .get_node(hybrid_home)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let game_after_swap: Rect = hybrid_tree
+        .get_node(hybrid_game)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert_rect_within_epsilon(home_after_swap, Rect::new(0.0, 0.0, 1440.0, 900.0), 0.01);
+    assert_rect_within_epsilon(game_after_swap, Rect::default(), 0.01);
+    for (resize_index, resized_viewport) in [
+        Size::new(1500.0, 900.0),
+        Size::new(1920.0, 900.0),
+        Size::new(1440.0, 900.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, resized_viewport);
+        let _: LayoutStats = hybrid_engine.compute(&mut hybrid_tree, resized_viewport);
+        assert_trees_layout_parity(&serial_tree, &hybrid_tree, node_pairs.as_slice());
+        let home_resized: Rect = hybrid_tree
+            .get_node(hybrid_home)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds();
+        let game_resized: Rect = hybrid_tree
+            .get_node(hybrid_game)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds();
+        assert_rect_within_epsilon(
+            home_resized,
+            Rect::new(
+                0.0,
+                0.0,
+                resized_viewport.get_width(),
+                resized_viewport.get_height(),
+            ),
+            0.01,
+        );
+        assert_rect_within_epsilon(game_resized, Rect::default(), 0.01);
+        let expected_sync_mode: SoaSyncMode = if resize_index == 0 {
+            SoaSyncMode::Incremental
+        } else {
+            SoaSyncMode::SkippedClean
+        };
+        assert_eq!(
+            hybrid_engine.layout_soa().get_last_sync_mode(),
+            expected_sync_mode
+        );
+    }
+    for (tree_ref, home_id, game_id) in [
+        (&mut serial_tree, serial_home, serial_game),
+        (&mut hybrid_tree, hybrid_home, hybrid_game),
+    ] {
+        let _: bool = tree_ref.mutate_style(home_id, |home_style: &mut Style| {
+            let _: &mut LayoutStyle = home_style.get_mut_layout().set_display(Display::None);
+        });
+        let _: bool = tree_ref.mutate_style(game_id, |game_style: &mut Style| {
+            let _: &mut LayoutStyle = game_style
+                .get_mut_layout()
+                .set_display(Display::Flex)
+                .set_position(Position::Relative);
+        });
+    }
+    let serial_resize: Size = Size::new(1280.0, 720.0);
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, serial_resize);
+    let _: LayoutStats = hybrid_engine.compute_serial(&mut hybrid_tree, serial_resize);
+    let synced_soa: &SceneLayoutSoa = hybrid_engine.sync_layout_soa(&hybrid_tree);
+    assert_eq!(synced_soa.get_last_sync_mode(), SoaSyncMode::Incremental);
+    let synced_game_box: Rect = synced_soa.get_layout_boxes()[hybrid_game.as_usize()].get_bounds();
+    assert_rect_within_epsilon(synced_game_box, Rect::new(0.0, 0.0, 1280.0, 720.0), 0.01);
+    let final_viewport: Size = Size::new(1600.0, 960.0);
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, final_viewport);
+    let _: LayoutStats = hybrid_engine.compute(&mut hybrid_tree, final_viewport);
+    assert_trees_layout_parity(&serial_tree, &hybrid_tree, node_pairs.as_slice());
+    let final_home_box: Rect = hybrid_tree
+        .get_node(hybrid_home)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let final_game_box: Rect = hybrid_tree
+        .get_node(hybrid_game)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert_rect_within_epsilon(final_home_box, Rect::default(), 0.01);
+    assert_rect_within_epsilon(final_game_box, Rect::new(0.0, 0.0, 1600.0, 960.0), 0.01);
+}
