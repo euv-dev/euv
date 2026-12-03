@@ -55,6 +55,10 @@ impl DirtySpanCoalescer {
             pending: Vec::new(),
             coalesced: Vec::new(),
             needs_coalesce: false,
+            retained_primitives: Vec::new(),
+            last_dirty_bytes: 0,
+            last_full_bytes: 0,
+            cumulative_bytes_saved: 0,
         }
     }
 
@@ -111,6 +115,7 @@ impl DirtySpanCoalescer {
             pending,
             coalesced,
             needs_coalesce,
+            ..
         } = self;
         if !*needs_coalesce {
             return coalesced.as_slice();
@@ -164,6 +169,105 @@ impl DirtySpanCoalescer {
             pending, coalesced, ..
         } = self;
         pending.is_empty() && coalesced.is_empty()
+    }
+
+    /// Diffs `current` against the retained primitive buffer and returns coalesced dirty byte spans for Pass 1 upload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GpuPrimitiveInstance]` - Current frame's packed 64-byte primitive slice.
+    ///
+    /// # Returns
+    ///
+    /// - `&[DirtyBufferSpan]` - Coalesced dirty byte ranges requiring GPU copy.
+    pub fn diff_and_coalesce(&mut self, current: &[GpuPrimitiveInstance]) -> &[DirtyBufferSpan] {
+        let stride: usize = size_of::<GpuPrimitiveInstance>();
+        let full_bytes: usize = current.len().saturating_mul(stride);
+        let Self {
+            merge_gap_bytes,
+            pending,
+            coalesced,
+            needs_coalesce,
+            retained_primitives,
+            last_dirty_bytes,
+            last_full_bytes,
+            cumulative_bytes_saved,
+        } = self;
+        pending.clear();
+        coalesced.clear();
+        *needs_coalesce = false;
+        let prev_len: usize = retained_primitives.len();
+        let cur_len: usize = current.len();
+        if prev_len != cur_len {
+            retained_primitives.clear();
+            retained_primitives.extend_from_slice(current);
+            if full_bytes > 0 {
+                coalesced.push(DirtyBufferSpan::new(0, full_bytes));
+            }
+            *last_dirty_bytes = full_bytes;
+            *last_full_bytes = full_bytes;
+            return coalesced.as_slice();
+        }
+        let mut run_start: Option<usize> = None;
+        for (idx, prim) in current.iter().enumerate() {
+            if retained_primitives[idx] != *prim {
+                retained_primitives[idx] = *prim;
+                if run_start.is_none() {
+                    run_start = Some(idx);
+                }
+            } else if let Some(start_idx) = run_start.take() {
+                coalesced.push(DirtyBufferSpan::new(
+                    start_idx.saturating_mul(stride),
+                    idx.saturating_sub(start_idx).saturating_mul(stride),
+                ));
+            }
+        }
+        if let Some(start_idx) = run_start {
+            coalesced.push(DirtyBufferSpan::new(
+                start_idx.saturating_mul(stride),
+                cur_len.saturating_sub(start_idx).saturating_mul(stride),
+            ));
+        }
+        coalesce_dirty_buffer_spans(coalesced, *merge_gap_bytes);
+        let dirty_bytes: usize = coalesced
+            .iter()
+            .map(|span: &DirtyBufferSpan| span.get_byte_len())
+            .sum();
+        *last_dirty_bytes = dirty_bytes;
+        *last_full_bytes = full_bytes;
+        *cumulative_bytes_saved =
+            cumulative_bytes_saved.saturating_add(full_bytes.saturating_sub(dirty_bytes) as u64);
+        coalesced.as_slice()
+    }
+
+    /// Returns the most recent upload bandwidth savings ratio in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Fraction of full-frame primitive bytes avoided by dirty-span coalescing.
+    #[must_use]
+    pub fn last_savings_ratio(&self) -> f32 {
+        let full: usize = self.get_last_full_bytes();
+        if full == 0 {
+            return 0.0;
+        }
+        let dirty: usize = self.get_last_dirty_bytes().min(full);
+        ((full - dirty) as f32) / (full as f32)
+    }
+
+    /// Clears the retained shadow buffer and dirty spans, forcing a full upload on the next frame.
+    pub fn reset(&mut self) {
+        let Self {
+            pending,
+            coalesced,
+            needs_coalesce,
+            retained_primitives,
+            ..
+        } = self;
+        pending.clear();
+        coalesced.clear();
+        *needs_coalesce = false;
+        retained_primitives.clear();
     }
 }
 

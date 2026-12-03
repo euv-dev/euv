@@ -1,5 +1,52 @@
 use super::*;
 
+/// Compiled WebGL2 64-byte instanced uber-shader pipeline drawing all `PrimKind` variants via `draw_arrays_instanced` with persistent glyph and image atlases.
+#[derive(Clone)]
+pub(crate) struct WebGl2InstancedPipeline {
+    /// Compiled `GLSL_ES3_UI_VERTEX_SHADER` + `GLSL_ES3_UI_FRAGMENT_SHADER` program.
+    pub(crate) program: WebGlProgram,
+    /// Persistent VAO binding `a_corner` (`location 0`) and 64-byte instanced `GpuPrimitiveInstance` attributes (`locations 1..=5`).
+    pub(crate) vao: WebGlVertexArrayObject,
+    /// Dynamic `GL_STREAM_DRAW` instance buffer receiving 64-byte `GpuPrimitiveInstance` slices directly from WASM linear memory.
+    pub(crate) instance_vbo: WebGlBuffer,
+    /// Currently allocated GPU byte capacity of `instance_vbo`.
+    pub(crate) instance_vbo_cap_bytes: usize,
+    /// Cached `u_viewport` uniform location.
+    pub(crate) viewport_loc: Option<WebGlUniformLocation>,
+    /// Cached `u_scroll_offset` uniform location.
+    pub(crate) scroll_loc: Option<WebGlUniformLocation>,
+    /// Cached `gl.bindTexture` function handle (avoids per-frame `Reflect::get`).
+    pub(crate) bind_texture_fn: Option<Function>,
+    /// Resident R8 glyph coverage atlas texture bound on `TEXTURE0`.
+    pub(crate) glyph_r8_tex: Option<JsValue>,
+    /// Allocated R8 glyph atlas width in pixels.
+    pub(crate) glyph_r8_w: u32,
+    /// Allocated R8 glyph atlas height in pixels.
+    pub(crate) glyph_r8_h: u32,
+    /// Resident RGBA8 color glyph atlas texture bound on `TEXTURE1`.
+    pub(crate) glyph_rgba8_tex: Option<JsValue>,
+    /// Resident RGBA8 image atlas texture bound on `TEXTURE2`.
+    pub(crate) image_atlas_tex: Option<JsValue>,
+    /// Allocated RGBA8 image atlas width in pixels.
+    pub(crate) image_atlas_w: u32,
+    /// Allocated RGBA8 image atlas height in pixels.
+    pub(crate) image_atlas_h: u32,
+    /// Resident external/3D/fluid render target texture bound on `TEXTURE3`.
+    pub(crate) external_tex: Option<JsValue>,
+    /// Cached `GL_MAX_TEXTURE_SIZE` queried once at initialization (avoids per-frame GPU sync stall).
+    pub(crate) max_tex_dim: u32,
+}
+
+/// Borrowed uniform location bundle passed to `web_draw_gl2_direct_batches`.
+pub(crate) struct WebGl2DirectUniforms<'a> {
+    /// `u_view` physical viewport uniform location.
+    pub(crate) view_loc: Option<&'a WebGlUniformLocation>,
+    /// `u_rect` primitive bounds uniform location.
+    pub(crate) rect_loc: Option<&'a WebGlUniformLocation>,
+    /// `u_color` primitive RGBA color uniform location.
+    pub(crate) color_loc: Option<&'a WebGlUniformLocation>,
+}
+
 /// Compiled WebGL2 direct GPU primitive pipeline handles returned by `web_init_gl2_direct_pipeline`.
 pub(crate) struct WebGl2DirectPipeline {
     /// Compiled direct primitive `WebGlProgram`.
@@ -20,6 +67,10 @@ pub(crate) struct WebGl2BlitPipeline {
     pub(crate) texture: Option<JsValue>,
     /// Optional `u_view` drawing-buffer size uniform location.
     pub(crate) view_loc: Option<WebGlUniformLocation>,
+    /// Cached `gl.bindTexture` function handle (eliminates per-frame `Reflect::get`).
+    pub(crate) bind_texture_fn: Option<Function>,
+    /// Cached `GL_MAX_TEXTURE_SIZE` queried once at pipeline creation.
+    pub(crate) max_tex_dim: u32,
 }
 
 /// Initialized DOM canvas surface bundle returned by `web_create_canvas` or `web_create_independent_canvas`.
@@ -32,8 +83,12 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) presentation_mode: WebPresentationMode,
     /// Optional WebGPU `GPUCanvasContext`.
     pub(crate) webgpu_ctx: Option<Object>,
+    /// Whether browser `navigator.gpu` WebGPU capability was detected.
+    pub(crate) webgpu_available: bool,
     /// Optional hardware-composited `WebGl2RenderingContext`.
     pub(crate) gl2: Option<WebGl2RenderingContext>,
+    /// Optional compiled WebGL2 64-byte instanced uber-shader pipeline (`draw_arrays_instanced`, zero CPU raster).
+    pub(crate) gl2_instanced: Option<WebGl2InstancedPipeline>,
     /// Optional compiled WebGL2 direct GPU primitive program (`cpu_mirror_active = false`).
     pub(crate) gl2_direct_program: Option<WebGlProgram>,
     /// Optional `u_view` uniform location for direct GPU primitive rendering.
@@ -48,6 +103,10 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) gl2_texture: Option<JsValue>,
     /// Optional `u_view` drawing-buffer size uniform location of the blit program.
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
+    /// Cached `gl.bindTexture` function handle for the blit pipeline.
+    pub(crate) gl2_bind_texture_fn: Option<Function>,
+    /// Cached `GL_MAX_TEXTURE_SIZE` for the active WebGL2 context.
+    pub(crate) gl2_max_tex_dim: u32,
     /// Optional last-resort `CanvasRenderingContext2d`.
     pub(crate) ctx2d: Option<CanvasRenderingContext2d>,
 }
@@ -108,6 +167,12 @@ pub(crate) struct WebStandbyCanvasTarget {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2: Option<WebGl2RenderingContext>,
+    /// Optional compiled WebGL2 64-byte instanced uber-shader pipeline on this standby canvas.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_instanced: Option<WebGl2InstancedPipeline>,
     /// Optional direct primitive WebGL2 program on this standby canvas.
     #[debug(skip)]
     #[get(skip)]
@@ -136,6 +201,13 @@ pub(crate) struct WebStandbyCanvasTarget {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
+    /// Cached `gl.bindTexture` function handle on standby blit pipeline.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_bind_texture_fn: Option<Function>,
+    /// Cached `GL_MAX_TEXTURE_SIZE` for standby WebGL2 context.
+    #[get(type(copy))]
+    pub(crate) gl2_max_tex_dim: u32,
     /// Allocated standby texture width in pixels.
     #[get(type(copy))]
     pub(crate) gl2_tex_width: u32,
@@ -191,10 +263,19 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) webgpu_ctx: Option<Object>,
+    /// Whether browser `navigator.gpu` WebGPU capability was detected on this window.
+    #[get(type(copy))]
+    pub(crate) webgpu_available: bool,
     /// Active hardware-composited `WebGl2RenderingContext` when WebGL2 is bound.
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2: Option<WebGl2RenderingContext>,
+    /// Compiled WebGL2 64-byte instanced uber-shader pipeline (`draw_arrays_instanced`, zero CPU pixel raster).
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gl2_instanced: Option<WebGl2InstancedPipeline>,
     /// Compiled WebGL2 direct GPU primitive program (`GpuDirect`, zero CPU pixel mirror).
     #[debug(skip)]
     #[get(skip)]
@@ -223,6 +304,13 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
+    /// Cached `gl.bindTexture` function handle eliminating per-frame `Reflect::get` overhead.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) gl2_bind_texture_fn: Option<Function>,
+    /// Cached `GL_MAX_TEXTURE_SIZE` queried once at WebGL2 initialization.
+    #[get(type(copy))]
+    pub(crate) gl2_max_tex_dim: u32,
     /// Allocated WebGL2 texture width in pixels.
     #[get(type(copy))]
     pub(crate) gl2_tex_width: u32,

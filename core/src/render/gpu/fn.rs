@@ -39,6 +39,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
@@ -47,7 +48,28 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        probe_apple_metal_full(backend)
+        if backend == GraphicsBackend::Metal {
+            probe_apple_metal_full(backend)
+        } else {
+            NativeGpuProbeOutput {
+                adapter: GpuAdapterInfo::new(
+                    backend,
+                    GPU_DEVICE_FALLBACK.to_string(),
+                    false,
+                    false,
+                ),
+                device_handle: 0,
+                queue_handle: 0,
+                library_handle: 0,
+                pipeline_handle: 0,
+                blur_pipeline_handle: 0,
+                blur_up_pipeline_handle: 0,
+                engine3d_pipeline_handle: 0,
+                ocean_pipeline_handle: 0,
+                dummy_r8_tex: 0,
+                dummy_rgba8_tex: 0,
+            }
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -64,6 +86,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
@@ -85,6 +108,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
@@ -100,6 +124,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
@@ -116,6 +141,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
@@ -195,6 +221,38 @@ pub(crate) fn submit_native_gpu_ring_frame(
                     .max(blue_val.get_instances().len())
             })
             .sum()
+    }
+}
+
+/// Executes Pass 3 Dual-Kawase `blur_down` + `blur_up` ping-pong passes on the active hardware GPU.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Mutable hardware GPU driver owning both blur pipelines and ping-pong textures.
+/// - `u32` - Physical surface width in pixels.
+/// - `u32` - Physical surface height in pixels.
+/// - `&[GpuBackdropBlurPass]` - Active Dual-Kawase backdrop blur regions.
+///
+/// # Returns
+///
+/// - `usize` - Number of blur regions executed on hardware GPU (`0` when unsupported).
+pub(crate) fn execute_native_dual_kawase_blur_passes(
+    driver: &mut NativeGpuDriver,
+    width: u32,
+    height: u32,
+    blur_passes: &[GpuBackdropBlurPass],
+) -> usize {
+    if blur_passes.is_empty() || !driver.supports_backdrop_blur_pass() {
+        return 0;
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        metal_execute_dual_kawase_blur_passes(driver, width, height, blur_passes)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let _: (&mut NativeGpuDriver, u32, u32) = (driver, width, height);
+        0
     }
 }
 
@@ -398,21 +456,21 @@ unsafe extern "C" {
     /// # Returns
     ///
     /// - `*mut c_void` - Autorelease pool token to pop via `objc_autoreleasePoolPop`.
-    fn objc_autoreleasePoolPush() -> *mut c_void;
+    pub(crate) fn objc_autoreleasePoolPush() -> *mut c_void;
     /// Pops and drains a scoped Objective-C autorelease pool frame.
     ///
     /// # Arguments
     ///
     /// - `*mut c_void` - Pool token returned by `objc_autoreleasePoolPush`.
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    pub(crate) fn objc_autoreleasePoolPop(pool: *mut c_void);
     /// Objective-C dynamic message dispatch entry point.
-    fn objc_msgSend();
+    pub(crate) fn objc_msgSend();
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 unsafe extern "C" {
     /// Standard Apple `libSystem` class symbol identifying static global Objective-C blocks.
-    static _NSConcreteGlobalBlock: c_void;
+    pub(crate) static _NSConcreteGlobalBlock: c_void;
 }
 
 /// Registers an Objective-C selector from a static null-terminated string literal.
@@ -425,7 +483,7 @@ unsafe extern "C" {
 ///
 /// - `*mut c_void` - Registered Objective-C selector pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
+pub(crate) fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
     unsafe { sel_registerName(name.as_ptr().cast::<c_char>()) }
 }
 
@@ -439,7 +497,7 @@ fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Objective-C class pointer or null.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
+pub(crate) fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
     unsafe { objc_getClass(name.as_ptr().cast::<c_char>()) }
 }
 
@@ -453,7 +511,7 @@ fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Objective-C `NSString` pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_ns_string(text: &str) -> *mut c_void {
+pub(crate) fn mtl_ns_string(text: &str) -> *mut c_void {
     let Ok(c_text) = CString::new(text) else {
         return null_mut();
     };
@@ -479,7 +537,7 @@ fn mtl_ns_string(text: &str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Returned Objective-C object pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
+pub(crate) fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
     if obj.is_null() || sel.is_null() {
         return null_mut();
     }
@@ -502,7 +560,7 @@ fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
 ///
 /// - `*mut c_void` - Returned Objective-C object pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut c_void {
+pub(crate) fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut c_void {
     if obj.is_null() || sel.is_null() {
         return null_mut();
     }
@@ -520,7 +578,7 @@ fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut 
 /// - `*mut c_void` - Target Objective-C object.
 /// - `*mut c_void` - Selector pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
+pub(crate) fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -539,7 +597,7 @@ fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
 /// - `*mut c_void` - Selector pointer.
 /// - `*mut c_void` - Pointer argument.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
+pub(crate) fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -558,7 +616,7 @@ fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
 /// - `*mut c_void` - Selector pointer.
 /// - `usize` - Unsigned integer argument (`NSUInteger`).
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
+pub(crate) fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -577,7 +635,7 @@ fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
 /// - `*mut c_void` - Selector pointer.
 /// - `bool` - Boolean flag converted to Objective-C `BOOL`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
+pub(crate) fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -599,7 +657,7 @@ fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
 ///
 /// - `usize` - Returned `NSUInteger`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
+pub(crate) fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
     if obj.is_null() || sel.is_null() {
         return 0;
     }
@@ -621,7 +679,7 @@ fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
 ///
 /// - `f64` - Returned floating-point timestamp or duration in seconds.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
+pub(crate) fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
     if obj.is_null() || sel.is_null() {
         return 0.0;
     }
@@ -643,7 +701,7 @@ fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
 ///
 /// - `bool` - `true` when the object implements `sel`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
+pub(crate) fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
     if obj.is_null() || sel.is_null() {
         return false;
     }
@@ -665,7 +723,7 @@ fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
 ///
 /// - `usize` - Retained handle.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_retain_handle(handle: usize) -> usize {
+pub(crate) fn mtl_retain_handle(handle: usize) -> usize {
     if handle == 0 {
         return 0;
     }
@@ -709,7 +767,9 @@ unsafe extern "C" fn metal_completed_handler_invoke(_block: *mut c_void, cmd_buf
     if start_s.is_finite() && end_s.is_finite() && end_s >= start_s {
         let exec_ns: u64 = ((end_s - start_s) * 1_000_000_000.0).round() as u64;
         METAL_LAST_GPU_EXEC_NS.store(exec_ns, Ordering::Relaxed);
+        LAST_GPU_RENDER_NS.store(exec_ns, Ordering::Relaxed);
     }
+    let _: u64 = COMPLETED_GPU_FENCE.fetch_add(1, Ordering::Release);
 }
 
 /// Returns the process-lifetime pinned global Objective-C block pointer for `addPresentedHandler:`.
@@ -1222,7 +1282,9 @@ fn metal_open_binary_archive(
 ///
 /// - `&'static MetalSharedPipelineCache` - Reference to the process-wide shared Metal PSO cache.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalSharedPipelineCache {
+pub(crate) fn init_apple_metal_shared_cache(
+    backend: GraphicsBackend,
+) -> &'static MetalSharedPipelineCache {
     METAL_SHARED_PIPELINE.get_or_init(|| {
         let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
         let total_start: Instant = Instant::now();
@@ -1241,6 +1303,7 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     library: 0,
                     pipeline: 0,
                     blur_pipeline: 0,
+                    blur_up_pipeline: 0,
                     engine3d_pipeline: 0,
                     ocean_pipeline: 0,
                     binary_archive_enabled: false,
@@ -1316,12 +1379,6 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     archive,
                     false,
                 );
-                if blur_up_pipeline != 0 {
-                    mtl_send_void0(
-                        blur_up_pipeline as *mut c_void,
-                        mtl_sel_cstr(MTL_SEL_RELEASE),
-                    );
-                }
                 if !blur_lib.is_null() {
                     mtl_send_void0(blur_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
@@ -1403,6 +1460,7 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     library: library as usize,
                     pipeline,
                     blur_pipeline,
+                    blur_up_pipeline,
                     engine3d_pipeline,
                     ocean_pipeline,
                     binary_archive_enabled: archive_enabled,
@@ -1441,6 +1499,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         library_handle: mtl_retain_handle(cached.library),
         pipeline_handle: mtl_retain_handle(cached.pipeline),
         blur_pipeline_handle: mtl_retain_handle(cached.blur_pipeline),
+        blur_up_pipeline_handle: mtl_retain_handle(cached.blur_up_pipeline),
         engine3d_pipeline_handle: mtl_retain_handle(cached.engine3d_pipeline),
         ocean_pipeline_handle: mtl_retain_handle(cached.ocean_pipeline),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
@@ -1454,7 +1513,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
 ///
 /// - `&'static MetalSelectors` - Cached Metal selector addresses.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn cached_metal_selectors() -> &'static MetalSelectors {
+pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
     METAL_SELECTORS.get_or_init(|| MetalSelectors {
         retain: mtl_sel_cstr(MTL_SEL_RETAIN) as usize,
         new_buffer_with_bytes: mtl_sel_cstr(MTL_SEL_NEW_BUFFER) as usize,
@@ -1466,7 +1525,9 @@ fn cached_metal_selectors() -> &'static MetalSelectors {
         set_vertex_buffer: mtl_sel_cstr(MTL_SEL_SET_VERTEX_BUFFER) as usize,
         set_vertex_bytes: mtl_sel_cstr(MTL_SEL_SET_VERTEX_BYTES) as usize,
         set_fragment_texture: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_TEXTURE) as usize,
+        set_fragment_bytes: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_BYTES) as usize,
         set_scissor_rect: mtl_sel_cstr(MTL_SEL_SET_SCISSOR_RECT) as usize,
+        set_viewport: mtl_sel_cstr(MTL_SEL_SET_VIEWPORT) as usize,
         draw_primitives_instanced: mtl_sel_cstr(MTL_SEL_DRAW_PRIMITIVES_INSTANCED) as usize,
         end_encoding: mtl_sel_cstr(MTL_SEL_END_ENCODING) as usize,
         present_drawable: mtl_sel_cstr(MTL_SEL_PRESENT_DRAWABLE) as usize,
@@ -1814,10 +1875,18 @@ fn metal_submit_ring_frame(
                 let pass_desc: *mut c_void =
                     mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
                 if !drawable_tex.is_null() && !pass_desc.is_null() {
-                    let draw_w: usize = mtl_send_usize0(drawable_tex, sel.width as *mut c_void)
-                        .max(width.max(1) as usize);
-                    let draw_h: usize = mtl_send_usize0(drawable_tex, sel.height as *mut c_void)
-                        .max(height.max(1) as usize);
+                    let tex_w: usize = mtl_send_usize0(drawable_tex, sel.width as *mut c_void);
+                    let tex_h: usize = mtl_send_usize0(drawable_tex, sel.height as *mut c_void);
+                    let draw_w: usize = if tex_w > 0 {
+                        tex_w
+                    } else {
+                        width.max(1) as usize
+                    };
+                    let draw_h: usize = if tex_h > 0 {
+                        tex_h
+                    } else {
+                        height.max(1) as usize
+                    };
                     let color_atts: *mut c_void =
                         mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
                     let att0: *mut c_void = unsafe {
@@ -1865,6 +1934,23 @@ fn metal_submit_ring_frame(
                             pipeline,
                         );
                         unsafe {
+                            let send_viewport: unsafe extern "C" fn(
+                                *mut c_void,
+                                *mut c_void,
+                                MtlViewport,
+                            ) = transmute(objc_msgSend as *const c_void);
+                            send_viewport(
+                                encoder,
+                                sel.set_viewport as *mut c_void,
+                                MtlViewport {
+                                    origin_x: 0.0,
+                                    origin_y: 0.0,
+                                    width: draw_w as f64,
+                                    height: draw_h as f64,
+                                    znear: 0.0,
+                                    zfar: 1.0,
+                                },
+                            );
                             let send_vbuf: unsafe extern "C" fn(
                                 *mut c_void,
                                 *mut c_void,
@@ -2007,11 +2093,242 @@ fn metal_submit_ring_frame(
         }
         let retained_cmd: usize = mtl_retain_handle(cmd_buf as usize);
         slot.set_in_flight_cmd_buffer(retained_cmd);
+        let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
         mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
     }
     *ring_cursor = (slot_idx + 1) % GPU_DRIVER_RING_SLOTS;
     unsafe { objc_autoreleasePoolPop(pool) };
     total_instances
+}
+
+/// Executes Dual-Kawase `blur_down` and `blur_up` ping-pong passes on Apple Metal into persistent offscreen textures.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Mutable Apple Metal GPU driver retaining both `blur_pipeline` and `blur_up_pipeline`.
+/// - `u32` - Physical surface width in pixels.
+/// - `u32` - Physical surface height in pixels.
+/// - `&[GpuBackdropBlurPass]` - Active Dual-Kawase blur regions.
+///
+/// # Returns
+///
+/// - `usize` - Number of Dual-Kawase blur regions executed on hardware Metal (`0` when unsupported).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_execute_dual_kawase_blur_passes(
+    driver: &mut NativeGpuDriver,
+    width: u32,
+    height: u32,
+    blur_passes: &[GpuBackdropBlurPass],
+) -> usize {
+    let device_handle: usize = driver.get_device_handle();
+    let queue_handle: usize = driver.get_queue_handle();
+    let blur_down_pso: usize = driver.get_blur_pipeline_handle();
+    let blur_up_pso: usize = driver.get_blur_up_pipeline_handle();
+    if device_handle == 0
+        || queue_handle == 0
+        || blur_down_pso == 0
+        || blur_up_pso == 0
+        || blur_passes.is_empty()
+    {
+        return 0;
+    }
+    let full_w: u32 = width.max(2);
+    let full_h: u32 = height.max(2);
+    let half_w: u32 = (full_w / 2).max(1);
+    let half_h: u32 = (full_h / 2).max(1);
+    let src_tex_handle: usize = if driver.get_external_texture_handle() != 0 {
+        driver.get_external_texture_handle()
+    } else if driver.get_image_texture_handle() != 0 {
+        driver.get_image_texture_handle()
+    } else {
+        driver.get_glyph_rgba8_texture_handle()
+    };
+    if src_tex_handle == 0 {
+        return 0;
+    }
+    let NativeGpuDriver {
+        blur_half_texture_handle,
+        blur_full_texture_handle,
+        blur_texture_dims,
+        ..
+    } = driver;
+    if *blur_half_texture_handle == 0
+        || *blur_full_texture_handle == 0
+        || *blur_texture_dims != (full_w, full_h)
+    {
+        release_native_gpu_object(*blur_half_texture_handle);
+        release_native_gpu_object(*blur_full_texture_handle);
+        let unified_mem: bool = cfg!(target_arch = "aarch64");
+        *blur_half_texture_handle =
+            metal_create_offscreen_render_texture(device_handle, half_w, half_h, unified_mem);
+        *blur_full_texture_handle =
+            metal_create_offscreen_render_texture(device_handle, full_w, full_h, unified_mem);
+        *blur_texture_dims = (full_w, full_h);
+    }
+    let half_tex: *mut c_void = *blur_half_texture_handle as *mut c_void;
+    let full_tex: *mut c_void = *blur_full_texture_handle as *mut c_void;
+    if half_tex.is_null() || full_tex.is_null() {
+        return 0;
+    }
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let queue: *mut c_void = queue_handle as *mut c_void;
+    let cmd_buf: *mut c_void = mtl_send_ptr0(queue, sel.command_buffer as *mut c_void);
+    if cmd_buf.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return 0;
+    }
+    let sel_completed: *mut c_void = sel.add_completed_handler as *mut c_void;
+    if mtl_responds_to_sel(cmd_buf, sel_completed) {
+        mtl_send_void_ptr1(cmd_buf, sel_completed, metal_completed_block_ptr());
+    }
+    let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
+    let mut executed: usize = 0;
+    let max_regions: usize = blur_passes.len().min(RENDER_GRAPH_MAX_BLUR_PASSES);
+    for pass in blur_passes.iter().take(max_regions) {
+        let blur_offset: f32 = (pass.get_blur_radius() * 0.25).clamp(0.5, 8.0);
+        let down_uniform: [f32; 4] = [
+            1.0 / (full_w as f32),
+            1.0 / (full_h as f32),
+            blur_offset,
+            0.0,
+        ];
+        let up_uniform: [f32; 4] = [
+            1.0 / (half_w as f32),
+            1.0 / (half_h as f32),
+            blur_offset,
+            1.0,
+        ];
+        let down_ok: bool = metal_encode_fullscreen_blur_pass(
+            cmd_buf,
+            pass_cls,
+            half_tex,
+            blur_down_pso as *mut c_void,
+            src_tex_handle as *mut c_void,
+            &down_uniform,
+        );
+        let up_ok: bool = if down_ok {
+            metal_encode_fullscreen_blur_pass(
+                cmd_buf,
+                pass_cls,
+                full_tex,
+                blur_up_pso as *mut c_void,
+                half_tex,
+                &up_uniform,
+            )
+        } else {
+            false
+        };
+        if down_ok && up_ok {
+            executed = executed.saturating_add(1);
+        }
+    }
+    let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
+    mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+    mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
+    let start_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
+    let end_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
+    if start_s.is_finite() && end_s.is_finite() && end_s >= start_s {
+        let exec_ns: u64 = ((end_s - start_s) * 1_000_000_000.0).round() as u64;
+        METAL_LAST_GPU_EXEC_NS.store(exec_ns, Ordering::Relaxed);
+        LAST_GPU_RENDER_NS.store(exec_ns, Ordering::Relaxed);
+    }
+    unsafe { objc_autoreleasePoolPop(pool) };
+    executed
+}
+
+/// Encodes one fullscreen triangle Dual-Kawase blur render pass (`blur_down` or `blur_up`) into `dst_tex`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `id<MTLCommandBuffer>`.
+/// - `*mut c_void` - `MTLRenderPassDescriptor` class pointer.
+/// - `*mut c_void` - Destination `id<MTLTexture>` render target.
+/// - `*mut c_void` - Compiled Dual-Kawase `id<MTLRenderPipelineState>`.
+/// - `*mut c_void` - Source `id<MTLTexture>` sampled at fragment texture index `0`.
+/// - `&[f32; 4]` - 16-byte `BlurUniforms` payload bound at fragment buffer index `0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the render pass encoded cleanly.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_encode_fullscreen_blur_pass(
+    cmd_buf: *mut c_void,
+    pass_cls: *mut c_void,
+    dst_tex: *mut c_void,
+    pso: *mut c_void,
+    src_tex: *mut c_void,
+    uniform: &[f32; 4],
+) -> bool {
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+    if pass_desc.is_null() {
+        return false;
+    }
+    let color_atts: *mut c_void = mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
+    let att0: *mut c_void = unsafe {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+    };
+    if att0.is_null() {
+        return false;
+    }
+    mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, dst_tex);
+    mtl_send_void_usize(
+        att0,
+        sel.set_load_action as *mut c_void,
+        MTL_LOAD_ACTION_CLEAR,
+    );
+    mtl_send_void_usize(
+        att0,
+        sel.set_store_action as *mut c_void,
+        MTL_STORE_ACTION_STORE,
+    );
+    let encoder: *mut c_void = mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
+    if encoder.is_null() {
+        return false;
+    }
+    mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, pso);
+    unsafe {
+        let send_fbytes: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_void,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        let send_ftex: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, usize) =
+            transmute(objc_msgSend as *const c_void);
+        let send_draw: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        send_fbytes(
+            encoder,
+            sel.set_fragment_bytes as *mut c_void,
+            uniform.as_ptr().cast::<c_void>(),
+            size_of::<[f32; 4]>(),
+            0,
+        );
+        send_ftex(encoder, sel.set_fragment_texture as *mut c_void, src_tex, 0);
+        send_draw(
+            encoder,
+            sel.draw_primitives_instanced as *mut c_void,
+            MTL_PRIMITIVE_TYPE_TRIANGLE,
+            0,
+            3,
+            1,
+            0,
+        );
+    }
+    mtl_send_void0(encoder, sel.end_encoding as *mut c_void);
+    true
 }
 
 /// Uploads `GpuPrimitiveInstance` buffers to Metal GPU memory and commits a command buffer.
@@ -2170,18 +2487,14 @@ fn probe_windows_d3d12(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usiz
             has_compiler,
         }
     });
+    let has_runtime: bool = cached.has_d3d12 && cached.has_compiler;
     let label: &str = if cached.has_d3d12 {
         GPU_DEVICE_D3D12
     } else {
         GPU_DEVICE_FALLBACK
     };
     (
-        GpuAdapterInfo::new(
-            backend,
-            label.to_string(),
-            cached.has_d3d12,
-            cached.has_compiler,
-        ),
+        GpuAdapterInfo::new(backend, label.to_string(), has_runtime, false),
         0,
         0,
         0,
@@ -2267,12 +2580,7 @@ fn probe_vulkan_runtime(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usi
         GPU_DEVICE_FALLBACK
     };
     (
-        GpuAdapterInfo::new(
-            backend,
-            name.to_string(),
-            cached.available,
-            cached.available,
-        ),
+        GpuAdapterInfo::new(backend, name.to_string(), cached.available, false),
         cached.lib_handle,
         0,
         0,
@@ -2747,7 +3055,7 @@ fn pack_frame_image_atlas(
         .clamp(64, 2048)
         .max(max_w)
         .next_power_of_two()
-        .min(4096);
+        .min(16384);
     let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(images.len());
     let mut cx: u32 = 1;
     let mut cy: u32 = 1;
@@ -3713,7 +4021,11 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
             ),
             (
                 ShaderProgramId::BackdropBlur,
-                cached.blur_pipeline,
+                if cached.blur_pipeline != 0 && cached.blur_up_pipeline != 0 {
+                    cached.blur_pipeline
+                } else {
+                    0
+                },
                 cached.blur_compile_us,
             ),
             (
@@ -3780,10 +4092,12 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
     let device_name: String = probed.adapter.get_device_name().clone();
     let hardware_gpu: bool = probed.adapter.get_hardware_verified();
     let hw_shader_ok: bool = probed.adapter.get_shader_compiled();
+    let has_compiled_pso: bool = probed.device_handle != 0 && probed.pipeline_handle != 0;
     release_native_gpu_object(probed.dummy_r8_tex);
     release_native_gpu_object(probed.dummy_rgba8_tex);
     release_native_gpu_object(probed.ocean_pipeline_handle);
     release_native_gpu_object(probed.engine3d_pipeline_handle);
+    release_native_gpu_object(probed.blur_up_pipeline_handle);
     release_native_gpu_object(probed.blur_pipeline_handle);
     release_native_gpu_object(probed.pipeline_handle);
     release_native_gpu_handles(
@@ -3802,16 +4116,17 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
         let src_bytes: usize = src_a.len().saturating_add(src_b.len());
         let src_hash: u64 = shader_program_cache_hash(&device_name, src_a, src_b);
         let is_valid: bool = !src_a.is_empty();
-        let state: ShaderCompileState = if hardware_gpu && hw_shader_ok && is_valid {
-            hw_compiled += 1;
-            ready_count += 1;
-            ShaderCompileState::CompiledHardware
-        } else if is_valid {
-            ready_count += 1;
-            ShaderCompileState::ValidatedFallback
-        } else {
-            ShaderCompileState::Failed
-        };
+        let state: ShaderCompileState =
+            if has_compiled_pso && hardware_gpu && hw_shader_ok && is_valid {
+                hw_compiled += 1;
+                ready_count += 1;
+                ShaderCompileState::CompiledHardware
+            } else if is_valid {
+                ready_count += 1;
+                ShaderCompileState::ValidatedFallback
+            } else {
+                ShaderCompileState::Failed
+            };
         #[cfg(not(target_arch = "wasm32"))]
         let item_us: u64 = item_start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]

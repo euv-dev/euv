@@ -176,7 +176,49 @@ impl GpuPrimitiveInstance {
         ((self.get_kind_flags() >> 4) & 0xFFF) as u16
     }
 
-    /// Encodes a 10-bit per-corner rounded-clip descriptor (`bits[0..4]` = active `TL/TR/BR/BL` corner mask, `bits[4..10]` = quantized physical radius in `0.5px` units) across nested rectangular and rounded clips.
+    /// Encodes a physical rounded-clip corner radius (`0.0..=500.0 px`) into 6 bits matching all 4 uber-shaders.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Physical rounded-clip radius in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Quantized 6-bit value in `0..=63`.
+    #[must_use]
+    pub fn encode_clip_radius_6bit(radius_px: f32) -> u16 {
+        let clamped: f32 = radius_px.clamp(0.0, 500.0);
+        if clamped <= 15.5 {
+            (clamped * 2.0).round().clamp(0.0, 31.0) as u16
+        } else if clamped <= 76.0 {
+            32_u16 + (((clamped - 16.0) / 4.0).round().clamp(0.0, 15.0) as u16)
+        } else {
+            48_u16 + (((clamped - 80.0) / 28.0).round().clamp(0.0, 15.0) as u16)
+        }
+    }
+
+    /// Decodes a 6-bit rounded-clip radius code back to physical pixels matching all 4 uber-shaders.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - Quantized 6-bit radius code in `0..=63`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Decoded physical rounded-clip radius in pixels.
+    #[must_use]
+    pub fn decode_clip_radius_6bit(encoded: u16) -> f32 {
+        let masked: u16 = encoded & 0x3F;
+        if masked <= 31 {
+            (masked as f32) * 0.5
+        } else if masked <= 47 {
+            16.0 + ((masked - 32) as f32) * 4.0
+        } else {
+            80.0 + ((masked - 48) as f32) * 28.0
+        }
+    }
+
+    /// Encodes a 10-bit per-corner rounded-clip descriptor (`bits[0..4]` = active `TL/TR/BR/BL` corner mask, `bits[4..10]` = extended 6-bit physical radius up to `500px`) across nested rectangular and rounded clips.
     ///
     /// # Arguments
     ///
@@ -231,7 +273,7 @@ impl GpuPrimitiveInstance {
             let r_br: f32 = rad.get_bottom_right().min(cap_r);
             let r_bl: f32 = rad.get_bottom_left().min(cap_r);
             let max_pushed_r: f32 = r_tl.max(r_tr).max(r_br).max(r_bl);
-            let pushed_q_rad: u16 = (max_pushed_r * 2.0).round().clamp(0.0, 63.0) as u16;
+            let pushed_q_rad: u16 = Self::encode_clip_radius_6bit(max_pushed_r);
             if pushed_q_rad > 0 {
                 let touch_left: bool = (next_scissor.get_x() - pushed_rect.get_x()).abs() <= 0.5;
                 let touch_top: bool = (next_scissor.get_y() - pushed_rect.get_y()).abs() <= 0.5;
@@ -366,19 +408,21 @@ impl GpuPrimitiveInstance {
                 let inv_h: f32 = 1.0 / rect[3].max(1.0);
                 let p0: [f32; 4] = quad.get_secondary_color();
                 let radius_val: [f32; 4] = quad.get_radii();
-                aux_color_rgba = Self::pack_rgba8_f32([
-                    ((p0[0] - rect[0]) * inv_w).clamp(0.0, 1.0),
-                    ((p0[1] - rect[1]) * inv_h).clamp(0.0, 1.0),
-                    0.0,
-                    1.0,
-                ]);
+                let p0_nx: f32 = ((p0[0] - rect[0]) * inv_w).clamp(0.0, 1.0);
+                let p0_ny: f32 = ((p0[1] - rect[1]) * inv_h).clamp(0.0, 1.0);
+                aux_color_rgba = Self::pack_rgba8_f32([p0_nx, p0_ny, 0.0, 1.0]);
                 uv_rect = [
                     (((radius_val[0] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
                     (((radius_val[1] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                     (((radius_val[2] - rect[0]) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
                     (((radius_val[3] - rect[1]) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
                 ];
-                radii_border = [0; 4];
+                radii_border = [
+                    (p0_nx * 65535.0).round() as u16,
+                    (p0_ny * 65535.0).round() as u16,
+                    0,
+                    0,
+                ];
                 (PrimKind::VectorShape, VectorSubKind::Triangle as u16)
             }
             8 => (PrimKind::ExternalGpuSurface, 0),
@@ -530,7 +574,10 @@ impl GpuDriver for RecordingGpuDriver {
         let instances: usize = batches
             .iter()
             .fold(0_usize, |acc: usize, blue_val: &GpuBatch| {
-                acc + blue_val.get_instances().len()
+                acc + blue_val
+                    .get_primitives()
+                    .len()
+                    .max(blue_val.get_instances().len())
             });
         self.set_last_clear(clear_color);
         self.set_last_instance_count(instances);
@@ -596,10 +643,10 @@ impl HardwareRenderer {
         font_provider: NativeSystemFont,
     ) -> Self {
         let driver: NativeGpuDriver = NativeGpuDriver::probe(backend);
+        let per_glyph_atlas: bool = config.get_direct_gpu_present();
         let mut batches: Vec<GpuBatch> = Vec::with_capacity(16);
         for _ in 0..8usize {
             let mut batch: GpuBatch = GpuBatch::default();
-            batch.get_mut_instances().reserve(256);
             batch.get_mut_primitives().reserve(256);
             batches.push(batch);
         }
@@ -625,6 +672,8 @@ impl HardwareRenderer {
             active_scroll_offset: [0.0, 0.0],
             active_layer_id: 0,
             last_uploaded_primitive_bytes: 0,
+            gpu_glyph_atlas: IncrementalGpuGlyphAtlas::default(),
+            per_glyph_atlas,
         }
     }
 
@@ -741,15 +790,41 @@ impl HardwareRenderer {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let active: usize = self.get_active_batches().min(self.get_batches().len());
         for batch in self.get_batches()[..active].iter() {
-            for inst in batch.get_instances().iter() {
-                for item_val in inst
-                    .get_rect()
-                    .iter()
-                    .chain(inst.get_color().iter())
-                    .chain(inst.get_radii().iter())
-                {
-                    hash ^= item_val.to_bits() as u64;
-                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            if !batch.get_primitives().is_empty() {
+                for prim in batch.get_primitives().iter() {
+                    for item_val in prim.get_rect().iter().chain(prim.get_clip_rect().iter()) {
+                        hash ^= item_val.to_bits() as u64;
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                    for word in [
+                        prim.get_color_rgba(),
+                        prim.get_aux_color_rgba(),
+                        prim.get_kind_flags(),
+                        prim.get_extra_param(),
+                    ] {
+                        hash ^= word as u64;
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                    for lane in prim
+                        .get_uv_rect()
+                        .iter()
+                        .chain(prim.get_radii_border().iter())
+                    {
+                        hash ^= *lane as u64;
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
+            } else {
+                for inst in batch.get_instances().iter() {
+                    for item_val in inst
+                        .get_rect()
+                        .iter()
+                        .chain(inst.get_color().iter())
+                        .chain(inst.get_radii().iter())
+                    {
+                        hash ^= item_val.to_bits() as u64;
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
                 }
             }
         }
@@ -861,10 +936,36 @@ impl HardwareRenderer {
         display_list: &DisplayList,
         damage: DamageRegion,
     ) -> Result<(usize, usize), PlatformError> {
-        let scale: f32 = display_list.get_scale_factor().max(0.5);
-        let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
-        let phys_h: u32 =
-            ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
+        self.render_with_physical_size(display_list, damage, None)
+    }
+
+    /// Compiles `display_list` into 64-byte `GpuPrimitiveInstance` batches using authoritative physical backing dimensions when provided.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hardware renderer.
+    /// - `&DisplayList` - Backend-agnostic draw command stream.
+    /// - `DamageRegion` - Active damage region for readback mirroring.
+    /// - `Option<(u32, u32)>` - Authoritative `(physical_width, physical_height)` preventing `(logical * scale).round()` drift.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(usize, usize), PlatformError>` - Tuple of `(draw_batches, pixels_shaded)`.
+    pub fn render_with_physical_size(
+        &mut self,
+        display_list: &DisplayList,
+        damage: DamageRegion,
+        physical_size: Option<(u32, u32)>,
+    ) -> Result<(usize, usize), PlatformError> {
+        let scale: f32 = display_list.get_scale_factor().clamp(0.25, 16.0);
+        let (phys_w, phys_h): (u32, u32) = match physical_size {
+            Some((width_px, height_px)) if width_px > 0 && height_px > 0 => (width_px, height_px),
+            _ => (
+                ((display_list.get_viewport().get_width() * scale).round() as u32).max(1),
+                ((display_list.get_viewport().get_height() * scale).round() as u32).max(1),
+            ),
+        };
+        let max_blur_px: f32 = (64.0 * scale).clamp(64.0, 512.0);
         let full_clip: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
         let full_entry: GpuClipEntry = GpuClipEntry {
             scissor: full_clip,
@@ -893,6 +994,8 @@ impl HardwareRenderer {
             active_scroll_offset,
             active_layer_id,
             last_uploaded_primitive_bytes,
+            gpu_glyph_atlas,
+            per_glyph_atlas,
         } = self;
         clip_stack.clear();
         clip_stack.push(full_entry);
@@ -901,7 +1004,8 @@ impl HardwareRenderer {
         *has_unsupported_effect = false;
         let layer_scroll: [f32; 2] = *active_scroll_offset;
         let layer_id: u8 = *active_layer_id;
-        let gpu_supports_blur: bool = driver.supports_backdrop_blur_pass();
+        let gpu_supports_blur: bool =
+            driver.supports_backdrop_blur_pass() && driver.get_surface_layer_handle() != 0;
         let mut tail_state: GpuBatchCoalesceState = GpuBatchCoalesceState {
             scroll_offset: layer_scroll,
             layer_id,
@@ -1077,7 +1181,7 @@ impl HardwareRenderer {
                     shadow,
                 } => {
                     let spread: f32 = shadow.get_spread_radius() * scale;
-                    let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(96.0);
+                    let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(max_blur_px);
                     let sigma: f32 = (blur * 0.5).max(0.75);
                     let pad: f32 = (sigma * 3.0).ceil();
                     let base_rect: Rect = snap_physical_rect(*rect, scale);
@@ -1147,7 +1251,7 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 96.0);
+                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, max_blur_px);
                     let radii_px: [f32; 4] = [
                         radius.get_top_left() * scale,
                         radius.get_top_right() * scale,
@@ -1205,43 +1309,129 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let glyph_count: usize = if text.is_ascii() {
-                        text.as_bytes()
-                            .iter()
-                            .filter(|byte_item: &&u8| **byte_item != b' ')
-                            .count()
-                            .max(1)
-                    } else {
-                        text.chars()
-                            .filter(|char_item: &char| *char_item != ' ')
-                            .count()
-                            .max(1)
-                    };
-                    let text_instance: GpuQuadInstance = GpuQuadInstance {
-                        rect: run_quad,
-                        clip: [
+                    if *per_glyph_atlas {
+                        let wrap_w: Option<f32> = if style.get_overflow() == TextOverflow::Wrap {
+                            Some(rect.get_width().max(1.0))
+                        } else {
+                            None
+                        };
+                        let layout_res: TextLayoutResult =
+                            DeterministicTextMeasurer.measure(text, *style, wrap_w);
+                        let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
+                        let letter_sp: f32 = style.get_letter_spacing() * scale;
+                        let line_h_phys: f32 = layout_res.get_line_height_px() * scale;
+                        let font_provider: NativeSystemFont = readback.get_font_provider().clone();
+                        let cpu_atlas: &mut GlyphAtlas = readback.get_mut_glyph_atlas();
+                        let text_color_u32: u32 =
+                            GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
+                        let clip_arr: [f32; 4] = [
                             active_clip.get_x(),
                             active_clip.get_y(),
                             active_clip.right(),
                             active_clip.bottom(),
-                        ],
-                        color: style.get_color().to_f32_array(),
-                        secondary_color: [0.0; 4],
-                        radii: [0.0; 4],
-                        stroke_or_blur: style.get_font_size() * scale,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::Glyph as u32,
-                        reserved: glyph_count as u32,
-                    };
-                    Self::push_instance_coalesced(
-                        batches,
-                        active_batches,
-                        &mut tail_state,
-                        clip_entry,
-                        text_instance,
-                        &mut coalesced_merges,
-                    );
-                    uploaded_instances += 1;
+                        ];
+                        for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
+                            let line_y: f32 =
+                                (rect.get_y() * scale + (line_idx as f32) * line_h_phys).round();
+                            let line_w_phys: f32 = line.get_width() * scale;
+                            let align_x: f32 = match style.get_align() {
+                                TextAlign::Left => 0.0,
+                                TextAlign::Center => ((run_quad[2] - line_w_phys) * 0.5).max(0.0),
+                                TextAlign::Right => (run_quad[2] - line_w_phys).max(0.0),
+                            };
+                            let mut pen_x: f32 = (rect.get_x() * scale + align_x).round();
+                            for ch in line.get_text().chars() {
+                                if ch == ' ' || ch == '\t' {
+                                    pen_x += measure_char_advance(ch, *style) * scale + letter_sp;
+                                    continue;
+                                }
+                                let key: GlyphKey =
+                                    GlyphKey::from_text_style(ch, phys_font_px, *style);
+                                let raster: &RasterizedGlyph =
+                                    cpu_atlas.get_or_rasterize_with(key, &font_provider);
+                                let adv: f32 = (raster.get_advance() as f32).max(1.0);
+                                let placement: GpuGlyphPlacement =
+                                    gpu_glyph_atlas.insert_or_get(key, raster);
+                                if placement.get_width() > 0 && placement.get_height() > 0 {
+                                    let gw: f32 = placement.get_width() as f32;
+                                    let gh: f32 = placement.get_height() as f32;
+                                    let glyph_y: f32 =
+                                        line_y + ((line_h_phys - gh) * 0.5).max(0.0).floor();
+                                    let glyph_quad: [f32; 4] = [pen_x.round(), glyph_y, gw, gh];
+                                    if Self::quad_intersects_clip(glyph_quad, active_clip) {
+                                        let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                                            PrimKind::GlyphAlpha8,
+                                            0,
+                                            0,
+                                            tail_state.layer_id,
+                                        );
+                                        let glyph_prim: GpuPrimitiveInstance =
+                                            GpuPrimitiveInstance {
+                                                rect: glyph_quad,
+                                                clip_rect: clip_arr,
+                                                color_rgba: text_color_u32,
+                                                aux_color_rgba: 0,
+                                                uv_rect: placement.get_uv_rect(),
+                                                radii_border: [0; 4],
+                                                kind_flags,
+                                                extra_param: 0,
+                                            };
+                                        Self::push_primitive_coalesced(
+                                            batches,
+                                            active_batches,
+                                            &mut tail_state,
+                                            clip_entry,
+                                            glyph_prim,
+                                            false,
+                                            &mut coalesced_merges,
+                                        );
+                                        uploaded_instances += 1;
+                                    } else {
+                                        culled_instances += 1;
+                                    }
+                                }
+                                pen_x += adv + letter_sp;
+                            }
+                        }
+                    } else {
+                        let glyph_count: usize = if text.is_ascii() {
+                            text.as_bytes()
+                                .iter()
+                                .filter(|byte_item: &&u8| **byte_item != b' ')
+                                .count()
+                                .max(1)
+                        } else {
+                            text.chars()
+                                .filter(|char_item: &char| *char_item != ' ')
+                                .count()
+                                .max(1)
+                        };
+                        let text_instance: GpuQuadInstance = GpuQuadInstance {
+                            rect: run_quad,
+                            clip: [
+                                active_clip.get_x(),
+                                active_clip.get_y(),
+                                active_clip.right(),
+                                active_clip.bottom(),
+                            ],
+                            color: style.get_color().to_f32_array(),
+                            secondary_color: [0.0; 4],
+                            radii: [0.0; 4],
+                            stroke_or_blur: style.get_font_size() * scale,
+                            angle_rad: 0.0,
+                            kind: GpuPrimitiveKind::Glyph as u32,
+                            reserved: glyph_count as u32,
+                        };
+                        Self::push_instance_coalesced(
+                            batches,
+                            active_batches,
+                            &mut tail_state,
+                            clip_entry,
+                            text_instance,
+                            &mut coalesced_merges,
+                        );
+                        uploaded_instances += 1;
+                    }
                 }
                 DrawCommand::TextCaret {
                     text_rect,
@@ -1591,12 +1781,21 @@ impl HardwareRenderer {
                 }
             }
         };
+        let _: usize = gpu_glyph_atlas.flush_to_driver(driver);
+        if !blur_passes.is_empty() && driver.supports_backdrop_blur_pass() {
+            let _: usize = driver.execute_dual_kawase_blur_passes(phys_w, phys_h, blur_passes);
+        }
         let active_slice: &[GpuBatch] = &batches[..(*active_batches).min(batches.len())];
         let submitted: usize = driver.submit_batches(phys_w, phys_h, clear_color, active_slice)?;
         *last_fence_id = acquired_fence;
-        let retire_window: u64 = acquired_fence.saturating_sub(2);
-        if retire_window > 0 {
-            let _: usize = resource_ring.complete_fence(retire_window);
+        let hw_done: u64 = completed_gpu_fence();
+        if driver.get_device_handle() != 0 && hw_done > 0 {
+            let _: usize = resource_ring.complete_fence(hw_done.min(acquired_fence));
+        } else {
+            let retire_window: u64 = acquired_fence.saturating_sub(2);
+            if retire_window > 0 {
+                let _: usize = resource_ring.complete_fence(retire_window);
+            }
         }
         *last_submitted_batches = submitted;
         *last_coalesced_merges = coalesced_merges;
@@ -1619,7 +1818,7 @@ impl HardwareRenderer {
         Ok((submitted, pixels))
     }
 
-    /// Appends `instance` in strict draw order into the tail `GpuBatch` when clip-compatible, or opens the next reusable batch slot.
+    /// Converts `instance` into a 64-byte `GpuPrimitiveInstance` and appends it without allocating legacy 96-byte quad storage.
     ///
     /// # Arguments
     ///
@@ -1627,7 +1826,7 @@ impl HardwareRenderer {
     /// - `&mut usize` - Active batch watermark for the current frame.
     /// - `&mut GpuBatchCoalesceState` - Unclipped containment and layer metadata for the active tail batch.
     /// - `GpuClipEntry` - Active physical scissor and corner-free interior safe clip rectangle.
-    /// - `GpuQuadInstance` - Instance data to batch in exact back-to-front order.
+    /// - `GpuQuadInstance` - Instance data compiled into 64-byte `GpuPrimitiveInstance`.
     /// - `&mut usize` - Running counter of cross-clip batch splits avoided by coalescing.
     fn push_instance_coalesced(
         batches: &mut Vec<GpuBatch>,
@@ -1637,12 +1836,44 @@ impl HardwareRenderer {
         instance: GpuQuadInstance,
         coalesced_merges: &mut usize,
     ) {
-        let scissor: Rect = clip_entry.scissor;
         let is_blur: bool = instance.kind == GpuPrimitiveKind::BackdropBlur as u32;
-        let inst_unclipped: bool =
-            !is_blur && Self::quad_inside_rect(instance.rect, clip_entry.safe_inner);
         let base_prim: GpuPrimitiveInstance =
             GpuPrimitiveInstance::from_quad_instance(&instance, 0, tail_state.layer_id);
+        Self::push_primitive_coalesced(
+            batches,
+            active_batches,
+            tail_state,
+            clip_entry,
+            base_prim,
+            is_blur,
+            coalesced_merges,
+        );
+    }
+
+    /// Appends a 64-byte `GpuPrimitiveInstance` directly into the tail `GpuBatch` with zero legacy 96-byte `instances` duplication.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<GpuBatch>` - Persistent batch pool vector.
+    /// - `&mut usize` - Active batch watermark for the current frame.
+    /// - `&mut GpuBatchCoalesceState` - Unclipped containment and layer metadata for the active tail batch.
+    /// - `GpuClipEntry` - Active physical scissor and corner-free interior safe clip rectangle.
+    /// - `GpuPrimitiveInstance` - Tightly packed 64-byte GPU primitive record.
+    /// - `bool` - True when the primitive is a backdrop blur boundary.
+    /// - `&mut usize` - Running counter of cross-clip batch splits avoided by coalescing.
+    fn push_primitive_coalesced(
+        batches: &mut Vec<GpuBatch>,
+        active_batches: &mut usize,
+        tail_state: &mut GpuBatchCoalesceState,
+        clip_entry: GpuClipEntry,
+        base_prim: GpuPrimitiveInstance,
+        is_blur: bool,
+        coalesced_merges: &mut usize,
+    ) {
+        let scissor: Rect = clip_entry.scissor;
+        let quad_rect: [f32; 4] = base_prim.get_rect();
+        let inst_unclipped: bool =
+            !is_blur && Self::quad_inside_rect(quad_rect, clip_entry.safe_inner);
         let prim: GpuPrimitiveInstance = if inst_unclipped {
             base_prim
         } else {
@@ -1651,26 +1882,24 @@ impl HardwareRenderer {
         let count: usize = *active_batches;
         if count > 0 {
             let last: &mut GpuBatch = &mut batches[count - 1];
-            if last.get_instances().len() < MAX_QUADS_PER_BATCH
+            if last.get_primitives().len() < MAX_QUADS_PER_BATCH
                 && last.get_layer_id() == tail_state.layer_id
                 && last.get_scroll_offset() == tail_state.scroll_offset
             {
                 let last_scissor: Rect = last.get_scissor();
                 let blur_boundary: bool = tail_state.has_backdrop_blur || is_blur;
                 if last_scissor == scissor && !blur_boundary {
-                    last.get_mut_instances().push(instance);
                     last.get_mut_primitives().push(prim);
                     tail_state.all_unclipped = tail_state.all_unclipped && inst_unclipped;
-                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
+                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, quad_rect);
                     return;
                 }
                 if !blur_boundary
                     && inst_unclipped
-                    && Self::quad_inside_rect(instance.rect, last_scissor)
+                    && Self::quad_inside_rect(quad_rect, last_scissor)
                 {
-                    last.get_mut_instances().push(instance);
                     last.get_mut_primitives().push(prim);
-                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
+                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, quad_rect);
                     *coalesced_merges += 1;
                     return;
                 }
@@ -1679,10 +1908,9 @@ impl HardwareRenderer {
                     && Self::rect_inside_rect(tail_state.bounds, scissor)
                 {
                     last.set_scissor(scissor);
-                    last.get_mut_instances().push(instance);
                     last.get_mut_primitives().push(prim);
                     tail_state.all_unclipped = inst_unclipped;
-                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, instance.rect);
+                    tail_state.bounds = Self::union_rect_quad(tail_state.bounds, quad_rect);
                     *coalesced_merges += 1;
                     return;
                 }
@@ -1694,7 +1922,6 @@ impl HardwareRenderer {
             slot.set_scroll_offset(tail_state.scroll_offset);
             slot.set_layer_id(tail_state.layer_id);
             slot.get_mut_instances().clear();
-            slot.get_mut_instances().push(instance);
             slot.get_mut_primitives().clear();
             slot.get_mut_primitives().push(prim);
         } else {
@@ -1702,20 +1929,13 @@ impl HardwareRenderer {
             batch.set_scissor(scissor);
             batch.set_scroll_offset(tail_state.scroll_offset);
             batch.set_layer_id(tail_state.layer_id);
-            batch.get_mut_instances().reserve(512);
             batch.get_mut_primitives().reserve(512);
-            batch.get_mut_instances().push(instance);
             batch.get_mut_primitives().push(prim);
             batches.push(batch);
         }
         *active_batches = count + 1;
         tail_state.all_unclipped = inst_unclipped;
         tail_state.has_backdrop_blur = is_blur;
-        tail_state.bounds = Rect::new(
-            instance.rect[0],
-            instance.rect[1],
-            instance.rect[2],
-            instance.rect[3],
-        );
+        tail_state.bounds = Rect::new(quad_rect[0], quad_rect[1], quad_rect[2], quad_rect[3]);
     }
 }

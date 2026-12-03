@@ -76,7 +76,7 @@ pub fn pack_gpu_layout_node_input(
         | ((width_mode & 0x3) << GPU_LAYOUT_WIDTH_MODE_SHIFT)
         | ((height_mode & 0x3) << GPU_LAYOUT_HEIGHT_MODE_SHIFT);
     if (dirty_mask & DIRTY_LAYOUT_PASS_MASK) != 0 {
-        flags_kind |= GPU_LAYOUT_FLAG_DIRTY;
+        flags_kind |= GPU_SOA_FLAG_DIRTY;
     }
     if intrinsic_size.get_width() > 0.0 || intrinsic_size.get_height() > 0.0 {
         flags_kind |= GPU_LAYOUT_FLAG_PREMEASURED_LEAF;

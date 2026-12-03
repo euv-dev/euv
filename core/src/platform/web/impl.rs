@@ -256,11 +256,12 @@ impl WebPlatform {
             web_draw_gl2_direct_batches(
                 gl,
                 prog,
-                gl2_direct_view_loc.as_ref(),
-                gl2_direct_rect_loc.as_ref(),
-                gl2_direct_color_loc.as_ref(),
-                width,
-                height,
+                &WebGl2DirectUniforms {
+                    view_loc: gl2_direct_view_loc.as_ref(),
+                    rect_loc: gl2_direct_rect_loc.as_ref(),
+                    color_loc: gl2_direct_color_loc.as_ref(),
+                },
+                (width, height),
                 clear_color,
                 batches,
             )
@@ -306,7 +307,10 @@ impl WebPlatform {
             WebPresentationMode::Software => WebCanvasContextKind::Canvas2d,
         };
         if rec.get_context_kind() == target_ctx_kind {
-            if target_mode == WebPresentationMode::GpuDirect && rec.gl2_direct_program.is_none() {
+            if target_mode == WebPresentationMode::GpuDirect
+                && rec.gl2_instanced.is_none()
+                && rec.gl2_direct_program.is_none()
+            {
                 return Err(PlatformError::SurfaceError(
                     ERR_WEB_GL2_DIRECT_MISSING.to_string(),
                 ));
@@ -353,6 +357,7 @@ impl WebPlatform {
             canvas: standby_surface.canvas,
             webgpu_ctx: standby_surface.webgpu_ctx,
             gl2: standby_surface.gl2,
+            gl2_instanced: standby_surface.gl2_instanced,
             gl2_direct_program: standby_surface.gl2_direct_program,
             gl2_direct_view_loc: standby_surface.gl2_direct_view_loc,
             gl2_direct_rect_loc: standby_surface.gl2_direct_rect_loc,
@@ -360,6 +365,8 @@ impl WebPlatform {
             gl2_program: standby_surface.gl2_program,
             gl2_texture: standby_surface.gl2_texture,
             gl2_view_loc: standby_surface.gl2_view_loc,
+            gl2_bind_texture_fn: standby_surface.gl2_bind_texture_fn,
+            gl2_max_tex_dim: standby_surface.gl2_max_tex_dim,
             gl2_tex_width: 0,
             gl2_tex_height: 0,
             ctx2d: standby_surface.ctx2d,
@@ -416,11 +423,12 @@ impl WebPlatform {
                     let _: u32 = web_draw_gl2_direct_batches(
                         gl,
                         prog,
-                        standby.gl2_direct_view_loc.as_ref(),
-                        standby.gl2_direct_rect_loc.as_ref(),
-                        standby.gl2_direct_color_loc.as_ref(),
-                        phys_w,
-                        phys_h,
+                        &WebGl2DirectUniforms {
+                            view_loc: standby.gl2_direct_view_loc.as_ref(),
+                            rect_loc: standby.gl2_direct_rect_loc.as_ref(),
+                            color_loc: standby.gl2_direct_color_loc.as_ref(),
+                        },
+                        (phys_w, phys_h),
                         clear_color,
                         slice,
                     );
@@ -443,7 +451,9 @@ impl WebPlatform {
                         active_canvas_generation: standby.generation,
                         canvas: Some(standby.canvas.clone()),
                         webgpu_ctx: None,
+                        webgpu_available: false,
                         gl2: standby.gl2.clone(),
+                        gl2_instanced: None,
                         gl2_direct_program: None,
                         gl2_direct_view_loc: None,
                         gl2_direct_rect_loc: None,
@@ -451,6 +461,8 @@ impl WebPlatform {
                         gl2_program: standby.gl2_program.clone(),
                         gl2_texture: standby.gl2_texture.clone(),
                         gl2_view_loc: standby.gl2_view_loc.clone(),
+                        gl2_bind_texture_fn: standby.gl2_bind_texture_fn.clone(),
+                        gl2_max_tex_dim: standby.gl2_max_tex_dim,
                         gl2_tex_width: standby.gl2_tex_width,
                         gl2_tex_height: standby.gl2_tex_height,
                         ctx2d: None,
@@ -569,6 +581,7 @@ impl WebPlatform {
         rec.set_active_canvas_generation(standby.generation);
         rec.webgpu_ctx = standby.webgpu_ctx;
         rec.gl2 = standby.gl2;
+        rec.gl2_instanced = standby.gl2_instanced;
         rec.gl2_direct_program = standby.gl2_direct_program;
         rec.gl2_direct_view_loc = standby.gl2_direct_view_loc;
         rec.gl2_direct_rect_loc = standby.gl2_direct_rect_loc;
@@ -576,6 +589,8 @@ impl WebPlatform {
         rec.gl2_program = standby.gl2_program;
         rec.gl2_texture = standby.gl2_texture;
         rec.gl2_view_loc = standby.gl2_view_loc;
+        rec.gl2_bind_texture_fn = standby.gl2_bind_texture_fn;
+        rec.set_gl2_max_tex_dim(standby.gl2_max_tex_dim);
         rec.set_gl2_tex_width(standby.gl2_tex_width);
         rec.set_gl2_tex_height(standby.gl2_tex_height);
         rec.ctx2d = standby.ctx2d;
@@ -759,10 +774,8 @@ impl WindowController for WebPlatform {
                 }
                 rec.get_mut_config().set_width(span_width);
                 rec.get_mut_config().set_height(height_val);
-                rec.get_mut_state()
-                    .set_logical_width((phys_w as f32) / live_dpr);
-                rec.get_mut_state()
-                    .set_logical_height((phys_h as f32) / live_dpr);
+                rec.get_mut_state().set_logical_width(css_w as f32);
+                rec.get_mut_state().set_logical_height(css_h as f32);
                 rec.get_mut_state().set_physical_width(phys_w);
                 rec.get_mut_state().set_physical_height(phys_h);
                 self.sync_safe_area();
@@ -944,7 +957,9 @@ impl PlatformBackend for WebPlatform {
                 active_canvas_generation: 1,
                 canvas: Some(surface.canvas),
                 webgpu_ctx: surface.webgpu_ctx,
+                webgpu_available: surface.webgpu_available,
                 gl2: surface.gl2,
+                gl2_instanced: surface.gl2_instanced,
                 gl2_direct_program: surface.gl2_direct_program,
                 gl2_direct_view_loc: surface.gl2_direct_view_loc,
                 gl2_direct_rect_loc: surface.gl2_direct_rect_loc,
@@ -952,6 +967,8 @@ impl PlatformBackend for WebPlatform {
                 gl2_program: surface.gl2_program,
                 gl2_texture: surface.gl2_texture,
                 gl2_view_loc: surface.gl2_view_loc,
+                gl2_bind_texture_fn: surface.gl2_bind_texture_fn,
+                gl2_max_tex_dim: surface.gl2_max_tex_dim,
                 gl2_tex_width: 0,
                 gl2_tex_height: 0,
                 ctx2d: surface.ctx2d,
@@ -1169,8 +1186,89 @@ impl PlatformBackend for WebPlatform {
             rec.set_presentation_mode(WebPresentationMode::Software);
             rec.set_cpu_mirror_active(true);
             rec.set_last_telemetry(tel);
+            return Ok(());
+        }
+        let fb_w: u32 = framebuffer.get_width().max(1);
+        let fb_h: u32 = framebuffer.get_height().max(1);
+        let handoff_gen: u64 = rec.get_active_canvas_generation().wrapping_add(1);
+        let _: bool = self.begin_canvas_handoff(id, WebPresentationMode::Software)?;
+        let warmed: bool = self.prewarm_standby_canvas(
+            id,
+            Some(framebuffer),
+            None,
+            COLOR_TRANSPARENT,
+            handoff_gen,
+        )?;
+        if warmed {
+            let _: bool =
+                self.commit_canvas_handoff_at_frame_boundary(id, fb_w, fb_h, handoff_gen)?;
         }
         Ok(())
+    }
+
+    /// Presents compiled 64-byte GPU batches directly via WebGL2 `gl.draw_arrays_instanced` uber-shader with incremental glyph/image atlases, falling back cleanly when backdrop blur or tiled Canvas2D is required.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    /// - `WindowId` - Window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU frame payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - WebGL2 direct instanced presentation receipt.
+    fn present_gpu_frame(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        if !submission.get_blur_passes().is_empty() {
+            return Ok(GpuPresentReceipt::unsupported());
+        }
+        if let Some(rec) = self.get_mut_windows().get_mut(&id)
+            && let Some((draw_calls, drawn_primitives)) =
+                web_draw_gl2_instanced_submission(rec, submission)?
+        {
+            let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
+            tel.set_mode(WebPresentationMode::GpuDirect);
+            tel.set_cpu_mirror_active(false);
+            tel.set_upload_bytes(0);
+            tel.set_primitive_count(drawn_primitives);
+            tel.set_present_timing_source(WebPresentTimingSource::SubmissionProxy);
+            tel.set_active_canvas_generation(rec.get_active_canvas_generation());
+            rec.set_presentation_mode(WebPresentationMode::GpuDirect);
+            rec.set_cpu_mirror_active(false);
+            rec.set_last_telemetry(tel);
+            return Ok(GpuPresentReceipt::new(
+                true,
+                draw_calls.max(1),
+                drawn_primitives as usize,
+                0,
+                0,
+                false,
+            ));
+        }
+        let batches: &[GpuBatch] = submission.get_batches().as_slice();
+        if !web_batches_support_gl2_direct(batches) {
+            return Ok(GpuPresentReceipt::unsupported());
+        }
+        match self.present_gl2_direct_batches(
+            id,
+            submission.get_width(),
+            submission.get_height(),
+            submission.get_clear_color(),
+            batches,
+        ) {
+            Ok(tel) => Ok(GpuPresentReceipt::new(
+                true,
+                batches.len(),
+                tel.get_primitive_count() as usize,
+                0,
+                0,
+                false,
+            )),
+            Err(_) => Ok(GpuPresentReceipt::unsupported()),
+        }
     }
 
     /// Reads cached clipboard text.

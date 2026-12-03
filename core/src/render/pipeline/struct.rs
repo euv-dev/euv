@@ -29,6 +29,12 @@ pub struct FrameRenderParams {
     /// Damaged screen region requiring rasterization.
     #[get(type(copy))]
     pub(crate) damage: DamageRegion,
+    /// Optional authoritative physical surface width in pixels (`0` derives from `viewport.width * scale_factor`).
+    #[get(type(copy))]
+    pub(crate) physical_width: u32,
+    /// Optional authoritative physical surface height in pixels (`0` derives from `viewport.height * scale_factor`).
+    #[get(type(copy))]
+    pub(crate) physical_height: u32,
 }
 
 /// Unified single-backend rendering facade orchestrating lazy Software, Hardware, and Hybrid execution.
@@ -116,4 +122,13 @@ pub struct Renderer {
     /// Truthful per-frame observability snapshot from the most recent rendered or skipped frame.
     #[get(type(copy))]
     pub(crate) last_adaptive_metrics: AdaptiveFrameMetrics,
+    /// Closed-loop EWMA execution lane router (`CpuSerial` / `CpuParallel` / `GpuCompute` / `MixedCoExec`).
+    pub(crate) execution_router: AdaptiveExecutionRouter,
+    /// Unified render-graph scheduler coordinating Pass 0..4, dirty-span uploads, and incremental atlas sync.
+    pub(crate) render_graph: RenderGraph,
+    /// Last active DPI scale bits used to detect exact scale changes for `GlyphAtlas::invalidate_for_render_params`.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_scale_bits: u32,
 }

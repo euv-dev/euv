@@ -86,7 +86,7 @@ pub struct DirtyBufferSpan {
     pub(crate) byte_len: usize,
 }
 
-/// Reusable dirty-range coalescer merging overlapping or near-adjacent spans within `merge_gap_bytes`.
+/// Reusable dirty-range coalescer and retained primitive diff buffer merging spans within `merge_gap_bytes`.
 #[derive(Clone, Data, Debug, PartialEq)]
 pub struct DirtySpanCoalescer {
     /// Maximum inter-span byte gap bridged when coalescing (`DIRTY_SPAN_MERGE_GAP_BYTES` by default).
@@ -99,6 +99,20 @@ pub struct DirtySpanCoalescer {
     /// Whether `pending` contains uncoalesced entries requiring a merge pass.
     #[get(type(copy))]
     pub(crate) needs_coalesce: bool,
+    /// Retained previous-frame primitive stream used to detect changed primitive slots.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) retained_primitives: Vec<GpuPrimitiveInstance>,
+    /// Coalesced dirty bytes uploaded in the most recent primitive diff frame.
+    #[get(type(copy))]
+    pub(crate) last_dirty_bytes: usize,
+    /// Full-frame primitive byte size in the most recent primitive diff frame.
+    #[get(type(copy))]
+    pub(crate) last_full_bytes: usize,
+    /// Cumulative bytes saved across all frames by incremental dirty-span flushing.
+    #[get(type(copy))]
+    pub(crate) cumulative_bytes_saved: u64,
 }
 
 /// Level-contiguous Breadth-First Search (BFS) topology consumed identically by parallel CPU layout and GPU compute shaders.

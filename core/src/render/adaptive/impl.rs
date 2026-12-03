@@ -2056,3 +2056,455 @@ impl AdaptiveRenderRouter {
         streak_candidate
     }
 }
+
+/// Default EWMA-calibrated cost model baselines matching Apple Silicon / modern desktop profiles.
+impl Default for ExecutionCostModel {
+    /// Creates calibrated default microsecond cost parameters with `ewma_alpha = 0.15`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `ExecutionCostModel`.
+    fn default() -> Self {
+        Self {
+            c_node_us: 0.18,
+            c_text_us: 1.20,
+            c_pack_us: 0.06,
+            tau_sched_us: 22.0,
+            tau_disp_us: 85.0,
+            tau_lvl_us: 6.5,
+            g_node_us: 0.015,
+            bw_up_bytes_per_us: 16_000.0,
+            tau_merge_us: 12.0,
+            ewma_alpha: EXEC_EWMA_ALPHA,
+            observed_samples: 0,
+        }
+    }
+}
+
+/// Analytical cost evaluation and online EWMA calibration for `ExecutionCostModel`.
+impl ExecutionCostModel {
+    /// Computes the Amdahl-bounded parallel speedup factor `S_par(n, W)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of independent work items (`N`).
+    /// - `usize` - Available worker threads (`W`).
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Effective parallel speedup factor `>= 1.0`.
+    #[must_use]
+    pub fn parallel_speedup(item_count: usize, worker_threads: usize) -> f64 {
+        let workers: f64 = (worker_threads.max(1)) as f64;
+        if workers <= 1.0 || item_count <= 32 {
+            return 1.0;
+        }
+        let work_cap: f64 = ((item_count as f64) / 32.0).max(1.0);
+        let eff_workers: f64 = workers.min(work_cap).max(1.0);
+        let serial_fraction: f64 = 0.12;
+        (1.0 / (serial_fraction + (1.0 - serial_fraction) / eff_workers)).max(1.0)
+    }
+
+    /// Evaluates predicted execution costs in microseconds across all 4 `ExecutionLane` modes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExecutionWorkloadFeatures` - Current frame scene workload features.
+    ///
+    /// # Returns
+    ///
+    /// - `ExecutionCostEstimate` - Predicted microsecond costs and optimal eligible lane.
+    #[must_use]
+    pub fn estimate(&self, workload: ExecutionWorkloadFeatures) -> ExecutionCostEstimate {
+        let nd: f64 = workload.get_dirty_nodes() as f64;
+        let nv: f64 = workload.get_visible_nodes() as f64;
+        let depth: f64 = (workload.get_tree_depth().max(1)) as f64;
+        let ns: f64 = workload.get_gpu_eligible_nodes() as f64;
+        let chrome_n: f64 = workload.get_cpu_chrome_nodes() as f64;
+        let b_delta: f64 = workload.get_dirty_upload_bytes() as f64;
+        let text_ratio: f64 = workload.get_wrapping_text_ratio().clamp(0.0, 1.0);
+        let workers: usize = workload.get_worker_threads().max(1);
+        let per_dirty_us: f64 = self.get_c_node_us() + text_ratio * self.get_c_text_us();
+        let cpu_serial_us: f64 = nd * per_dirty_us + nv * self.get_c_pack_us();
+        let s_dirty: f64 = Self::parallel_speedup(workload.get_dirty_nodes(), workers);
+        let s_vis: f64 = Self::parallel_speedup(workload.get_visible_nodes(), workers);
+        let cpu_parallel_us: f64 = if workers > 1 {
+            self.get_tau_sched_us()
+                + (nd * per_dirty_us) / s_dirty
+                + (nv * self.get_c_pack_us()) / s_vis
+        } else {
+            f64::INFINITY
+        };
+        let gpu_allowed: bool = workload.get_gpu_compute_available()
+            && !workload.get_thermal_throttled()
+            && workload.get_gpu_eligible_nodes() > 0;
+        let bw: f64 = self.get_bw_up_bytes_per_us().max(64.0);
+        let gpu_compute_us: f64 =
+            if gpu_allowed && (workload.get_cpu_chrome_nodes() == 0 || ns >= nd) {
+                self.get_tau_disp_us()
+                    + depth * self.get_tau_lvl_us()
+                    + ns * self.get_g_node_us()
+                    + b_delta / bw
+            } else {
+                f64::INFINITY
+            };
+        let mixed_coexec_us: f64 = if gpu_allowed && workload.get_cpu_chrome_nodes() > 0 {
+            let s_chrome: f64 = Self::parallel_speedup(workload.get_cpu_chrome_nodes(), workers);
+            let cpu_chrome_us: f64 = if workers > 1 && workload.get_cpu_chrome_nodes() > 64 {
+                self.get_tau_sched_us() + (chrome_n * per_dirty_us) / s_chrome
+            } else {
+                chrome_n * per_dirty_us
+            };
+            let gpu_sub_us: f64 = self.get_tau_disp_us()
+                + depth * self.get_tau_lvl_us()
+                + ns * self.get_g_node_us()
+                + b_delta / bw;
+            cpu_chrome_us.max(gpu_sub_us) + self.get_tau_merge_us()
+        } else {
+            f64::INFINITY
+        };
+        let mut best_lane: ExecutionLane = ExecutionLane::CpuSerial;
+        let mut best_cost: f64 = cpu_serial_us;
+        if cpu_parallel_us < best_cost {
+            best_cost = cpu_parallel_us;
+            best_lane = ExecutionLane::CpuParallel;
+        }
+        if gpu_compute_us < best_cost {
+            best_cost = gpu_compute_us;
+            best_lane = ExecutionLane::GpuCompute;
+        }
+        if mixed_coexec_us < best_cost {
+            best_lane = ExecutionLane::MixedCoExec;
+        }
+        ExecutionCostEstimate {
+            cpu_serial_us,
+            cpu_parallel_us,
+            gpu_compute_us,
+            mixed_coexec_us,
+            optimal_lane: best_lane,
+        }
+    }
+
+    /// Returns the estimated cost in microseconds for a specific `lane`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExecutionCostEstimate` - Precomputed 4-lane cost estimate.
+    /// - `ExecutionLane` - Lane to query.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Predicted execution duration in microseconds.
+    #[must_use]
+    pub fn cost_for_lane(estimate: ExecutionCostEstimate, lane: ExecutionLane) -> f64 {
+        match lane {
+            ExecutionLane::CpuSerial => estimate.get_cpu_serial_us(),
+            ExecutionLane::CpuParallel => estimate.get_cpu_parallel_us(),
+            ExecutionLane::GpuCompute => estimate.get_gpu_compute_us(),
+            ExecutionLane::MixedCoExec => estimate.get_mixed_coexec_us(),
+        }
+    }
+
+    /// Assimilates an observed frame execution measurement using EWMA smoothing (`alpha = 0.15`).
+    ///
+    /// # Arguments
+    ///
+    /// - `ExecutionLane` - Lane that actually executed.
+    /// - `f64` - Observed CPU execution duration in microseconds.
+    /// - `f64` - Observed GPU compute duration in microseconds.
+    /// - `ExecutionWorkloadFeatures` - Workload metrics for the observed frame.
+    pub fn assimilate_ewma(
+        &mut self,
+        lane: ExecutionLane,
+        observed_cpu_us: f64,
+        observed_gpu_compute_us: f64,
+        workload: ExecutionWorkloadFeatures,
+    ) {
+        let alpha: f64 = self.get_ewma_alpha().clamp(0.01, 0.5);
+        match lane {
+            ExecutionLane::CpuSerial | ExecutionLane::CpuParallel => {
+                if observed_cpu_us.is_finite()
+                    && observed_cpu_us > 0.0
+                    && workload.get_dirty_nodes() > 0
+                {
+                    let eff_div: f64 = if lane == ExecutionLane::CpuParallel {
+                        Self::parallel_speedup(
+                            workload.get_dirty_nodes(),
+                            workload.get_worker_threads().max(1),
+                        )
+                    } else {
+                        1.0
+                    };
+                    let implied_per_node: f64 = ((observed_cpu_us * eff_div)
+                        / (workload.get_dirty_nodes() as f64))
+                        .clamp(0.02, 50.0);
+                    let blended: f64 =
+                        (1.0 - alpha) * self.get_c_node_us() + alpha * implied_per_node;
+                    self.set_c_node_us(blended);
+                }
+            }
+            ExecutionLane::GpuCompute | ExecutionLane::MixedCoExec => {
+                if observed_gpu_compute_us.is_finite()
+                    && observed_gpu_compute_us > 0.0
+                    && workload.get_gpu_eligible_nodes() > 0
+                {
+                    let depth_us: f64 =
+                        (workload.get_tree_depth().max(1) as f64) * self.get_tau_lvl_us();
+                    let net_alu: f64 = (observed_gpu_compute_us - depth_us).max(1.0);
+                    let implied_g_node: f64 =
+                        (net_alu / (workload.get_gpu_eligible_nodes() as f64)).clamp(0.001, 5.0);
+                    let blended: f64 =
+                        (1.0 - alpha) * self.get_g_node_us() + alpha * implied_g_node;
+                    self.set_g_node_us(blended);
+                }
+            }
+        }
+        self.set_observed_samples(self.get_observed_samples().wrapping_add(1));
+    }
+}
+
+/// Default `AdaptiveExecutionRouter` starting conservatively in `ExecutionLane::CpuSerial`.
+impl Default for AdaptiveExecutionRouter {
+    /// Creates an `AdaptiveExecutionRouter` with calibrated EWMA defaults.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `AdaptiveExecutionRouter`.
+    fn default() -> Self {
+        Self {
+            active_lane: ExecutionLane::CpuSerial,
+            cost_model: ExecutionCostModel::default(),
+            streak_lane: ExecutionLane::CpuSerial,
+            streak_count: 0,
+            last_switch_ms: 0,
+            has_switched: false,
+            backoff_until_ms: 0,
+            backoff_level: 0,
+            pre_switch_baseline_us: 0.0,
+            awaiting_post_switch_check: false,
+            consecutive_deadline_misses: 0,
+            total_switches: 0,
+            total_failovers: 0,
+            total_regressions: 0,
+            last_observed_cpu_us: 0.0,
+            last_observed_gpu_compute_us: 0.0,
+            last_observed_gpu_render_us: 0.0,
+        }
+    }
+}
+
+/// Hysteresis-gated lane evaluation, headroom probing, EWMA updates, and fault failover for `AdaptiveExecutionRouter`.
+impl AdaptiveExecutionRouter {
+    /// Returns `true` when background lane probing is permitted (`> 35%` frame headroom OR `>= 3` consecutive deadline misses).
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Recent active frame duration in milliseconds.
+    /// - `f64` - Target display frame interval in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when probing is allowed without risking stutter.
+    #[must_use]
+    pub fn can_probe(&self, recent_frame_ms: f64, target_interval_ms: f64) -> bool {
+        if self.get_consecutive_deadline_misses() >= EXEC_PROBE_MISS_STREAK {
+            return true;
+        }
+        if !target_interval_ms.is_finite() || target_interval_ms <= 0.0 {
+            return false;
+        }
+        let headroom_ratio: f64 =
+            (target_interval_ms - recent_frame_ms.max(0.0)) / target_interval_ms;
+        headroom_ratio > EXEC_PROBE_HEADROOM_RATIO
+    }
+
+    /// Evaluates `workload` at monotonic timestamp `now_ms`, applying 15% gain, 5-streak, 300ms dwell, backoff, and immediate failover.
+    ///
+    /// # Arguments
+    ///
+    /// - `ExecutionWorkloadFeatures` - Current frame scene workload features.
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `ExecutionRouterDecision` - Active execution lane and full cost-model telemetry.
+    pub fn evaluate(
+        &mut self,
+        workload: ExecutionWorkloadFeatures,
+        now_ms: u64,
+    ) -> ExecutionRouterDecision {
+        let estimate: ExecutionCostEstimate = self.get_cost_model().estimate(workload);
+        let active: ExecutionLane = self.get_active_lane();
+        let active_gpu_lane: bool = matches!(
+            active,
+            ExecutionLane::GpuCompute | ExecutionLane::MixedCoExec
+        );
+        if active_gpu_lane
+            && (!workload.get_gpu_compute_available() || workload.get_thermal_throttled())
+        {
+            let fallback_lane: ExecutionLane = if workload.get_worker_threads() > 1 {
+                ExecutionLane::CpuParallel
+            } else {
+                ExecutionLane::CpuSerial
+            };
+            self.set_active_lane(fallback_lane);
+            self.set_streak_lane(fallback_lane);
+            self.set_streak_count(0);
+            self.set_last_switch_ms(now_ms);
+            self.set_has_switched(true);
+            self.set_awaiting_post_switch_check(false);
+            self.set_total_failovers(self.get_total_failovers().wrapping_add(1));
+            return ExecutionRouterDecision {
+                active_lane: fallback_lane,
+                best_candidate_lane: estimate.get_optimal_lane(),
+                switched: true,
+                fault_failover: true,
+                estimate,
+                candidate_streak: 0,
+            };
+        }
+        let best_lane: ExecutionLane = estimate.get_optimal_lane();
+        let active_cost: f64 = ExecutionCostModel::cost_for_lane(estimate, active);
+        let best_cost: f64 = ExecutionCostModel::cost_for_lane(estimate, best_lane);
+        let clears_gain_threshold: bool = best_lane != active
+            && best_cost.is_finite()
+            && (!active_cost.is_finite() || best_cost < EXEC_SWITCH_GAIN_RATIO * active_cost);
+        if !clears_gain_threshold {
+            self.set_streak_lane(active);
+            self.set_streak_count(0);
+            return ExecutionRouterDecision {
+                active_lane: active,
+                best_candidate_lane: best_lane,
+                switched: false,
+                fault_failover: false,
+                estimate,
+                candidate_streak: 0,
+            };
+        }
+        if self.get_streak_lane() == best_lane {
+            self.set_streak_count(self.get_streak_count().saturating_add(1));
+        } else {
+            self.set_streak_lane(best_lane);
+            self.set_streak_count(1);
+        }
+        let streak_now: u32 = self.get_streak_count();
+        let dwell_elapsed: bool = !self.get_has_switched()
+            || now_ms.saturating_sub(self.get_last_switch_ms()) >= EXEC_MIN_DWELL_MS;
+        let backoff_clear: bool = now_ms >= self.get_backoff_until_ms();
+        if streak_now >= EXEC_REQUIRED_STREAK && dwell_elapsed && backoff_clear {
+            self.set_pre_switch_baseline_us(if active_cost.is_finite() {
+                active_cost
+            } else {
+                self.get_last_observed_cpu_us()
+            });
+            self.set_active_lane(best_lane);
+            self.set_streak_lane(best_lane);
+            self.set_streak_count(0);
+            self.set_last_switch_ms(now_ms);
+            self.set_has_switched(true);
+            self.set_awaiting_post_switch_check(true);
+            self.set_total_switches(self.get_total_switches().wrapping_add(1));
+            return ExecutionRouterDecision {
+                active_lane: best_lane,
+                best_candidate_lane: best_lane,
+                switched: true,
+                fault_failover: false,
+                estimate,
+                candidate_streak: 0,
+            };
+        }
+        ExecutionRouterDecision {
+            active_lane: active,
+            best_candidate_lane: best_lane,
+            switched: false,
+            fault_failover: false,
+            estimate,
+            candidate_streak: streak_now,
+        }
+    }
+
+    /// Assimilates real CPU and GPU timing observations (`LAST_GPU_COMPUTE_NS`/`LAST_GPU_RENDER_NS`), triggering `1s -> 2s -> 4s` backoff on regression.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Observed CPU execution time in microseconds.
+    /// - `u64` - Observed GPU compute time in nanoseconds.
+    /// - `u64` - Observed GPU render time in nanoseconds.
+    /// - `ExecutionWorkloadFeatures` - Workload features from the observed frame.
+    /// - `bool` - True when the observed frame missed its display deadline.
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    pub fn observe_frame(
+        &mut self,
+        observed_cpu_us: f64,
+        observed_gpu_compute_ns: u64,
+        observed_gpu_render_ns: u64,
+        workload: ExecutionWorkloadFeatures,
+        missed_deadline: bool,
+        now_ms: u64,
+    ) {
+        let gpu_comp_us: f64 = (observed_gpu_compute_ns as f64) * 0.001;
+        let gpu_rend_us: f64 = (observed_gpu_render_ns as f64) * 0.001;
+        self.set_last_observed_cpu_us(observed_cpu_us);
+        self.set_last_observed_gpu_compute_us(gpu_comp_us);
+        self.set_last_observed_gpu_render_us(gpu_rend_us);
+        if missed_deadline {
+            self.set_consecutive_deadline_misses(
+                self.get_consecutive_deadline_misses().saturating_add(1),
+            );
+        } else {
+            self.set_consecutive_deadline_misses(0);
+        }
+        let active: ExecutionLane = self.get_active_lane();
+        self.get_mut_cost_model()
+            .assimilate_ewma(active, observed_cpu_us, gpu_comp_us, workload);
+        if self.get_awaiting_post_switch_check() {
+            self.set_awaiting_post_switch_check(false);
+            let measured_us: f64 = match active {
+                ExecutionLane::CpuSerial | ExecutionLane::CpuParallel => observed_cpu_us,
+                ExecutionLane::GpuCompute => gpu_comp_us.max(observed_cpu_us),
+                ExecutionLane::MixedCoExec => observed_cpu_us.max(gpu_comp_us),
+            };
+            let baseline: f64 = self.get_pre_switch_baseline_us();
+            if baseline > 0.0 && measured_us > baseline * 1.10 {
+                let next_level: u32 = self.get_backoff_level().min(2);
+                let shift: u32 = next_level;
+                let backoff_ms: u64 = (EXEC_BACKOFF_BASE_MS << shift).min(EXEC_BACKOFF_MAX_MS);
+                self.set_backoff_until_ms(now_ms.saturating_add(backoff_ms));
+                self.set_backoff_level(next_level.saturating_add(1).min(2));
+                self.set_total_regressions(self.get_total_regressions().wrapping_add(1));
+            } else {
+                self.set_backoff_level(0);
+            }
+        }
+    }
+
+    /// Triggers an immediate non-hysteresis failover off GPU lanes upon hardware `DeviceLost` or thermal fault.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Available CPU worker threads (`>= 1`).
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `ExecutionLane` - Newly active safe CPU execution lane.
+    pub fn trigger_gpu_fault_failover(
+        &mut self,
+        worker_threads: usize,
+        now_ms: u64,
+    ) -> ExecutionLane {
+        let fallback_lane: ExecutionLane = if worker_threads > 1 {
+            ExecutionLane::CpuParallel
+        } else {
+            ExecutionLane::CpuSerial
+        };
+        self.set_active_lane(fallback_lane);
+        self.set_streak_lane(fallback_lane);
+        self.set_streak_count(0);
+        self.set_last_switch_ms(now_ms);
+        self.set_has_switched(true);
+        self.set_awaiting_post_switch_check(false);
+        self.set_total_failovers(self.get_total_failovers().wrapping_add(1));
+        fallback_lane
+    }
+}

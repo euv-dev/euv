@@ -184,3 +184,20 @@ pub enum AdaptiveDecisionKind {
     /// Short candidate probe authorized during idle or explicit frame headroom.
     ProbeStarted,
 }
+
+/// Closed-loop CPU/GPU layout and primitive emission execution lane selected by `AdaptiveExecutionRouter`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionLane {
+    /// Single-threaded CPU layout + direct packing (fastest for small/sparse scenes under dispatch break-even).
+    #[default]
+    CpuSerial,
+    /// Multi-threaded work-stealing CPU layout + parallel packing (fastest for medium scenes or text-heavy UIs).
+    CpuParallel,
+    /// Full Pass 0 GPU compute layout + zero-readback indirect draw (fastest for large homogeneous grids/lists/charts).
+    GpuCompute,
+    /// Simultaneous CPU chrome/text layout co-executing alongside GPU compute layout subtrees.
+    MixedCoExec,
+}

@@ -411,6 +411,10 @@ pub(crate) const MTL_SEL_SET_DRAWABLE_SIZE: &str = "setDrawableSize:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_RESPONDS_TO_SEL: &str = "respondsToSelector:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_FRAGMENT_BYTES: &str = "setFragmentBytes:length:atIndex:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_VIEWPORT: &str = "setViewport:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_COMMIT: &str = "commit\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_RELEASE: &str = "release\0";

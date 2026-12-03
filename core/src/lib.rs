@@ -79,7 +79,7 @@ use std::{
     path::{Path, PathBuf},
     ptr::{drop_in_place, null_mut},
     rc::Rc,
-    slice::from_raw_parts_mut,
+    slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
@@ -90,7 +90,6 @@ use std::{
     hint::spin_loop,
     io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    slice::from_raw_parts,
     str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     thread::{Builder, JoinHandle, available_parallelism, current, sleep},
@@ -117,6 +116,7 @@ use {
     web_sys::{
         CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,
         HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
-        WebGl2RenderingContext, WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
+        WebGl2RenderingContext, WebGlBuffer, WebGlProgram, WebGlShader, WebGlUniformLocation,
+        WebGlVertexArrayObject, Window, window,
     },
 };

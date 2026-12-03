@@ -197,12 +197,12 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_culled_instances: usize,
-    /// Number of `GpuQuadInstance` records uploaded in the latest frame.
+    /// Number of 64-byte `GpuPrimitiveInstance` records uploaded in the latest frame.
     #[get(type(copy))]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_uploaded_instances: usize,
-    /// Total instance payload bytes uploaded in the latest frame (`last_uploaded_instances * GPU_QUAD_INSTANCE_BYTES`).
+    /// Total instance payload bytes uploaded in the latest frame (`last_uploaded_instances * GPU_PRIMITIVE_INSTANCE_BYTES`).
     #[get(type(copy))]
     #[get_mut(skip)]
     #[set(skip)]
@@ -252,4 +252,9 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_uploaded_primitive_bytes: usize,
+    /// Persistent incremental R8 glyph atlas synchronized via dirty sub-rect uploads to GPU texture slot 0.
+    pub(crate) gpu_glyph_atlas: IncrementalGpuGlyphAtlas,
+    /// When `true` (enabled in direct GPU mode), expands `DrawCommand::TextRun` into per-glyph UV-mapped `PrimKind::GlyphAlpha8` quads.
+    #[get(type(copy))]
+    pub(crate) per_glyph_atlas: bool,
 }

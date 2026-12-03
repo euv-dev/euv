@@ -180,6 +180,7 @@ impl Default for IosPlatform {
             refresh_rate_hz: hz,
             pump_paused: false,
             cached_color_space: 0,
+            metal_driver: None,
             present_telemetry: IosPresentTelemetry::for_host(
                 MobilePresentPath::GpuDirect,
                 hz,
@@ -415,13 +416,15 @@ impl WindowController for IosPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let scale: f32 = rec.get_state().get_scale_factor();
+                let scale: f32 = rec.get_state().get_scale_factor().clamp(0.25, 16.0);
+                let phys_w: u32 = ((width.max(1) as f32) * scale).round().max(1.0) as u32;
+                let phys_h: u32 = ((height.max(1) as f32) * scale).round().max(1.0) as u32;
+                let layer_ptr: usize = rec.get_metal_layer();
+                ios_sync_metal_layer_metrics(layer_ptr, phys_w, phys_h, scale);
                 rec.get_mut_state().set_logical_width(width.max(1) as f32);
                 rec.get_mut_state().set_logical_height(height.max(1) as f32);
-                rec.get_mut_state()
-                    .set_physical_width(((width.max(1) as f32) * scale).round() as u32);
-                rec.get_mut_state()
-                    .set_physical_height(((height.max(1) as f32) * scale).round() as u32);
+                rec.get_mut_state().set_physical_width(phys_w);
+                rec.get_mut_state().set_physical_height(phys_h);
                 Ok(())
             }
             WindowCommand::SetStatusBarStyle(id, style) => {
@@ -532,6 +535,12 @@ impl PlatformBackend for IosPlatform {
         let hz: f32 = ios_display_refresh_rate_hz();
         self.set_refresh_rate_hz(hz);
         let mut state: WindowState = WindowState::from_config(id, config, scale);
+        ios_sync_metal_layer_metrics(
+            metal_layer,
+            state.get_physical_width(),
+            state.get_physical_height(),
+            scale,
+        );
         state
             .get_mut_display()
             .set_refresh_rate_hz(hz.round() as u32);
@@ -661,6 +670,140 @@ impl PlatformBackend for IosPlatform {
             self.set_cached_color_space(color_space);
         }
         ios_present_cg_image(layer_ptr, color_space, framebuffer)
+    }
+
+    /// Presents compiled 64-byte GPU primitive batches directly onto the UIKit `CAMetalLayer` via `NativeGpuDriver`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS/iPadOS platform backend.
+    /// - `WindowId` - Window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU batches, blur passes, and incremental atlas uploads.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Direct Metal presentation receipt.
+    fn present_gpu_frame(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        let layer_ptr: usize = self
+            .get_windows()
+            .get(&id)
+            .map(IosWindowRecord::get_metal_layer)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if layer_ptr == 0 {
+            return Ok(GpuPresentReceipt::unsupported());
+        }
+        ios_sync_metal_layer_metrics(
+            layer_ptr,
+            submission.get_width(),
+            submission.get_height(),
+            submission.get_scale_factor(),
+        );
+        let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
+            let Self { metal_driver, .. } = self;
+            if let Some(existing) = metal_driver.clone() {
+                existing
+            } else {
+                let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+                if drv.get_device_handle() == 0 || drv.get_pipeline_handle() == 0 {
+                    return Ok(GpuPresentReceipt::unsupported());
+                }
+                drv.attach_metal_layer(layer_ptr);
+                let created: Arc<Mutex<NativeGpuDriver>> = Arc::new(Mutex::new(drv));
+                *metal_driver = Some(created.clone());
+                created
+            }
+        };
+        let (draw_calls, presented_ns, exec_ns): (usize, u64, u64) = match driver_arc.lock() {
+            Ok(mut drv) => {
+                if drv.get_surface_layer_handle() != layer_ptr {
+                    drv.attach_metal_layer(layer_ptr);
+                }
+                if let Some(atlas) = submission.glyph_atlas_r8_ref()
+                    && atlas.get_width() > 0
+                    && atlas.get_height() > 0
+                {
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let stride: usize = atlas_w as usize;
+                    let pixels: &[u8] = atlas.get_pixels().as_slice();
+                    if submission.get_glyph_dirty_rects().is_empty() {
+                        let _: bool = drv.upload_texture_dirty_rect(
+                            GpuAtlasPixelFormat::R8Unorm,
+                            0,
+                            (atlas_w, atlas_h),
+                            (0, 0, atlas_w, atlas_h),
+                            pixels,
+                            stride,
+                        );
+                    } else {
+                        for rect in submission.get_glyph_dirty_rects().iter() {
+                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                                let off: usize = (clamped.get_y() as usize)
+                                    .saturating_mul(stride)
+                                    .saturating_add(clamped.get_x() as usize);
+                                if off < pixels.len() {
+                                    let _: bool = drv.upload_texture_dirty_rect(
+                                        GpuAtlasPixelFormat::R8Unorm,
+                                        0,
+                                        (atlas_w, atlas_h),
+                                        (
+                                            clamped.get_x(),
+                                            clamped.get_y(),
+                                            clamped.get_width(),
+                                            clamped.get_height(),
+                                        ),
+                                        &pixels[off..],
+                                        stride,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if submission.get_external_texture_handle() != 0 {
+                    drv.set_external_texture(submission.get_external_texture_handle());
+                }
+                let blur_draws: usize = if !submission.get_blur_passes().is_empty()
+                    && drv.supports_backdrop_blur_pass()
+                {
+                    drv.execute_dual_kawase_blur_passes(
+                        submission.get_width(),
+                        submission.get_height(),
+                        submission.get_blur_passes().as_slice(),
+                    )
+                } else {
+                    0
+                };
+                let ui_draws: usize = drv.submit_batches(
+                    submission.get_width(),
+                    submission.get_height(),
+                    submission.get_clear_color(),
+                    submission.get_batches().as_slice(),
+                )?;
+                (
+                    ui_draws.saturating_add(blur_draws.saturating_mul(2)),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                )
+            }
+            Err(_) => {
+                return Err(PlatformError::SurfaceError(
+                    ERR_SURFACE_UNAVAILABLE.to_string(),
+                ));
+            }
+        };
+        Ok(GpuPresentReceipt::new(
+            true,
+            draw_calls,
+            submission.total_primitive_count(),
+            presented_ns,
+            exec_ns,
+            false,
+        ))
     }
 
     /// Reads cached clipboard text.

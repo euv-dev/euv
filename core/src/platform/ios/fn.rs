@@ -344,6 +344,42 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     (ui_window as usize, ui_view as usize, metal_layer as usize)
 }
 
+/// Synchronizes a UIKit `CAMetalLayer`'s `contentsScale` and physical `drawableSize` without dropping HiDPI resolution.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CAMetalLayer*` pointer.
+/// - `u32` - Physical drawable width in pixels.
+/// - `u32` - Physical drawable height in pixels.
+/// - `f32` - Active display scale factor.
+pub(crate) fn ios_sync_metal_layer_metrics(layer_ptr: usize, phys_w: u32, phys_h: u32, scale: f32) {
+    if layer_ptr == 0 {
+        return;
+    }
+    let layer: *mut c_void = layer_ptr as *mut c_void;
+    let clamped_scale: f64 = (scale.clamp(0.25, 16.0)) as f64;
+    // SAFETY: `CAMetalLayer` implements `setContentsScale:` (`f64`) and `setDrawableSize:` (`CGSize`).
+    unsafe {
+        let sel_scale: *mut c_void =
+            sel_registerName(UIKIT_SEL_SET_CONTENTS_SCALE.as_ptr().cast::<c_char>());
+        let set_f64: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+            transmute(objc_msgSend as *const ());
+        set_f64(layer, sel_scale, clamped_scale);
+        let sel_drawable_size: *mut c_void =
+            sel_registerName(UIKIT_SEL_SET_DRAWABLE_SIZE.as_ptr().cast::<c_char>());
+        let set_size: unsafe extern "C" fn(*mut c_void, *mut c_void, IosCgSize) =
+            transmute(objc_msgSend as *const ());
+        set_size(
+            layer,
+            sel_drawable_size,
+            IosCgSize {
+                width: phys_w.max(1) as f64,
+                height: phys_h.max(1) as f64,
+            },
+        );
+    }
+}
+
 /// Allocates a CoreGraphics device RGB color space pointer suitable for caching across frames.
 ///
 /// # Returns

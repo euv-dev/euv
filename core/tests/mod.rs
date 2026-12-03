@@ -3,6 +3,7 @@ mod dynamic;
 mod fluid;
 mod font;
 mod game;
+mod gpu_compute_render;
 mod hidpi_lossless;
 mod layout;
 mod media;

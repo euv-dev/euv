@@ -577,3 +577,175 @@ pub struct AdaptiveRenderRouter {
     #[get(type(copy))]
     pub(crate) last_decision_reason: &'static str,
 }
+
+/// Measured per-frame scene workload features supplied to `AdaptiveExecutionRouter`.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct ExecutionWorkloadFeatures {
+    /// Number of dirty nodes requiring layout recalculation (`N_d`).
+    #[get(type(copy))]
+    pub(crate) dirty_nodes: usize,
+    /// Number of visible nodes requiring primitive packing (`N_v`).
+    #[get(type(copy))]
+    pub(crate) visible_nodes: usize,
+    /// Maximum layout tree depth (`D`).
+    #[get(type(copy))]
+    pub(crate) tree_depth: usize,
+    /// Number of nodes inside GPU-compute-eligible subtrees (`N_s`).
+    #[get(type(copy))]
+    pub(crate) gpu_eligible_nodes: usize,
+    /// Number of CPU-bound chrome/prose nodes (`N_chrome`) for `MixedCoExec`.
+    #[get(type(copy))]
+    pub(crate) cpu_chrome_nodes: usize,
+    /// Dirty GPU upload byte volume (`B_delta`).
+    #[get(type(copy))]
+    pub(crate) dirty_upload_bytes: usize,
+    /// Fraction of wrapping text nodes in `[0.0, 1.0]` (`T_r`).
+    #[get(type(copy))]
+    pub(crate) wrapping_text_ratio: f64,
+    /// Active CPU worker thread count (`W >= 1`).
+    #[get(type(copy))]
+    pub(crate) worker_threads: usize,
+    /// True when a real hardware GPU compute backend is initialized and ready.
+    #[get(type(copy))]
+    pub(crate) gpu_compute_available: bool,
+    /// True when the host OS reports thermal throttling.
+    #[get(type(copy))]
+    pub(crate) thermal_throttled: bool,
+}
+
+/// Online EWMA-calibrated cost model parameters for `AdaptiveExecutionRouter` (all durations in microseconds).
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct ExecutionCostModel {
+    /// CPU serial cost per dirty layout node in microseconds (`c_node`).
+    #[get(type(copy))]
+    pub(crate) c_node_us: f64,
+    /// Additional CPU text-shaping cost per wrapping text node in microseconds (`c_text`).
+    #[get(type(copy))]
+    pub(crate) c_text_us: f64,
+    /// CPU primitive packing cost per visible node in microseconds (`c_pack`).
+    #[get(type(copy))]
+    pub(crate) c_pack_us: f64,
+    /// Fixed work-stealing scheduler wakeup overhead in microseconds (`tau_sched`).
+    #[get(type(copy))]
+    pub(crate) tau_sched_us: f64,
+    /// Fixed GPU compute dispatch + command-buffer overhead in microseconds (`tau_disp`).
+    #[get(type(copy))]
+    pub(crate) tau_disp_us: f64,
+    /// Per-level GPU compute dispatch barrier latency in microseconds (`tau_lvl`).
+    #[get(type(copy))]
+    pub(crate) tau_lvl_us: f64,
+    /// GPU compute ALU cost per layout node in microseconds (`g_node`).
+    #[get(type(copy))]
+    pub(crate) g_node_us: f64,
+    /// Effective CPU-to-GPU upload bandwidth in bytes per microsecond (`BW_up`).
+    #[get(type(copy))]
+    pub(crate) bw_up_bytes_per_us: f64,
+    /// Fixed merge synchronization overhead for `MixedCoExec` in microseconds (`tau_merge`).
+    #[get(type(copy))]
+    pub(crate) tau_merge_us: f64,
+    /// EWMA smoothing factor (`alpha = 0.15` default).
+    #[get(type(copy))]
+    pub(crate) ewma_alpha: f64,
+    /// Total runtime timing samples assimilated via EWMA updates.
+    #[get(type(copy))]
+    pub(crate) observed_samples: u64,
+}
+
+/// Predicted frame execution costs in microseconds across all 4 `ExecutionLane` strategies.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct ExecutionCostEstimate {
+    /// Predicted single-threaded CPU layout + pack cost in microseconds (`C_cpu_serial`).
+    #[get(type(copy))]
+    pub(crate) cpu_serial_us: f64,
+    /// Predicted multi-threaded CPU layout + pack cost in microseconds (`C_cpu_par`).
+    #[get(type(copy))]
+    pub(crate) cpu_parallel_us: f64,
+    /// Predicted GPU compute layout + indirect draw cost in microseconds (`C_gpu`).
+    #[get(type(copy))]
+    pub(crate) gpu_compute_us: f64,
+    /// Predicted mixed CPU+GPU co-execution cost in microseconds (`C_mixed`).
+    #[get(type(copy))]
+    pub(crate) mixed_coexec_us: f64,
+    /// Minimum-cost eligible candidate lane for the current workload.
+    #[get(type(copy))]
+    pub(crate) optimal_lane: ExecutionLane,
+}
+
+/// Per-frame decision emitted by `AdaptiveExecutionRouter::evaluate`.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct ExecutionRouterDecision {
+    /// Active execution lane to execute on this frame.
+    #[get(type(copy))]
+    pub(crate) active_lane: ExecutionLane,
+    /// Lowest-cost candidate lane identified by the EWMA cost model.
+    #[get(type(copy))]
+    pub(crate) best_candidate_lane: ExecutionLane,
+    /// True when this evaluation committed a live lane transition.
+    #[get(type(copy))]
+    pub(crate) switched: bool,
+    /// True when an immediate fault or thermal failover occurred.
+    #[get(type(copy))]
+    pub(crate) fault_failover: bool,
+    /// Current cost predictions for all 4 lanes.
+    #[get(type(copy))]
+    pub(crate) estimate: ExecutionCostEstimate,
+    /// Consecutive matching winning streak count accumulated toward `EXEC_REQUIRED_STREAK`.
+    #[get(type(copy))]
+    pub(crate) candidate_streak: u32,
+}
+
+/// Closed-loop online EWMA execution router selecting `CpuSerial`, `CpuParallel`, `GpuCompute`, or `MixedCoExec` with hysteresis and regression backoff.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct AdaptiveExecutionRouter {
+    /// Currently active execution lane.
+    #[get(type(copy))]
+    pub(crate) active_lane: ExecutionLane,
+    /// Online EWMA-calibrated cost model parameters.
+    #[get(type(copy))]
+    pub(crate) cost_model: ExecutionCostModel,
+    /// Candidate lane currently building a consecutive win streak.
+    #[get(type(copy))]
+    pub(crate) streak_lane: ExecutionLane,
+    /// Number of consecutive evaluations where `streak_lane` beat `active_lane` by at least 15%.
+    #[get(type(copy))]
+    pub(crate) streak_count: u32,
+    /// Monotonic timestamp in milliseconds of the last committed switch.
+    #[get(type(copy))]
+    pub(crate) last_switch_ms: u64,
+    /// True once at least one switch has occurred (enforcing `EXEC_MIN_DWELL_MS`).
+    #[get(type(copy))]
+    pub(crate) has_switched: bool,
+    /// Exponential backoff deadline in milliseconds suppressing non-fault switches after regression.
+    #[get(type(copy))]
+    pub(crate) backoff_until_ms: u64,
+    /// Current exponential backoff step (`0 -> 1s -> 2s -> 4s`).
+    #[get(type(copy))]
+    pub(crate) backoff_level: u32,
+    /// Pre-switch observed frame cost in microseconds used to detect post-switch regression.
+    #[get(type(copy))]
+    pub(crate) pre_switch_baseline_us: f64,
+    /// True while monitoring the first post-switch frame for regression.
+    #[get(type(copy))]
+    pub(crate) awaiting_post_switch_check: bool,
+    /// Consecutive frame deadline misses observed for headroom-gated probing.
+    #[get(type(copy))]
+    pub(crate) consecutive_deadline_misses: u32,
+    /// Total committed non-fault lane switches across the router lifetime.
+    #[get(type(copy))]
+    pub(crate) total_switches: u64,
+    /// Total immediate GPU fault or thermal failovers across the router lifetime.
+    #[get(type(copy))]
+    pub(crate) total_failovers: u64,
+    /// Total post-switch regressions that triggered exponential backoff.
+    #[get(type(copy))]
+    pub(crate) total_regressions: u64,
+    /// Most recent observed CPU layout/pack time in microseconds.
+    #[get(type(copy))]
+    pub(crate) last_observed_cpu_us: f64,
+    /// Most recent observed GPU compute time in microseconds (`LAST_GPU_COMPUTE_NS / 1000`).
+    #[get(type(copy))]
+    pub(crate) last_observed_gpu_compute_us: f64,
+    /// Most recent observed GPU render time in microseconds (`LAST_GPU_RENDER_NS / 1000`).
+    #[get(type(copy))]
+    pub(crate) last_observed_gpu_render_us: f64,
+}

@@ -143,6 +143,25 @@ pub trait PlatformBackend: WindowController {
         self.present_framebuffer(id, framebuffer)
     }
 
+    /// Presents compiled 64-byte GPU primitive batches directly to the native GPU swapchain (`CAMetalLayer` / WebGL2 / WebGPU / Vulkan / DX12) with zero steady-state CPU RGBA readback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `WindowId` - Target window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU batches, blur passes, and incremental atlas uploads.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Presentation receipt (`presented = false` when backend uses CPU framebuffer fallback).
+    fn present_gpu_frame(
+        &mut self,
+        _id: WindowId,
+        _submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        Ok(GpuPresentReceipt::unsupported())
+    }
+
     /// Reads the current system clipboard text if available.
     ///
     /// # Arguments

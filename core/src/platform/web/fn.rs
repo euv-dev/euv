@@ -642,6 +642,255 @@ fn web_init_gl2_direct_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Dir
     })
 }
 
+/// Queries `GL_MAX_TEXTURE_SIZE` once when creating a WebGL2 context so hot frames never stall the GPU pipeline.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 context.
+///
+/// # Returns
+///
+/// - `u32` - Supported maximum 2D texture edge length in physical pixels.
+#[must_use]
+fn web_query_gl2_max_texture_size(gl: &WebGl2RenderingContext) -> u32 {
+    gl.get_parameter(WebGl2RenderingContext::MAX_TEXTURE_SIZE)
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .map(|val: f64| val.max(1024.0) as u32)
+        .unwrap_or(WEB_TILED_BLIT_CHUNK_DIM)
+}
+
+/// Probes whether `navigator.gpu` WebGPU capability is exposed in the current browser context.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `navigator.gpu` is defined and non-null.
+#[must_use]
+fn web_probe_webgpu_available(win: &Window) -> bool {
+    let nav: Navigator = win.navigator();
+    Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_GPU))
+        .ok()
+        .map(|val: JsValue| !val.is_null() && !val.is_undefined())
+        .unwrap_or(false)
+}
+
+/// Creates a 2D WebGL2 texture seeded with a `1x1` transparent texel and `LINEAR`/`CLAMP_TO_EDGE` sampling.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 context.
+/// - `Option<&Function>` - Cached `gl.bindTexture` function handle.
+/// - `i32` - Internal WebGL2 sized format (`R8` or `RGBA8`).
+/// - `u32` - Pixel upload format (`RED` or `RGBA`).
+/// - `&[u8]` - Initial `1x1` pixel payload.
+///
+/// # Returns
+///
+/// - `Option<JsValue>` - Allocated opaque WebGL2 texture handle.
+fn web_create_gl2_seeded_texture(
+    gl: &WebGl2RenderingContext,
+    bind_texture_fn: Option<&Function>,
+    internal_format: i32,
+    upload_format: u32,
+    seed_pixel: &[u8],
+) -> Option<JsValue> {
+    let tex: JsValue = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
+        .ok()
+        .and_then(|item_val: JsValue| item_val.dyn_into::<Function>().ok())
+        .and_then(|create_fn: Function| create_fn.call0(gl.as_ref()).ok())
+        .filter(|val: &JsValue| !val.is_null() && !val.is_undefined())?;
+    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
+    if let Some(bind_fn) = bind_texture_fn {
+        drop(bind_fn.call2(gl.as_ref(), &target_val, &tex));
+    }
+    gl.tex_parameteri(
+        WebGl2RenderingContext::TEXTURE_2D,
+        WebGl2RenderingContext::TEXTURE_MIN_FILTER,
+        WebGl2RenderingContext::LINEAR as i32,
+    );
+    gl.tex_parameteri(
+        WebGl2RenderingContext::TEXTURE_2D,
+        WebGl2RenderingContext::TEXTURE_MAG_FILTER,
+        WebGl2RenderingContext::LINEAR as i32,
+    );
+    gl.tex_parameteri(
+        WebGl2RenderingContext::TEXTURE_2D,
+        WebGl2RenderingContext::TEXTURE_WRAP_S,
+        WebGl2RenderingContext::CLAMP_TO_EDGE as i32,
+    );
+    gl.tex_parameteri(
+        WebGl2RenderingContext::TEXTURE_2D,
+        WebGl2RenderingContext::TEXTURE_WRAP_T,
+        WebGl2RenderingContext::CLAMP_TO_EDGE as i32,
+    );
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, 1);
+    // SAFETY: `seed_pixel` stays valid and immovable for the synchronous `texImage2D` call.
+    let view: Uint8Array = unsafe { Uint8Array::view(seed_pixel) };
+    let _: Result<(), JsValue> = gl
+        .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+            WebGl2RenderingContext::TEXTURE_2D,
+            0,
+            internal_format,
+            1,
+            1,
+            0,
+            upload_format,
+            WebGl2RenderingContext::UNSIGNED_BYTE,
+            Some(view.as_ref()),
+        );
+    Some(tex)
+}
+
+/// Initializes the WebGL2 64-byte instanced uber-shader pipeline (`draw_arrays_instanced`) using `webgl2_compile_ui_program` and `gles3_ui_instance_attribs`.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 rendering context.
+///
+/// # Returns
+///
+/// - `Option<WebGl2InstancedPipeline>` - Ready-to-draw instanced pipeline with persistent VAO, `GL_STREAM_DRAW` instance VBO, and 4 texture slots.
+fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2InstancedPipeline> {
+    let program: WebGlProgram = webgl2_compile_ui_program(gl)?;
+    let linked: bool = gl
+        .get_program_parameter(&program, WebGl2RenderingContext::LINK_STATUS)
+        .as_bool()
+        .unwrap_or(false);
+    if !linked {
+        return None;
+    }
+    let vao: WebGlVertexArrayObject = gl.create_vertex_array()?;
+    let quad_vbo: WebGlBuffer = gl.create_buffer()?;
+    let instance_vbo: WebGlBuffer = gl.create_buffer()?;
+    gl.bind_vertex_array(Some(&vao));
+    gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&quad_vbo));
+    // SAFETY: `WEB_GL2_UNIT_QUAD_VERTS` is a `'static` `[f32; 12]` (48 bytes) read synchronously by WebGL2.
+    let quad_bytes: &[u8] = unsafe {
+        from_raw_parts(
+            WEB_GL2_UNIT_QUAD_VERTS.as_ptr().cast::<u8>(),
+            size_of::<[f32; 12]>(),
+        )
+    };
+    // SAFETY: `quad_bytes` lives in static WASM memory for the synchronous `bufferData` upload.
+    let quad_view: Uint8Array = unsafe { Uint8Array::view(quad_bytes) };
+    gl.buffer_data_with_array_buffer_view(
+        WebGl2RenderingContext::ARRAY_BUFFER,
+        quad_view.as_ref(),
+        WebGl2RenderingContext::STATIC_DRAW,
+    );
+    gl.enable_vertex_attrib_array(0);
+    gl.vertex_attrib_pointer_with_i32(0, 2, WebGl2RenderingContext::FLOAT, false, 8, 0);
+    gl.vertex_attrib_divisor(0, 0);
+    gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&instance_vbo));
+    gl.buffer_data_with_i32(
+        WebGl2RenderingContext::ARRAY_BUFFER,
+        WEB_GL2_INITIAL_INSTANCE_VBO_BYTES as i32,
+        WebGl2RenderingContext::STREAM_DRAW,
+    );
+    let attribs: [Gles3InstanceAttribSpec; 5] = gles3_ui_instance_attribs();
+    for spec in attribs.iter() {
+        gl.enable_vertex_attrib_array(spec.get_location());
+        if spec.get_is_integer() {
+            gl.vertex_attrib_i_pointer_with_i32(
+                spec.get_location(),
+                spec.get_components(),
+                WebGl2RenderingContext::UNSIGNED_INT,
+                spec.get_stride(),
+                spec.get_byte_offset() as i32,
+            );
+        } else {
+            gl.vertex_attrib_pointer_with_i32(
+                spec.get_location(),
+                spec.get_components(),
+                WebGl2RenderingContext::FLOAT,
+                false,
+                spec.get_stride(),
+                spec.get_byte_offset() as i32,
+            );
+        }
+        gl.vertex_attrib_divisor(spec.get_location(), 1);
+    }
+    gl.bind_vertex_array(None);
+    gl.use_program(Some(&program));
+    if let Some(loc) = gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_GLYPH_R8) {
+        gl.uniform1i(Some(&loc), 0);
+    }
+    if let Some(loc) = gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_GLYPH_RGBA8) {
+        gl.uniform1i(Some(&loc), 1);
+    }
+    if let Some(loc) = gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_IMAGE_TEX) {
+        gl.uniform1i(Some(&loc), 2);
+    }
+    if let Some(loc) = gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_EXTERNAL_TEX) {
+        gl.uniform1i(Some(&loc), 3);
+    }
+    let viewport_loc: Option<WebGlUniformLocation> =
+        gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_VIEWPORT);
+    let scroll_loc: Option<WebGlUniformLocation> =
+        gl.get_uniform_location(&program, WEB_GL2_UBER_UNIFORM_SCROLL);
+    let bind_texture_fn: Option<Function> =
+        Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
+            .ok()
+            .and_then(|val: JsValue| val.dyn_into::<Function>().ok());
+    let zero_r8: [u8; 1] = [0];
+    let zero_rgba8: [u8; 4] = [0, 0, 0, 0];
+    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+    let glyph_r8_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+        gl,
+        bind_texture_fn.as_ref(),
+        WebGl2RenderingContext::R8 as i32,
+        WebGl2RenderingContext::RED,
+        &zero_r8,
+    );
+    gl.active_texture(WebGl2RenderingContext::TEXTURE1);
+    let glyph_rgba8_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+        gl,
+        bind_texture_fn.as_ref(),
+        WebGl2RenderingContext::RGBA8 as i32,
+        WebGl2RenderingContext::RGBA,
+        &zero_rgba8,
+    );
+    gl.active_texture(WebGl2RenderingContext::TEXTURE2);
+    let image_atlas_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+        gl,
+        bind_texture_fn.as_ref(),
+        WebGl2RenderingContext::RGBA8 as i32,
+        WebGl2RenderingContext::RGBA,
+        &zero_rgba8,
+    );
+    gl.active_texture(WebGl2RenderingContext::TEXTURE3);
+    let external_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+        gl,
+        bind_texture_fn.as_ref(),
+        WebGl2RenderingContext::RGBA8 as i32,
+        WebGl2RenderingContext::RGBA,
+        &zero_rgba8,
+    );
+    let max_tex_dim: u32 = web_query_gl2_max_texture_size(gl);
+    Some(WebGl2InstancedPipeline {
+        program,
+        vao,
+        instance_vbo,
+        instance_vbo_cap_bytes: WEB_GL2_INITIAL_INSTANCE_VBO_BYTES,
+        viewport_loc,
+        scroll_loc,
+        bind_texture_fn,
+        glyph_r8_tex,
+        glyph_r8_w: 1,
+        glyph_r8_h: 1,
+        glyph_rgba8_tex,
+        image_atlas_tex,
+        image_atlas_w: 1,
+        image_atlas_h: 1,
+        external_tex,
+        max_tex_dim,
+    })
+}
+
 /// Initializes a `highp` fullscreen triangle `WebGlProgram`, resident RGBA8 texture handle, and `u_view` uniform location on `gl`.
 ///
 /// # Arguments
@@ -669,6 +918,10 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
     let view_loc: Option<WebGlUniformLocation> =
         gl.get_uniform_location(&prog, WEB_GL2_UNIFORM_VIEW);
     web_configure_gl2_unpack_state(gl);
+    let bind_texture_fn: Option<Function> =
+        Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
+            .ok()
+            .and_then(|val: JsValue| val.dyn_into::<Function>().ok());
     let texture: Option<JsValue> =
         Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
             .ok()
@@ -679,46 +932,37 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
             });
     if let Some(tex) = texture.as_ref() {
         let target: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-        if let Ok(bind_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
-            && let Ok(bind_fn) = bind_val.dyn_into::<Function>()
-        {
+        if let Some(bind_fn) = bind_texture_fn.as_ref() {
             drop(bind_fn.call2(gl.as_ref(), &target, tex));
         }
-        if let Ok(param_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_TEX_PARAMETERI))
-            && let Ok(param_fn) = param_val.dyn_into::<Function>()
-        {
-            let linear: JsValue = JsValue::from_f64(WebGl2RenderingContext::LINEAR as f64);
-            let clamp: JsValue = JsValue::from_f64(WebGl2RenderingContext::CLAMP_TO_EDGE as f64);
-            drop(param_fn.call3(
-                gl.as_ref(),
-                &target,
-                &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_MIN_FILTER as f64),
-                &linear,
-            ));
-            drop(param_fn.call3(
-                gl.as_ref(),
-                &target,
-                &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_MAG_FILTER as f64),
-                &linear,
-            ));
-            drop(param_fn.call3(
-                gl.as_ref(),
-                &target,
-                &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_WRAP_S as f64),
-                &clamp,
-            ));
-            drop(param_fn.call3(
-                gl.as_ref(),
-                &target,
-                &JsValue::from_f64(WebGl2RenderingContext::TEXTURE_WRAP_T as f64),
-                &clamp,
-            ));
-        }
+        gl.tex_parameteri(
+            WebGl2RenderingContext::TEXTURE_2D,
+            WebGl2RenderingContext::TEXTURE_MIN_FILTER,
+            WebGl2RenderingContext::LINEAR as i32,
+        );
+        gl.tex_parameteri(
+            WebGl2RenderingContext::TEXTURE_2D,
+            WebGl2RenderingContext::TEXTURE_MAG_FILTER,
+            WebGl2RenderingContext::LINEAR as i32,
+        );
+        gl.tex_parameteri(
+            WebGl2RenderingContext::TEXTURE_2D,
+            WebGl2RenderingContext::TEXTURE_WRAP_S,
+            WebGl2RenderingContext::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameteri(
+            WebGl2RenderingContext::TEXTURE_2D,
+            WebGl2RenderingContext::TEXTURE_WRAP_T,
+            WebGl2RenderingContext::CLAMP_TO_EDGE as i32,
+        );
     }
+    let max_tex_dim: u32 = web_query_gl2_max_texture_size(gl);
     Some(WebGl2BlitPipeline {
         program: prog,
         texture,
         view_loc,
+        bind_texture_fn,
+        max_tex_dim,
     })
 }
 
@@ -887,32 +1131,15 @@ pub(crate) fn web_create_canvas(
     }
     let render_mode: RenderMode = config.get_render().get_mode();
     let prefer_direct: bool = config.get_render().get_direct_gpu_present();
-    if render_mode == RenderMode::Hardware
-        && web_has_webgpu()
-        && let Ok(Some(gpu_ctx)) = canvas.get_context(WEB_CONTEXT_WEBGPU)
-    {
-        return Ok(WebCanvasSurface {
-            canvas,
-            context_kind: WebCanvasContextKind::WebGpu,
-            presentation_mode: WebPresentationMode::GpuDirect,
-            webgpu_ctx: Some(gpu_ctx),
-            gl2: None,
-            gl2_direct_program: None,
-            gl2_direct_view_loc: None,
-            gl2_direct_rect_loc: None,
-            gl2_direct_color_loc: None,
-            gl2_program: None,
-            gl2_texture: None,
-            gl2_view_loc: None,
-            ctx2d: None,
-        });
-    }
+    let webgpu_available: bool = web_probe_webgpu_available(&win);
     if render_mode != RenderMode::Software {
         let gl_opts: Object = web_gl2_context_options();
         if let Ok(Some(raw_gl)) =
             canvas.get_context_with_context_options(WEB_CONTEXT_WEBGL2, gl_opts.as_ref())
             && let Ok(gl2) = raw_gl.dyn_into::<WebGl2RenderingContext>()
         {
+            let gl2_instanced: Option<WebGl2InstancedPipeline> =
+                web_init_gl2_instanced_pipeline(&gl2);
             let direct: Option<WebGl2DirectPipeline> = web_init_gl2_direct_pipeline(&gl2);
             let (
                 gl2_direct_program,
@@ -934,26 +1161,35 @@ pub(crate) fn web_create_canvas(
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
-            let (gl2_program, gl2_texture, gl2_view_loc): (
+            let (gl2_program, gl2_texture, gl2_view_loc, gl2_bind_texture_fn, gl2_max_tex_dim): (
                 Option<WebGlProgram>,
                 Option<JsValue>,
                 Option<WebGlUniformLocation>,
+                Option<Function>,
+                u32,
             ) = match pipeline {
                 Some(point_val) => (
                     Some(point_val.program),
                     point_val.texture,
                     point_val.view_loc,
+                    point_val.bind_texture_fn,
+                    point_val.max_tex_dim,
                 ),
-                None => (None, None, None),
+                None => (None, None, None, None, web_query_gl2_max_texture_size(&gl2)),
             };
-            let _: bool = prefer_direct;
-            let pres_mode: WebPresentationMode = WebPresentationMode::GpuUpload;
+            let pres_mode: WebPresentationMode = if prefer_direct && gl2_instanced.is_some() {
+                WebPresentationMode::GpuDirect
+            } else {
+                WebPresentationMode::GpuUpload
+            };
             return Ok(WebCanvasSurface {
                 canvas,
                 context_kind: WebCanvasContextKind::WebGl2,
                 presentation_mode: pres_mode,
                 webgpu_ctx: None,
+                webgpu_available,
                 gl2: Some(gl2),
+                gl2_instanced,
                 gl2_direct_program,
                 gl2_direct_view_loc,
                 gl2_direct_rect_loc,
@@ -961,6 +1197,8 @@ pub(crate) fn web_create_canvas(
                 gl2_program,
                 gl2_texture,
                 gl2_view_loc,
+                gl2_bind_texture_fn,
+                gl2_max_tex_dim,
                 ctx2d: None,
             });
         }
@@ -977,7 +1215,9 @@ pub(crate) fn web_create_canvas(
         context_kind: WebCanvasContextKind::Canvas2d,
         presentation_mode: WebPresentationMode::Software,
         webgpu_ctx: None,
+        webgpu_available,
         gl2: None,
+        gl2_instanced: None,
         gl2_direct_program: None,
         gl2_direct_view_loc: None,
         gl2_direct_rect_loc: None,
@@ -985,6 +1225,8 @@ pub(crate) fn web_create_canvas(
         gl2_program: None,
         gl2_texture: None,
         gl2_view_loc: None,
+        gl2_bind_texture_fn: None,
+        gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
         ctx2d: Some(ctx2d),
     })
 }
@@ -1050,6 +1292,8 @@ pub(crate) fn web_create_independent_standby_canvas(
                         canvas.remove();
                         PlatformError::SurfaceError(ERR_WEB_GL2_CONTEXT_MISSING.to_string())
                     })?;
+            let gl2_instanced: Option<WebGl2InstancedPipeline> =
+                web_init_gl2_instanced_pipeline(&gl2);
             let direct: Option<WebGl2DirectPipeline> = web_init_gl2_direct_pipeline(&gl2);
             let (
                 gl2_direct_program,
@@ -1071,19 +1315,26 @@ pub(crate) fn web_create_independent_standby_canvas(
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
-            let (gl2_program, gl2_texture, gl2_view_loc): (
+            let (gl2_program, gl2_texture, gl2_view_loc, gl2_bind_texture_fn, gl2_max_tex_dim): (
                 Option<WebGlProgram>,
                 Option<JsValue>,
                 Option<WebGlUniformLocation>,
+                Option<Function>,
+                u32,
             ) = match pipeline {
                 Some(point_val) => (
                     Some(point_val.program),
                     point_val.texture,
                     point_val.view_loc,
+                    point_val.bind_texture_fn,
+                    point_val.max_tex_dim,
                 ),
-                None => (None, None, None),
+                None => (None, None, None, None, web_query_gl2_max_texture_size(&gl2)),
             };
-            if target_mode == WebPresentationMode::GpuDirect && gl2_direct_program.is_none() {
+            if target_mode == WebPresentationMode::GpuDirect
+                && gl2_instanced.is_none()
+                && gl2_direct_program.is_none()
+            {
                 canvas.remove();
                 return Err(PlatformError::SurfaceError(
                     ERR_WEB_GL2_DIRECT_MISSING.to_string(),
@@ -1094,7 +1345,9 @@ pub(crate) fn web_create_independent_standby_canvas(
                 context_kind: WebCanvasContextKind::WebGl2,
                 presentation_mode: target_mode,
                 webgpu_ctx: None,
+                webgpu_available: web_probe_webgpu_available(&win),
                 gl2: Some(gl2),
+                gl2_instanced,
                 gl2_direct_program,
                 gl2_direct_view_loc,
                 gl2_direct_rect_loc,
@@ -1102,6 +1355,8 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_program,
                 gl2_texture,
                 gl2_view_loc,
+                gl2_bind_texture_fn,
+                gl2_max_tex_dim,
                 ctx2d: None,
             })
         }
@@ -1127,7 +1382,9 @@ pub(crate) fn web_create_independent_standby_canvas(
                 context_kind: WebCanvasContextKind::Canvas2d,
                 presentation_mode: WebPresentationMode::Software,
                 webgpu_ctx: None,
+                webgpu_available: web_probe_webgpu_available(&win),
                 gl2: None,
+                gl2_instanced: None,
                 gl2_direct_program: None,
                 gl2_direct_view_loc: None,
                 gl2_direct_rect_loc: None,
@@ -1135,6 +1392,8 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_program: None,
                 gl2_texture: None,
                 gl2_view_loc: None,
+                gl2_bind_texture_fn: None,
+                gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
                 ctx2d: Some(ctx2d),
             })
         }
@@ -1171,11 +1430,8 @@ pub(crate) fn web_batches_support_gl2_direct(batches: &[GpuBatch]) -> bool {
 ///
 /// - `&WebGl2RenderingContext` - Active WebGL2 context.
 /// - `&WebGlProgram` - Direct quad shader program.
-/// - `Option<&WebGlUniformLocation>` - Viewport uniform location.
-/// - `Option<&WebGlUniformLocation>` - Quad rect uniform location.
-/// - `Option<&WebGlUniformLocation>` - Quad color uniform location.
-/// - `u32` - Physical canvas width.
-/// - `u32` - Physical canvas height.
+/// - `&WebGl2DirectUniforms<'_>` - Viewport, rect, and color uniform locations.
+/// - `(u32, u32)` - Physical canvas `(width, height)`.
 /// - `Color` - Frame clear color.
 /// - `&[GpuBatch]` - GPU batches validated by `web_batches_support_gl2_direct`.
 ///
@@ -1185,14 +1441,15 @@ pub(crate) fn web_batches_support_gl2_direct(batches: &[GpuBatch]) -> bool {
 pub(crate) fn web_draw_gl2_direct_batches(
     gl: &WebGl2RenderingContext,
     program: &WebGlProgram,
-    view_loc: Option<&WebGlUniformLocation>,
-    rect_loc: Option<&WebGlUniformLocation>,
-    color_loc: Option<&WebGlUniformLocation>,
-    width: u32,
-    height: u32,
+    uniform_locs: &WebGl2DirectUniforms<'_>,
+    surface_dims: (u32, u32),
     clear_color: Color,
     batches: &[GpuBatch],
 ) -> u32 {
+    let view_loc: Option<&WebGlUniformLocation> = uniform_locs.view_loc;
+    let rect_loc: Option<&WebGlUniformLocation> = uniform_locs.rect_loc;
+    let color_loc: Option<&WebGlUniformLocation> = uniform_locs.color_loc;
+    let (width, height): (u32, u32) = surface_dims;
     let draw_w: i32 = width.max(1) as i32;
     let draw_h: i32 = height.max(1) as i32;
     gl.viewport(0, 0, draw_w, draw_h);
@@ -1232,6 +1489,280 @@ pub(crate) fn web_draw_gl2_direct_batches(
         }
     }
     drawn
+}
+
+/// Uploads full or dirty sub-rectangle updates of an R8 glyph coverage atlas onto `TEXTURE0` using cached `bindTexture` with zero per-frame `Reflect::get`.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 context.
+/// - `&mut WebGl2InstancedPipeline` - Persistent instanced pipeline owning `glyph_r8_tex`.
+/// - `&DirectGpuAtlasUpload` - R8 glyph atlas pixels.
+/// - `&[PixelDirtyRect]` - Dirty sub-rectangles pending incremental upload.
+fn web_sync_gl2_glyph_r8_atlas(
+    gl: &WebGl2RenderingContext,
+    pipe: &mut WebGl2InstancedPipeline,
+    atlas: &DirectGpuAtlasUpload,
+    dirty_rects: &[PixelDirtyRect],
+) {
+    let atlas_w: u32 = atlas.get_width();
+    let atlas_h: u32 = atlas.get_height();
+    let pixels: &[u8] = atlas.get_pixels().as_slice();
+    if atlas_w == 0
+        || atlas_h == 0
+        || pixels.len() < (atlas_w as usize).saturating_mul(atlas_h as usize)
+    {
+        return;
+    }
+    let Some(tex) = pipe.glyph_r8_tex.as_ref() else {
+        return;
+    };
+    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
+    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
+        drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+    }
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, 1);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
+    let dims_changed: bool = pipe.glyph_r8_w != atlas_w || pipe.glyph_r8_h != atlas_h;
+    if dims_changed || dirty_rects.is_empty() {
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+        // SAFETY: `pixels` stays valid in WASM linear memory for the synchronous `texImage2D` call.
+        let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
+        let _: Result<(), JsValue> = gl
+            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+                WebGl2RenderingContext::TEXTURE_2D,
+                0,
+                WebGl2RenderingContext::R8 as i32,
+                atlas_w as i32,
+                atlas_h as i32,
+                0,
+                WebGl2RenderingContext::RED,
+                WebGl2RenderingContext::UNSIGNED_BYTE,
+                Some(view.as_ref()),
+            );
+        pipe.glyph_r8_w = atlas_w;
+        pipe.glyph_r8_h = atlas_h;
+        return;
+    }
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, atlas_w as i32);
+    // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texSubImage2D` calls.
+    let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
+    for dirty in dirty_rects.iter() {
+        let rx: u32 = dirty.get_x().min(atlas_w);
+        let ry: u32 = dirty.get_y().min(atlas_h);
+        let rw: u32 = dirty.get_width().min(atlas_w.saturating_sub(rx));
+        let rh: u32 = dirty.get_height().min(atlas_h.saturating_sub(ry));
+        if rw == 0 || rh == 0 {
+            continue;
+        }
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, rx as i32);
+        gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, ry as i32);
+        let _: Result<(), JsValue> = gl
+            .tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
+                WebGl2RenderingContext::TEXTURE_2D,
+                0,
+                rx as i32,
+                ry as i32,
+                rw as i32,
+                rh as i32,
+                WebGl2RenderingContext::RED,
+                WebGl2RenderingContext::UNSIGNED_BYTE,
+                Some(view.as_ref()),
+            );
+    }
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+}
+
+/// Uploads an RGBA8 image atlas onto `TEXTURE2` using cached `bindTexture` with zero per-frame `Reflect::get`.
+///
+/// # Arguments
+///
+/// - `&WebGl2RenderingContext` - Active WebGL2 context.
+/// - `&mut WebGl2InstancedPipeline` - Persistent instanced pipeline owning `image_atlas_tex`.
+/// - `&DirectGpuAtlasUpload` - RGBA8 image atlas payload.
+fn web_sync_gl2_image_rgba8_atlas(
+    gl: &WebGl2RenderingContext,
+    pipe: &mut WebGl2InstancedPipeline,
+    atlas: &DirectGpuAtlasUpload,
+) {
+    let atlas_w: u32 = atlas.get_width();
+    let atlas_h: u32 = atlas.get_height();
+    let pixels: &[u8] = atlas.get_pixels().as_slice();
+    let required: usize = (atlas_w as usize)
+        .saturating_mul(atlas_h as usize)
+        .saturating_mul(4);
+    if atlas_w == 0 || atlas_h == 0 || pixels.len() < required {
+        return;
+    }
+    let Some(tex) = pipe.image_atlas_tex.as_ref() else {
+        return;
+    };
+    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
+    gl.active_texture(WebGl2RenderingContext::TEXTURE2);
+    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
+        drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+    }
+    web_configure_gl2_unpack_state(gl);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
+    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
+    // SAFETY: `pixels` stays valid in WASM linear memory for synchronous `texImage2D` upload.
+    let view: Uint8Array = unsafe { Uint8Array::view(pixels) };
+    let _: Result<(), JsValue> = gl
+        .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+            WebGl2RenderingContext::TEXTURE_2D,
+            0,
+            WebGl2RenderingContext::RGBA8 as i32,
+            atlas_w as i32,
+            atlas_h as i32,
+            0,
+            WebGl2RenderingContext::RGBA,
+            WebGl2RenderingContext::UNSIGNED_BYTE,
+            Some(view.as_ref()),
+        );
+    pipe.image_atlas_w = atlas_w;
+    pipe.image_atlas_h = atlas_h;
+}
+
+/// Draws a full `GpuFrameSubmission` directly via WebGL2 `gl.draw_arrays_instanced(TRIANGLES, 0, 6, count)` with zero CPU framebuffer rasterization and zero per-frame `Reflect::get`.
+///
+/// # Arguments
+///
+/// - `&mut WebWindowRecord` - Active browser window record owning the WebGL2 context and `WebGl2InstancedPipeline`.
+/// - `&GpuFrameSubmission` - Direct-GPU batches, clear color, and incremental glyph/image atlas payloads.
+///
+/// # Returns
+///
+/// - `Result<Option<(usize, u32)>, PlatformError>` - `Ok(Some((draw_calls, primitive_count)))` on direct instanced GPU presentation, or `Ok(None)` when unsupported.
+pub(crate) fn web_draw_gl2_instanced_submission(
+    rec: &mut WebWindowRecord,
+    submission: &GpuFrameSubmission,
+) -> Result<Option<(usize, u32)>, PlatformError> {
+    if !submission.get_blur_passes().is_empty() {
+        return Ok(None);
+    }
+    let WebWindowRecord {
+        canvas,
+        gl2,
+        gl2_instanced,
+        ..
+    } = rec;
+    let (Some(gl), Some(pipe)) = (gl2.as_ref(), gl2_instanced.as_mut()) else {
+        return Ok(None);
+    };
+    let req_w: u32 = submission.get_width().max(1);
+    let req_h: u32 = submission.get_height().max(1);
+    if req_w > pipe.max_tex_dim || req_h > pipe.max_tex_dim {
+        return Ok(None);
+    }
+    if let Some(el) = canvas.as_ref() {
+        if el.width() != req_w {
+            el.set_width(req_w);
+        }
+        if el.height() != req_h {
+            el.set_height(req_h);
+        }
+    }
+    let draw_w: i32 = gl.drawing_buffer_width();
+    let draw_h: i32 = gl.drawing_buffer_height();
+    if draw_w != (req_w as i32) || draw_h != (req_h as i32) {
+        return Ok(None);
+    }
+    if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref() {
+        web_sync_gl2_glyph_r8_atlas(
+            gl,
+            pipe,
+            glyph_atlas,
+            submission.get_glyph_dirty_rects().as_slice(),
+        );
+    }
+    if let Some(image_atlas) = submission.image_atlas_rgba8_ref() {
+        web_sync_gl2_image_rgba8_atlas(gl, pipe, image_atlas);
+    }
+    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
+    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
+        if let Some(tex) = pipe.glyph_r8_tex.as_ref() {
+            gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+        }
+        if let Some(tex) = pipe.glyph_rgba8_tex.as_ref() {
+            gl.active_texture(WebGl2RenderingContext::TEXTURE1);
+            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+        }
+        if let Some(tex) = pipe.image_atlas_tex.as_ref() {
+            gl.active_texture(WebGl2RenderingContext::TEXTURE2);
+            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+        }
+        if let Some(tex) = pipe.external_tex.as_ref() {
+            gl.active_texture(WebGl2RenderingContext::TEXTURE3);
+            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
+        }
+    }
+    let clear_color: Color = submission.get_clear_color();
+    gl.viewport(0, 0, draw_w, draw_h);
+    gl.enable(WebGl2RenderingContext::BLEND);
+    gl.blend_func_separate(
+        WebGl2RenderingContext::SRC_ALPHA,
+        WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+        WebGl2RenderingContext::ONE,
+        WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
+    );
+    gl.clear_color(
+        f32::from(clear_color.get_red()) / 255.0,
+        f32::from(clear_color.get_green()) / 255.0,
+        f32::from(clear_color.get_blue()) / 255.0,
+        f32::from(clear_color.get_alpha()) / 255.0,
+    );
+    gl.clear(WebGl2RenderingContext::COLOR_BUFFER_BIT);
+    gl.use_program(Some(&pipe.program));
+    if let Some(loc) = pipe.viewport_loc.as_ref() {
+        gl.uniform2f(Some(loc), draw_w as f32, draw_h as f32);
+    }
+    if let Some(loc) = pipe.scroll_loc.as_ref() {
+        gl.uniform2f(Some(loc), 0.0, 0.0);
+    }
+    gl.bind_vertex_array(Some(&pipe.vao));
+    gl.bind_buffer(
+        WebGl2RenderingContext::ARRAY_BUFFER,
+        Some(&pipe.instance_vbo),
+    );
+    let mut draw_calls: usize = 0;
+    let mut total_primitives: u32 = 0;
+    for batch in submission.get_batches().iter() {
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+        if prims.is_empty() {
+            continue;
+        }
+        let byte_len: usize = prims.len().saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
+        let raw_bytes: &[u8] = unsafe { from_raw_parts(prims.as_ptr().cast::<u8>(), byte_len) };
+        // SAFETY: `raw_bytes` stays valid and immovable in WASM linear memory for the synchronous buffer upload.
+        let view: Uint8Array = unsafe { Uint8Array::view(raw_bytes) };
+        if byte_len > pipe.instance_vbo_cap_bytes {
+            let next_cap: usize = byte_len.next_power_of_two();
+            gl.buffer_data_with_i32(
+                WebGl2RenderingContext::ARRAY_BUFFER,
+                next_cap as i32,
+                WebGl2RenderingContext::STREAM_DRAW,
+            );
+            pipe.instance_vbo_cap_bytes = next_cap;
+        }
+        gl.buffer_sub_data_with_i32_and_array_buffer_view(
+            WebGl2RenderingContext::ARRAY_BUFFER,
+            0,
+            view.as_ref(),
+        );
+        gl.draw_arrays_instanced(WebGl2RenderingContext::TRIANGLES, 0, 6, prims.len() as i32);
+        draw_calls = draw_calls.saturating_add(1);
+        total_primitives = total_primitives.saturating_add(prims.len() as u32);
+    }
+    gl.bind_vertex_array(None);
+    Ok(Some((draw_calls, total_primitives)))
 }
 
 /// Packs a partial dirty sub-rectangle of `framebuffer` into tightly contiguous RGBA8 bytes.
@@ -1291,6 +1822,8 @@ pub(crate) fn web_present_gl2_region(
         gl2_program,
         gl2_texture,
         gl2_view_loc,
+        gl2_bind_texture_fn,
+        gl2_max_tex_dim,
         gl2_tex_width,
         gl2_tex_height,
         ..
@@ -1314,6 +1847,10 @@ pub(crate) fn web_present_gl2_region(
             ERR_WEB_PRESENT_FAILED.to_string(),
         ));
     }
+    let max_tex_dim: u32 = (*gl2_max_tex_dim).max(1024);
+    if fb_w > max_tex_dim || fb_h > max_tex_dim {
+        return Ok(None);
+    }
     let mut drawing_resized: bool =
         gl.drawing_buffer_width() != (fb_w as i32) || gl.drawing_buffer_height() != (fb_h as i32);
     if drawing_resized && let Some(el) = canvas.as_ref() {
@@ -1325,23 +1862,17 @@ pub(crate) fn web_present_gl2_region(
         }
         drawing_resized = true;
     }
+    if gl.drawing_buffer_width() != (fb_w as i32) || gl.drawing_buffer_height() != (fb_h as i32) {
+        return Ok(None);
+    }
     let tex_dims_changed: bool = *gl2_tex_width != fb_w || *gl2_tex_height != fb_h;
     let resolved_rect: Option<Rect> = damage.resolve(fb_w, fb_h);
     if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed {
         return Ok(Some(0));
     }
     let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    if let Ok(active_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_ACTIVE_TEXTURE))
-        && let Ok(active_fn) = active_val.dyn_into::<Function>()
-    {
-        drop(active_fn.call1(
-            gl.as_ref(),
-            &JsValue::from_f64(WebGl2RenderingContext::TEXTURE0 as f64),
-        ));
-    }
-    if let Ok(bind_val) = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
-        && let Ok(bind_fn) = bind_val.dyn_into::<Function>()
-    {
+    gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+    if let Some(bind_fn) = gl2_bind_texture_fn.as_ref() {
         drop(bind_fn.call2(gl.as_ref(), &target_val, texture));
     }
     web_configure_gl2_unpack_state(gl);
@@ -1455,7 +1986,10 @@ pub(crate) fn web_present_image_data_region(
     let Some(rect) = effective_damage.resolve(fb_w, fb_h) else {
         return Ok(0);
     };
-    if effective_damage.get_full_damage() {
+    if effective_damage.get_full_damage()
+        && fb_w <= WEB_TILED_BLIT_CHUNK_DIM
+        && fb_h <= WEB_TILED_BLIT_CHUNK_DIM
+    {
         let pixels: &[u8] = framebuffer.get_pixels().as_slice();
         let clamped: Clamped<&[u8]> = Clamped(pixels);
         let img: ImageData = ImageData::new_with_u8_clamped_array_and_sh(clamped, fb_w, fb_h)
@@ -1467,40 +2001,63 @@ pub(crate) fn web_present_image_data_region(
         })?;
         Ok(pixels.len() as u64)
     } else {
-        let x0: u32 = (rect.get_x().floor().max(0.0) as u32).min(fb_w);
-        let y0: u32 = (rect.get_y().floor().max(0.0) as u32).min(fb_h);
-        let x1: u32 = (rect.right().ceil().max(0.0) as u32).min(fb_w);
-        let y1: u32 = (rect.bottom().ceil().max(0.0) as u32).min(fb_h);
+        let (x0, y0, x1, y1): (u32, u32, u32, u32) = if effective_damage.get_full_damage() {
+            (0, 0, fb_w, fb_h)
+        } else {
+            (
+                (rect.get_x().floor().max(0.0) as u32).min(fb_w),
+                (rect.get_y().floor().max(0.0) as u32).min(fb_h),
+                (rect.right().ceil().max(0.0) as u32).min(fb_w),
+                (rect.bottom().ceil().max(0.0) as u32).min(fb_h),
+            )
+        };
         if x1 <= x0 || y1 <= y0 {
             return Ok(0);
         }
-        let rw: u32 = x1 - x0;
-        let rh: u32 = y1 - y0;
-        let (img, copied_bytes): (ImageData, u64) = WEB_SUBRECT_SCRATCH.with(
-            |cell: &RefCell<Vec<u8>>| -> Result<(ImageData, u64), PlatformError> {
-                let Ok(mut sub) = cell.try_borrow_mut() else {
-                    return Err(PlatformError::SurfaceError(
-                        ERR_WEB_PRESENT_FAILED.to_string(),
-                    ));
-                };
-                web_pack_rgba_subrect_into(framebuffer, x0, y0, rw, rh, &mut sub);
-                let copied_bytes: u64 = sub.len() as u64;
-                let clamped: Clamped<&[u8]> = Clamped(sub.as_slice());
-                let img_res: Result<ImageData, JsValue> =
-                    ImageData::new_with_u8_clamped_array_and_sh(clamped, rw, rh);
-                drop(sub);
-                let img: ImageData = img_res.map_err(|_: JsValue| {
-                    PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-                })?;
-                Ok((img, copied_bytes))
-            },
-        )?;
-        ctx2d
-            .put_image_data(&img, x0 as f64, y0 as f64)
-            .map_err(|_: JsValue| {
-                PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
-            })?;
-        Ok(copied_bytes)
+        let mut total_copied: u64 = 0;
+        let mut tile_y: u32 = y0;
+        while tile_y < y1 {
+            let tile_h: u32 = (y1 - tile_y).min(WEB_TILED_BLIT_CHUNK_DIM);
+            let mut tile_x: u32 = x0;
+            while tile_x < x1 {
+                let tile_w: u32 = (x1 - tile_x).min(WEB_TILED_BLIT_CHUNK_DIM);
+                let (img, copied_bytes): (ImageData, u64) = WEB_SUBRECT_SCRATCH.with(
+                    |cell: &RefCell<Vec<u8>>| -> Result<(ImageData, u64), PlatformError> {
+                        let Ok(mut sub) = cell.try_borrow_mut() else {
+                            return Err(PlatformError::SurfaceError(
+                                ERR_WEB_PRESENT_FAILED.to_string(),
+                            ));
+                        };
+                        web_pack_rgba_subrect_into(
+                            framebuffer,
+                            tile_x,
+                            tile_y,
+                            tile_w,
+                            tile_h,
+                            &mut sub,
+                        );
+                        let copied_bytes: u64 = sub.len() as u64;
+                        let clamped: Clamped<&[u8]> = Clamped(sub.as_slice());
+                        let img_res: Result<ImageData, JsValue> =
+                            ImageData::new_with_u8_clamped_array_and_sh(clamped, tile_w, tile_h);
+                        drop(sub);
+                        let img: ImageData = img_res.map_err(|_: JsValue| {
+                            PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
+                        })?;
+                        Ok((img, copied_bytes))
+                    },
+                )?;
+                ctx2d
+                    .put_image_data(&img, tile_x as f64, tile_y as f64)
+                    .map_err(|_: JsValue| {
+                        PlatformError::SurfaceError(ERR_WEB_PRESENT_FAILED.to_string())
+                    })?;
+                total_copied = total_copied.saturating_add(copied_bytes);
+                tile_x = tile_x.saturating_add(tile_w);
+            }
+            tile_y = tile_y.saturating_add(tile_h);
+        }
+        Ok(total_copied)
     }
 }
 

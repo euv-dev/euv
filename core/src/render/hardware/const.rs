@@ -105,8 +105,17 @@ fn sdf_triangle(p: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>) -> f3
     let d = min(min(d0, d1), d2);
     return -sqrt(d.x) * sign(d.y);
 }
-fn unit_cov(dist: f32) -> f32 {
-    return clamp(0.5 - dist, 0.0, 1.0);
+fn unit_cov(dist: f32, aa: f32) -> f32 {
+    return clamp(0.5 - dist / max(aa, 1.0), 0.0, 1.0);
+}
+fn decode_clip_radius(q: u32) -> f32 {
+    if (q <= 31u) {
+        return f32(q) * 0.5;
+    }
+    if (q <= 47u) {
+        return 16.0 + f32(q - 32u) * 4.0;
+    }
+    return 80.0 + f32(q - 48u) * 28.0;
 }
 fn ign_dither(pos_xy: vec2<f32>) -> f32 {
     return fract(52.982918 * fract(dot(pos_xy, vec2<f32>(0.06711056, 0.00583715)))) - 0.5;
@@ -122,13 +131,14 @@ fn gaussian_falloff(dist: f32, sigma: f32) -> f32 {
 }
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    let aa = max(max(fwidth(in.local_pos.x), fwidth(in.local_pos.y)), 1.0);
     if (in.pos.x < in.clip_rect.x || in.pos.y < in.clip_rect.y || in.pos.x > in.clip_rect.z || in.pos.y > in.clip_rect.w) {
         discard;
     }
     let clip_corners = (in.kind_flags >> 6u) & 0xFu;
     var clip_cov = 1.0;
     if (clip_corners != 0u) {
-        let clip_r_px = f32((in.kind_flags >> 10u) & 0x3Fu) * 0.5;
+        let clip_r_px = decode_clip_radius((in.kind_flags >> 10u) & 0x3Fu);
         let clip_center = (in.clip_rect.xy + in.clip_rect.zw) * 0.5;
         let clip_half = max((in.clip_rect.zw - in.clip_rect.xy) * 0.5, vec2<f32>(0.5, 0.5));
         let clip_p = in.pos.xy - clip_center;
@@ -139,7 +149,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let cr_top = select(cr_tr, cr_tl, clip_p.x < 0.0);
         let cr_bot = select(cr_br, cr_bl, clip_p.x < 0.0);
         let cr_active = select(cr_bot, cr_top, clip_p.y < 0.0);
-        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active));
+        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active), aa);
         if (clip_cov <= 0.0001) {
             discard;
         }
@@ -150,7 +160,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let r_bot = select(in.radii.z, in.radii.w, in.local_pos.x < 0.0);
     let r_quad = select(r_bot, r_top, in.local_pos.y < 0.0);
     let r = min(r_quad, min(in.half_size.x, in.half_size.y));
-    let cov_box = unit_cov(sdf_box(in.local_pos, in.half_size, r));
+    let cov_box = unit_cov(sdf_box(in.local_pos, in.half_size, r), aa);
     if (kind == 1u) {
         let dir = vec2<f32>(sin(in.params.y), cos(in.params.y));
         let norm_p = in.local_pos / max(in.half_size, vec2<f32>(1.0, 1.0));
@@ -184,16 +194,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         var shape_cov = 0.0;
         if (sub_kind == 0u) {
             let rad = select(min(in.half_size.x, in.half_size.y), in.params.x, in.params.x > 0.0);
-            shape_cov = unit_cov(length(in.local_pos) - rad);
+            shape_cov = unit_cov(length(in.local_pos) - rad, aa);
         } else if (sub_kind == 1u) {
             let a = (in.uv_raw.xy - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
             let b = (in.uv_raw.zw - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
-            shape_cov = unit_cov(sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5, 0.5));
+            shape_cov = unit_cov(sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5, 0.5), aa);
         } else {
-            let p0 = (in.aux_color.xy - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
+            let p0_norm = (in.radii.xy * 16.0) / 65535.0;
+            let p0 = (p0_norm - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
             let p1 = (in.uv_raw.xy - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
             let p2 = (in.uv_raw.zw - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
-            shape_cov = unit_cov(sdf_triangle(in.local_pos, p0, p1, p2));
+            shape_cov = unit_cov(sdf_triangle(in.local_pos, p0, p1, p2), aa);
         }
         return vec4<f32>(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
@@ -206,7 +217,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let inner_half = max(in.half_size - vec2<f32>(bw, bw), vec2<f32>(0.0, 0.0));
     let inner_r = max(r - bw, 0.0);
     let inner_valid = inner_half.x > 0.0 && inner_half.y > 0.0;
-    let inner_cov = select(outer_cov, select(0.0, unit_cov(sdf_box(in.local_pos, inner_half, inner_r)), inner_valid), bw > 0.0);
+    let inner_cov = select(outer_cov, select(0.0, unit_cov(sdf_box(in.local_pos, inner_half, inner_r), aa), inner_valid), bw > 0.0);
     let border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0);
     let fill_a = in.color.a * inner_cov;
     let border_a = in.aux_color.a * border_cov;
@@ -369,8 +380,17 @@ static inline float euv_sdf_triangle(float2 p, float2 p0, float2 p1, float2 p2) 
     float2 d = min(min(d0, d1), d2);
     return -sqrt(d.x) * sign(d.y);
 }
-static inline float euv_unit_cov(float dist) {
-    return clamp(0.5f - dist, 0.0f, 1.0f);
+static inline float euv_unit_cov(float dist, float aa) {
+    return clamp(0.5f - dist / max(aa, 1.0f), 0.0f, 1.0f);
+}
+static inline float euv_decode_clip_radius(uint q) {
+    if (q <= 31u) {
+        return float(q) * 0.5f;
+    }
+    if (q <= 47u) {
+        return 16.0f + float(q - 32u) * 4.0f;
+    }
+    return 80.0f + float(q - 48u) * 28.0f;
 }
 static inline float euv_ign_dither(float2 pos_xy) {
     return fract(52.982918f * fract(dot(pos_xy, float2(0.06711056f, 0.00583715f)))) - 0.5f;
@@ -391,6 +411,7 @@ fragment float4 euv_ui_fragment(
     texture2d<float> image_tex [[texture(2)]],
     texture2d<float> external_tex [[texture(3)]]
 ) {
+    float aa = max(max(fwidth(in.local_pos.x), fwidth(in.local_pos.y)), 1.0f);
     if (in.position.x < in.clip_rect.x || in.position.y < in.clip_rect.y ||
         in.position.x > in.clip_rect.z || in.position.y > in.clip_rect.w) {
         discard_fragment();
@@ -398,7 +419,7 @@ fragment float4 euv_ui_fragment(
     uint clip_corners = (in.kind_flags >> 6u) & 0xFu;
     float clip_cov = 1.0f;
     if (clip_corners != 0u) {
-        float clip_r_px = float((in.kind_flags >> 10u) & 0x3Fu) * 0.5f;
+        float clip_r_px = euv_decode_clip_radius((in.kind_flags >> 10u) & 0x3Fu);
         float2 clip_center = (in.clip_rect.xy + in.clip_rect.zw) * 0.5f;
         float2 clip_half = max((in.clip_rect.zw - in.clip_rect.xy) * 0.5f, float2(0.5f));
         float2 clip_p = in.position.xy - clip_center;
@@ -409,7 +430,7 @@ fragment float4 euv_ui_fragment(
         float cr_top = (clip_p.x < 0.0f) ? cr_tl : cr_tr;
         float cr_bot = (clip_p.x < 0.0f) ? cr_bl : cr_br;
         float cr_active = (clip_p.y < 0.0f) ? cr_top : cr_bot;
-        clip_cov = euv_unit_cov(euv_sdf_box(clip_p, clip_half, cr_active));
+        clip_cov = euv_unit_cov(euv_sdf_box(clip_p, clip_half, cr_active), aa);
         if (clip_cov <= 0.0001f) {
             discard_fragment();
         }
@@ -421,7 +442,7 @@ fragment float4 euv_ui_fragment(
     float r_bot = (in.local_pos.x < 0.0f) ? in.radii.w : in.radii.z;
     float r_quad = (in.local_pos.y < 0.0f) ? r_top : r_bot;
     float r = min(r_quad, min(in.half_size.x, in.half_size.y));
-    float cov_box = euv_unit_cov(euv_sdf_box(in.local_pos, in.half_size, r));
+    float cov_box = euv_unit_cov(euv_sdf_box(in.local_pos, in.half_size, r), aa);
     if (kind == 1u) {
         float2 dir = float2(sin(in.params.y), cos(in.params.y));
         float2 norm_p = in.local_pos / max(in.half_size, float2(1.0f));
@@ -455,16 +476,17 @@ fragment float4 euv_ui_fragment(
         float shape_cov = 0.0f;
         if (sub_kind == 0u) {
             float rad = (in.params.x > 0.0f) ? in.params.x : min(in.half_size.x, in.half_size.y);
-            shape_cov = euv_unit_cov(length(in.local_pos) - rad);
+            shape_cov = euv_unit_cov(length(in.local_pos) - rad, aa);
         } else if (sub_kind == 1u) {
             float2 a = (in.uv_raw.xy - 0.5f) * (in.half_size * 2.0f);
             float2 b = (in.uv_raw.zw - 0.5f) * (in.half_size * 2.0f);
-            shape_cov = euv_unit_cov(euv_sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5f, 0.5f));
+            shape_cov = euv_unit_cov(euv_sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5f, 0.5f), aa);
         } else {
-            float2 p0 = (in.aux_color.xy - 0.5f) * (in.half_size * 2.0f);
+            float2 p0_norm = (in.radii.xy * 16.0f) / 65535.0f;
+            float2 p0 = (p0_norm - 0.5f) * (in.half_size * 2.0f);
             float2 p1 = (in.uv_raw.xy - 0.5f) * (in.half_size * 2.0f);
             float2 p2 = (in.uv_raw.zw - 0.5f) * (in.half_size * 2.0f);
-            shape_cov = euv_unit_cov(euv_sdf_triangle(in.local_pos, p0, p1, p2));
+            shape_cov = euv_unit_cov(euv_sdf_triangle(in.local_pos, p0, p1, p2), aa);
         }
         return float4(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
@@ -479,7 +501,7 @@ fragment float4 euv_ui_fragment(
     float inner_cov = outer_cov;
     if (bw > 0.0f) {
         inner_cov = (inner_half.x > 0.0f && inner_half.y > 0.0f)
-            ? euv_unit_cov(euv_sdf_box(in.local_pos, inner_half, inner_r))
+            ? euv_unit_cov(euv_sdf_box(in.local_pos, inner_half, inner_r), aa)
             : 0.0f;
     }
     float border_cov = clamp(outer_cov - inner_cov, 0.0f, 1.0f);
@@ -662,8 +684,17 @@ float sdf_triangle(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
     vec2 d = min(min(d0, d1), d2);
     return -sqrt(d.x) * sign(d.y);
 }
-float unit_cov(float dist) {
-    return clamp(0.5 - dist, 0.0, 1.0);
+float unit_cov(float dist, float aa) {
+    return clamp(0.5 - dist / max(aa, 1.0), 0.0, 1.0);
+}
+float decode_clip_radius(uint q) {
+    if (q <= 31u) {
+        return float(q) * 0.5;
+    }
+    if (q <= 47u) {
+        return 16.0 + float(q - 32u) * 4.0;
+    }
+    return 80.0 + float(q - 48u) * 28.0;
 }
 float ign_dither(vec2 pos_xy) {
     return fract(52.982918 * fract(dot(pos_xy, vec2(0.06711056, 0.00583715)))) - 0.5;
@@ -678,6 +709,7 @@ float gaussian_falloff(float dist, float sigma) {
     return clamp((x >= 0.0) ? (0.5 * erfc_abs) : (1.0 - 0.5 * erfc_abs), 0.0, 1.0);
 }
 void main() {
+    float aa = max(max(fwidth(v_local_pos.x), fwidth(v_local_pos.y)), 1.0);
     vec2 frag_top = vec2(gl_FragCoord.x, u_viewport.y - gl_FragCoord.y);
     if (frag_top.x < v_clip_rect.x || frag_top.y < v_clip_rect.y ||
         frag_top.x > v_clip_rect.z || frag_top.y > v_clip_rect.w) {
@@ -686,7 +718,7 @@ void main() {
     uint clip_corners = (v_kind_flags >> 6u) & 0xFu;
     float clip_cov = 1.0;
     if (clip_corners != 0u) {
-        float clip_r_px = float((v_kind_flags >> 10u) & 0x3Fu) * 0.5;
+        float clip_r_px = decode_clip_radius((v_kind_flags >> 10u) & 0x3Fu);
         vec2 clip_center = (v_clip_rect.xy + v_clip_rect.zw) * 0.5;
         vec2 clip_half = max((v_clip_rect.zw - v_clip_rect.xy) * 0.5, vec2(0.5));
         vec2 clip_p = frag_top - clip_center;
@@ -697,7 +729,7 @@ void main() {
         float cr_top = (clip_p.x < 0.0) ? cr_tl : cr_tr;
         float cr_bot = (clip_p.x < 0.0) ? cr_bl : cr_br;
         float cr_active = (clip_p.y < 0.0) ? cr_top : cr_bot;
-        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active));
+        clip_cov = unit_cov(sdf_box(clip_p, clip_half, cr_active), aa);
         if (clip_cov <= 0.0001) {
             discard;
         }
@@ -708,7 +740,7 @@ void main() {
     float r_bot = (v_local_pos.x < 0.0) ? v_radii.w : v_radii.z;
     float r_quad = (v_local_pos.y < 0.0) ? r_top : r_bot;
     float r = min(r_quad, min(v_half_size.x, v_half_size.y));
-    float cov_box = unit_cov(sdf_box(v_local_pos, v_half_size, r));
+    float cov_box = unit_cov(sdf_box(v_local_pos, v_half_size, r), aa);
     if (kind == 1u) {
         vec2 dir = vec2(sin(v_params.y), cos(v_params.y));
         vec2 norm_p = v_local_pos / max(v_half_size, vec2(1.0));
@@ -747,16 +779,17 @@ void main() {
         float shape_cov = 0.0;
         if (sub_kind == 0u) {
             float rad = (v_params.x > 0.0) ? v_params.x : min(v_half_size.x, v_half_size.y);
-            shape_cov = unit_cov(length(v_local_pos) - rad);
+            shape_cov = unit_cov(length(v_local_pos) - rad, aa);
         } else if (sub_kind == 1u) {
             vec2 a = (v_uv_raw.xy - 0.5) * (v_half_size * 2.0);
             vec2 b = (v_uv_raw.zw - 0.5) * (v_half_size * 2.0);
-            shape_cov = unit_cov(sdf_segment(v_local_pos, a, b) - max(v_params.x * 0.5, 0.5));
+            shape_cov = unit_cov(sdf_segment(v_local_pos, a, b) - max(v_params.x * 0.5, 0.5), aa);
         } else {
-            vec2 p0 = (v_aux_color.xy - 0.5) * (v_half_size * 2.0);
+            vec2 p0_norm = (v_radii.xy * 16.0) / 65535.0;
+            vec2 p0 = (p0_norm - 0.5) * (v_half_size * 2.0);
             vec2 p1 = (v_uv_raw.xy - 0.5) * (v_half_size * 2.0);
             vec2 p2 = (v_uv_raw.zw - 0.5) * (v_half_size * 2.0);
-            shape_cov = unit_cov(sdf_triangle(v_local_pos, p0, p1, p2));
+            shape_cov = unit_cov(sdf_triangle(v_local_pos, p0, p1, p2), aa);
         }
         frag_color = vec4(v_color.rgb, v_color.a * shape_cov * clip_cov);
         return;
@@ -773,7 +806,7 @@ void main() {
     float inner_cov = outer_cov;
     if (bw > 0.0) {
         inner_cov = (inner_half.x > 0.0 && inner_half.y > 0.0)
-            ? unit_cov(sdf_box(v_local_pos, inner_half, inner_r))
+            ? unit_cov(sdf_box(v_local_pos, inner_half, inner_r), aa)
             : 0.0;
     }
     float border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0);
@@ -929,8 +962,17 @@ float SdfTriangle(float2 p, float2 p0, float2 p1, float2 p2) {
     float2 d = min(min(d0, d1), d2);
     return -sqrt(d.x) * sign(d.y);
 }
-float UnitCov(float dist) {
-    return saturate(0.5 - dist);
+float UnitCov(float dist, float aa) {
+    return saturate(0.5 - dist / max(aa, 1.0));
+}
+float DecodeClipRadius(uint q) {
+    if (q <= 31u) {
+        return float(q) * 0.5;
+    }
+    if (q <= 47u) {
+        return 16.0 + float(q - 32u) * 4.0;
+    }
+    return 80.0 + float(q - 48u) * 28.0;
 }
 float IgnDither(float2 pos_xy) {
     return frac(52.982918 * frac(dot(pos_xy, float2(0.06711056, 0.00583715)))) - 0.5;
@@ -945,6 +987,7 @@ float GaussianFalloff(float dist, float sigma) {
     return saturate((x >= 0.0) ? (0.5 * erfc_abs) : (1.0 - 0.5 * erfc_abs));
 }
 float4 PSMain(PSInput input) : SV_TARGET {
+    float aa = max(max(fwidth(input.local_pos.x), fwidth(input.local_pos.y)), 1.0);
     if (input.pos.x < input.clip_rect.x || input.pos.y < input.clip_rect.y ||
         input.pos.x > input.clip_rect.z || input.pos.y > input.clip_rect.w) {
         discard;
@@ -952,7 +995,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     uint clip_corners = (input.kind_flags >> 6u) & 0xFu;
     float clip_cov = 1.0;
     if (clip_corners != 0u) {
-        float clip_r_px = float((input.kind_flags >> 10u) & 0x3Fu) * 0.5;
+        float clip_r_px = DecodeClipRadius((input.kind_flags >> 10u) & 0x3Fu);
         float2 clip_center = (input.clip_rect.xy + input.clip_rect.zw) * 0.5;
         float2 clip_half = max((input.clip_rect.zw - input.clip_rect.xy) * 0.5, float2(0.5, 0.5));
         float2 clip_p = input.pos.xy - clip_center;
@@ -963,7 +1006,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float cr_top = (clip_p.x < 0.0) ? cr_tl : cr_tr;
         float cr_bot = (clip_p.x < 0.0) ? cr_bl : cr_br;
         float cr_active = (clip_p.y < 0.0) ? cr_top : cr_bot;
-        clip_cov = UnitCov(SdfBox(clip_p, clip_half, cr_active));
+        clip_cov = UnitCov(SdfBox(clip_p, clip_half, cr_active), aa);
         if (clip_cov <= 0.0001) {
             discard;
         }
@@ -974,7 +1017,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float r_bot = (input.local_pos.x < 0.0) ? input.radii.w : input.radii.z;
     float r_quad = (input.local_pos.y < 0.0) ? r_top : r_bot;
     float r = min(r_quad, min(input.half_size.x, input.half_size.y));
-    float cov_box = UnitCov(SdfBox(input.local_pos, input.half_size, r));
+    float cov_box = UnitCov(SdfBox(input.local_pos, input.half_size, r), aa);
     if (kind == 1u) {
         float2 dir = float2(sin(input.params.y), cos(input.params.y));
         float2 norm_p = input.local_pos / max(input.half_size, float2(1.0, 1.0));
@@ -1008,16 +1051,17 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float shape_cov = 0.0;
         if (sub_kind == 0u) {
             float rad = (input.params.x > 0.0) ? input.params.x : min(input.half_size.x, input.half_size.y);
-            shape_cov = UnitCov(length(input.local_pos) - rad);
+            shape_cov = UnitCov(length(input.local_pos) - rad, aa);
         } else if (sub_kind == 1u) {
             float2 a = (input.uv_raw.xy - 0.5) * (input.half_size * 2.0);
             float2 b = (input.uv_raw.zw - 0.5) * (input.half_size * 2.0);
-            shape_cov = UnitCov(SdfSegment(input.local_pos, a, b) - max(input.params.x * 0.5, 0.5));
+            shape_cov = UnitCov(SdfSegment(input.local_pos, a, b) - max(input.params.x * 0.5, 0.5), aa);
         } else {
-            float2 p0 = (input.aux_color.xy - 0.5) * (input.half_size * 2.0);
+            float2 p0_norm = (input.radii.xy * 16.0) / 65535.0;
+            float2 p0 = (p0_norm - 0.5) * (input.half_size * 2.0);
             float2 p1 = (input.uv_raw.xy - 0.5) * (input.half_size * 2.0);
             float2 p2 = (input.uv_raw.zw - 0.5) * (input.half_size * 2.0);
-            shape_cov = UnitCov(SdfTriangle(input.local_pos, p0, p1, p2));
+            shape_cov = UnitCov(SdfTriangle(input.local_pos, p0, p1, p2), aa);
         }
         return float4(input.color.rgb, input.color.a * shape_cov * clip_cov);
     }
@@ -1032,7 +1076,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float inner_cov = outer_cov;
     if (bw > 0.0) {
         inner_cov = (inner_half.x > 0.0 && inner_half.y > 0.0)
-            ? UnitCov(SdfBox(input.local_pos, inner_half, inner_r))
+            ? UnitCov(SdfBox(input.local_pos, inner_half, inner_r), aa)
             : 0.0;
     }
     float border_cov = saturate(outer_cov - inner_cov);

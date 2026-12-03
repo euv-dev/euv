@@ -35,6 +35,7 @@ impl NativeGpuDriver {
             library_handle: probed.library_handle,
             pipeline_handle: probed.pipeline_handle,
             blur_pipeline_handle: probed.blur_pipeline_handle,
+            blur_up_pipeline_handle: probed.blur_up_pipeline_handle,
             engine3d_pipeline_handle: probed.engine3d_pipeline_handle,
             ocean_pipeline_handle: probed.ocean_pipeline_handle,
             surface_layer_handle: 0,
@@ -42,6 +43,9 @@ impl NativeGpuDriver {
             glyph_rgba8_texture_handle: probed.dummy_rgba8_tex,
             image_texture_handle: retain_native_gpu_object(probed.dummy_rgba8_tex),
             external_texture_handle: 0,
+            blur_half_texture_handle: 0,
+            blur_full_texture_handle: 0,
+            blur_texture_dims: (0, 0),
             ring_slots: [NativeGpuRingSlot::default(); GPU_DRIVER_RING_SLOTS],
             ring_cursor: 0,
             staging_buffer_handle: 0,
@@ -149,14 +153,34 @@ impl NativeGpuDriver {
         )
     }
 
-    /// Returns `true` when the driver has both a live compiled GPU blur pipeline and an attached presentation surface.
+    /// Returns `true` when the driver has both Dual-Kawase `blur_down` and `blur_up` hardware pipelines compiled.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when `BackdropBlur` can execute natively on GPU without CPU fallback.
     #[must_use]
     pub fn supports_backdrop_blur_pass(&self) -> bool {
-        self.get_blur_pipeline_handle() != 0 && self.get_surface_layer_handle() != 0
+        self.get_blur_pipeline_handle() != 0 && self.get_blur_up_pipeline_handle() != 0
+    }
+
+    /// Executes Pass 3 Dual-Kawase `blur_down` + `blur_up` ping-pong passes on hardware GPU for `blur_passes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `&[GpuBackdropBlurPass]` - Active Dual-Kawase backdrop blur regions.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of Dual-Kawase blur regions executed on hardware GPU (`0` when unsupported).
+    pub fn execute_dual_kawase_blur_passes(
+        &mut self,
+        width: u32,
+        height: u32,
+        blur_passes: &[GpuBackdropBlurPass],
+    ) -> usize {
+        execute_native_dual_kawase_blur_passes(self, width, height, blur_passes)
     }
 
     /// Returns the count of resident hardware GPU render pipeline state objects (`UI`, `Blur`, `3D PBR`, `Fluid Ocean`) currently cached on this driver.
@@ -167,7 +191,9 @@ impl NativeGpuDriver {
     #[must_use]
     pub fn precompiled_pipeline_count(&self) -> usize {
         usize::from(self.get_pipeline_handle() != 0)
-            + usize::from(self.get_blur_pipeline_handle() != 0)
+            + usize::from(
+                self.get_blur_pipeline_handle() != 0 && self.get_blur_up_pipeline_handle() != 0,
+            )
             + usize::from(self.get_engine3d_pipeline_handle() != 0)
             + usize::from(self.get_ocean_pipeline_handle() != 0)
     }
@@ -247,11 +273,14 @@ impl Drop for NativeGpuDriver {
             library_handle,
             pipeline_handle,
             blur_pipeline_handle,
+            blur_up_pipeline_handle,
             engine3d_pipeline_handle,
             ocean_pipeline_handle,
             glyph_r8_texture_handle,
             glyph_rgba8_texture_handle,
             image_texture_handle,
+            blur_half_texture_handle,
+            blur_full_texture_handle,
             ring_slots,
             staging_buffer_handle,
             staging_contents_ptr,
@@ -275,11 +304,14 @@ impl Drop for NativeGpuDriver {
         *staging_buffer_handle = 0;
         *staging_contents_ptr = 0;
         *staging_buffer_capacity = 0;
+        release_native_gpu_object(*blur_half_texture_handle);
+        release_native_gpu_object(*blur_full_texture_handle);
         release_native_gpu_object(*glyph_r8_texture_handle);
         release_native_gpu_object(*glyph_rgba8_texture_handle);
         release_native_gpu_object(*image_texture_handle);
         release_native_gpu_object(*ocean_pipeline_handle);
         release_native_gpu_object(*engine3d_pipeline_handle);
+        release_native_gpu_object(*blur_up_pipeline_handle);
         release_native_gpu_object(*blur_pipeline_handle);
         release_native_gpu_object(*pipeline_handle);
         release_native_gpu_handles(*device_handle, *queue_handle, *library_handle);

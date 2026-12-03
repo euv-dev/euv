@@ -193,6 +193,56 @@ unsafe extern "C" {
     /// - `*mut c_void` - Timer handle.
     /// - `f64` - Next CoreFoundation absolute fire timestamp in seconds.
     fn CFRunLoopTimerSetNextFireDate(timer: *mut c_void, fire_date: f64);
+    /// Creates a version-0 `CFRunLoopSourceRef` wakeable from CoreVideo `CVDisplayLink` callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Allocator (`null`).
+    /// - `isize` - Source priority order (`0`).
+    /// - `*mut CfRunLoopSourceContext` - Run-loop source callback table.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CFRunLoopSourceRef`.
+    fn CFRunLoopSourceCreate(
+        allocator: *const c_void,
+        order: isize,
+        context: *mut CfRunLoopSourceContext,
+    ) -> *mut c_void;
+    /// Attaches a `CFRunLoopSourceRef` to `run_loop` in `mode` (e.g. `kCFRunLoopCommonModes`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CFRunLoopRef`.
+    /// - `*mut c_void` - Source handle.
+    /// - `*const c_void` - Run-loop mode `CFStringRef`.
+    fn CFRunLoopAddSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
+    /// Removes a `CFRunLoopSourceRef` from `run_loop` in `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CFRunLoopRef`.
+    /// - `*mut c_void` - Source handle.
+    /// - `*const c_void` - Run-loop mode `CFStringRef`.
+    fn CFRunLoopRemoveSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
+    /// Marks a version-0 `CFRunLoopSourceRef` ready to execute on its target run loop.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Source handle.
+    fn CFRunLoopSourceSignal(source: *mut c_void);
+    /// Invalidates a `CFRunLoopSourceRef` so it never fires again.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Source handle.
+    fn CFRunLoopSourceInvalidate(source: *mut c_void);
+    /// Wakes a sleeping `CFRunLoopRef` immediately when a hardware VSync source is signaled.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CFRunLoopRef`.
+    fn CFRunLoopWakeUp(run_loop: *mut c_void);
     /// Global CoreFoundation constant for `kCFRunLoopCommonModes` (includes `NSEventTrackingRunLoopMode`).
     static kCFRunLoopCommonModes: *const c_void;
 }
@@ -333,6 +383,17 @@ unsafe extern "C" fn macos_cv_display_link_callback(
                 / (timestamp_val.video_refresh_period as f64)) as f32;
             let clamped: f32 = hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
             MACOS_CV_DISPLAY_LINK_HZ_BITS.store(u64::from(clamped.to_bits()), Ordering::Relaxed);
+        }
+    }
+    if let Ok(bridge) = MACOS_VSYNC_BRIDGE.try_lock()
+        && bridge.active
+        && bridge.source_addr != 0
+        && bridge.run_loop_addr != 0
+    {
+        // SAFETY: `bridge.source_addr` and `bridge.run_loop_addr` remain alive while registered under `MACOS_VSYNC_BRIDGE`.
+        unsafe {
+            CFRunLoopSourceSignal(bridge.source_addr as *mut c_void);
+            CFRunLoopWakeUp(bridge.run_loop_addr as *mut c_void);
         }
     }
     0
@@ -742,6 +803,75 @@ pub(crate) fn objc_send_point0(receiver: *mut c_void, sel: *mut c_void) -> CgPoi
             transmute(objc_msgSend as *const ());
         func(receiver, sel)
     }
+}
+
+/// Queries an `NSView`'s exact fractional logical bounds size in points (`f64`) on Apple Silicon.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `NSView*` pointer.
+///
+/// # Returns
+///
+/// - `Option<(f64, f64)>` - Current fractional logical `(width, height)` in points if measurable.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn macos_view_logical_size_f64(ns_view: *mut c_void) -> Option<(f64, f64)> {
+    if ns_view.is_null() {
+        return None;
+    }
+    // SAFETY: On arm64 macOS, `objc_msgSend` returns `CGRect` directly in `d0..d3`.
+    let rect: CgRect = unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void) -> CgRect =
+            transmute(objc_msgSend as *const ());
+        func(ns_view, objc_sel(OBJC_SEL_BOUNDS))
+    };
+    if rect.size.width >= 1.0 && rect.size.height >= 1.0 {
+        Some((rect.size.width, rect.size.height))
+    } else {
+        None
+    }
+}
+
+/// Queries an `NSView`'s exact fractional logical bounds size in points (`f64`) on x86_64 macOS.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `NSView*` pointer.
+///
+/// # Returns
+///
+/// - `Option<(f64, f64)>` - Current fractional logical `(width, height)` in points if measurable.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn macos_view_logical_size_f64(ns_view: *mut c_void) -> Option<(f64, f64)> {
+    if ns_view.is_null() {
+        return None;
+    }
+    let mut rect: CgRect = CgRect::default();
+    // SAFETY: On x86_64 macOS, `CGRect` (32 bytes) exceeds the 16-byte register return limit and uses `objc_msgSend_stret`.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut CgRect, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend_stret as *const ());
+        func(&mut rect, ns_view, objc_sel(OBJC_SEL_BOUNDS));
+    }
+    if rect.size.width >= 1.0 && rect.size.height >= 1.0 {
+        Some((rect.size.width, rect.size.height))
+    } else {
+        None
+    }
+}
+
+/// Fallback fractional logical size query for unsupported macOS architectures.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Unused `NSView*` pointer.
+///
+/// # Returns
+///
+/// - `Option<(f64, f64)>` - Always `None`.
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+pub(crate) fn macos_view_logical_size_f64(_ns_view: *mut c_void) -> Option<(f64, f64)> {
+    None
 }
 
 /// Queries an `NSView`'s logical bounds size on Apple Silicon.
@@ -1426,6 +1556,92 @@ pub(crate) fn macos_set_live_resize_timer_paused(timer: *mut c_void, paused: boo
     }
 }
 
+/// Installs a hardware `CVDisplayLink`-driven `CFRunLoopSource` on `kCFRunLoopCommonModes` so animations and live window border resizing wake on display VSync.
+///
+/// # Arguments
+///
+/// - `unsafe extern "C" fn(*mut c_void)` - Main-thread perform callback invoked when `CVDisplayLink` signals VSync.
+/// - `*mut c_void` - Opaque user info pointer forwarded to `perform`.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Retained `CFRunLoopSourceRef` handle to be released via `macos_remove_vsync_runloop_source`.
+pub(crate) fn macos_install_vsync_runloop_source(
+    perform: unsafe extern "C" fn(*mut c_void),
+    info: *mut c_void,
+) -> *mut c_void {
+    let mut ctx: CfRunLoopSourceContext = CfRunLoopSourceContext {
+        version: 0,
+        info,
+        retain: null(),
+        release: null(),
+        copy_description: null(),
+        equal: null(),
+        hash: null(),
+        schedule: null(),
+        cancel: null(),
+        perform: Some(perform),
+    };
+    // SAFETY: CoreFoundation run-loop source registration executes on the main AppKit thread.
+    unsafe {
+        let source: *mut c_void = CFRunLoopSourceCreate(null(), 0, &mut ctx);
+        if source.is_null() {
+            return null_mut();
+        }
+        let run_loop: *mut c_void = CFRunLoopGetCurrent();
+        if run_loop.is_null() {
+            CFRelease(source.cast_const());
+            return null_mut();
+        }
+        CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
+        if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock() {
+            bridge.source_addr = source as usize;
+            bridge.run_loop_addr = run_loop as usize;
+            bridge.active = true;
+        }
+        source
+    }
+}
+
+/// Enables or disables `CVDisplayLink` signaling of the main-thread `CFRunLoopSource` so foreground idle incurs zero VSync wakeups.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to signal on every VSync; `false` to stay silent while parked on OS events.
+pub(crate) fn macos_set_vsync_runloop_source_active(active: bool) {
+    if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock() {
+        bridge.active = active;
+    }
+}
+
+/// Unregisters, invalidates, and releases a `CFRunLoopSourceRef` created by `macos_install_vsync_runloop_source`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Source handle (`null` is a no-op).
+pub(crate) fn macos_remove_vsync_runloop_source(source: *mut c_void) {
+    if source.is_null() {
+        return;
+    }
+    let mut run_loop_addr: usize = 0;
+    if let Ok(mut bridge) = MACOS_VSYNC_BRIDGE.lock()
+        && bridge.source_addr == (source as usize)
+    {
+        run_loop_addr = bridge.run_loop_addr;
+        bridge.source_addr = 0;
+        bridge.run_loop_addr = 0;
+        bridge.active = false;
+    }
+    // SAFETY: `MACOS_VSYNC_BRIDGE` no longer exposes `source` to `CVDisplayLink`, so removing and releasing is race-free.
+    unsafe {
+        if run_loop_addr != 0 {
+            CFRunLoopRemoveSource(run_loop_addr as *mut c_void, source, kCFRunLoopCommonModes);
+        }
+        CFRunLoopSourceInvalidate(source);
+        CFRelease(source.cast_const());
+    }
+}
+
 /// Queries the macOS main display backing scale factor via `NSScreen.mainScreen.backingScaleFactor`.
 ///
 /// # Returns
@@ -1603,8 +1819,8 @@ pub(crate) fn macos_create_native_window(
             objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
             true,
         );
-        objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
+        objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);
     }
     if !ns_view.is_null() {
         MACOS_PRIMARY_CONTENT_VIEW.store(ns_view, Ordering::Release);
@@ -1687,6 +1903,14 @@ pub(crate) fn macos_present_cg_image(
             )
         };
         if !cg_image.is_null() {
+            let gravity_str: *mut c_void = macos_ns_string(CA_GRAVITY_TOP_LEFT);
+            if !gravity_str.is_null() {
+                let _: *mut c_void = objc_send_ptr1(
+                    layer_ptr as *mut c_void,
+                    objc_sel(OBJC_SEL_SET_CONTENTS_GRAVITY),
+                    gravity_str,
+                );
+            }
             let _: *mut c_void = objc_send_ptr1(
                 layer_ptr as *mut c_void,
                 objc_sel(OBJC_SEL_SET_CONTENTS),

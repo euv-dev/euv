@@ -19,8 +19,8 @@ pub const GPU_LAYOUT_WIDTH_MODE_SHIFT: u32 = 20;
 /// `GpuLayoutNodeInput::flags_kind` bit shift storing the 2-bit height sizing mode (`Auto`/`Px`/`Percent`/`Viewport`).
 pub const GPU_LAYOUT_HEIGHT_MODE_SHIFT: u32 = 22;
 
-/// `GpuLayoutNodeInput::flags_kind` bit indicating the node requires layout recomputation this frame.
-pub const GPU_LAYOUT_FLAG_DIRTY: u32 = 1 << 24;
+/// `GpuLayoutNodeInput::flags_kind` bit indicating the SoA node requires layout recomputation this frame.
+pub const GPU_SOA_FLAG_DIRTY: u32 = 1 << 24;
 
 /// `GpuLayoutNodeInput::flags_kind` bit indicating `extra_or_intrinsic[2..4]` holds pre-measured leaf intrinsic dimensions.
 pub const GPU_LAYOUT_FLAG_PREMEASURED_LEAF: u32 = 1 << 25;

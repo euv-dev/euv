@@ -24,9 +24,6 @@ pub(crate) const WEB_METHOD_GET_PROPERTY_VALUE: &str = "getPropertyValue";
 /// `navigator.gpu` WebGPU capability property name.
 pub(crate) const WEB_PROP_GPU: &str = "gpu";
 
-/// WebGPU rendering context identifier passed to `HTMLCanvasElement.getContext`.
-pub(crate) const WEB_CONTEXT_WEBGPU: &str = "webgpu";
-
 /// WebGL2 rendering context identifier passed to `HTMLCanvasElement.getContext`.
 pub(crate) const WEB_CONTEXT_WEBGL2: &str = "webgl2";
 
@@ -63,14 +60,8 @@ pub(crate) const WEB_METHOD_DISCONNECT: &str = "disconnect";
 /// WebGL2 `createTexture` method name.
 pub(crate) const WEB_GL_CREATE_TEXTURE: &str = "createTexture";
 
-/// WebGL2 `activeTexture` method name.
-pub(crate) const WEB_GL_ACTIVE_TEXTURE: &str = "activeTexture";
-
-/// WebGL2 `bindTexture` method name.
+/// WebGL2 `bindTexture` method name cached once at pipeline initialization.
 pub(crate) const WEB_GL_BIND_TEXTURE: &str = "bindTexture";
-
-/// WebGL2 `texParameteri` method name.
-pub(crate) const WEB_GL_TEX_PARAMETERI: &str = "texParameteri";
 
 /// `window.visualViewport` property name.
 pub(crate) const WEB_PROP_VISUAL_VIEWPORT: &str = "visualViewport";
@@ -84,14 +75,17 @@ pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 /// `VisualViewport.scale` property name guarding pinch-zoom from shrinking the layout canvas backing store.
 pub(crate) const WEB_PROP_SCALE: &str = "scale";
 
-/// Minimum supported Web `devicePixelRatio` multiplier.
-pub(crate) const WEB_DPR_MIN: f32 = 1.0;
+/// Minimum supported Web `devicePixelRatio` multiplier (supports `<100%` browser zoom cleanly).
+pub(crate) const WEB_DPR_MIN: f32 = 0.25;
 
-/// Maximum supported Web `devicePixelRatio` multiplier covering 3x Retina displays at up to 200% browser zoom.
-pub(crate) const WEB_DPR_MAX: f32 = 6.0;
+/// Maximum supported Web `devicePixelRatio` multiplier covering extreme Retina zoom factors losslessly.
+pub(crate) const WEB_DPR_MAX: f32 = 16.0;
 
-/// Maximum safe physical Web `<canvas>` dimension per axis preventing GPU allocation failures at extreme zoom.
-pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 8192.0;
+/// Soft physical Web `<canvas>` axis ceiling (`65536px`) removing the legacy `8192px` clamp on ultrawide/5K/8K viewports.
+pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 65536.0;
+
+/// Maximum 1:1 tile edge length in physical pixels for tiled lossless Canvas2D presentation above WebGL2 texture limits.
+pub(crate) const WEB_TILED_BLIT_CHUNK_DIM: u32 = 4096;
 
 /// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
 pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;
@@ -190,6 +184,31 @@ pub(crate) const WEB_GL2_DIRECT_UNIFORM_RECT: &str = "u_rect";
 
 /// Uniform name carrying the normalized RGBA primitive color in `WEB_GL2_DIRECT_FRAG_SHADER`.
 pub(crate) const WEB_GL2_DIRECT_UNIFORM_COLOR: &str = "u_color";
+
+/// Uniform name carrying physical viewport size in `GLSL_ES3_UI_VERTEX_SHADER` and `GLSL_ES3_UI_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_VIEWPORT: &str = "u_viewport";
+
+/// Uniform name carrying GPU scroll offset in `GLSL_ES3_UI_VERTEX_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_SCROLL: &str = "u_scroll_offset";
+
+/// Uniform name binding R8 glyph coverage atlas sampler unit `0` in `GLSL_ES3_UI_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_GLYPH_R8: &str = "u_glyph_r8";
+
+/// Uniform name binding RGBA8 color emoji glyph atlas sampler unit `1` in `GLSL_ES3_UI_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_GLYPH_RGBA8: &str = "u_glyph_rgba8";
+
+/// Uniform name binding RGBA8 image atlas sampler unit `2` in `GLSL_ES3_UI_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_IMAGE_TEX: &str = "u_image_tex";
+
+/// Uniform name binding external/3D/fluid render target sampler unit `3` in `GLSL_ES3_UI_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_EXTERNAL_TEX: &str = "u_external_tex";
+
+/// Static 6-vertex unit quad corner coordinates (`a_corner` at location `0`) shared across all instanced WebGL2 UI draws.
+pub(crate) const WEB_GL2_UNIT_QUAD_VERTS: [f32; 12] =
+    [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0];
+
+/// Fallback initial instance VBO capacity in bytes (`256 KiB` = 4096 primitives) before dynamic growth.
+pub(crate) const WEB_GL2_INITIAL_INSTANCE_VBO_BYTES: usize = 256 * 1024;
 
 /// Default canvas tabindex value enabling keyboard focus.
 pub(crate) const WEB_ATTR_TABINDEX_ZERO: &str = "0";
