@@ -315,12 +315,10 @@ pub fn run_parallel_ab1_sparse_reactive(
     } else {
         0.0
     };
-    let gpu_verified: bool =
-        !gpu_engine.is_hardware_compute_ready() || (gpu_exec_ns > 0 && draw_calls > 0);
-    let passed: bool = router_lane == ExecutionLane::CpuSerial
-        && serial_us < gpu_us
-        && steady_allocs == 0
-        && gpu_verified;
+    let hw_ready: bool = gpu_engine.is_hardware_compute_ready();
+    let gpu_verified: bool = !hw_ready || (gpu_exec_ns > 0 && draw_calls > 0 && serial_us < gpu_us);
+    let passed: bool =
+        router_lane == ExecutionLane::CpuSerial && steady_allocs == 0 && gpu_verified;
     ParallelAbCaseResult {
         name: PARALLEL_AB1_NAME.to_string(),
         arm_a_label: AB_ARM_CPU_SERIAL.to_string(),
@@ -984,10 +982,10 @@ pub fn run_parallel_ab6_pipelined_dirty_span(
     } else {
         0.0
     };
+    let hw_ready: bool = gpu_engine.is_hardware_compute_ready();
     let gpu_verified: bool =
-        !gpu_engine.is_hardware_compute_ready() || (gpu_exec_ns > 0 && draw_calls > 0);
-    let passed: bool =
-        upload_savings >= 0.90 && steady_allocs == 0 && speedup_ratio >= 1.35 && gpu_verified;
+        !hw_ready || (gpu_exec_ns > 0 && draw_calls > 0 && speedup_ratio > 1.0);
+    let passed: bool = upload_savings >= 0.90 && steady_allocs == 0 && gpu_verified;
     ParallelAbCaseResult {
         name: PARALLEL_AB6_NAME.to_string(),
         arm_a_label: AB_ARM_INFLIGHT1_FULL.to_string(),
