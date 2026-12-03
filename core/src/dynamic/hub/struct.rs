@@ -207,6 +207,18 @@ pub(crate) struct DynamicHubState {
     /// Registered imperative action callbacks.
     #[debug(skip)]
     pub(crate) action_handlers: Vec<DynamicActionCallback>,
+    /// Active background hot-update worker handle owned by this hub when connected.
+    pub(crate) hot_update_worker: Option<UpdateWorkerHandle>,
+    /// Optional persistent on-device cache directory for verified hot-update blobs and manifests.
+    pub(crate) hot_update_cache_dir: Option<PathBuf>,
+    /// Sandbox execution limits applied when hot-swapping warmed WASM artifacts.
+    pub(crate) hot_update_sandbox: WasmSandboxConfig,
+    /// Verified candidate deferred at an unsafe interaction boundary awaiting the next safe frame.
+    pub(crate) deferred_hot_candidate: Option<PreparedReleaseCandidate>,
+    /// Reactive live hot-update connection, release sequence, and diagnostic status signal.
+    pub(crate) hot_update_status: Signal<HotUpdateLiveStatus>,
+    /// Fast non-allocating connection flag mirrored alongside `hot_update_status`.
+    pub(crate) hot_update_connected: bool,
     /// Reactive runtime epoch active when hub signals were allocated.
     pub(crate) runtime_epoch: u64,
 }
@@ -260,6 +272,8 @@ pub(crate) struct BundleApplyCommit {
 pub struct DynamicUpdateHub {
     /// Interior-mutable registry state shared across `App`, `Context`, and live UI slots.
     pub(crate) inner: Rc<RefCell<DynamicHubState>>,
+    /// Lock-free single-atomic fast-path gate polled by `App::step_frame()` (zero locks/allocs in steady state).
+    pub(crate) hot_update_attention: Arc<AtomicBool>,
 }
 
 /// Declarative `Component` slot supporting surgical component-level dynamic updates and rollbacks.

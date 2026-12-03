@@ -1387,3 +1387,211 @@ fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
             .any(|a: &String| a == "huawei")
     );
 }
+
+#[cfg(feature = "update-server")]
+#[test]
+fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_e2e() {
+    reset_reactive_runtime();
+    let base: PathBuf = env::temp_dir().join("euv_cli_live_push_watch_auto_sync_e2e");
+    let store_dir: PathBuf = base.join("store");
+    let cache_dir: PathBuf = base.join("client-cache");
+    let watch_file: PathBuf = base.join("watched_banner.json");
+    drop(fs::remove_dir_all(&base));
+    fs::create_dir_all(&base).unwrap();
+    let secret: &str = "euv-e2e-push-watch-secret";
+
+    let mut srv_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    srv_cfg
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_heartbeat_ms(0)
+        .set_watch_poll_ms(25);
+    let mut server: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
+    let server_url: String = server.url();
+
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(640, 480)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let client_cfg: UpdateClientConfig =
+        HotUpdateProxyConfig::new(server_url.clone(), None, None, "prod".to_string(), true, 5)
+            .with_cache_dir(Some(cache_dir.clone()))
+            .to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
+    app.enable_hot_updates(client_cfg.clone()).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let push_v1_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "push",
+        "--store",
+        store_dir.to_str().unwrap(),
+        "--title",
+        "Live Push v1 Declarative",
+        "--body",
+        "Delivered via SSE auto-sync",
+        "--signing-key",
+        secret,
+    ])
+    .unwrap();
+    let out_v1: String = execute_cli(&push_v1_cli).unwrap();
+    assert!(out_v1.contains("\"to_release\": 1"));
+
+    let mut reached_v1: bool = false;
+    for _ in 0..80 {
+        let _: FrameStats = app.step_frame().unwrap();
+        if hub.component_version("promo_banner") == 1 && hub.page_version("/dynamic-panel") == 1 {
+            reached_v1 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        reached_v1,
+        "App::step_frame did not auto-apply pushed declarative v1"
+    );
+
+    let push_v2_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "push",
+        "--store",
+        store_dir.to_str().unwrap(),
+        "--title",
+        "Live Push v2 WASM",
+        "--wasm-widget",
+        "--signing-key",
+        secret,
+    ])
+    .unwrap();
+    let out_v2: String = execute_cli(&push_v2_cli).unwrap();
+    assert!(out_v2.contains("\"to_release\": 2"));
+
+    let mut reached_v2: bool = false;
+    for _ in 0..80 {
+        let _: FrameStats = app.step_frame().unwrap();
+        if hub.component_version("promo_banner") == 2 {
+            reached_v2 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        reached_v2,
+        "App::step_frame did not auto-apply pushed WASM v2"
+    );
+
+    let spec_v3: DynamicNodeSpec = DynamicNodeSpec::card("Watched Spec v3".to_string());
+    fs::write(&watch_file, to_string_pretty(&spec_v3).unwrap()).unwrap();
+    let watch_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "watch",
+        "--store",
+        store_dir.to_str().unwrap(),
+        "--file",
+        watch_file.to_str().unwrap(),
+        "--slot",
+        "promo_banner",
+        "--once",
+        "--signing-key",
+        secret,
+    ])
+    .unwrap();
+    let out_v3: String = execute_cli(&watch_cli).unwrap();
+    assert!(out_v3.contains("\"to_release\": 3"));
+
+    let mut reached_v3: bool = false;
+    for _ in 0..80 {
+        let _: FrameStats = app.step_frame().unwrap();
+        if hub.component_version("promo_banner") == 3 {
+            reached_v3 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        reached_v3,
+        "App::step_frame did not auto-apply watched slot-only v3"
+    );
+    assert_eq!(hub.page_version("/dynamic-panel"), 2);
+    let live_status: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+    assert!(live_status.get_connected());
+    assert_eq!(live_status.get_active_release_seq(), 3);
+    assert!(
+        !hub.needs_hot_update_poll(),
+        "steady-state connected hub must stay on zero-cost false attention fast-path"
+    );
+
+    app.disable_hot_updates();
+    drop(app);
+    server.shutdown();
+
+    let cold_hub: DynamicUpdateHub = DynamicUpdateHub::new();
+    let cold_cand: PreparedReleaseCandidate = cold_hub
+        .restore_cached_hot_updates(&client_cfg)
+        .unwrap()
+        .expect("offline cold restart restores persisted release v3");
+    assert_eq!(cold_cand.get_manifest().get_release_seq(), 3);
+    assert_eq!(cold_hub.component_version("promo_banner"), 3);
+
+    let mut srv_cfg_2: UpdateServerConfig = UpdateServerConfig::default();
+    srv_cfg_2
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_heartbeat_ms(0)
+        .set_watch_poll_ms(25);
+    let mut server_2: UpdateServerHandle = start_update_server(srv_cfg_2).unwrap();
+    let mut app_2: App = App::headless(AppConfig::default()).unwrap();
+    let hub_2: DynamicUpdateHub = app_2.get_dynamic_hub().clone();
+    let client_cfg_2: UpdateClientConfig =
+        HotUpdateProxyConfig::new(server_2.url(), None, None, "prod".to_string(), true, 5)
+            .with_cache_dir(Some(cache_dir.clone()))
+            .to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
+    app_2.enable_hot_updates(client_cfg_2).unwrap();
+    let _: FrameStats = app_2.step_frame().unwrap();
+    assert_eq!(hub_2.component_version("promo_banner"), 3);
+
+    let rb_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "rollback",
+        "--store",
+        store_dir.to_str().unwrap(),
+        "--project",
+        "euv-showcase",
+        "--channel",
+        "prod",
+        "--to-release",
+        "1",
+        "--signing-key",
+        secret,
+    ])
+    .unwrap();
+    let out_rb: String = execute_cli(&rb_cli).unwrap();
+    assert!(out_rb.contains("\"to_release\": 4"));
+
+    let mut reached_rb: bool = false;
+    for _ in 0..80 {
+        let _: FrameStats = app_2.step_frame().unwrap();
+        if hub_2.component_version("promo_banner") == 4 {
+            reached_rb = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        reached_rb,
+        "App::step_frame did not auto-apply monotonic rollback v4 (Declarative after WASM)"
+    );
+    app_2.disable_hot_updates();
+    drop(app_2);
+    server_2.shutdown();
+    drop(fs::remove_dir_all(&base));
+}

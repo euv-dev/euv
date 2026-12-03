@@ -123,6 +123,9 @@ pub fn create_showcase_app_with_viewport(
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
+    if !headless {
+        bootstrap_showcase_hot_updates(state.get_dynamic_hub());
+    }
     Ok((app, state))
 }
 
@@ -233,6 +236,15 @@ pub fn create_showcase_app_for_platform_with_viewport(
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
+    if matches!(platform, PlatformKind::Ios)
+        || matches!(platform, PlatformKind::IpadOs)
+        || matches!(platform, PlatformKind::Android)
+        || matches!(platform, PlatformKind::MacOs)
+        || matches!(platform, PlatformKind::Windows)
+        || matches!(platform, PlatformKind::Linux)
+    {
+        bootstrap_showcase_hot_updates(state.get_dynamic_hub());
+    }
     Ok((app, state))
 }
 

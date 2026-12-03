@@ -58,7 +58,7 @@ locales:
 
 ## Overview
 
-Official CLI for the `euv` native Rust UI framework: 36-target build orchestration (Desktop, Mobile, Web, HarmonyOS App & `harmony-pc` & `harmony-atomic`, 9-ecosystem Wearables incl. `vivo-watch`/`blueos`, `oppo-watch`, `garmin`, `zeppos`, 13 mainstream MiniApps, QuickApp Alliance & Huawei, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`var!`/`watch!`/`computed!`/`on!`/`emit!`/`state!` macro blocks and workspace `cargo fmt`).
+Official CLI for the `euv` native Rust UI framework: 36-target build orchestration (Desktop, Mobile, Web, HarmonyOS App & `harmony-pc` & `harmony-atomic`, 9-ecosystem Wearables incl. `vivo-watch`/`blueos`, `oppo-watch`, `garmin`, `zeppos`, 13 mainstream MiniApps, QuickApp Alliance & Huawei, TUI/CLI), embedded Hyperlane HTTP + SSE dynamic update server (`euv update serve|stage|publish|push|watch|rollback|status`), live SSE hot-reload dev server, zero-JS WebAssembly & static docs bundling, project scaffolding, toolchain doctor, and deterministic `euv fmt` (running `crate-cli` Prettier-aligned multi-format formatting first, then normalizing `view!`/`style!`/`var!`/`watch!`/`computed!`/`on!`/`emit!`/`state!` macro blocks and workspace `cargo fmt`).
 
 ## Responsibilities & Module Layout
 

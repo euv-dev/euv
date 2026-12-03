@@ -2437,6 +2437,7 @@ impl EuvAppShell {
                 } else {
                     Display::Flex
                 };
+                let mut deferred_page_edges: Option<Edges> = None;
                 handle_layout.with_write(
                     |tree: &mut SceneTree| {
                         let target_sidebar_parent: NodeId =
@@ -2636,9 +2637,7 @@ impl EuvAppShell {
                         let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
                         let page_edges: Edges =
                             Edges::new(page_top_pad, main_pad, main_bottom_pad, main_pad);
-                        if let Some(pad_sig) = page_padding {
-                            let _: bool = pad_sig.set_if_changed(page_edges);
-                        }
+                        deferred_page_edges = Some(page_edges);
                         if let Some(cn) = tree.get_node_mut(content_column) {
                             cn.get_mut_style()
                                 .get_mut_layout()
@@ -2898,6 +2897,9 @@ impl EuvAppShell {
                     },
                     (),
                 );
+                if let (Some(pad_sig), Some(edges)) = (page_padding, deferred_page_edges) {
+                    let _: bool = pad_sig.set_if_changed(edges);
+                }
                 if is_fullscreen != was_fullscreen {
                     notify_frame_needed();
                 }

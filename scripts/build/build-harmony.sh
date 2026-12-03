@@ -144,7 +144,7 @@ cat > "${OUT_DIR}/oh-package.json5" <<'EOF'
 {
   "modelVersion": "5.0.0",
   "name": "euv-harmony-showcase",
-  "version": "0.48.9",
+  "version": "0.48.10",
   "description": "Euv Native Rust UI HarmonyOS / OpenHarmony Stage-Model App & PC Host",
   "dependencies": {}
 }
@@ -201,7 +201,7 @@ EOF
 cat > "${OUT_DIR}/entry/oh-package.json5" <<'EOF'
 {
   "name": "entry",
-  "version": "0.48.9",
+  "version": "0.48.10",
   "description": "Euv Native Rust ArkUI XComponent Entry Module",
   "main": "",
   "dependencies": {
@@ -241,7 +241,7 @@ cat > "${OUT_DIR}/entry/src/main/cpp/types/libeuv_harmony_host/oh-package.json5"
 {
   "name": "libeuv_harmony_host.so",
   "types": "./index.d.ts",
-  "version": "0.48.9",
+  "version": "0.48.10",
   "description": "Euv Native Rust XComponent & N-API Host Bridge"
 }
 EOF
@@ -252,7 +252,7 @@ cat > "${OUT_DIR}/AppScope/app.json5" <<'EOF'
     "bundleName": "vip.ltpp.euv.showcase",
     "vendor": "ltpp",
     "versionCode": 48900,
-    "versionName": "0.48.9",
+    "versionName": "0.48.10",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
@@ -1665,7 +1665,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-harmony-core"
-version = "0.48.9"
+version = "0.48.10"
 edition = "2024"
 
 [lib]

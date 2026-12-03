@@ -64,17 +64,29 @@ pub(crate) const WASM_SEC_IMPORT: u8 = 2;
 /// WebAssembly function section ID (`3`).
 pub(crate) const WASM_SEC_FUNCTION: u8 = 3;
 
+/// WebAssembly table section ID (`4`).
+pub(crate) const WASM_SEC_TABLE: u8 = 4;
+
 /// WebAssembly memory section ID (`5`).
 pub(crate) const WASM_SEC_MEMORY: u8 = 5;
 
+/// WebAssembly global section ID (`6`).
+pub(crate) const WASM_SEC_GLOBAL: u8 = 6;
+
 /// WebAssembly export section ID (`7`).
 pub(crate) const WASM_SEC_EXPORT: u8 = 7;
+
+/// WebAssembly element section ID (`9`).
+pub(crate) const WASM_SEC_ELEMENT: u8 = 9;
 
 /// WebAssembly code section ID (`10`).
 pub(crate) const WASM_SEC_CODE: u8 = 10;
 
 /// WebAssembly data section ID (`11`).
 pub(crate) const WASM_SEC_DATA: u8 = 11;
+
+/// WebAssembly data-count section ID (`12`).
+pub(crate) const WASM_SEC_DATA_COUNT: u8 = 12;
 
 /// WebAssembly opcode: `unreachable`.
 pub(crate) const OP_UNREACHABLE: u8 = 0x00;
@@ -103,6 +115,9 @@ pub(crate) const OP_BR: u8 = 0x0C;
 /// WebAssembly opcode: `br_if`.
 pub(crate) const OP_BR_IF: u8 = 0x0D;
 
+/// WebAssembly opcode: `br_table`.
+pub(crate) const OP_BR_TABLE: u8 = 0x0E;
+
 /// WebAssembly opcode: `return`.
 pub(crate) const OP_RETURN: u8 = 0x0F;
 
@@ -112,17 +127,53 @@ pub(crate) const OP_CALL: u8 = 0x10;
 /// WebAssembly opcode: `drop`.
 pub(crate) const OP_DROP: u8 = 0x1A;
 
+/// WebAssembly opcode: `select`.
+pub(crate) const OP_SELECT: u8 = 0x1B;
+
 /// WebAssembly opcode: `local.get`.
 pub(crate) const OP_LOCAL_GET: u8 = 0x20;
 
 /// WebAssembly opcode: `local.set`.
 pub(crate) const OP_LOCAL_SET: u8 = 0x21;
 
+/// WebAssembly opcode: `local.tee`.
+pub(crate) const OP_LOCAL_TEE: u8 = 0x22;
+
+/// WebAssembly opcode: `global.get`.
+pub(crate) const OP_GLOBAL_GET: u8 = 0x23;
+
+/// WebAssembly opcode: `global.set`.
+pub(crate) const OP_GLOBAL_SET: u8 = 0x24;
+
 /// WebAssembly opcode: `i32.load`.
 pub(crate) const OP_I32_LOAD: u8 = 0x28;
 
+/// WebAssembly opcode: `i32.load8_s`.
+pub(crate) const OP_I32_LOAD8_S: u8 = 0x2C;
+
+/// WebAssembly opcode: `i32.load8_u`.
+pub(crate) const OP_I32_LOAD8_U: u8 = 0x2D;
+
+/// WebAssembly opcode: `i32.load16_s`.
+pub(crate) const OP_I32_LOAD16_S: u8 = 0x2E;
+
+/// WebAssembly opcode: `i32.load16_u`.
+pub(crate) const OP_I32_LOAD16_U: u8 = 0x2F;
+
 /// WebAssembly opcode: `i32.store`.
 pub(crate) const OP_I32_STORE: u8 = 0x36;
+
+/// WebAssembly opcode: `i32.store8`.
+pub(crate) const OP_I32_STORE8: u8 = 0x3A;
+
+/// WebAssembly opcode: `i32.store16`.
+pub(crate) const OP_I32_STORE16: u8 = 0x3B;
+
+/// WebAssembly opcode: `memory.size`.
+pub(crate) const OP_MEMORY_SIZE: u8 = 0x3F;
+
+/// WebAssembly opcode: `memory.grow`.
+pub(crate) const OP_MEMORY_GROW: u8 = 0x40;
 
 /// WebAssembly opcode: `i32.const`.
 pub(crate) const OP_I32_CONST: u8 = 0x41;
@@ -139,8 +190,35 @@ pub(crate) const OP_I32_NE: u8 = 0x47;
 /// WebAssembly opcode: `i32.lt_s`.
 pub(crate) const OP_I32_LT_S: u8 = 0x48;
 
+/// WebAssembly opcode: `i32.lt_u`.
+pub(crate) const OP_I32_LT_U: u8 = 0x49;
+
 /// WebAssembly opcode: `i32.gt_s`.
 pub(crate) const OP_I32_GT_S: u8 = 0x4A;
+
+/// WebAssembly opcode: `i32.gt_u`.
+pub(crate) const OP_I32_GT_U: u8 = 0x4B;
+
+/// WebAssembly opcode: `i32.le_s`.
+pub(crate) const OP_I32_LE_S: u8 = 0x4C;
+
+/// WebAssembly opcode: `i32.le_u`.
+pub(crate) const OP_I32_LE_U: u8 = 0x4D;
+
+/// WebAssembly opcode: `i32.ge_s`.
+pub(crate) const OP_I32_GE_S: u8 = 0x4E;
+
+/// WebAssembly opcode: `i32.ge_u`.
+pub(crate) const OP_I32_GE_U: u8 = 0x4F;
+
+/// WebAssembly opcode: `i32.clz`.
+pub(crate) const OP_I32_CLZ: u8 = 0x67;
+
+/// WebAssembly opcode: `i32.ctz`.
+pub(crate) const OP_I32_CTZ: u8 = 0x68;
+
+/// WebAssembly opcode: `i32.popcnt`.
+pub(crate) const OP_I32_POPCNT: u8 = 0x69;
 
 /// WebAssembly opcode: `i32.add`.
 pub(crate) const OP_I32_ADD: u8 = 0x6A;
@@ -153,6 +231,75 @@ pub(crate) const OP_I32_MUL: u8 = 0x6C;
 
 /// WebAssembly opcode: `i32.div_s`.
 pub(crate) const OP_I32_DIV_S: u8 = 0x6D;
+
+/// WebAssembly opcode: `i32.div_u`.
+pub(crate) const OP_I32_DIV_U: u8 = 0x6E;
+
+/// WebAssembly opcode: `i32.rem_s`.
+pub(crate) const OP_I32_REM_S: u8 = 0x6F;
+
+/// WebAssembly opcode: `i32.rem_u`.
+pub(crate) const OP_I32_REM_U: u8 = 0x70;
+
+/// WebAssembly opcode: `i32.and`.
+pub(crate) const OP_I32_AND: u8 = 0x71;
+
+/// WebAssembly opcode: `i32.or`.
+pub(crate) const OP_I32_OR: u8 = 0x72;
+
+/// WebAssembly opcode: `i32.xor`.
+pub(crate) const OP_I32_XOR: u8 = 0x73;
+
+/// WebAssembly opcode: `i32.shl`.
+pub(crate) const OP_I32_SHL: u8 = 0x74;
+
+/// WebAssembly opcode: `i32.shr_s`.
+pub(crate) const OP_I32_SHR_S: u8 = 0x75;
+
+/// WebAssembly opcode: `i32.shr_u`.
+pub(crate) const OP_I32_SHR_U: u8 = 0x76;
+
+/// WebAssembly opcode: `i32.rotl`.
+pub(crate) const OP_I32_ROTL: u8 = 0x77;
+
+/// WebAssembly opcode: `i32.rotr`.
+pub(crate) const OP_I32_ROTR: u8 = 0x78;
+
+/// WebAssembly multi-byte miscellaneous/bulk-memory opcode prefix (`0xFC`).
+pub(crate) const OP_PREFIX_MISC: u8 = 0xFC;
+
+/// WebAssembly bulk-memory sub-opcode: `memory.copy`.
+pub(crate) const MISC_MEMORY_COPY: u32 = 0x0A;
+
+/// WebAssembly bulk-memory sub-opcode: `memory.fill`.
+pub(crate) const MISC_MEMORY_FILL: u32 = 0x0B;
+
+/// Error message when a global section entry is truncated or malformed.
+pub(crate) const WASM_ERR_GLOBAL_SECTION: &str = "malformed wasm global section";
+
+/// Error message when a global index exceeds declared module globals.
+pub(crate) const WASM_ERR_GLOBAL_INDEX: &str = "invalid wasm global index";
+
+/// Error message when attempting to mutate an immutable global variable.
+pub(crate) const WASM_ERR_IMMUTABLE_GLOBAL: &str = "cannot mutate immutable wasm global";
+
+/// Error message when `select` encounters a stack underflow.
+pub(crate) const WASM_ERR_STACK_SELECT: &str = "stack underflow on select";
+
+/// Error message when `local.tee` encounters a stack underflow.
+pub(crate) const WASM_ERR_STACK_LOCAL_TEE: &str = "stack underflow on local.tee";
+
+/// Error message when `global.set` encounters a stack underflow.
+pub(crate) const WASM_ERR_STACK_GLOBAL_SET: &str = "stack underflow on global.set";
+
+/// Error message when `i32.div_s` overflows (`i32::MIN / -1`).
+pub(crate) const WASM_ERR_DIV_OVERFLOW: &str = "integer division overflow";
+
+/// Error message when integer division or remainder divides by zero.
+pub(crate) const WASM_ERR_DIV_BY_ZERO: &str = "integer divide by zero";
+
+/// Error message when an unsupported `0xFC` sub-opcode is encountered.
+pub(crate) const WASM_ERR_UNSUPPORTED_MISC_OP: &str = "unsupported wasm 0xFC sub-opcode";
 
 /// WebAssembly `i32` value type tag (`0x7F`).
 pub(crate) const WASM_VALTYPE_I32: u8 = 0x7F;

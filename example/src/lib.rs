@@ -26,20 +26,20 @@ use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 use std::{
     cell::{Cell, RefCell},
     f32::consts::PI,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 #[cfg(target_arch = "wasm32")]
 use std::{
     cell::{Ref, RefMut},
+    collections::BTreeMap,
     mem::take,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    fs,
+    env, fs,
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
-    path::{Path, PathBuf},
-    sync::Arc,
     thread::spawn,
     time::Instant,
 };
@@ -51,10 +51,12 @@ use {
 };
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Object, Reflect, global},
+    js_sys::{Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen},
+    wasm_bindgen_futures::{JsFuture, spawn_local},
     web_sys::{
-        Document, DomRect, Element, Event, EventTarget, HtmlCanvasElement, HtmlElement,
-        KeyboardEvent, MediaQueryList, Performance, WheelEvent, Window, window,
+        Document, DomRect, Element, Event, EventSource, EventTarget, HtmlCanvasElement,
+        HtmlElement, KeyboardEvent, MediaQueryList, MessageEvent, Performance, RequestInit,
+        RequestMode, Response, Storage, WheelEvent, Window, window,
     },
 };

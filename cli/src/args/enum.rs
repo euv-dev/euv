@@ -277,6 +277,78 @@ pub enum UpdateAction {
         #[arg(long)]
         channel: Option<String>,
     },
+    /// Builds, verifies, signs, and atomically publishes a live hot-update release from a `.json` UI spec, `.wasm` binary, or inline `--title` in one command.
+    Push {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional target route path to update (defaults to `"/dynamic-panel"` when neither `--route` nor `--slot` is specified).
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional component slot identifier to update (defaults to `"promo_banner"` when neither `--route` nor `--slot` is specified).
+        #[arg(long)]
+        slot: Option<String>,
+        /// Path to a JSON `DynamicNodeSpec` or compiled `.wasm` artifact file.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Optional inline card title generating a ready-to-push declarative or WASM update.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional body copy paired with `--title` for quick live OTA updates.
+        #[arg(long)]
+        body: Option<String>,
+        /// Generate a genuine `.wasm` module binary when using `--title` instead of declarative JSON.
+        #[arg(long, default_value_t = false)]
+        wasm_widget: bool,
+        /// Optional RGB hex accent color (e.g. `0x16A34A` or `16A34A`) when using `--title`.
+        #[arg(long)]
+        accent_hex: Option<String>,
+        /// Offline HMAC-SHA256 signing secret (or provide `--signing-key-env`).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Environment variable name holding the offline signing secret.
+        #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
+        signing_key_env: String,
+    },
+    /// Watches a `.json` UI spec or `.wasm` artifact file and automatically pushes signed live hot-update releases whenever it changes.
+    Watch {
+        /// Local update store root directory.
+        #[arg(long, default_value = DEFAULT_UPDATE_STORE_DIR)]
+        store: PathBuf,
+        /// Logical project identifier.
+        #[arg(long, default_value = DEFAULT_UPDATE_PROJECT)]
+        project: String,
+        /// Release channel name.
+        #[arg(long, default_value = DEFAULT_UPDATE_CHANNEL)]
+        channel: String,
+        /// Optional target route path to update.
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional component slot identifier to update.
+        #[arg(long)]
+        slot: Option<String>,
+        /// Watched `.json` UI spec or `.wasm` binary file path.
+        #[arg(long)]
+        file: PathBuf,
+        /// File polling interval in milliseconds.
+        #[arg(long, default_value_t = DEFAULT_UPDATE_WATCH_POLL_MS)]
+        poll_ms: u64,
+        /// Perform a single verified push then exit immediately.
+        #[arg(long, default_value_t = false)]
+        once: bool,
+        /// Offline HMAC-SHA256 signing secret (or provide `--signing-key-env`).
+        #[arg(long)]
+        signing_key: Option<String>,
+        /// Environment variable name holding the offline signing secret.
+        #[arg(long, default_value = ENV_UPDATE_SIGNING_KEY)]
+        signing_key_env: String,
+    },
 }
 
 /// Top-level `euv` CLI subcommands.

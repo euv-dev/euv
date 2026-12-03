@@ -16,6 +16,12 @@ pub const UPDATE_WORKER_THREAD_NAME: &str = "euv-update-worker";
 /// Environment variable overriding the dynamic hot-update server base URL.
 pub const ENV_EUV_UPDATE_URL: &str = "EUV_UPDATE_URL";
 
+/// Environment variable overriding the dynamic hot-update release channel name.
+pub const ENV_EUV_UPDATE_CHANNEL: &str = "EUV_UPDATE_CHANNEL";
+
+/// Environment variable configuring the persistent on-device hot-update cache directory.
+pub const ENV_EUV_UPDATE_CACHE_DIR: &str = "EUV_UPDATE_CACHE_DIR";
+
 /// Environment variable configuring an explicit HTTP forward proxy for hot updates.
 pub const ENV_EUV_PROXY_URL: &str = "EUV_PROXY_URL";
 
@@ -39,6 +45,29 @@ pub const DEFAULT_HOT_UPDATE_CHANNEL: &str = "prod";
 
 /// Default periodic manifest poll fallback cadence in seconds when SSE disconnects.
 pub const DEFAULT_POLL_FALLBACK_SECS: u64 = 30;
+
+/// Default HTTP port assumed when an update server URL omits an explicit `:port`.
+pub const DEFAULT_UPDATE_HTTP_PORT: u16 = 80;
+
+/// Relative subdirectory under `cache_dir` storing content-addressed verified OTA blobs.
+pub const HOT_UPDATE_CACHE_BLOBS_DIR: &str = "blobs";
+
+/// Filename under `cache_dir` persisting the latest verified active `ReleaseManifest`.
+pub const HOT_UPDATE_CACHE_ACTIVE_MANIFEST: &str = "active_manifest.json";
+
+/// Filename under `cache_dir` persisting the prior last-known-good `ReleaseManifest`.
+pub const HOT_UPDATE_CACHE_PREV_MANIFEST: &str = "previous_manifest.json";
+
+/// Synthetic `prepared_on_thread` source label identifying a candidate restored offline from disk cache.
+pub const UPDATE_CACHE_RESTORE_SOURCE: &str = "euv-update-cache";
+
+/// Temporary filename suffix used for atomic hot-update cache persistence writes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HOT_UPDATE_CACHE_TMP_SUFFIX: &str = ".tmp";
+
+/// Error message when a warmed WASM module emits neither `DynamicNodeSpec` nor `DynamicUpdateBundle`.
+pub(crate) const ERR_WASM_EMIT_EMPTY: &str =
+    "wasm artifact emitted neither DynamicNodeSpec nor DynamicUpdateBundle";
 
 /// HTTP header name carrying forward-proxy credentials.
 #[cfg(not(target_arch = "wasm32"))]
