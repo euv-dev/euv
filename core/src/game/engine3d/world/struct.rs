@@ -248,4 +248,7 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) traffic_vehicles: Vec<(usize, f32, f32, f32)>,
+    /// Monotonic simulation clock in seconds driving continuous animated ocean waves, caustics, and shoreline foam.
+    #[get(type(copy))]
+    pub(crate) world_time_secs: f32,
 }

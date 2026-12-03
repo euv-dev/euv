@@ -2246,3 +2246,272 @@ fn game_engine3d_stationary_player_car_blocks_ai_traffic_without_clipping() {
         "AI traffic should resume moving once stationary player clears the lane"
     );
 }
+
+#[test]
+fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
+    let world: World3D = World3D::create_open_world_city();
+    let (min_x, max_x, min_z, max_z): (f32, f32, f32, f32) = world.ground_play_bounds().unwrap();
+    assert!((min_x - (-52.0)).abs() < 0.5);
+    assert!((max_x - 52.0).abs() < 0.5);
+    assert!((min_z - (-110.0)).abs() < 0.5);
+    assert!((max_z - 82.0).abs() < 0.5);
+    let mut found_ocean: bool = false;
+    let mut seawall_count: usize = 0;
+    for scene_object in world.get_objects().iter() {
+        let object_name: &str = scene_object.get_name().as_str();
+        let bounds: AxisAlignedBox3D = scene_object.get_world_bounds();
+        let bmin: Vec3 = bounds.get_min();
+        let bmax: Vec3 = bounds.get_max();
+        if scene_object.get_material().get_surface_detail() == SurfaceDetailMode::OceanWater {
+            found_ocean = true;
+            assert!(
+                bmin.get_x() < min_x - 100.0,
+                "ocean west boundary must extend past island west edge"
+            );
+            assert!(
+                bmax.get_x() > max_x + 100.0,
+                "ocean east boundary must extend past island east edge"
+            );
+            assert!(
+                bmin.get_z() < min_z - 100.0,
+                "ocean north boundary must extend past island north edge"
+            );
+            assert!(
+                bmax.get_z() > max_z + 100.0,
+                "ocean south boundary must extend past island south edge"
+            );
+            assert!(
+                bmax.get_y() < 0.0,
+                "ocean plane must sit below road surface"
+            );
+            continue;
+        }
+        if object_name.starts_with("coastal_seawall_") {
+            seawall_count += 1;
+        }
+        assert!(
+            bmin.get_x() >= min_x - 1.2 && bmax.get_x() <= max_x + 1.2,
+            "object `{object_name}` X bounds [{}, {}] exceed island [{min_x}, {max_x}]",
+            bmin.get_x(),
+            bmax.get_x()
+        );
+        assert!(
+            bmin.get_z() >= min_z - 1.2 && bmax.get_z() <= max_z + 1.2,
+            "object `{object_name}` Z bounds [{}, {}] exceed island [{min_z}, {max_z}]",
+            bmin.get_z(),
+            bmax.get_z()
+        );
+    }
+    assert!(
+        found_ocean,
+        "city island must include surrounding ocean water"
+    );
+    assert_eq!(seawall_count, 4, "city island must have 4 coastal seawalls");
+}
+
+#[test]
+fn game_engine3d_coastal_ocean_boundary_renders_and_animates() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let bay_camera: Camera3D =
+        Camera3D::from_lens(Vec3::new(0.0, 22.0, -76.0), -1.570_796_4, -0.22, 28.0);
+    world.set_camera(bay_camera);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let frame_a: Vec<u8> = renderer
+        .render_world_rgba(&mut world, 320, 180, &quality)
+        .to_vec();
+    let (rw, rh): (u32, u32) = (
+        renderer.get_last_stats().get_render_width(),
+        renderer.get_last_stats().get_render_height(),
+    );
+    let mut teal_pixels: usize = 0;
+    let mut min_luma: u32 = 255;
+    let mut max_luma: u32 = 0;
+    let row_start: usize = (rh as usize) * 58 / 100;
+    let row_end: usize = (rh as usize) * 90 / 100;
+    let col_start: usize = (rw as usize) * 20 / 100;
+    let col_end: usize = (rw as usize) * 80 / 100;
+    for py in row_start..row_end {
+        for px in col_start..col_end {
+            let idx: usize = (py * (rw as usize) + px) * 4;
+            let red: u32 = frame_a[idx] as u32;
+            let green: u32 = frame_a[idx + 1] as u32;
+            let blue: u32 = frame_a[idx + 2] as u32;
+            let luma: u32 = (red * 77 + green * 150 + blue * 29) >> 8;
+            if luma < min_luma {
+                min_luma = luma;
+            }
+            if luma > max_luma {
+                max_luma = luma;
+            }
+            if blue + green > red * 2 + 12 {
+                teal_pixels += 1;
+            }
+        }
+    }
+    let sample_count: usize = (row_end - row_start) * (col_end - col_start);
+    assert!(
+        teal_pixels * 3 > sample_count,
+        "north bay vista must show emerald-teal liquid ocean water (teal={teal_pixels}/{sample_count})"
+    );
+    assert!(
+        max_luma > min_luma + 18,
+        "ocean waves must exhibit visible crest/trough and specular luminance contrast (range {min_luma}..{max_luma})"
+    );
+    let idle_input: InputState = InputState::new();
+    let actions: ActionMap = ActionMap::default();
+    for _ in 0..8_usize {
+        world.step_simulation(0.08, &idle_input, &actions);
+    }
+    world.set_camera(bay_camera);
+    let frame_b: Vec<u8> = renderer
+        .render_world_rgba(&mut world, 320, 180, &quality)
+        .to_vec();
+    let mut wave_delta_sum: u64 = 0;
+    for py in row_start..row_end {
+        for px in col_start..col_end {
+            let idx: usize = (py * (rw as usize) + px) * 4;
+            wave_delta_sum += (frame_a[idx] as i32 - frame_b[idx] as i32).unsigned_abs() as u64;
+            wave_delta_sum +=
+                (frame_a[idx + 1] as i32 - frame_b[idx + 1] as i32).unsigned_abs() as u64;
+            wave_delta_sum +=
+                (frame_a[idx + 2] as i32 - frame_b[idx + 2] as i32).unsigned_abs() as u64;
+        }
+    }
+    let mean_wave_delta: f64 = (wave_delta_sum as f64) / ((sample_count * 3) as f64);
+    assert!(
+        mean_wave_delta > 0.4,
+        "ocean waves must animate over simulation time (mean delta {mean_wave_delta})"
+    );
+}
+
+#[test]
+fn game_engine3d_stationary_scene_zero_flicker_in_cinematic_mode() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let mut settled_frames: Vec<Vec<u8>> = Vec::with_capacity(3);
+    for frame_num in 0..8_usize {
+        let pixels: Vec<u8> = renderer
+            .render_world_rgba(&mut world, 320, 180, &quality)
+            .to_vec();
+        if frame_num >= 5 {
+            settled_frames.push(pixels);
+        }
+    }
+    let pairs: [(usize, usize); 3] = [(0, 1), (1, 2), (0, 2)];
+    for (first_idx, second_idx) in pairs.into_iter() {
+        let first_frame: &[u8] = settled_frames[first_idx].as_slice();
+        let second_frame: &[u8] = settled_frames[second_idx].as_slice();
+        assert_eq!(first_frame.len(), second_frame.len());
+        let pixel_count: usize = first_frame.len() / 4;
+        let mut total_channel_diff: u64 = 0;
+        let mut flickering_pixels: usize = 0;
+        for pixel_idx in 0..pixel_count {
+            let base: usize = pixel_idx * 4;
+            let dr: u32 = (first_frame[base] as i32 - second_frame[base] as i32).unsigned_abs();
+            let dg: u32 =
+                (first_frame[base + 1] as i32 - second_frame[base + 1] as i32).unsigned_abs();
+            let db: u32 =
+                (first_frame[base + 2] as i32 - second_frame[base + 2] as i32).unsigned_abs();
+            total_channel_diff += (dr + dg + db) as u64;
+            let max_diff: u32 = dr.max(dg).max(db);
+            if max_diff > 6 {
+                flickering_pixels += 1;
+            }
+        }
+        let mean_diff: f64 = (total_channel_diff as f64) / ((pixel_count * 3) as f64);
+        let flicker_ratio: f64 = (flickering_pixels as f64) / (pixel_count as f64);
+        assert!(
+            mean_diff < 1.2,
+            "stationary cinematic frames ({first_idx} vs {second_idx}) flickered with mean RGB diff {mean_diff:.3}"
+        );
+        assert!(
+            flicker_ratio < 0.01,
+            "stationary cinematic frames ({first_idx} vs {second_idx}) had {flickering_pixels}/{pixel_count} flickering pixels ({flicker_ratio:.4})"
+        );
+    }
+}
+
+#[test]
+fn game_engine3d_steady_state_interpolated_pool_pre_reserves_without_reallocation() {
+    let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
+    pool.preallocate(800, 450);
+    let actions: ActionMap = ActionMap::default();
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let mut snapshots: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(init_snap);
+    world.step_simulation(1.0 / 60.0, &input, &actions);
+    world.ensure_bvh();
+    snapshots.commit(World3DSnapshot::capture(
+        &world,
+        1,
+        false,
+        Vec::new(),
+        Vec::new(),
+    ));
+    if let Some(warm_lease) = renderer.render_world_interpolated_into_pool(
+        &mut world,
+        &snapshots,
+        0.5,
+        (800, 450),
+        &quality,
+        (&pool, 1),
+    ) {
+        warm_lease.submit_in_flight();
+        let _: usize = pool.retire_fence(1);
+    }
+    let cap_shaded: usize = renderer.shaded_tris.capacity();
+    let cap_raster: usize = renderer.raster_tris_scratch.capacity();
+    let cap_tile_idx: usize = renderer.tile_tri_indices_scratch.capacity();
+    let cap_saved_objs: usize = renderer.saved_objs_scratch.capacity();
+    let cap_hiz_flags: usize = renderer.hiz_occluder_flags_scratch.capacity();
+    assert!(cap_shaded >= 8_192);
+    assert!(cap_raster >= 8_192);
+    assert!(cap_tile_idx >= cap_shaded * 8);
+    assert!(cap_saved_objs >= world.get_objects().len());
+    assert!(cap_hiz_flags >= world.get_objects().len());
+    assert_eq!(renderer.geom_chunks_scratch.len(), GEOM_PARALLEL_CHUNKS);
+    let mut fence_val: u64 = 2;
+    for tick_idx in 2..=12_u64 {
+        world.step_simulation(1.0 / 60.0, &input, &actions);
+        world.ensure_bvh();
+        snapshots.capture_into(|dst: &mut World3DSnapshot| {
+            dst.capture_into(&world, tick_idx, false, &[], &[]);
+        });
+        for sub_step in 0..4_u32 {
+            fence_val += 1;
+            let blend_alpha: f32 = (sub_step as f32) * 0.25;
+            if let Some(frame_lease) = renderer.render_world_interpolated_into_pool(
+                &mut world,
+                &snapshots,
+                blend_alpha,
+                (800, 450),
+                &quality,
+                (&pool, fence_val),
+            ) {
+                frame_lease.submit_in_flight();
+                let _: usize = pool.retire_fence(fence_val);
+            }
+        }
+    }
+    assert_eq!(renderer.shaded_tris.capacity(), cap_shaded);
+    assert_eq!(renderer.raster_tris_scratch.capacity(), cap_raster);
+    assert_eq!(renderer.tile_tri_indices_scratch.capacity(), cap_tile_idx);
+    assert_eq!(renderer.saved_objs_scratch.capacity(), cap_saved_objs);
+    assert_eq!(
+        renderer.hiz_occluder_flags_scratch.capacity(),
+        cap_hiz_flags
+    );
+    assert_eq!(pool.stats().get_backing_allocations(), 3);
+}

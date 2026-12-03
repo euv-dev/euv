@@ -370,6 +370,10 @@ pub(crate) struct RunRowOut<'a> {
     pub(crate) bloom_off: usize,
     /// Writable quarter-resolution HDR bloom band slice.
     pub(crate) bloom_band: &'a mut [[f32; 4]],
+    /// Pre-baked hemi-octahedral atmospheric sky dome LUT for animated ocean reflections.
+    pub(crate) sky_lut: &'a [[f32; 3]],
+    /// Precomputed L1-resident ACES filmic + sRGB gamma LUT (`ACES3D_LUT_SIZE`).
+    pub(crate) aces_lut: &'a [u8],
 }
 
 /// Shared read-only probe rows and horizontal bilinear stepping context for `upsample_run_probes_32` and `shade_tri_run_4x`.
@@ -466,6 +470,8 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) use_vsm_far_shadows: bool,
     /// Alternating checkerboard parity (`0` or `1`) selecting which 2x2 probe blocks refresh vs reuse.
     pub(crate) probe_checker_parity: usize,
+    /// Whether the camera projection, dimensions, and RT probe stride match the previous frame identically.
+    pub(crate) same_camera_pose: bool,
     /// Tile edge dimension in pixels (`<= 64`, multiple of `rt_step` when RT active).
     pub(crate) tile_px: usize,
     /// Number of tiles horizontally.
@@ -571,6 +577,8 @@ pub(crate) struct DeferredFrameContext {
     pub(crate) has_clustered_lights: bool,
     /// Monotonic frame generation tag for per-thread probe denoise scratch cache invalidation.
     pub(crate) probe_frame_generation: u64,
+    /// Monotonic world simulation time in seconds driving animated 3D ocean waves, caustics, and shoreline foam.
+    pub(crate) world_time_secs: f32,
 }
 
 /// Per-chunk reusable scratch buffers eliminating heap allocations in the 8-way parallel geometry front-end.
@@ -934,4 +942,14 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) aces_lut: Vec<u8>,
+    /// High-water scene object count for which steady-state scratch buffers are pre-reserved.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) reserved_object_cap: usize,
+    /// High-water mesh library count for which steady-state scratch buffers are pre-reserved.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) reserved_mesh_cap: usize,
 }
