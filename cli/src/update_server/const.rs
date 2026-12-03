@@ -46,6 +46,43 @@ pub const STORE_DIR_STATE: &str = "state";
 /// Subdirectory holding bounded per-channel JSONL event logs under `state/`.
 pub const STORE_DIR_EVENTS: &str = "events";
 
+/// Default target route path updated by `euv update push` when neither `--route` nor `--slot` is given.
+pub const DEFAULT_UPDATE_ROUTE: &str = "/dynamic-panel";
+
+/// Default target component slot identifier updated by `euv update push` when neither `--route` nor `--slot` is given.
+pub const DEFAULT_UPDATE_SLOT: &str = "promo_banner";
+
+/// Default RGB accent color used for inline `euv update push --title` hot-update cards.
+pub const DEFAULT_UPDATE_ACCENT_RGB: u32 = 0x16A34A;
+
+/// WebAssembly binary magic header (`\0asm`) used to auto-detect `.wasm` artifacts during `euv update push`.
+pub(crate) const WASM_BINARY_MAGIC: &[u8; 4] = b"\0asm";
+
+/// Placeholder asset module identifier used for slot-only route manifests.
+pub(crate) const SLOT_CONTAINER_MODULE_ID: &str = "slot-container";
+
+/// Placeholder asset bytes used for slot-only route manifests without overwriting the route page slot.
+pub(crate) const SLOT_CONTAINER_MARKER_BYTES: &[u8] = b"{}";
+
+/// Default artifact module identifier for directly pushed hot-update payloads.
+pub(crate) const PUSH_ARTIFACT_MODULE_ID: &str = "hot-update";
+
+/// Error string when neither `--file` nor `--title` is provided to `euv update push`.
+pub(crate) const ERR_PUSH_SOURCE_REQUIRED: &str =
+    "euv update push requires either --file <path> or --title <text>";
+
+/// Error string when a pushed JSON file is not a valid `DynamicNodeSpec`.
+pub(crate) const ERR_PUSH_INVALID_SPEC: &str =
+    "pushed JSON artifact is not a valid DynamicNodeSpec";
+
+/// Error string when a pushed `.wasm` artifact fails sandbox parsing or host ABI checks.
+pub(crate) const ERR_PUSH_INVALID_WASM: &str =
+    "pushed .wasm artifact failed sandbox or host ABI verification";
+
+/// Default body copy when `euv update push --title` omits `--body`.
+pub(crate) const DEFAULT_PUSH_INLINE_BODY: &str =
+    "Live hot-update delivered via euv update push + Hyperlane SSE (zero restart).";
+
 /// Local writer lock filename inside `state/`.
 pub(crate) const STORE_WRITER_LOCK_FILE: &str = "writer.lock";
 

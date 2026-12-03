@@ -21,6 +21,43 @@ pub struct HotUpdateProxyConfig {
     /// Fallback manifest polling interval in seconds when SSE is unavailable.
     #[get(type(copy))]
     pub(crate) poll_fallback_secs: u64,
+    /// Optional persistent disk cache directory for verified OTA blobs and active/previous manifests.
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) cache_dir: Option<PathBuf>,
+}
+
+/// Reactive live status snapshot published by `DynamicUpdateHub` for connected hot-update clients.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct HotUpdateLiveStatus {
+    /// Whether a live hot-update transport (background SSE worker or browser `EventSource`) is active.
+    #[get(type(copy))]
+    pub(crate) connected: bool,
+    /// Whether the underlying SSE stream has an established live HTTP 200 connection to the server.
+    #[get(type(copy))]
+    pub(crate) sse_live: bool,
+    /// Configured target update server base URL.
+    pub(crate) server_url: String,
+    /// Optional configured HTTP forward proxy or reverse-proxy URL (empty when direct).
+    pub(crate) proxy_url: String,
+    /// Active release channel name (e.g. `"prod"`).
+    pub(crate) channel: String,
+    /// Highest applied release sequence number (`0` before any hot update is applied).
+    #[get(type(copy))]
+    pub(crate) active_release_seq: u64,
+    /// SHA-256 hex digest of the active applied release manifest.
+    pub(crate) active_manifest_sha256: String,
+    /// Number of verified releases atomically applied during this session.
+    #[get(type(copy))]
+    pub(crate) applied_count: u64,
+    /// Whether the active release was restored offline from persistent disk cache.
+    #[get(type(copy))]
+    pub(crate) restored_from_cache: bool,
+    /// Whether a verified candidate is currently deferred awaiting a safe interaction boundary.
+    #[get(type(copy))]
+    pub(crate) pending_safe_boundary: bool,
+    /// Latest non-fatal background transport or verification diagnostic message (empty when healthy).
+    pub(crate) last_error: String,
 }
 
 /// Client configuration controlling the background `UpdateWorker`, negotiation, verification, and budgets.
@@ -77,6 +114,10 @@ pub struct UpdateClientConfig {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) sandbox_config: WasmSandboxConfig,
+    /// Optional persistent disk cache directory for verified OTA blobs and active/previous manifests.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) cache_dir: Option<PathBuf>,
 }
 
 /// Pure-std HTTP/1.1 release transport fetching signed manifests and range-resumable content-addressed blobs.
@@ -121,6 +162,15 @@ pub struct PreparedReleaseCandidate {
     pub(crate) snapshot_entity_revisions: BTreeMap<String, u64>,
     /// OS thread name on which verification, compilation, and migration executed.
     pub(crate) prepared_on_thread: String,
+}
+
+/// Restored offline hot-update candidate paired with its verified on-disk content-addressed blobs.
+#[derive(Debug)]
+pub(crate) struct PersistedReleaseRestore {
+    /// Warmed release candidate restored from `active_manifest.json` or `previous_manifest.json`.
+    pub(crate) candidate: PreparedReleaseCandidate,
+    /// Verified SHA-256 blobs loaded from `cache_dir/blobs/` to pre-seed worker cache.
+    pub(crate) blobs: HashMap<String, Arc<Vec<u8>>>,
 }
 
 /// Interior queue state for the bounded non-blocking `CandidateMailbox`.
@@ -169,6 +219,10 @@ pub(crate) struct UpdateWorkerShared {
     pub(crate) reconcile_requested: AtomicBool,
     /// Count of completed SSE reconnect cycles.
     pub(crate) sse_connect_count: AtomicU64,
+    /// Whether the background SSE stream is currently connected with an active HTTP 200 session.
+    pub(crate) sse_live: AtomicBool,
+    /// Lock-free attention flag set ONLY when a ready candidate is pushed or background error state changes.
+    pub(crate) ui_attention_flag: Arc<AtomicBool>,
 }
 
 /// Running handle to the dedicated background `UpdateWorker` thread.

@@ -676,7 +676,7 @@ impl EuvBottomNav {
         let mut indicator_spacer: NodeId = NodeId::default();
         let mut indicator_slot_anchor: NodeId = NodeId::default();
         let indicator_track: NodeId = view! {
-            row {
+            view {
                 style: {
                     display: initial_display
                     direction: if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
@@ -825,7 +825,7 @@ impl EuvBottomNav {
                 .as_slice(),
         );
         let bar_node: NodeId = view! {
-            row {
+            view {
                 style: {
                     direction: if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
                     width: Length::Percent(100.0)

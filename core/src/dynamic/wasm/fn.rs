@@ -326,6 +326,44 @@ pub fn parse_wasm_binary(
                     module.set_memory_min_pages(min_pages.max(1));
                 }
             }
+            WASM_SEC_GLOBAL => {
+                let count: u32 = read_uleb128(sec_slice, &mut sc)?;
+                for _ in 0..count {
+                    let val_type: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                        WasmDynamicError::InvalidWasmBinary(WASM_ERR_GLOBAL_SECTION.to_string())
+                    })?;
+                    sc += 1;
+                    let mut_flag: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                        WasmDynamicError::InvalidWasmBinary(WASM_ERR_GLOBAL_SECTION.to_string())
+                    })?;
+                    sc += 1;
+                    let init_op: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                        WasmDynamicError::InvalidWasmBinary(WASM_ERR_GLOBAL_SECTION.to_string())
+                    })?;
+                    sc += 1;
+                    let init_val: i32 = if init_op == OP_I32_CONST {
+                        read_sleb128(sec_slice, &mut sc)?
+                    } else {
+                        return Err(WasmDynamicError::InvalidWasmBinary(
+                            WASM_ERR_GLOBAL_SECTION.to_string(),
+                        ));
+                    };
+                    let end_op: u8 = *sec_slice.get(sc).ok_or_else(|| {
+                        WasmDynamicError::InvalidWasmBinary(WASM_ERR_GLOBAL_SECTION.to_string())
+                    })?;
+                    sc += 1;
+                    if end_op != OP_END {
+                        return Err(WasmDynamicError::InvalidWasmBinary(
+                            WASM_ERR_GLOBAL_SECTION.to_string(),
+                        ));
+                    }
+                    module.get_mut_globals().push(WasmGlobalEntry::new(
+                        val_type,
+                        mut_flag != 0,
+                        init_val,
+                    ));
+                }
+            }
             WASM_SEC_EXPORT => {
                 let count: u32 = read_uleb128(sec_slice, &mut sc)?;
                 for _ in 0..count {
@@ -380,6 +418,17 @@ pub fn parse_wasm_binary(
                 let count: u32 = read_uleb128(sec_slice, &mut sc)?;
                 for _ in 0..count {
                     let flags: u32 = read_uleb128(sec_slice, &mut sc)?;
+                    if flags == 1 {
+                        let data_len: usize = read_uleb128(sec_slice, &mut sc)? as usize;
+                        let data_end: usize = sc.saturating_add(data_len);
+                        if data_end > sec_slice.len() {
+                            return Err(WasmDynamicError::InvalidWasmBinary(
+                                "truncated data segment bytes".to_string(),
+                            ));
+                        }
+                        sc = data_end;
+                        continue;
+                    }
                     if flags != 0 {
                         return Err(WasmDynamicError::InvalidWasmBinary(
                             "unsupported passive data segment".to_string(),
@@ -420,6 +469,7 @@ pub fn parse_wasm_binary(
                         .push(WasmDataSegment::new(offset, seg_bytes));
                 }
             }
+            WASM_SEC_TABLE | WASM_SEC_ELEMENT | WASM_SEC_DATA_COUNT => {}
             _ => {}
         }
     }
@@ -512,7 +562,61 @@ fn wasm_body_is_pure_no_memory(code: &[u8]) -> bool {
     true
 }
 
-/// Executes a single WASM export against an explicit zeroed linear memory slice and reports the high-water dirty byte offset.
+/// Advances `pc` past any immediate operands belonging to `op` when scanning skipped control-flow blocks.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw function bytecode slice.
+/// - `u8` - Opcode byte just consumed at `pc - 1`.
+/// - `&mut usize` - Mutable bytecode cursor positioned immediately after `op`.
+///
+/// # Returns
+///
+/// - `Result<(), WasmDynamicError>` - `Ok(())` when immediates were skipped cleanly.
+fn skip_wasm_op_immediates(code: &[u8], op: u8, pc: &mut usize) -> Result<(), WasmDynamicError> {
+    if op == OP_I32_CONST {
+        let _: i32 = read_sleb128(code, pc)?;
+    } else if op == OP_LOCAL_GET
+        || op == OP_LOCAL_SET
+        || op == OP_LOCAL_TEE
+        || op == OP_GLOBAL_GET
+        || op == OP_GLOBAL_SET
+        || op == OP_CALL
+        || op == OP_BR
+        || op == OP_BR_IF
+        || op == OP_MEMORY_SIZE
+        || op == OP_MEMORY_GROW
+    {
+        let _: u32 = read_uleb128(code, pc)?;
+    } else if op == OP_I32_LOAD
+        || op == OP_I32_LOAD8_S
+        || op == OP_I32_LOAD8_U
+        || op == OP_I32_LOAD16_S
+        || op == OP_I32_LOAD16_U
+        || op == OP_I32_STORE
+        || op == OP_I32_STORE8
+        || op == OP_I32_STORE16
+    {
+        let _: u32 = read_uleb128(code, pc)?;
+        let _: u32 = read_uleb128(code, pc)?;
+    } else if op == OP_BR_TABLE {
+        let count: u32 = read_uleb128(code, pc)?;
+        for _ in 0..=count {
+            let _: u32 = read_uleb128(code, pc)?;
+        }
+    } else if op == OP_PREFIX_MISC {
+        let sub_op: u32 = read_uleb128(code, pc)?;
+        if sub_op == MISC_MEMORY_COPY {
+            let _: u32 = read_uleb128(code, pc)?;
+            let _: u32 = read_uleb128(code, pc)?;
+        } else if sub_op == MISC_MEMORY_FILL {
+            let _: u32 = read_uleb128(code, pc)?;
+        }
+    }
+    Ok(())
+}
+
+/// Executes a single WASM export against an explicit zeroed linear memory buffer and reports the high-water dirty byte offset.
 ///
 /// # Arguments
 ///
@@ -520,7 +624,8 @@ fn wasm_body_is_pure_no_memory(code: &[u8]) -> bool {
 /// - `u32` - Absolute function index resolved from exports.
 /// - `&[i32]` - Positional `i32` arguments.
 /// - `&WasmSandboxConfig` - Fuel and memory limits.
-/// - `&mut [u8]` - Pre-zeroed linear memory slice sized to `mem_bytes`.
+/// - `&mut Vec<u8>` - Pre-zeroed linear memory backing buffer sized to at least `initial_mem_bytes`.
+/// - `usize` - Initial active linear memory byte length.
 ///
 /// # Returns
 ///
@@ -530,18 +635,19 @@ fn execute_wasm_with_memory_slice(
     func_idx: u32,
     args: &[i32],
     config: &WasmSandboxConfig,
-    memory: &mut [u8],
+    memory: &mut Vec<u8>,
+    initial_mem_bytes: usize,
 ) -> (Result<WasmExecutionOutput, WasmDynamicError>, usize) {
     let mut dirty_end: usize = 0;
     for seg in module.get_data_segments().iter() {
         let start: usize = seg.get_offset() as usize;
         let end: usize = start.saturating_add(seg.get_bytes().len());
-        if end > memory.len() {
+        if end > initial_mem_bytes {
             return (
                 Err(WasmDynamicError::MemoryOutOfBounds {
                     addr: seg.get_offset(),
                     len: seg.get_bytes().len() as u32,
-                    memory_size: memory.len(),
+                    memory_size: initial_mem_bytes,
                 }),
                 dirty_end,
             );
@@ -551,9 +657,31 @@ fn execute_wasm_with_memory_slice(
             dirty_end = end;
         }
     }
+    let global_count: usize = module.get_globals().len();
+    let mut inline_globals: [i32; 8] = [0; 8];
+    let mut spill_globals: Vec<i32> = if global_count > inline_globals.len() {
+        module
+            .get_globals()
+            .iter()
+            .map(WasmGlobalEntry::get_init_i32)
+            .collect()
+    } else {
+        for (idx, entry) in module.get_globals().iter().enumerate() {
+            inline_globals[idx] = entry.get_init_i32();
+        }
+        Vec::new()
+    };
+    let globals_slice: &mut [i32] = if spill_globals.is_empty() {
+        &mut inline_globals[..global_count]
+    } else {
+        spill_globals.as_mut_slice()
+    };
     let mut out: WasmExecutionOutput = WasmExecutionOutput::default();
     let mut exec: WasmExecContext<'_> = WasmExecContext {
         memory,
+        memory_len: initial_mem_bytes,
+        memory_max_bytes: config.get_max_memory_bytes(),
+        globals: globals_slice,
         out: &mut out,
         fuel_used: 0,
         max_fuel: config.get_max_fuel(),
@@ -623,9 +751,13 @@ pub fn execute_wasm_export(
             }
         }
         let mut out: WasmExecutionOutput = WasmExecutionOutput::default();
-        let mut empty_mem: [u8; 0] = [];
+        let mut empty_mem: Vec<u8> = Vec::new();
+        let mut empty_globals: [i32; 0] = [];
         let mut exec: WasmExecContext<'_> = WasmExecContext {
             memory: &mut empty_mem,
+            memory_len: 0,
+            memory_max_bytes: config.get_max_memory_bytes(),
+            globals: &mut empty_globals,
             out: &mut out,
             fuel_used: 0,
             max_fuel: config.get_max_fuel(),
@@ -649,7 +781,8 @@ pub fn execute_wasm_export(
                     func_idx,
                     args,
                     config,
-                    &mut pool.buffer[..mem_bytes],
+                    &mut pool.buffer,
+                    mem_bytes,
                 );
             let clear_len: usize = dirty_end.min(pool.buffer.len());
             if clear_len > 0 {
@@ -669,7 +802,8 @@ pub fn execute_wasm_export(
                     func_idx,
                     args,
                     config,
-                    local_mem.as_mut_slice(),
+                    &mut local_mem,
+                    mem_bytes,
                 );
             res
         }
@@ -687,14 +821,34 @@ pub fn execute_wasm_export(
 ///
 /// - `Result<Option<i32>, WasmDynamicError>` - Computed result if `op` is a supported binop, `None` otherwise.
 fn eval_i32_binop(op: u8, stack: &mut Vec<i32>) -> Result<Option<i32>, WasmDynamicError> {
-    let is_binop: bool = op == OP_I32_EQ
-        || op == OP_I32_NE
-        || op == OP_I32_LT_S
-        || op == OP_I32_GT_S
-        || op == OP_I32_ADD
-        || op == OP_I32_SUB
-        || op == OP_I32_MUL
-        || op == OP_I32_DIV_S;
+    let is_binop: bool = matches!(
+        op,
+        OP_I32_EQ
+            | OP_I32_NE
+            | OP_I32_LT_S
+            | OP_I32_LT_U
+            | OP_I32_GT_S
+            | OP_I32_GT_U
+            | OP_I32_LE_S
+            | OP_I32_LE_U
+            | OP_I32_GE_S
+            | OP_I32_GE_U
+            | OP_I32_ADD
+            | OP_I32_SUB
+            | OP_I32_MUL
+            | OP_I32_DIV_S
+            | OP_I32_DIV_U
+            | OP_I32_REM_S
+            | OP_I32_REM_U
+            | OP_I32_AND
+            | OP_I32_OR
+            | OP_I32_XOR
+            | OP_I32_SHL
+            | OP_I32_SHR_S
+            | OP_I32_SHR_U
+            | OP_I32_ROTL
+            | OP_I32_ROTR
+    );
     if !is_binop {
         return Ok(None);
     }
@@ -708,18 +862,61 @@ fn eval_i32_binop(op: u8, stack: &mut Vec<i32>) -> Result<Option<i32>, WasmDynam
         OP_I32_EQ => i32::from(a == b),
         OP_I32_NE => i32::from(a != b),
         OP_I32_LT_S => i32::from(a < b),
+        OP_I32_LT_U => i32::from((a as u32) < (b as u32)),
         OP_I32_GT_S => i32::from(a > b),
+        OP_I32_GT_U => i32::from((a as u32) > (b as u32)),
+        OP_I32_LE_S => i32::from(a <= b),
+        OP_I32_LE_U => i32::from((a as u32) <= (b as u32)),
+        OP_I32_GE_S => i32::from(a >= b),
+        OP_I32_GE_U => i32::from((a as u32) >= (b as u32)),
         OP_I32_ADD => a.wrapping_add(b),
         OP_I32_SUB => a.wrapping_sub(b),
         OP_I32_MUL => a.wrapping_mul(b),
         OP_I32_DIV_S => {
             if b == 0 {
                 return Err(WasmDynamicError::ExecutionTrap(
-                    "integer divide by zero".to_string(),
+                    WASM_ERR_DIV_BY_ZERO.to_string(),
+                ));
+            }
+            if a == i32::MIN && b == -1 {
+                return Err(WasmDynamicError::ExecutionTrap(
+                    WASM_ERR_DIV_OVERFLOW.to_string(),
                 ));
             }
             a.wrapping_div(b)
         }
+        OP_I32_DIV_U => {
+            if b == 0 {
+                return Err(WasmDynamicError::ExecutionTrap(
+                    WASM_ERR_DIV_BY_ZERO.to_string(),
+                ));
+            }
+            ((a as u32) / (b as u32)) as i32
+        }
+        OP_I32_REM_S => {
+            if b == 0 {
+                return Err(WasmDynamicError::ExecutionTrap(
+                    WASM_ERR_DIV_BY_ZERO.to_string(),
+                ));
+            }
+            a.wrapping_rem(b)
+        }
+        OP_I32_REM_U => {
+            if b == 0 {
+                return Err(WasmDynamicError::ExecutionTrap(
+                    WASM_ERR_DIV_BY_ZERO.to_string(),
+                ));
+            }
+            ((a as u32) % (b as u32)) as i32
+        }
+        OP_I32_AND => a & b,
+        OP_I32_OR => a | b,
+        OP_I32_XOR => a ^ b,
+        OP_I32_SHL => a.wrapping_shl(b as u32),
+        OP_I32_SHR_S => a.wrapping_shr(b as u32),
+        OP_I32_SHR_U => ((a as u32).wrapping_shr(b as u32)) as i32,
+        OP_I32_ROTL => (a as u32).rotate_left((b as u32) & 31) as i32,
+        OP_I32_ROTR => (a as u32).rotate_right((b as u32) & 31) as i32,
         _ => 0,
     };
     Ok(Some(res))
@@ -753,7 +950,7 @@ fn execute_wasm_func_index(
         let imp: &WasmImportEntry = &module.get_imports()[func_idx as usize];
         let ptr: u32 = args.first().copied().unwrap_or(0).max(0) as u32;
         let len: u32 = args.get(1).copied().unwrap_or(0).max(0) as u32;
-        let text: &str = read_memory_str(exec.memory, ptr, len)?;
+        let text: &str = read_memory_str(&exec.memory[..exec.memory_len], ptr, len)?;
         if imp.get_name() == WASM_IMPORT_EMIT_UI {
             let spec: DynamicNodeSpec =
                 from_str::<DynamicNodeSpec>(text).map_err(|err: serde_json::Error| {
@@ -859,18 +1056,8 @@ fn execute_wasm_func_index(
                                 break;
                             }
                             nesting -= 1;
-                        } else if scan == OP_I32_CONST {
-                            let _: i32 = read_sleb128(code, &mut pc)?;
-                        } else if scan == OP_LOCAL_GET
-                            || scan == OP_LOCAL_SET
-                            || scan == OP_CALL
-                            || scan == OP_BR
-                            || scan == OP_BR_IF
-                        {
-                            let _: u32 = read_uleb128(code, &mut pc)?;
-                        } else if scan == OP_I32_LOAD || scan == OP_I32_STORE {
-                            let _: u32 = read_uleb128(code, &mut pc)?;
-                            let _: u32 = read_uleb128(code, &mut pc)?;
+                        } else {
+                            skip_wasm_op_immediates(code, scan, &mut pc)?;
                         }
                     }
                 }
@@ -889,18 +1076,8 @@ fn execute_wasm_func_index(
                             break;
                         }
                         nesting -= 1;
-                    } else if scan == OP_I32_CONST {
-                        let _: i32 = read_sleb128(code, &mut pc)?;
-                    } else if scan == OP_LOCAL_GET
-                        || scan == OP_LOCAL_SET
-                        || scan == OP_CALL
-                        || scan == OP_BR
-                        || scan == OP_BR_IF
-                    {
-                        let _: u32 = read_uleb128(code, &mut pc)?;
-                    } else if scan == OP_I32_LOAD || scan == OP_I32_STORE {
-                        let _: u32 = read_uleb128(code, &mut pc)?;
-                        let _: u32 = read_uleb128(code, &mut pc)?;
+                    } else {
+                        skip_wasm_op_immediates(code, scan, &mut pc)?;
                     }
                 }
             }
@@ -909,12 +1086,25 @@ fn execute_wasm_func_index(
                     break;
                 }
             }
-            OP_BR | OP_BR_IF => {
-                let target_depth: usize = read_uleb128(code, &mut pc)? as usize;
-                let take_branch: bool = if op == OP_BR_IF {
-                    stack.pop().unwrap_or(0) != 0
+            OP_BR | OP_BR_IF | OP_BR_TABLE => {
+                let (take_branch, target_depth): (bool, usize) = if op == OP_BR_TABLE {
+                    let count: usize = read_uleb128(code, &mut pc)? as usize;
+                    let mut targets: Vec<usize> = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        targets.push(read_uleb128(code, &mut pc)? as usize);
+                    }
+                    let default_target: usize = read_uleb128(code, &mut pc)? as usize;
+                    let idx: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    let chosen: usize = targets.get(idx).copied().unwrap_or(default_target);
+                    (true, chosen)
                 } else {
-                    true
+                    let depth_val: usize = read_uleb128(code, &mut pc)? as usize;
+                    let taken: bool = if op == OP_BR_IF {
+                        stack.pop().unwrap_or(0) != 0
+                    } else {
+                        true
+                    };
+                    (taken, depth_val)
                 };
                 if take_branch {
                     if target_depth >= labels.len() {
@@ -939,6 +1129,8 @@ fn execute_wasm_func_index(
                                     break;
                                 }
                                 nesting -= 1;
+                            } else {
+                                skip_wasm_op_immediates(code, scan, &mut pc)?;
                             }
                         }
                     }
@@ -990,6 +1182,18 @@ fn execute_wasm_func_index(
             OP_DROP => {
                 let _: Option<i32> = stack.pop();
             }
+            OP_SELECT => {
+                let cond: i32 = stack.pop().ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_SELECT.to_string())
+                })?;
+                let val_false: i32 = stack.pop().ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_SELECT.to_string())
+                })?;
+                let val_true: i32 = stack.pop().ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_SELECT.to_string())
+                })?;
+                stack.push(if cond != 0 { val_true } else { val_false });
+            }
             OP_LOCAL_GET => {
                 let idx: usize = read_uleb128(code, &mut pc)? as usize;
                 let val: i32 = *locals.get(idx).unwrap_or(&0);
@@ -1004,43 +1208,176 @@ fn execute_wasm_func_index(
                     locals[idx] = val;
                 }
             }
-            OP_I32_LOAD => {
-                let _: u32 = read_uleb128(code, &mut pc)?;
-                let offset: u32 = read_uleb128(code, &mut pc)?;
-                let base: u32 = stack.pop().unwrap_or(0).max(0) as u32;
-                let addr: usize = (base.saturating_add(offset)) as usize;
-                if addr.saturating_add(4) > exec.memory.len() {
-                    return Err(WasmDynamicError::MemoryOutOfBounds {
-                        addr: addr as u32,
-                        len: 4,
-                        memory_size: exec.memory.len(),
-                    });
+            OP_LOCAL_TEE => {
+                let idx: usize = read_uleb128(code, &mut pc)? as usize;
+                let val: i32 = *stack.last().ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_LOCAL_TEE.to_string())
+                })?;
+                if idx < locals.len() {
+                    locals[idx] = val;
                 }
-                let val: i32 = i32::from_le_bytes([
-                    exec.memory[addr],
-                    exec.memory[addr + 1],
-                    exec.memory[addr + 2],
-                    exec.memory[addr + 3],
-                ]);
+            }
+            OP_GLOBAL_GET => {
+                let idx: usize = read_uleb128(code, &mut pc)? as usize;
+                let val: i32 = *exec.globals.get(idx).ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_GLOBAL_INDEX.to_string())
+                })?;
                 stack.push(val);
             }
-            OP_I32_STORE => {
+            OP_GLOBAL_SET => {
+                let idx: usize = read_uleb128(code, &mut pc)? as usize;
+                let val: i32 = stack.pop().ok_or_else(|| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_STACK_GLOBAL_SET.to_string())
+                })?;
+                let is_mutable: bool = module
+                    .get_globals()
+                    .get(idx)
+                    .map(WasmGlobalEntry::get_mutable)
+                    .ok_or_else(|| {
+                        WasmDynamicError::ExecutionTrap(WASM_ERR_GLOBAL_INDEX.to_string())
+                    })?;
+                if !is_mutable {
+                    return Err(WasmDynamicError::ExecutionTrap(
+                        WASM_ERR_IMMUTABLE_GLOBAL.to_string(),
+                    ));
+                }
+                if let Some(slot) = exec.globals.get_mut(idx) {
+                    *slot = val;
+                }
+            }
+            OP_I32_LOAD | OP_I32_LOAD8_S | OP_I32_LOAD8_U | OP_I32_LOAD16_S | OP_I32_LOAD16_U => {
+                let _: u32 = read_uleb128(code, &mut pc)?;
+                let offset: u32 = read_uleb128(code, &mut pc)?;
+                let base: u32 = stack.pop().unwrap_or(0) as u32;
+                let width: usize = match op {
+                    OP_I32_LOAD => 4,
+                    OP_I32_LOAD16_S | OP_I32_LOAD16_U => 2,
+                    _ => 1,
+                };
+                let addr: usize = (base as usize).saturating_add(offset as usize);
+                if addr.saturating_add(width) > exec.memory_len {
+                    return Err(WasmDynamicError::MemoryOutOfBounds {
+                        addr: addr as u32,
+                        len: width as u32,
+                        memory_size: exec.memory_len,
+                    });
+                }
+                let val: i32 = match op {
+                    OP_I32_LOAD => i32::from_le_bytes([
+                        exec.memory[addr],
+                        exec.memory[addr + 1],
+                        exec.memory[addr + 2],
+                        exec.memory[addr + 3],
+                    ]),
+                    OP_I32_LOAD8_S => (exec.memory[addr] as i8) as i32,
+                    OP_I32_LOAD8_U => exec.memory[addr] as i32,
+                    OP_I32_LOAD16_S => {
+                        i16::from_le_bytes([exec.memory[addr], exec.memory[addr + 1]]) as i32
+                    }
+                    OP_I32_LOAD16_U => {
+                        u16::from_le_bytes([exec.memory[addr], exec.memory[addr + 1]]) as i32
+                    }
+                    _ => 0,
+                };
+                stack.push(val);
+            }
+            OP_I32_STORE | OP_I32_STORE8 | OP_I32_STORE16 => {
                 let _: u32 = read_uleb128(code, &mut pc)?;
                 let offset: u32 = read_uleb128(code, &mut pc)?;
                 let val: i32 = stack.pop().unwrap_or(0);
-                let base: u32 = stack.pop().unwrap_or(0).max(0) as u32;
-                let addr: usize = (base.saturating_add(offset)) as usize;
-                if addr.saturating_add(4) > exec.memory.len() {
+                let base: u32 = stack.pop().unwrap_or(0) as u32;
+                let width: usize = match op {
+                    OP_I32_STORE => 4,
+                    OP_I32_STORE16 => 2,
+                    _ => 1,
+                };
+                let addr: usize = (base as usize).saturating_add(offset as usize);
+                if addr.saturating_add(width) > exec.memory_len {
                     return Err(WasmDynamicError::MemoryOutOfBounds {
                         addr: addr as u32,
-                        len: 4,
-                        memory_size: exec.memory.len(),
+                        len: width as u32,
+                        memory_size: exec.memory_len,
                     });
                 }
-                let write_end: usize = addr + 4;
-                exec.memory[addr..write_end].copy_from_slice(&val.to_le_bytes());
+                let write_end: usize = addr + width;
+                match op {
+                    OP_I32_STORE => {
+                        exec.memory[addr..write_end].copy_from_slice(&val.to_le_bytes());
+                    }
+                    OP_I32_STORE16 => {
+                        exec.memory[addr..write_end].copy_from_slice(&(val as u16).to_le_bytes());
+                    }
+                    _ => {
+                        exec.memory[addr] = val as u8;
+                    }
+                }
                 if write_end > exec.dirty_end {
                     exec.dirty_end = write_end;
+                }
+            }
+            OP_MEMORY_SIZE => {
+                let _: u32 = read_uleb128(code, &mut pc)?;
+                stack.push((exec.memory_len / WASM_PAGE_BYTES) as i32);
+            }
+            OP_MEMORY_GROW => {
+                let _: u32 = read_uleb128(code, &mut pc)?;
+                let delta_pages: usize = stack.pop().unwrap_or(0).max(0) as usize;
+                let old_pages: usize = exec.memory_len / WASM_PAGE_BYTES;
+                let add_bytes: usize = delta_pages.saturating_mul(WASM_PAGE_BYTES);
+                let next_len: usize = exec.memory_len.saturating_add(add_bytes);
+                if next_len > exec.memory_max_bytes {
+                    stack.push(-1);
+                } else {
+                    if exec.memory.len() < next_len {
+                        exec.memory.resize(next_len, 0);
+                    }
+                    exec.memory_len = next_len;
+                    stack.push(old_pages as i32);
+                }
+            }
+            OP_PREFIX_MISC => {
+                let sub_op: u32 = read_uleb128(code, &mut pc)?;
+                if sub_op == MISC_MEMORY_COPY {
+                    let _: u32 = read_uleb128(code, &mut pc)?;
+                    let _: u32 = read_uleb128(code, &mut pc)?;
+                    let len: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    let src: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    let dst: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    if src.saturating_add(len) > exec.memory_len
+                        || dst.saturating_add(len) > exec.memory_len
+                    {
+                        return Err(WasmDynamicError::MemoryOutOfBounds {
+                            addr: dst.max(src) as u32,
+                            len: len as u32,
+                            memory_size: exec.memory_len,
+                        });
+                    }
+                    exec.memory.copy_within(src..src + len, dst);
+                    let write_end: usize = dst + len;
+                    if write_end > exec.dirty_end {
+                        exec.dirty_end = write_end;
+                    }
+                } else if sub_op == MISC_MEMORY_FILL {
+                    let _: u32 = read_uleb128(code, &mut pc)?;
+                    let len: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    let byte_val: u8 = stack.pop().unwrap_or(0) as u8;
+                    let dst: usize = stack.pop().unwrap_or(0) as u32 as usize;
+                    if dst.saturating_add(len) > exec.memory_len {
+                        return Err(WasmDynamicError::MemoryOutOfBounds {
+                            addr: dst as u32,
+                            len: len as u32,
+                            memory_size: exec.memory_len,
+                        });
+                    }
+                    let write_end: usize = dst + len;
+                    exec.memory[dst..write_end].fill(byte_val);
+                    if write_end > exec.dirty_end {
+                        exec.dirty_end = write_end;
+                    }
+                } else {
+                    return Err(WasmDynamicError::ExecutionTrap(format!(
+                        "{WASM_ERR_UNSUPPORTED_MISC_OP}: 0x{sub_op:02x}"
+                    )));
                 }
             }
             OP_I32_CONST => {
@@ -1050,6 +1387,18 @@ fn execute_wasm_func_index(
             OP_I32_EQZ => {
                 let a: i32 = stack.pop().unwrap_or(0);
                 stack.push(if a == 0 { 1 } else { 0 });
+            }
+            OP_I32_CLZ => {
+                let a: i32 = stack.pop().unwrap_or(0);
+                stack.push(a.leading_zeros() as i32);
+            }
+            OP_I32_CTZ => {
+                let a: i32 = stack.pop().unwrap_or(0);
+                stack.push(a.trailing_zeros() as i32);
+            }
+            OP_I32_POPCNT => {
+                let a: i32 = stack.pop().unwrap_or(0);
+                stack.push(a.count_ones() as i32);
             }
             other => {
                 if let Some(res) = eval_i32_binop(other, &mut stack)? {

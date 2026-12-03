@@ -106,9 +106,71 @@ pub(crate) const DYNAMIC_PROXY_BTN_PULL: &str = "Check & Pull Now";
 pub(crate) const DYNAMIC_PROXY_BTN_ROLLBACK: &str = "Rollback";
 /// Default project identifier for showcase live hot updates.
 pub(crate) const DYNAMIC_PROXY_PROJECT: &str = "euv-showcase";
-/// Browser localStorage key persisting the hot-update server URL.
+/// Mode label when disconnected from live SSE hot updates.
+pub(crate) const DYNAMIC_PROXY_MODE_OFF: &str = "Disconnected";
+/// Mode label when worker is running offline using cached releases.
+pub(crate) const DYNAMIC_PROXY_MODE_OFFLINE_CACHE: &str = "Offline (Cached)";
+/// Mode label while establishing or retrying the live SSE connection.
+pub(crate) const DYNAMIC_PROXY_MODE_CONNECTING: &str = "Connecting...";
+/// Mode label when connected directly to the hot-update server.
+pub(crate) const DYNAMIC_PROXY_MODE_DIRECT: &str = "Connected (Direct)";
+/// Mode label when connected via an explicit forward or reverse proxy.
+pub(crate) const DYNAMIC_PROXY_MODE_PROXY: &str = "Connected (Proxy)";
+/// Detail message when live SSE is connected and waiting for the first published release.
+pub(crate) const DYNAMIC_PROXY_WAITING_RELEASE_MSG: &str =
+    "SSE connected — waiting for the first release from `euv update push`.";
+/// Preview label above the inline live hot-update banner slot inside the proxy card.
+pub(crate) const DYNAMIC_PROXY_LIVE_SLOT_LABEL: &str = "Live Hot-Update Slot (promo_banner)";
+/// Placeholder SHA-256 label before any verified hot-update manifest is applied.
+pub(crate) const DYNAMIC_PROXY_SHA_NONE: &str = "none";
+/// Default status detail string before any hot-update session starts.
+pub(crate) const DYNAMIC_PROXY_IDLE_DETAIL: &str =
+    "Idle — ready to connect via direct URL, reverse proxy, or HTTP forward proxy.";
+/// Detail message when live SSE hot-update session is manually disconnected.
+pub(crate) const DYNAMIC_PROXY_DISCONNECTED_MSG: &str = "Disconnected from live SSE feed.";
+/// Detail message when rollback succeeds on a dynamic page or component slot.
+pub(crate) const DYNAMIC_PROXY_ROLLBACK_OK_MSG: &str = "Rolled back active hot-update revision.";
+/// Detail message when no prior hot-update revision exists to roll back.
+pub(crate) const DYNAMIC_PROXY_ROLLBACK_EMPTY_MSG: &str =
+    "No prior hot-update revision to roll back.";
+/// Detail message when a manual reconcile trigger was dispatched to the live worker.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DYNAMIC_PROXY_RECONCILE_SENT_MSG: &str =
+    "Reconcile requested — incoming verified releases auto-apply at the next safe frame.";
+/// Detail prefix when a release was restored offline from disk cache.
+pub(crate) const DYNAMIC_PROXY_CACHE_TAG: &str = " [offline-cache]";
+/// Detail suffix when a verified release is deferred awaiting a safe interaction boundary.
+pub(crate) const DYNAMIC_PROXY_DEFERRED_TAG: &str = " [awaiting safe boundary]";
+/// Query token indicating `WasmComponent` dual-track capability (accepts both WASM and Declarative).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_MODE_QUERY: &str = "wasm_component";
+/// Browser `localStorage` key persisting the hot-update server URL.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const DYNAMIC_LS_SERVER_KEY: &str = "euv_hot_update_server_v1";
-/// Browser localStorage key persisting the optional hot-update proxy URL.
+/// Browser `localStorage` key persisting the optional hot-update proxy URL.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const DYNAMIC_LS_PROXY_KEY: &str = "euv_hot_update_proxy_v1";
+/// Diagnostic string when browser `window` is unavailable on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_ERR_NO_WINDOW: &str = "browser window unavailable";
+/// Diagnostic prefix when browser `fetch` fails on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_ERR_FETCH: &str = "browser fetch failed";
+/// Diagnostic prefix when manifest fetch fails on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_ERR_MANIFEST: &str = "Manifest fetch failed";
+/// Diagnostic prefix when blob fetch fails on `wasm32`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_ERR_BLOB: &str = "Blob fetch failed";
+/// Diagnostic prefix when browser hot-update client is already up to date.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_UP_TO_DATE_PREFIX: &str = "Up to date at";
+/// Diagnostic prefix when browser hot-update client applied a verified release.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_APPLIED_PREFIX: &str = "Applied verified release";
+/// Diagnostic prefix when browser `EventSource` connects.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_SSE_CONNECTED_PREFIX: &str = "Browser SSE connected ->";
+/// Diagnostic prefix when browser `EventSource` fails to initialize.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_OTA_SSE_ERR_PREFIX: &str = "Browser EventSource error:";

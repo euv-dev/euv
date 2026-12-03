@@ -15,6 +15,7 @@ impl Default for HotUpdateProxyConfig {
             channel: DEFAULT_HOT_UPDATE_CHANNEL.to_string(),
             auto_apply: true,
             poll_fallback_secs: DEFAULT_POLL_FALLBACK_SECS,
+            cache_dir: None,
         }
     }
 }
@@ -67,7 +68,39 @@ impl HotUpdateProxyConfig {
             channel: clean_channel,
             auto_apply,
             poll_fallback_secs: poll_fallback_secs.max(1),
+            cache_dir: None,
         }
+    }
+
+    /// Attaches an optional persistent on-device disk cache directory for verified blobs and manifests.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source proxy configuration.
+    /// - `Option<PathBuf>` - Optional persistent cache directory path.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated proxy configuration.
+    #[must_use]
+    pub fn with_cache_dir(mut self, dir: Option<PathBuf>) -> Self {
+        let _: &mut Self = self.set_cache_dir(dir);
+        self
+    }
+
+    /// Returns the optional persistent on-device cache directory path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Path>` - Configured cache directory path when set.
+    #[must_use]
+    pub fn cache_dir_path(&self) -> Option<&Path> {
+        let Self { cache_dir, .. } = self;
+        cache_dir.as_deref()
     }
 
     /// Returns the optional configured HTTP forward proxy URL.
@@ -147,6 +180,9 @@ impl HotUpdateProxyConfig {
         }
         if let Some(auth) = self.proxy_auth_str() {
             let _: &mut UpdateClientConfig = cfg.set_proxy_auth(Some(auth.to_string()));
+        }
+        if let Some(dir) = self.cache_dir_path() {
+            cfg = cfg.with_cache_dir(Some(dir.to_path_buf()));
         }
         cfg
     }
@@ -243,6 +279,37 @@ impl UpdateClientConfig {
         let _: &mut Self = self.set_proxy_url(proxy_url);
         let _: &mut Self = self.set_proxy_auth(proxy_auth);
         self
+    }
+
+    /// Attaches an optional persistent on-device cache directory for verified OTA blobs and manifests.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source client configuration.
+    /// - `Option<PathBuf>` - Optional cache directory path.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated client configuration.
+    #[must_use]
+    pub fn with_cache_dir(mut self, dir: Option<PathBuf>) -> Self {
+        let _: &mut Self = self.set_cache_dir(dir);
+        self
+    }
+
+    /// Returns the optional persistent on-device cache directory path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Client configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Path>` - Configured cache directory path when set.
+    #[must_use]
+    pub fn cache_dir_path(&self) -> Option<&Path> {
+        let Self { cache_dir, .. } = self;
+        cache_dir.as_deref()
     }
 
     /// Builds a `ClientNegotiation` descriptor from this client configuration.
@@ -342,6 +409,11 @@ impl ReleaseTransport for HttpReleaseTransport {
                 self.proxy_url_str(),
                 self.proxy_auth_str(),
             )?;
+            if status == 404 {
+                return Err(DynamicReleaseError::RouteNotFound(format!(
+                    "{project}/{channel}"
+                )));
+            }
             if status == 409 {
                 let reason: String = String::from_utf8_lossy(&body).into_owned();
                 return Err(DynamicReleaseError::ProtocolIncompatible(reason));
@@ -424,9 +496,26 @@ impl ReleaseTransport for HttpReleaseTransport {
     }
 }
 
-/// Atomic release-candidate application bridge connecting `UpdateWorkerHandle` directly to `DynamicUpdateHub`.
+/// Inspection helpers on `PreparedReleaseCandidate`.
+impl PreparedReleaseCandidate {
+    /// Returns `true` when this candidate was restored offline from the persistent on-device release cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Candidate reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for offline cache restores, `false` for live network preparations.
+    #[must_use]
+    pub fn is_restored_from_cache(&self) -> bool {
+        self.get_prepared_on_thread() == UPDATE_CACHE_RESTORE_SOURCE
+    }
+}
+
+/// Atomic release-candidate application and live hot-update worker orchestration on `DynamicUpdateHub`.
 impl DynamicUpdateHub {
-    /// Atomically applies all declarative page and component artifacts from a verified `PreparedReleaseCandidate` into `DynamicUpdateHub`.
+    /// Atomically applies all declarative and WASM page/component artifacts from a verified `PreparedReleaseCandidate` using default sandbox limits.
     ///
     /// # Arguments
     ///
@@ -435,41 +524,174 @@ impl DynamicUpdateHub {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, DynamicReleaseError>` - Number of declarative pages and component slots atomically swapped.
+    /// - `Result<usize, DynamicReleaseError>` - Number of pages and component slots atomically swapped.
     pub fn apply_prepared_release(
         &self,
         candidate: &PreparedReleaseCandidate,
+    ) -> Result<usize, DynamicReleaseError> {
+        self.apply_prepared_release_with_sandbox(candidate, &WasmSandboxConfig::default())
+    }
+
+    /// Atomically applies all declarative and WASM page/component artifacts from a verified `PreparedReleaseCandidate` under `sandbox_config`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Target live dynamic update hub.
+    /// - `&PreparedReleaseCandidate` - Verified, pre-warmed release candidate.
+    /// - `&WasmSandboxConfig` - Sandbox fuel and memory limits applied to warmed WASM modules.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, DynamicReleaseError>` - Number of pages and component slots atomically swapped.
+    pub fn apply_prepared_release_with_sandbox(
+        &self,
+        candidate: &PreparedReleaseCandidate,
+        sandbox_config: &WasmSandboxConfig,
     ) -> Result<usize, DynamicReleaseError> {
         let manifest: &ReleaseManifest = candidate.get_manifest();
         let seq: u64 = manifest.get_release_seq().max(1);
         let mut pages: Vec<DynamicPageUpdate> = Vec::new();
         let mut components: Vec<DynamicComponentUpdate> = Vec::new();
+        let mut seen_pages: HashSet<String> = HashSet::new();
         let mut seen_slots: HashSet<String> = HashSet::new();
         for (route_path, route_manifest) in manifest.get_routes().iter() {
             let entry_key: &str = route_manifest.get_entry_module().as_str();
-            if let Some(WarmedArtifact::Declarative(spec)) =
-                candidate.get_warmed_artifacts().get(entry_key)
-            {
-                let mut page_upd: DynamicPageUpdate = DynamicPageUpdate::new(
-                    route_path.clone(),
-                    format!("{} v{seq}", route_manifest.get_entry_module()),
-                    seq,
-                    spec.clone(),
-                );
-                let _: &mut DynamicPageUpdate = page_upd.set_allow_downgrade(true);
-                pages.push(page_upd);
+            if let Some(warmed) = candidate.get_warmed_artifacts().get(entry_key) {
+                match warmed {
+                    WarmedArtifact::Declarative(spec) => {
+                        if seen_pages.insert(route_path.clone()) {
+                            let mut page_upd: DynamicPageUpdate = DynamicPageUpdate::new(
+                                route_path.clone(),
+                                format!("{} v{seq}", route_manifest.get_entry_module()),
+                                seq,
+                                spec.clone(),
+                            );
+                            let _: &mut DynamicPageUpdate = page_upd.set_allow_downgrade(true);
+                            pages.push(page_upd);
+                        }
+                    }
+                    WarmedArtifact::Wasm(parsed) => {
+                        let entry: &str = manifest
+                            .get_artifacts()
+                            .get(entry_key)
+                            .map(|a: &BlobArtifact| {
+                                if a.get_entrypoint().is_empty() {
+                                    WASM_EXPORT_RENDER
+                                } else {
+                                    a.get_entrypoint().as_str()
+                                }
+                            })
+                            .unwrap_or(WASM_EXPORT_RENDER);
+                        let exec_out: WasmExecutionOutput =
+                            execute_wasm_export(parsed, entry, &[0], sandbox_config).map_err(
+                                |err: WasmDynamicError| {
+                                    DynamicReleaseError::StorageError(err.to_string())
+                                },
+                            )?;
+                        if let Some(emitted_bundle) = exec_out.emitted_bundle() {
+                            for raw_page in emitted_bundle.get_pages().iter() {
+                                if seen_pages.insert(raw_page.get_route().clone()) {
+                                    let mut page_upd: DynamicPageUpdate = raw_page.clone();
+                                    let _: &mut DynamicPageUpdate =
+                                        page_upd.set_version(seq).set_allow_downgrade(true);
+                                    page_upd.sign();
+                                    pages.push(page_upd);
+                                }
+                            }
+                            for raw_comp in emitted_bundle.get_components().iter() {
+                                if seen_slots.insert(raw_comp.get_id().clone()) {
+                                    let mut comp_upd: DynamicComponentUpdate = raw_comp.clone();
+                                    let _: &mut DynamicComponentUpdate =
+                                        comp_upd.set_version(seq).set_allow_downgrade(true);
+                                    comp_upd.sign();
+                                    components.push(comp_upd);
+                                }
+                            }
+                        } else if let Some(spec) = exec_out.emitted_spec() {
+                            if seen_pages.insert(route_path.clone()) {
+                                let mut page_upd: DynamicPageUpdate = DynamicPageUpdate::new(
+                                    route_path.clone(),
+                                    format!("{} v{seq}", route_manifest.get_entry_module()),
+                                    seq,
+                                    spec.clone(),
+                                );
+                                let _: &mut DynamicPageUpdate = page_upd.set_allow_downgrade(true);
+                                pages.push(page_upd);
+                            }
+                        } else {
+                            return Err(DynamicReleaseError::StorageError(
+                                ERR_WASM_EMIT_EMPTY.to_string(),
+                            ));
+                        }
+                    }
+                    WarmedArtifact::Asset(_) => {}
+                }
             }
             for (slot_key, art_key) in route_manifest.get_slot_bindings().iter() {
                 if !seen_slots.insert(slot_key.clone()) {
                     continue;
                 }
-                if let Some(WarmedArtifact::Declarative(spec)) =
-                    candidate.get_warmed_artifacts().get(art_key)
-                {
-                    let mut comp_upd: DynamicComponentUpdate =
-                        DynamicComponentUpdate::new(slot_key.clone(), seq, spec.clone());
-                    let _: &mut DynamicComponentUpdate = comp_upd.set_allow_downgrade(true);
-                    components.push(comp_upd);
+                if let Some(warmed) = candidate.get_warmed_artifacts().get(art_key) {
+                    match warmed {
+                        WarmedArtifact::Declarative(spec) => {
+                            let mut comp_upd: DynamicComponentUpdate =
+                                DynamicComponentUpdate::new(slot_key.clone(), seq, spec.clone());
+                            let _: &mut DynamicComponentUpdate = comp_upd.set_allow_downgrade(true);
+                            components.push(comp_upd);
+                        }
+                        WarmedArtifact::Wasm(parsed) => {
+                            let entry: &str = manifest
+                                .get_artifacts()
+                                .get(art_key)
+                                .map(|a: &BlobArtifact| {
+                                    if a.get_entrypoint().is_empty() {
+                                        WASM_EXPORT_RENDER
+                                    } else {
+                                        a.get_entrypoint().as_str()
+                                    }
+                                })
+                                .unwrap_or(WASM_EXPORT_RENDER);
+                            let exec_out: WasmExecutionOutput =
+                                execute_wasm_export(parsed, entry, &[0], sandbox_config).map_err(
+                                    |err: WasmDynamicError| {
+                                        DynamicReleaseError::StorageError(err.to_string())
+                                    },
+                                )?;
+                            if let Some(spec) = exec_out.emitted_spec() {
+                                let mut comp_upd: DynamicComponentUpdate =
+                                    DynamicComponentUpdate::new(
+                                        slot_key.clone(),
+                                        seq,
+                                        spec.clone(),
+                                    );
+                                let _: &mut DynamicComponentUpdate =
+                                    comp_upd.set_allow_downgrade(true);
+                                components.push(comp_upd);
+                            } else if let Some(emitted_bundle) = exec_out.emitted_bundle() {
+                                for raw_comp in emitted_bundle.get_components().iter() {
+                                    let mut comp_upd: DynamicComponentUpdate = raw_comp.clone();
+                                    let _: &mut DynamicComponentUpdate =
+                                        comp_upd.set_version(seq).set_allow_downgrade(true);
+                                    comp_upd.sign();
+                                    components.push(comp_upd);
+                                }
+                                for raw_page in emitted_bundle.get_pages().iter() {
+                                    if seen_pages.insert(raw_page.get_route().clone()) {
+                                        let mut page_upd: DynamicPageUpdate = raw_page.clone();
+                                        let _: &mut DynamicPageUpdate =
+                                            page_upd.set_version(seq).set_allow_downgrade(true);
+                                        page_upd.sign();
+                                        pages.push(page_upd);
+                                    }
+                                }
+                            } else {
+                                return Err(DynamicReleaseError::StorageError(
+                                    ERR_WASM_EMIT_EMPTY.to_string(),
+                                ));
+                            }
+                        }
+                        WarmedArtifact::Asset(_) => {}
+                    }
                 }
             }
         }
@@ -507,6 +729,392 @@ impl DynamicUpdateHub {
         };
         let _: usize = self.apply_prepared_release(&candidate)?;
         Ok(Some(candidate))
+    }
+
+    /// Returns `true` when the lock-free hot-update attention flag indicates a queued candidate or state change.
+    ///
+    /// Executes as a single `AtomicBool::load` with zero `RefCell` borrows, zero mutex locks, and zero allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `poll_hot_updates_at_safe_boundary` has work to drain.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub fn needs_hot_update_poll(&self) -> bool {
+        let Self {
+            hot_update_attention,
+            ..
+        } = self;
+        hot_update_attention.load(Ordering::Acquire)
+    }
+
+    /// Returns the reactive `Signal<HotUpdateLiveStatus>` tracking live OTA connection state, active release sequence, and diagnostics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<HotUpdateLiveStatus>` - Live hot-update status signal.
+    #[must_use]
+    pub fn hot_update_status_signal(&self) -> Signal<HotUpdateLiveStatus> {
+        let Self { inner, .. } = self;
+        match inner.try_borrow() {
+            Ok(guard) => guard.hot_update_status,
+            Err(_) => Signal::new_detached(HotUpdateLiveStatus::default()),
+        }
+    }
+
+    /// Replaces the published `HotUpdateLiveStatus` snapshot (used by both native worker polling and `wasm32` browser `EventSource` transport).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `HotUpdateLiveStatus` - Updated live status snapshot.
+    pub fn update_hot_update_status(&self, status: HotUpdateLiveStatus) {
+        let is_connected: bool = status.get_connected();
+        let sig: Signal<HotUpdateLiveStatus> = {
+            let Self { inner, .. } = self;
+            if let Ok(mut guard) = inner.try_borrow_mut() {
+                guard.hot_update_connected = is_connected;
+                guard.hot_update_status
+            } else {
+                self.hot_update_status_signal()
+            }
+        };
+        let _: bool = sig.set_if_changed(status);
+    }
+
+    /// Returns `true` when a live background worker or browser `EventSource` hot-update session is currently connected.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether live hot updates are connected.
+    #[must_use]
+    pub fn is_hot_updates_connected(&self) -> bool {
+        let Self { inner, .. } = self;
+        if let Ok(guard) = inner.try_borrow() {
+            return guard.hot_update_connected || guard.hot_update_worker.is_some();
+        }
+        false
+    }
+
+    /// Returns `true` when a prepared or safe-boundary-deferred hot-update candidate is waiting to be applied.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether at least one verified candidate is queued.
+    #[must_use]
+    pub fn has_pending_hot_update(&self) -> bool {
+        if self.needs_hot_update_poll() {
+            return true;
+        }
+        let Self { inner, .. } = self;
+        if let Ok(guard) = inner.try_borrow() {
+            if guard.deferred_hot_candidate.is_some() {
+                return true;
+            }
+            if let Some(worker) = guard.hot_update_worker.as_ref() {
+                return worker.pending_candidate_count() > 0;
+            }
+        }
+        false
+    }
+
+    /// Restores and atomically applies any verified cached release persisted under `config.cache_dir` (offline cold-start recovery).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Target live dynamic update hub.
+    /// - `&UpdateClientConfig` - Client verification key, ABI, delivery mode, and `cache_dir`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<PreparedReleaseCandidate>, DynamicReleaseError>` - Applied cached release when present, or `None`.
+    pub fn restore_cached_hot_updates(
+        &self,
+        config: &UpdateClientConfig,
+    ) -> Result<Option<PreparedReleaseCandidate>, DynamicReleaseError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(restored) = load_persisted_release_with_blobs(config) else {
+                return Ok(None);
+            };
+            let candidate: PreparedReleaseCandidate = restored.candidate;
+            let _: usize =
+                self.apply_prepared_release_with_sandbox(&candidate, &config.get_sandbox_config())?;
+            let status_sig: Signal<HotUpdateLiveStatus> = self.hot_update_status_signal();
+            let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+            let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
+            let _: &mut HotUpdateLiveStatus = next_status
+                .set_active_release_seq(candidate.get_manifest().get_release_seq())
+                .set_active_manifest_sha256(candidate.get_manifest_sha256().clone())
+                .set_applied_count(next_applied)
+                .set_restored_from_cache(true)
+                .set_pending_safe_boundary(false)
+                .set_last_error(String::new());
+            let _: bool = status_sig.set_if_changed(next_status);
+            Ok(Some(candidate))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &UpdateClientConfig = config;
+            Ok(None)
+        }
+    }
+
+    /// Starts (or reconnects) the hub-managed background `UpdateWorker` so `App::step_frame()` automatically applies incoming verified OTA releases.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `UpdateClientConfig` - Server, proxy, verification key, delivery mode, sandbox, and cache settings.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), DynamicReleaseError>` - `Ok(())` when the background worker started cleanly.
+    pub fn connect_hot_updates(
+        &self,
+        config: UpdateClientConfig,
+    ) -> Result<(), DynamicReleaseError> {
+        let server_url: String = config.get_base_url().clone();
+        let proxy_url: String = config.proxy_url_str().unwrap_or("").to_string();
+        let channel: String = config.get_channel().clone();
+        let cache_dir: Option<PathBuf> = config.cache_dir_path().map(Path::to_path_buf);
+        let sandbox: WasmSandboxConfig = config.get_sandbox_config();
+        let Self {
+            inner,
+            hot_update_attention,
+        } = self;
+        let handle: UpdateWorkerHandle = start_updates_with_attention(
+            config,
+            Arc::new(DefaultStateMigrator::default()),
+            None,
+            Arc::clone(hot_update_attention),
+        )?;
+        let status_sig: Signal<HotUpdateLiveStatus> = {
+            let mut guard: RefMut<'_, DynamicHubState> = inner.borrow_mut();
+            if let Some(mut prev) = guard.hot_update_worker.take() {
+                prev.stop();
+            }
+            guard.hot_update_worker = Some(handle);
+            guard.hot_update_cache_dir = cache_dir;
+            guard.hot_update_sandbox = sandbox;
+            guard.deferred_hot_candidate = None;
+            guard.hot_update_connected = true;
+            guard.hot_update_status
+        };
+        let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+        let _: &mut HotUpdateLiveStatus = next_status
+            .set_connected(true)
+            .set_sse_live(false)
+            .set_server_url(server_url)
+            .set_proxy_url(proxy_url)
+            .set_channel(channel)
+            .set_pending_safe_boundary(false)
+            .set_last_error(String::new());
+        let _: bool = status_sig.set_if_changed(next_status);
+        notify_frame_needed();
+        Ok(())
+    }
+
+    /// Stops any active hub-managed hot-update worker and clears deferred candidates cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    pub fn disconnect_hot_updates(&self) {
+        let Self {
+            inner,
+            hot_update_attention,
+        } = self;
+        hot_update_attention.store(false, Ordering::Release);
+        let status_sig: Signal<HotUpdateLiveStatus> = {
+            if let Ok(mut guard) = inner.try_borrow_mut() {
+                if let Some(mut prev) = guard.hot_update_worker.take() {
+                    prev.stop();
+                }
+                guard.deferred_hot_candidate = None;
+                guard.hot_update_connected = false;
+                guard.hot_update_status
+            } else {
+                return;
+            }
+        };
+        let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+        let _: &mut HotUpdateLiveStatus = next_status
+            .set_connected(false)
+            .set_sse_live(false)
+            .set_pending_safe_boundary(false);
+        let _: bool = status_sig.set_if_changed(next_status);
+    }
+
+    /// Requests an immediate manifest reconciliation on the hub-managed background hot-update worker.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active worker received the reconcile request.
+    pub fn request_hot_update_reconcile(&self) -> bool {
+        let Self { inner, .. } = self;
+        if let Ok(guard) = inner.try_borrow()
+            && let Some(worker) = guard.hot_update_worker.as_ref()
+        {
+            worker.request_reconcile();
+            return true;
+        }
+        false
+    }
+
+    /// Non-blockingly drains the hub-managed hot-update mailbox (or a previously deferred candidate) and applies it atomically when `boundary` is safe.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `&InteractionSafePoint` - Current frame-boundary safety probe.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<PreparedReleaseCandidate>, DynamicReleaseError>` - Applied candidate when swapped on this frame, or `None` when idle/deferred.
+    pub fn poll_hot_updates_at_safe_boundary(
+        &self,
+        boundary: &InteractionSafePoint,
+    ) -> Result<Option<PreparedReleaseCandidate>, DynamicReleaseError> {
+        let Self {
+            inner,
+            hot_update_attention,
+        } = self;
+        let _: bool = hot_update_attention.swap(false, Ordering::AcqRel);
+        let (candidate_opt, sandbox, cache_dir, worker_err, worker_live, status_sig): (
+            Option<PreparedReleaseCandidate>,
+            WasmSandboxConfig,
+            Option<PathBuf>,
+            Option<String>,
+            bool,
+            Signal<HotUpdateLiveStatus>,
+        ) = {
+            let Ok(mut guard) = inner.try_borrow_mut() else {
+                hot_update_attention.store(true, Ordering::Release);
+                return Ok(None);
+            };
+            let fresh: Option<PreparedReleaseCandidate> = guard
+                .hot_update_worker
+                .as_ref()
+                .and_then(UpdateWorkerHandle::try_take_ready_candidate);
+            let err_msg: Option<String> = guard
+                .hot_update_worker
+                .as_ref()
+                .and_then(UpdateWorkerHandle::last_error)
+                .map(|err: DynamicReleaseError| err.to_string());
+            let sse_is_live: bool = guard
+                .hot_update_worker
+                .as_ref()
+                .is_some_and(UpdateWorkerHandle::is_sse_live);
+            let next_cand: Option<PreparedReleaseCandidate> = match fresh {
+                Some(cand) => Some(cand),
+                None => guard.deferred_hot_candidate.take(),
+            };
+            if let Some(cand) = next_cand {
+                if !boundary.is_safe_to_swap() {
+                    guard.deferred_hot_candidate = Some(cand);
+                    let sig: Signal<HotUpdateLiveStatus> = guard.hot_update_status;
+                    drop(guard);
+                    hot_update_attention.store(true, Ordering::Release);
+                    let mut st: HotUpdateLiveStatus = sig.get_untracked();
+                    let _: &mut HotUpdateLiveStatus =
+                        st.set_sse_live(sse_is_live).set_pending_safe_boundary(true);
+                    let _: bool = sig.set_if_changed(st);
+                    notify_frame_needed();
+                    return Ok(None);
+                }
+                (
+                    Some(cand),
+                    guard.hot_update_sandbox,
+                    guard.hot_update_cache_dir.clone(),
+                    err_msg,
+                    sse_is_live,
+                    guard.hot_update_status,
+                )
+            } else {
+                (
+                    None,
+                    guard.hot_update_sandbox,
+                    guard.hot_update_cache_dir.clone(),
+                    err_msg,
+                    sse_is_live,
+                    guard.hot_update_status,
+                )
+            }
+        };
+        let Some(candidate) = candidate_opt else {
+            let cur_status: HotUpdateLiveStatus = status_sig.get_untracked();
+            let desired_err: String = worker_err.unwrap_or_default();
+            if cur_status.get_last_error() != &desired_err
+                || cur_status.get_sse_live() != worker_live
+            {
+                let mut next_status: HotUpdateLiveStatus = cur_status;
+                let _: &mut HotUpdateLiveStatus = next_status
+                    .set_sse_live(worker_live)
+                    .set_last_error(desired_err);
+                let _: bool = status_sig.set_if_changed(next_status);
+            }
+            return Ok(None);
+        };
+        match self.apply_prepared_release_with_sandbox(&candidate, &sandbox) {
+            Ok(_) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let persist_err: String = if let Some(dir) = cache_dir.as_deref() {
+                    match persist_active_manifest(dir, candidate.get_manifest()) {
+                        Ok(()) => String::new(),
+                        Err(err) => err.to_string(),
+                    }
+                } else {
+                    String::new()
+                };
+                #[cfg(target_arch = "wasm32")]
+                let persist_err: String = {
+                    let _: &Option<PathBuf> = &cache_dir;
+                    String::new()
+                };
+                let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+                let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
+                let _: &mut HotUpdateLiveStatus = next_status
+                    .set_sse_live(worker_live)
+                    .set_active_release_seq(candidate.get_manifest().get_release_seq())
+                    .set_active_manifest_sha256(candidate.get_manifest_sha256().clone())
+                    .set_applied_count(next_applied)
+                    .set_restored_from_cache(candidate.is_restored_from_cache())
+                    .set_pending_safe_boundary(false)
+                    .set_last_error(persist_err);
+                let _: bool = status_sig.set_if_changed(next_status);
+                Ok(Some(candidate))
+            }
+            Err(err) => {
+                let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+                let _: &mut HotUpdateLiveStatus = next_status
+                    .set_sse_live(worker_live)
+                    .set_pending_safe_boundary(false)
+                    .set_last_error(err.to_string());
+                let _: bool = status_sig.set_if_changed(next_status);
+                Err(err)
+            }
+        }
     }
 }
 
@@ -679,6 +1287,17 @@ impl UpdateWorkerHandle {
         shared.mailbox.try_recv_latest()
     }
 
+    /// Returns the number of prepared release candidates currently queued in the non-blocking mailbox.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of buffered ready candidates.
+    #[must_use]
+    pub fn pending_candidate_count(&self) -> usize {
+        let Self { shared, .. } = self;
+        shared.mailbox.pending_count()
+    }
+
     /// Requests an immediate manifest reconciliation on the background worker (e.g. on foreground resume).
     pub fn request_reconcile(&self) {
         let Self { shared, .. } = self;
@@ -736,6 +1355,17 @@ impl UpdateWorkerHandle {
     pub fn sse_connect_count(&self) -> u64 {
         let Self { shared, .. } = self;
         shared.sse_connect_count.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` while the background SSE stream holds an established HTTP 200 session.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether SSE is currently connected live.
+    #[must_use]
+    pub fn is_sse_live(&self) -> bool {
+        let Self { shared, .. } = self;
+        shared.sse_live.load(Ordering::Acquire)
     }
 
     /// Returns the most recent background error recorded without interrupting the live UI.

@@ -89,6 +89,20 @@ pub struct WasmImportEntry {
     pub(crate) type_index: u32,
 }
 
+/// Parsed WebAssembly global variable declaration (`i32`, mutable or immutable).
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
+pub struct WasmGlobalEntry {
+    /// WebAssembly value type byte (e.g. `0x7F` for `i32`).
+    #[get(type(copy))]
+    pub(crate) value_type: u8,
+    /// Whether this global allows `global.set` mutations (e.g. Rust `__stack_pointer`).
+    #[get(type(copy))]
+    pub(crate) mutable: bool,
+    /// Initial constant `i32` value decoded from the global's init expression.
+    #[get(type(copy))]
+    pub(crate) init_i32: i32,
+}
+
 /// Parsed WebAssembly active linear memory data segment.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct WasmDataSegment {
@@ -130,6 +144,8 @@ pub struct WasmParsedModule {
     /// Minimum linear memory pages declared (`1 page = 64 KiB`).
     #[get(type(copy))]
     pub(crate) memory_min_pages: u32,
+    /// Declared global variables from the Global section (including Rust `__stack_pointer`).
+    pub(crate) globals: Vec<WasmGlobalEntry>,
     /// Initialized linear memory data segments.
     pub(crate) data_segments: Vec<WasmDataSegment>,
     /// Custom sections keyed by section name.
@@ -325,8 +341,14 @@ pub struct WasmModuleBuilder {
 
 /// Mutable execution context threaded through sandboxed WASM interpreter invocations.
 pub(crate) struct WasmExecContext<'a> {
-    /// Active WASM linear memory byte slice.
-    pub(crate) memory: &'a mut [u8],
+    /// Active WASM linear memory buffer (supports `memory.grow` up to `memory_max_bytes`).
+    pub(crate) memory: &'a mut Vec<u8>,
+    /// Current logical byte length of active linear memory inside `memory`.
+    pub(crate) memory_len: usize,
+    /// Hard sandbox linear memory ceiling in bytes.
+    pub(crate) memory_max_bytes: usize,
+    /// Active mutable global variable values initialized from `WasmParsedModule::globals`.
+    pub(crate) globals: &'a mut [i32],
     /// Accumulated host import outputs and logs.
     pub(crate) out: &'a mut WasmExecutionOutput,
     /// Running instruction fuel counter.

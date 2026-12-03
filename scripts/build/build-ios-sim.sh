@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.48.9"
+version = "0.48.10"
 edition = "2024"
 
 [lib]
@@ -2382,8 +2382,77 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+static void euvSyncHotUpdateEnvKey(const char *envKey, NSString *defaultsKey) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    const char *cur = getenv(envKey);
+    if (cur != NULL && cur[0] != '\0') {
+        NSString *val = [NSString stringWithUTF8String:cur];
+        if (val.length > 0) {
+            [defaults setObject:val forKey:defaultsKey];
+        }
+    } else {
+        NSString *saved = [defaults stringForKey:defaultsKey];
+        if (saved.length > 0) {
+            setenv(envKey, [saved UTF8String], 1);
+        }
+    }
+}
+
+static void euvApplyHotUpdateBootstrapConfig(void) {
+    NSArray<NSString *> *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *baseCache = caches.firstObject ?: NSTemporaryDirectory();
+    NSString *otaDir = [baseCache stringByAppendingPathComponent:@"euv-ota"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:otaDir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    setenv("EUV_UPDATE_CACHE_DIR", [otaDir UTF8String], 0);
+    euvSyncHotUpdateEnvKey("EUV_UPDATE_URL", @"euv_ota_server_url");
+    euvSyncHotUpdateEnvKey("EUV_PROXY_URL", @"euv_ota_proxy_url");
+    euvSyncHotUpdateEnvKey("EUV_UPDATE_CHANNEL", @"euv_ota_channel");
+}
+
+static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
+    if (!url) return;
+    if (![[url.scheme lowercaseString] isEqualToString:@"euv"]) return;
+    if (![[url.host lowercaseString] isEqualToString:@"hot-update"]) return;
+    NSURLComponents *comps = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    for (NSURLQueryItem *item in comps.queryItems) {
+        NSString *name = [item.name lowercaseString];
+        NSString *val = item.value ?: @"";
+        if ([name isEqualToString:@"server"]) {
+            if (val.length > 0) {
+                [defaults setObject:val forKey:@"euv_ota_server_url"];
+                setenv("EUV_UPDATE_URL", [val UTF8String], 1);
+            } else {
+                [defaults removeObjectForKey:@"euv_ota_server_url"];
+                unsetenv("EUV_UPDATE_URL");
+            }
+        } else if ([name isEqualToString:@"proxy"]) {
+            if (val.length > 0) {
+                [defaults setObject:val forKey:@"euv_ota_proxy_url"];
+                setenv("EUV_PROXY_URL", [val UTF8String], 1);
+            } else {
+                [defaults removeObjectForKey:@"euv_ota_proxy_url"];
+                unsetenv("EUV_PROXY_URL");
+            }
+        } else if ([name isEqualToString:@"channel"] && val.length > 0) {
+            [defaults setObject:val forKey:@"euv_ota_channel"];
+            setenv("EUV_UPDATE_CHANNEL", [val UTF8String], 1);
+        }
+    }
+    [defaults synchronize];
+}
+
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    euvApplyHotUpdateBootstrapConfig();
+    if (connectionOptions && connectionOptions.URLContexts.count > 0) {
+        for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
+            euvPersistHotUpdateDeepLinkConfig(ctx.URL);
+        }
+    }
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && windowScene.sizeRestrictions != nil) {
         windowScene.sizeRestrictions.minimumSize = CGSizeMake(320.0, 320.0);
@@ -2481,6 +2550,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
     if (!vc.canvasView || !vc.canvasView.handle) return;
     for (UIOpenURLContext *ctx in URLContexts) {
+        euvPersistHotUpdateDeepLinkConfig(ctx.URL);
         NSString *urlStr = ctx.URL.absoluteString;
         if (urlStr.length > 0) {
             euv_ios_deep_link(vc.canvasView.handle, [urlStr UTF8String]);
@@ -2553,7 +2623,7 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.48.9</string>
+    <key>CFBundleShortVersionString</key><string>0.48.10</string>
     <key>CFBundleVersion</key><string>10</string>
     <key>CFBundleURLTypes</key>
     <array>
@@ -2567,6 +2637,11 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     </array>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key><true/>
+        <key>NSAllowsLocalNetworking</key><true/>
+    </dict>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key><true/>
@@ -2628,7 +2703,21 @@ if [ "${EUV_IOS_SKIP_LAUNCH:-0}" != "1" ]; then
   xcrun simctl boot "${SIM_UDID}" 2>/dev/null || true
   xcrun simctl terminate "${SIM_UDID}" vip.ltpp.euv.showcase 2>/dev/null || true
   xcrun simctl install "${SIM_UDID}" "${APP_BUNDLE}"
-  xcrun simctl launch "${SIM_UDID}" vip.ltpp.euv.showcase
+  LAUNCH_ENV_ARGS=()
+  if [ -n "${EUV_UPDATE_URL:-}" ]; then
+    LAUNCH_ENV_ARGS+=("SIMCTL_CHILD_EUV_UPDATE_URL=${EUV_UPDATE_URL}")
+  fi
+  if [ -n "${EUV_PROXY_URL:-}" ]; then
+    LAUNCH_ENV_ARGS+=("SIMCTL_CHILD_EUV_PROXY_URL=${EUV_PROXY_URL}")
+  fi
+  if [ -n "${EUV_UPDATE_CHANNEL:-}" ]; then
+    LAUNCH_ENV_ARGS+=("SIMCTL_CHILD_EUV_UPDATE_CHANNEL=${EUV_UPDATE_CHANNEL}")
+  fi
+  if [ "${#LAUNCH_ENV_ARGS[@]}" -gt 0 ]; then
+    env "${LAUNCH_ENV_ARGS[@]}" xcrun simctl launch "${SIM_UDID}" vip.ltpp.euv.showcase
+  else
+    xcrun simctl launch "${SIM_UDID}" vip.ltpp.euv.showcase
+  fi
   log_info "Installed and launched immersive @3x EuvShowcase.app on Simulator ${SIM_UDID}."
 else
   log_info "Signed iOS Simulator bundle ready: ${APP_BUNDLE}"
