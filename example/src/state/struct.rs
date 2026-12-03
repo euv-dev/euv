@@ -666,6 +666,8 @@ pub struct DemoPhysicsScene {
     pub(crate) last_sampled_alpha_milli: i32,
     /// Cached interpolated snapshot preventing duplicate interpolation on HUD-only repaints.
     pub(crate) cached_interp: Option<World2DSnapshot>,
+    /// Fixed-capacity inline explosion and dash shockwave rings `(world_x, world_y, radius, life_frac)` with zero heap allocations.
+    pub(crate) shockwaves: [(f32, f32, f32, f32); 8],
 }
 
 /// Interactive AAA 3D open-world city scene with PBR shading, BVH ray tracing, model importing, and runtime settings.

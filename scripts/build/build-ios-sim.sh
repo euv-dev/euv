@@ -57,7 +57,7 @@ cat > "${BUILD_DIR}/Cargo.toml" <<EOF
 
 [package]
 name = "euv-ios-host"
-version = "0.49.1"
+version = "0.49.2"
 edition = "2024"
 
 [lib]
@@ -2623,8 +2623,8 @@ cat > "${BUILD_DIR}/Info.plist" <<'EOF'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Euv Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.49.1</string>
-    <key>CFBundleVersion</key><string>11</string>
+    <key>CFBundleShortVersionString</key><string>0.49.2</string>
+    <key>CFBundleVersion</key><string>12</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

@@ -470,6 +470,8 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) tile_px: usize,
     /// Number of tiles horizontally.
     pub(crate) tiles_x: usize,
+    /// Pre-baked hemi-octahedral atmospheric sky dome LUT for clouded/starry reflection hits.
+    pub(crate) sky_lut: &'a [[f32; 3]],
 }
 
 /// Shared read-only inputs for fused Barrier 2 streaming bilateral denoise and vectorized deferred PBR shading.
@@ -496,6 +498,10 @@ pub(crate) struct ShadeBandInputs<'a> {
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
     /// Atomic bitset marking quarter-resolution bloom rows that received non-zero HDR radiance (`576` bits -> `bh <= 576`).
     pub(crate) bloom_row_bits: &'a [AtomicU64; 9],
+    /// Pre-baked hemi-octahedral atmospheric sky dome LUT for primary sky and edge reflection hits.
+    pub(crate) sky_lut: &'a [[f32; 3]],
+    /// Precomputed L1-resident ACES filmic + sRGB gamma LUT (`ACES3D_LUT_SIZE`).
+    pub(crate) aces_lut: &'a [u8],
 }
 
 /// Shared read-only inputs for Barrier 3 vectorized FXAA/MLAA/TAA and bilinear HDR bloom compositing.
@@ -913,4 +919,19 @@ pub struct Renderer3D {
     /// Telemetry from the most recent frame.
     #[get(type(copy))]
     pub(crate) last_stats: RenderStats3D,
+    /// Pre-baked hemi-octahedral 3D atmospheric sky+cloud+star radiance LUT (`SKY3D_LUT_W * SKY3D_LUT_H`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sky_lut: Vec<[f32; 3]>,
+    /// Fingerprint of the `DirectionalLight3D` baked into `sky_lut` (`0` = uninitialized).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) sky_lut_key: u64,
+    /// Precomputed L1-resident ACES filmic + sRGB gamma LUT (`ACES3D_LUT_SIZE`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) aces_lut: Vec<u8>,
 }

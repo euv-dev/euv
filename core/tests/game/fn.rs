@@ -2180,3 +2180,69 @@ fn game_engine3d_round2_supercar_ai_traffic_and_rainy_night_atmosphere() {
     assert_eq!(world.get_atmosphere_preset(), 1);
     assert!(world.get_niagara().get_active_count() > 0);
 }
+
+#[test]
+fn game_engine3d_stationary_player_car_blocks_ai_traffic_without_clipping() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let ai_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "ai_traffic_0")
+        .unwrap();
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local_bounds: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let parked_tr: Transform3D = Transform3D::new(Vec3::new(-5.6, 0.0, 0.0), 0.0, Vec3::splat(1.1));
+    let parked_bounds: AxisAlignedBox3D = parked_tr.transform_bounds(car_local_bounds);
+    world.get_mut_objects()[car_idx].set_transform(parked_tr);
+    world.get_mut_objects()[car_idx].set_world_bounds(parked_bounds);
+    let idle_input: InputState = InputState::new();
+    let actions: ActionMap = ActionMap::default();
+    let initial_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    for _ in 0..80_usize {
+        world.step_simulation(0.05, &idle_input, &actions);
+        let player_box: OrientedBox3D = world.get_objects()[car_idx]
+            .get_transform()
+            .to_oriented_box(car_local_bounds);
+        assert!(
+            world
+                .mesh_oriented_box_collision(player_box, Some(car_idx))
+                .is_none(),
+            "AI traffic clipped into stationary player car"
+        );
+    }
+    let stopped_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!(
+        stopped_ai_z > initial_ai_z + 6.0,
+        "AI traffic should advance toward stationary player before braking"
+    );
+    assert!(
+        stopped_ai_z < -3.0,
+        "AI traffic should brake before reaching stationary player at z=0 (got z={stopped_ai_z})"
+    );
+    let clear_tr: Transform3D = Transform3D::new(Vec3::new(0.0, 0.0, 6.0), 0.0, Vec3::splat(1.1));
+    let clear_bounds: AxisAlignedBox3D = clear_tr.transform_bounds(car_local_bounds);
+    world.get_mut_objects()[car_idx].set_transform(clear_tr);
+    world.get_mut_objects()[car_idx].set_world_bounds(clear_bounds);
+    for _ in 0..20_usize {
+        world.step_simulation(0.05, &idle_input, &actions);
+    }
+    let resumed_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!(
+        resumed_ai_z > stopped_ai_z + 4.0,
+        "AI traffic should resume moving once stationary player clears the lane"
+    );
+}

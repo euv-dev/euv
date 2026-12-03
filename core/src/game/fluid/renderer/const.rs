@@ -15,10 +15,10 @@ pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 840.0 * 520.0;
 pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 576.0 * 360.0;
 
 /// Pre-baked spherical primary storm-cloud sky LUT width in texels.
-pub(crate) const SKY_LUT_W: usize = 192;
+pub(crate) const SKY_LUT_W: usize = 384;
 
 /// Pre-baked spherical primary storm-cloud sky LUT height in texels.
-pub(crate) const SKY_LUT_H: usize = 96;
+pub(crate) const SKY_LUT_H: usize = 192;
 
 /// Pre-baked hemi-octahedral 360-degree ocean-reflection sky LUT width in texels.
 pub(crate) const REFL_LUT_W: usize = 80;
@@ -74,16 +74,16 @@ pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.132;
 /// Sun depth Z component in camera ray space.
 pub(crate) const OCEAN_SUN_RAW_Z: f32 = 1.62;
 
-/// Eight multi-scale directional Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for glassy emerald swells and crisp broken sun-glitter ripples.
+/// Eight multi-scale directional Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for crisscrossing glassy emerald swells and crisp broken sun-glitter ripples.
 pub(crate) const OCEAN_WAVE_SPECTRUM: [[f32; 5]; 8] = [
-    [0.08, 0.997, 0.62, 0.235, 0.88],
-    [-0.18, 0.984, 1.08, 0.162, 1.18],
-    [0.29, 0.957, 1.88, 0.096, 1.62],
-    [-0.35, 0.937, 3.10, 0.060, 2.08],
-    [0.22, 0.975, 5.15, 0.036, 2.62],
-    [-0.31, 0.951, 8.40, 0.022, 3.18],
-    [0.43, 0.903, 13.80, 0.013, 3.85],
-    [-0.47, 0.883, 22.40, 0.0078, 4.65],
+    [0.18, 0.984, 0.62, 0.230, 0.88],
+    [-0.36, 0.933, 1.08, 0.160, 1.18],
+    [0.52, 0.854, 1.88, 0.098, 1.62],
+    [-0.60, 0.800, 3.10, 0.062, 2.08],
+    [0.46, 0.888, 5.15, 0.038, 2.62],
+    [-0.68, 0.733, 8.40, 0.024, 3.18],
+    [0.74, 0.673, 13.80, 0.015, 3.85],
+    [-0.76, 0.650, 22.40, 0.0090, 4.65],
 ];
 
 /// Total number of 3D origami paper boat triangles projected per frame.

@@ -1,9 +1,7 @@
 pub(crate) const MESHLET_MAX_TRIS: usize = 64;
-pub(crate) const MESH_CAR_CABIN: &str = "cabin";
-pub(crate) const MESH_CAR_LOWER: &str = "lower";
-pub(crate) const MESH_CAR_WHEEL: &str = "wheel";
-pub(crate) const MESH_CAR_WING: &str = "wing";
-pub(crate) const MESH_CAR_STRUT: &str = "strut";
+pub(crate) const MESH_CAR_WHEEL_SEGMENTS: usize = 12;
+pub(crate) const MESH_PALM_TRUNK_SEGMENTS: usize = 6;
+pub(crate) const MESH_PALM_FROND_COUNT: usize = 8;
 pub(crate) const MESH_LOD1_SUFFIX: &str = "lod1";
 pub(crate) const MESH_LOD2_SUFFIX: &str = "lod2";
 pub(crate) const MESH_OBJ_DEFAULT_NAME: &str = "imported_obj";

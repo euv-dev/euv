@@ -11,3 +11,7 @@ pub(crate) const ATMOSPHERE_HOUR_NOON: f32 = 12.5;
 pub(crate) const ATMOSPHERE_HOUR_MIDNIGHT: f32 = 23.0;
 /// Maximum simultaneous ambient Niagara rain streaks in Rainy Night mode.
 pub(crate) const RAINY_NIGHT_MAX_PARTICLES: usize = 20;
+/// Asset name for instanced Vice Boulevard coastal palm trees.
+pub(crate) const CITY_PALM_MESH_NAME: &str = "vice_palm_tree";
+/// Asset name for distant skyline silhouette towers framing the horizon.
+pub(crate) const CITY_SKYLINE_MESH_NAME: &str = "skyline_silhouette";

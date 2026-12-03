@@ -453,30 +453,32 @@ impl LiquidOpticalRenderer {
                 nz = -nz;
             }
             let ndl: f32 = nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2];
-            let diff_sun: f32 = (ndl * 0.62 + 0.38).clamp(0.14, 1.0);
+            let diff_sun: f32 = (ndl * 0.64 + 0.36).clamp(0.14, 1.0);
             let back_trans: f32 = (-ndl).max(0.0);
-            let paper_sss: f32 = back_trans * back_trans * 0.34;
+            let is_thin_sail: bool = facet_kind == 2 || facet_kind == 5;
+            let sss_gain: f32 = if is_thin_sail { 0.56 } else { 0.34 };
+            let paper_sss: f32 = back_trans * back_trans * sss_gain;
             let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
             let facet_shade: f32 = match facet_kind {
-                0 => 1.08,
-                1 => 0.99,
-                2 => 1.15,
-                3 => 0.64,
-                4 => 0.84,
-                5 => 0.80,
-                6 => 0.92,
+                0 => 1.09,
+                1 => 0.98,
+                2 => 1.18,
+                3 => 0.60,
+                4 => 0.82,
+                5 => 0.84,
+                6 => 0.91,
                 _ => 0.95,
             };
-            let sun_r: f32 = 0.96 * diff_sun + paper_sss * 1.18;
-            let sun_g: f32 = 0.88 * diff_sun + paper_sss * 0.92;
-            let sun_b: f32 = 0.78 * diff_sun + paper_sss * 0.62;
-            let amb_r: f32 = 0.28 + 0.14 * sky_hemi;
-            let amb_g: f32 = 0.30 + 0.14 * sky_hemi;
-            let amb_b: f32 = 0.33 + 0.16 * sky_hemi;
+            let sun_r: f32 = 0.98 * diff_sun + paper_sss * 1.32;
+            let sun_g: f32 = 0.89 * diff_sun + paper_sss * 0.96;
+            let sun_b: f32 = 0.77 * diff_sun + paper_sss * 0.58;
+            let amb_r: f32 = 0.25 + 0.13 * sky_hemi;
+            let amb_g: f32 = 0.29 + 0.15 * sky_hemi;
+            let amb_b: f32 = 0.35 + 0.19 * sky_hemi;
             let base_rgb: [f32; 3] = [
-                (0.95 * (sun_r * 0.78 + amb_r * 0.42)) * facet_shade,
-                (0.93 * (sun_g * 0.78 + amb_g * 0.42)) * facet_shade,
-                (0.91 * (sun_b * 0.78 + amb_b * 0.42)) * facet_shade,
+                (0.95 * (sun_r * 0.80 + amb_r * 0.40)) * facet_shade,
+                (0.93 * (sun_g * 0.80 + amb_g * 0.40)) * facet_shade,
+                (0.91 * (sun_b * 0.80 + amb_b * 0.40)) * facet_shade,
             ];
             let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
             let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);

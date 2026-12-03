@@ -426,8 +426,335 @@ impl Mesh3D {
             indices,
             bounds,
             material,
+            sub_materials: Vec::new(),
+            tri_materials: Vec::new(),
             meshlets,
             is_closed: false,
+        }
+    }
+
+    /// Resolves the effective PBR material and sub-material slot for triangle `tri_index`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Triangle index inside `indices`.
+    /// - `PbrMaterial` - Instance primary PBR material used when slot is `0`.
+    ///
+    /// # Returns
+    ///
+    /// - `(PbrMaterial, u16)` - Effective PBR material and resolved material slot.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub fn resolve_triangle_material(
+        &self,
+        tri_index: usize,
+        primary_material: PbrMaterial,
+    ) -> (PbrMaterial, u16) {
+        let Self {
+            sub_materials,
+            tri_materials,
+            ..
+        } = self;
+        if tri_materials.is_empty() {
+            return (primary_material, 0);
+        }
+        let slot: u16 = tri_materials.get(tri_index).copied().unwrap_or(0);
+        if slot == 0 {
+            (primary_material, 0)
+        } else if let Some(&sub_mat) = sub_materials.get((slot - 1) as usize) {
+            (sub_mat, slot)
+        } else {
+            (primary_material, 0)
+        }
+    }
+
+    /// Appends a single outward-oriented flat-shaded triangle tagged with `mat_slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
+    /// - `(Vec3, Vec3, Vec3)` - Triangle vertices `(vert_a, vert_b, vert_c)` in CCW outward order.
+    /// - `u16` - Sub-material slot index (`0` = primary material).
+    fn push_flat_tri(
+        vertices: &mut Vec<Vertex3D>,
+        indices: &mut Vec<[u32; 3]>,
+        tri_materials: &mut Vec<u16>,
+        corners: (Vec3, Vec3, Vec3),
+        mat_slot: u16,
+    ) {
+        let (vert_a, vert_b, vert_c): (Vec3, Vec3, Vec3) = corners;
+        let face_normal: Vec3 = vert_b.sub(vert_a).cross(vert_c.sub(vert_a)).normalize();
+        let base_idx: u32 = vertices.len() as u32;
+        vertices.push(Vertex3D::new(vert_a, face_normal));
+        vertices.push(Vertex3D::new(vert_b, face_normal));
+        vertices.push(Vertex3D::new(vert_c, face_normal));
+        indices.push([base_idx, base_idx + 1, base_idx + 2]);
+        tri_materials.push(mat_slot);
+    }
+
+    /// Appends a flat-shaded CCW quad split into two triangles tagged with `mat_slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
+    /// - `[Vec3; 4]` - Quad vertices in CCW outward order.
+    /// - `u16` - Sub-material slot index.
+    fn push_flat_quad(
+        vertices: &mut Vec<Vertex3D>,
+        indices: &mut Vec<[u32; 3]>,
+        tri_materials: &mut Vec<u16>,
+        quad: [Vec3; 4],
+        mat_slot: u16,
+    ) {
+        let edge_u: Vec3 = quad[1].sub(quad[0]);
+        let edge_v: Vec3 = quad[2].sub(quad[0]);
+        let face_normal: Vec3 = edge_u.cross(edge_v).normalize();
+        let base_idx: u32 = vertices.len() as u32;
+        for corner in quad.into_iter() {
+            vertices.push(Vertex3D::new(corner, face_normal));
+        }
+        indices.push([base_idx, base_idx + 1, base_idx + 2]);
+        indices.push([base_idx, base_idx + 2, base_idx + 3]);
+        tri_materials.push(mat_slot);
+        tri_materials.push(mat_slot);
+    }
+
+    /// Appends a closed 6-face tapered frustum/box prism with explicit bottom and top corner quads.
+    ///
+    /// Bottom corners are ordered `[(-x,+z), (+x,+z), (+x,-z), (-x,-z)]` and top corners match identically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
+    /// - `[Vec3; 4]` - Bottom loop corners `[bl_rear, br_rear, br_front, bl_front]`.
+    /// - `[Vec3; 4]` - Top loop corners `[tl_rear, tr_rear, tr_front, tl_front]`.
+    /// - `[u16; 6]` - Per-face material slots `[rear(+z), front(-z), right(+x), left(-x), top(+y), bottom(-y)]`.
+    fn push_tapered_prism(
+        vertices: &mut Vec<Vertex3D>,
+        indices: &mut Vec<[u32; 3]>,
+        tri_materials: &mut Vec<u16>,
+        bottom: [Vec3; 4],
+        top: [Vec3; 4],
+        face_slots: [u16; 6],
+    ) {
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [bottom[0], bottom[1], top[1], top[0]],
+            face_slots[0],
+        );
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [bottom[2], bottom[3], top[3], top[2]],
+            face_slots[1],
+        );
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [bottom[1], bottom[2], top[2], top[1]],
+            face_slots[2],
+        );
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [bottom[3], bottom[0], top[0], top[3]],
+            face_slots[3],
+        );
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [top[0], top[1], top[2], top[3]],
+            face_slots[4],
+        );
+        Self::push_flat_quad(
+            vertices,
+            indices,
+            tri_materials,
+            [bottom[3], bottom[2], bottom[1], bottom[0]],
+            face_slots[5],
+        );
+    }
+
+    /// Appends an axis-aligned box prism centered at `center` with `(width, height, depth)` tagged uniformly with `mat_slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
+    /// - `Vec3` - Box center position.
+    /// - `Vec3` - Box extents `(width, height, depth)`.
+    /// - `u16` - Sub-material slot applied to all six faces.
+    fn push_box_part(
+        vertices: &mut Vec<Vertex3D>,
+        indices: &mut Vec<[u32; 3]>,
+        tri_materials: &mut Vec<u16>,
+        center: Vec3,
+        size: Vec3,
+        mat_slot: u16,
+    ) {
+        let half_x: f32 = size.get_x() * 0.5;
+        let half_y: f32 = size.get_y() * 0.5;
+        let half_z: f32 = size.get_z() * 0.5;
+        let cx: f32 = center.get_x();
+        let cy: f32 = center.get_y();
+        let cz: f32 = center.get_z();
+        let bottom: [Vec3; 4] = [
+            Vec3::new(cx - half_x, cy - half_y, cz + half_z),
+            Vec3::new(cx + half_x, cy - half_y, cz + half_z),
+            Vec3::new(cx + half_x, cy - half_y, cz - half_z),
+            Vec3::new(cx - half_x, cy - half_y, cz - half_z),
+        ];
+        let top: [Vec3; 4] = [
+            Vec3::new(cx - half_x, cy + half_y, cz + half_z),
+            Vec3::new(cx + half_x, cy + half_y, cz + half_z),
+            Vec3::new(cx + half_x, cy + half_y, cz - half_z),
+            Vec3::new(cx - half_x, cy + half_y, cz - half_z),
+        ];
+        Self::push_tapered_prism(vertices, indices, tri_materials, bottom, top, [mat_slot; 6]);
+    }
+
+    /// Appends a closed cylindrical wheel assembly aligned along the X axle with matte rubber tire tread and inset metallic alloy rim face.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<Vertex3D>` - Destination vertex buffer.
+    /// - `&mut Vec<[u32; 3]>` - Destination triangle index buffer.
+    /// - `&mut Vec<u16>` - Destination per-triangle material slot table.
+    /// - `Vec3` - Wheel hub center `(center_x, center_y, center_z)`.
+    /// - `(f32, f32, f32)` - `(tire_radius, rim_radius, tire_width)`.
+    /// - `(u16, u16)` - `(tire_slot, rim_slot)` sub-material slots.
+    fn push_wheel_assembly(
+        vertices: &mut Vec<Vertex3D>,
+        indices: &mut Vec<[u32; 3]>,
+        tri_materials: &mut Vec<u16>,
+        center: Vec3,
+        dims: (f32, f32, f32),
+        slots: (u16, u16),
+    ) {
+        let (tire_radius, rim_radius, tire_width): (f32, f32, f32) = dims;
+        let (tire_slot, rim_slot): (u16, u16) = slots;
+        let half_w: f32 = tire_width * 0.5;
+        let cx: f32 = center.get_x();
+        let cy: f32 = center.get_y();
+        let cz: f32 = center.get_z();
+        let x_left: f32 = cx - half_w;
+        let x_right: f32 = cx + half_w;
+        let left_hub: Vec3 = Vec3::new(x_left, cy, cz);
+        let right_hub: Vec3 = Vec3::new(x_right, cy, cz);
+        let outer_sign: f32 = if cx >= 0.0 { 1.0 } else { -1.0 };
+        let rim_x: f32 = cx + outer_sign * (half_w + 0.014);
+        let brake_x: f32 = cx + outer_sign * (half_w + 0.006);
+        let rim_hub: Vec3 = Vec3::new(rim_x, cy, cz);
+        let brake_hub: Vec3 = Vec3::new(brake_x, cy, cz);
+        let step_rad: f32 = (2.0 * PI) / (MESH_CAR_WHEEL_SEGMENTS as f32);
+        for seg_idx in 0..MESH_CAR_WHEEL_SEGMENTS {
+            let a0: f32 = (seg_idx as f32) * step_rad;
+            let a1: f32 = ((seg_idx + 1) as f32) * step_rad;
+            let (s0, c0): (f32, f32) = a0.sin_cos();
+            let (s1, c1): (f32, f32) = a1.sin_cos();
+            let l0: Vec3 = Vec3::new(x_left, cy + s0 * tire_radius, cz + c0 * tire_radius);
+            let l1: Vec3 = Vec3::new(x_left, cy + s1 * tire_radius, cz + c1 * tire_radius);
+            let r0: Vec3 = Vec3::new(x_right, cy + s0 * tire_radius, cz + c0 * tire_radius);
+            let r1: Vec3 = Vec3::new(x_right, cy + s1 * tire_radius, cz + c1 * tire_radius);
+            Self::push_flat_quad(
+                vertices,
+                indices,
+                tri_materials,
+                [l0, r0, r1, l1],
+                tire_slot,
+            );
+            Self::push_flat_tri(
+                vertices,
+                indices,
+                tri_materials,
+                (right_hub, r1, r0),
+                tire_slot,
+            );
+            Self::push_flat_tri(
+                vertices,
+                indices,
+                tri_materials,
+                (left_hub, l0, l1),
+                tire_slot,
+            );
+            let bm0: Vec3 = Vec3::new(brake_x, cy + s0 * rim_radius, cz + c0 * rim_radius);
+            let bm1: Vec3 = Vec3::new(brake_x, cy + s1 * rim_radius, cz + c1 * rim_radius);
+            if outer_sign > 0.0 {
+                Self::push_flat_tri(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    (brake_hub, bm1, bm0),
+                    tire_slot,
+                );
+            } else {
+                Self::push_flat_tri(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    (brake_hub, bm0, bm1),
+                    tire_slot,
+                );
+            }
+            let lip_in: f32 = rim_radius * 0.78;
+            let rm0: Vec3 = Vec3::new(rim_x, cy + s0 * rim_radius, cz + c0 * rim_radius);
+            let rm1: Vec3 = Vec3::new(rim_x, cy + s1 * rim_radius, cz + c1 * rim_radius);
+            let ri0: Vec3 = Vec3::new(rim_x, cy + s0 * lip_in, cz + c0 * lip_in);
+            let ri1: Vec3 = Vec3::new(rim_x, cy + s1 * lip_in, cz + c1 * lip_in);
+            if outer_sign > 0.0 {
+                Self::push_flat_quad(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    [ri0, rm0, rm1, ri1],
+                    rim_slot,
+                );
+            } else {
+                Self::push_flat_quad(
+                    vertices,
+                    indices,
+                    tri_materials,
+                    [ri1, rm1, rm0, ri0],
+                    rim_slot,
+                );
+            }
+            if seg_idx % 2 == 0 {
+                let spoke_rad: f32 = rim_radius * 0.84;
+                let a_mid: f32 = a0 + step_rad * 0.48;
+                let (sm, cm): (f32, f32) = a_mid.sin_cos();
+                let sp0: Vec3 = Vec3::new(rim_x, cy + s0 * spoke_rad, cz + c0 * spoke_rad);
+                let sp1: Vec3 = Vec3::new(rim_x, cy + sm * spoke_rad, cz + cm * spoke_rad);
+                if outer_sign > 0.0 {
+                    Self::push_flat_tri(
+                        vertices,
+                        indices,
+                        tri_materials,
+                        (rim_hub, sp1, sp0),
+                        rim_slot,
+                    );
+                } else {
+                    Self::push_flat_tri(
+                        vertices,
+                        indices,
+                        tri_materials,
+                        (rim_hub, sp0, sp1),
+                        rim_slot,
+                    );
+                }
+            }
         }
     }
 
@@ -579,129 +906,556 @@ impl Mesh3D {
         Self::from_parts(name.to_string(), vertices, indices, material)
     }
 
-    /// Generates a low-poly sculpted sports car chassis resting on `y = 0`.
+    /// Builds a sculpted widebody multi-material GT supercar mesh with smoked glass greenhouse, carbon aero splitter/diffuser/wing, crimson LED taillight bar, xenon headlights, dark undercarriage contact shadow, and round cylindrical wheels with metallic alloy rims.
     ///
     /// # Arguments
     ///
     /// - `&str` - Asset name.
-    /// - `PbrMaterial` - Car body paint PBR material.
+    /// - `PbrMaterial` - Primary car body clearcoat paint PBR material.
     ///
     /// # Returns
     ///
-    /// - `Self` - Composite vehicle mesh.
+    /// - `Self` - Composite multi-material vehicle mesh.
     #[must_use]
     pub fn sports_car(name: &str, material: PbrMaterial) -> Self {
-        let lower: Self = Self::box_mesh(MESH_CAR_LOWER, 2.2, 0.80, 4.6, true, material);
-        let cabin: Self = Self::box_mesh(MESH_CAR_CABIN, 1.82, 0.72, 2.2, true, material);
-        let wheel: Self = Self::box_mesh(MESH_CAR_WHEEL, 0.34, 0.56, 0.62, true, material);
-        let wing: Self = Self::box_mesh(MESH_CAR_WING, 2.04, 0.11, 0.42, true, material);
-        let strut: Self = Self::box_mesh(MESH_CAR_STRUT, 0.10, 0.30, 0.18, true, material);
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(216);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(108);
-        let lower_offset: u32 = vertices.len() as u32;
-        for item_val in lower.get_vertices().iter() {
-            let vec_value: Vec3 = item_val.get_position();
-            let mut px: f32 = vec_value.get_x();
-            let mut py: f32 = vec_value.get_y();
-            let pz: f32 = vec_value.get_z();
-            let mut norm: Vec3 = item_val.get_normal();
-            if py > 0.4 {
-                if pz < 0.0 {
-                    px *= 0.86;
-                    py *= 0.66;
-                    norm = norm.add(Vec3::new(0.0, 0.35, -0.45)).normalize();
+        let sub_materials: Vec<PbrMaterial> = vec![
+            PbrMaterial::glass(Color::hex(0x0A101E), 0.05),
+            PbrMaterial::dielectric(Color::hex(0x0D1015), 0.90),
+            PbrMaterial::metallic(Color::hex(0xDCE6F2), 0.12),
+            PbrMaterial::pbr(Color::hex(0x121722), 0.34, 0.32, 0.26),
+            PbrMaterial::neon(Color::hex(0xFF1744), 3.8),
+            PbrMaterial::neon(Color::hex(0xFFF6DC), 3.6),
+            PbrMaterial::dielectric(Color::hex(0x04060A), 0.96),
+            PbrMaterial::neon(Color::hex(0xFF9100), 2.2),
+        ];
+        let slot_body: u16 = 0;
+        let slot_glass: u16 = 1;
+        let slot_tire: u16 = 2;
+        let slot_chrome: u16 = 3;
+        let slot_carbon: u16 = 4;
+        let slot_taillight: u16 = 5;
+        let slot_headlight: u16 = 6;
+        let slot_underbody: u16 = 7;
+        let slot_amber: u16 = 8;
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(960);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(340);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(340);
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 0.14, 0.0),
+            Vec3::new(2.06, 0.20, 4.46),
+            slot_underbody,
+        );
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 0.22, -2.28),
+            Vec3::new(2.10, 0.09, 0.36),
+            slot_carbon,
+        );
+        for skirt_side in [-1.0_f32, 1.0_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(skirt_side * 1.12, 0.24, 0.02),
+                Vec3::new(0.14, 0.14, 2.04),
+                slot_carbon,
+            );
+        }
+        let front_bot: [Vec3; 4] = [
+            Vec3::new(-1.14, 0.24, -0.78),
+            Vec3::new(1.14, 0.24, -0.78),
+            Vec3::new(0.98, 0.26, -2.38),
+            Vec3::new(-0.98, 0.26, -2.38),
+        ];
+        let front_top: [Vec3; 4] = [
+            Vec3::new(-1.04, 0.90, -0.78),
+            Vec3::new(1.04, 0.90, -0.78),
+            Vec3::new(0.84, 0.60, -2.32),
+            Vec3::new(-0.84, 0.60, -2.32),
+        ];
+        Self::push_tapered_prism(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            front_bot,
+            front_top,
+            [
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_underbody,
+            ],
+        );
+        let mid_bot: [Vec3; 4] = [
+            Vec3::new(-1.06, 0.24, 1.04),
+            Vec3::new(1.06, 0.24, 1.04),
+            Vec3::new(1.04, 0.24, -0.82),
+            Vec3::new(-1.04, 0.24, -0.82),
+        ];
+        let mid_top: [Vec3; 4] = [
+            Vec3::new(-1.04, 0.96, 1.04),
+            Vec3::new(1.04, 0.96, 1.04),
+            Vec3::new(1.00, 0.89, -0.82),
+            Vec3::new(-1.00, 0.89, -0.82),
+        ];
+        Self::push_tapered_prism(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            mid_bot,
+            mid_top,
+            [
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_underbody,
+            ],
+        );
+        let rear_bot: [Vec3; 4] = [
+            Vec3::new(-1.12, 0.36, 2.34),
+            Vec3::new(1.12, 0.36, 2.34),
+            Vec3::new(1.18, 0.26, 1.04),
+            Vec3::new(-1.18, 0.26, 1.04),
+        ];
+        let rear_top: [Vec3; 4] = [
+            Vec3::new(-1.06, 1.02, 2.24),
+            Vec3::new(1.06, 1.02, 2.24),
+            Vec3::new(1.14, 0.98, 1.04),
+            Vec3::new(-1.14, 0.98, 1.04),
+        ];
+        Self::push_tapered_prism(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            rear_bot,
+            rear_top,
+            [
+                slot_carbon,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_body,
+                slot_underbody,
+            ],
+        );
+        for fender_side in [-1.0_f32, 1.0_f32] {
+            for (fender_z, flare_w) in [(-1.42_f32, 1.18_f32), (1.44_f32, 1.24_f32)] {
+                let x_in: f32 = fender_side * 0.94;
+                let x_out_lo: f32 = fender_side * flare_w;
+                let x_out_hi: f32 = fender_side * (flare_w - 0.12);
+                let (xa, xb): (f32, f32) = if fender_side > 0.0 {
+                    (x_in, x_out_lo)
                 } else {
-                    px *= 0.98;
-                    py *= 1.04;
-                    norm = norm.add(Vec3::new(0.0, 0.20, 0.15)).normalize();
-                }
-            }
-            vertices.push(Vertex3D::new(Vec3::new(px, py + 0.24, pz), norm));
-        }
-        for tri in lower.get_indices().iter() {
-            indices.push([
-                tri[0] + lower_offset,
-                tri[1] + lower_offset,
-                tri[2] + lower_offset,
-            ]);
-        }
-        let cabin_offset: u32 = vertices.len() as u32;
-        for tex_v in cabin.get_vertices().iter() {
-            let direction_vec: Vec3 = tex_v.get_position();
-            let mut px: f32 = direction_vec.get_x();
-            let py: f32 = direction_vec.get_y();
-            let mut pz: f32 = direction_vec.get_z();
-            let mut norm: Vec3 = tex_v.get_normal();
-            if py > 0.35 {
-                px *= 0.76;
-                if pz < 0.0 {
-                    pz += 0.46;
-                    norm = norm.add(Vec3::new(0.0, 0.55, -0.50)).normalize();
+                    (x_out_lo, x_in)
+                };
+                let (ta, tb): (f32, f32) = if fender_side > 0.0 {
+                    (x_in, x_out_hi)
                 } else {
-                    pz -= 0.18;
-                    norm = norm.add(Vec3::new(0.0, 0.45, 0.35)).normalize();
-                }
-            } else if pz > 0.0 {
-                pz += 0.26;
+                    (x_out_hi, x_in)
+                };
+                let arch_bot: [Vec3; 4] = [
+                    Vec3::new(xa, 0.62, fender_z + 0.56),
+                    Vec3::new(xb, 0.62, fender_z + 0.56),
+                    Vec3::new(xb, 0.62, fender_z - 0.56),
+                    Vec3::new(xa, 0.62, fender_z - 0.56),
+                ];
+                let arch_top: [Vec3; 4] = [
+                    Vec3::new(ta, 0.98, fender_z + 0.42),
+                    Vec3::new(tb, 0.98, fender_z + 0.42),
+                    Vec3::new(tb, 0.98, fender_z - 0.42),
+                    Vec3::new(ta, 0.98, fender_z - 0.42),
+                ];
+                Self::push_tapered_prism(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    arch_bot,
+                    arch_top,
+                    [
+                        slot_body,
+                        slot_body,
+                        slot_body,
+                        slot_body,
+                        slot_body,
+                        slot_underbody,
+                    ],
+                );
+                Self::push_box_part(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    Vec3::new(fender_side * 0.92, 0.44, fender_z),
+                    Vec3::new(0.28, 0.56, 0.88),
+                    slot_underbody,
+                );
             }
-            vertices.push(Vertex3D::new(Vec3::new(px, py + 0.98, pz + 0.06), norm));
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(fender_side * 1.02, 1.02, -0.46),
+                Vec3::new(0.20, 0.09, 0.16),
+                slot_carbon,
+            );
         }
-        for tri in cabin.get_indices().iter() {
-            indices.push([
-                tri[0] + cabin_offset,
-                tri[1] + cabin_offset,
-                tri[2] + cabin_offset,
-            ]);
+        let cabin_bot: [Vec3; 4] = [
+            Vec3::new(-0.92, 0.96, 1.56),
+            Vec3::new(0.92, 0.96, 1.56),
+            Vec3::new(0.90, 0.88, -0.82),
+            Vec3::new(-0.90, 0.88, -0.82),
+        ];
+        let cabin_top: [Vec3; 4] = [
+            Vec3::new(-0.68, 1.48, 0.74),
+            Vec3::new(0.68, 1.48, 0.74),
+            Vec3::new(0.68, 1.45, -0.14),
+            Vec3::new(-0.68, 1.45, -0.14),
+        ];
+        Self::push_tapered_prism(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            cabin_bot,
+            cabin_top,
+            [
+                slot_glass,
+                slot_glass,
+                slot_glass,
+                slot_glass,
+                slot_body,
+                slot_underbody,
+            ],
+        );
+        let roof_bot: [Vec3; 4] = [
+            Vec3::new(-0.66, 1.47, 0.76),
+            Vec3::new(0.66, 1.47, 0.76),
+            Vec3::new(0.66, 1.44, -0.16),
+            Vec3::new(-0.66, 1.44, -0.16),
+        ];
+        let roof_top: [Vec3; 4] = [
+            Vec3::new(-0.56, 1.53, 0.66),
+            Vec3::new(0.56, 1.53, 0.66),
+            Vec3::new(0.56, 1.51, -0.06),
+            Vec3::new(-0.56, 1.51, -0.06),
+        ];
+        Self::push_tapered_prism(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            roof_bot,
+            roof_top,
+            [slot_body; 6],
+        );
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 0.78, 2.34),
+            Vec3::new(1.94, 0.11, 0.08),
+            slot_taillight,
+        );
+        for tail_side in [-1.0_f32, 1.0_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(tail_side * 0.76, 0.78, 2.36),
+                Vec3::new(0.42, 0.17, 0.08),
+                slot_taillight,
+            );
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(tail_side * 0.72, 0.56, -2.35),
+                Vec3::new(0.42, 0.13, 0.10),
+                slot_headlight,
+            );
         }
-        let wing_offset: u32 = vertices.len() as u32;
-        for wing_v in wing.get_vertices().iter() {
-            let wp: Vec3 = wing_v.get_position();
-            vertices.push(Vertex3D::new(
-                Vec3::new(wp.get_x(), wp.get_y() + 1.24, wp.get_z() + 1.98),
-                wing_v.get_normal(),
-            ));
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 0.42, -2.36),
+            Vec3::new(1.26, 0.18, 0.08),
+            slot_carbon,
+        );
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 0.30, 2.32),
+            Vec3::new(1.74, 0.24, 0.24),
+            slot_carbon,
+        );
+        for fin_x in [-0.54_f32, -0.18_f32, 0.18_f32, 0.54_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(fin_x, 0.28, 2.40),
+                Vec3::new(0.06, 0.22, 0.16),
+                slot_carbon,
+            );
         }
-        for tri in wing.get_indices().iter() {
-            indices.push([
-                tri[0] + wing_offset,
-                tri[1] + wing_offset,
-                tri[2] + wing_offset,
-            ]);
+        for pipe_x in [-0.74_f32, -0.56_f32, 0.56_f32, 0.74_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(pipe_x, 0.32, 2.40),
+                Vec3::new(0.11, 0.11, 0.14),
+                slot_chrome,
+            );
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(pipe_x, 0.32, 2.46),
+                Vec3::new(0.06, 0.06, 0.04),
+                slot_amber,
+            );
         }
-        for strut_x in [-0.66_f32, 0.66_f32] {
-            let strut_off: u32 = vertices.len() as u32;
-            for sv in strut.get_vertices().iter() {
-                let sp: Vec3 = sv.get_position();
-                vertices.push(Vertex3D::new(
-                    Vec3::new(sp.get_x() + strut_x, sp.get_y() + 0.98, sp.get_z() + 1.94),
-                    sv.get_normal(),
-                ));
-            }
-            for tri in strut.get_indices().iter() {
-                indices.push([tri[0] + strut_off, tri[1] + strut_off, tri[2] + strut_off]);
-            }
+        Self::push_box_part(
+            &mut vertices,
+            &mut indices,
+            &mut tri_materials,
+            Vec3::new(0.0, 1.29, 2.12),
+            Vec3::new(2.04, 0.06, 0.38),
+            slot_carbon,
+        );
+        for wing_side in [-1.0_f32, 1.0_f32] {
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(wing_side * 1.02, 1.28, 2.12),
+                Vec3::new(0.05, 0.14, 0.42),
+                slot_carbon,
+            );
+            Self::push_box_part(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(wing_side * 0.56, 1.14, 2.06),
+                Vec3::new(0.05, 0.28, 0.18),
+                slot_carbon,
+            );
         }
-        let wheel_offsets: [(f32, f32); 4] =
-            [(-1.12, -1.45), (1.12, -1.45), (-1.12, 1.45), (1.12, 1.45)];
-        for (wx, wz) in wheel_offsets.into_iter() {
-            let base: u32 = vertices.len() as u32;
-            for bary_v in wheel.get_vertices().iter() {
-                let position_vec: Vec3 = bary_v.get_position();
-                vertices.push(Vertex3D::new(
-                    Vec3::new(
-                        position_vec.get_x() + wx,
-                        position_vec.get_y() + 0.02,
-                        position_vec.get_z() + wz,
-                    ),
-                    bary_v.get_normal(),
-                ));
-            }
-            for tri in wheel.get_indices().iter() {
-                indices.push([tri[0] + base, tri[1] + base, tri[2] + base]);
-            }
+        let wheel_specs: [(f32, f32, f32, f32, f32); 4] = [
+            (-1.04, -1.42, 0.35, 0.24, 0.34),
+            (1.04, -1.42, 0.35, 0.24, 0.34),
+            (-1.06, 1.44, 0.37, 0.25, 0.44),
+            (1.06, 1.44, 0.37, 0.25, 0.44),
+        ];
+        for (wheel_x, wheel_z, tire_r, rim_r, tire_w) in wheel_specs.into_iter() {
+            Self::push_wheel_assembly(
+                &mut vertices,
+                &mut indices,
+                &mut tri_materials,
+                Vec3::new(wheel_x, tire_r, wheel_z),
+                (tire_r, rim_r, tire_w),
+                (slot_tire, slot_chrome),
+            );
         }
         let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, material);
+        mesh.set_sub_materials(sub_materials);
+        mesh.set_tri_materials(tri_materials);
         mesh.set_is_closed(true);
+        mesh
+    }
+
+    /// Builds an instanced Vice Boulevard coastal palm tree with a gracefully leaning segmented trunk and seven arching multi-segment tropical fronds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Asset name.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Multi-material palm tree mesh (`slot 0` warm bark trunk, `slot 1` emerald tropical fronds).
+    #[must_use]
+    pub fn palm_tree(name: &str) -> Self {
+        let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
+        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x227848), 0.05, 0.56, 0.08);
+        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x134A2D), 0.04, 0.68, 0.05);
+        let sub_materials: Vec<PbrMaterial> = vec![frond_top_mat, frond_under_mat];
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(520);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(260);
+        let mut tri_materials: Vec<u16> = Vec::with_capacity(260);
+        let ring_specs: [(f32, f32, f32, f32); 5] = [
+            (0.0, 0.0, 0.0, 0.30),
+            (1.9, 0.14, 0.05, 0.25),
+            (3.9, 0.32, 0.08, 0.21),
+            (5.8, 0.44, 0.06, 0.17),
+            (7.5, 0.48, 0.02, 0.14),
+        ];
+        let trunk_step: f32 = (2.0 * PI) / (MESH_PALM_TRUNK_SEGMENTS as f32);
+        for seg_idx in 0..4usize {
+            let (y0, ox0, oz0, r0): (f32, f32, f32, f32) = ring_specs[seg_idx];
+            let (y1, ox1, oz1, r1): (f32, f32, f32, f32) = ring_specs[seg_idx + 1];
+            for side_idx in 0..MESH_PALM_TRUNK_SEGMENTS {
+                let a0: f32 = (side_idx as f32) * trunk_step;
+                let a1: f32 = ((side_idx + 1) as f32) * trunk_step;
+                let (s0, c0): (f32, f32) = a0.sin_cos();
+                let (s1, c1): (f32, f32) = a1.sin_cos();
+                let p0: Vec3 = Vec3::new(ox0 + c0 * r0, y0, oz0 + s0 * r0);
+                let p1: Vec3 = Vec3::new(ox0 + c1 * r0, y0, oz0 + s1 * r0);
+                let p2: Vec3 = Vec3::new(ox1 + c1 * r1, y1, oz1 + s1 * r1);
+                let p3: Vec3 = Vec3::new(ox1 + c0 * r1, y1, oz1 + s0 * r1);
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [p0, p1, p2, p3],
+                    0,
+                );
+            }
+        }
+        let crown: Vec3 = Vec3::new(0.48, 7.45, 0.02);
+        let frond_step: f32 = (2.0 * PI) / (MESH_PALM_FROND_COUNT as f32);
+        for tier_idx in 0..2usize {
+            let tier_count: usize = if tier_idx == 0 {
+                MESH_PALM_FROND_COUNT
+            } else {
+                5
+            };
+            let tier_step: f32 = if tier_idx == 0 {
+                frond_step
+            } else {
+                (2.0 * PI) / 5.0
+            };
+            let tier_yaw_off: f32 = if tier_idx == 0 { 0.25 } else { 0.62 };
+            let tier_origin: Vec3 = crown.add(Vec3::new(0.0, (tier_idx as f32) * 0.22, 0.0));
+            for frond_idx in 0..tier_count {
+                let yaw: f32 = (frond_idx as f32) * tier_step + tier_yaw_off;
+                let (sy, cy): (f32, f32) = yaw.sin_cos();
+                let dir: Vec3 = Vec3::new(cy, 0.0, sy);
+                let right: Vec3 = Vec3::new(-sy, 0.0, cy);
+                let reach: f32 = if tier_idx == 0 {
+                    if frond_idx % 2 == 0 { 2.85 } else { 2.45 }
+                } else {
+                    1.85
+                };
+                let lift: f32 = if tier_idx == 0 { 0.48 } else { 0.92 };
+                let drop_tip: f32 = if tier_idx == 0 { -1.18 } else { -0.18 };
+                let p_mid: Vec3 = tier_origin
+                    .add(dir.scale(reach * 0.44))
+                    .add(Vec3::new(0.0, lift, 0.0));
+                let p_arch: Vec3 = tier_origin.add(dir.scale(reach * 0.78)).add(Vec3::new(
+                    0.0,
+                    lift * 0.15 - 0.12,
+                    0.0,
+                ));
+                let p_tip: Vec3 = tier_origin
+                    .add(dir.scale(reach))
+                    .add(Vec3::new(0.0, drop_tip, 0.0));
+                let w_mid: Vec3 = right.scale(if tier_idx == 0 { 0.34 } else { 0.26 });
+                let w_arch: Vec3 = right.scale(if tier_idx == 0 { 0.24 } else { 0.18 });
+                let sag_mid: Vec3 = Vec3::new(0.0, -0.16, 0.0);
+                let sag_arch: Vec3 = Vec3::new(0.0, -0.20, 0.0);
+                let mid_l: Vec3 = p_mid.sub(w_mid).add(sag_mid);
+                let mid_r: Vec3 = p_mid.add(w_mid).add(sag_mid);
+                let arch_l: Vec3 = p_arch.sub(w_arch).add(sag_arch);
+                let arch_r: Vec3 = p_arch.add(w_arch).add(sag_arch);
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (tier_origin, p_mid, mid_l),
+                    1,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (tier_origin, mid_r, p_mid),
+                    1,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (tier_origin, mid_l, p_mid),
+                    2,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (tier_origin, p_mid, mid_r),
+                    2,
+                );
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [mid_l, p_mid, p_arch, arch_l],
+                    1,
+                );
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [p_mid, mid_r, arch_r, p_arch],
+                    1,
+                );
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [arch_l, p_arch, p_mid, mid_l],
+                    2,
+                );
+                Self::push_flat_quad(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    [p_arch, arch_r, mid_r, p_mid],
+                    2,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (arch_l, p_arch, p_tip),
+                    1,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (p_arch, arch_r, p_tip),
+                    1,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (p_arch, arch_l, p_tip),
+                    2,
+                );
+                Self::push_flat_tri(
+                    &mut vertices,
+                    &mut indices,
+                    &mut tri_materials,
+                    (arch_r, p_arch, p_tip),
+                    2,
+                );
+            }
+        }
+        let mut mesh: Self = Self::from_parts(name.to_string(), vertices, indices, bark_mat);
+        mesh.set_sub_materials(sub_materials);
+        mesh.set_tri_materials(tri_materials);
+        mesh.set_is_closed(false);
         mesh
     }
 
@@ -797,8 +1551,9 @@ impl Mesh3D {
         if tris.len() <= 24 {
             return self.build_lod_proxy(suffix);
         }
-        let mut scored: Vec<(f32, [u32; 3])> = Vec::with_capacity(tris.len());
-        for tri in tris.iter().copied() {
+        let mut scored: Vec<(f32, [u32; 3], u16)> = Vec::with_capacity(tris.len());
+        let default_mat: PbrMaterial = self.get_material();
+        for (tri_idx, tri) in tris.iter().copied().enumerate() {
             let (i0, i1, i2): (usize, usize, usize) =
                 (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
@@ -806,24 +1561,46 @@ impl Mesh3D {
                 let p1: Vec3 = verts[i1].get_position();
                 let p2: Vec3 = verts[i2].get_position();
                 let area2: f32 = p1.sub(p0).cross(p2.sub(p0)).length_sq();
-                scored.push((area2, tri));
+                let (resolved_mat, slot): (PbrMaterial, u16) =
+                    self.resolve_triangle_material(tri_idx, default_mat);
+                let emissive_boost: f32 = if resolved_mat.get_emissive().length_sq() > 0.25 {
+                    8.0
+                } else {
+                    1.0
+                };
+                scored.push((area2 * emissive_boost, tri, slot));
             }
         }
-        scored.sort_unstable_by(|alpha_val: &(f32, [u32; 3]), blue_val: &(f32, [u32; 3])| {
-            blue_val.0.total_cmp(&alpha_val.0)
-        });
+        scored.sort_unstable_by(
+            |alpha_val: &(f32, [u32; 3], u16), blue_val: &(f32, [u32; 3], u16)| {
+                blue_val.0.total_cmp(&alpha_val.0)
+            },
+        );
         let keep: usize = (scored.len() / 2).max(12);
-        let reduced: Vec<[u32; 3]> = scored
-            .into_iter()
-            .take(keep)
-            .map(|(_, blend_factor): (f32, [u32; 3])| blend_factor)
-            .collect();
-        Self::from_parts(
+        let mut reduced: Vec<[u32; 3]> = Vec::with_capacity(keep);
+        let mut reduced_slots: Vec<u16> = if self.get_tri_materials().is_empty() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(keep)
+        };
+        for (_, tri, slot) in scored.into_iter().take(keep) {
+            reduced.push(tri);
+            if !self.get_tri_materials().is_empty() {
+                reduced_slots.push(slot);
+            }
+        }
+        let mut mid_mesh: Self = Self::from_parts(
             format!("{}_{suffix}", self.get_name()),
             self.get_vertices().clone(),
             reduced,
             self.get_material(),
-        )
+        );
+        if !reduced_slots.is_empty() {
+            mid_mesh.set_sub_materials(self.get_sub_materials().clone());
+            mid_mesh.set_tri_materials(reduced_slots);
+        }
+        mid_mesh.set_is_closed(self.get_is_closed());
+        mid_mesh
     }
 }
 
