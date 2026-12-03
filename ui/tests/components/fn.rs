@@ -7057,7 +7057,10 @@ fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
         (0.0, 9999.0),
     );
     assert!(scrolled_y > 100.0);
-    assert!(footer_bottom <= 844.0 - 34.0 - SPACE_SM);
+    assert!(
+        (844.0 - 34.0 - 2.0..=844.0 - 34.0 + 0.5).contains(&footer_bottom),
+        "mobile sidebar footer bottom {footer_bottom:.1} must clear bottom safe area cleanly without excess padding"
+    );
     app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 600, 1.0));
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -7098,7 +7101,10 @@ fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
         },
         9999.0,
     );
-    assert!(rail_footer_bottom <= 600.0 - 34.0 - SPACE_SM);
+    assert!(
+        (600.0 - 34.0 - 2.0..=600.0 - 34.0 + 0.5).contains(&rail_footer_bottom),
+        "desktop sidebar footer bottom {rail_footer_bottom:.1} must clear bottom safe area cleanly without excess padding"
+    );
 }
 
 #[test]
@@ -8027,10 +8033,11 @@ fn doc_pager_pc_50_50_split_single_slot_and_compact_height() {
 
 #[test]
 fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
-    let cases: [(u32, u32, f32, bool, &str); 4] = [
+    let cases: [(u32, u32, f32, bool, &str); 5] = [
         (1280, 600, 0.0, false, "/tmp/euv_sidebar_desktop_0.png"),
         (1280, 600, 34.0, false, "/tmp/euv_sidebar_desktop_34.png"),
         (390, 844, 0.0, true, "/tmp/euv_sidebar_mobile_0.png"),
+        (390, 844, 20.0, true, "/tmp/euv_sidebar_mobile_20.png"),
         (390, 844, 34.0, true, "/tmp/euv_sidebar_mobile_34.png"),
     ];
     let dump_png: bool = var("EUV_DUMP_SIDEBAR_PNG").ok().as_deref() == Some("1");
@@ -8150,12 +8157,15 @@ fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
             },
             (0.0, 0.0),
         );
-        let gap: f32 = scroll_bottom - last_item_bottom;
-        let expected_min: f32 = bottom_inset + SPACE_SM - 1.0;
-        let expected_max: f32 = bottom_inset + SPACE_SM + 8.0;
+        let vp_gap: f32 = (vp_h as f32) - last_item_bottom;
+        let expected_gap: f32 = bottom_inset.max(SIDEBAR_BOTTOM_SPACER_PX);
         assert!(
-            gap >= expected_min && gap <= expected_max,
-            "sidebar bottom gap {gap:.1}px out of compact range [{expected_min:.1}, {expected_max:.1}] for {vp_w}x{vp_h} inset={bottom_inset}"
+            scroll_bottom <= (vp_h as f32) + 0.5,
+            "sidebar scroll bottom {scroll_bottom:.1}px must stay within viewport height {vp_h}px"
+        );
+        assert!(
+            (vp_gap - expected_gap).abs() <= 1.0,
+            "sidebar bottom gap {vp_gap:.1}px diverged from expected {expected_gap:.1}px for {vp_w}x{vp_h} inset={bottom_inset}"
         );
         if dump_png && let Some(frame_pixels) = app.get_renderer().framebuffer() {
             let mut buf: Vec<u8> = format!(
@@ -8324,4 +8334,297 @@ fn bottom_nav_fresh_mount_on_vertical_rail_viewport_preserves_column_direction()
         tab_ys[1] > tab_ys[0] + 20.0 && tab_ys[2] > tab_ys[1] + 20.0,
         "freshly mounted vertical rail tabs collapsed horizontally: y={tab_ys:?}"
     );
+}
+
+#[test]
+fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    clear_link_action_history();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(430, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let safe_insets: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
+        PlatformKind::Ios,
+        3.0,
+        safe_insets,
+    ));
+    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let open_sig: Signal<bool> = Signal::new(false);
+    let url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scrim_out: Rc<Cell<NodeId>> = Rc::clone(&scrim_cell);
+    let _: NodeId = app.mount(move || {
+        let sheet_node: NodeId = view! {
+            EuvWebViewSheet {
+                open: open_sig
+                url: url_sig
+                title: "Embedded Docs".to_string()
+                tokens: tokens
+            }
+        };
+        scrim_out.set(sheet_node);
+        sheet_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let scrim_id: NodeId = scrim_cell.get();
+    let panel_id: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(scrim_id).next().unwrap_or_default(),
+        NodeId::default(),
+    );
+    assert_ne!(panel_id, NodeId::default());
+    let init_display: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scrim_id)
+                .map(|node_ref: &SceneNode| node_ref.style_ref().get_layout().get_display())
+                .unwrap_or(Display::Flex)
+        },
+        Display::Flex,
+    );
+    assert_eq!(init_display, Display::None);
+    assert!(active_webview_sheet_target().is_none());
+    assert!(last_webview_sheet_frame().is_none());
+
+    let _: bool = open_sig.set(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let (enter_disp, enter_pe, enter_op, enter_ty, enter_active_trans, active_wv_node): (
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+        bool,
+        Option<NodeId>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            let panel_ref: &SceneNode = tree.get_node(panel_id).unwrap();
+            (
+                scrim_ref.style_ref().get_layout().get_display(),
+                scrim_ref.style_ref().get_paint().get_pointer_events(),
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                panel_ref
+                    .style_ref()
+                    .get_paint()
+                    .get_transform()
+                    .get_translate_y(),
+                tree.has_active_transitions(),
+                tree.active_webview_node(),
+            )
+        },
+        (Display::None, PointerEvents::None, 0.0, 0.0, false, None),
+    );
+    assert_eq!(enter_disp, Display::Flex);
+    assert_eq!(enter_pe, PointerEvents::Auto);
+    assert!(
+        enter_active_trans,
+        "opening WebView sheet must run enter transitions"
+    );
+    assert!(
+        enter_op > 0.0 && enter_op < 0.95,
+        "opening scrim must fade in smoothly rather than popping to 1.0, got {enter_op:.3}"
+    );
+    assert!(
+        enter_ty > 40.0,
+        "opening panel must slide in from below viewport, got ty={enter_ty:.1}"
+    );
+    assert!(active_wv_node.is_some());
+    assert_eq!(
+        active_webview_sheet_target().map(|pair: (String, String)| pair.0),
+        Some("https://euv.ltpp.vip/pages/docs/".to_string())
+    );
+    let enter_frame_opt: Option<(Rect, f32)> = last_webview_sheet_frame();
+    assert!(
+        enter_frame_opt.is_some(),
+        "opening WebView must sync initial viewport frame"
+    );
+    let (enter_rect, enter_alpha): (Rect, f32) = enter_frame_opt.unwrap();
+    assert!(enter_rect.get_width() > 300.0 && enter_rect.get_height() > 200.0);
+    assert!(enter_alpha > 0.0 && enter_alpha < 0.95);
+
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (settled_op, settled_ty, settled_trans): (f32, f32, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            let panel_ref: &SceneNode = tree.get_node(panel_id).unwrap();
+            (
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                panel_ref
+                    .style_ref()
+                    .get_paint()
+                    .get_transform()
+                    .get_translate_y(),
+                tree.has_active_transitions(),
+            )
+        },
+        (0.0, 0.0, true),
+    );
+    assert!(!settled_trans);
+    assert!((settled_op - 1.0).abs() < 0.01);
+    assert!(settled_ty.abs() < 0.5);
+    let (settled_rect, settled_alpha): (Rect, f32) = last_webview_sheet_frame().unwrap();
+    assert!(settled_rect.get_y() < enter_rect.get_y() - 30.0);
+    assert!((settled_alpha - 1.0).abs() < 0.01);
+
+    let _: bool = open_sig.set(false);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let (exit_disp, exit_pe, exit_op, exit_ty, exit_active_trans): (
+        Display,
+        PointerEvents,
+        f32,
+        f32,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            let panel_ref: &SceneNode = tree.get_node(panel_id).unwrap();
+            (
+                scrim_ref.style_ref().get_layout().get_display(),
+                scrim_ref.style_ref().get_paint().get_pointer_events(),
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                panel_ref
+                    .style_ref()
+                    .get_paint()
+                    .get_transform()
+                    .get_translate_y(),
+                tree.has_active_transitions(),
+            )
+        },
+        (Display::None, PointerEvents::Auto, 0.0, 0.0, false),
+    );
+    assert_eq!(
+        exit_disp,
+        Display::Flex,
+        "closing WebView sheet must stay visible while exit animation runs"
+    );
+    assert_eq!(
+        exit_pe,
+        PointerEvents::None,
+        "closing WebView sheet must immediately release pointer events"
+    );
+    assert!(
+        exit_active_trans,
+        "closing WebView sheet must run exit transitions"
+    );
+    assert!(
+        exit_op > 0.05 && exit_op < 0.98,
+        "closing scrim must fade out smoothly, got {exit_op:.3}"
+    );
+    assert!(
+        exit_ty > 10.0,
+        "closing panel must slide downward smoothly, got ty={exit_ty:.1}"
+    );
+    let (exit_rect, exit_alpha): (Rect, f32) = last_webview_sheet_frame().unwrap();
+    assert!(exit_rect.get_y() > settled_rect.get_y() + 5.0);
+    assert!(exit_alpha < 0.98 && exit_alpha > 0.05);
+
+    let _: bool = open_sig.set(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let (reopen_op, reopen_ty, reopen_trans): (f32, f32, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            let panel_ref: &SceneNode = tree.get_node(panel_id).unwrap();
+            (
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                panel_ref
+                    .style_ref()
+                    .get_paint()
+                    .get_transform()
+                    .get_translate_y(),
+                tree.has_active_transitions(),
+            )
+        },
+        (0.0, 0.0, false),
+    );
+    assert!(
+        reopen_trans,
+        "reopening mid-close must retarget enter transitions"
+    );
+    assert!(
+        reopen_op >= exit_op - 0.05,
+        "mid-close reopen must continue from live opacity ({exit_op:.3}) without snapping to 0, got {reopen_op:.3}"
+    );
+    assert!(
+        reopen_ty <= exit_ty + 5.0,
+        "mid-close reopen must retarget from live ty ({exit_ty:.1}) without snapping back to full height, got {reopen_ty:.1}"
+    );
+
+    let _: bool = open_sig.set(false);
+    for _ in 0..35 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (final_disp, final_wv_node, final_trans): (Display, Option<NodeId>, bool) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+                (
+                    scrim_ref.style_ref().get_layout().get_display(),
+                    tree.active_webview_node(),
+                    tree.has_active_transitions(),
+                )
+            },
+            (Display::Flex, None, true),
+        );
+    assert_eq!(final_disp, Display::None);
+    assert!(final_wv_node.is_none());
+    assert!(!final_trans);
+    assert!(active_webview_sheet_target().is_none());
+    assert!(last_webview_sheet_frame().is_none());
+
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    clear_link_action_history();
+    let mut lazy_win: WindowConfig = WindowConfig::default();
+    lazy_win
+        .set_size(430, 844)
+        .set_render(RenderConfig::software());
+    let mut lazy_cfg: AppConfig = AppConfig::default();
+    lazy_cfg.set_window(lazy_win);
+    let mut lazy_app: App = App::headless(lazy_cfg).unwrap();
+    let lazy_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let lazy_open_sig: Signal<bool> = Signal::new(true);
+    let lazy_url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let lazy_scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let lazy_scrim_out: Rc<Cell<NodeId>> = Rc::clone(&lazy_scrim_cell);
+    let _: NodeId = lazy_app.mount(move || {
+        let sheet_node: NodeId = view! {
+            EuvWebViewSheet {
+                open: lazy_open_sig
+                url: lazy_url_sig
+                title: "Lazy Open".to_string()
+                tokens: lazy_tokens
+            }
+        };
+        lazy_scrim_out.set(sheet_node);
+        sheet_node
+    });
+    let _: FrameStats = lazy_app.step_game_frame(1.0 / 60.0).unwrap();
+    let lazy_scrim_id: NodeId = lazy_scrim_cell.get();
+    let (disp_now, op_now, trans_now): (Display, f32, bool) = lazy_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(lazy_scrim_id).unwrap();
+            (
+                scrim_ref.style_ref().get_layout().get_display(),
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                tree.has_active_transitions(),
+            )
+        },
+        (Display::None, 1.0, false),
+    );
+    assert_eq!(disp_now, Display::Flex);
+    assert!(
+        trans_now,
+        "mounting WebView sheet already open must still run enter animation"
+    );
+    assert!(op_now > 0.0 && op_now < 0.95);
+    let _: bool = close_webview_sheet_bridge();
 }

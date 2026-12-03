@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.49.2"
+version = "0.49.3"
 edition = "2024"
 
 [lib]
@@ -3110,6 +3110,29 @@ public final class EuvNativeBridge {
                         }
                         break;
                     }
+                    case "webview": {
+                        if (act instanceof EuvActivity) {
+                            EuvActivity host = (EuvActivity) act;
+                            if ("close".equals(a1)) {
+                                host.closeEmbeddedWebView();
+                            } else if ("reload".equals(a1)) {
+                                host.reloadEmbeddedWebView(a2);
+                            } else if ("frame".equals(a1)) {
+                                String[] parts = a2.split(",");
+                                if (parts.length == 5) {
+                                    float fx = Float.parseFloat(parts[0]);
+                                    float fy = Float.parseFloat(parts[1]);
+                                    float fw = Float.parseFloat(parts[2]);
+                                    float fh = Float.parseFloat(parts[3]);
+                                    float fa = Float.parseFloat(parts[4]);
+                                    host.updateEmbeddedWebViewFrame(fx, fy, fw, fh, fa);
+                                }
+                            } else if (a1.startsWith("https://") || a1.startsWith("http://")) {
+                                host.openEmbeddedWebView(a1);
+                            }
+                        }
+                        break;
+                    }
                     case "protocol": {
                         Toast.makeText(act, "DeepLink Scheme Ready: " + a1 + ":// (" + a2 + ")", Toast.LENGTH_SHORT).show();
                         break;
@@ -3251,6 +3274,10 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -3272,6 +3299,9 @@ public final class EuvActivity extends Activity {
     private FrameLayout rootContainer;
     private View launchCoverView;
     private EuvCanvasView canvasView;
+    private WebView embeddedWebView;
+    private String activeWebUrl = null;
+    private boolean webSheetOpen = false;
     private long sessionGen = 0L;
     private volatile boolean activityDestroyed = false;
     private Object backInvokedCallback = null;
@@ -3589,6 +3619,10 @@ public final class EuvActivity extends Activity {
         immersiveFullscreen = enabled;
         Window win = getWindow();
         if (win != null) {
+            if (Build.VERSION.SDK_INT >= 29) {
+                win.setStatusBarContrastEnforced(false);
+                win.setNavigationBarContrastEnforced(false);
+            }
             WindowInsetsController ctrl = win.getInsetsController();
             if (ctrl != null) {
                 int barTypes = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
@@ -3644,11 +3678,19 @@ public final class EuvActivity extends Activity {
         win.setDecorFitsSystemWindows(false);
         win.setStatusBarColor(Color.TRANSPARENT);
         win.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            win.setStatusBarContrastEnforced(false);
+            win.setNavigationBarContrastEnforced(false);
+        }
         Configuration cfg = getResources().getConfiguration();
         boolean isNight = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         int launchBg = isNight ? LAUNCH_BG_DARK : LAUNCH_BG_LIGHT;
         WindowManager.LayoutParams lp = win.getAttributes();
-        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         win.setAttributes(lp);
         selectHighestRefreshMode(win);
         rootContainer = new FrameLayout(this);
@@ -3761,9 +3803,108 @@ public final class EuvActivity extends Activity {
         super.onStop();
     }
 
+    public void openEmbeddedWebView(String url) {
+        if (activityDestroyed || isDestroyed() || rootContainer == null || url == null || url.isEmpty()) {
+            return;
+        }
+        if (embeddedWebView == null) {
+            WebView wv = new WebView(this);
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setLoadWithOverviewMode(true);
+            ws.setUseWideViewPort(true);
+            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+            wv.setBackgroundColor(Color.TRANSPARENT);
+            wv.setVisibility(View.GONE);
+            wv.setAlpha(0.0f);
+            wv.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (request == null || request.getUrl() == null) return false;
+                    String scheme = request.getUrl().getScheme();
+                    return !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+                }
+
+                @Override
+                public void onPageCommitVisible(WebView view, String committedUrl) {
+                    view.setBackgroundColor(Color.WHITE);
+                }
+            });
+            rootContainer.addView(wv, new FrameLayout.LayoutParams(1, 1));
+            embeddedWebView = wv;
+        }
+        webSheetOpen = true;
+        embeddedWebView.bringToFront();
+        if (!url.equals(activeWebUrl)) {
+            activeWebUrl = url;
+            embeddedWebView.setBackgroundColor(Color.TRANSPARENT);
+            embeddedWebView.loadUrl(url);
+        }
+    }
+
+    public void updateEmbeddedWebViewFrame(float xDp, float yDp, float wDp, float hDp, float alpha) {
+        if (activityDestroyed || isDestroyed() || !webSheetOpen || embeddedWebView == null) {
+            return;
+        }
+        if (wDp < 1.0f || hDp < 1.0f || alpha <= 0.005f) {
+            embeddedWebView.setVisibility(View.GONE);
+            embeddedWebView.setAlpha(0.0f);
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int wPx = Math.max(1, Math.round(wDp * density));
+        int hPx = Math.max(1, Math.round(hDp * density));
+        ViewGroup.LayoutParams lp = embeddedWebView.getLayoutParams();
+        if (lp == null || lp.width != wPx || lp.height != hPx) {
+            embeddedWebView.setLayoutParams(new FrameLayout.LayoutParams(wPx, hPx));
+        }
+        embeddedWebView.setTranslationX(xDp * density);
+        embeddedWebView.setTranslationY(yDp * density);
+        embeddedWebView.setAlpha(alpha);
+        embeddedWebView.setVisibility(View.VISIBLE);
+    }
+
+    public void reloadEmbeddedWebView(String fallbackUrl) {
+        if (activityDestroyed || isDestroyed() || !webSheetOpen || embeddedWebView == null) {
+            return;
+        }
+        String current = embeddedWebView.getUrl();
+        if (current != null && !current.isEmpty() && !"about:blank".equalsIgnoreCase(current)) {
+            embeddedWebView.reload();
+        } else if (fallbackUrl != null && !fallbackUrl.isEmpty()) {
+            activeWebUrl = null;
+            openEmbeddedWebView(fallbackUrl);
+        }
+    }
+
+    public void closeEmbeddedWebView() {
+        webSheetOpen = false;
+        activeWebUrl = null;
+        if (embeddedWebView != null) {
+            embeddedWebView.stopLoading();
+            embeddedWebView.loadUrl("about:blank");
+            embeddedWebView.setBackgroundColor(Color.TRANSPARENT);
+            embeddedWebView.setAlpha(0.0f);
+            embeddedWebView.setVisibility(View.GONE);
+        }
+    }
+
     @Override
     protected void onDestroy() {
         activityDestroyed = true;
+        if (embeddedWebView != null) {
+            try {
+                embeddedWebView.stopLoading();
+                ViewGroup parent = (ViewGroup) embeddedWebView.getParent();
+                if (parent != null) {
+                    parent.removeView(embeddedWebView);
+                }
+                embeddedWebView.destroy();
+            } catch (Throwable ignored) {
+            }
+            embeddedWebView = null;
+        }
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback instanceof android.window.OnBackInvokedCallback) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
@@ -4931,8 +5072,8 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
-    android:versionCode="13"
-    android:versionName="0.49.2">
+    android:versionCode="14"
+    android:versionName="0.49.3">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -5009,6 +5150,8 @@ cat > "${RES_DIR}/values/styles.xml" <<'EOF'
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
 EOF
@@ -5020,6 +5163,8 @@ cat > "${RES_DIR}/values-night/styles.xml" <<'EOF'
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
 EOF
@@ -5031,6 +5176,8 @@ cat > "${RES_DIR}/values-v31/styles.xml" <<'EOF'
         <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
 EOF
@@ -5042,6 +5189,8 @@ cat > "${RES_DIR}/values-night-v31/styles.xml" <<'EOF'
         <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>
 EOF

@@ -4124,3 +4124,262 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     );
     set_reduced_motion(false);
 }
+
+#[test]
+fn showcase_sidebar_last_item_bottom_gap_matches_compact_grid_across_postures() {
+    let postures: [(&str, u32, u32, SafeAreaInsets, bool); 6] = [
+        (
+            "desktop_1280x800",
+            1280,
+            800,
+            SafeAreaInsets::default(),
+            false,
+        ),
+        (
+            "iphone_390x844",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            true,
+        ),
+        (
+            "duo_folded_portrait",
+            466,
+            678,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            true,
+        ),
+        (
+            "duo_folded_landscape",
+            678,
+            466,
+            SafeAreaInsets::new(0.0, 0.0, 34.0, 84.0),
+            true,
+        ),
+        (
+            "duo_unfolded_portrait",
+            669,
+            951,
+            SafeAreaInsets::new(82.0, 0.0, 34.0, 0.0),
+            true,
+        ),
+        (
+            "duo_unfolded_landscape",
+            951,
+            669,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            true,
+        ),
+    ];
+    for (posture_label, vp_w, vp_h, safe_insets, is_mobile) in postures {
+        reset_reactive_runtime();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        set_reduced_motion(true);
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+        let _: bool = state.get_reduced_motion().set(true);
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_insets));
+        for _ in 0..4 {
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        if is_mobile {
+            let menu_btn: Point = find_a11y_center(&app, "Menu");
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse(menu_btn.get_x(), menu_btn.get_y()),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse(menu_btn.get_x(), menu_btn.get_y()),
+            ));
+            for _ in 0..10 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+        }
+        let scroll_id: NodeId = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found: NodeId = NodeId::default();
+                for (node_idx, scene_node) in tree.get_nodes().iter().enumerate() {
+                    if !scene_node.get_alive()
+                        || !matches!(scene_node.get_kind(), NodeKind::ScrollView)
+                    {
+                        continue;
+                    }
+                    let node_id: NodeId = NodeId::new(node_idx as u32, scene_node.get_generation());
+                    if !tree.is_node_visible(node_id) {
+                        continue;
+                    }
+                    let screen_rect: Rect = tree.node_screen_bounds(node_id).unwrap_or_default();
+                    if screen_rect.get_width() >= 180.0
+                        && screen_rect.get_width() <= 320.0
+                        && screen_rect.get_height() >= 200.0
+                    {
+                        found = node_id;
+                    }
+                }
+                found
+            },
+            NodeId::default(),
+        );
+        assert_ne!(
+            scroll_id,
+            NodeId::default(),
+            "{posture_label}: sidebar scroll missing"
+        );
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(scroll_id, Point::new(0.0, 10_000.0));
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        let (scroll_bottom, last_row_bottom): (f32, f32) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let scroll_rect: Rect = tree.node_screen_bounds(scroll_id).unwrap_or_default();
+                let mut scan_stack: Vec<NodeId> = vec![scroll_id];
+                let mut deepest_row_bottom: f32 = 0.0;
+                while let Some(node_id) = scan_stack.pop() {
+                    if let Some(scene_node) = tree.get_node(node_id) {
+                        if !scene_node.get_alive() {
+                            continue;
+                        }
+                        if matches!(scene_node.get_kind(), NodeKind::Text(_)) {
+                            let row_id: NodeId = scene_node.parent_id().unwrap_or(node_id);
+                            let row_rect: Rect =
+                                tree.node_screen_bounds(row_id).unwrap_or_default();
+                            if row_rect.bottom() > deepest_row_bottom {
+                                deepest_row_bottom = row_rect.bottom();
+                            }
+                        }
+                        for child_id in tree.children_iter(node_id) {
+                            scan_stack.push(child_id);
+                        }
+                    }
+                }
+                (scroll_rect.bottom(), deepest_row_bottom)
+            },
+            (0.0, 0.0),
+        );
+        let expected_gap: f32 = safe_insets.get_bottom().max(SIDEBAR_BOTTOM_SPACER_PX);
+        let actual_vp_gap: f32 = (vp_h as f32) - last_row_bottom;
+        assert!(
+            scroll_bottom <= (vp_h as f32) + 0.5,
+            "{posture_label}: sidebar scroll bottom {scroll_bottom:.1}px exceeded viewport {vp_h}px"
+        );
+        assert!(
+            (actual_vp_gap - expected_gap).abs() <= 1.0,
+            "{posture_label}: sidebar bottom gap {actual_vp_gap:.1}px diverged from expected {expected_gap:.1}px"
+        );
+    }
+    set_reduced_motion(false);
+}
+
+#[test]
+fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    clear_link_action_history();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let _: bool = state.get_reduced_motion().set(false);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_MARKDOWN.to_string());
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let open_btn_id: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                for (node_idx, node_ref) in tree.get_nodes().iter().enumerate() {
+                    if !node_ref.get_alive() {
+                        continue;
+                    }
+                    if let NodeKind::Text(label_text) = node_ref.get_kind()
+                        && label_text == "Open WebView Drawer"
+                    {
+                        return Some(NodeId::new(node_idx as u32, node_ref.get_generation()));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("Open WebView Drawer button must be mounted on Markdown showcase page");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.request_scroll_into_view(open_btn_id);
+        },
+        (),
+    );
+    for _ in 0..4 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let open_btn_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<Point> {
+                let btn_rect: Rect = tree.node_screen_bounds(open_btn_id)?;
+                Some(Point::new(
+                    btn_rect.get_x() + btn_rect.get_width() * 0.5,
+                    btn_rect.get_y() + btn_rect.get_height() * 0.5,
+                ))
+            },
+            None,
+        )
+        .expect("Open WebView Drawer button must have valid screen bounds");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(open_btn_pt.get_x(), open_btn_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(open_btn_pt.get_x(), open_btn_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(
+        active_webview_sheet_target().map(|pair: (String, String)| pair.0),
+        Some("https://euv.ltpp.vip/pages/docs/".to_string())
+    );
+    let open_has_trans: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.has_active_transitions(), false);
+    assert!(
+        open_has_trans,
+        "clicking Open WebView Drawer must start enter animation"
+    );
+    assert!(last_webview_sheet_frame().is_some());
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let close_btn_pt: Point = find_a11y_center(&app, "Close WebView");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(close_btn_pt.get_x(), close_btn_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(close_btn_pt.get_x(), close_btn_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let close_has_trans: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.has_active_transitions(), false);
+    assert!(
+        close_has_trans,
+        "clicking Close WebView must start exit animation"
+    );
+    for _ in 0..35 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(active_webview_sheet_target().is_none());
+    assert!(last_webview_sheet_frame().is_none());
+}

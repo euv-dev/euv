@@ -677,6 +677,13 @@ impl WindowController for MacOsPlatform {
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                if record.get_ns_view() != 0
+                    && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
+                        == record.get_ns_view()
+                {
+                    let _: bool = macos_webview_close();
+                    MACOS_PRIMARY_CONTENT_VIEW.store(null_mut(), Ordering::Release);
+                }
                 if record.get_ns_window() != 0 {
                     let _: *mut c_void = objc_send_ptr0(
                         record.get_ns_window() as *mut c_void,

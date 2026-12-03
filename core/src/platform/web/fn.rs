@@ -60,6 +60,115 @@ pub(crate) fn web_open_external_url(url: &str) -> bool {
         .is_ok()
 }
 
+/// Mounts or navigates the embedded WebView sheet `<iframe>` inside `document.body` on WebAssembly.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` URL string.
+/// - `&str` - Accessible sheet title for the `<iframe>`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the embedded `<iframe>` was created or updated.
+pub(crate) fn web_webview_open(url: &str, title: &str) -> bool {
+    let Some(doc) = window().and_then(|win: Window| win.document()) else {
+        return false;
+    };
+    let iframe_el: Element = if let Some(existing) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) {
+        existing
+    } else {
+        let Ok(created) = doc.create_element(WEB_TAG_IFRAME) else {
+            return false;
+        };
+        drop(created.set_attribute(WEB_ATTR_ID, WEB_WEBVIEW_IFRAME_ID));
+        drop(created.set_attribute(WEB_ATTR_REFERRER_POLICY, WEB_REFERRER_POLICY_STRICT));
+        drop(created.set_attribute(WEB_ATTR_STYLE, WEB_WEBVIEW_HIDDEN_STYLE));
+        let Some(body_el) = doc.body() else {
+            return false;
+        };
+        if body_el.append_child(&created).is_err() {
+            return false;
+        }
+        created
+    };
+    drop(iframe_el.set_attribute(WEB_ATTR_TITLE, title));
+    iframe_el.set_attribute(WEB_ATTR_SRC, url).is_ok()
+}
+
+/// Synchronizes the CSS pixel geometry and opacity of the embedded WebView `<iframe>` on WebAssembly.
+///
+/// # Arguments
+///
+/// - `f32` - Left coordinate in logical CSS pixels.
+/// - `f32` - Top coordinate in logical CSS pixels.
+/// - `f32` - Width in logical CSS pixels.
+/// - `f32` - Height in logical CSS pixels.
+/// - `f32` - Effective opacity in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the embedded `<iframe>` style updated.
+pub(crate) fn web_webview_frame(
+    left_px: f32,
+    top_px: f32,
+    width_px: f32,
+    height_px: f32,
+    alpha_val: f32,
+) -> bool {
+    let Some(doc) = window().and_then(|win: Window| win.document()) else {
+        return false;
+    };
+    let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) else {
+        return false;
+    };
+    let is_empty_rect: bool = width_px < 1.0 || height_px < 1.0;
+    if is_empty_rect || alpha_val <= 0.005 {
+        return iframe_el
+            .set_attribute(WEB_ATTR_STYLE, WEB_WEBVIEW_HIDDEN_STYLE)
+            .is_ok();
+    }
+    let pointer_css: &str = if alpha_val >= 0.98 { "auto" } else { "none" };
+    let inline_css: String = format!(
+        "position:fixed;left:{left_px:.2}px;top:{top_px:.2}px;width:{width_px:.2}px;height:{height_px:.2}px;border:0;z-index:20;background:#ffffff;display:block;pointer-events:{pointer_css};opacity:{alpha_val:.3};"
+    );
+    iframe_el.set_attribute(WEB_ATTR_STYLE, &inline_css).is_ok()
+}
+
+/// Reloads the active embedded WebView `<iframe>` on WebAssembly by re-assigning its `src` URL.
+///
+/// # Arguments
+///
+/// - `&str` - Active URL to reload.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the embedded `<iframe>` existed and reloaded.
+pub(crate) fn web_webview_reload(url: &str) -> bool {
+    let Some(doc) = window().and_then(|win: Window| win.document()) else {
+        return false;
+    };
+    let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) else {
+        return false;
+    };
+    iframe_el.set_attribute(WEB_ATTR_SRC, url).is_ok()
+}
+
+/// Removes the active embedded WebView `<iframe>` overlay from the browser DOM on WebAssembly.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an active embedded `<iframe>` was found and removed.
+pub(crate) fn web_webview_close() -> bool {
+    let Some(doc) = window().and_then(|win: Window| win.document()) else {
+        return false;
+    };
+    let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) else {
+        return false;
+    };
+    iframe_el.remove();
+    true
+}
+
 /// Queries the browser's live CSS viewport `(width, height)` preferring `visualViewport` (when not pinch-zoomed) and `documentElement.clientWidth/Height` before `innerWidth/Height`.
 ///
 /// # Arguments

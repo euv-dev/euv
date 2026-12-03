@@ -2986,7 +2986,6 @@ impl EuvWebViewSheet {
         let url_sig: Signal<String> = self.get_url();
         let title_owned: String = self.get_title().clone();
         let title_for_bridge: String = title_owned.clone();
-        let init_open: bool = open_sig.get_untracked();
         let expanded_sig: Signal<bool> = Signal::new(false);
         let reload_count_sig: Signal<u32> = Signal::new(1);
         let drag_active_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -3013,14 +3012,15 @@ impl EuvWebViewSheet {
             ));
         let scrim_portal_style: Style = style! {
             FlexDirection::Column
-            if init_open { Display::Flex } else { Display::None }
+            Display::None
             Position::Fixed
             Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             Width(Length::Percent(100.0))
             Height(Length::Percent(100.0))
             JustifyContent::End
             Background(init_palette.get_overlay())
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
+            Opacity(0.0)
+            PointerEvents::None
             StopScrollPropagation(true)
             ZIndex(Z_INDEX_DRAWER)
         };
@@ -3188,9 +3188,11 @@ impl EuvWebViewSheet {
         let on_reload_click = move |_: &UiEvent| {
             let next_count: u32 = reload_count_sig.get_untracked().saturating_add(1);
             let _: bool = reload_count_sig.set(next_count);
-            let current_url: String = url_sig.get_untracked();
-            if !current_url.trim().is_empty() {
-                let _: bool = open_webview_sheet_bridge(&current_url, &title_reload);
+            if !reload_webview_sheet_bridge() {
+                let current_url: String = url_sig.get_untracked();
+                if !current_url.trim().is_empty() {
+                    let _: bool = open_webview_sheet_bridge(&current_url, &title_reload);
+                }
             }
         };
         let on_open_browser_click = move |_: &UiEvent| {
@@ -3444,6 +3446,50 @@ impl EuvWebViewSheet {
                     );
                 }
             });
+            let handle_cancel: SceneHandle = ctx.get_scene().clone();
+            let active_cancel: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
+            let moved_cancel: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
+            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+                if !active_cancel.replace(false) {
+                    return;
+                }
+                moved_cancel.set(false);
+                handle_cancel.with_write(
+                    |tree: &mut SceneTree| {
+                        let cur_ty: f32 = tree
+                            .get_node(sheet_panel_node)
+                            .map(|panel_node: &SceneNode| {
+                                panel_node
+                                    .style_ref()
+                                    .get_paint()
+                                    .get_transform()
+                                    .get_translate_y()
+                            })
+                            .unwrap_or(0.0);
+                        if cur_ty.abs() > 0.5 {
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    sheet_panel_node,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, 0.0),
+                                    1.0,
+                                    1.0,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
+                        } else if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
+                            let _: &mut PaintStyle = panel_mut
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_transform(Transform2D::default());
+                            tree.mark_dirty(sheet_panel_node, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             let handle_up: SceneHandle = ctx.get_scene().clone();
             let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let start_y_up: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
@@ -3476,22 +3522,55 @@ impl EuvWebViewSheet {
                 };
                 handle_up.with_write(
                     |tree: &mut SceneTree| {
+                        let cur_ty: f32 = tree
+                            .get_node(sheet_panel_node)
+                            .map(|panel_node: &SceneNode| {
+                                panel_node
+                                    .style_ref()
+                                    .get_paint()
+                                    .get_transform()
+                                    .get_translate_y()
+                            })
+                            .unwrap_or(0.0);
                         if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
                             let panel_style: &mut Style = panel_mut.get_mut_style();
                             let _: &mut LayoutStyle = panel_style
                                 .get_mut_layout()
                                 .set_height(Length::Px(target_height));
-                            let _: &mut PaintStyle = panel_style
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
                             let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(sheet_panel_node, dirty_layout | DIRTY_PAINT);
+                        }
+                        if cur_ty.abs() > 0.5 {
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    sheet_panel_node,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, 0.0),
+                                    1.0,
+                                    1.0,
+                                    motion_duration(MOTION_EMPHASIZED_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
+                        } else if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
+                            let _: &mut PaintStyle = panel_mut
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_transform(Transform2D::default());
+                            tree.mark_dirty(sheet_panel_node, DIRTY_PAINT);
                         }
                     },
                     (),
                 );
             });
         }
+        let scrim_down_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
+        ctx.on_pointer_down(scrim_node, move |event_ref: &UiEvent| {
+            if event_ref.get_target() == scrim_node {
+                scrim_down_moved.set(false);
+            }
+        });
         let click_moved_flag: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
         ctx.on_click(scrim_node, move |event_ref: &UiEvent| {
             if click_moved_flag.replace(false) {
@@ -3513,13 +3592,18 @@ impl EuvWebViewSheet {
             });
         }
         let scene_handle: SceneHandle = ctx.get_scene().clone();
+        let scene_dim: SceneHandle = scene_handle.clone();
         let scene_safe: SceneHandle = scene_handle.clone();
         let scene_theme: SceneHandle = scene_handle.clone();
         let scene_state: SceneHandle = scene_handle.clone();
-        let prev_open_cell: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
+        let prev_open_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let prev_theme_cell: Cell<ThemeKey> = Cell::new(init_tokens.key());
+        let drag_dim_active: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
+        let drag_close_active: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
+        let drag_close_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
         let active_state_cell: Rc<Cell<bool>> = drag_active_cell;
         let moved_state_cell: Rc<Cell<bool>> = drag_moved_cell;
+        let has_live_theme: bool = active_theme_state().is_some();
         let (sheet_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, WEBVIEW_SHEET_OVERLAY_NAME, Z_INDEX_DRAWER);
@@ -3528,8 +3612,6 @@ impl EuvWebViewSheet {
                 let current_url: String = url_sig.get();
                 if is_open && !current_url.trim().is_empty() {
                     let _: bool = open_webview_sheet_bridge(&current_url, &title_for_bridge);
-                } else if !is_open {
-                    let _: bool = close_webview_sheet_bridge();
                 }
             });
             let _: Effect = Effect::new(move || {
@@ -3632,6 +3714,51 @@ impl EuvWebViewSheet {
                     );
                 }
             });
+            let _: Effect = Effect::new(move || {
+                let vp_height: f32 = viewport_sig.get().get_height().max(320.0);
+                let is_expanded: bool = expanded_sig.get();
+                if !open_sig.get_untracked() || drag_dim_active.get() {
+                    return;
+                }
+                let default_height: f32 = (vp_height * 0.56).clamp(300.0, 480.0);
+                let max_height: f32 = (vp_height * 0.88).clamp(default_height + 60.0, 780.0);
+                let target_height: f32 = if is_expanded {
+                    max_height
+                } else {
+                    default_height
+                };
+                scene_dim.with_write(
+                    |tree: &mut SceneTree| {
+                        let next_len: Length = Length::Px(target_height);
+                        let has_active_anim: bool = tree.has_active_transitions();
+                        let changed: bool =
+                            if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
+                                if panel_mut.style_ref().get_layout().get_height() != next_len {
+                                    let _: &mut LayoutStyle = panel_mut
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_height(next_len);
+                                    if !has_active_anim {
+                                        let _: &mut PaintStyle = panel_mut
+                                            .get_mut_style()
+                                            .get_mut_paint()
+                                            .set_transform(Transform2D::default());
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                        if changed {
+                            let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(sheet_panel_node, dirty_layout | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             Effect::new(move || {
                 let is_open: bool = open_sig.get();
                 let was_open: bool = prev_open_cell.replace(is_open);
@@ -3644,6 +3771,34 @@ impl EuvWebViewSheet {
                     let _: bool = expanded_sig.set_if_changed(false);
                     scene_handle.with_write(
                         |tree: &mut SceneTree| {
+                            let was_visible: bool =
+                                tree.get_node(scrim_node)
+                                    .is_some_and(|scrim_ref: &SceneNode| {
+                                        scrim_ref.style_ref().get_layout().get_display()
+                                            != Display::None
+                                    });
+                            let start_scrim_op: f32 = if was_visible {
+                                tree.get_node(scrim_node)
+                                    .map(|scrim_ref: &SceneNode| {
+                                        scrim_ref.style_ref().get_paint().get_opacity()
+                                    })
+                                    .unwrap_or(0.0)
+                            } else {
+                                0.0
+                            };
+                            let start_ty: f32 = if was_visible {
+                                tree.get_node(sheet_panel_node)
+                                    .map(|panel_ref: &SceneNode| {
+                                        panel_ref
+                                            .style_ref()
+                                            .get_paint()
+                                            .get_transform()
+                                            .get_translate_y()
+                                    })
+                                    .unwrap_or(default_height)
+                            } else {
+                                default_height
+                            };
                             tree.cancel_subtree_transitions(scrim_node);
                             if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
                                 let scrim_style: &mut Style = scrim_mut.get_mut_style();
@@ -3652,7 +3807,6 @@ impl EuvWebViewSheet {
                                 let _: &mut PaintStyle = scrim_style
                                     .get_mut_paint()
                                     .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(1.0)
                                     .set_transform(Transform2D::default());
                             }
                             if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
@@ -3660,21 +3814,31 @@ impl EuvWebViewSheet {
                                 let _: &mut LayoutStyle = panel_style
                                     .get_mut_layout()
                                     .set_height(Length::Px(default_height));
-                                let _: &mut PaintStyle = panel_style
-                                    .get_mut_paint()
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
+                                let _: &mut PaintStyle =
+                                    panel_style.get_mut_paint().set_opacity(1.0);
                             }
+                            tree.set_active_webview_node(Some(body_scroll_node));
                             let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(scrim_node, dirty_layout | DIRTY_PAINT);
+                            let enter_dur: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    scrim_node,
+                                    start_scrim_op,
+                                    1.0,
+                                    enter_dur,
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                             tree.start_transition(
                                 NodeTransition::slide_fade(
                                     sheet_panel_node,
-                                    Point::new(0.0, default_height),
+                                    Point::new(0.0, start_ty),
                                     Point::new(0.0, 0.0),
                                     1.0,
                                     1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
+                                    enter_dur,
                                     false,
                                 )
                                 .with_easing(MOTION_EASE_ENTER),
@@ -3683,40 +3847,120 @@ impl EuvWebViewSheet {
                         (),
                     );
                 } else {
+                    drag_close_active.set(false);
+                    drag_close_moved.set(false);
                     let _: bool = expanded_sig.set_if_changed(false);
-                    scene_handle.with_write(
-                        |tree: &mut SceneTree| {
-                            tree.cancel_subtree_transitions(scrim_node);
-                            tree.cancel_subtree_transitions(sheet_panel_node);
-                            if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
-                                let scrim_style: &mut Style = scrim_mut.get_mut_style();
-                                let _: &mut LayoutStyle =
-                                    scrim_style.get_mut_layout().set_display(Display::None);
-                                let _: &mut PaintStyle = scrim_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
+                    let close_now: bool = scene_handle.with_write(
+                        |tree: &mut SceneTree| -> bool {
+                            let is_hidden: bool =
+                                tree.get_node(scrim_node)
+                                    .is_none_or(|scrim_ref: &SceneNode| {
+                                        scrim_ref.style_ref().get_layout().get_display()
+                                            == Display::None
+                                    });
+                            if is_hidden {
+                                if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
+                                    let _: &mut PaintStyle = scrim_mut
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None);
+                                }
+                                tree.set_active_webview_node(None);
+                                return true;
                             }
-                            let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(scrim_node, dirty_layout | DIRTY_PAINT);
+                            let cur_scrim_op: f32 = tree
+                                .get_node(scrim_node)
+                                .map(|scrim_ref: &SceneNode| {
+                                    scrim_ref.style_ref().get_paint().get_opacity()
+                                })
+                                .unwrap_or(1.0);
+                            let (cur_ty, panel_h): (f32, f32) = tree
+                                .get_node(sheet_panel_node)
+                                .map(|panel_ref: &SceneNode| {
+                                    let live_ty: f32 = panel_ref
+                                        .style_ref()
+                                        .get_paint()
+                                        .get_transform()
+                                        .get_translate_y();
+                                    let bounds_h: f32 =
+                                        panel_ref.get_layout_box().get_bounds().get_height();
+                                    let layout_h: f32 =
+                                        match panel_ref.style_ref().get_layout().get_height() {
+                                            Length::Px(px_val) if px_val > 40.0 => px_val,
+                                            _ => default_height,
+                                        };
+                                    let resolved_h: f32 =
+                                        if bounds_h > 40.0 { bounds_h } else { layout_h };
+                                    (live_ty, resolved_h)
+                                })
+                                .unwrap_or((0.0, default_height));
+                            tree.cancel_subtree_transitions(scrim_node);
+                            if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
+                                let _: &mut PaintStyle = scrim_mut
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None);
+                                tree.mark_dirty(scrim_node, DIRTY_PAINT);
+                            }
+                            let rem_frac: f32 =
+                                ((panel_h - cur_ty).max(0.0) / panel_h.max(1.0)).clamp(0.25, 1.0);
+                            let exit_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+                            let exit_dur: f32 =
+                                (exit_base * rem_frac).clamp(exit_base.min(0.08), exit_base);
+                            if exit_dur <= 0.001 {
+                                if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
+                                    let scrim_style: &mut Style = scrim_mut.get_mut_style();
+                                    let _: &mut LayoutStyle =
+                                        scrim_style.get_mut_layout().set_display(Display::None);
+                                    let _: &mut PaintStyle = scrim_style
+                                        .get_mut_paint()
+                                        .set_opacity(0.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                tree.set_active_webview_node(None);
+                                let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(scrim_node, dirty_layout | DIRTY_PAINT);
+                                return true;
+                            }
+                            tree.start_transition(
+                                NodeTransition::fade(scrim_node, cur_scrim_op, 0.0, exit_dur, true)
+                                    .with_easing(MOTION_EASE_EXIT),
+                            );
+                            tree.start_transition(
+                                NodeTransition::slide_fade(
+                                    sheet_panel_node,
+                                    Point::new(0.0, cur_ty),
+                                    Point::new(0.0, panel_h),
+                                    1.0,
+                                    1.0,
+                                    exit_dur,
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
+                            false
                         },
-                        (),
+                        true,
                     );
+                    if close_now {
+                        let _: bool = close_webview_sheet_bridge();
+                    }
                 }
             })
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(
-                    tree,
-                    &[
-                        scrim_node,
-                        sheet_panel_node,
-                        grabber_pill_node,
-                        title_text_node,
-                    ],
-                );
+                if has_live_theme {
+                    mark_theme_owned(
+                        tree,
+                        &[
+                            scrim_node,
+                            sheet_panel_node,
+                            grabber_pill_node,
+                            title_text_node,
+                        ],
+                    );
+                }
                 tree.attach_scope(scrim_node, sheet_scope);
             },
             (),

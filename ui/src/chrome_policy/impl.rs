@@ -73,11 +73,6 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
         } else {
             resolve_standard_mobile_header(top_raw, left_raw, right_raw, corner_h)
         };
-        let stage_right: f32 = if metrics.get_is_fullscreen() {
-            0.0
-        } else {
-            right_raw
-        };
         ResolvedChromeLayout {
             posture: ChromePosture::Desktop,
             dock_placement: NavDockPlacement::Hidden,
@@ -98,7 +93,7 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
             mobile_header_top_inset: top_raw,
             mobile_header_height,
             mobile_header_padding,
-            route_stage_insets: Edges::new(0.0, stage_right, 0.0, 0.0),
+            route_stage_insets: Edges::all(0.0),
             content_extra_bottom_pad: safe.get_bottom().max(0.0),
             top_divider_left_inset: 0.0,
             top_divider_right_inset: 0.0,
@@ -450,16 +445,6 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
         let corner_h: f32 = resolve_curved_corner_header_inset(vp_w, vp_h, safe);
         let (mobile_header_height, mobile_header_padding): (f32, Edges) =
             resolve_standard_mobile_header(top_raw, left_raw, right_raw, corner_h);
-        let stage_left: f32 = if metrics.get_is_fullscreen() {
-            0.0
-        } else {
-            left_raw
-        };
-        let stage_right: f32 = if metrics.get_is_fullscreen() {
-            0.0
-        } else {
-            right_raw
-        };
         ResolvedChromeLayout {
             posture: ChromePosture::StandardMobile,
             dock_placement: if show_dock {
@@ -484,7 +469,7 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
             mobile_header_top_inset: top_raw,
             mobile_header_height,
             mobile_header_padding,
-            route_stage_insets: Edges::new(0.0, stage_right, 0.0, stage_left),
+            route_stage_insets: Edges::all(0.0),
             content_extra_bottom_pad: dock_box.get_content_extra_bottom_pad(),
             top_divider_left_inset: left_raw,
             top_divider_right_inset: right_raw,

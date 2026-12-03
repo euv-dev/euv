@@ -187,7 +187,130 @@ pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
     if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
         *guard = Some((target.to_string(), title.to_string()));
     }
-    let _: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
+    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
+        *frame_guard = None;
+    }
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: bool = web_webview_open(target, title) || bridge_ok;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            let _: bool = macos_webview_open(target, title);
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        let _: bool = bridge_ok;
+    }
+    true
+}
+
+/// Synchronizes the screen-space logical viewport rectangle and opacity of the active embedded WebView sheet with the host overlay.
+///
+/// # Arguments
+///
+/// - `Rect` - Screen-space logical viewport rectangle covering the embedded WebView content container.
+/// - `f32` - Effective composed opacity in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the geometry or opacity changed and was dispatched to the host overlay.
+pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
+    let left_px: f32 = if bounds.get_x().is_finite() {
+        bounds.get_x()
+    } else {
+        0.0
+    };
+    let top_px: f32 = if bounds.get_y().is_finite() {
+        bounds.get_y()
+    } else {
+        0.0
+    };
+    let width_px: f32 = if bounds.get_width().is_finite() {
+        bounds.get_width().max(0.0)
+    } else {
+        0.0
+    };
+    let height_px: f32 = if bounds.get_height().is_finite() {
+        bounds.get_height().max(0.0)
+    } else {
+        0.0
+    };
+    let alpha_val: f32 = if opacity.is_finite() {
+        opacity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let next_rect: Rect = Rect::new(left_px, top_px, width_px, height_px);
+    let next_frame: (Rect, f32) = (next_rect, alpha_val);
+    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
+        if let Some((prev_rect, prev_alpha)) = *frame_guard {
+            let same_pos: bool = (prev_rect.get_x() - left_px).abs() <= 0.25
+                && (prev_rect.get_y() - top_px).abs() <= 0.25;
+            let same_size: bool = (prev_rect.get_width() - width_px).abs() <= 0.25
+                && (prev_rect.get_height() - height_px).abs() <= 0.25;
+            let same_alpha: bool = (prev_alpha - alpha_val).abs() <= 0.005;
+            if same_pos && same_size && same_alpha {
+                return false;
+            }
+        }
+        *frame_guard = Some(next_frame);
+    }
+    let payload_csv: String =
+        format!("{left_px:.2},{top_px:.2},{width_px:.2},{height_px:.2},{alpha_val:.3}");
+    let bridge_ok: bool =
+        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_FRAME, &payload_csv);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: bool =
+            web_webview_frame(left_px, top_px, width_px, height_px, alpha_val) || bridge_ok;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            let _: bool = macos_webview_frame(left_px, top_px, width_px, height_px, alpha_val);
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        let _: bool = bridge_ok;
+    }
+    true
+}
+
+/// Reloads the active webpage inside any hosted native embedded bottom-sheet WebView.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an active WebView target existed and a reload command was dispatched.
+pub fn reload_webview_sheet_bridge() -> bool {
+    let active_url: Option<String> = LAST_WEBVIEW_SHEET.lock().ok().and_then(
+        |guard: MutexGuard<'_, Option<(String, String)>>| {
+            guard.as_ref().map(|pair: &(String, String)| pair.0.clone())
+        },
+    );
+    let Some(target_url) = active_url else {
+        return false;
+    };
+    let bridge_ok: bool =
+        dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_RELOAD, &target_url);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: bool = web_webview_reload(&target_url) || bridge_ok;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            let _: bool = macos_webview_reload(&target_url);
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        let _: bool = bridge_ok;
+    }
     true
 }
 
@@ -200,7 +323,39 @@ pub fn close_webview_sheet_bridge() -> bool {
     if let Ok(mut guard) = LAST_WEBVIEW_SHEET.lock() {
         *guard = None;
     }
-    dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "")
+    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
+        *frame_guard = None;
+    }
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "");
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_webview_close() || bridge_ok
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !bridge_ok && !cfg!(test) && env::var_os(ENV_EUV_HEADLESS).is_none() {
+            macos_webview_close() || bridge_ok
+        } else {
+            bridge_ok
+        }
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    {
+        bridge_ok
+    }
+}
+
+/// Returns the most recently synchronized embedded WebView `(bounds, opacity)` frame, or `None` after close.
+///
+/// # Returns
+///
+/// - `Option<(Rect, f32)>` - Last dispatched embedded WebView viewport rectangle and opacity.
+#[must_use]
+pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
+    LAST_WEBVIEW_FRAME
+        .lock()
+        .ok()
+        .and_then(|guard: MutexGuard<'_, Option<(Rect, f32)>>| *guard)
 }
 
 /// Returns the most recently validated URL passed to `open_external_url` in this process.
@@ -236,5 +391,8 @@ pub fn clear_link_action_history() {
     }
     if let Ok(mut wv_guard) = LAST_WEBVIEW_SHEET.lock() {
         *wv_guard = None;
+    }
+    if let Ok(mut frame_guard) = LAST_WEBVIEW_FRAME.lock() {
+        *frame_guard = None;
     }
 }

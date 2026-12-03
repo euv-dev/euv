@@ -940,8 +940,8 @@ emit_harmony_atomic_shell() {
     "bundleName": "vip.ltpp.euv.atomic",
     "bundleType": "atomicService",
     "vendor": "ltpp",
-    "versionCode": 4902,
-    "versionName": "0.49.2",
+    "versionCode": 4903,
+    "versionName": "0.49.3",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

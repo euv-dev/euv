@@ -1413,3 +1413,193 @@ fn command_palette_modal_has_compact_height_and_zero_bottom_void() {
     }
     set_reduced_motion(false);
 }
+
+#[test]
+fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_bars() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
+        .get_tokens()
+        .get();
+    let route_sig: Signal<String> = Signal::new("/feed".to_string());
+    let outlet_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let outlet_writer: Rc<Cell<NodeId>> = Rc::clone(&outlet_slot);
+    let first_row_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let first_row_writer: Rc<Cell<NodeId>> = Rc::clone(&first_row_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(393, 852).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+        let router: EuvRouter =
+            EuvRouter::new("/feed").route("/feed", "Feed", move |_: &EuvRouteMatch| {
+                let mut rows: Vec<NodeId> = Vec::with_capacity(40);
+                for idx in 0..40usize {
+                    let row_style: Style = style! {
+                        Width(Length::Percent(100.0))
+                        Height(Length::Px(56.0))
+                    };
+                    let label_str: String = format!("Immersive Item {idx}");
+                    let row_node: NodeId = view! {
+                        row {
+                            style: row_style
+                            text { { label_str } }
+                        }
+                    };
+                    if idx == 0 {
+                        first_row_writer.set(row_node);
+                    }
+                    rows.push(row_node);
+                }
+                let col_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Gap(SPACE_SM)
+                };
+                view! {
+                    column {
+                        style: col_style
+                        ..rows
+                    }
+                }
+            });
+        let outlet: NodeId = router
+            .outlet(|_: &EuvRouteMatch| {
+                view! {
+                    text { "Fallback" }
+                }
+            })
+            .with_page_padding(page_pad)
+            .mount();
+        outlet_writer.set(outlet);
+        let sidebar: NodeId = view! {
+            column {
+                text { "Nav" }
+            }
+        };
+        let nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/feed".to_string(), "Feed".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+            ],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        EuvAppShell::new("Euv".to_string(), sidebar, outlet, tokens)
+            .bottom_nav(nav)
+            .route_signal(Some(route_sig))
+            .page_padding(page_pad)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let postures: [(&str, u32, u32, SafeAreaInsets); 3] = [
+        (
+            "iphone-portrait",
+            393,
+            852,
+            SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        ),
+        (
+            "android-portrait",
+            412,
+            915,
+            SafeAreaInsets::new(44.0, 0.0, 24.0, 0.0),
+        ),
+        (
+            "iphone-landscape",
+            852,
+            393,
+            SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
+        ),
+    ];
+    for (label, vw, vh, safe) in postures.into_iter() {
+        let resolved: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+            &ShellViewportMetrics::new(vw as f32, vh as f32, safe, true, false, false, vw < 768),
+        );
+        assert_eq!(resolved.get_posture(), ChromePosture::StandardMobile);
+        assert_eq!(
+            resolved.get_route_stage_insets(),
+            Edges::all(0.0),
+            "{label}: standard mobile must keep full-bleed zero route_stage_insets"
+        );
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 3.0));
+        let _: bool = safe_sig.set(safe);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let outlet_id: NodeId = outlet_slot.get();
+        let first_row_id: NodeId = first_row_slot.get();
+        let (outlet_rect, first_rect): (Rect, Rect) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let ob: Rect = tree.node_screen_bounds(outlet_id).unwrap_or_default();
+                let fb: Rect = tree.node_screen_bounds(first_row_id).unwrap_or_default();
+                (ob, fb)
+            },
+            (Rect::default(), Rect::default()),
+        );
+        assert!(
+            outlet_rect.get_x().abs() <= 0.5
+                && outlet_rect.get_y().abs() <= 0.5
+                && (outlet_rect.get_width() - (vw as f32)).abs() <= 0.5
+                && (outlet_rect.get_height() - (vh as f32)).abs() <= 0.5,
+            "{label}: standard mobile route stage must span full immersive viewport 0..{vw}x{vh}, got {outlet_rect:?}"
+        );
+        assert!(
+            first_rect.get_y() >= resolved.get_mobile_header_height(),
+            "{label}: initial row must sit below top header, got y={}",
+            first_rect.get_y()
+        );
+        if safe.get_left() > 0.0 {
+            assert!(
+                first_rect.get_x() >= safe.get_left() + SPACE_SM - 0.5,
+                "{label}: landscape card content must still respect left safe inset, got x={}",
+                first_rect.get_x()
+            );
+        }
+        if safe.get_top() > 0.0 {
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse((vw as f32) * 0.5, (vh as f32) * 0.5),
+            ));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 220.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+            let _: FrameStats = app.step_frame().unwrap();
+            let has_content_behind_status_bar: bool = app.get_scene().with_read(
+                |tree: &SceneTree| -> bool {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        if let NodeKind::Text(lbl) = node.get_kind()
+                            && lbl.starts_with("Immersive Item ")
+                        {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if let Some(item_rect) = tree.node_screen_bounds(nid)
+                                && item_rect.get_y() >= 0.0
+                                && item_rect.get_y() < safe.get_top()
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                },
+                false,
+            );
+            assert!(
+                has_content_behind_status_bar,
+                "{label}: scrolled content must render behind top system bar (0..{}) in immersive scroll mode",
+                safe.get_top()
+            );
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -400.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+    }
+    set_reduced_motion(false);
+}
