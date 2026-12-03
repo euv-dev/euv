@@ -92,3 +92,15 @@ pub(crate) const HALTON_JITTER_8: [(f32, f32); 8] = [
     (0.312_5, 0.055_556),
     (-0.062_5, 0.277_778),
 ];
+
+/// Pre-baked hemi-octahedral 3D atmospheric sky dome LUT width in texels.
+pub(crate) const SKY3D_LUT_W: usize = 160;
+
+/// Pre-baked hemi-octahedral 3D atmospheric sky dome LUT height in texels.
+pub(crate) const SKY3D_LUT_H: usize = 160;
+
+/// Number of entries in the 3D L1-resident ACES filmic + sRGB gamma LUT (`0..=1024`).
+pub(crate) const ACES3D_LUT_SIZE: usize = 1025;
+
+/// Rational knee constant mapping linear HDR radiance onto `[0, 1]` for the 3D ACES+sRGB LUT.
+pub(crate) const ACES3D_LUT_KNEE: f32 = 0.42;

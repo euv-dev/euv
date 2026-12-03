@@ -98,7 +98,7 @@ cat > "${BUILD_DIR}/rust/Cargo.toml" <<EOF
 
 [package]
 name = "euv-android-host"
-version = "0.49.1"
+version = "0.49.2"
 edition = "2024"
 
 [lib]
@@ -4931,8 +4931,8 @@ cat > "${BUILD_DIR}/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vip.ltpp.euv.showcase"
-    android:versionCode="12"
-    android:versionName="0.49.1">
+    android:versionCode="13"
+    android:versionName="0.49.2">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
 ${WEAROS_FEATURE_XML}
     <uses-permission android:name="android.permission.VIBRATE" />

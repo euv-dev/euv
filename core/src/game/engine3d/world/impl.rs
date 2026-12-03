@@ -757,29 +757,29 @@ impl DirectionalLight3D {
         let elev_angle: f32 = ((height_val - 6.0) / 12.0 * PI).clamp(-0.35, 3.49);
         let sun_y: f32 = elev_angle.sin();
         let sun_x: f32 = elev_angle.cos();
-        let dir: Vec3 = Vec3::new(sun_x * 0.85, sun_y.max(0.18), 0.52).normalize();
+        let dir: Vec3 = Vec3::new(-sun_x * 0.62, sun_y.max(0.22), -0.78).normalize();
         if (7.5..=16.5).contains(&height_val) {
             Self {
                 direction: dir,
-                color: Vec3::new(2.2, 2.08, 1.92),
-                sky_zenith: Vec3::new(0.14, 0.34, 0.72),
-                sky_horizon: Vec3::new(0.62, 0.78, 0.94),
+                color: Vec3::new(2.35, 2.18, 1.96),
+                sky_zenith: Vec3::new(0.08, 0.24, 0.64),
+                sky_horizon: Vec3::new(0.46, 0.66, 0.88),
                 time_of_day: height_val,
             }
         } else if (5.5..7.5).contains(&height_val) || (16.5..19.5).contains(&height_val) {
             Self {
-                direction: dir,
-                color: Vec3::new(2.4, 1.35, 0.72),
-                sky_zenith: Vec3::new(0.15, 0.14, 0.38),
-                sky_horizon: Vec3::new(0.92, 0.45, 0.28),
+                direction: Vec3::new(-0.14, 0.165, -0.976).normalize(),
+                color: Vec3::new(2.85, 1.42, 0.66),
+                sky_zenith: Vec3::new(0.028, 0.038, 0.155),
+                sky_horizon: Vec3::new(0.62, 0.24, 0.22),
                 time_of_day: height_val,
             }
         } else {
             Self {
-                direction: Vec3::new(-0.4, 0.65, 0.55).normalize(),
-                color: Vec3::new(0.55, 0.68, 1.15),
-                sky_zenith: Vec3::new(0.02, 0.03, 0.09),
-                sky_horizon: Vec3::new(0.08, 0.11, 0.24),
+                direction: Vec3::new(-0.36, 0.56, -0.74).normalize(),
+                color: Vec3::new(0.52, 0.68, 1.22),
+                sky_zenith: Vec3::new(0.012, 0.022, 0.068),
+                sky_horizon: Vec3::new(0.068, 0.115, 0.235),
                 time_of_day: height_val,
             }
         }
@@ -1143,14 +1143,18 @@ impl World3D {
             let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
             let model_m: Mat4 = obj.get_transform().to_mat4();
             let mat: PbrMaterial = obj.get_material();
-            for tri in mesh.get_indices().iter() {
+            for (tri_idx, tri) in mesh.get_indices().iter().enumerate() {
                 let (i0, i1, i2): (usize, usize, usize) =
                     (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                 if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
                     let p0: Vec3 = model_m.mul_point3(verts[i0].get_position());
                     let p1: Vec3 = model_m.mul_point3(verts[i1].get_position());
                     let p2: Vec3 = model_m.mul_point3(verts[i2].get_position());
-                    out_tris.push(BvhTriangle::from_points(p0, p1, p2, mat));
+                    let (tri_mat, mat_slot): (PbrMaterial, u16) =
+                        mesh.resolve_triangle_material(tri_idx, mat);
+                    out_tris.push(BvhTriangle::from_points_with_slot(
+                        p0, p1, p2, tri_mat, mat_slot,
+                    ));
                 }
             }
         }
@@ -1248,15 +1252,18 @@ impl World3D {
                 let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
                 let mut local_tris: Vec<BvhTriangle> = Vec::with_capacity(indices.len());
                 let neutral: PbrMaterial = PbrMaterial::default();
-                for tri in indices.iter() {
+                for (tri_idx, tri) in indices.iter().enumerate() {
                     let (i0, i1, i2): (usize, usize, usize) =
                         (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                     if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                        local_tris.push(BvhTriangle::from_points(
+                        let (tri_mat, mat_slot): (PbrMaterial, u16) =
+                            mesh.resolve_triangle_material(tri_idx, neutral);
+                        local_tris.push(BvhTriangle::from_points_with_slot(
                             verts[i0].get_position(),
                             verts[i1].get_position(),
                             verts[i2].get_position(),
-                            neutral,
+                            tri_mat,
+                            mat_slot,
                         ));
                     }
                 }
@@ -1534,9 +1541,15 @@ impl World3D {
                 local_bvh.trace_closest_raw(local_orig, local_dir, local_inv, t_min, best_t)
             {
                 best_t = dt;
-                let local_n: Vec3 = local_bvh.get_triangles()[di].get_normal();
+                let hit_tri: &BvhTriangle = &local_bvh.get_triangles()[di];
+                let local_n: Vec3 = hit_tri.get_normal();
                 let world_n: Vec3 = Mat4::transform_normal_with_basis(local_n, inst.normal_basis);
-                best_hit = Some((dt, world_n, inst.material));
+                let hit_mat: PbrMaterial = if hit_tri.get_material_slot() == 0 {
+                    inst.material
+                } else {
+                    hit_tri.get_material()
+                };
+                best_hit = Some((dt, world_n, hit_mat));
             }
         }
         best_hit
@@ -1654,11 +1667,15 @@ impl World3D {
                 upd &= upd - 1;
                 let di: usize = dyn_idx[row_val];
                 if di != usize::MAX {
-                    let wn: Vec3 = Mat4::transform_normal_with_basis(
-                        local_tris[di].get_normal(),
-                        inst.normal_basis,
-                    );
-                    out[row_val] = Some((best_t[row_val], wn, inst.material));
+                    let hit_tri: &BvhTriangle = &local_tris[di];
+                    let wn: Vec3 =
+                        Mat4::transform_normal_with_basis(hit_tri.get_normal(), inst.normal_basis);
+                    let hit_mat: PbrMaterial = if hit_tri.get_material_slot() == 0 {
+                        inst.material
+                    } else {
+                        hit_tri.get_material()
+                    };
+                    out[row_val] = Some((best_t[row_val], wn, hit_mat));
                 }
             }
         }
@@ -1920,12 +1937,12 @@ impl World3D {
     #[must_use]
     pub fn create_open_world_city() -> Self {
         let mut world: Self = Self::default();
-        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x18202C), 0.25, 0.14, 0.58)
+        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
             "wet_asphalt_boulevard",
-            220.0,
-            220.0,
+            240.0,
+            240.0,
             24,
             asphalt_mat,
         )));
@@ -1936,25 +1953,25 @@ impl World3D {
             asphalt_mat,
             false,
         );
-        let stripe_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFACC15), 1.2);
-        let stripe_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFBBF24), 0.90);
+        let stud_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
             "lane_stripe",
-            0.35,
-            0.05,
-            5.0,
+            0.10,
+            0.018,
+            0.16,
             true,
-            stripe_mat,
+            stud_mat,
         )));
-        for iz in -7..=7 {
+        for iz in -7..=0 {
             let _: usize = world.spawn_object(
                 &format!("stripe_{iz}"),
-                stripe_mesh,
+                stud_mesh,
                 Transform3D::new(
-                    Vec3::new(0.0, 0.02, (iz as f32) * 14.0),
+                    Vec3::new(0.0, 0.008, (iz as f32) * 12.0),
                     0.0,
                     Vec3::splat(1.0),
                 ),
-                stripe_mat,
+                stud_mat,
                 false,
             );
         }
@@ -2026,6 +2043,34 @@ impl World3D {
                     neon_mat,
                     true,
                 );
+                if idx_counter.is_multiple_of(2) {
+                    let awning_mat: PbrMaterial =
+                        PbrMaterial::pbr(Color::hex(0x111827), 0.72, 0.22, 0.45);
+                    let _: usize = world.spawn_object(
+                        &format!("awning_{idx_counter}"),
+                        tower_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.65), 3.45, pos_z),
+                            0.0,
+                            Vec3::new(1.35, 0.28, 9.6),
+                        ),
+                        awning_mat,
+                        false,
+                    );
+                    let sign_mat: PbrMaterial =
+                        PbrMaterial::neon(neon_colors[(idx_counter + 1) % neon_colors.len()], 2.4);
+                    let _: usize = world.spawn_object(
+                        &format!("blade_sign_{idx_counter}"),
+                        neon_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.72), 7.2, pos_z + 2.4),
+                            0.0,
+                            Vec3::new(0.24, 5.2, 1.35),
+                        ),
+                        sign_mat,
+                        false,
+                    );
+                }
                 if height_val >= 28.0 {
                     let spire_mat: PbrMaterial =
                         PbrMaterial::pbr(Color::hex(0x1E293B), 0.85, 0.14, 0.75);
@@ -2055,6 +2100,50 @@ impl World3D {
                 idx_counter += 1;
             }
         }
+        let palm_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::palm_tree(
+            CITY_PALM_MESH_NAME,
+        )));
+        let palm_bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
+        let palm_z_positions: [f32; 6] = [1.0, -15.0, -31.0, -47.0, -63.0, -79.0];
+        for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
+            for side_idx in 0..2usize {
+                let side_sign: f32 = if side_idx == 0 { -1.0 } else { 1.0 };
+                let yaw_palm: f32 = (palm_row as f32) * 0.95
+                    + (side_idx as f32) * 2.1
+                    + if side_idx == 0 { 0.35 } else { -0.35 };
+                let scale_palm: f32 = 0.94 + ((palm_row + side_idx) % 3) as f32 * 0.08;
+                let _: usize = world.spawn_object(
+                    &format!("palm_{palm_row}_{side_idx}"),
+                    palm_mesh,
+                    Transform3D::new(
+                        Vec3::new(side_sign * 11.45, 0.0, palm_z + (side_idx as f32) * 4.5),
+                        yaw_palm,
+                        Vec3::splat(scale_palm),
+                    ),
+                    palm_bark_mat,
+                    false,
+                );
+            }
+        }
+        let skyline_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0B1120), 0.65, 0.22, 0.48)
+            .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
+        let skyline_specs: [(f32, f32, f32, f32); 6] = [
+            (-42.0, -138.0, 14.0, 56.0),
+            (-26.0, -148.0, 13.0, 68.0),
+            (-16.0, -162.0, 11.0, 44.0),
+            (18.0, -156.0, 14.0, 62.0),
+            (32.0, -144.0, 14.0, 74.0),
+            (48.0, -134.0, 13.0, 52.0),
+        ];
+        for (sky_idx, &(sx, sz, sw, sh)) in skyline_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
+                tower_unit,
+                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 14.0)),
+                skyline_mat,
+                false,
+            );
+        }
         let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
         for (arch_idx, &arch_z) in [-22.0_f32, -58.0_f32, -92.0_f32].iter().enumerate() {
             let arch_neon: PbrMaterial =
@@ -2063,9 +2152,9 @@ impl World3D {
                 &format!("arch_beam_{arch_idx}"),
                 tower_unit,
                 Transform3D::new(
-                    Vec3::new(0.0, 11.4, arch_z),
+                    Vec3::new(0.0, 13.4, arch_z),
                     0.0,
-                    Vec3::new(22.4, 0.65, 0.75),
+                    Vec3::new(22.4, 0.58, 0.72),
                 ),
                 arch_frame_mat,
                 false,
@@ -2074,9 +2163,9 @@ impl World3D {
                 &format!("arch_glow_{arch_idx}"),
                 neon_unit,
                 Transform3D::new(
-                    Vec3::new(0.0, 11.05, arch_z),
+                    Vec3::new(0.0, 13.08, arch_z),
                     0.0,
-                    Vec3::new(20.6, 0.28, 0.36),
+                    Vec3::new(20.6, 0.24, 0.34),
                 ),
                 arch_neon,
                 false,
@@ -2088,14 +2177,14 @@ impl World3D {
                     Transform3D::new(
                         Vec3::new(side * 10.9, 0.0, arch_z),
                         0.0,
-                        Vec3::new(0.58, 11.6, 0.68),
+                        Vec3::new(0.58, 13.6, 0.68),
                     ),
                     arch_frame_mat,
                     false,
                 );
             }
         }
-        let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xF43F5E), 0.88, 0.12, 0.72);
+        let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xDC143C), 0.86, 0.11, 0.76);
         let car_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::sports_car(
             "hero_gt", car_mat,
         )));
@@ -2108,6 +2197,12 @@ impl World3D {
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
+        let _: usize = world.add_point_light(PointLight3D::new(
+            Vec3::new(0.0, 0.95, 9.2),
+            Color::hex(0xFF1744),
+            1.85,
+            8.5,
+        ));
         let traffic_specs: [(f32, f32, f32, f32, Color); 4] = [
             (-5.6, -16.0, PI, 11.5, Color::hex(0x38BDF8)),
             (-5.6, -56.0, PI, 10.0, Color::hex(0xA855F7)),
@@ -2164,8 +2259,8 @@ impl World3D {
             let _: usize = world.add_point_light(PointLight3D::new(
                 Vec3::new(side * 9.5, 6.2, z_pos),
                 lamp_color,
-                1.6,
-                14.0,
+                2.35,
+                16.5,
             ));
         }
         let _: usize = world.add_spot_light(SpotLight3D::new(
@@ -2185,10 +2280,10 @@ impl World3D {
             (14.0, 26.0),
         ));
         world.set_camera(Camera3D {
-            position: Vec3::new(0.0, 6.2, 18.5),
+            position: Vec3::new(0.0, 3.45, 15.8),
             yaw: -FRAC_PI_2,
-            pitch: -0.18,
-            fov_deg: 62.0,
+            pitch: -0.035,
+            fov_deg: 60.0,
             near: 0.3,
             far: 420.0,
         });
@@ -2229,17 +2324,17 @@ impl World3D {
         self.set_atmosphere_preset(clamped);
         let sun_light: DirectionalLight3D = match clamped {
             1 => DirectionalLight3D {
-                direction: Vec3::new(-0.32, 0.56, 0.62).normalize(),
-                color: Vec3::new(0.58, 0.78, 1.20),
-                sky_zenith: Vec3::new(0.018, 0.045, 0.115),
-                sky_horizon: Vec3::new(0.085, 0.165, 0.285),
+                direction: Vec3::new(-0.32, 0.48, -0.82).normalize(),
+                color: Vec3::new(0.56, 0.78, 1.24),
+                sky_zenith: Vec3::new(0.015, 0.038, 0.105),
+                sky_horizon: Vec3::new(0.078, 0.155, 0.275),
                 time_of_day: hour,
             },
             3 => DirectionalLight3D {
-                direction: Vec3::new(-0.48, 0.72, 0.44).normalize(),
-                color: Vec3::new(0.38, 0.34, 0.86),
-                sky_zenith: Vec3::new(0.008, 0.004, 0.025),
-                sky_horizon: Vec3::new(0.145, 0.038, 0.225),
+                direction: Vec3::new(-0.42, 0.62, -0.66).normalize(),
+                color: Vec3::new(0.36, 0.34, 0.88),
+                sky_zenith: Vec3::new(0.007, 0.005, 0.024),
+                sky_horizon: Vec3::new(0.135, 0.036, 0.215),
                 time_of_day: hour,
             },
             _ => DirectionalLight3D::from_time_of_day(hour),
@@ -2911,6 +3006,15 @@ impl World3D {
                     spots[1].set_position(right_pos);
                     spots[1].set_direction(beam_dir);
                 }
+                if let Some(tail_light) = self.get_mut_point_lights().first_mut()
+                    && tail_light.get_color().get_x() > 0.90
+                    && tail_light.get_color().get_y() < 0.15
+                {
+                    let rear_pos: Vec3 = car_origin
+                        .sub(car_fwd.scale(2.9))
+                        .add(Vec3::new(0.0, 0.95, 0.0));
+                    tail_light.set_position(rear_pos);
+                }
                 if throttle.abs() > 0.25
                     && (self.get_world_revision() & 3) == 0
                     && self.get_niagara().get_active_count() < 24
@@ -2985,12 +3089,15 @@ impl World3D {
                 }
                 _ => {
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + yaw.sin() * 12.5,
-                        6.0,
-                        car_pos.get_z() + yaw.cos() * 12.5,
+                        car_pos.get_x() + yaw.sin() * 9.8,
+                        3.45,
+                        car_pos.get_z() + yaw.cos() * 9.8,
                     );
-                    let tgt: Vec3 =
-                        Vec3::new(car_pos.get_x(), 2.2, car_pos.get_z() - yaw.cos() * 4.0);
+                    let tgt: Vec3 = Vec3::new(
+                        car_pos.get_x() - yaw.sin() * 16.0,
+                        2.55,
+                        car_pos.get_z() - yaw.cos() * 16.0,
+                    );
                     (eye, tgt)
                 }
             };
@@ -3026,44 +3133,108 @@ impl World3D {
                 self.bump_world_revision();
             }
         }
-        let Self {
-            objects,
-            mesh_library,
-            traffic_vehicles,
-            ..
-        } = self;
-        for &(traffic_idx, vel_z, z_min, z_max) in traffic_vehicles.iter() {
-            if let Some(obj) = objects.get_mut(traffic_idx) {
-                let mut tr: Transform3D = obj.get_transform();
-                let mut pos: Vec3 = tr.get_position();
-                let mut next_z: f32 = pos.get_z() + vel_z * dt;
-                let mut wrapped: bool = false;
-                if next_z < z_min {
-                    next_z = z_max;
-                    wrapped = true;
-                } else if next_z > z_max {
-                    next_z = z_min;
+        let traffic_count: usize = self.traffic_vehicle_count();
+        let bumper_clearance_m: f32 = 0.75;
+        for slot_idx in 0..traffic_count {
+            let (traffic_idx, vel_z, z_min, z_max): (usize, f32, f32, f32) = {
+                let Self {
+                    traffic_vehicles, ..
+                } = self;
+                traffic_vehicles[slot_idx]
+            };
+            let Some((mut tr, mesh_id, is_dynamic)) =
+                self.get_objects()
+                    .get(traffic_idx)
+                    .map(|obj: &SceneObject3D| {
+                        (obj.get_transform(), obj.get_mesh_id(), obj.get_is_dynamic())
+                    })
+            else {
+                continue;
+            };
+            let local_bounds: AxisAlignedBox3D = self
+                .get_mesh_library()
+                .get(mesh_id)
+                .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+                .map(Mesh3D::get_bounds)
+                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+            let total_dz: f32 = vel_z * dt;
+            if total_dz.abs() <= 1e-6 {
+                continue;
+            }
+            let dir_z: f32 = if vel_z >= 0.0 { 1.0 } else { -1.0 };
+            let start_z: f32 = tr.get_position().get_z();
+            let target_z: f32 = start_z + total_dz;
+            let mut moved_traffic: bool = false;
+            let mut wrapped: bool = false;
+            if target_z < z_min || target_z > z_max {
+                let wrap_z: f32 = if target_z < z_min { z_max } else { z_min };
+                let mut wrap_tr: Transform3D = tr;
+                let mut wrap_pos: Vec3 = wrap_tr.get_position();
+                wrap_pos.set_z(wrap_z);
+                wrap_tr.set_position(wrap_pos);
+                let mut probe_tr: Transform3D = wrap_tr;
+                let mut probe_pos: Vec3 = wrap_pos;
+                probe_pos.set_z(wrap_z + dir_z * bumper_clearance_m);
+                probe_tr.set_position(probe_pos);
+                if self
+                    .collides_with_obstacles(wrap_tr, local_bounds, traffic_idx)
+                    .is_none()
+                    && self
+                        .collides_with_obstacles(probe_tr, local_bounds, traffic_idx)
+                        .is_none()
+                {
+                    tr = wrap_tr;
+                    moved_traffic = true;
                     wrapped = true;
                 }
-                pos.set_z(next_z);
-                tr.set_position(pos);
-                obj.set_transform(tr);
-                if wrapped {
-                    obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
+            } else {
+                let substeps: usize = ((total_dz.abs() / 0.20).ceil() as usize).clamp(1, 32);
+                let step_dz: f32 = total_dz / (substeps as f32);
+                for _ in 0..substeps {
+                    let cur_pos: Vec3 = tr.get_position();
+                    let next_z: f32 = cur_pos.get_z() + step_dz;
+                    let mut cand_tr: Transform3D = tr;
+                    let mut cand_pos: Vec3 = cur_pos;
+                    cand_pos.set_z(next_z);
+                    cand_tr.set_position(cand_pos);
+                    let mut probe_tr: Transform3D = cand_tr;
+                    let mut probe_pos: Vec3 = cand_pos;
+                    probe_pos.set_z(next_z + dir_z * bumper_clearance_m);
+                    probe_tr.set_position(probe_pos);
+                    let blocked: bool = self
+                        .collides_with_obstacles(cand_tr, local_bounds, traffic_idx)
+                        .is_some()
+                        || self
+                            .collides_with_obstacles(probe_tr, local_bounds, traffic_idx)
+                            .is_some();
+                    if blocked {
+                        break;
+                    }
+                    tr = cand_tr;
+                    moved_traffic = true;
                 }
-                let local_bounds: AxisAlignedBox3D = mesh_library
-                    .get(obj.get_mesh_id())
-                    .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
-                    .map(Mesh3D::get_bounds)
-                    .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
-                obj.set_world_bounds(tr.transform_bounds(local_bounds));
-                if obj.get_is_dynamic() {
+            }
+            if moved_traffic {
+                let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
+                if let Some(obj) = self.get_mut_objects().get_mut(traffic_idx) {
+                    obj.set_transform(tr);
+                    if wrapped {
+                        obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
+                    }
+                    obj.set_world_bounds(world_b);
+                }
+                if is_dynamic {
                     any_dynamic_moved = true;
                 } else {
                     any_static_moved = true;
                 }
             }
         }
+        let Self {
+            objects,
+            mesh_library,
+            ..
+        } = self;
         for obj in objects.iter_mut() {
             let spin: f32 = obj.get_spin_speed();
             if spin.abs() > 0.001 {

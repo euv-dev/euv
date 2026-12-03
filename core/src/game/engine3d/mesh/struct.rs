@@ -107,6 +107,10 @@ pub struct Mesh3D {
     /// Default PBR surface material.
     #[get(type(copy))]
     pub(crate) material: PbrMaterial,
+    /// Optional per-part sub-materials indexed by `tri_materials[tri_idx] - 1` when non-zero.
+    pub(crate) sub_materials: Vec<PbrMaterial>,
+    /// Optional per-triangle material slot table (`0` uses the instance primary material, `k > 0` uses `sub_materials[k - 1]`).
+    pub(crate) tri_materials: Vec<u16>,
     /// Partitioned Nanite-style meshlet clusters for hierarchical culling and LOD streaming.
     pub(crate) meshlets: Vec<Meshlet3D>,
     /// Whether this mesh is a closed outward-wound volume eligible for screen-space backface and normal-cone culling.

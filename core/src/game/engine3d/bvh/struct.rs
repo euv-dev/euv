@@ -24,6 +24,9 @@ pub struct BvhTriangle {
     /// Surface PBR material referenced on reflection/GI hits.
     #[get(type(copy))]
     pub(crate) material: PbrMaterial,
+    /// Per-triangle material slot (`0` = primary instance material, `> 0` = fixed mesh sub-material).
+    #[get(type(copy))]
+    pub(crate) material_slot: u16,
 }
 
 /// Cache-friendly flat BVH tree node (interior node or leaf triangle range).

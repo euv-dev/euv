@@ -2738,6 +2738,30 @@ impl BvhTriangle {
     /// - `Self` - Precomputed BVH triangle record.
     #[must_use]
     pub fn from_points(v0: Vec3, v1: Vec3, v2: Vec3, material: PbrMaterial) -> Self {
+        Self::from_points_with_slot(v0, v1, v2, material, 0)
+    }
+
+    /// Constructs a precomputed BVH triangle tagged with an explicit sub-material slot index.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - First vertex position.
+    /// - `Vec3` - Second vertex position.
+    /// - `Vec3` - Third vertex position.
+    /// - `PbrMaterial` - Surface PBR material.
+    /// - `u16` - Sub-material slot (`0` for instance primary material, `> 0` for fixed sub-material).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Precomputed BVH triangle record.
+    #[must_use]
+    pub fn from_points_with_slot(
+        v0: Vec3,
+        v1: Vec3,
+        v2: Vec3,
+        material: PbrMaterial,
+        material_slot: u16,
+    ) -> Self {
         let edge1: Vec3 = v1.sub(v0);
         let edge2: Vec3 = v2.sub(v0);
         let normal: Vec3 = edge1.cross(edge2).normalize();
@@ -2754,6 +2778,7 @@ impl BvhTriangle {
             centroid,
             bounds,
             material,
+            material_slot,
         }
     }
 

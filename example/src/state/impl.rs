@@ -4027,6 +4027,7 @@ impl DemoPhysicsScene {
             last_sampled_tick: u64::MAX,
             last_sampled_alpha_milli: i32::MIN,
             cached_interp: None,
+            shockwaves: [(0.0, 0.0, 0.0, 0.0); 8],
         }
     }
 
@@ -4083,10 +4084,10 @@ impl DemoPhysicsScene {
         }
         let world_rect: Rect = tilemap.world_bounds();
         let inner_arena: Rect = Rect::new(
-            56.0,
-            56.0,
-            (world_rect.get_width() - 112.0).max(200.0),
-            (world_rect.get_height() - 112.0).max(200.0),
+            78.0,
+            78.0,
+            (world_rect.get_width() - 156.0).max(200.0),
+            (world_rect.get_height() - 156.0).max(200.0),
         );
         let mut world: GameWorld = GameWorld::with_capacity(256);
         let center: Point = Point::new(world_rect.get_width() * 0.5, world_rect.get_height() * 0.5);
@@ -4110,10 +4111,10 @@ impl DemoPhysicsScene {
             )));
         }
         let pillars: [(f32, f32); 4] = [
-            (280.0, 200.0),
-            (860.0, 200.0),
-            (280.0, 470.0),
-            (860.0, 470.0),
+            (368.0, 224.0),
+            (784.0, 224.0),
+            (368.0, 448.0),
+            (784.0, 448.0),
         ];
         for (px, py) in pillars.into_iter() {
             let pid: EntityId = world.spawn(EntityTag::Obstacle, Point::new(px, py));
@@ -4133,6 +4134,34 @@ impl DemoPhysicsScene {
                     Color::hex(0x6366F1),
                     2,
                     8.0,
+                    true,
+                )));
+            }
+        }
+        let bumper_specs: [(f32, f32, f32, f32); 4] = [
+            (464.0, 266.0, 58.0, -44.0),
+            (688.0, 266.0, -52.0, 48.0),
+            (464.0, 406.0, 46.0, 54.0),
+            (688.0, 406.0, -60.0, -38.0),
+        ];
+        for (bx, by, bvx, bvy) in bumper_specs.into_iter() {
+            let bid: EntityId = world.spawn(EntityTag::Pickup, Point::new(bx, by));
+            if let Some(orb) = world.get_entity_mut(bid) {
+                orb.set_velocity(Velocity2D::new(bvx, bvy, 2.2));
+                orb.set_body(Some(RigidBody2D::dynamic(0.9, 0.98, 0.02)));
+                orb.set_collider(Some(Collider2D::circle(
+                    11.0,
+                    COLLISION_LAYER_ENEMY,
+                    COLLISION_LAYER_ALL,
+                    false,
+                )));
+                orb.set_sprite(Some(Sprite2D::new(
+                    EntityVisualShape::Circle,
+                    Size::new(22.0, 22.0),
+                    Color::hex(0xA855F7),
+                    Color::hex(0xE9D5FF),
+                    5,
+                    0.0,
                     true,
                 )));
             }
@@ -4164,12 +4193,469 @@ impl DemoPhysicsScene {
             last_sampled_tick: u64::MAX,
             last_sampled_alpha_milli: i32::MIN,
             cached_interp: None,
+            shockwaves: [(0.0, 0.0, 0.0, 0.0); 8],
         };
         scene.spawn_enemy_wave(8);
+        let mut boot_glow: ParticleEmitterConfig = ParticleEmitterConfig::default();
+        boot_glow
+            .set_min_speed(18.0)
+            .set_max_speed(72.0)
+            .set_min_life(0.65)
+            .set_max_life(1.45)
+            .set_start_size(3.4)
+            .set_start_color(Color::hex(0x38BDF8))
+            .set_end_color(Color::rgba(168, 85, 247, 0));
+        scene.get_mut_particles().emit_burst(center, 22, boot_glow);
+        scene.push_shockwave(center, 14.0);
         let initial_snap: World2DSnapshot =
             World2DSnapshot::capture(scene.get_world(), scene.get_camera(), true, Vec::new());
         scene.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
         scene
+    }
+
+    /// Registers an expanding radial neon shockwave ring at world position `origin` using the fixed-capacity ring pool.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - World-space center of the shockwave ring.
+    /// - `f32` - Initial ring radius in world pixels.
+    fn push_shockwave(&mut self, origin: Point, initial_radius: f32) {
+        let Self { shockwaves, .. } = self;
+        let mut target_slot: usize = 0;
+        let mut lowest_life: f32 = f32::INFINITY;
+        for (slot_idx, slot) in shockwaves.iter().enumerate() {
+            if slot.3 <= 0.001 {
+                target_slot = slot_idx;
+                break;
+            }
+            if slot.3 < lowest_life {
+                lowest_life = slot.3;
+                target_slot = slot_idx;
+            }
+        }
+        shockwaves[target_slot] = (origin.get_x(), origin.get_y(), initial_radius, 1.0);
+    }
+
+    /// Rotates a local offset `(local_x, local_y)` by `(cos_a, sin_a)` around screen `center`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Screen-space center point.
+    /// - `(f32, f32)` - Local offset `(local_x, local_y)` in screen pixels.
+    /// - `(f32, f32)` - Precomputed `(cos_angle, sin_angle)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Point` - Rotated screen-space point.
+    #[must_use]
+    fn rotate_screen_offset(center: Point, offset: (f32, f32), cs: (f32, f32)) -> Point {
+        let (ox, oy): (f32, f32) = offset;
+        let (ca, sa): (f32, f32) = cs;
+        Point::new(
+            center.get_x() + ox * ca - oy * sa,
+            center.get_y() + ox * sa + oy * ca,
+        )
+    }
+
+    /// Renders the illuminated sci-fi tactical deck grid, parallax starfield, radar rings, and neon perimeter walls.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GameRenderContext<'_>` - Active viewport draw surface.
+    /// - `&Camera2D` - Interpolated arena camera.
+    /// - `Size` - Viewport dimensions in logical pixels.
+    /// - `f32` - Continuous arena clock in seconds for subtle pulsing energy conduits.
+    fn render_tactical_arena_floor(
+        &self,
+        ctx: &mut GameRenderContext<'_>,
+        cam: &Camera2D,
+        size: Size,
+        phase_secs: f32,
+    ) {
+        let world_rect: Rect = self.get_tilemap().world_bounds();
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            cam.projection_params(size);
+        let vp_w: f32 = size.get_width();
+        let vp_h: f32 = size.get_height();
+        for star_idx in 0..28u32 {
+            let hx: u32 = star_idx.wrapping_mul(73_856_093) ^ 0x5A17_9C3B;
+            let hy: u32 = star_idx.wrapping_mul(19_349_663) ^ 0x3D91_4F27;
+            let parallax: f32 = 0.22 + ((star_idx & 3) as f32) * 0.12;
+            let raw_sx: f32 = ((hx & 0xFFFF) as f32 / 65535.0) * vp_w - cam_x * parallax * 0.25;
+            let raw_sy: f32 = ((hy & 0xFFFF) as f32 / 65535.0) * vp_h - cam_y * parallax * 0.25;
+            let sx: f32 = raw_sx.rem_euclid(vp_w.max(1.0));
+            let sy: f32 = raw_sy.rem_euclid(vp_h.max(1.0));
+            let star_rad: f32 = 0.9 + ((star_idx % 3) as f32) * 0.45;
+            let twinkle: f32 = 0.55 + 0.45 * (phase_secs * 2.2 + (star_idx as f32)).sin();
+            let star_alpha: u8 = ((38.0 + 48.0 * twinkle) as u8).min(110);
+            let star_col: Color = if star_idx % 4 == 0 {
+                Color::rgba(56, 189, 248, star_alpha)
+            } else if star_idx % 4 == 1 {
+                Color::rgba(168, 85, 247, star_alpha)
+            } else {
+                Color::rgba(203, 213, 225, star_alpha)
+            };
+            ctx.fill_circle(Point::new(sx, sy), star_rad, star_col);
+        }
+        let inner_x0: f32 = (48.0 - cam_x) * zoom + half_w;
+        let inner_y0: f32 = (48.0 - cam_y) * zoom + half_h;
+        let inner_w: f32 = (world_rect.get_width() - 96.0) * zoom;
+        let inner_h: f32 = (world_rect.get_height() - 96.0) * zoom;
+        ctx.fill_rounded_rect(
+            Rect::new(inner_x0, inner_y0, inner_w, inner_h),
+            Color::hex(0x060C1B),
+            10.0 * zoom,
+        );
+        let center_pt: Point = Point::new(
+            (world_rect.get_width() * 0.5 - cam_x) * zoom + half_w,
+            (world_rect.get_height() * 0.5 - cam_y) * zoom + half_h,
+        );
+        let ring_segs: usize = 32;
+        let ring_step: f32 = (2.0 * PI) / (ring_segs as f32);
+        for &(ring_r_world, ring_col) in [
+            (108.0_f32, Color::rgba(99, 102, 241, 34)),
+            (196.0_f32, Color::rgba(56, 189, 248, 28)),
+        ]
+        .iter()
+        {
+            let rr: f32 = ring_r_world * zoom;
+            for seg in 0..ring_segs {
+                if seg % 4 == 3 {
+                    continue;
+                }
+                let a0: f32 = (seg as f32) * ring_step;
+                let a1: f32 = ((seg + 1) as f32) * ring_step;
+                let p0: Point = Point::new(
+                    center_pt.get_x() + a0.cos() * rr,
+                    center_pt.get_y() + a0.sin() * rr,
+                );
+                let p1: Point = Point::new(
+                    center_pt.get_x() + a1.cos() * rr,
+                    center_pt.get_y() + a1.sin() * rr,
+                );
+                ctx.draw_line(p0, p1, 1.0, ring_col);
+            }
+        }
+        let tick_in: f32 = 96.0 * zoom;
+        let tick_out: f32 = 208.0 * zoom;
+        for &(dx, dy) in [(1.0_f32, 0.0_f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].iter() {
+            ctx.draw_line(
+                Point::new(
+                    center_pt.get_x() + dx * tick_in,
+                    center_pt.get_y() + dy * tick_in,
+                ),
+                Point::new(
+                    center_pt.get_x() + dx * tick_out,
+                    center_pt.get_y() + dy * tick_out,
+                ),
+                1.0,
+                Color::rgba(56, 189, 248, 30),
+            );
+        }
+        let cols: usize = self.get_tilemap().get_columns();
+        let rows: usize = self.get_tilemap().get_rows();
+        let tile_sz: f32 = self.get_tilemap().get_tile_size();
+        for col in 1..cols {
+            let wx: f32 = (col as f32) * tile_sz;
+            let sx: f32 = (wx - cam_x) * zoom + half_w;
+            if sx < -2.0 || sx > vp_w + 2.0 {
+                continue;
+            }
+            let major: bool = col % 2 == 0;
+            let line_col: Color = if major {
+                Color::rgba(56, 189, 248, 28)
+            } else {
+                Color::rgba(30, 58, 138, 22)
+            };
+            ctx.draw_line(
+                Point::new(sx, inner_y0.max(0.0)),
+                Point::new(sx, (inner_y0 + inner_h).min(vp_h)),
+                if major { 1.1 } else { 0.8 },
+                line_col,
+            );
+        }
+        for row in 1..rows {
+            let wy: f32 = (row as f32) * tile_sz;
+            let sy: f32 = (wy - cam_y) * zoom + half_h;
+            if sy < -2.0 || sy > vp_h + 2.0 {
+                continue;
+            }
+            let major: bool = row % 2 == 0;
+            let line_col: Color = if major {
+                Color::rgba(56, 189, 248, 28)
+            } else {
+                Color::rgba(30, 58, 138, 22)
+            };
+            ctx.draw_line(
+                Point::new(inner_x0.max(0.0), sy),
+                Point::new((inner_x0 + inner_w).min(vp_w), sy),
+                if major { 1.1 } else { 0.8 },
+                line_col,
+            );
+        }
+        let pulse: f32 = 0.72 + 0.28 * (phase_secs * 3.1).sin();
+        let node_alpha: u8 = (62.0 * pulse) as u8;
+        for row in (2..rows).step_by(2) {
+            let sy: f32 = ((row as f32) * tile_sz - cam_y) * zoom + half_h;
+            if sy < -4.0 || sy > vp_h + 4.0 {
+                continue;
+            }
+            for col in (2..cols).step_by(2) {
+                let sx: f32 = ((col as f32) * tile_sz - cam_x) * zoom + half_w;
+                if sx < -4.0 || sx > vp_w + 4.0 {
+                    continue;
+                }
+                ctx.fill_circle(
+                    Point::new(sx, sy),
+                    1.8 * zoom,
+                    Color::rgba(56, 189, 248, node_alpha),
+                );
+            }
+        }
+        let wall_x0: f32 = inner_x0.clamp(2.0, vp_w - 4.0);
+        let wall_y0: f32 = inner_y0.clamp(2.0, vp_h - 4.0);
+        let wall_x1: f32 = (inner_x0 + inner_w).clamp(wall_x0 + 2.0, vp_w - 2.0);
+        let wall_y1: f32 = (inner_y0 + inner_h).clamp(wall_y0 + 2.0, vp_h - 2.0);
+        let wall_rect: Rect = Rect::new(wall_x0, wall_y0, wall_x1 - wall_x0, wall_y1 - wall_y0);
+        ctx.stroke_rect(wall_rect, 5.0 * zoom, Color::rgba(56, 189, 248, 48));
+        ctx.stroke_rect(wall_rect, 1.8 * zoom, Color::rgba(125, 211, 252, 225));
+    }
+
+    /// Renders all live interpolated 2D arena entities with layered sci-fi silhouettes, dynamic light halos, engine plumes, and specular highlights.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GameRenderContext<'_>` - Active viewport draw surface.
+    /// - `&World2DSnapshot` - Interpolated snapshot containing live entity poses.
+    /// - `Size` - Viewport dimensions in logical pixels.
+    /// - `f32` - Continuous arena animation clock in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of visible entities drawn.
+    fn render_layered_entities(
+        &self,
+        ctx: &mut GameRenderContext<'_>,
+        snap: &World2DSnapshot,
+        size: Size,
+        phase_secs: f32,
+    ) -> usize {
+        let cam: Camera2D = snap.get_camera();
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
+            cam.projection_params(size);
+        let vp_w: f32 = size.get_width();
+        let vp_h: f32 = size.get_height();
+        let world_ref: &GameWorld = self.get_world();
+        let mut drawn: usize = 0;
+        for pose in snap.get_entities().iter() {
+            if !pose.get_alive() {
+                continue;
+            }
+            let Some(ent) = world_ref.get_entity(pose.get_id()) else {
+                continue;
+            };
+            let tr: EntityTransform = pose.get_transform();
+            let pos: Point = tr.get_position();
+            let center: Point = Point::new(
+                (pos.get_x() - cam_x) * zoom + half_w,
+                (pos.get_y() - cam_y) * zoom + half_h,
+            );
+            let margin: f32 = 64.0 * zoom;
+            if center.get_x() < -margin
+                || center.get_x() > vp_w + margin
+                || center.get_y() < -margin
+                || center.get_y() > vp_h + margin
+            {
+                continue;
+            }
+            drawn += 1;
+            let rot: f32 = tr.get_rotation_rad();
+            let (sa, ca): (f32, f32) = rot.sin_cos();
+            let cs: (f32, f32) = (ca, sa);
+            match ent.get_tag() {
+                EntityTag::Obstacle => {
+                    let s_full: f32 = 52.0 * zoom;
+                    let half_s: f32 = s_full * 0.5;
+                    let pulse: f32 = 0.78 + 0.22 * (phase_secs * 3.2 + pos.get_x() * 0.02).sin();
+                    ctx.fill_circle(center, 46.0 * zoom, Color::rgba(99, 102, 241, 24));
+                    ctx.fill_rounded_rect(
+                        Rect::new(
+                            center.get_x() - half_s + 4.0 * zoom,
+                            center.get_y() - half_s + 5.0 * zoom,
+                            s_full,
+                            s_full,
+                        ),
+                        Color::rgba(2, 6, 23, 175),
+                        9.0 * zoom,
+                    );
+                    ctx.fill_rounded_rect(
+                        Rect::new(
+                            center.get_x() - half_s,
+                            center.get_y() - half_s,
+                            s_full,
+                            s_full,
+                        ),
+                        Color::hex(0x0F172A),
+                        8.0 * zoom,
+                    );
+                    ctx.stroke_rect(
+                        Rect::new(
+                            center.get_x() - half_s,
+                            center.get_y() - half_s,
+                            s_full,
+                            s_full,
+                        ),
+                        1.6 * zoom,
+                        Color::rgba(99, 102, 241, 190),
+                    );
+                    let inner_s: f32 = 34.0 * zoom;
+                    let inner_h: f32 = inner_s * 0.5;
+                    ctx.fill_rounded_rect(
+                        Rect::new(
+                            center.get_x() - inner_h,
+                            center.get_y() - inner_h,
+                            inner_s,
+                            inner_s,
+                        ),
+                        Color::hex(0x1E293B),
+                        5.0 * zoom,
+                    );
+                    ctx.fill_circle(center, 11.5 * zoom * pulse, Color::rgba(56, 189, 248, 52));
+                    ctx.fill_circle(center, 6.2 * zoom, Color::hex(0x818CF8));
+                    ctx.fill_circle(center, 2.8 * zoom, Color::hex(0xE0F2FE));
+                }
+                EntityTag::Pickup => {
+                    let pulse: f32 = 0.85 + 0.15 * (phase_secs * 5.0 + pos.get_x()).sin();
+                    let r_orb: f32 = 11.0 * zoom;
+                    ctx.fill_circle(center, r_orb * 2.4 * pulse, Color::rgba(168, 85, 247, 30));
+                    ctx.fill_circle(center, r_orb * 1.45, Color::rgba(56, 189, 248, 48));
+                    let p_top: Point = Self::rotate_screen_offset(center, (0.0, -r_orb), cs);
+                    let p_right: Point = Self::rotate_screen_offset(center, (r_orb, 0.0), cs);
+                    let p_bot: Point = Self::rotate_screen_offset(center, (0.0, r_orb), cs);
+                    let p_left: Point = Self::rotate_screen_offset(center, (-r_orb, 0.0), cs);
+                    ctx.fill_triangle(p_top, p_right, p_bot, Color::hex(0xC084FC));
+                    ctx.fill_triangle(p_top, p_bot, p_left, Color::hex(0x9333EA));
+                    ctx.fill_circle(center, 4.2 * zoom, Color::hex(0xF5D0FE));
+                    ctx.fill_circle(center, 2.0 * zoom, COLOR_WHITE);
+                }
+                EntityTag::Enemy => {
+                    let is_interceptor: bool = ent
+                        .sprite_component()
+                        .is_some_and(|sp: Sprite2D| sp.get_shape() == EntityVisualShape::Diamond);
+                    let pulse: f32 = 0.82 + 0.18 * (phase_secs * 6.0 + pos.get_y() * 0.05).sin();
+                    let sz: f32 = 15.0 * zoom;
+                    if is_interceptor {
+                        ctx.fill_circle(center, sz * 2.1, Color::rgba(244, 63, 94, 30));
+                        ctx.fill_circle(center, sz * 1.3, Color::rgba(251, 113, 133, 46));
+                        let nose: Point = Self::rotate_screen_offset(center, (sz * 1.35, 0.0), cs);
+                        let wing_l: Point =
+                            Self::rotate_screen_offset(center, (-sz * 0.55, -sz * 1.05), cs);
+                        let wing_r: Point =
+                            Self::rotate_screen_offset(center, (-sz * 0.55, sz * 1.05), cs);
+                        let tail: Point = Self::rotate_screen_offset(center, (-sz * 1.05, 0.0), cs);
+                        ctx.fill_triangle(nose, wing_l, tail, Color::hex(0xE11D48));
+                        ctx.fill_triangle(nose, tail, wing_r, Color::hex(0xFB7185));
+                        let core_f: Point =
+                            Self::rotate_screen_offset(center, (sz * 0.65, 0.0), cs);
+                        let core_l: Point =
+                            Self::rotate_screen_offset(center, (-sz * 0.35, -sz * 0.38), cs);
+                        let core_r: Point =
+                            Self::rotate_screen_offset(center, (-sz * 0.35, sz * 0.38), cs);
+                        ctx.fill_triangle(core_f, core_l, core_r, Color::hex(0x1E1B4B));
+                        ctx.fill_circle(center, 4.4 * zoom * pulse, Color::hex(0xFDE047));
+                        ctx.fill_circle(center, 2.1 * zoom, COLOR_WHITE);
+                    } else {
+                        ctx.fill_circle(center, sz * 2.1, Color::rgba(245, 158, 11, 28));
+                        ctx.fill_circle(center, sz * 1.3, Color::rgba(251, 191, 36, 42));
+                        let spin_rot: f32 = rot + phase_secs * 1.8;
+                        let (sb, cb): (f32, f32) = spin_rot.sin_cos();
+                        let blade_cs: (f32, f32) = (cb, sb);
+                        for blade_idx in 0..4usize {
+                            let angle_off: f32 = (blade_idx as f32) * (PI * 0.5);
+                            let (s_o, c_o): (f32, f32) = angle_off.sin_cos();
+                            let b_cs: (f32, f32) = (
+                                blade_cs.0 * c_o - blade_cs.1 * s_o,
+                                blade_cs.0 * s_o + blade_cs.1 * c_o,
+                            );
+                            let tip: Point =
+                                Self::rotate_screen_offset(center, (sz * 1.28, 0.0), b_cs);
+                            let b_l: Point =
+                                Self::rotate_screen_offset(center, (sz * 0.35, -sz * 0.38), b_cs);
+                            let b_r: Point =
+                                Self::rotate_screen_offset(center, (sz * 0.35, sz * 0.38), b_cs);
+                            ctx.fill_triangle(tip, b_l, b_r, Color::hex(0xD97706));
+                        }
+                        ctx.fill_circle(center, sz * 0.78, Color::hex(0x1E293B));
+                        ctx.fill_circle(center, sz * 0.54, Color::hex(0xF59E0B));
+                        ctx.fill_circle(center, 4.2 * zoom * pulse, Color::hex(0xFEF08A));
+                        ctx.fill_circle(center, 2.0 * zoom, COLOR_WHITE);
+                    }
+                }
+                EntityTag::Projectile => {
+                    let tail: Point = Self::rotate_screen_offset(center, (-16.0 * zoom, 0.0), cs);
+                    ctx.draw_line(tail, center, 5.5 * zoom, Color::rgba(52, 211, 153, 52));
+                    ctx.draw_line(tail, center, 2.4 * zoom, Color::rgba(110, 231, 183, 195));
+                    ctx.fill_circle(center, 9.5 * zoom, Color::rgba(16, 185, 129, 44));
+                    ctx.fill_circle(center, 4.5 * zoom, Color::hex(0x34D399));
+                    ctx.fill_circle(center, 2.3 * zoom, COLOR_WHITE);
+                }
+                EntityTag::Player => {
+                    let s_val: f32 = 16.5 * zoom;
+                    let exhaust_flicker: f32 = 0.84 + 0.28 * (phase_secs * 24.0).sin().abs();
+                    ctx.fill_circle(center, s_val * 1.45, Color::rgba(56, 189, 248, 20));
+                    ctx.fill_circle(center, s_val * 0.92, Color::rgba(14, 165, 233, 34));
+                    for nozzle_y in [-5.4_f32, 5.4_f32] {
+                        let base_l: Point = Self::rotate_screen_offset(
+                            center,
+                            (-s_val * 0.72, (nozzle_y - 2.6) * zoom),
+                            cs,
+                        );
+                        let base_r: Point = Self::rotate_screen_offset(
+                            center,
+                            (-s_val * 0.72, (nozzle_y + 2.6) * zoom),
+                            cs,
+                        );
+                        let tip_out: Point = Self::rotate_screen_offset(
+                            center,
+                            (-s_val * (1.38 + 0.45 * exhaust_flicker), nozzle_y * zoom),
+                            cs,
+                        );
+                        let tip_in: Point = Self::rotate_screen_offset(
+                            center,
+                            (-s_val * (1.05 + 0.25 * exhaust_flicker), nozzle_y * zoom),
+                            cs,
+                        );
+                        ctx.fill_triangle(base_l, base_r, tip_out, Color::rgba(56, 189, 248, 175));
+                        ctx.fill_triangle(base_l, base_r, tip_in, Color::hex(0xE0F2FE));
+                    }
+                    let nose: Point = Self::rotate_screen_offset(center, (s_val * 1.38, 0.0), cs);
+                    let w_l_out: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.92, -s_val * 1.12), cs);
+                    let w_r_out: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.92, s_val * 1.12), cs);
+                    let stern: Point = Self::rotate_screen_offset(center, (-s_val * 0.56, 0.0), cs);
+                    ctx.fill_triangle(nose, w_l_out, stern, Color::hex(0x0284C7));
+                    ctx.fill_triangle(nose, stern, w_r_out, Color::hex(0x38BDF8));
+                    let hull_l: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.68, -s_val * 0.58), cs);
+                    let hull_r: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.68, s_val * 0.58), cs);
+                    ctx.fill_triangle(nose, hull_l, hull_r, Color::hex(0x7DD3FC));
+                    let canopy_f: Point =
+                        Self::rotate_screen_offset(center, (s_val * 0.66, 0.0), cs);
+                    let canopy_l: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.12, -s_val * 0.26), cs);
+                    let canopy_r: Point =
+                        Self::rotate_screen_offset(center, (-s_val * 0.12, s_val * 0.26), cs);
+                    ctx.fill_triangle(canopy_f, canopy_l, canopy_r, Color::hex(0x0F172A));
+                    let glint_pt: Point =
+                        Self::rotate_screen_offset(center, (s_val * 0.30, -s_val * 0.04), cs);
+                    ctx.fill_circle(glint_pt, 2.4 * zoom, Color::hex(0xE0F2FE));
+                }
+                _ => {}
+            }
+        }
+        drawn
     }
 
     /// Spawns `count` patrolling enemy drones around the arena perimeter.
@@ -4185,9 +4671,9 @@ impl DemoPhysicsScene {
         for idx in 0..count {
             let angle: f32 = ((idx as f32) / (count.max(1) as f32)) * 6.283_185_5
                 + (self.get_wave() as f32) * 0.45;
-            let radius: f32 = 220.0 + ((idx % 3) as f32) * 48.0;
-            let sx: f32 = (cx + angle.cos() * radius).clamp(110.0, bounds.get_width() - 110.0);
-            let sy: f32 = (cy + angle.sin() * radius).clamp(110.0, bounds.get_height() - 110.0);
+            let radius: f32 = 138.0 + ((idx % 3) as f32) * 44.0;
+            let sx: f32 = (cx + angle.cos() * radius).clamp(96.0, bounds.get_width() - 96.0);
+            let sy: f32 = (cy + angle.sin() * radius).clamp(96.0, bounds.get_height() - 96.0);
             let speed: f32 = 95.0 + ((idx % 4) as f32) * 28.0;
             let eid: EntityId = self
                 .get_mut_world()
@@ -4337,7 +4823,26 @@ impl GameScene for DemoPhysicsScene {
                 .set_start_color(Color::hex(0x38BDF8))
                 .set_end_color(Color::rgba(56, 189, 248, 0));
             self.get_mut_particles().emit_burst(player_pos, 18, burst);
+            self.push_shockwave(player_pos, 16.0);
             self.get_mut_audio().play(SoundCue::Dash, 0.8, 0.0, 1.0);
+        }
+        if self.get_ticks().is_multiple_of(2) {
+            let stern: Point = Point::new(
+                player_pos.get_x() - aim_angle.cos() * 14.0,
+                player_pos.get_y() - aim_angle.sin() * 14.0,
+            );
+            let mut thruster: ParticleEmitterConfig = ParticleEmitterConfig::default();
+            thruster
+                .set_base_angle(aim_angle + PI)
+                .set_spread_rad(0.38)
+                .set_min_speed(42.0)
+                .set_max_speed(105.0)
+                .set_min_life(0.16)
+                .set_max_life(0.34)
+                .set_start_size(3.2)
+                .set_start_color(Color::hex(0x38BDF8))
+                .set_end_color(Color::rgba(99, 102, 241, 0));
+            self.get_mut_particles().emit_burst(stern, 2, thruster);
         }
         if (fire_pressed || self.get_ticks().is_multiple_of(22)) && fire_cd <= 0.0 {
             self.fire_projectile(player_pos, aim_angle);
@@ -4407,6 +4912,7 @@ impl GameScene for DemoPhysicsScene {
                 camera,
                 particles,
                 audio,
+                shockwaves,
                 ..
             } = self;
             for &(eid, pos, is_enemy) in to_despawn_scratch.iter() {
@@ -4419,11 +4925,23 @@ impl GameScene for DemoPhysicsScene {
                         .set_start_size(5.5)
                         .set_start_color(Color::hex(0xFB7185))
                         .set_end_color(Color::rgba(250, 204, 21, 0));
-                    particles.emit_burst(pos, 22, exp);
+                    particles.emit_burst(pos, 26, exp);
+                    for ring in shockwaves.iter_mut() {
+                        if ring.3 <= 0.001 {
+                            *ring = (pos.get_x(), pos.get_y(), 12.0, 1.0);
+                            break;
+                        }
+                    }
                     audio.play(SoundCue::Explosion, 0.9, 0.0, 0.95);
                 }
             }
             to_despawn_scratch.clear();
+            for ring in shockwaves.iter_mut() {
+                if ring.3 > 0.0 {
+                    ring.2 += 210.0 * dt;
+                    ring.3 = (ring.3 - 2.35 * dt).max(0.0);
+                }
+            }
         }
         if self.get_world().count_by_tag(EntityTag::Enemy) < 3 {
             let next_wave: u32 = self.get_wave().saturating_add(1);
@@ -4477,10 +4995,9 @@ impl GameScene for DemoPhysicsScene {
         self.ensure_initialized();
         let size: Size = ctx.viewport_size();
         if size.get_width() > 32.0 && size.get_height() > 32.0 {
-            let world_rect: Rect = self.get_tilemap().world_bounds();
-            let fit_zoom: f32 = (size.get_width() / world_rect.get_width().max(1.0))
-                .max(size.get_height() / world_rect.get_height().max(1.0))
-                .clamp(1.0, 1.85);
+            let fit_zoom: f32 = (size.get_width() / 860.0)
+                .min(size.get_height() / 620.0)
+                .clamp(0.48, 1.28);
             let vp_changed: bool = size != self.get_viewport_size();
             let zoom_changed: bool = (self.get_camera().get_zoom() - fit_zoom).abs() > 0.001;
             if vp_changed || zoom_changed {
@@ -4497,7 +5014,7 @@ impl GameScene for DemoPhysicsScene {
                 self.set_last_sampled_tick(u64::MAX);
             }
         }
-        ctx.clear(Color::hex(0x020617));
+        ctx.clear(Color::hex(0x030712));
         let alpha_milli: i32 = (alpha.clamp(0.0, 1.0) * 1000.0).round() as i32;
         let cur_ticks: u64 = self.get_ticks();
         let needs_resample: bool = self.get_last_sampled_tick() != cur_ticks
@@ -4542,81 +5059,101 @@ impl GameScene for DemoPhysicsScene {
                 ),
             }
         };
-        ctx.render_tilemap(self.get_tilemap(), &cam);
+        let phase_secs: f32 = ((cur_ticks as f32) + alpha) * (1.0 / 60.0);
+        self.render_tactical_arena_floor(ctx, &cam, size, phase_secs);
         if let Some(player_tr) = interp_player_tr {
             let origin: Point = player_tr.get_position();
             let rot: f32 = player_tr.get_rotation_rad();
             let dir: Point = Point::new(rot.cos(), rot.sin());
-            let end_world: Point = match PhysicsWorld2D::raycast(
+            let (end_world, locked_target): (Point, bool) = match PhysicsWorld2D::raycast(
                 self.get_world(),
                 origin,
                 dir,
                 340.0,
                 COLLISION_LAYER_ENEMY | COLLISION_LAYER_WORLD,
             ) {
-                Some(hit) => hit.get_point(),
-                None => Point::new(
-                    origin.get_x() + dir.get_x() * 340.0,
-                    origin.get_y() + dir.get_y() * 340.0,
+                Some(hit) => (hit.get_point(), true),
+                None => (
+                    Point::new(
+                        origin.get_x() + dir.get_x() * 340.0,
+                        origin.get_y() + dir.get_y() * 340.0,
+                    ),
+                    false,
                 ),
             };
             let s0: Point = cam.world_to_screen(origin, size);
             let s1: Point = cam.world_to_screen(end_world, size);
-            ctx.draw_line(s0, s1, 1.5, Color::rgba(56, 189, 248, 120));
-            ctx.fill_circle(s1, 3.5, Color::hex(0x38BDF8));
+            let beam_outer: Color = if locked_target {
+                Color::rgba(244, 63, 94, 42)
+            } else {
+                Color::rgba(56, 189, 248, 32)
+            };
+            let beam_core: Color = if locked_target {
+                Color::rgba(251, 113, 133, 195)
+            } else {
+                Color::rgba(125, 211, 252, 165)
+            };
+            ctx.draw_line(s0, s1, 5.4, beam_outer);
+            ctx.draw_line(s0, s1, 1.6, beam_core);
+            let ret_r: f32 = if locked_target { 9.5 } else { 5.5 };
+            ctx.fill_circle(s1, ret_r * 1.4, beam_outer);
+            ctx.fill_circle(s1, 3.0, beam_core);
         }
-        let drawn_entities: usize = {
-            let Self {
-                world,
-                cached_interp,
-                ..
-            } = self;
-            match cached_interp.as_ref() {
-                Some(snap) => ctx.render_snapshot_world(world, snap),
-                None => 0,
+        let shockwave_copy: [(f32, f32, f32, f32); 8] = *self.get_shockwaves();
+        let zoom: f32 = cam.get_zoom();
+        for &(wx, wy, rad_w, life) in shockwave_copy.iter() {
+            if life <= 0.01 {
+                continue;
             }
+            let sc: Point = cam.world_to_screen(Point::new(wx, wy), size);
+            let sr: f32 = rad_w * zoom;
+            let ring_alpha: u8 = (life * 92.0).clamp(0.0, 120.0) as u8;
+            ctx.fill_circle(sc, sr, Color::rgba(56, 189, 248, ring_alpha / 3));
+            let segs: usize = 16;
+            let step: f32 = (2.0 * PI) / (segs as f32);
+            for seg in 0..segs {
+                let a0: f32 = (seg as f32) * step;
+                let a1: f32 = ((seg + 1) as f32) * step;
+                let p0: Point = Point::new(sc.get_x() + a0.cos() * sr, sc.get_y() + a0.sin() * sr);
+                let p1: Point = Point::new(sc.get_x() + a1.cos() * sr, sc.get_y() + a1.sin() * sr);
+                ctx.draw_line(p0, p1, 2.0, Color::rgba(125, 211, 252, ring_alpha));
+            }
+        }
+        let drawn_entities: usize = match self.try_get_cached_interp() {
+            Some(snap) => self.render_layered_entities(ctx, snap, size, phase_secs),
+            None => 0,
         };
         let drawn_particles: usize = ctx.render_particles(self.get_particles(), &cam);
         if self.get_show_colliders() {
             ctx.draw_debug_colliders(self.get_world(), &cam);
         }
+        let hud_text: String = format!(
+            "{:.0} FPS · W{} · {} pts · {} Ent · {} Part · DASH",
+            self.get_smoothed_fps().max(60.0),
+            self.get_wave(),
+            self.get_score(),
+            drawn_entities,
+            drawn_particles
+        );
+        let dash_charge: f32 = (1.0 - self.get_dash_cooldown() / 0.45).clamp(0.0, 1.0);
+        let pill_w: f32 =
+            ((hud_text.len() as f32) * 6.8 + 64.0).clamp(245.0, size.get_width() - 20.0);
+        let pill_rect: Rect = Rect::new(10.0, 10.0, pill_w, 26.0);
+        ctx.fill_rounded_rect(pill_rect, Color::rgba(6, 11, 24, 216), 8.0);
+        ctx.stroke_rect(pill_rect, 1.0, Color::rgba(56, 189, 248, 95));
+        let bar_w: f32 = 42.0;
+        let bar_x: f32 = 10.0 + pill_w - bar_w - 10.0;
         ctx.fill_rounded_rect(
-            Rect::new(
-                10.0,
-                10.0,
-                (size.get_width() - 20.0).clamp(180.0, 560.0),
-                28.0,
-            ),
-            Color::rgba(15, 23, 42, 210),
-            6.0,
+            Rect::new(bar_x, 19.0, bar_w, 7.0),
+            Color::rgba(30, 41, 59, 220),
+            3.5,
         );
-        ctx.draw_text(
-            Point::new(18.0, 16.0),
-            format!(
-                "FPS {:.0} | Wave {} | Score {} | Ent {} | Part {} | SFX {}",
-                self.get_smoothed_fps(),
-                self.get_wave(),
-                self.get_score(),
-                drawn_entities,
-                drawn_particles,
-                self.get_audio().get_total_played()
-            ),
-            12.0,
-            Color::hex(0xE2E8F0),
-        );
-        let hint_y: f32 = (size.get_height() - 32.0).max(44.0);
-        let hint_w: f32 = (size.get_width() - 24.0).clamp(180.0, 380.0);
         ctx.fill_rounded_rect(
-            Rect::new(10.0, hint_y, hint_w, 22.0),
-            Color::rgba(15, 23, 42, 200),
-            6.0,
+            Rect::new(bar_x, 19.0, (bar_w * dash_charge).max(3.0), 7.0),
+            Color::hex(0x38BDF8),
+            3.5,
         );
-        ctx.draw_text(
-            Point::new(18.0, hint_y + 4.0),
-            GAME_HUD_CONTROLS_HINT.to_string(),
-            11.0,
-            Color::rgba(226, 232, 240, 235),
-        );
+        ctx.draw_text(Point::new(18.0, 15.5), hud_text, 11.0, Color::hex(0xE2E8F0));
     }
 }
 
@@ -5078,36 +5615,28 @@ impl GameScene for DemoOpenWorld3DScene {
             AntiAliasingMode::Off => HUD_AA_OFF,
         };
         let compact_hud: bool = size.get_width() < 520.0;
+        let render_ms: f32 = self.get_last_render_ms();
+        let rays_k: f32 = (stats.get_rays_traced() as f32) * 0.001;
         let hud_text: String = if compact_hud {
             format!(
-                "{fps:.0} FPS | {:?} {aa_tag} | {}x{} | {} rays",
-                quality.get_preset(),
+                "{fps:.0} FPS · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays",
                 stats.get_render_width(),
                 stats.get_render_height(),
-                stats.get_rays_traced()
             )
         } else {
             format!(
-                "{fps:.0} FPS | {:?} {aa_tag} | RT {:?} | {}x{} | Rays {} | Reproj {} | HiZ {} | Exp {exp_val:.2}",
+                "{fps:.0} FPS · {:?} {aa_tag} · {}x{} · {render_ms:.1}ms · {rays_k:.1}k rays · Reproj {} · Exp {exp_val:.2}",
                 quality.get_preset(),
-                quality.get_ray_tracing(),
                 stats.get_render_width(),
                 stats.get_render_height(),
-                stats.get_rays_traced(),
                 stats.get_probe_reproj_hits(),
-                stats.get_hiz_culled_objects()
             )
         };
-        ctx.fill_rounded_rect(
-            Rect::new(
-                10.0,
-                10.0,
-                (size.get_width() - 20.0).clamp(200.0, 620.0),
-                28.0,
-            ),
-            Color::rgba(9, 13, 24, 210),
-            6.0,
-        );
-        ctx.draw_text(Point::new(18.0, 16.0), hud_text, 11.0, Color::hex(0xE2E8F0));
+        let hud_w: f32 =
+            ((hud_text.len() as f32) * 6.5 + 22.0).clamp(180.0, size.get_width() - 20.0);
+        let hud_rect: Rect = Rect::new(10.0, 10.0, hud_w, 26.0);
+        ctx.fill_rounded_rect(hud_rect, Color::rgba(9, 13, 24, 212), 8.0);
+        ctx.stroke_rect(hud_rect, 1.0, Color::rgba(148, 163, 184, 72));
+        ctx.draw_text(Point::new(18.0, 15.5), hud_text, 10.5, Color::hex(0xE2E8F0));
     }
 }

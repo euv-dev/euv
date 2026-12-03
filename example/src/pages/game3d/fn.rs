@@ -169,6 +169,8 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     { ctrl_fwd }
                     { ctrl_rev }
                     { ctrl_right }
+                }
+                EuvActionRow {
                     EuvButton {
                         label: BTN_GAME3D_CAMERA.to_string()
                         tokens: tokens
