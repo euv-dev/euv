@@ -83,7 +83,158 @@ pub fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
     }
 }
 
-/// Starts a live HTTP, SSE hot-reload, file-watcher, and Dynamic WASM OTA dev server in background threads.
+/// Resolves the active v1 OTA store directory for `config` (defaults to `<out_dir>/.euv-updates`).
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+///
+/// # Returns
+///
+/// - `PathBuf` - Local update store root path.
+#[must_use]
+pub fn resolve_dev_ota_store_dir(config: &DevServerConfig) -> PathBuf {
+    match config.try_get_ota_store_dir() {
+        Some(explicit) => explicit.clone(),
+        None => config.get_out_dir().join(DEV_OTA_STORE_SUBDIR),
+    }
+}
+
+/// Resolves the effective `(project, channel, signing_key)` tuple for `config`, applying sensible dev defaults when empty.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+///
+/// # Returns
+///
+/// - `(String, String, String)` - Non-empty `(project, channel, signing_key)` triple.
+#[must_use]
+pub fn resolve_dev_ota_identity(config: &DevServerConfig) -> (String, String, String) {
+    let project: String = if config.get_ota_project().trim().is_empty() {
+        DEFAULT_DEV_OTA_PROJECT.to_string()
+    } else {
+        config.get_ota_project().trim().to_string()
+    };
+    let channel: String = if config.get_ota_channel().trim().is_empty() {
+        DEFAULT_DEV_OTA_CHANNEL.to_string()
+    } else {
+        config.get_ota_channel().trim().to_string()
+    };
+    let signing_key: String = if config.get_ota_signing_key().trim().is_empty() {
+        OTA_DEV_SIGNING_KEY.to_string()
+    } else {
+        config.get_ota_signing_key().clone()
+    };
+    (project, channel, signing_key)
+}
+
+/// Computes the exact environment variables injected into native/mobile/web child processes launched by `euv dev`.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+/// - `&str` - Bound base HTTP URL of the live dev server.
+///
+/// # Returns
+///
+/// - `Vec<(String, String)>` - Ordered `(key, value)` environment variable pairs.
+#[must_use]
+pub fn build_child_dev_env(config: &DevServerConfig, dev_url: &str) -> Vec<(String, String)> {
+    let mut vars: Vec<(String, String)> = vec![
+        (ENV_DEV_URL.to_string(), dev_url.to_string()),
+        (ENV_HMR_URL.to_string(), format!("{dev_url}{HMR_ENDPOINT}")),
+    ];
+    if config.get_enable_ota() {
+        let (_project, channel, signing_key): (String, String, String) =
+            resolve_dev_ota_identity(config);
+        let cache_dir: PathBuf =
+            resolve_dev_ota_store_dir(config).join(DEV_OTA_CLIENT_CACHE_SUBDIR);
+        vars.push((ENV_EUV_UPDATE_URL.to_string(), dev_url.to_string()));
+        vars.push((ENV_EUV_UPDATE_CHANNEL.to_string(), channel));
+        vars.push((ENV_DEV_UPDATE_SIGNING_KEY.to_string(), signing_key));
+        vars.push((
+            ENV_EUV_UPDATE_CACHE_DIR.to_string(),
+            cache_dir.display().to_string(),
+        ));
+        vars.push((
+            ENV_OTA_MANIFEST_URL.to_string(),
+            format!("{dev_url}{OTA_MANIFEST_ENDPOINT}"),
+        ));
+        vars.push((
+            ENV_OTA_MODULE_URL.to_string(),
+            format!("{dev_url}{OTA_MODULE_ENDPOINT}"),
+        ));
+    }
+    vars
+}
+
+/// Validates, signs, and publishes a `.json` `DynamicNodeSpec`, `.wasm` binary, or Rust widget crate into `store` without restarting the host app.
+///
+/// # Arguments
+///
+/// - `&UpdateStore` - Mounted v1 OTA store.
+/// - `&DevServerConfig` - Active dev server configuration carrying project/channel/route/slot/key metadata.
+/// - `&Path` - Watched `.json`, `.wasm`, `Cargo.toml`, or Rust crate directory path.
+///
+/// # Returns
+///
+/// - `io::Result<PublishReport>` - Atomic publish summary triggering live v1 SSE delivery.
+pub fn push_hot_ota_artifact(
+    store: &UpdateStore,
+    config: &DevServerConfig,
+    artifact_path: &Path,
+) -> io::Result<PublishReport> {
+    let (project, channel, signing_key): (String, String, String) =
+        resolve_dev_ota_identity(config);
+    push_watched_ota_source(
+        store,
+        artifact_path,
+        (&project, &channel),
+        (
+            config.try_get_ota_route().as_deref(),
+            config.try_get_ota_slot().as_deref(),
+        ),
+        config.try_get_package().as_deref(),
+        signing_key.as_bytes(),
+    )
+}
+
+/// Publishes a synthetic signed v1 declarative status release into `store` so dev v1 OTA endpoints are immediately live.
+///
+/// # Arguments
+///
+/// - `&UpdateStore` - Mounted v1 OTA store.
+/// - `&DevServerConfig` - Active dev server configuration.
+/// - `&str` - Status card heading text.
+///
+/// # Returns
+///
+/// - `io::Result<PublishReport>` - Atomic publish summary.
+fn publish_dev_status_v1_release(
+    store: &UpdateStore,
+    config: &DevServerConfig,
+    title: &str,
+) -> io::Result<PublishReport> {
+    let (project, channel, signing_key): (String, String, String) =
+        resolve_dev_ota_identity(config);
+    let card: DynamicNodeSpec = DynamicNodeSpec::column()
+        .child(DynamicNodeSpec::text(title.to_string()))
+        .child(DynamicNodeSpec::text(DEV_OTA_INITIAL_BODY.to_string()));
+    let json_bytes: Vec<u8> = to_string_pretty(&card)
+        .map(String::into_bytes)
+        .map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
+    store.publish_artifact_direct(
+        &project,
+        &channel,
+        config.try_get_ota_route().as_deref(),
+        config.try_get_ota_slot().as_deref(),
+        &json_bytes,
+        signing_key.as_bytes(),
+    )
+}
+
+/// Starts a live HTTP, SSE hot-reload, debounced file-watcher, and real v1 OTA dev server in background threads.
 ///
 /// # Arguments
 ///
@@ -93,6 +244,23 @@ pub fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
 ///
 /// - `io::Result<DevServerHandle>` - Running server handle or startup error.
 pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> {
+    start_dev_server_with_hook(config, None)
+}
+
+/// Starts a live hot-reload dev server with an optional pluggable ecosystem rebuild hook.
+///
+/// # Arguments
+///
+/// - `DevServerConfig` - Full dev server configuration.
+/// - `Option<DevRebuildHook>` - Optional rebuild callback for `harmony`/`wearable`/`miniapp`/`quickapp` targets.
+///
+/// # Returns
+///
+/// - `io::Result<DevServerHandle>` - Running server handle or startup error.
+pub fn start_dev_server_with_hook(
+    config: DevServerConfig,
+    rebuild_hook: Option<DevRebuildHook>,
+) -> io::Result<DevServerHandle> {
     let is_process_target: bool = matches!(
         config.get_target(),
         DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli
@@ -110,7 +278,11 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
             MODE_LABEL_DOCS.to_string()
         }
         DevTargetArg::Web => {
-            rebuild_web_dev_bundle(&config)?;
+            if let Some(hook) = rebuild_hook.as_ref() {
+                let _: String = hook(&config, &[])?;
+            } else {
+                rebuild_web_dev_bundle(&config)?;
+            }
             MODE_LABEL_WEB.to_string()
         }
         DevTargetArg::Native => MODE_LABEL_NATIVE.to_string(),
@@ -121,6 +293,22 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
         DevTargetArg::Miniapp => MODE_LABEL_MINIAPP.to_string(),
         DevTargetArg::Quickapp => MODE_LABEL_QUICKAPP.to_string(),
     };
+    let (ota_project, ota_channel, _signing_key): (String, String, String) =
+        resolve_dev_ota_identity(&config);
+    let ota_store_dir: PathBuf = resolve_dev_ota_store_dir(&config);
+    let mut ota_store: UpdateStore = UpdateStore::new(ota_store_dir);
+    let _: &mut UpdateStore = ota_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
+    if config.get_enable_ota() {
+        ota_store.init_layout()?;
+        if let Some(watch_path) = config.try_get_watch_ota_path()
+            && watch_path.exists()
+        {
+            let _: PublishReport = push_hot_ota_artifact(&ota_store, &config, watch_path)?;
+        } else {
+            let _: io::Result<PublishReport> =
+                publish_dev_status_v1_release(&ota_store, &config, OTA_INITIAL_TITLE);
+        }
+    }
     let initial_ota: OtaBundleState = build_dev_ota_state(1, OTA_INITIAL_TITLE, Vec::new());
     let hub: Arc<HmrHub> = Arc::new(HmrHub::new(initial_ota));
     let bind_addr: String = format!("{}:{}", config.get_host(), config.get_port());
@@ -131,6 +319,9 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
         out_dir: config.get_out_dir().clone(),
         base_url: config.get_base_url().clone(),
         enable_ota: config.get_enable_ota(),
+        coop_coep: config.get_coop_coep(),
+        spa_fallback: config.get_spa_fallback(),
+        ota_store: ota_store.clone(),
         hub: Arc::clone(&hub),
     };
     let http_thread: JoinHandle<()> = thread::spawn(move || {
@@ -138,15 +329,19 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
     });
     let watch_hub: Arc<HmrHub> = Arc::clone(&hub);
     let watch_cfg: DevServerConfig = config.clone();
+    let watch_store: UpdateStore = ota_store.clone();
     let dev_url: String = format!("http://{address}");
     let watch_thread: JoinHandle<()> = thread::spawn(move || {
-        run_watch_rebuild_loop(watch_cfg, dev_url, watch_hub);
+        run_watch_rebuild_loop(watch_cfg, dev_url, watch_store, watch_hub, rebuild_hook);
     });
     Ok(DevServerHandle {
         address,
         out_dir: config.get_out_dir().clone(),
         mode: mode_label,
         page_count: initial_pages,
+        ota_store,
+        ota_project,
+        ota_channel,
         hub,
         http_thread: Some(http_thread),
         watch_thread: Some(watch_thread),
@@ -163,20 +358,41 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
 ///
 /// - `io::Result<DevServerReport>` - Server startup summary report or I/O error.
 pub fn run_dev_blocking(config: DevServerConfig) -> io::Result<DevServerReport> {
+    run_dev_blocking_with_hook(config, None)
+}
+
+/// Starts the dev server with an optional ecosystem rebuild hook and serves continuously unless `once=true`.
+///
+/// # Arguments
+///
+/// - `DevServerConfig` - Dev server configuration.
+/// - `Option<DevRebuildHook>` - Optional pluggable ecosystem rebuild callback.
+///
+/// # Returns
+///
+/// - `io::Result<DevServerReport>` - Server startup summary report or I/O error.
+pub fn run_dev_blocking_with_hook(
+    config: DevServerConfig,
+    rebuild_hook: Option<DevRebuildHook>,
+) -> io::Result<DevServerReport> {
     let once: bool = config.get_once();
-    let mut handle: DevServerHandle = start_dev_server(config)?;
+    let mut handle: DevServerHandle = start_dev_server_with_hook(config, rebuild_hook)?;
     let report: DevServerReport = handle.report();
     if once {
         handle.shutdown();
         return Ok(report);
     }
     eprintln!(
-        "[euv-dev] mode={} url={} hmr={} ota={}",
+        "[euv-dev] mode={} url={} hmr={} ota_v1={} health={}",
         report.get_mode(),
         report.get_url(),
         report.get_hmr_url(),
-        report.get_ota_manifest_url()
+        report.get_v1_manifest_url(),
+        report.get_health_url()
     );
+    for lan_url in report.get_lan_urls().iter() {
+        eprintln!("[euv-dev] lan={lan_url}");
+    }
     while handle.hub.is_running() {
         thread::sleep(Duration::from_millis(250));
     }
@@ -231,14 +447,22 @@ fn run_http_accept_loop(listener: TcpListener, ctx: HttpServeContext) {
     }
 }
 
-/// Runs the recursive file watcher loop rebuilding docs, web bundles, or native binaries on file changes.
+/// Runs the debounced recursive file watcher loop rebuilding docs, web bundles, ecosystem bundles, v1 OTA artifacts, or native binaries via build-before-swap.
 ///
 /// # Arguments
 ///
 /// - `DevServerConfig` - Active dev server configuration.
 /// - `String` - Base HTTP URL of the active dev server forwarded to native child processes.
+/// - `UpdateStore` - Mounted v1 OTA update store.
 /// - `Arc<HmrHub>` - Shared HMR and OTA hub.
-fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<HmrHub>) {
+/// - `Option<DevRebuildHook>` - Optional pluggable ecosystem rebuild callback.
+fn run_watch_rebuild_loop(
+    config: DevServerConfig,
+    dev_url: String,
+    ota_store: UpdateStore,
+    hub: Arc<HmrHub>,
+    rebuild_hook: Option<DevRebuildHook>,
+) {
     let allowed_exts: &[&str] = match config.get_target() {
         DevTargetArg::Docs => &WATCH_EXTS_DOCS,
         _ => &WATCH_EXTS_CODE,
@@ -255,28 +479,84 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
     let mut prev_snap: WatchSnapshot =
         WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
             .unwrap_or_default();
-    let mut native_child: Option<Child> = if is_process_target && !config.get_once() {
-        spawn_native_app_child(&config, &dev_url).ok()
-    } else {
-        None
-    };
-    let poll_dur: Duration = Duration::from_millis(config.get_poll_ms().clamp(50, 5000));
+    let mut prev_ota_stamp: String = config
+        .try_get_watch_ota_path()
+        .as_deref()
+        .map(compute_ota_artifact_stamp)
+        .unwrap_or_default();
+    let mut child_guard: ChildProcessGuard = ChildProcessGuard::default();
+    let mut swap_ctrl: BuildBeforeSwapController = BuildBeforeSwapController::default();
+    if is_process_target
+        && !config.get_once()
+        && let Ok(initial_child) = spawn_native_app_child(&config, &dev_url)
+    {
+        child_guard.replace(initial_child);
+        swap_ctrl.mark_initial_launched();
+    }
+    let mut debouncer: DebouncedWatcher = DebouncedWatcher::new(config.get_debounce_ms());
+    let base_poll_ms: u64 = config.get_poll_ms().clamp(25, 5000);
+    let settle_poll_ms: u64 = base_poll_ms.min(30);
     while hub.is_running() {
-        thread::sleep(poll_dur);
+        let sleep_ms: u64 = if debouncer.has_pending() {
+            settle_poll_ms
+        } else {
+            base_poll_ms
+        };
+        thread::sleep(Duration::from_millis(sleep_ms));
         if !hub.is_running() {
             break;
         }
-        let Ok(next_snap) =
+        if config.get_enable_ota()
+            && let Some(watch_ota_path) = config.try_get_watch_ota_path()
+            && watch_ota_path.exists()
+        {
+            let next_ota_stamp: String = compute_ota_artifact_stamp(watch_ota_path);
+            if next_ota_stamp != prev_ota_stamp {
+                prev_ota_stamp = next_ota_stamp;
+                let changed_ota: Vec<String> = vec![watch_ota_path.display().to_string()];
+                match push_hot_ota_artifact(&ota_store, &config, watch_ota_path) {
+                    Ok(pub_report) => {
+                        let next_ver: u64 = hub.revision() + 1;
+                        let ota_title: String = format!(
+                            "Hot OTA v{} (seq {})",
+                            next_ver,
+                            pub_report.get_to_release()
+                        );
+                        hub.set_ota_state(build_dev_ota_state(
+                            next_ver,
+                            &ota_title,
+                            changed_ota.clone(),
+                        ));
+                        let _: u64 = hub.publish(
+                            HmrEventKind::OtaUpdate,
+                            format!("{MSG_HOT_OTA_PUSHED} (seq={})", pub_report.get_to_release()),
+                            changed_ota,
+                        );
+                    }
+                    Err(err) => {
+                        let _: u64 =
+                            hub.publish(HmrEventKind::BuildError, err.to_string(), changed_ota);
+                    }
+                }
+                if config.get_hot_ota() {
+                    continue;
+                }
+            }
+        }
+        let now: Instant = Instant::now();
+        if let Ok(next_snap) =
             WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
-        else {
+        {
+            let changes: FileChangeSet = prev_snap.diff(&next_snap);
+            if !changes.is_empty() {
+                prev_snap = next_snap;
+                debouncer.record_changes(changes, now);
+            }
+        }
+        let Some(flushed) = debouncer.flush_ready(now) else {
             continue;
         };
-        let changes: FileChangeSet = prev_snap.diff(&next_snap);
-        if changes.is_empty() {
-            continue;
-        }
-        prev_snap = next_snap;
-        let changed_files: Vec<String> = changes.all_paths();
+        let changed_files: Vec<String> = flushed.all_paths();
         match config.get_target() {
             DevTargetArg::Docs => {
                 let docs_opts: DocsBuildOptions = docs_options_for_dev(&config);
@@ -288,6 +568,8 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
                                 "Docs Hot Update v{next_ver} ({} pages)",
                                 report.get_page_count()
                             );
+                            let _: io::Result<PublishReport> =
+                                publish_dev_status_v1_release(&ota_store, &config, &ota_title);
                             hub.set_ota_state(build_dev_ota_state(
                                 next_ver,
                                 &ota_title,
@@ -306,39 +588,88 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
                     }
                 }
             }
-            DevTargetArg::Web => match rebuild_web_dev_bundle(&config) {
-                Ok(()) => {
-                    let next_ver: u64 = hub.revision() + 1;
-                    if config.get_enable_ota() {
-                        let ota_title: String = format!("Web WASM Hot Update v{next_ver}");
-                        hub.set_ota_state(build_dev_ota_state(
-                            next_ver,
-                            &ota_title,
-                            changed_files.clone(),
-                        ));
+            DevTargetArg::Web => {
+                let rebuild_result: io::Result<String> = match rebuild_hook.as_ref() {
+                    Some(hook) => hook(&config, &changed_files),
+                    None => {
+                        rebuild_web_dev_bundle(&config).map(|_: ()| MSG_WEB_REBUILT.to_string())
                     }
-                    let _: u64 = hub.publish(
-                        HmrEventKind::Reload,
-                        MSG_WEB_REBUILT.to_string(),
-                        changed_files,
-                    );
+                };
+                match rebuild_result {
+                    Ok(summary) => {
+                        let next_ver: u64 = hub.revision() + 1;
+                        if config.get_enable_ota() {
+                            let ota_title: String = format!("Web WASM Hot Update v{next_ver}");
+                            let _: io::Result<PublishReport> =
+                                publish_dev_status_v1_release(&ota_store, &config, &ota_title);
+                            hub.set_ota_state(build_dev_ota_state(
+                                next_ver,
+                                &ota_title,
+                                changed_files.clone(),
+                            ));
+                        }
+                        let _: u64 = hub.publish(HmrEventKind::Reload, summary, changed_files);
+                    }
+                    Err(err) => {
+                        let _: u64 =
+                            hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
+                    }
                 }
-                Err(err) => {
-                    let _: u64 =
-                        hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
-                }
-            },
+            }
             DevTargetArg::Native | DevTargetArg::Tui | DevTargetArg::Cli => {
-                if let Some(mut old_child) = native_child.take() {
-                    drop(old_child.kill());
-                    drop(old_child.wait());
+                if config.get_hot_ota()
+                    && let Some(watch_ota_path) = config.try_get_watch_ota_path()
+                    && watch_ota_path.exists()
+                {
+                    match push_hot_ota_artifact(&ota_store, &config, watch_ota_path) {
+                        Ok(pub_report) => {
+                            let next_ver: u64 = hub.revision() + 1;
+                            let ota_title: String = format!(
+                                "Hot OTA v{} (seq {})",
+                                next_ver,
+                                pub_report.get_to_release()
+                            );
+                            hub.set_ota_state(build_dev_ota_state(
+                                next_ver,
+                                &ota_title,
+                                changed_files.clone(),
+                            ));
+                            let _: u64 = hub.publish(
+                                HmrEventKind::OtaUpdate,
+                                format!(
+                                    "{MSG_HOT_OTA_PUSHED} (seq={})",
+                                    pub_report.get_to_release()
+                                ),
+                                changed_files,
+                            );
+                        }
+                        Err(err) => {
+                            let _: u64 = hub.publish(
+                                HmrEventKind::BuildError,
+                                err.to_string(),
+                                changed_files,
+                            );
+                        }
+                    }
+                    continue;
                 }
-                match spawn_native_app_child(&config, &dev_url) {
-                    Ok(child) => {
-                        native_child = Some(child);
+                let outcome: SwapOutcome = swap_ctrl.apply_rebuild(
+                    || build_native_binary_first(&config),
+                    || {},
+                    || {
+                        child_guard.terminate();
+                        let next_child: Child = spawn_native_app_child(&config, &dev_url)?;
+                        child_guard.replace(next_child);
+                        Ok(())
+                    },
+                );
+                match outcome {
+                    SwapOutcome::LaunchedInitial | SwapOutcome::Swapped => {
                         let next_ver: u64 = hub.revision() + 1;
                         if config.get_enable_ota() {
                             let ota_title: String = format!("Native OTA Hot Update v{next_ver}");
+                            let _: io::Result<PublishReport> =
+                                publish_dev_status_v1_release(&ota_store, &config, &ota_title);
                             hub.set_ota_state(build_dev_ota_state(
                                 next_ver,
                                 &ota_title,
@@ -351,9 +682,13 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
                             changed_files,
                         );
                     }
-                    Err(err) => {
-                        let _: u64 =
-                            hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
+                    SwapOutcome::KeptRunningOnError(err_msg) => {
+                        eprintln!("[euv-dev] {MSG_NATIVE_BUILD_FAILED_KEPT}: {err_msg}");
+                        let _: u64 = hub.publish(
+                            HmrEventKind::BuildError,
+                            format!("{MSG_NATIVE_BUILD_FAILED_KEPT}: {err_msg}"),
+                            changed_files,
+                        );
                     }
                 }
             }
@@ -361,31 +696,111 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
             | DevTargetArg::Wearable
             | DevTargetArg::Miniapp
             | DevTargetArg::Quickapp => {
-                let next_ver: u64 = hub.revision() + 1;
-                if config.get_enable_ota() {
-                    let ota_title: String =
-                        format!("{:?} OTA Hot Update v{next_ver}", config.get_target());
-                    hub.set_ota_state(build_dev_ota_state(
-                        next_ver,
-                        &ota_title,
-                        changed_files.clone(),
-                    ));
+                let rebuild_result: io::Result<String> = match rebuild_hook.as_ref() {
+                    Some(hook) => hook(&config, &changed_files),
+                    None => rebuild_ecosystem_dev_target(&config),
+                };
+                match rebuild_result {
+                    Ok(summary) => {
+                        let next_ver: u64 = hub.revision() + 1;
+                        if config.get_enable_ota() {
+                            let ota_title: String =
+                                format!("{:?} OTA Hot Update v{next_ver}", config.get_target());
+                            let _: io::Result<PublishReport> =
+                                publish_dev_status_v1_release(&ota_store, &config, &ota_title);
+                            hub.set_ota_state(build_dev_ota_state(
+                                next_ver,
+                                &ota_title,
+                                changed_files.clone(),
+                            ));
+                        }
+                        let _: u64 = hub.publish(HmrEventKind::OtaUpdate, summary, changed_files);
+                    }
+                    Err(err) => {
+                        let _: u64 =
+                            hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
+                    }
                 }
-                let _: u64 = hub.publish(
-                    HmrEventKind::OtaUpdate,
-                    MSG_NATIVE_RESTARTED.to_string(),
-                    changed_files,
-                );
             }
         }
     }
-    if let Some(mut child) = native_child.take() {
-        drop(child.kill());
-        drop(child.wait());
-    }
+    child_guard.terminate();
 }
 
-/// Rebuilds the WebAssembly bundle into `config.out_dir` and injects the dev SSE hot-reload script.
+/// Computes a fast deterministic fingerprint for a watched OTA file or widget crate directory.
+///
+/// # Arguments
+///
+/// - `&Path` - Watched `.json`, `.wasm`, or crate directory path.
+///
+/// # Returns
+///
+/// - `String` - SHA-256 hex digest representing the watched artifact state.
+fn compute_ota_artifact_stamp(watch_path: &Path) -> String {
+    if watch_path.is_file() {
+        return fs::read(watch_path)
+            .map(|bytes: Vec<u8>| sha256_hex(&bytes))
+            .unwrap_or_default();
+    }
+    let snap: WatchSnapshot = WatchSnapshot::scan(watch_path, &WATCH_EXTS_CODE).unwrap_or_default();
+    let mut acc: String = String::new();
+    for (entry_path, stamp) in snap.get_entries().iter() {
+        acc.push_str(&format!(
+            "{}:{}:{}\n",
+            entry_path.display(),
+            stamp.get_modified_nanos(),
+            stamp.get_size_bytes()
+        ));
+    }
+    sha256_hex(acc.as_bytes())
+}
+
+/// Resolves the crate directory for `package` under `src_dir` so `wasm-pack` compiles the right workspace member.
+///
+/// # Arguments
+///
+/// - `&Path` - Project or workspace root directory.
+/// - `Option<&str>` - Optional `--package` name.
+///
+/// # Returns
+///
+/// - `PathBuf` - Directory containing the target crate's `Cargo.toml`.
+#[must_use]
+pub fn resolve_web_package_dir(src_dir: &Path, package: Option<&str>) -> PathBuf {
+    let Some(pkg_name) = package
+        .map(str::trim)
+        .filter(|name: &&str| !name.is_empty())
+    else {
+        return src_dir.to_path_buf();
+    };
+    let direct: PathBuf = src_dir.join(pkg_name);
+    if direct.join(CARGO_TOML_NAME).is_file() {
+        return direct;
+    }
+    if let Some(short_name) = pkg_name.strip_prefix(PKG_EUV_PREFIX) {
+        let short_dir: PathBuf = src_dir.join(short_name);
+        if short_dir.join(CARGO_TOML_NAME).is_file() {
+            return short_dir;
+        }
+    }
+    let expected_name_line: String = format!("name = \"{pkg_name}\"");
+    if let Ok(entries) = fs::read_dir(src_dir) {
+        for entry_res in entries.flatten() {
+            let candidate: PathBuf = entry_res.path();
+            let manifest: PathBuf = candidate.join(CARGO_TOML_NAME);
+            if candidate.is_dir()
+                && manifest.is_file()
+                && let Ok(contents) = fs::read_to_string(&manifest)
+                && contents.contains(&expected_name_line)
+            {
+                return candidate;
+            }
+        }
+    }
+    src_dir.to_path_buf()
+}
+
+/// Rebuilds the WebAssembly bundle into `config.out_dir` (honoring `--package`) and injects the dev SSE hot-reload + error-overlay script.
 ///
 /// # Arguments
 ///
@@ -396,26 +811,34 @@ fn run_watch_rebuild_loop(config: DevServerConfig, dev_url: String, hub: Arc<Hmr
 /// - `io::Result<()>` - Build result.
 fn rebuild_web_dev_bundle(config: &DevServerConfig) -> io::Result<()> {
     let out_dir: &Path = config.get_out_dir();
+    let crate_dir: PathBuf =
+        resolve_web_package_dir(config.get_src_dir(), config.try_get_package().as_deref());
+    let abs_out_dir: PathBuf = if out_dir.is_absolute() {
+        out_dir.to_path_buf()
+    } else {
+        let cwd: PathBuf = env::current_dir()?;
+        cwd.join(out_dir)
+    };
     let mut wp_args: Vec<String> = vec![
         ARG_BUILD.to_string(),
         ARG_TARGET.to_string(),
         ARG_TARGET_WEB.to_string(),
         ARG_OUT_DIR.to_string(),
-        out_dir.display().to_string(),
+        abs_out_dir.display().to_string(),
     ];
     if config.get_release() {
         wp_args.push(ARG_RELEASE.to_string());
     }
     let output: Output = Command::new(BIN_WASM_PACK)
         .args(&wp_args)
-        .current_dir(config.get_src_dir())
+        .current_dir(&crate_dir)
         .output()?;
     if !output.status.success() {
         let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
         return Err(Error::other(format!("{ERR_STEP_FAILED}: {stderr}")));
     }
-    if out_dir.exists() {
-        let index_path: PathBuf = package_zero_js_web_bundle(out_dir, WEB_BUNDLE_TITLE)?;
+    if abs_out_dir.exists() {
+        let index_path: PathBuf = package_zero_js_web_bundle(&abs_out_dir, WEB_BUNDLE_TITLE)?;
         let html: String = fs::read_to_string(&index_path)?;
         let with_hmr: String = inject_dev_hmr_into_html(&html, HMR_ENDPOINT);
         fs::write(&index_path, with_hmr)?;
@@ -423,92 +846,237 @@ fn rebuild_web_dev_bundle(config: &DevServerConfig) -> io::Result<()> {
     Ok(())
 }
 
-/// Spawns a fresh native `cargo run` child process with live HMR/OTA endpoint env vars.
+/// Maps `DevTargetArg` to the exact `TargetArg` preserved when launching native, TUI, or CLI apps.
 ///
 /// # Arguments
 ///
-/// - `&DevServerConfig` - Active native dev configuration.
+/// - `DevTargetArg` - Active dev pipeline target.
+///
+/// # Returns
+///
+/// - `TargetArg` - Concrete run target (`Native`, `Tui`, or `Cli`).
+#[must_use]
+pub const fn run_target_for_dev(target: DevTargetArg) -> TargetArg {
+    match target {
+        DevTargetArg::Tui => TargetArg::Tui,
+        DevTargetArg::Cli => TargetArg::Cli,
+        DevTargetArg::Web => TargetArg::Web,
+        DevTargetArg::Harmony => TargetArg::Harmony,
+        DevTargetArg::Wearable => TargetArg::Wearable,
+        DevTargetArg::Miniapp => TargetArg::Wechat,
+        DevTargetArg::Quickapp => TargetArg::Quickapp,
+        DevTargetArg::Native | DevTargetArg::Docs => TargetArg::Native,
+    }
+}
+
+/// Compiles the native/TUI/CLI binary via `cargo build` BEFORE terminating the active running process.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev configuration.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` when compilation succeeds; error carrying compiler stderr otherwise.
+fn build_native_binary_first(config: &DevServerConfig) -> io::Result<()> {
+    let mut args: Vec<String> = vec![ARG_BUILD.to_string()];
+    if let Some(pkg) = config.try_get_package() {
+        args.push(ARG_PACKAGE.to_string());
+        args.push(pkg.clone());
+    }
+    if config.get_release() {
+        args.push(ARG_RELEASE.to_string());
+    }
+    let output: Output = Command::new(BIN_CARGO)
+        .args(&args)
+        .current_dir(config.get_src_dir())
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+        Err(Error::other(stderr))
+    }
+}
+
+/// Spawns a fresh native/TUI/CLI `cargo run` child process preserving exact target flags, TTY stdio, and v1 OTA env vars.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev configuration.
 /// - `&str` - Base HTTP URL of the active dev server.
 ///
 /// # Returns
 ///
 /// - `io::Result<Child>` - Spawned child process handle or error.
 fn spawn_native_app_child(config: &DevServerConfig, dev_url: &str) -> io::Result<Child> {
+    let run_target: TargetArg = run_target_for_dev(config.get_target());
     let step: BuildStep = resolve_run_step(
-        TargetArg::Native,
+        run_target,
         config.get_render(),
         config.get_release(),
         config.try_get_package().as_deref(),
     );
     let mut cmd: Command = Command::new(step.get_program());
+    let is_terminal_target: bool =
+        matches!(config.get_target(), DevTargetArg::Tui | DevTargetArg::Cli);
     let _: &mut Command = cmd
         .args(step.get_args())
         .current_dir(config.get_src_dir())
-        .stdin(Stdio::null())
-        .env(ENV_DEV_URL, dev_url)
-        .env(ENV_HMR_URL, format!("{dev_url}{HMR_ENDPOINT}"));
-    if config.get_enable_ota() {
-        let _: &mut Command = cmd
-            .env(
-                ENV_OTA_MANIFEST_URL,
-                format!("{dev_url}{OTA_MANIFEST_ENDPOINT}"),
-            )
-            .env(
-                ENV_OTA_MODULE_URL,
-                format!("{dev_url}{OTA_MODULE_ENDPOINT}"),
-            );
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    if is_terminal_target {
+        let _: &mut Command = cmd.stdin(Stdio::inherit());
+    } else {
+        let _: &mut Command = cmd.stdin(Stdio::null());
+    }
+    for (env_key, env_val) in build_child_dev_env(config, dev_url).into_iter() {
+        let _: &mut Command = cmd.env(env_key, env_val);
     }
     cmd.spawn()
 }
 
-/// Handles a single incoming HTTP/1.1 connection for static files, SSE `/__euv_hmr`, or Dynamic WASM OTA.
+/// Executes the real resolved build plan for `harmony`, `wearable`, `miniapp`, or `quickapp` dev targets.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active ecosystem dev configuration.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - Human-readable rebuild summary or build error.
+fn rebuild_ecosystem_dev_target(config: &DevServerConfig) -> io::Result<String> {
+    let target_arg: TargetArg = run_target_for_dev(config.get_target());
+    let plans: Vec<BuildPlan> =
+        resolve_build_plans(target_arg, config.get_render(), config.get_release());
+    for plan in plans.iter() {
+        for step in plan.get_steps().iter() {
+            let output: Output = Command::new(step.get_program())
+                .args(step.get_args())
+                .current_dir(config.get_src_dir())
+                .output()?;
+            if !output.status.success() {
+                let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+                return Err(Error::other(format!(
+                    "{ERR_STEP_FAILED} ({}): {stderr}",
+                    plan.get_target().get_name()
+                )));
+            }
+        }
+    }
+    Ok(format!(
+        "{MSG_ECOSYSTEM_REBUILT} ({:?})",
+        config.get_target()
+    ))
+}
+
+/// Handles a single incoming HTTP/1.1 connection for static files, SPA fallback, SSE `/__euv_hmr`, real v1 OTA endpoints, and legacy OTA shims.
 ///
 /// # Arguments
 ///
 /// - `TcpStream` - Connected client socket.
-/// - `&HttpServeContext` - Output directory, base prefix, OTA gate, and shared HMR hub.
+/// - `&HttpServeContext` - Output directory, base prefix, OTA store, COOP/COEP, SPA fallback, and shared HMR hub.
 fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
     drop(stream.set_nonblocking(false));
     drop(stream.set_read_timeout(Some(Duration::from_secs(3))));
-    let req_line: String = {
+    let (req_line, headers): (String, BTreeMap<String, String>) = {
         let mut reader: BufReader<&TcpStream> = BufReader::new(&stream);
         let mut line: String = String::new();
         if reader.read_line(&mut line).is_err() || line.is_empty() {
             return;
         }
+        let mut hdr_map: BTreeMap<String, String> = BTreeMap::new();
         let mut header_count: usize = 0;
         while header_count < 64 {
             let mut hdr: String = String::new();
             match reader.read_line(&mut hdr) {
                 Ok(0) => break,
                 Ok(_) if hdr == "\r\n" || hdr == "\n" => break,
-                Ok(_) => header_count += 1,
+                Ok(_) => {
+                    if let Some((name, value)) = hdr.split_once(':') {
+                        let _: Option<String> = hdr_map
+                            .insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+                    }
+                    header_count += 1;
+                }
                 Err(_) => break,
             }
         }
-        line
+        (line, hdr_map)
     };
     let mut parts: SplitWhitespace<'_> = req_line.split_whitespace();
     let method: &str = parts.next().unwrap_or("");
     let raw_target: &str = parts.next().unwrap_or("/");
+    let (path_only, query_only): (&str, &str) = match raw_target.split_once('?') {
+        Some((path_part, query_part)) => (path_part, query_part),
+        None => (raw_target, ""),
+    };
+    let hub: &Arc<HmrHub> = ctx.get_hub();
+    if path_only == HMR_ENDPOINT {
+        if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
+            drop(stream.write_all(HTTP_204_OPTIONS_RESP.as_bytes()));
+            drop(stream.flush());
+            return;
+        }
+        serve_sse_stream(stream, hub);
+        return;
+    }
+    if ctx.get_enable_ota()
+        && let Some((project, channel)) = parse_v1_events_path(path_only)
+    {
+        if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
+            drop(stream.write_all(HTTP_204_OPTIONS_RESP.as_bytes()));
+            drop(stream.flush());
+            return;
+        }
+        let last_event_id: Option<u64> = headers
+            .get(HTTP_HDR_LAST_EVENT_ID)
+            .cloned()
+            .or_else(|| extract_query_param(query_only, QUERY_KEY_DEV_LAST_EVENT_ID))
+            .and_then(|raw: String| raw.trim().parse::<u64>().ok());
+        serve_v1_ota_sse_stream(
+            stream,
+            ctx.get_ota_store(),
+            &project,
+            &channel,
+            last_event_id,
+            hub,
+        );
+        return;
+    }
+    if ctx.get_enable_ota() {
+        let if_none_match: Option<&str> = headers.get(HTTP_HDR_IF_NONE_MATCH).map(String::as_str);
+        let range_hdr: Option<&str> = headers.get(HTTP_HDR_RANGE).map(String::as_str);
+        if let Some(ota_resp) = handle_embedded_v1_ota_request(
+            ctx.get_ota_store(),
+            method,
+            raw_target,
+            if_none_match,
+            range_hdr,
+        ) {
+            let head_only: bool = method.eq_ignore_ascii_case(HTTP_METHOD_HEAD);
+            write_embedded_ota_response(&mut stream, &ota_resp, head_only);
+            return;
+        }
+    }
     if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
         drop(stream.write_all(HTTP_204_OPTIONS_RESP.as_bytes()));
         drop(stream.flush());
         return;
     }
     let head_only: bool = method.eq_ignore_ascii_case(HTTP_METHOD_HEAD);
-    let path_only: &str = raw_target.split('?').next().unwrap_or("/");
-    let hub: &Arc<HmrHub> = ctx.get_hub();
-    if path_only == HMR_ENDPOINT {
-        serve_sse_stream(stream, hub);
-        return;
-    }
     if path_only == OTA_MANIFEST_ENDPOINT {
         if ctx.get_enable_ota()
             && let Some(ota) = hub.ota_snapshot()
             && let Ok(json) = to_string_pretty(ota.get_manifest())
         {
-            write_http_response(&mut stream, MIME_JSON, json.as_bytes(), head_only);
+            write_http_response(
+                &mut stream,
+                MIME_JSON,
+                json.as_bytes(),
+                head_only,
+                ctx.get_coop_coep(),
+            );
             return;
         }
         drop(stream.write_all(HTTP_404_RESP.as_bytes()));
@@ -523,6 +1091,7 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
                 MIME_WASM,
                 ota.get_wasm_bytes().as_slice(),
                 head_only,
+                ctx.get_coop_coep(),
             );
             return;
         }
@@ -536,19 +1105,165 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
             }
             None => format!("{{\"revision\":{}}}", hub.revision()),
         };
-        write_http_response(&mut stream, MIME_JSON, payload.as_bytes(), head_only);
+        write_http_response(
+            &mut stream,
+            MIME_JSON,
+            payload.as_bytes(),
+            head_only,
+            ctx.get_coop_coep(),
+        );
         return;
     }
     let decoded_path: String = percent_decode_path(path_only);
     let stripped_path: &str = strip_base_prefix(&decoded_path, ctx.get_base_url());
-    if let Some(file_path) = resolve_static_file(ctx.get_out_dir(), stripped_path)
+    if let Some(file_path) =
+        resolve_static_file_with_spa(ctx.get_out_dir(), stripped_path, ctx.get_spa_fallback())
         && let Ok(bytes) = fs::read(&file_path)
     {
         let mime: &str = mime_type_for_path(&file_path);
-        write_http_response(&mut stream, mime, &bytes, head_only);
+        write_http_response(&mut stream, mime, &bytes, head_only, ctx.get_coop_coep());
         return;
     }
     drop(stream.write_all(HTTP_404_RESP.as_bytes()));
+}
+
+/// Streams real v1 OTA `release.activated` SSE frames with `Last-Event-ID` replay from `ota_store`.
+///
+/// # Arguments
+///
+/// - `TcpStream` - Long-lived SSE client socket.
+/// - `&UpdateStore` - Backing atomic update store.
+/// - `&str` - Logical project identifier.
+/// - `&str` - Release channel name.
+/// - `Option<u64>` - Optional `Last-Event-ID` cursor for replay.
+/// - `&Arc<HmrHub>` - Shared hub coordinating server shutdown.
+fn serve_v1_ota_sse_stream(
+    mut stream: TcpStream,
+    ota_store: &UpdateStore,
+    project: &str,
+    channel: &str,
+    last_event_id: Option<u64>,
+    hub: &Arc<HmrHub>,
+) {
+    if stream.write_all(HTTP_V1_SSE_HEADERS.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+    let mut last_sent_seq: u64 = match last_event_id {
+        Some(cursor) => {
+            let replay: Vec<StoredReleaseEvent> = ota_store
+                .read_events_after(project, channel, cursor)
+                .unwrap_or_default();
+            let mut highest: u64 = cursor;
+            for rec in replay.into_iter() {
+                if let Ok(json) = to_string(rec.get_event()) {
+                    let frame: String = format!(
+                        "id: {}\nevent: {SSE_EVENT_RELEASE_ACTIVATED}\ndata: {json}\n\n",
+                        rec.get_event_id()
+                    );
+                    if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                        return;
+                    }
+                    if rec.get_event_id() > highest {
+                        highest = rec.get_event_id();
+                    }
+                }
+            }
+            highest
+        }
+        None => ota_store
+            .read_channel_pointer(project, channel)
+            .ok()
+            .flatten()
+            .map(|ptr: ChannelPointer| ptr.get_active_release_seq())
+            .unwrap_or(0),
+    };
+    let mut idle_ticks: u32 = 0;
+    while hub.is_running() {
+        thread::sleep(Duration::from_millis(50));
+        if let Ok(events) = ota_store.read_events_after(project, channel, last_sent_seq)
+            && !events.is_empty()
+        {
+            idle_ticks = 0;
+            for rec in events.into_iter() {
+                if let Ok(json) = to_string(rec.get_event()) {
+                    let frame: String = format!(
+                        "id: {}\nevent: {SSE_EVENT_RELEASE_ACTIVATED}\ndata: {json}\n\n",
+                        rec.get_event_id()
+                    );
+                    if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                        return;
+                    }
+                    if rec.get_event_id() > last_sent_seq {
+                        last_sent_seq = rec.get_event_id();
+                    }
+                }
+            }
+        } else {
+            idle_ticks += 1;
+            if idle_ticks >= 100 {
+                idle_ticks = 0;
+                if stream.write_all(SSE_PING_LINE.as_bytes()).is_err() || stream.flush().is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Extracts a single named parameter from a raw HTTP query string.
+///
+/// # Arguments
+///
+/// - `&str` - Query string without leading `?`.
+/// - `&str` - Parameter key name.
+///
+/// # Returns
+///
+/// - `Option<String>` - Parameter value if found.
+fn extract_query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if let Some((param_key, param_val)) = pair.split_once('=')
+            && param_key == key
+        {
+            return Some(param_val.to_string());
+        }
+    }
+    None
+}
+
+/// Serializes an `EmbeddedOtaResponse` onto a raw HTTP/1.1 `TcpStream` with CORS headers.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Client socket.
+/// - `&EmbeddedOtaResponse` - Protocol-level v1 OTA response.
+/// - `bool` - When `true`, suppresses body bytes (`HEAD` or `304`/`204`).
+fn write_embedded_ota_response(
+    stream: &mut TcpStream,
+    resp: &EmbeddedOtaResponse,
+    head_only: bool,
+) {
+    let status_code: u16 = resp.get_status_code();
+    let omit_body: bool = head_only || status_code == 204 || status_code == 304;
+    let body_len: usize = if status_code == 204 || status_code == 304 {
+        0
+    } else {
+        resp.get_body().len()
+    };
+    let mut header_buf: String = format!(
+        "HTTP/1.1 {status_code} {}\r\nContent-Type: {}\r\n{HTTP_EMBEDDED_CORS_BLOCK}",
+        resp.get_status_text(),
+        resp.get_content_type()
+    );
+    for (name, value) in resp.get_headers().iter() {
+        header_buf.push_str(&format!("{name}: {value}\r\n"));
+    }
+    header_buf.push_str(&format!("Content-Length: {body_len}{HTTP_CONN_CLOSE_SEP}"));
+    drop(stream.write_all(header_buf.as_bytes()));
+    if !omit_body && !resp.get_body().is_empty() {
+        drop(stream.write_all(resp.get_body()));
+    }
+    drop(stream.flush());
 }
 
 /// Streams live Server-Sent Events (`event: reload` / `ota` / `error`) whenever `hub` increments revision.
@@ -595,7 +1310,7 @@ fn serve_sse_stream(mut stream: TcpStream, hub: &Arc<HmrHub>) {
     }
 }
 
-/// Writes an HTTP/1.1 200 response with CORS and no-cache headers, omitting the body on `HEAD` requests.
+/// Writes an HTTP/1.1 200 response with CORS, no-cache, and optional COOP/COEP headers, omitting the body on `HEAD` requests.
 ///
 /// # Arguments
 ///
@@ -603,9 +1318,21 @@ fn serve_sse_stream(mut stream: TcpStream, hub: &Arc<HmrHub>) {
 /// - `&str` - Content-Type header value.
 /// - `&[u8]` - Response payload bytes.
 /// - `bool` - When `true`, writes headers only (`HEAD`).
-fn write_http_response(stream: &mut TcpStream, mime: &str, body: &[u8], head_only: bool) {
+/// - `bool` - When `true`, emits `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
+fn write_http_response(
+    stream: &mut TcpStream,
+    mime: &str,
+    body: &[u8],
+    head_only: bool,
+    coop_coep: bool,
+) {
+    let isolation_hdrs: &str = if coop_coep {
+        HTTP_COOP_COEP_HEADERS
+    } else {
+        ""
+    };
     let header: String = format!(
-        "{HTTP_200_PREFIX}{mime}{HTTP_CORS_HEADERS}{}{HTTP_CONN_CLOSE_SEP}",
+        "{HTTP_200_PREFIX}{mime}{HTTP_CORS_HEADERS}{}{isolation_hdrs}{HTTP_CONN_CLOSE_SEP}",
         body.len()
     );
     drop(stream.write_all(header.as_bytes()));
@@ -691,23 +1418,31 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-/// Resolves an HTTP request path safely within `out_dir` supporting clean URLs and `index.html` fallbacks.
+/// Resolves an HTTP request path safely within `out_dir` supporting clean URLs, `index.html`, and optional SPA route fallback.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Served output directory root.
 /// - `&str` - Sanitized URL path component.
+/// - `bool` - When `true`, falls back to `out_dir/index.html` for non-asset client-side routes.
 ///
 /// # Returns
 ///
 /// - `Option<PathBuf>` - Existing file path inside `out_dir`, if found.
-fn resolve_static_file(out_dir: &Path, url_path: &str) -> Option<PathBuf> {
+#[must_use]
+pub fn resolve_static_file_with_spa(
+    out_dir: &Path,
+    url_path: &str,
+    spa_fallback: bool,
+) -> Option<PathBuf> {
     let trimmed: &str = url_path.trim_matches('/');
     let mut safe_rel: PathBuf = PathBuf::new();
+    let mut last_seg: &str = "";
     for seg in trimmed.split('/') {
         if seg.is_empty() || seg == "." || seg == ".." {
             continue;
         }
+        last_seg = seg;
         safe_rel.push(seg);
     }
     if safe_rel.as_os_str().is_empty() {
@@ -726,6 +1461,12 @@ fn resolve_static_file(out_dir: &Path, url_path: &str) -> Option<PathBuf> {
     if html_file.is_file() {
         return Some(html_file);
     }
+    if spa_fallback && !last_seg.contains('.') {
+        let root_idx: PathBuf = out_dir.join(INDEX_HTML_NAME);
+        if root_idx.is_file() {
+            return Some(root_idx);
+        }
+    }
     None
 }
 
@@ -740,22 +1481,23 @@ fn resolve_static_file(out_dir: &Path, url_path: &str) -> Option<PathBuf> {
 /// - `&'static str` - Appropriate MIME type string.
 #[must_use]
 pub fn mime_type_for_path(path: &Path) -> &'static str {
-    let Some(ext) = path
-        .extension()
-        .and_then(|source_val: &OsStr| source_val.to_str())
-    else {
+    let Some(ext) = path.extension().and_then(|ext_os: &OsStr| ext_os.to_str()) else {
         return MIME_OCTET;
     };
     if ext.eq_ignore_ascii_case(EXT_HTML) {
         MIME_HTML
-    } else if ext.eq_ignore_ascii_case(EXT_JSON) {
+    } else if ext.eq_ignore_ascii_case(EXT_JSON) || ext.eq_ignore_ascii_case(EXT_MAP) {
         MIME_JSON
     } else if ext.eq_ignore_ascii_case(EXT_XML) {
         MIME_XML
     } else if ext.eq_ignore_ascii_case(EXT_CSS) {
         MIME_CSS
+    } else if ext.eq_ignore_ascii_case(EXT_JS) || ext.eq_ignore_ascii_case(EXT_MJS) {
+        MIME_JS
     } else if ext.eq_ignore_ascii_case(EXT_WASM) {
         MIME_WASM
+    } else if ext.eq_ignore_ascii_case(EXT_EUVZ) || ext.eq_ignore_ascii_case(EXT_BR) {
+        MIME_OCTET
     } else if ext.eq_ignore_ascii_case(EXT_SVG) {
         MIME_SVG
     } else if ext.eq_ignore_ascii_case(EXT_PNG) {
@@ -764,6 +1506,20 @@ pub fn mime_type_for_path(path: &Path) -> &'static str {
         MIME_JPEG
     } else if ext.eq_ignore_ascii_case(EXT_WEBP) {
         MIME_WEBP
+    } else if ext.eq_ignore_ascii_case(EXT_GIF) {
+        MIME_GIF
+    } else if ext.eq_ignore_ascii_case(EXT_AVIF) {
+        MIME_AVIF
+    } else if ext.eq_ignore_ascii_case(EXT_ICO) {
+        MIME_ICO
+    } else if ext.eq_ignore_ascii_case(EXT_WOFF2) {
+        MIME_WOFF2
+    } else if ext.eq_ignore_ascii_case(EXT_WOFF) {
+        MIME_WOFF
+    } else if ext.eq_ignore_ascii_case(EXT_TTF) {
+        MIME_TTF
+    } else if ext.eq_ignore_ascii_case(EXT_TXT) {
+        MIME_TEXT
     } else {
         MIME_OCTET
     }
@@ -906,7 +1662,7 @@ fn should_skip_watch_dir(name: &str) -> bool {
 /// - `bool` - Whether the file should be watched.
 fn has_allowed_extension(path: &Path, allowed_exts: &[&str]) -> bool {
     path.extension()
-        .and_then(|source_val: &OsStr| source_val.to_str())
+        .and_then(|ext_os: &OsStr| ext_os.to_str())
         .is_some_and(|ext: &str| {
             allowed_exts
                 .iter()
@@ -927,8 +1683,8 @@ fn stamp_from_metadata(meta: &Metadata) -> FileStamp {
     let nanos: u128 = meta
         .modified()
         .ok()
-        .and_then(|blend_factor: SystemTime| blend_factor.duration_since(UNIX_EPOCH).ok())
-        .map(|delta_val: Duration| delta_val.as_nanos())
+        .and_then(|modified_time: SystemTime| modified_time.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed: Duration| elapsed.as_nanos())
         .unwrap_or(0);
     FileStamp::new(nanos, meta.len())
 }

@@ -1,0 +1,24 @@
+<script>
+import device from '@system.device';
+import network from '@system.network';
+
+export default {
+  euvDeviceInfo: null,
+  euvNetworkType: 'wifi',
+  onCreate() {
+    device.getInfo({
+      success: (info) => {
+        this.euvDeviceInfo = info;
+      }
+    });
+    network.subscribe({
+      callback: (status) => {
+        this.euvNetworkType = status && status.type ? status.type : 'unknown';
+      }
+    });
+  },
+  onDestroy() {
+    network.unsubscribe();
+  }
+};
+</script>

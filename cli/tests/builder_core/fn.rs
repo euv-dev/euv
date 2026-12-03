@@ -1,0 +1,439 @@
+use super::*;
+
+fn make_temp_test_dir(tag: &str) -> PathBuf {
+    let nanos: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur: Duration| dur.as_nanos())
+        .unwrap_or(0);
+    let pid: u32 = process::id();
+    let dir: PathBuf = env::temp_dir().join(format!("euv-builder-core-{tag}-{pid}-{nanos}"));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn codecs_round_trip_crc32_adler32_deflate_zlib_and_gzip() {
+    assert_eq!(crc32_bytes(b"123456789"), 0xCBF4_3926);
+    assert_eq!(adler32_bytes(b"Wikipedia"), 0x11E6_0398);
+    let empty_deflated: Vec<u8> = deflate_compress(&[]);
+    assert_eq!(
+        deflate_decompress(&empty_deflated).unwrap(),
+        Vec::<u8>::new()
+    );
+    let repetitive: Vec<u8> = b"euv-native-cross-platform-rust-ui-zero-vdom-".repeat(256);
+    let deflated: Vec<u8> = deflate_compress(&repetitive);
+    assert!(deflated.len() < repetitive.len() / 4);
+    assert_eq!(deflate_decompress(&deflated).unwrap(), repetitive);
+    let zlib_bytes: Vec<u8> = zlib_compress(&repetitive);
+    assert_eq!(zlib_decompress(&zlib_bytes).unwrap(), repetitive);
+    let gzip_bytes: Vec<u8> = gzip_compress(&repetitive);
+    assert_eq!(&gzip_bytes[0..3], &[0x1F, 0x8B, 0x08]);
+    assert_eq!(gzip_decompress(&gzip_bytes).unwrap(), repetitive);
+    let mut pseudo_random: Vec<u8> = Vec::with_capacity(2048);
+    let mut seed: u32 = 0x1234_5678;
+    let mut idx: usize = 0;
+    while idx < 2048 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        pseudo_random.push((seed >> 24) as u8);
+        idx += 1;
+    }
+    let zlib_rand: Vec<u8> = zlib_compress(&pseudo_random);
+    assert_eq!(zlib_decompress(&zlib_rand).unwrap(), pseudo_random);
+    let gzip_rand: Vec<u8> = gzip_compress(&pseudo_random);
+    assert_eq!(gzip_decompress(&gzip_rand).unwrap(), pseudo_random);
+}
+
+#[test]
+fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
+    let brand_png: Vec<u8> = default_brand_logo_png_bytes().unwrap();
+    assert_eq!(
+        &brand_png[0..8],
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+    );
+    let decoded: RgbaImage = decode_png_rgba(&brand_png).unwrap();
+    assert_eq!(decoded.get_width(), 96);
+    assert_eq!(decoded.get_height(), 96);
+    assert_eq!(decoded.get_pixels().len(), 96 * 96 * 4);
+    assert!(
+        decoded
+            .get_pixels()
+            .iter()
+            .any(|byte_val: &u8| *byte_val > 0)
+    );
+    let small: RgbaImage = resize_rgba(&decoded, 48, 48);
+    assert_eq!(small.get_width(), 48);
+    assert_eq!(small.get_height(), 48);
+    let small_png: Vec<u8> = encode_png_rgba(&small);
+    let small_back: RgbaImage = decode_png_rgba(&small_png).unwrap();
+    assert_eq!(small_back.get_width(), 48);
+    assert_eq!(small_back.get_height(), 48);
+    assert_eq!(small_back.get_pixels(), small.get_pixels());
+    let large: RgbaImage = resize_rgba(&decoded, 180, 180);
+    let large_png: Vec<u8> = encode_png_rgba(&large);
+    let large_back: RgbaImage = decode_png_rgba(&large_png).unwrap();
+    assert_eq!(large_back.get_width(), 180);
+    assert_eq!(large_back.get_height(), 180);
+    let ico_bytes: Vec<u8> = encode_ico_from_rgba(&decoded);
+    assert_eq!(&ico_bytes[0..6], &[0, 0, 1, 0, 6, 0]);
+    let expected_dims: [u8; 6] = [16, 32, 48, 64, 128, 0];
+    let expected_sizes: [u32; 6] = [16, 32, 48, 64, 128, 256];
+    let mut frame_idx: usize = 0;
+    while frame_idx < 6 {
+        let dir_off: usize = 6 + frame_idx * 16;
+        assert_eq!(ico_bytes[dir_off], expected_dims[frame_idx]);
+        assert_eq!(ico_bytes[dir_off + 1], expected_dims[frame_idx]);
+        let frame_len: usize = u32::from_le_bytes([
+            ico_bytes[dir_off + 8],
+            ico_bytes[dir_off + 9],
+            ico_bytes[dir_off + 10],
+            ico_bytes[dir_off + 11],
+        ]) as usize;
+        let frame_off: usize = u32::from_le_bytes([
+            ico_bytes[dir_off + 12],
+            ico_bytes[dir_off + 13],
+            ico_bytes[dir_off + 14],
+            ico_bytes[dir_off + 15],
+        ]) as usize;
+        let frame_slice: &[u8] = &ico_bytes[frame_off..frame_off + frame_len];
+        let frame_img: RgbaImage = decode_png_rgba(frame_slice).unwrap();
+        assert_eq!(frame_img.get_width(), expected_sizes[frame_idx]);
+        assert_eq!(frame_img.get_height(), expected_sizes[frame_idx]);
+        frame_idx += 1;
+    }
+    let icns_bytes: Vec<u8> = encode_icns_from_rgba(&decoded);
+    assert_eq!(&icns_bytes[0..4], b"icns");
+    let total_len: usize =
+        u32::from_be_bytes([icns_bytes[4], icns_bytes[5], icns_bytes[6], icns_bytes[7]]) as usize;
+    assert_eq!(total_len, icns_bytes.len());
+    let mut cursor: usize = 8;
+    let mut found_tags: Vec<[u8; 4]> = Vec::new();
+    while cursor < icns_bytes.len() {
+        let tag: [u8; 4] = [
+            icns_bytes[cursor],
+            icns_bytes[cursor + 1],
+            icns_bytes[cursor + 2],
+            icns_bytes[cursor + 3],
+        ];
+        let chunk_len: usize = u32::from_be_bytes([
+            icns_bytes[cursor + 4],
+            icns_bytes[cursor + 5],
+            icns_bytes[cursor + 6],
+            icns_bytes[cursor + 7],
+        ]) as usize;
+        let payload: &[u8] = &icns_bytes[cursor + 8..cursor + chunk_len];
+        assert_eq!(
+            &payload[0..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
+        found_tags.push(tag);
+        cursor += chunk_len;
+    }
+    assert_eq!(found_tags.len(), 7);
+    assert_eq!(found_tags[0], *b"icp4");
+    assert_eq!(found_tags[6], *b"ic10");
+    let temp_dir: PathBuf = make_temp_test_dir("icons");
+    let android_icons: Vec<PathBuf> =
+        write_android_mipmap_icons(&temp_dir.join("res"), None).unwrap();
+    assert_eq!(android_icons.len(), 5);
+    let ios_icons: Vec<PathBuf> = write_ios_bundle_icons(&temp_dir.join("ios"), None).unwrap();
+    assert_eq!(ios_icons.len(), 3);
+    let web_icons: Vec<PathBuf> = write_web_icons(&temp_dir.join("web"), None).unwrap();
+    assert_eq!(web_icons.len(), 5);
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn zip_stored_and_deflate_append_and_tar_gz_structure() {
+    let temp_dir: PathBuf = make_temp_test_dir("archives");
+    let zip_path: PathBuf = temp_dir.join("sample.apk");
+    let dex_bytes: Vec<u8> = b"dex\n035\0".repeat(32);
+    let text_bytes: Vec<u8> = b"euv-compressible-manifest-line\n".repeat(64);
+    let entries: Vec<ZipEntryInput> = vec![
+        ZipEntryInput::new(
+            "classes.dex".to_string(),
+            dex_bytes.clone(),
+            true,
+            ARCHIVE_DEFAULT_FILE_MODE,
+        ),
+        ZipEntryInput::new(
+            "assets/notes.txt".to_string(),
+            text_bytes.clone(),
+            false,
+            ARCHIVE_DEFAULT_FILE_MODE,
+        ),
+    ];
+    let zip_size: u64 = write_zip_entries(&zip_path, &entries).unwrap();
+    assert!(zip_size > 64);
+    let raw_zip: Vec<u8> = fs::read(&zip_path).unwrap();
+    assert_eq!(&raw_zip[0..4], b"PK\x03\x04");
+    let first_method: u16 = u16::from_le_bytes([raw_zip[8], raw_zip[9]]);
+    assert_eq!(first_method, 0);
+    let so_bytes: Vec<u8> = b"\x7fELF-arm64-so-payload".repeat(16);
+    let appended: Vec<ZipEntryInput> = vec![ZipEntryInput::new(
+        "lib/arm64-v8a/libeuv_android_host.so".to_string(),
+        so_bytes.clone(),
+        true,
+        ARCHIVE_EXECUTABLE_FILE_MODE,
+    )];
+    let updated_size: u64 = append_entries_to_zip(&zip_path, &appended).unwrap();
+    assert!(updated_size > zip_size);
+    let updated_raw: Vec<u8> = fs::read(&zip_path).unwrap();
+    let eocd_start: usize = updated_raw.len() - 22;
+    assert_eq!(&updated_raw[eocd_start..eocd_start + 4], b"PK\x05\x06");
+    let total_entries: u16 =
+        u16::from_le_bytes([updated_raw[eocd_start + 10], updated_raw[eocd_start + 11]]);
+    assert_eq!(total_entries, 3);
+    let stage_dir: PathBuf = temp_dir.join("bundle");
+    fs::create_dir_all(stage_dir.join("nested")).unwrap();
+    fs::write(stage_dir.join("Info.plist"), b"<plist/>").unwrap();
+    fs::write(stage_dir.join("nested/data.txt"), b"hello-tar-gz").unwrap();
+    let tgz_path: PathBuf = temp_dir.join("EuvShowcase.tar.gz");
+    let tgz_size: u64 =
+        archive_directory_to_tar_gz(&stage_dir, &tgz_path, Some("EuvShowcase.app")).unwrap();
+    assert!(tgz_size > 32);
+    let gz_raw: Vec<u8> = fs::read(&tgz_path).unwrap();
+    let tar_raw: Vec<u8> = gzip_decompress(&gz_raw).unwrap();
+    assert_eq!(tar_raw.len() % 512, 0);
+    assert_eq!(&tar_raw[257..263], b"ustar\0");
+    let first_name_end: usize = tar_raw[..100]
+        .iter()
+        .position(|byte_val: &u8| *byte_val == 0)
+        .unwrap_or(100);
+    let first_name: &str = from_utf8(&tar_raw[..first_name_end]).unwrap();
+    assert_eq!(first_name, "EuvShowcase.app/Info.plist");
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn release_manifest_writes_verifies_and_detects_tampering() {
+    assert!(is_valid_numeric_semver("0.49.4"));
+    assert!(is_valid_numeric_semver("1.0.0"));
+    assert!(!is_valid_numeric_semver("01.0.0"));
+    assert!(!is_valid_numeric_semver("0.49.4-rc1"));
+    assert!(!is_valid_numeric_semver("1.2"));
+    assert!(is_safe_release_relative_path("index.html"));
+    assert!(is_safe_release_relative_path("assets/logo.png"));
+    assert!(!is_safe_release_relative_path(""));
+    assert!(!is_safe_release_relative_path("../escape.txt"));
+    assert!(!is_safe_release_relative_path("euv-release.json"));
+    assert!(!is_safe_release_relative_path(".nojekyll"));
+    assert!(!is_safe_release_relative_path("bad\\path"));
+    let temp_dir: PathBuf = make_temp_test_dir("manifest");
+    fs::write(temp_dir.join("index.html"), b"<html>ok</html>").unwrap();
+    fs::write(temp_dir.join("app.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    fs::write(temp_dir.join(".nojekyll"), b"").unwrap();
+    let written: ReleaseAssetManifest = write_release_manifest(&temp_dir, "0.49.4").unwrap();
+    assert_eq!(written.get_format(), 1);
+    assert_eq!(written.get_version(), "0.49.4");
+    assert_eq!(written.get_files().len(), 2);
+    assert_eq!(written.get_files()[0].get_path(), "app.wasm");
+    assert_eq!(written.get_files()[1].get_path(), "index.html");
+    let verified: ReleaseAssetManifest =
+        verify_release_manifest(&temp_dir, Some("0.49.4"), &["index.html", "app.wasm"]).unwrap();
+    assert_eq!(verified, written);
+    assert!(verify_release_manifest(&temp_dir, Some("0.50.0"), &["index.html"]).is_err());
+    assert!(verify_release_manifest(&temp_dir, Some("0.49.4"), &["missing.png"]).is_err());
+    fs::write(temp_dir.join("index.html"), b"<html>tampered!</html>").unwrap();
+    assert!(verify_release_manifest(&temp_dir, Some("0.49.4"), &["index.html"]).is_err());
+    fs::write(temp_dir.join("index.html"), b"<html>XX</html>").unwrap();
+    assert!(verify_release_manifest(&temp_dir, Some("0.49.4"), &["index.html"]).is_err());
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn ai_schema_scanner_detects_v1_v2_and_passes_clean_artifacts() {
+    let clean_bytes: &[u8] = b"\0asm\x01\0\0\0release-production-payload";
+    assert_eq!(scan_bytes_for_ai_schema(clean_bytes), (0, 0));
+    let dirty_bytes: &[u8] =
+        b"header euv.ai.schema.v1 middle euv.ai.schema.v2 tail euv.ai.schema.v1";
+    assert_eq!(scan_bytes_for_ai_schema(dirty_bytes), (2, 1));
+    let temp_dir: PathBuf = make_temp_test_dir("ai-scan");
+    let clean_path: PathBuf = temp_dir.join("clean.wasm");
+    let dirty_path: PathBuf = temp_dir.join("dirty.wasm");
+    fs::write(&clean_path, clean_bytes).unwrap();
+    fs::write(&dirty_path, dirty_bytes).unwrap();
+    let clean_report: AiSchemaScanReport = verify_no_ai_schema_leak(&clean_path).unwrap();
+    assert_eq!(clean_report.get_total_matches(), 0);
+    let dirty_report: AiSchemaScanReport = scan_file_for_ai_schema(&dirty_path).unwrap();
+    assert_eq!(dirty_report.get_v1_matches(), 2);
+    assert_eq!(dirty_report.get_v2_matches(), 1);
+    assert_eq!(dirty_report.get_total_matches(), 3);
+    assert!(verify_no_ai_schema_leak(&dirty_path).is_err());
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity() {
+    assert_eq!(normalize_web_asset_base(""), "./");
+    assert_eq!(normalize_web_asset_base("."), "./");
+    assert_eq!(normalize_web_asset_base("./"), "./");
+    assert_eq!(normalize_web_asset_base("/"), "/");
+    assert_eq!(normalize_web_asset_base("/euv"), "/euv/");
+    assert_eq!(normalize_web_asset_base("demo/sub/"), "./demo/sub/");
+    let flags: String = build_web_rustflags(Some("-C opt-level=3"));
+    assert!(flags.contains("-C opt-level=3"));
+    assert!(flags.contains("target-feature=+bulk-memory"));
+    assert!(flags.contains("getrandom_backend=\"wasm_js\""));
+    assert!(flags.contains("target-feature=+simd128"));
+    let temp_dir: PathBuf = make_temp_test_dir("web-pack");
+    fs::write(
+        temp_dir.join("euv_example_bg.wasm"),
+        b"\0asm\x01\0\0\0clean",
+    )
+    .unwrap();
+    let sample_glue: &str = "export async function __wbg_init(module_or_path) {\n  if (typeof module_or_path === 'undefined') {\n    module_or_path = new URL('euv_example_bg.wasm', import.meta.url);\n  }\n}\nexport { initSync };\nexport default __wbg_init;\n";
+    fs::write(temp_dir.join("euv_example.js"), sample_glue).unwrap();
+    fs::write(temp_dir.join("euv_example.d.ts"), b"export {};").unwrap();
+    fs::write(temp_dir.join("package.json"), b"{}").unwrap();
+    let manifest: ReleaseAssetManifest =
+        package_web_bundle_directory(&temp_dir, "Euv Studio", "./", "0.49.4", None, true).unwrap();
+    assert_eq!(manifest.get_version(), "0.49.4");
+    assert!(!temp_dir.join("euv_example.js").exists());
+    assert!(!temp_dir.join("euv_example.d.ts").exists());
+    assert!(!temp_dir.join("package.json").exists());
+    assert!(temp_dir.join(".nojekyll").is_file());
+    assert!(temp_dir.join("favicon.png").is_file());
+    assert!(temp_dir.join("apple-touch-icon.png").is_file());
+    assert!(temp_dir.join("icon-64.png").is_file());
+    assert!(temp_dir.join("icon-180.png").is_file());
+    let index_html: String = fs::read_to_string(temp_dir.join("index.html")).unwrap();
+    let fallback_html: String = fs::read_to_string(temp_dir.join("404.html")).unwrap();
+    assert_eq!(index_html, fallback_html);
+    assert!(index_html.contains("-webkit-tap-highlight-color:transparent"));
+    assert!(index_html.contains("-webkit-touch-callout:none"));
+    assert!(index_html.contains("user-select:none"));
+    assert!(index_html.contains("canvas:focus,canvas:focus-visible{outline:none;}"));
+    assert!(index_html.contains(
+        "<link rel=\"preload\" href=\"./euv_example_bg.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin/>"
+    ));
+    assert!(index_html.contains("'./euv_example_bg.wasm'"));
+    assert!(!index_html.contains("'/euv_example_bg.wasm'"));
+    assert!(!index_html.contains("export default "));
+    assert!(!index_html.contains("export {"));
+    let leaky_dir: PathBuf = make_temp_test_dir("web-leaky");
+    fs::write(
+        leaky_dir.join("euv_example_bg.wasm"),
+        b"\0asm\x01\0\0\0euv.ai.schema.v2",
+    )
+    .unwrap();
+    fs::write(leaky_dir.join("euv_example.js"), sample_glue).unwrap();
+    assert!(
+        package_web_bundle_directory(&leaky_dir, "Euv Studio", "./", "0.49.4", None, true).is_err()
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&leaky_dir);
+}
+
+#[test]
+fn desktop_staging_emits_platform_icons_archives_and_ci_release_names() {
+    assert_eq!(
+        DesktopTargetKind::Macos.default_release_asset_name("0.49.4"),
+        "euv-0.49.4-macos-arm64.tar.gz"
+    );
+    assert_eq!(
+        DesktopTargetKind::Windows.default_release_asset_name("0.49.4"),
+        "euv-0.49.4-windows-x86_64.zip"
+    );
+    assert_eq!(
+        DesktopTargetKind::Linux.default_release_asset_name("0.49.4"),
+        "euv-0.49.4-linux-x86_64.tar.gz"
+    );
+    let temp_dir: PathBuf = make_temp_test_dir("desktop-stage");
+    let fake_app: PathBuf = temp_dir.join("euv-example");
+    let fake_cli: PathBuf = temp_dir.join("euv");
+    fs::write(&fake_app, b"fake-app-binary").unwrap();
+    fs::write(&fake_cli, b"fake-cli-binary").unwrap();
+    let mac_out: PathBuf = temp_dir.join("client-macos");
+    let mac_archive: PathBuf = temp_dir.join("euv-0.49.4-macos-arm64.tar.gz");
+    let (mac_files, mac_icon, mac_arch): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+        stage_desktop_artifacts(
+            DesktopTargetKind::Macos,
+            &[fake_app.clone(), fake_cli.clone()],
+            &mac_out,
+            None,
+            Some(&mac_archive),
+        )
+        .unwrap();
+    assert_eq!(mac_files.len(), 3);
+    assert_eq!(mac_icon, Some(mac_out.join("euv.icns")));
+    assert_eq!(mac_arch, Some(mac_archive.clone()));
+    assert_eq!(&fs::read(mac_out.join("euv.icns")).unwrap()[0..4], b"icns");
+    assert!(mac_archive.is_file());
+    let win_out: PathBuf = temp_dir.join("client-windows");
+    let win_archive: PathBuf = temp_dir.join("euv-0.49.4-windows-x86_64.zip");
+    let (_, win_icon, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+        stage_desktop_artifacts(
+            DesktopTargetKind::Windows,
+            &[fake_app.clone(), fake_cli.clone()],
+            &win_out,
+            None,
+            Some(&win_archive),
+        )
+        .unwrap();
+    assert_eq!(win_icon, Some(win_out.join("euv.ico")));
+    assert_eq!(
+        &fs::read(win_out.join("euv.ico")).unwrap()[0..4],
+        &[0, 0, 1, 0]
+    );
+    assert_eq!(&fs::read(&win_archive).unwrap()[0..4], b"PK\x03\x04");
+    let lin_out: PathBuf = temp_dir.join("client-linux");
+    let (_, lin_icon, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+        stage_desktop_artifacts(DesktopTargetKind::Linux, &[fake_app], &lin_out, None, None)
+            .unwrap();
+    assert_eq!(lin_icon, Some(lin_out.join("euv.png")));
+    let lin_img: RgbaImage = decode_png_rgba(&fs::read(lin_out.join("euv.png")).unwrap()).unwrap();
+    assert_eq!(lin_img.get_width(), 512);
+    assert_eq!(lin_img.get_height(), 512);
+    let cli_out: PathBuf = temp_dir.join("client-cli");
+    let (cli_files, cli_icon, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+        stage_desktop_artifacts(DesktopTargetKind::Cli, &[fake_cli], &cli_out, None, None).unwrap();
+    assert_eq!(cli_files.len(), 1);
+    assert!(cli_icon.is_none());
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn custom_icon_override_and_zip_tar_gz_cross_tool_validity() {
+    let temp_dir: PathBuf = make_temp_test_dir("interop");
+    let custom_rgba: RgbaImage = RgbaImage::new(
+        4,
+        4,
+        vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128, 255, 0, 0, 255, 0,
+            255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0,
+            255, 255, 255, 255, 0, 128, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255,
+            0, 128,
+        ],
+    );
+    let custom_png_path: PathBuf = temp_dir.join("custom.png");
+    fs::write(&custom_png_path, encode_png_rgba(&custom_rgba)).unwrap();
+    let custom_uri: String = resolve_icon_data_uri(Some(&custom_png_path)).unwrap();
+    assert!(custom_uri.starts_with(PNG_DATA_URI_PREFIX));
+    assert_ne!(custom_uri, DEFAULT_BRAND_LOGO_DATA_URI);
+    let resized_path: PathBuf = temp_dir.join("resized-64.png");
+    write_icon_png(&resized_path, 64, Some(&custom_png_path)).unwrap();
+    let resized_img: RgbaImage = decode_png_rgba(&fs::read(&resized_path).unwrap()).unwrap();
+    assert_eq!(resized_img.get_width(), 64);
+    assert_eq!(resized_img.get_height(), 64);
+    let src_dir: PathBuf = temp_dir.join("src_tree");
+    fs::create_dir_all(src_dir.join("sub")).unwrap();
+    fs::write(src_dir.join("hello.txt"), b"hello-euv-archive-".repeat(40)).unwrap();
+    fs::write(src_dir.join("sub/raw.bin"), b"\x00\x01\x02\x03\x04\x05").unwrap();
+    let zip_out: PathBuf = temp_dir.join("out.zip");
+    let tgz_out: PathBuf = temp_dir.join("out.tar.gz");
+    let _: u64 = archive_directory_auto(&src_dir, &zip_out, None).unwrap();
+    let _: u64 = archive_directory_auto(&src_dir, &tgz_out, Some("pkg-root")).unwrap();
+    assert!(archive_directory_auto(&src_dir, &temp_dir.join("bad.rar"), None).is_err());
+    if let Ok(py_out) = Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile, tarfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert sorted(z.namelist())==['hello.txt','sub/raw.bin']; t=tarfile.open(sys.argv[2],'r:gz'); assert sorted(m.name for m in t.getmembers())==['pkg-root/hello.txt','pkg-root/sub/raw.bin']",
+        ])
+        .arg(&zip_out)
+        .arg(&tgz_out)
+        .output()
+    {
+        assert!(py_out.status.success());
+    }
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}

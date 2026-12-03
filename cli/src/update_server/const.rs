@@ -7,6 +7,39 @@ pub const UPDATE_ROUTE_BLOB: &str = "/v1/blobs/{sha256}";
 /// Hyperlane route template streaming minimal `release.activated` SSE notifications with `Last-Event-ID` replay.
 pub const UPDATE_ROUTE_EVENTS: &str = "/v1/projects/{project}/channels/{channel}/events";
 
+/// Hyperlane route serving JSON health and store status diagnostics.
+pub const UPDATE_ROUTE_HEALTHZ: &str = "/healthz";
+
+/// Default local filesystem store root directory used across CLI and `UpdateServerConfig`.
+pub const DEFAULT_UPDATE_STORE_PATH: &str = ".euv-updates";
+
+/// Default project OTA configuration filename written by `euv update init`.
+pub const DEFAULT_OTA_CONFIG_FILE: &str = "euv-ota.json";
+
+/// Default logical project identifier for OTA operations.
+pub const DEFAULT_OTA_PROJECT_NAME: &str = "euv-showcase";
+
+/// Default production release channel name.
+pub const DEFAULT_OTA_PROD_CHANNEL: &str = "prod";
+
+/// Default development release channel name.
+pub const DEFAULT_OTA_DEV_CHANNEL: &str = "dev";
+
+/// Default environment variable name holding the offline HMAC-SHA256 signing secret.
+pub const DEFAULT_OTA_SIGNING_KEY_ENV: &str = "EUV_UPDATE_SIGNING_KEY";
+
+/// Default number of most recent releases retained per channel during `euv update gc`.
+pub const DEFAULT_OTA_GC_KEEP_RELEASES: usize = 5;
+
+/// Default staleness threshold in seconds before an abandoned `writer.lock` is reclaimed.
+pub const DEFAULT_WRITER_LOCK_STALE_SECS: u64 = 120;
+
+/// Bit length of generated HMAC-SHA256 signing secrets.
+pub const OTA_KEYGEN_BIT_LENGTH: usize = 256;
+
+/// Current schema version for `euv-ota.json` project configuration files.
+pub const OTA_CONFIG_SCHEMA_V1: u32 = 1;
+
 /// Default bind host for `euv update serve`.
 pub const DEFAULT_UPDATE_SERVER_HOST: &str = "127.0.0.1";
 
@@ -303,3 +336,243 @@ pub(crate) const UPDATE_SSE_CONNECTED_COMMENT: &str = "connected";
 /// SSE periodic keep-alive heartbeat comment payload.
 #[cfg(feature = "update-server")]
 pub(crate) const UPDATE_SSE_HEARTBEAT_COMMENT: &str = "keep-alive";
+
+/// HTTP header name for conditional `If-None-Match` cache validation.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_IF_NONE_MATCH_LOWER: &str = "if-none-match";
+
+/// Health status string reported by `GET /healthz`.
+pub(crate) const OTA_HEALTH_STATUS_OK: &str = "ok";
+
+/// Severity label for fatal store integrity errors reported by `verify`.
+pub(crate) const OTA_VERIFY_SEVERITY_ERROR: &str = "error";
+
+/// Severity label for non-fatal store warnings reported by `verify`.
+pub(crate) const OTA_VERIFY_SEVERITY_WARN: &str = "warning";
+
+/// Artifact diff classification for newly introduced artifacts.
+pub(crate) const OTA_DIFF_ADDED: &str = "added";
+
+/// Artifact diff classification for removed artifacts.
+pub(crate) const OTA_DIFF_REMOVED: &str = "removed";
+
+/// Artifact diff classification for modified artifacts.
+pub(crate) const OTA_DIFF_CHANGED: &str = "changed";
+
+/// Artifact diff classification for unchanged artifacts.
+pub(crate) const OTA_DIFF_UNCHANGED: &str = "unchanged";
+
+/// Writer lock payload prefix recording the owning process identifier.
+pub(crate) const OTA_LOCK_PID_PREFIX: &str = "pid=";
+
+/// Writer lock payload prefix recording the creation UNIX timestamp.
+pub(crate) const OTA_LOCK_CREATED_PREFIX: &str = "created_unix=";
+
+/// Unix signal probe executable used to check if a lock owner PID is alive.
+#[cfg(unix)]
+pub(crate) const OTA_KILL_BIN: &str = "kill";
+
+/// Unix signal zero flag testing process liveness without delivering a signal.
+#[cfg(unix)]
+pub(crate) const OTA_KILL_SIGNAL_ZERO: &str = "-0";
+
+/// Lowercase diagnostic phrase emitted by `kill -0` when a process no longer exists.
+#[cfg(unix)]
+pub(crate) const OTA_ERR_NO_SUCH_PROCESS: &str = "no such process";
+
+/// Linux procfs root directory used for fast lock owner liveness probing.
+#[cfg(unix)]
+pub(crate) const OTA_PROC_DIR: &str = "/proc";
+
+/// Unix OS CSPRNG device path used for signing key generation.
+#[cfg(unix)]
+pub(crate) const OTA_DEV_URANDOM: &str = "/dev/urandom";
+
+/// Rust target triple for compiled dynamic WASM widget modules.
+pub(crate) const OTA_WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
+
+/// Default relative output directory for compiled dynamic WASM widgets.
+pub(crate) const OTA_BUILD_OUT_SUBDIR: &str = "dist/ota";
+
+/// Fallback output filename when compiling a dynamic WASM widget without an explicit package name.
+pub(crate) const OTA_DEFAULT_WIDGET_FILENAME: &str = "widget.wasm";
+
+/// Cargo manifest filename used to detect Rust dynamic widget crates.
+pub(crate) const OTA_CARGO_MANIFEST_FILE: &str = "Cargo.toml";
+
+/// Cargo target directory override environment variable.
+pub(crate) const OTA_ENV_CARGO_TARGET_DIR: &str = "CARGO_TARGET_DIR";
+
+/// Default Cargo target directory name.
+pub(crate) const OTA_DIR_TARGET: &str = "target";
+
+/// Release profile output directory name.
+pub(crate) const OTA_DIR_RELEASE: &str = "release";
+
+/// Debug profile output directory name.
+pub(crate) const OTA_DIR_DEBUG: &str = "debug";
+
+/// Cargo `--lib` flag passed when building dynamic WASM widget libraries.
+pub(crate) const OTA_CARGO_ARG_LIB: &str = "--lib";
+
+/// File extension for WebAssembly binaries.
+pub(crate) const OTA_EXT_WASM: &str = "wasm";
+
+/// Primary UDP routing probe destination used to discover the host's outbound LAN IPv4 address.
+pub(crate) const OTA_LAN_PROBE_PRIMARY: &str = "8.8.8.8:80";
+
+/// Secondary UDP routing probe destination used as a fallback for LAN IPv4 detection.
+pub(crate) const OTA_LAN_PROBE_FALLBACK: &str = "1.1.1.1:80";
+
+/// Wildcard ephemeral UDP bind address used for LAN interface probing.
+pub(crate) const OTA_LAN_BIND_ANY: &str = "0.0.0.0:0";
+
+/// Wildcard IPv4 bind host token.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_HOST_ALL_INTERFACES: &str = "0.0.0.0";
+
+/// Loopback IPv4 host token.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_HOST_LOCALHOST: &str = "127.0.0.1";
+
+/// Standard HTTP 200 status reason text.
+pub(crate) const OTA_HTTP_STATUS_OK: &str = "OK";
+
+/// Standard HTTP 204 status reason text.
+pub(crate) const OTA_HTTP_STATUS_NO_CONTENT: &str = "No Content";
+
+/// Standard HTTP 206 status reason text.
+pub(crate) const OTA_HTTP_STATUS_PARTIAL: &str = "Partial Content";
+
+/// Standard HTTP 304 status reason text.
+pub(crate) const OTA_HTTP_STATUS_NOT_MODIFIED: &str = "Not Modified";
+
+/// Standard HTTP 400 status reason text.
+pub(crate) const OTA_HTTP_STATUS_BAD_REQUEST: &str = "Bad Request";
+
+/// Standard HTTP 404 status reason text.
+pub(crate) const OTA_HTTP_STATUS_NOT_FOUND: &str = "Not Found";
+
+/// Standard HTTP 405 status reason text.
+pub(crate) const OTA_HTTP_STATUS_METHOD_NOT_ALLOWED: &str = "Method Not Allowed";
+
+/// Standard HTTP 409 status reason text.
+pub(crate) const OTA_HTTP_STATUS_CONFLICT: &str = "Conflict";
+
+/// Standard HTTP 416 status reason text.
+pub(crate) const OTA_HTTP_STATUS_RANGE_INVALID: &str = "Range Not Satisfiable";
+
+/// Title-case `Cache-Control` header name for embedded v1 OTA responses.
+pub(crate) const OTA_HDR_CACHE_CONTROL_TITLE: &str = "Cache-Control";
+
+/// Title-case `ETag` header name for embedded v1 OTA responses.
+pub(crate) const OTA_HDR_ETAG_TITLE: &str = "ETag";
+
+/// Title-case `Accept-Ranges` header name for embedded v1 OTA responses.
+pub(crate) const OTA_HDR_ACCEPT_RANGES_TITLE: &str = "Accept-Ranges";
+
+/// Title-case `Content-Range` header name for embedded v1 OTA responses.
+pub(crate) const OTA_HDR_CONTENT_RANGE_TITLE: &str = "Content-Range";
+
+/// Route prefix identifying embedded v1 blob requests.
+pub(crate) const OTA_PATH_V1_BLOBS_PREFIX: &str = "/v1/blobs/";
+
+/// Route prefix identifying embedded v1 project/channel requests.
+pub(crate) const OTA_PATH_V1_PROJECTS_PREFIX: &str = "/v1/projects/";
+
+/// Route path segment separating project and channel identifiers.
+pub(crate) const OTA_PATH_SEG_CHANNELS: &str = "channels";
+
+/// Route terminal segment identifying manifest endpoints.
+pub(crate) const OTA_PATH_SEG_MANIFEST: &str = "manifest";
+
+/// Route terminal segment identifying SSE event stream endpoints.
+pub(crate) const OTA_PATH_SEG_EVENTS: &str = "events";
+
+/// Uppercase HTTP GET method token.
+pub(crate) const OTA_METHOD_GET: &str = "GET";
+
+/// Uppercase HTTP HEAD method token.
+pub(crate) const OTA_METHOD_HEAD: &str = "HEAD";
+
+/// Uppercase HTTP OPTIONS method token.
+pub(crate) const OTA_METHOD_OPTIONS: &str = "OPTIONS";
+
+/// Error string when Cargo fails compiling a dynamic WASM widget crate.
+pub(crate) const OTA_ERR_BUILD_FAILED: &str = "cargo wasm widget build failed";
+
+/// Error string when no `.wasm` artifact is produced by `euv update build`.
+pub(crate) const OTA_ERR_WASM_NOT_FOUND: &str = "compiled .wasm output artifact not found";
+
+/// Error string when `euv update build --push` is invoked without a signing secret.
+pub(crate) const OTA_ERR_PUSH_KEY_MISSING: &str = "signing key is required when --push is enabled";
+
+/// Error string when a requested release sequence does not exist in the store.
+pub(crate) const OTA_ERR_RELEASE_MISSING: &str =
+    "release manifest not found for requested sequence";
+
+/// Error string when a release manifest has an empty signature field.
+pub(crate) const OTA_ERR_UNSIGNED_MANIFEST: &str = "release manifest signature is empty";
+
+/// Error string when a stored blob's length does not match its manifest metadata.
+pub(crate) const OTA_ERR_SIZE_MISMATCH: &str = "blob byte size mismatch";
+
+/// Error string when a channel pointer's recorded manifest SHA-256 differs from the manifest file.
+pub(crate) const OTA_ERR_MANIFEST_DIGEST_MISMATCH: &str =
+    "channel pointer manifest_sha256 does not match manifest";
+
+/// Error string when a manifest's `rollback_of` sequence does not exist on disk.
+pub(crate) const OTA_ERR_ROLLBACK_TARGET_BROKEN: &str =
+    "rollback_of points to missing historical release";
+
+/// Warning message emitted by `verify` when run without a signing key.
+pub(crate) const OTA_WARN_NO_KEY_VERIFY: &str =
+    "signature verification skipped because no signing key was provided";
+
+/// Cache-Control header value for dynamic embedded v1 OTA responses.
+pub(crate) const OTA_HTTP_CACHE_NO_CACHE: &str = "no-cache";
+
+/// Cache-Control header value for immutable content-addressed embedded blobs.
+pub(crate) const OTA_HTTP_CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
+/// JSON MIME type for embedded v1 OTA responses.
+pub(crate) const OTA_HTTP_MIME_JSON: &str = "application/json; charset=utf-8";
+
+/// Binary octet-stream MIME type for embedded v1 OTA blob responses.
+pub(crate) const OTA_HTTP_MIME_OCTET: &str = "application/octet-stream";
+
+/// Byte-range unit token for embedded v1 OTA responses.
+pub(crate) const OTA_HTTP_RANGE_BYTES: &str = "bytes";
+
+/// JSON error body for embedded HTTP 404 responses.
+pub(crate) const OTA_HTTP_ERR_NOT_FOUND: &str = "{\"error\":\"not_found\"}";
+
+/// JSON error body for embedded HTTP 400 responses.
+pub(crate) const OTA_HTTP_ERR_BAD_REQUEST: &str = "{\"error\":\"bad_request\"}";
+
+/// JSON error body for embedded HTTP 405 responses.
+pub(crate) const OTA_HTTP_ERR_METHOD_NOT_ALLOWED: &str = "{\"error\":\"method_not_allowed\"}";
+
+/// JSON error body for embedded HTTP 416 responses.
+pub(crate) const OTA_HTTP_ERR_RANGE_INVALID: &str = "{\"error\":\"range_not_satisfiable\"}";
+
+/// Query key for protocol version in embedded v1 OTA requests.
+pub(crate) const OTA_HTTP_QUERY_PROTOCOL: &str = "protocol";
+
+/// Query key for host ABI version in embedded v1 OTA requests.
+pub(crate) const OTA_HTTP_QUERY_ABI: &str = "abi";
+
+/// Query key for delivery mode in embedded v1 OTA requests.
+pub(crate) const OTA_HTTP_QUERY_MODE: &str = "mode";
+
+/// Query key for preferred compatibility track in embedded v1 OTA requests.
+pub(crate) const OTA_HTTP_QUERY_TRACK: &str = "track";
+
+/// Wire token identifying Declarative Data delivery mode in embedded v1 OTA requests.
+pub(crate) const OTA_HTTP_MODE_DATA: &str = "declarative_data";
+
+/// Weak ETag prefix stripped during `If-None-Match` comparison.
+pub(crate) const OTA_ETAG_WEAK_PREFIX: &str = "W/";
+
+/// Weak ETag lowercase prefix stripped during `If-None-Match` comparison.
+pub(crate) const OTA_ETAG_WEAK_PREFIX_LOWER: &str = "w/";

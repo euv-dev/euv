@@ -219,3 +219,415 @@ pub struct BlobRouteHook;
 /// Hyperlane `ServerHook` streaming `GET /v1/projects/{project}/channels/{channel}/events` via `hyperlane-plugin-sse`.
 #[cfg(feature = "update-server")]
 pub struct EventsRouteHook;
+
+/// Hyperlane `ServerHook` serving `GET /healthz` JSON health and update store diagnostics.
+#[cfg(feature = "update-server")]
+pub struct HealthRouteHook;
+
+/// JSON health and store status payload emitted by `GET /healthz`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UpdateHealthResponse {
+    /// Health status indicator (`"ok"`).
+    pub(crate) status: String,
+    /// Backing update store root directory path.
+    pub(crate) store_root: String,
+    /// Total content-addressed blobs currently stored in `blobs/sha256/`.
+    #[get(type(copy))]
+    pub(crate) blob_count: usize,
+    /// Total disk bytes occupied by immutable blobs.
+    #[get(type(copy))]
+    pub(crate) blob_total_bytes: u64,
+    /// Total active project/channel pointers discovered.
+    #[get(type(copy))]
+    pub(crate) channel_count: usize,
+    /// Active channel status entries.
+    pub(crate) channels: Vec<ChannelStatusEntry>,
+    /// Whether the update server background watcher is running.
+    #[get(type(copy))]
+    pub(crate) running: bool,
+    /// Current UNIX epoch timestamp in seconds.
+    #[get(type(copy))]
+    pub(crate) timestamp_unix: u64,
+}
+
+/// Generated HMAC-SHA256 signing secret summary emitted by `euv update keygen`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct KeygenReport {
+    /// 64-character lowercase hexadecimal 256-bit signing secret.
+    pub(crate) signing_key: String,
+    /// Target environment variable name (`EUV_UPDATE_SIGNING_KEY`).
+    pub(crate) env_var: String,
+    /// Ready-to-run shell export snippet.
+    pub(crate) export_hint: String,
+    /// Entropy bit length of the generated secret (`256`).
+    #[get(type(copy))]
+    pub(crate) bit_length: usize,
+}
+
+/// Persisted project OTA configuration written to `euv-ota.json` (never stores raw signing secrets).
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaProjectConfig {
+    /// Configuration schema version (`1`).
+    #[get(type(copy))]
+    pub(crate) schema_version: u32,
+    /// Logical project identifier.
+    pub(crate) project: String,
+    /// Default release channel name.
+    pub(crate) channel: String,
+    /// Relative or absolute local update store root path.
+    pub(crate) store_root: String,
+    /// Default update server HTTP base URL.
+    pub(crate) server_url: String,
+    /// Environment variable name holding the offline signing secret.
+    pub(crate) signing_key_env: String,
+}
+
+/// Configuration for initializing an update store and optional `euv-ota.json` project config.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaInitConfig {
+    /// Local update store root directory (default `.euv-updates`).
+    pub(crate) store_root: PathBuf,
+    /// Logical project identifier.
+    pub(crate) project: String,
+    /// Default release channel name.
+    pub(crate) channel: String,
+    /// Optional path where `euv-ota.json` should be written.
+    pub(crate) config_path: Option<PathBuf>,
+    /// Optional explicit signing secret (auto-generated when `None`).
+    pub(crate) signing_key: Option<String>,
+    /// Default update server URL written into `euv-ota.json`.
+    pub(crate) server_url: String,
+}
+
+/// Summary report emitted by `euv update init`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaInitReport {
+    /// Initialized update store root directory path.
+    pub(crate) store_root: String,
+    /// Logical project identifier.
+    pub(crate) project: String,
+    /// Default release channel name.
+    pub(crate) channel: String,
+    /// Path to generated `euv-ota.json`, or empty when omitted.
+    pub(crate) config_file: String,
+    /// Generated or provided 256-bit HMAC-SHA256 signing secret.
+    pub(crate) signing_key: String,
+    /// Environment variable name for the signing secret.
+    pub(crate) signing_key_env: String,
+    /// Subdirectories created or ensured under `store_root`.
+    pub(crate) created_dirs: Vec<String>,
+}
+
+/// Sandbox and ABI verification summary for a dynamic `.wasm` widget binary.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct DynamicWasmValidation {
+    /// Verified `euv_abi_version` return value.
+    #[get(type(copy))]
+    pub(crate) abi_version: u32,
+    /// Sorted list of exported WASM function/memory names.
+    pub(crate) exports: Vec<String>,
+    /// Lowercase SHA-256 hex digest of the `.wasm` bytes.
+    pub(crate) sha256: String,
+    /// Byte length of the verified `.wasm` binary.
+    #[get(type(copy))]
+    pub(crate) size_bytes: u64,
+}
+
+/// Configuration for compiling, validating, and optionally pushing a Rust dynamic WASM widget crate.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaBuildConfig {
+    /// Crate or workspace root directory containing `Cargo.toml`.
+    pub(crate) manifest_dir: PathBuf,
+    /// Optional Cargo package name to build (`--package`).
+    pub(crate) package: Option<String>,
+    /// Optional output file path for the validated `.wasm` artifact.
+    pub(crate) out_path: Option<PathBuf>,
+    /// Whether to compile with `--release` optimization profile.
+    #[get(type(copy))]
+    pub(crate) release: bool,
+    /// Whether to immediately sign and publish the built `.wasm` into `store_root`.
+    #[get(type(copy))]
+    pub(crate) push: bool,
+    /// Local update store root directory used when `push` is enabled.
+    pub(crate) store_root: PathBuf,
+    /// Logical project identifier used when `push` is enabled.
+    pub(crate) project: String,
+    /// Release channel name used when `push` is enabled.
+    pub(crate) channel: String,
+    /// Optional target route path updated when `push` is enabled.
+    pub(crate) route: Option<String>,
+    /// Optional target component slot identifier updated when `push` is enabled.
+    pub(crate) slot: Option<String>,
+    /// Optional signing secret used when `push` is enabled.
+    pub(crate) signing_key: Option<String>,
+}
+
+/// Summary report emitted by `euv update build`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaBuildReport {
+    /// Output filesystem path of the verified `.wasm` widget artifact.
+    pub(crate) wasm_path: String,
+    /// SHA-256 hex digest of the compiled `.wasm` binary.
+    pub(crate) sha256: String,
+    /// Byte length of the compiled `.wasm` binary.
+    #[get(type(copy))]
+    pub(crate) size_bytes: u64,
+    /// Verified host ABI version reported by `euv_abi_version`.
+    #[get(type(copy))]
+    pub(crate) abi_version: u32,
+    /// Sorted list of WASM module exports.
+    pub(crate) exports: Vec<String>,
+    /// Optional publish report when `--push` was enabled.
+    #[new(skip)]
+    pub(crate) pushed: Option<PublishReport>,
+}
+
+/// Configuration for the unified single-command `euv update dev` serve-and-watch loop.
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaDevConfig {
+    /// Local update store root directory.
+    pub(crate) store_root: PathBuf,
+    /// Host bind address (`127.0.0.1` or `0.0.0.0`).
+    pub(crate) host: String,
+    /// TCP listen port (`0` selects an ephemeral port).
+    #[get(type(copy))]
+    pub(crate) port: u16,
+    /// Optional external reverse-proxy base URL.
+    pub(crate) proxy_base: String,
+    /// Logical project identifier.
+    pub(crate) project: String,
+    /// Release channel name (default `"dev"`).
+    pub(crate) channel: String,
+    /// Optional target route path for watched artifacts.
+    pub(crate) route: Option<String>,
+    /// Optional target component slot identifier for watched artifacts.
+    pub(crate) slot: Option<String>,
+    /// Optional watched `.json`, `.wasm`, or Rust widget crate directory path.
+    pub(crate) watch_path: Option<PathBuf>,
+    /// Optional Cargo package name when watching a Rust dynamic widget crate.
+    pub(crate) package: Option<String>,
+    /// Signing secret used for live pushes (auto-generated when empty).
+    pub(crate) signing_key: String,
+    /// SSE keep-alive heartbeat interval in milliseconds.
+    #[get(type(copy))]
+    pub(crate) heartbeat_ms: u64,
+    /// Watcher poll interval in milliseconds.
+    #[get(type(copy))]
+    pub(crate) poll_ms: u64,
+    /// When `true`, performs initial startup/push readiness verification and exits immediately.
+    #[get(type(copy))]
+    pub(crate) once: bool,
+}
+
+/// Machine-readable report emitted by `euv update dev`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaDevReport {
+    /// Backing update store root directory.
+    pub(crate) store_root: String,
+    /// Bound localhost HTTP URL.
+    pub(crate) local_url: String,
+    /// Detected LAN HTTP manifest URLs reachable from mobile devices and emulators.
+    pub(crate) lan_urls: Vec<String>,
+    /// Full manifest URL for the configured project and channel.
+    pub(crate) manifest_url: String,
+    /// Full SSE events URL for the configured project and channel.
+    pub(crate) events_url: String,
+    /// Health endpoint URL (`/healthz`).
+    pub(crate) health_url: String,
+    /// Configured logical project identifier.
+    pub(crate) project: String,
+    /// Configured release channel name.
+    pub(crate) channel: String,
+    /// Optional initial release published from `watch_path`.
+    pub(crate) initial_release: Option<PublishReport>,
+    /// Whether `--once` smoke mode exited immediately.
+    #[get(type(copy))]
+    pub(crate) once: bool,
+}
+
+/// Configuration controlling offline cryptographic and blob integrity verification (`euv update verify`).
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaVerifyConfig {
+    /// Local update store root directory to audit.
+    pub(crate) store_root: PathBuf,
+    /// Optional project filter.
+    pub(crate) project: Option<String>,
+    /// Optional channel filter.
+    pub(crate) channel: Option<String>,
+    /// Optional HMAC-SHA256 signing secret enabling full cryptographic signature verification.
+    pub(crate) signing_key: Option<String>,
+    /// When `true`, audits every historical release manifest in addition to active pointers.
+    #[get(type(copy))]
+    pub(crate) all_releases: bool,
+}
+
+/// Individual integrity finding recorded during `euv update verify`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaVerifyIssue {
+    /// Severity level (`"error"` or `"warning"`).
+    pub(crate) severity: String,
+    /// Affected channel, release sequence, or blob identifier.
+    pub(crate) scope: String,
+    /// Human-readable diagnostic description.
+    pub(crate) message: String,
+}
+
+/// Complete offline integrity audit report emitted by `euv update verify`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaVerifyReport {
+    /// Audited update store root path.
+    pub(crate) store_root: String,
+    /// `true` when zero `"error"` issues were found.
+    #[get(type(copy))]
+    pub(crate) valid: bool,
+    /// Number of channel pointers audited.
+    #[get(type(copy))]
+    pub(crate) channels_checked: usize,
+    /// Number of release manifests audited.
+    #[get(type(copy))]
+    pub(crate) releases_checked: usize,
+    /// Number of manifests cryptographically verified via HMAC-SHA256.
+    #[get(type(copy))]
+    pub(crate) signatures_verified: usize,
+    /// Number of unique content-addressed blobs verified via SHA-256.
+    #[get(type(copy))]
+    pub(crate) blobs_verified: usize,
+    /// Recorded errors and warnings.
+    pub(crate) issues: Vec<OtaVerifyIssue>,
+}
+
+/// Per-artifact comparison entry inside `OtaReleaseDiff`.
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct OtaArtifactDiff {
+    /// Canonical artifact key (`"module_id@version"`).
+    pub(crate) artifact_key: String,
+    /// Classification (`"added"`, `"removed"`, `"changed"`, or `"unchanged"`).
+    pub(crate) status: String,
+    /// SHA-256 digest in the base release, if present.
+    pub(crate) from_sha256: Option<String>,
+    /// SHA-256 digest in the target release, if present.
+    pub(crate) to_sha256: Option<String>,
+    /// Byte size in the base release (`0` if added).
+    #[get(type(copy))]
+    pub(crate) from_bytes: u64,
+    /// Byte size in the target release (`0` if removed).
+    #[get(type(copy))]
+    pub(crate) to_bytes: u64,
+    /// Signed byte size difference (`to_bytes - from_bytes`).
+    #[get(type(copy))]
+    pub(crate) size_delta_bytes: i64,
+}
+
+/// Structured comparison between two release sequences (`from_seq` -> `to_seq`) emitted by `euv update diff`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaReleaseDiff {
+    /// Logical project identifier.
+    pub(crate) project: String,
+    /// Release channel name.
+    pub(crate) channel: String,
+    /// Base release sequence number.
+    #[get(type(copy))]
+    pub(crate) from_seq: u64,
+    /// Target release sequence number.
+    #[get(type(copy))]
+    pub(crate) to_seq: u64,
+    /// Compatibility track label of `from_seq`.
+    pub(crate) from_track: String,
+    /// Compatibility track label of `to_seq`.
+    pub(crate) to_track: String,
+    /// Whether the compatibility track changed between releases.
+    #[get(type(copy))]
+    pub(crate) track_changed: bool,
+    /// Delivery channel mode label of `from_seq`.
+    pub(crate) from_delivery_mode: String,
+    /// Delivery channel mode label of `to_seq`.
+    pub(crate) to_delivery_mode: String,
+    /// SHA-256 digest of the base release manifest.
+    pub(crate) from_manifest_sha256: String,
+    /// SHA-256 digest of the target release manifest.
+    pub(crate) to_manifest_sha256: String,
+    /// Optional rollback origin recorded on `to_seq`.
+    #[get(type(copy))]
+    pub(crate) rollback_of: Option<u64>,
+    /// Routes whose transitive dependency graph changed.
+    pub(crate) affected_routes: Vec<String>,
+    /// Routes newly introduced in `to_seq`.
+    pub(crate) added_routes: Vec<String>,
+    /// Routes removed in `to_seq`.
+    pub(crate) removed_routes: Vec<String>,
+    /// Per-artifact SHA-256 and byte-size deltas.
+    pub(crate) artifact_diffs: Vec<OtaArtifactDiff>,
+    /// Total artifact bytes in `from_seq`.
+    #[get(type(copy))]
+    pub(crate) total_from_bytes: u64,
+    /// Total artifact bytes in `to_seq`.
+    #[get(type(copy))]
+    pub(crate) total_to_bytes: u64,
+    /// Signed total byte delta (`total_to_bytes - total_from_bytes`).
+    #[get(type(copy))]
+    pub(crate) total_size_delta_bytes: i64,
+}
+
+/// Configuration controlling safe update store garbage collection (`euv update gc`).
+#[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaGcConfig {
+    /// Local update store root directory.
+    pub(crate) store_root: PathBuf,
+    /// Number of newest releases per channel to keep (active, track, and rollback targets are always preserved).
+    #[get(type(copy))]
+    pub(crate) keep_releases: usize,
+    /// When `true`, computes removals without deleting files on disk.
+    #[get(type(copy))]
+    pub(crate) dry_run: bool,
+    /// When `true`, removes stale directories under `staging/`.
+    #[get(type(copy))]
+    pub(crate) prune_staging: bool,
+}
+
+/// Summary report emitted by `euv update gc`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OtaGcReport {
+    /// Garbage-collected update store root path.
+    pub(crate) store_root: String,
+    /// Whether `--dry-run` prevented on-disk deletions.
+    #[get(type(copy))]
+    pub(crate) dry_run: bool,
+    /// Number of release manifests retained across all channels.
+    #[get(type(copy))]
+    pub(crate) releases_kept: usize,
+    /// Number of unreferenced old release manifests removed.
+    #[get(type(copy))]
+    pub(crate) releases_removed: usize,
+    /// Number of referenced content-addressed blobs retained.
+    #[get(type(copy))]
+    pub(crate) blobs_kept: usize,
+    /// Number of orphan blobs removed.
+    #[get(type(copy))]
+    pub(crate) blobs_removed: usize,
+    /// Number of stale staging directories removed.
+    #[get(type(copy))]
+    pub(crate) staging_dirs_removed: usize,
+    /// Total disk bytes reclaimed (or reclaimable in dry-run mode).
+    #[get(type(copy))]
+    pub(crate) bytes_reclaimed: u64,
+    /// Sorted list of removed (or candidate) filesystem paths.
+    pub(crate) removed_paths: Vec<String>,
+}
+
+/// Protocol-level HTTP response returned by the embeddable v1 OTA request handler mounted inside `euv dev`.
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
+pub struct EmbeddedOtaResponse {
+    /// Numeric HTTP status code (`200`, `204`, `206`, `304`, `400`, `404`, `405`, `409`, `416`).
+    #[get(type(copy))]
+    pub(crate) status_code: u16,
+    /// HTTP status reason phrase (`"OK"`, `"Not Modified"`, etc.).
+    #[get(type(copy))]
+    pub(crate) status_text: &'static str,
+    /// Response `Content-Type` header value.
+    #[get(type(copy))]
+    pub(crate) content_type: &'static str,
+    /// Additional HTTP response header `(name, value)` pairs.
+    pub(crate) headers: Vec<(String, String)>,
+    /// Raw HTTP response body bytes.
+    pub(crate) body: Vec<u8>,
+}

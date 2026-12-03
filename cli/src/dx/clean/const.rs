@@ -1,0 +1,16 @@
+pub(crate) const CLEAN_DIR_DIST: &str = "dist";
+pub(crate) const CLEAN_DIR_TARGET: &str = "target";
+pub(crate) const CLEAN_DIR_MOBILE_HOSTS: &str = "mobile-hosts";
+pub(crate) const CLEAN_DIR_ICON_CACHE: &str = "euv-icon-cache";
+pub(crate) const CLEAN_CAT_DIST: &str = "dist";
+pub(crate) const CLEAN_CAT_MOBILE_HOSTS: &str = "mobile-hosts";
+pub(crate) const CLEAN_CAT_ICON_CACHE: &str = "icon-cache";
+pub(crate) const CLEAN_CAT_OTA_STAGING: &str = "ota-staging";
+pub(crate) const CLEAN_CAT_CARGO_TARGET: &str = "cargo-target";
+pub(crate) const ARG_CLEAN: &str = "clean";
+pub(crate) const ARG_MANIFEST_PATH: &str = "--manifest-path";
+pub(crate) const CLEAN_HDR_PATH: &str = "PATH";
+pub(crate) const CLEAN_HDR_SIZE: &str = "SIZE";
+pub(crate) const CLEAN_MODE_DRY_RUN: &str = "dry-run";
+pub(crate) const CLEAN_MODE_REMOVED: &str = "removed";
+pub(crate) const CLEAN_EMPTY_MSG: &str = "Nothing to clean (all build caches are already clean).\n";

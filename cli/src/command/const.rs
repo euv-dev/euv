@@ -17,6 +17,7 @@ pub(crate) const ARG_DOUBLE_DASH: &str = "--";
 pub(crate) const ENV_ANDROID_NDK: &str = "ANDROID_NDK_HOME";
 pub(crate) const ENV_OHOS_SDK: &str = "OHOS_SDK_HOME";
 pub(crate) const ENV_DEVECO_SDK: &str = "DEVECO_SDK_HOME";
+pub(crate) const RUSTFLAGS_DENY_WARNINGS: &str = "-D warnings";
 pub(crate) const STATUS_OK: &str = "ok";
 pub(crate) const STATUS_MISSING: &str = "missing";
 pub(crate) const CARGO_TOML_NAME: &str = "Cargo.toml";

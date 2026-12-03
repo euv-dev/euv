@@ -1,0 +1,510 @@
+use super::*;
+
+fn create_temp_workspace(label: &str, version: &str) -> PathBuf {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root: PathBuf = env::temp_dir().join(format!(
+        "euv-builder-mobile-{label}-{}-{stamp}",
+        process::id()
+    ));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("example")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("[workspace.package]\nversion = \"{version}\"\nedition = \"2024\"\n"),
+    )
+    .unwrap();
+    root
+}
+
+fn write_empty_zip(zip_path: &Path) {
+    let mut eocd: Vec<u8> = Vec::with_capacity(22);
+    eocd.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    eocd.extend_from_slice(&0u32.to_le_bytes());
+    eocd.extend_from_slice(&0u32.to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes());
+    fs::write(zip_path, eocd).unwrap();
+}
+
+#[test]
+fn android_ndk_host_tag_abi_parsing_and_linker_fallback() {
+    assert_eq!(resolve_android_ndk_host_tag("macos"), "darwin-x86_64");
+    assert_eq!(resolve_android_ndk_host_tag("linux"), "linux-x86_64");
+    assert_eq!(resolve_android_ndk_host_tag("windows"), "windows-x86_64");
+    assert_eq!(
+        parse_android_abi("arm64-v8a").unwrap(),
+        AndroidAbi::Arm64V8a
+    );
+    assert_eq!(parse_android_abi("arm64").unwrap(), AndroidAbi::Arm64V8a);
+    assert_eq!(
+        parse_android_abi("armeabi-v7a").unwrap(),
+        AndroidAbi::ArmeabiV7a
+    );
+    assert_eq!(parse_android_abi("x86_64").unwrap(), AndroidAbi::X86_64);
+    assert!(parse_android_abi("mips64").is_err());
+    let root: PathBuf = create_temp_workspace("ndk-linker", "1.2.3");
+    let llvm_bin: PathBuf = root.join("llvm-bin");
+    fs::create_dir_all(&llvm_bin).unwrap();
+    fs::write(llvm_bin.join("aarch64-linux-android31-clang"), b"").unwrap();
+    fs::write(llvm_bin.join("aarch64-linux-android34-clang"), b"").unwrap();
+    let fallback: PathBuf =
+        resolve_android_ndk_linker(&llvm_bin, AndroidAbi::Arm64V8a, "35").unwrap();
+    assert_eq!(
+        fallback.file_name().and_then(OsStr::to_str),
+        Some("aarch64-linux-android34-clang")
+    );
+    fs::write(llvm_bin.join("aarch64-linux-android35-clang"), b"").unwrap();
+    let exact: PathBuf = resolve_android_ndk_linker(&llvm_bin, AndroidAbi::Arm64V8a, "35").unwrap();
+    assert_eq!(
+        exact.file_name().and_then(OsStr::to_str),
+        Some("aarch64-linux-android35-clang")
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
+    let root: PathBuf = create_temp_workspace("android-gen", "1.2.3");
+    let recorded_sizes: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_clone: Arc<Mutex<Vec<u32>>> = Arc::clone(&recorded_sizes);
+    let icon_cb = move |path: &Path, size_px: u32| -> io::Result<()> {
+        recorded_clone.lock().unwrap().push(size_px);
+        fs::write(path, b"PNG_STUB")
+    };
+    let mut phone_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = phone_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AndroidTargetKind::Phone)
+        .set_render_mode(RenderArg::Hardware)
+        .set_shell_only(true);
+    let phone_report: AndroidBuildReport = build_android_apk(&phone_cfg, Some(&icon_cb)).unwrap();
+    assert_eq!(phone_report.get_version(), "1.2.3");
+    assert_eq!(phone_report.get_version_code(), 10203);
+    assert_eq!(phone_report.get_target_kind(), "phone");
+    assert_eq!(phone_report.get_abis(), &vec!["arm64-v8a".to_string()]);
+    assert_eq!(*recorded_sizes.lock().unwrap(), vec![48, 72, 96, 144, 192]);
+    let host_cargo: String =
+        fs::read_to_string(phone_report.get_build_dir().join("rust/Cargo.toml")).unwrap();
+    assert!(host_cargo.contains("version = \"1.2.3\""));
+    assert!(host_cargo.contains("crate-type = [\"cdylib\"]"));
+    assert!(host_cargo.contains("lto = \"thin\""));
+    assert!(host_cargo.contains("strip = \"symbols\""));
+    assert!(!host_cargo.contains("0.49.4"));
+    let host_cfg: String =
+        fs::read_to_string(phone_report.get_build_dir().join("rust/src/host_config.rs")).unwrap();
+    assert!(host_cfg.contains("PlatformKind::Android"));
+    assert!(host_cfg.contains("RenderMode::Hardware"));
+    assert!(host_cfg.contains("HOST_IS_WEAROS: bool = false;"));
+    let manifest: String =
+        fs::read_to_string(phone_report.get_build_dir().join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("android:versionCode=\"10203\""));
+    assert!(manifest.contains("android:versionName=\"1.2.3\""));
+    assert!(manifest.contains("android:minSdkVersion=\"30\""));
+    assert!(manifest.contains("android:targetSdkVersion=\"35\""));
+    assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
+    assert!(manifest.contains("android:scheme=\"euv\""));
+    assert!(manifest.contains("android:label=\"Euv Studio\""));
+    assert!(!manifest.contains("android.hardware.type.watch"));
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("java/vip/ltpp/euv/showcase/EuvNativeBridge.java")
+            .is_file()
+    );
+    assert!(
+        phone_report
+            .get_build_dir()
+            .join("java/vip/ltpp/euv/showcase/EuvActivity.java")
+            .is_file()
+    );
+    for style_rel in [
+        "res/values/styles.xml",
+        "res/values-night/styles.xml",
+        "res/values-v31/styles.xml",
+        "res/values-night-v31/styles.xml",
+    ] {
+        let style_xml: String =
+            fs::read_to_string(phone_report.get_build_dir().join(style_rel)).unwrap();
+        assert!(style_xml.contains("EuvLaunchTheme"));
+    }
+    let mut wear_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = wear_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AndroidTargetKind::WearOs)
+        .set_shell_only(true);
+    let wear_report: AndroidBuildReport = build_android_apk(&wear_cfg, None).unwrap();
+    let wear_manifest: String =
+        fs::read_to_string(wear_report.get_build_dir().join("AndroidManifest.xml")).unwrap();
+    assert!(wear_manifest.contains("android.hardware.type.watch"));
+    assert!(wear_manifest.contains("com.google.android.wearable.standalone"));
+    assert!(wear_manifest.contains("android:label=\"Euv Watch\""));
+    let wear_host_cfg: String =
+        fs::read_to_string(wear_report.get_build_dir().join("rust/src/host_config.rs")).unwrap();
+    assert!(wear_host_cfg.contains("PlatformKind::Wearable"));
+    assert!(wear_host_cfg.contains("HOST_IS_WEAROS: bool = true;"));
+    let fallback_icon: Vec<u8> = fs::read(
+        wear_report
+            .get_build_dir()
+            .join("res/mipmap-xxxhdpi/ic_launcher.png"),
+    )
+    .unwrap();
+    assert!(fallback_icon.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn android_stored_zip_appender_and_ai_schema_gate() {
+    let root: PathBuf = create_temp_workspace("zip-gate", "0.50.0");
+    let apk_path: PathBuf = root.join("unaligned.apk");
+    write_empty_zip(&apk_path);
+    let dex_payload: &[u8] = b"dex\n039\0fake-dex-payload";
+    let so_payload: &[u8] = b"\x7fELFfake-arm64-so-bytes";
+    append_stored_entries_to_zip(
+        &apk_path,
+        &[
+            ("classes.dex", dex_payload),
+            ("lib/arm64-v8a/libeuv_android_host.so", so_payload),
+        ],
+    )
+    .unwrap();
+    let raw: Vec<u8> = fs::read(&apk_path).unwrap();
+    assert_eq!(&raw[0..4], &0x0403_4B50u32.to_le_bytes());
+    let method_first: u16 = u16::from_le_bytes([raw[8], raw[9]]);
+    assert_eq!(method_first, 0);
+    let crc_first: u32 = u32::from_le_bytes([raw[14], raw[15], raw[16], raw[17]]);
+    assert_eq!(crc_first, compute_ieee_crc32(dex_payload));
+    let eocd_start: usize = raw.len() - 22;
+    assert_eq!(
+        &raw[eocd_start..eocd_start + 4],
+        &0x0605_4B50u32.to_le_bytes()
+    );
+    let total_entries: u16 = u16::from_le_bytes([raw[eocd_start + 10], raw[eocd_start + 11]]);
+    assert_eq!(total_entries, 2);
+    let clean_bin: PathBuf = root.join("clean.so");
+    fs::write(
+        &clean_bin,
+        b"release native binary with zero schema markers",
+    )
+    .unwrap();
+    assert_eq!(count_ai_schema_markers(b"clean"), 0);
+    assert!(assert_release_binary_ai_schema_clean(&clean_bin).is_ok());
+    let dirty_bin: PathBuf = root.join("dirty.so");
+    fs::write(
+        &dirty_bin,
+        b"prefix euv.ai.schema.v1 mid euv.ai.schema.v2 suffix",
+    )
+    .unwrap();
+    assert_eq!(
+        count_ai_schema_markers(b"prefix euv.ai.schema.v1 mid euv.ai.schema.v2 suffix"),
+        2
+    );
+    assert!(assert_release_binary_ai_schema_clean(&dirty_bin).is_err());
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
+    let root: PathBuf = create_temp_workspace("apple-gen", "2.5.9");
+    let ios_sizes: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
+    let ios_sizes_clone: Arc<Mutex<Vec<u32>>> = Arc::clone(&ios_sizes);
+    let icon_cb = move |path: &Path, size_px: u32| -> io::Result<()> {
+        ios_sizes_clone.lock().unwrap().push(size_px);
+        fs::write(path, b"PNG_STUB")
+    };
+    let mut ios_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = ios_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::IosSim)
+        .set_render_mode(RenderArg::Hybrid)
+        .set_shell_only(true)
+        .set_no_launch(true);
+    let ios_report: AppleBuildReport = build_apple_bundle(&ios_cfg, Some(&icon_cb)).unwrap();
+    assert_eq!(ios_report.get_version(), "2.5.9");
+    assert_eq!(ios_report.get_build_number(), "20509");
+    assert_eq!(ios_report.get_rust_triple(), "aarch64-apple-ios-sim");
+    assert_eq!(*ios_sizes.lock().unwrap(), vec![120, 180, 1024]);
+    let ios_cargo: String =
+        fs::read_to_string(ios_report.get_build_dir().join("Cargo.toml")).unwrap();
+    assert!(ios_cargo.contains("version = \"2.5.9\""));
+    assert!(ios_cargo.contains("crate-type = [\"staticlib\"]"));
+    assert!(!ios_cargo.contains("0.49.4"));
+    let ios_plist: String =
+        fs::read_to_string(ios_report.get_app_bundle_path().join("Info.plist")).unwrap();
+    assert!(ios_plist.contains("<string>2.5.9</string>"));
+    assert!(ios_plist.contains("<string>20509</string>"));
+    assert!(ios_plist.contains("CADisableMinimumFrameDurationOnPhone"));
+    assert!(ios_plist.contains("NSAllowsLocalNetworking"));
+    assert!(ios_plist.contains("EuvSceneDelegate"));
+    assert!(ios_plist.contains("NSMotionUsageDescription"));
+    assert!(ios_plist.contains("<integer>1</integer>"));
+    assert!(ios_plist.contains("<integer>2</integer>"));
+    assert!(ios_report.get_build_dir().join("main.m").is_file());
+    assert!(ios_report.get_build_dir().join("src/lib.rs").is_file());
+    let mut watch_cfg: AppleBuildConfig = AppleBuildConfig::default();
+    let _: &mut AppleBuildConfig = watch_cfg
+        .set_workspace_root(root.clone())
+        .set_target_kind(AppleTargetKind::WatchOsSim)
+        .set_shell_only(true);
+    let watch_report: AppleBuildReport = build_apple_bundle(&watch_cfg, None).unwrap();
+    assert_eq!(watch_report.get_rust_triple(), "aarch64-apple-watchos-sim");
+    let watch_dir: PathBuf = root.join("dist/wearable/watchos");
+    let watch_plist: String = fs::read_to_string(watch_dir.join("EuvWatchApp/Info.plist")).unwrap();
+    assert!(watch_plist.contains("<string>2.5.9</string>"));
+    assert!(watch_plist.contains("<string>20509</string>"));
+    assert!(watch_plist.contains("WKApplication"));
+    assert!(watch_dir.join("EuvWatchApp/EuvWatchApp.swift").is_file());
+    assert!(watch_dir.join("EuvWatchApp/EuvWatchBridge.h").is_file());
+    assert!(
+        watch_dir
+            .join("EuvWatchApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+            .is_file()
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn harmony_all_form_factors_and_atomic_service_generation() {
+    let root: PathBuf = create_temp_workspace("harmony-gen", "1.4.2");
+    assert_eq!(
+        parse_harmony_device_kind("pc").unwrap(),
+        HarmonyDeviceKind::Pc2In1
+    );
+    assert_eq!(
+        HarmonyDeviceKind::Pc2In1.default_abis(),
+        vec![HarmonyAbi::Arm64V8a, HarmonyAbi::X86_64]
+    );
+    assert_eq!(
+        HarmonyDeviceKind::Phone.default_abis(),
+        vec![HarmonyAbi::Arm64V8a]
+    );
+    for raw_device in [
+        "phone",
+        "tablet",
+        "2in1",
+        "universal",
+        "foldable",
+        "wearable",
+        "tv",
+        "car",
+    ] {
+        let kind: HarmonyDeviceKind = parse_harmony_device_kind(raw_device).unwrap();
+        let mut cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
+        let _: &mut HarmonyBuildConfig = cfg
+            .set_workspace_root(root.clone())
+            .set_device_kind(kind)
+            .set_shell_only(true);
+        let report: HarmonyBuildReport = build_harmony_app(&cfg, None).unwrap();
+        assert_eq!(report.get_version(), "1.4.2");
+        assert_eq!(report.get_version_code(), 104020);
+        let app_json5: String =
+            fs::read_to_string(report.get_out_dir().join("AppScope/app.json5")).unwrap();
+        assert!(app_json5.contains("\"versionName\": \"1.4.2\""));
+        assert!(app_json5.contains("\"versionCode\": 104020"));
+        assert!(!app_json5.contains("0.49.4"));
+        let ability_ets: String = fs::read_to_string(
+            report
+                .get_out_dir()
+                .join("entry/src/main/ets/entryability/EntryAbility.ets"),
+        )
+        .unwrap();
+        assert!(ability_ets.contains(&format!("DEFAULT_DEVICE_TYPE: string = '{raw_device}';")));
+        let module_json5: String =
+            fs::read_to_string(report.get_out_dir().join("entry/src/main/module.json5")).unwrap();
+        assert!(module_json5.contains("\"$profile:main_pages\""));
+        assert!(!module_json5.contains("\\$profile"));
+        assert!(
+            report
+                .get_out_dir()
+                .join("entry/src/main/cpp/napi_init.cpp")
+                .is_file()
+        );
+        assert!(
+            report
+                .get_out_dir()
+                .join("entry/src/main/cpp/CMakeLists.txt")
+                .is_file()
+        );
+    }
+    let atomic_out: PathBuf = root.join("dist/miniapp/harmony-atomic");
+    let mut atomic_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    let _: &mut HarmonyBuildConfig = atomic_cfg
+        .set_workspace_root(root.clone())
+        .set_out_dir(Some(atomic_out.clone()))
+        .set_shell_only(true);
+    let atomic_report: HarmonyBuildReport =
+        generate_harmony_atomic_project(&atomic_cfg, None).unwrap();
+    assert_eq!(atomic_report.get_version_code(), 10402);
+    let atomic_app: String = fs::read_to_string(atomic_out.join("AppScope/app.json5")).unwrap();
+    assert!(atomic_app.contains("\"bundleName\": \"vip.ltpp.euv.atomic\""));
+    assert!(atomic_app.contains("\"bundleType\": \"atomicService\""));
+    let atomic_module: String =
+        fs::read_to_string(atomic_out.join("entry/src/main/module.json5")).unwrap();
+    assert!(atomic_module.contains("\"installationFree\": true"));
+    assert!(atomic_module.contains("\"mainElement\": \"AtomicAbility\""));
+    let atomic_ability: String =
+        fs::read_to_string(atomic_out.join("entry/src/main/ets/entryability/AtomicAbility.ets"))
+            .unwrap();
+    assert!(atomic_ability.contains("export default class AtomicAbility"));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shared_wasm_host_glue_patches_vendor_wasm_and_omits_simd_opt() {
+    assert!(!WASM_HOST_OPT_FLAGS.contains(&"--enable-simd"));
+    assert!(WASM_HOST_OPT_FLAGS.contains(&"--strip-debug"));
+    assert!(WASM_HOST_OPT_FLAGS.contains(&"--strip-producers"));
+    let sample_raw: &str = "async function __wbg_load(module, imports) {\n  return WebAssembly.instantiate(module, imports);\n}\nasync function __wbg_init(module_or_path) {\n  if (typeof module_or_path === 'string' || (typeof Request === 'function' && module_or_path instanceof Request) || (typeof URL === 'function' && module_or_path instanceof URL)) {\n            module_or_path = fetch(module_or_path);\n        }\n}\n";
+    let (cjs_glue, esm_glue): (String, String) = patch_wasm_host_glue(sample_raw);
+    assert!(cjs_glue.contains("EuvTextDecoder"));
+    assert!(cjs_glue.contains("EuvTextEncoder"));
+    assert!(cjs_glue.contains("WXWebAssembly"));
+    assert!(cjs_glue.contains("MYWebAssembly"));
+    assert!(cjs_glue.contains("TTWebAssembly"));
+    assert!(cjs_glue.contains("QQWebAssembly"));
+    assert!(cjs_glue.contains("var __euvVendorWasm = __euvResolveVendorWasm();"));
+    assert!(cjs_glue.contains("return await vendorWasm.instantiate(module, imports);"));
+    assert!(cjs_glue.contains("wasm_bindgen.__euvInitHost"));
+    assert!(cjs_glue.contains("module.exports = wasm_bindgen;"));
+    assert!(esm_glue.contains("export default wasm_bindgen;"));
+    assert!(!esm_glue.contains("module.exports = wasm_bindgen;"));
+}
+
+#[test]
+fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
+    let root: PathBuf = create_temp_workspace("ecosystems", "3.1.4");
+    assert_eq!(parse_miniapp_vendors("all").unwrap().len(), 13);
+    assert_eq!(
+        parse_miniapp_vendors("wx").unwrap(),
+        vec![MiniAppVendor::Wechat]
+    );
+    assert_eq!(
+        parse_miniapp_vendors("lark").unwrap(),
+        vec![MiniAppVendor::Feishu]
+    );
+    assert_eq!(
+        parse_miniapp_vendors("atomic").unwrap(),
+        vec![MiniAppVendor::HarmonyAtomic]
+    );
+    let mut mini_cfg: MiniAppBuildConfig = MiniAppBuildConfig::default();
+    let _: &mut MiniAppBuildConfig = mini_cfg
+        .set_workspace_root(root.clone())
+        .set_shell_only(true);
+    let mini_report: MiniAppBuildReport = build_miniapp_targets(&mini_cfg, None).unwrap();
+    assert_eq!(mini_report.get_generated_dirs().len(), 13);
+    assert!(!mini_report.get_wasm_bundled());
+    let wechat_dir: PathBuf = root.join("dist/miniapp/wechat");
+    assert!(wechat_dir.join("pages/index/index.wxml").is_file());
+    assert!(wechat_dir.join("pages/index/index.wxss").is_file());
+    assert!(wechat_dir.join("project.config.json").is_file());
+    assert!(wechat_dir.join("assets/logo.png").is_file());
+    let wechat_bridge: String =
+        fs::read_to_string(wechat_dir.join("runtime/euv-bridge.js")).unwrap();
+    assert!(wechat_bridge.contains("const EUV_VENDOR = 'wechat';"));
+    assert!(wechat_bridge.contains("const EUV_WASM_GLOBAL = 'WXWebAssembly';"));
+    let alipay_dir: PathBuf = root.join("dist/miniapp/alipay");
+    let alipay_axml: String =
+        fs::read_to_string(alipay_dir.join("pages/index/index.axml")).unwrap();
+    assert!(alipay_axml.contains("onTouchStart=\"onTouchStart\""));
+    assert!(alipay_dir.join("mini.project.json").is_file());
+    assert_eq!(parse_quickapp_vendors("all").unwrap().len(), 2);
+    let mut qa_cfg: QuickAppBuildConfig = QuickAppBuildConfig::default();
+    let _: &mut QuickAppBuildConfig = qa_cfg.set_workspace_root(root.clone()).set_shell_only(true);
+    let qa_report: QuickAppBuildReport = build_quickapp_targets(&qa_cfg, None).unwrap();
+    assert_eq!(qa_report.get_version(), "3.1.4");
+    assert_eq!(qa_report.get_version_code(), 30104);
+    assert_eq!(qa_report.get_generated_dirs().len(), 2);
+    let alliance_manifest: String =
+        fs::read_to_string(root.join("dist/quickapp/alliance/src/manifest.json")).unwrap();
+    assert!(alliance_manifest.contains("\"package\": \"vip.ltpp.euv.quickapp\""));
+    assert!(alliance_manifest.contains("\"versionName\": \"3.1.4\""));
+    assert!(alliance_manifest.contains("\"versionCode\": 30104"));
+    let alliance_bridge: String =
+        fs::read_to_string(root.join("dist/quickapp/alliance/src/Common/euv-bridge.js")).unwrap();
+    assert!(alliance_bridge.contains("state.page.$page"));
+    assert!(!alliance_bridge.contains("\\$page"));
+    let alliance_ux: String =
+        fs::read_to_string(root.join("dist/quickapp/alliance/src/Index/index.ux")).unwrap();
+    assert!(alliance_ux.contains("this.$element('euv-canvas')"));
+    assert!(!alliance_ux.contains("\\$element"));
+    assert_eq!(parse_wearable_vendors("all").unwrap().len(), 8);
+    assert_eq!(
+        parse_wearable_vendors("blueos").unwrap(),
+        vec![WearableVendor::VivoWatch]
+    );
+    let mut wear_cfg: WearableBuildConfig = WearableBuildConfig::default();
+    let _: &mut WearableBuildConfig = wear_cfg
+        .set_workspace_root(root.clone())
+        .set_shell_only(true);
+    let wear_report: WearableBuildReport = build_wearable_targets(&wear_cfg, None).unwrap();
+    assert_eq!(wear_report.get_generated_paths().len(), 8);
+    assert_eq!(wear_report.get_version(), "3.1.4");
+    assert_eq!(wear_report.get_version_code(), 30104);
+    let vela_bridge: String =
+        fs::read_to_string(root.join("dist/wearable/vela/src/common/euv-bridge.js")).unwrap();
+    assert!(vela_bridge.contains("export default createWearableBridge;"));
+    let zeppos_bridge: String =
+        fs::read_to_string(root.join("dist/wearable/zeppos/utils/euv-bridge.js")).unwrap();
+    assert!(zeppos_bridge.contains("module.exports = { WEARABLE_VENDOR"));
+    let zeppos_app: String =
+        fs::read_to_string(root.join("dist/wearable/zeppos/app.json")).unwrap();
+    assert!(zeppos_app.contains("\"name\": \"3.1.4\""));
+    assert!(zeppos_app.contains("\"code\": 30104"));
+    let garmin_manifest: String =
+        fs::read_to_string(root.join("dist/wearable/garmin/manifest.xml")).unwrap();
+    assert!(garmin_manifest.contains("version=\"3.1.4\""));
+    let oppo_manifest: String =
+        fs::read_to_string(root.join("dist/wearable/oppo-watch/AndroidManifest.xml")).unwrap();
+    assert!(oppo_manifest.contains("android:versionName=\"3.1.4\""));
+    assert!(root.join("dist/wearable/wearos/README.txt").is_file());
+    assert!(
+        root.join("dist/wearable/watchos/EuvWatchApp/EuvWatchApp.swift")
+            .is_file()
+    );
+    assert!(
+        root.join("dist/wearable/harmony-watch/entry/src/main/module.json5")
+            .is_file()
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn multi_abi_android_apple_variants_and_real_workspace_semver() {
+    let cli_dir: &Path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root: &Path = cli_dir.parent().unwrap();
+    let workspace_ver: String = resolve_workspace_semver(repo_root);
+    assert!(compute_semver_version_code(&workspace_ver) >= 1);
+    assert_eq!(
+        AppleTargetKind::IpadSim.rust_triple(),
+        "aarch64-apple-ios-sim"
+    );
+    assert_eq!(AppleTargetKind::IosDevice.xcode_sdk(), "iphoneos");
+    assert!(AppleTargetKind::IpadDevice.is_ipad());
+    assert_eq!(AppleTargetKind::WatchOsDevice.xcode_sdk(), "watchos");
+    let root: PathBuf = create_temp_workspace("multi-abi", &workspace_ver);
+    let mut cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = cfg
+        .set_workspace_root(root.clone())
+        .set_abis(vec![
+            AndroidAbi::Arm64V8a,
+            AndroidAbi::ArmeabiV7a,
+            AndroidAbi::X86_64,
+        ])
+        .set_shell_only(true);
+    let report: AndroidBuildReport = build_android_apk(&cfg, None).unwrap();
+    assert_eq!(
+        report.get_abis(),
+        &vec![
+            "arm64-v8a".to_string(),
+            "armeabi-v7a".to_string(),
+            "x86_64".to_string()
+        ]
+    );
+    assert_eq!(report.get_version(), &workspace_ver);
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}

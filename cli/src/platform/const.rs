@@ -4,6 +4,8 @@ pub const TRIPLE_WEB: &str = "wasm32-unknown-unknown";
 pub const TRIPLE_ANDROID: &str = "aarch64-linux-android";
 /// Rust target triple for iOS and iPadOS ARM64 device builds.
 pub const TRIPLE_IOS: &str = "aarch64-apple-ios";
+/// Rust target triple for iOS and iPadOS ARM64 Simulator builds.
+pub const TRIPLE_IOS_SIM: &str = "aarch64-apple-ios-sim";
 /// Rust target triple for Apple watchOS ARM64 device builds.
 pub const TRIPLE_WATCHOS: &str = "aarch64-apple-watchos";
 /// Rust target triple for HarmonyOS / OpenHarmony ARM64 native builds.
@@ -36,10 +38,16 @@ pub(crate) const HOST_LINUX_TRIPLE: &str = TRIPLE_LINUX_ARM64;
 #[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
 pub(crate) const HOST_LINUX_TRIPLE: &str = TRIPLE_LINUX;
 
+pub(crate) const HOST_OS_MACOS: &str = "macos";
+pub(crate) const HOST_OS_WINDOWS: &str = "windows";
+pub(crate) const HOST_OS_LINUX: &str = "linux";
+
 pub(crate) const NAME_WEB: &str = "web";
 pub(crate) const NAME_ANDROID: &str = "android";
 pub(crate) const NAME_IOS: &str = "ios";
+pub(crate) const NAME_IOS_SIM: &str = "ios-sim";
 pub(crate) const NAME_IPAD: &str = "ipad";
+pub(crate) const NAME_IPAD_SIM: &str = "ipad-sim";
 pub(crate) const NAME_MACOS: &str = "macos";
 pub(crate) const NAME_WINDOWS: &str = "windows";
 pub(crate) const NAME_LINUX: &str = "linux";
@@ -76,7 +84,9 @@ pub(crate) const NAME_QUICKAPP_HUAWEI: &str = "quickapp-huawei";
 pub(crate) const API_WEB: &str = "DOM Canvas / WebGPU / WebGL2";
 pub(crate) const API_ANDROID: &str = "NDK ANativeWindow / Vulkan / GLES";
 pub(crate) const API_IOS: &str = "UIKit / CoreGraphics / Metal";
+pub(crate) const API_IOS_SIM: &str = "UIKit Simulator / CoreGraphics / Metal";
 pub(crate) const API_IPAD: &str = "UIKit / Stage Manager / Pencil / Metal";
+pub(crate) const API_IPAD_SIM: &str = "UIKit Simulator / Stage Manager / Metal";
 pub(crate) const API_MACOS: &str = "AppKit / CoreGraphics / Metal";
 pub(crate) const API_WINDOWS: &str = "Win32 / GDI / Direct3D 12";
 pub(crate) const API_LINUX: &str = "dlopen Wayland & X11 / Vulkan";
@@ -116,9 +126,11 @@ pub(crate) const API_QUICKAPP_ALLIANCE: &str = "QuickApp Alliance @system.* 750p
 pub(crate) const API_QUICKAPP_HUAWEI: &str = "Huawei QuickApp @system.* + @service.* Canvas + WASM";
 
 pub(crate) const ARTIFACT_WEB: &str = "dist/web/euv_app.wasm";
-pub(crate) const ARTIFACT_ANDROID: &str = "dist/android/arm64-v8a/libeuv_app.so";
+pub(crate) const ARTIFACT_ANDROID: &str = "dist/android/EuvShowcase.apk";
 pub(crate) const ARTIFACT_IOS: &str = "dist/ios/EuvApp.app";
+pub(crate) const ARTIFACT_IOS_SIM: &str = "dist/ios/EuvShowcase.app";
 pub(crate) const ARTIFACT_IPAD: &str = "dist/ipad/EuvApp.app";
+pub(crate) const ARTIFACT_IPAD_SIM: &str = "dist/ipad/EuvShowcase.app";
 pub(crate) const ARTIFACT_MACOS: &str = "dist/macos/EuvApp.app";
 pub(crate) const ARTIFACT_WINDOWS: &str = "dist/windows/euv_app.exe";
 pub(crate) const ARTIFACT_LINUX: &str = "dist/linux/euv_app";
@@ -154,6 +166,8 @@ pub(crate) const ARTIFACT_QUICKAPP: &str = "dist/quickapp/alliance/src/manifest.
 pub(crate) const ARTIFACT_QUICKAPP_ALLIANCE: &str = "dist/quickapp/alliance/src/manifest.json";
 pub(crate) const ARTIFACT_QUICKAPP_HUAWEI: &str = "dist/quickapp/huawei/src/manifest.json";
 
+pub(crate) const KIND_IOS_SIM: &str = "IosSimulator";
+pub(crate) const KIND_IPAD_SIM: &str = "IpadSimulator";
 pub(crate) const KIND_TUI: &str = "TerminalTui";
 pub(crate) const KIND_CLI: &str = "TerminalCli";
 pub(crate) const KIND_WEAROS: &str = "WearOs";
@@ -176,8 +190,40 @@ pub(crate) const GPU_METAL: &str = "Metal";
 pub(crate) const GPU_SOFTWARE: &str = "SoftwareCpu";
 pub(crate) const GPU_WEBGL2: &str = "WebGL2";
 
+pub(crate) const CATEGORY_WEB: &str = "web";
+pub(crate) const CATEGORY_DESKTOP: &str = "desktop";
+pub(crate) const CATEGORY_MOBILE: &str = "mobile";
+pub(crate) const CATEGORY_TERMINAL: &str = "terminal";
+pub(crate) const CATEGORY_HARMONY: &str = "harmony";
+pub(crate) const CATEGORY_WEARABLE: &str = "wearable";
+pub(crate) const CATEGORY_MINIAPP: &str = "miniapp";
+pub(crate) const CATEGORY_QUICKAPP: &str = "quickapp";
+
 pub(crate) const BIN_CARGO: &str = "cargo";
-pub(crate) const BIN_BASH: &str = "bash";
+pub(crate) const BIN_EUV: &str = "euv";
+pub(crate) const BIN_WASM_PACK: &str = "wasm-pack";
+pub(crate) const BIN_WASM_BINDGEN: &str = "wasm-bindgen";
+pub(crate) const BIN_WASM_OPT: &str = "wasm-opt";
+pub(crate) const BIN_CARGO_NDK: &str = "cargo-ndk";
+pub(crate) const BIN_ADB: &str = "adb";
+pub(crate) const BIN_JAVA: &str = "java";
+pub(crate) const BIN_JAVAC: &str = "javac";
+pub(crate) const BIN_AAPT2: &str = "aapt2";
+pub(crate) const BIN_D8: &str = "d8";
+pub(crate) const BIN_ZIPALIGN: &str = "zipalign";
+pub(crate) const BIN_APKSIGNER: &str = "apksigner";
+pub(crate) const BIN_XCODEBUILD: &str = "xcodebuild";
+pub(crate) const BIN_CODESIGN: &str = "codesign";
+pub(crate) const BIN_HVIGORW: &str = "hvigorw";
+pub(crate) const BIN_HDC: &str = "hdc";
+pub(crate) const BIN_CRATE_CLI: &str = "crate";
+pub(crate) const TOOL_KEY_SIMCTL: &str = "simctl";
+pub(crate) const ENV_ANDROID_HOME: &str = "ANDROID_HOME";
+pub(crate) const ENV_ANDROID_SDK_ROOT: &str = "ANDROID_SDK_ROOT";
+pub(crate) const DIR_BUILD_TOOLS: &str = "build-tools";
+pub(crate) const DIR_PLATFORM_TOOLS: &str = "platform-tools";
+pub(crate) const DIR_NDK_SUBDIR: &str = "ndk";
+
 pub(crate) const ARG_BUILD: &str = "build";
 pub(crate) const ARG_TARGET: &str = "--target";
 pub(crate) const ARG_RELEASE: &str = "--release";
@@ -188,23 +234,45 @@ pub(crate) const ARG_VALUE_ALLIANCE: &str = "alliance";
 pub(crate) const ARG_VALUE_HUAWEI: &str = "huawei";
 pub(crate) const ARG_TUI_FLAG: &str = "--tui";
 pub(crate) const ARG_CLI_FLAG: &str = "--cli";
-pub(crate) const SCRIPT_BUILD_HARMONY: &str = "scripts/build/build-harmony.sh";
-pub(crate) const SCRIPT_BUILD_WEARABLE: &str = "scripts/build/build-wearable.sh";
-pub(crate) const SCRIPT_BUILD_MINIAPP: &str = "scripts/build/build-miniapp.sh";
-pub(crate) const SCRIPT_BUILD_QUICKAPP: &str = "scripts/build/build-quickapp.sh";
-pub(crate) const STEP_COMPILE_DESC: &str = "Compile native Rust binary via Cargo";
-pub(crate) const STEP_PACKAGE_DESC: &str = "Package direct system bundle without WebView";
-pub(crate) const STEP_PACKAGE_HARMONY_DESC: &str =
-    "Build and package HarmonyOS / OpenHarmony HAP bundle";
-pub(crate) const STEP_PACKAGE_WEARABLE_DESC: &str =
-    "Build and package smart wearable vendor bundle";
-pub(crate) const STEP_PACKAGE_MINIAPP_DESC: &str = "Build WASM and vendor Mini-Program host shell";
-pub(crate) const STEP_PACKAGE_QUICKAPP_DESC: &str = "Build WASM and QuickApp host package";
-pub(crate) const BIN_WASM_PACK: &str = "wasm-pack";
 pub(crate) const ARG_TARGET_WEB: &str = "web";
 pub(crate) const ARG_OUT_DIR: &str = "--out-dir";
+pub(crate) const ARG_SIMCTL: &str = "simctl";
+pub(crate) const ARG_HELP: &str = "help";
+pub(crate) const ARG_SHORT_VERSION: &str = "-version";
+
+pub(crate) const STEP_COMPILE_DESC: &str = "Compile native Rust binary via Cargo";
+pub(crate) const STEP_PACKAGE_DESC: &str =
+    "Build and package zero-JS WebAssembly bundle via native euv builder";
+pub(crate) const STEP_PACKAGE_ANDROID_DESC: &str =
+    "Build and sign Android native APK via native euv builder";
+pub(crate) const STEP_PACKAGE_APPLE_DESC: &str =
+    "Build and sign Apple UIKit/Metal bundle via native euv builder";
+pub(crate) const STEP_PACKAGE_HARMONY_DESC: &str =
+    "Native euv HarmonyOS / OpenHarmony HAP builder (replaces scripts/build/build-harmony.sh)";
+pub(crate) const STEP_PACKAGE_WEARABLE_DESC: &str =
+    "Native euv smart wearable vendor builder (replaces scripts/build/build-wearable.sh)";
+pub(crate) const STEP_PACKAGE_MINIAPP_DESC: &str =
+    "Native euv Mini-Program WASM host builder (replaces scripts/build/build-miniapp.sh)";
+pub(crate) const STEP_PACKAGE_QUICKAPP_DESC: &str =
+    "Native euv QuickApp host builder (replaces scripts/build/build-quickapp.sh)";
+
 pub(crate) const OUT_DIR_WEB: &str = "dist/web";
 pub(crate) const OUT_DIR_MINIAPP: &str = "dist/miniapp";
 pub(crate) const OUT_DIR_QUICKAPP: &str = "dist/quickapp";
 pub(crate) const OUT_DIR_HARMONY: &str = "dist/harmony";
 pub(crate) const OUT_DIR_WEARABLE: &str = "dist/wearable";
+
+pub(crate) const HINT_MACOS_HOST_ONLY: &str =
+    "Requires a macOS host with Xcode Command Line Tools installed";
+pub(crate) const HINT_WINDOWS_HOST_ONLY: &str =
+    "Requires a Windows host (or MSVC cross-linker) to build native Windows binaries";
+pub(crate) const HINT_LINUX_HOST_ONLY: &str =
+    "Requires a Linux host (or GNU cross-linker) to build native Linux binaries";
+pub(crate) const HINT_INSTALL_WASM_BINDGEN: &str = "cargo install --locked wasm-bindgen-cli";
+pub(crate) const HINT_INSTALL_ANDROID_NDK: &str =
+    "Install Android SDK & NDK and export ANDROID_HOME and ANDROID_NDK_HOME";
+pub(crate) const HINT_INSTALL_ANDROID_BUILD_TOOLS: &str =
+    "Install Android Build-Tools (aapt2/d8/zipalign/apksigner) and JDK 17+";
+pub(crate) const HINT_INSTALL_XCODE: &str = "xcode-select --install";
+pub(crate) const HINT_INSTALL_OHOS_SDK: &str =
+    "Install HarmonyOS / OpenHarmony SDK and export OHOS_SDK_HOME or DEVECO_SDK_HOME";

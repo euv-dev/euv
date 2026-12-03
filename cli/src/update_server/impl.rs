@@ -9,7 +9,7 @@ impl Default for UpdateServerConfig {
     /// - `Self` - Default update server configuration.
     fn default() -> Self {
         Self {
-            store_root: PathBuf::from(STORE_DIR_STATE),
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
             host: DEFAULT_UPDATE_SERVER_HOST.to_string(),
             port: DEFAULT_UPDATE_SERVER_PORT,
             proxy_base: String::new(),
@@ -19,6 +19,111 @@ impl Default for UpdateServerConfig {
             watch_poll_ms: DEFAULT_UPDATE_WATCH_POLL_MS,
             max_artifact_bytes: DEFAULT_MAX_ARTIFACT_BYTES,
             once: false,
+        }
+    }
+}
+
+/// Sensible defaults for `OtaInitConfig`.
+impl Default for OtaInitConfig {
+    /// Returns default OTA store initialization settings targeting `.euv-updates`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default initialization configuration.
+    fn default() -> Self {
+        Self {
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
+            project: DEFAULT_OTA_PROJECT_NAME.to_string(),
+            channel: DEFAULT_OTA_PROD_CHANNEL.to_string(),
+            config_path: None,
+            signing_key: None,
+            server_url: format!("http://{DEFAULT_UPDATE_SERVER_HOST}:{DEFAULT_UPDATE_SERVER_PORT}"),
+        }
+    }
+}
+
+/// Sensible defaults for `OtaBuildConfig`.
+impl Default for OtaBuildConfig {
+    /// Returns default dynamic WASM widget build configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default widget build configuration.
+    fn default() -> Self {
+        Self {
+            manifest_dir: PathBuf::from("."),
+            package: None,
+            out_path: None,
+            release: true,
+            push: false,
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
+            project: DEFAULT_OTA_PROJECT_NAME.to_string(),
+            channel: DEFAULT_OTA_PROD_CHANNEL.to_string(),
+            route: None,
+            slot: None,
+            signing_key: None,
+        }
+    }
+}
+
+/// Sensible defaults for `OtaDevConfig`.
+impl Default for OtaDevConfig {
+    /// Returns default unified OTA dev server and watcher settings.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default OTA dev configuration.
+    fn default() -> Self {
+        Self {
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
+            host: DEFAULT_UPDATE_SERVER_HOST.to_string(),
+            port: DEFAULT_UPDATE_SERVER_PORT,
+            proxy_base: String::new(),
+            project: DEFAULT_OTA_PROJECT_NAME.to_string(),
+            channel: DEFAULT_OTA_DEV_CHANNEL.to_string(),
+            route: None,
+            slot: None,
+            watch_path: None,
+            package: None,
+            signing_key: String::new(),
+            heartbeat_ms: DEFAULT_UPDATE_HEARTBEAT_MS,
+            poll_ms: DEFAULT_UPDATE_WATCH_POLL_MS,
+            once: false,
+        }
+    }
+}
+
+/// Sensible defaults for `OtaVerifyConfig`.
+impl Default for OtaVerifyConfig {
+    /// Returns default offline store verification settings auditing all releases.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default verification configuration.
+    fn default() -> Self {
+        Self {
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
+            project: None,
+            channel: None,
+            signing_key: None,
+            all_releases: true,
+        }
+    }
+}
+
+/// Sensible defaults for `OtaGcConfig`.
+impl Default for OtaGcConfig {
+    /// Returns default garbage collection settings keeping the newest 5 releases per channel.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default garbage collection configuration.
+    fn default() -> Self {
+        Self {
+            store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
+            keep_releases: DEFAULT_OTA_GC_KEEP_RELEASES,
+            dry_run: false,
+            prune_staging: true,
         }
     }
 }
@@ -63,12 +168,28 @@ impl UpdateStore {
         Ok(())
     }
 
-    /// Acquires the exclusive local filesystem writer lock at `state/writer.lock` with bounded retry backoff.
+    /// Acquires the exclusive local filesystem writer lock at `state/writer.lock` with stale-lock PID/TTL recovery.
     ///
     /// # Returns
     ///
     /// - `io::Result<UpdateWriterLockGuard>` - RAII lock guard released on drop.
     pub(crate) fn acquire_writer_lock(&self) -> io::Result<UpdateWriterLockGuard> {
+        self.acquire_writer_lock_with_stale_secs(DEFAULT_WRITER_LOCK_STALE_SECS)
+    }
+
+    /// Acquires `state/writer.lock`, reclaiming abandoned locks whose owner PID exited or whose age exceeds `stale_secs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Maximum lock age in seconds before reclaiming as expired.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<UpdateWriterLockGuard>` - RAII lock guard released on drop.
+    pub(crate) fn acquire_writer_lock_with_stale_secs(
+        &self,
+        stale_secs: u64,
+    ) -> io::Result<UpdateWriterLockGuard> {
         self.init_layout()?;
         let lock_path: PathBuf = self
             .get_root()
@@ -81,18 +202,50 @@ impl UpdateStore {
                 .open(&lock_path)
             {
                 Ok(mut file) => {
-                    let payload: String = format!("pid={}\n", process::id());
+                    let created_secs: u64 = current_unix_secs();
+                    let payload: String = format!(
+                        "{OTA_LOCK_PID_PREFIX}{}\n{OTA_LOCK_CREATED_PREFIX}{created_secs}\n",
+                        process::id()
+                    );
                     let _: io::Result<()> = file.write_all(payload.as_bytes());
                     let _: io::Result<()> = file.sync_all();
                     return Ok(UpdateWriterLockGuard { lock_path });
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+                    if is_writer_lock_stale(&lock_path, stale_secs) {
+                        let _: io::Result<()> = fs::remove_file(&lock_path);
+                        continue;
+                    }
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(err) => return Err(err),
             }
         }
         Err(Error::new(ErrorKind::TimedOut, ERR_WRITER_LOCK_TIMEOUT))
+    }
+
+    /// Probes `state/writer.lock` and removes it if owned by a dead process or older than `stale_secs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Maximum lock age in seconds before reclaiming as expired.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<bool>` - `true` when a stale lock was detected and reclaimed.
+    pub fn recover_stale_writer_lock(&self, stale_secs: u64) -> io::Result<bool> {
+        let lock_path: PathBuf = self
+            .get_root()
+            .join(STORE_DIR_STATE)
+            .join(STORE_WRITER_LOCK_FILE);
+        if !lock_path.is_file() {
+            return Ok(false);
+        }
+        if is_writer_lock_stale(&lock_path, stale_secs) {
+            fs::remove_file(&lock_path)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Returns the canonical path for an immutable blob in `blobs/sha256/<sha256>`.
@@ -493,38 +646,7 @@ impl UpdateStore {
         let is_wasm: bool = artifact_bytes.starts_with(WASM_BINARY_MAGIC);
         let (kind, delivery_mode, entrypoint): (ArtifactKind, DeliveryChannelMode, String) =
             if is_wasm {
-                let sandbox: WasmSandboxConfig = WasmSandboxConfig::default();
-                let parsed: WasmParsedModule = parse_wasm_binary(artifact_bytes, &sandbox)
-                    .map_err(|err: WasmDynamicError| {
-                        Error::new(
-                            ErrorKind::InvalidData,
-                            format!("{ERR_PUSH_INVALID_WASM}: {err}"),
-                        )
-                    })?;
-                let abi_out: WasmExecutionOutput =
-                    execute_wasm_export(&parsed, WASM_EXPORT_ABI, &[], &sandbox).map_err(
-                        |err: WasmDynamicError| {
-                            Error::new(
-                                ErrorKind::InvalidData,
-                                format!("{ERR_PUSH_INVALID_WASM}: {err}"),
-                            )
-                        },
-                    )?;
-                let mod_abi: u32 = abi_out.get_return_value().max(0) as u32;
-                if mod_abi != DYNAMIC_HOST_ABI_V1 {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        format!(
-                            "{ERR_PUSH_INVALID_WASM}: ABI v{mod_abi} != host v{DYNAMIC_HOST_ABI_V1}"
-                        ),
-                    ));
-                }
-                if !parsed.get_exports().contains_key(WASM_EXPORT_RENDER) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        format!("{ERR_PUSH_INVALID_WASM}: missing `{WASM_EXPORT_RENDER}` export"),
-                    ));
-                }
+                let _: DynamicWasmValidation = validate_dynamic_wasm_bytes(artifact_bytes)?;
                 (
                     ArtifactKind::WasmComponent,
                     DeliveryChannelMode::WasmComponent,
@@ -895,15 +1017,585 @@ impl UpdateStore {
                 }
             }
         }
-        pointers.sort_by(
-            |point_coords: &ChannelPointer, cursor_point: &ChannelPointer| {
-                point_coords
-                    .get_project()
-                    .cmp(cursor_point.get_project())
-                    .then_with(|| point_coords.get_channel().cmp(cursor_point.get_channel()))
-            },
-        );
+        pointers.sort_by(|left_ptr: &ChannelPointer, right_ptr: &ChannelPointer| {
+            left_ptr
+                .get_project()
+                .cmp(right_ptr.get_project())
+                .then_with(|| left_ptr.get_channel().cmp(right_ptr.get_channel()))
+        });
         Ok(pointers)
+    }
+
+    /// Lists all persisted numeric release sequence numbers for `(project, channel)` sorted ascending.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Project identifier.
+    /// - `&str` - Channel name.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Vec<u64>>` - Ascending release sequence list.
+    pub fn list_release_sequences(&self, project: &str, channel: &str) -> io::Result<Vec<u64>> {
+        validate_store_identifier(project)?;
+        validate_store_identifier(channel)?;
+        let rel_dir: PathBuf = self
+            .get_root()
+            .join(STORE_DIR_RELEASES)
+            .join(project)
+            .join(channel);
+        if !rel_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut seqs: Vec<u64> = Vec::new();
+        for entry_res in fs::read_dir(&rel_dir)? {
+            let entry: DirEntry = entry_res?;
+            if !entry.path().is_file() {
+                continue;
+            }
+            let file_name: String = entry.file_name().to_string_lossy().into_owned();
+            if let Some(stem) = file_name.strip_suffix(EXT_JSON_DOT)
+                && let Ok(seq) = stem.parse::<u64>()
+            {
+                seqs.push(seq);
+            }
+        }
+        seqs.sort_unstable();
+        Ok(seqs)
+    }
+
+    /// Audits channel pointers, release manifest signatures, rollback links, and SHA-256 blob integrity offline.
+    ///
+    /// # Arguments
+    ///
+    /// - `&OtaVerifyConfig` - Verification scope and optional signing secret.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<OtaVerifyReport>` - Structured offline verification summary.
+    pub fn verify_store(&self, config: &OtaVerifyConfig) -> io::Result<OtaVerifyReport> {
+        let pointers: Vec<ChannelPointer> = self.list_active_pointers()?;
+        let verify_key: Option<&[u8]> = config
+            .try_get_signing_key()
+            .as_deref()
+            .map(str::trim)
+            .filter(|key_str: &&str| !key_str.is_empty())
+            .map(str::as_bytes);
+        let mut channels_checked: usize = 0;
+        let mut releases_checked: usize = 0;
+        let mut signatures_verified: usize = 0;
+        let mut verified_blobs: BTreeSet<String> = BTreeSet::new();
+        let mut issues: Vec<OtaVerifyIssue> = Vec::new();
+        if verify_key.is_none() {
+            issues.push(OtaVerifyIssue::new(
+                OTA_VERIFY_SEVERITY_WARN.to_string(),
+                self.get_root().display().to_string(),
+                OTA_WARN_NO_KEY_VERIFY.to_string(),
+            ));
+        }
+        for ptr in pointers.iter() {
+            if let Some(pf) = config.try_get_project()
+                && ptr.get_project() != pf
+            {
+                continue;
+            }
+            if let Some(cf) = config.try_get_channel()
+                && ptr.get_channel() != cf
+            {
+                continue;
+            }
+            channels_checked += 1;
+            let project: &str = ptr.get_project().as_str();
+            let channel: &str = ptr.get_channel().as_str();
+            let chan_scope: String = format!("{project}/{channel}");
+            match self.read_release_manifest(project, channel, ptr.get_active_release_seq()) {
+                Ok(Some(active_manifest)) => {
+                    let computed_sha: String =
+                        active_manifest.manifest_sha256().unwrap_or_default();
+                    if !constant_time_eq(
+                        computed_sha.as_bytes(),
+                        ptr.get_manifest_sha256().as_bytes(),
+                    ) {
+                        issues.push(OtaVerifyIssue::new(
+                            OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                            format!("{chan_scope}#{}", ptr.get_active_release_seq()),
+                            OTA_ERR_MANIFEST_DIGEST_MISMATCH.to_string(),
+                        ));
+                    }
+                }
+                Ok(None) => {
+                    issues.push(OtaVerifyIssue::new(
+                        OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                        chan_scope.clone(),
+                        format!(
+                            "{OTA_ERR_RELEASE_MISSING}: active seq={}",
+                            ptr.get_active_release_seq()
+                        ),
+                    ));
+                }
+                Err(err) => {
+                    issues.push(OtaVerifyIssue::new(
+                        OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                        chan_scope.clone(),
+                        err.to_string(),
+                    ));
+                }
+            }
+            let tracks_dir: PathBuf = self
+                .get_root()
+                .join(STORE_DIR_CHANNELS)
+                .join(project)
+                .join(channel)
+                .join(STORE_DIR_TRACKS);
+            if tracks_dir.is_dir() {
+                for track_entry_res in fs::read_dir(&tracks_dir)? {
+                    let track_entry: DirEntry = track_entry_res?;
+                    if !track_entry.path().is_file() {
+                        continue;
+                    }
+                    let Ok(raw_track) = fs::read_to_string(track_entry.path()) else {
+                        continue;
+                    };
+                    let Ok(track_ptr) = from_str::<ChannelPointer>(&raw_track) else {
+                        continue;
+                    };
+                    match self.read_release_manifest(
+                        project,
+                        channel,
+                        track_ptr.get_active_release_seq(),
+                    ) {
+                        Ok(Some(track_manifest)) => {
+                            let track_sha: String =
+                                track_manifest.manifest_sha256().unwrap_or_default();
+                            if !constant_time_eq(
+                                track_sha.as_bytes(),
+                                track_ptr.get_manifest_sha256().as_bytes(),
+                            ) {
+                                issues.push(OtaVerifyIssue::new(
+                                    OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                    format!("{chan_scope}/track:{}", track_ptr.get_track()),
+                                    OTA_ERR_MANIFEST_DIGEST_MISMATCH.to_string(),
+                                ));
+                            }
+                        }
+                        _ => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                format!("{chan_scope}/track:{}", track_ptr.get_track()),
+                                format!(
+                                    "{OTA_ERR_RELEASE_MISSING}: track seq={}",
+                                    track_ptr.get_active_release_seq()
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            let seqs_to_check: Vec<u64> = if config.get_all_releases() {
+                self.list_release_sequences(project, channel)?
+            } else {
+                vec![ptr.get_active_release_seq()]
+            };
+            for seq in seqs_to_check.into_iter() {
+                let rel_scope: String = format!("{chan_scope}#{seq}");
+                let manifest: ReleaseManifest =
+                    match self.read_release_manifest(project, channel, seq) {
+                        Ok(Some(loaded)) => loaded,
+                        Ok(None) => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                rel_scope,
+                                OTA_ERR_RELEASE_MISSING.to_string(),
+                            ));
+                            continue;
+                        }
+                        Err(err) => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                rel_scope,
+                                err.to_string(),
+                            ));
+                            continue;
+                        }
+                    };
+                releases_checked += 1;
+                if manifest.get_signature().trim().is_empty() {
+                    issues.push(OtaVerifyIssue::new(
+                        OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                        rel_scope.clone(),
+                        OTA_ERR_UNSIGNED_MANIFEST.to_string(),
+                    ));
+                } else if let Some(key_bytes) = verify_key {
+                    match manifest.verify_signature(key_bytes) {
+                        Ok(()) => {
+                            signatures_verified += 1;
+                        }
+                        Err(err) => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                rel_scope.clone(),
+                                err.to_string(),
+                            ));
+                        }
+                    }
+                }
+                if let Some(rollback_seq) = manifest.rollback_of_seq()
+                    && self
+                        .read_release_manifest(project, channel, rollback_seq)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                {
+                    issues.push(OtaVerifyIssue::new(
+                        OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                        rel_scope.clone(),
+                        format!("{OTA_ERR_ROLLBACK_TARGET_BROKEN}: seq={rollback_seq}"),
+                    ));
+                }
+                for (art_key, artifact) in manifest.get_artifacts().iter() {
+                    let sha: &str = artifact.get_sha256().as_str();
+                    let blob_scope: String = format!("{rel_scope}/{art_key}");
+                    if !is_valid_sha256_hex(sha) {
+                        issues.push(OtaVerifyIssue::new(
+                            OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                            blob_scope,
+                            format!("{ERR_BLOB_INTEGRITY}: invalid sha256 `{sha}`"),
+                        ));
+                        continue;
+                    }
+                    match self.read_blob(sha) {
+                        Ok(Some(bytes)) => {
+                            if artifact.get_size_bytes() > 0
+                                && (bytes.len() as u64) != artifact.get_size_bytes()
+                            {
+                                issues.push(OtaVerifyIssue::new(
+                                    OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                    blob_scope.clone(),
+                                    format!(
+                                        "{OTA_ERR_SIZE_MISMATCH}: expected {}, got {}",
+                                        artifact.get_size_bytes(),
+                                        bytes.len()
+                                    ),
+                                ));
+                            }
+                            let actual: String = sha256_hex(&bytes);
+                            if !constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
+                                issues.push(OtaVerifyIssue::new(
+                                    OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                    blob_scope,
+                                    format!("{ERR_BLOB_INTEGRITY}: expected {sha}, got {actual}"),
+                                ));
+                            } else {
+                                let _: bool = verified_blobs.insert(sha.to_string());
+                            }
+                        }
+                        Ok(None) => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                blob_scope,
+                                format!("{ERR_BLOB_INTEGRITY}: missing `{sha}`"),
+                            ));
+                        }
+                        Err(err) => {
+                            issues.push(OtaVerifyIssue::new(
+                                OTA_VERIFY_SEVERITY_ERROR.to_string(),
+                                blob_scope,
+                                err.to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let valid: bool = issues
+            .iter()
+            .all(|issue: &OtaVerifyIssue| issue.get_severity() != OTA_VERIFY_SEVERITY_ERROR);
+        Ok(OtaVerifyReport::new(
+            self.get_root().display().to_string(),
+            valid,
+            channels_checked,
+            releases_checked,
+            signatures_verified,
+            verified_blobs.len(),
+            issues,
+        ))
+    }
+
+    /// Compares two persisted release sequences (`from_seq` -> `to_seq`) for `(project, channel)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical project identifier.
+    /// - `&str` - Release channel name.
+    /// - `u64` - Base release sequence number.
+    /// - `u64` - Target release sequence number.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<OtaReleaseDiff>` - Structured metadata, route, and artifact size diff.
+    pub fn diff_releases(
+        &self,
+        project: &str,
+        channel: &str,
+        from_seq: u64,
+        to_seq: u64,
+    ) -> io::Result<OtaReleaseDiff> {
+        validate_store_identifier(project)?;
+        validate_store_identifier(channel)?;
+        let Some(from_manifest) = self.read_release_manifest(project, channel, from_seq)? else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("{OTA_ERR_RELEASE_MISSING}: seq={from_seq}"),
+            ));
+        };
+        let Some(to_manifest) = self.read_release_manifest(project, channel, to_seq)? else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("{OTA_ERR_RELEASE_MISSING}: seq={to_seq}"),
+            ));
+        };
+        let from_sha: String = from_manifest.manifest_sha256().unwrap_or_default();
+        let to_sha: String = to_manifest.manifest_sha256().unwrap_or_default();
+        let affected_routes: Vec<String> = to_manifest.affected_routes_since(Some(&from_manifest));
+        let mut added_routes: Vec<String> = Vec::new();
+        let mut removed_routes: Vec<String> = Vec::new();
+        for route_key in to_manifest.get_routes().keys() {
+            if !from_manifest.get_routes().contains_key(route_key) {
+                added_routes.push(route_key.clone());
+            }
+        }
+        for route_key in from_manifest.get_routes().keys() {
+            if !to_manifest.get_routes().contains_key(route_key) {
+                removed_routes.push(route_key.clone());
+            }
+        }
+        let mut all_art_keys: BTreeSet<String> = BTreeSet::new();
+        for key in from_manifest.get_artifacts().keys() {
+            let _: bool = all_art_keys.insert(key.clone());
+        }
+        for key in to_manifest.get_artifacts().keys() {
+            let _: bool = all_art_keys.insert(key.clone());
+        }
+        let mut artifact_diffs: Vec<OtaArtifactDiff> = Vec::new();
+        let mut total_from_bytes: u64 = 0;
+        let mut total_to_bytes: u64 = 0;
+        for art_key in all_art_keys.into_iter() {
+            let from_art: Option<&BlobArtifact> = from_manifest.get_artifacts().get(&art_key);
+            let to_art: Option<&BlobArtifact> = to_manifest.get_artifacts().get(&art_key);
+            let from_bytes: u64 = from_art.map(BlobArtifact::get_size_bytes).unwrap_or(0);
+            let to_bytes: u64 = to_art.map(BlobArtifact::get_size_bytes).unwrap_or(0);
+            total_from_bytes = total_from_bytes.saturating_add(from_bytes);
+            total_to_bytes = total_to_bytes.saturating_add(to_bytes);
+            let status: &str = match (from_art, to_art) {
+                (None, Some(_)) => OTA_DIFF_ADDED,
+                (Some(_), None) => OTA_DIFF_REMOVED,
+                (Some(prev), Some(next)) if prev.get_sha256() != next.get_sha256() => {
+                    OTA_DIFF_CHANGED
+                }
+                _ => OTA_DIFF_UNCHANGED,
+            };
+            let delta: i64 = (to_bytes as i64).saturating_sub(from_bytes as i64);
+            artifact_diffs.push(OtaArtifactDiff::new(
+                art_key,
+                status.to_string(),
+                from_art.map(|art: &BlobArtifact| art.get_sha256().clone()),
+                to_art.map(|art: &BlobArtifact| art.get_sha256().clone()),
+                from_bytes,
+                to_bytes,
+                delta,
+            ));
+        }
+        let total_delta: i64 = (total_to_bytes as i64).saturating_sub(total_from_bytes as i64);
+        let track_changed: bool = from_manifest.get_track() != to_manifest.get_track();
+        let mut diff: OtaReleaseDiff = OtaReleaseDiff::default();
+        let _: &mut OtaReleaseDiff = diff
+            .set_project(project.to_string())
+            .set_channel(channel.to_string())
+            .set_from_seq(from_seq)
+            .set_to_seq(to_seq)
+            .set_from_track(from_manifest.get_track().clone())
+            .set_to_track(to_manifest.get_track().clone())
+            .set_track_changed(track_changed)
+            .set_from_delivery_mode(format!("{:?}", from_manifest.get_delivery_mode()))
+            .set_to_delivery_mode(format!("{:?}", to_manifest.get_delivery_mode()))
+            .set_from_manifest_sha256(from_sha)
+            .set_to_manifest_sha256(to_sha)
+            .set_rollback_of(to_manifest.rollback_of_seq())
+            .set_affected_routes(affected_routes)
+            .set_added_routes(added_routes)
+            .set_removed_routes(removed_routes)
+            .set_artifact_diffs(artifact_diffs)
+            .set_total_from_bytes(total_from_bytes)
+            .set_total_to_bytes(total_to_bytes)
+            .set_total_size_delta_bytes(total_delta);
+        Ok(diff)
+    }
+
+    /// Safely garbage-collects unreferenced historical releases, orphan blobs, and stale staging directories while preserving active pointers, track pointers, rollback targets, and the latest `keep_releases` sequences per channel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&OtaGcConfig` - Retention count, dry-run flag, and staging prune toggle.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<OtaGcReport>` - Summary of kept and reclaimed artifacts.
+    pub fn gc(&self, config: &OtaGcConfig) -> io::Result<OtaGcReport> {
+        let _lock: UpdateWriterLockGuard = self.acquire_writer_lock()?;
+        let keep_count: usize = config.get_keep_releases().max(1);
+        let mut channel_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+        for ptr in self.list_active_pointers()?.into_iter() {
+            let _: bool =
+                channel_pairs.insert((ptr.get_project().clone(), ptr.get_channel().clone()));
+        }
+        let releases_root: PathBuf = self.get_root().join(STORE_DIR_RELEASES);
+        if releases_root.is_dir() {
+            for proj_res in fs::read_dir(&releases_root)? {
+                let proj_entry: DirEntry = proj_res?;
+                if !proj_entry.path().is_dir() {
+                    continue;
+                }
+                let proj_name: String = proj_entry.file_name().to_string_lossy().into_owned();
+                for chan_res in fs::read_dir(proj_entry.path())? {
+                    let chan_entry: DirEntry = chan_res?;
+                    if chan_entry.path().is_dir() {
+                        let chan_name: String =
+                            chan_entry.file_name().to_string_lossy().into_owned();
+                        let _: bool = channel_pairs.insert((proj_name.clone(), chan_name));
+                    }
+                }
+            }
+        }
+        let mut releases_kept: usize = 0;
+        let mut releases_removed: usize = 0;
+        let mut live_blobs: BTreeSet<String> = BTreeSet::new();
+        let mut bytes_reclaimed: u64 = 0;
+        let mut removed_paths: Vec<String> = Vec::new();
+        for (project, channel) in channel_pairs.into_iter() {
+            let mut seqs: Vec<u64> = self.list_release_sequences(&project, &channel)?;
+            seqs.sort_unstable_by(|left: &u64, right: &u64| right.cmp(left));
+            let mut protected: BTreeSet<u64> = BTreeSet::new();
+            for seq in seqs.iter().take(keep_count) {
+                let _: bool = protected.insert(*seq);
+            }
+            if let Some(active_ptr) = self.read_channel_pointer(&project, &channel)? {
+                let _: bool = protected.insert(active_ptr.get_active_release_seq());
+            }
+            let tracks_dir: PathBuf = self
+                .get_root()
+                .join(STORE_DIR_CHANNELS)
+                .join(&project)
+                .join(&channel)
+                .join(STORE_DIR_TRACKS);
+            if tracks_dir.is_dir() {
+                for track_res in fs::read_dir(&tracks_dir)? {
+                    let track_entry: DirEntry = track_res?;
+                    if track_entry.path().is_file()
+                        && let Ok(raw) = fs::read_to_string(track_entry.path())
+                        && let Ok(track_ptr) = from_str::<ChannelPointer>(&raw)
+                    {
+                        let _: bool = protected.insert(track_ptr.get_active_release_seq());
+                    }
+                }
+            }
+            let mut worklist: Vec<u64> = protected.iter().copied().collect();
+            while let Some(seq) = worklist.pop() {
+                if let Ok(Some(manifest)) = self.read_release_manifest(&project, &channel, seq)
+                    && let Some(rb_seq) = manifest.rollback_of_seq()
+                    && protected.insert(rb_seq)
+                {
+                    worklist.push(rb_seq);
+                }
+            }
+            for seq in seqs.into_iter() {
+                let rel_path: PathBuf = self.release_manifest_path(&project, &channel, seq);
+                if protected.contains(&seq) {
+                    releases_kept += 1;
+                    if let Ok(Some(manifest)) = self.read_release_manifest(&project, &channel, seq)
+                    {
+                        for artifact in manifest.get_artifacts().values() {
+                            let _: bool = live_blobs.insert(artifact.get_sha256().clone());
+                        }
+                        for route in manifest.get_routes().values() {
+                            for hash in route.get_transitive_hashes().iter() {
+                                let _: bool = live_blobs.insert(hash.clone());
+                            }
+                        }
+                    }
+                } else {
+                    let file_bytes: u64 = fs::metadata(&rel_path)
+                        .map(|meta: Metadata| meta.len())
+                        .unwrap_or(0);
+                    bytes_reclaimed = bytes_reclaimed.saturating_add(file_bytes);
+                    releases_removed += 1;
+                    removed_paths.push(rel_path.display().to_string());
+                    if !config.get_dry_run() {
+                        let _: io::Result<()> = fs::remove_file(&rel_path);
+                    }
+                }
+            }
+        }
+        let mut blobs_kept: usize = 0;
+        let mut blobs_removed: usize = 0;
+        let blobs_dir: PathBuf = self.get_root().join(STORE_DIR_BLOBS).join(STORE_DIR_SHA256);
+        if blobs_dir.is_dir() {
+            for entry_res in fs::read_dir(&blobs_dir)? {
+                let entry: DirEntry = entry_res?;
+                let path: PathBuf = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let sha_name: String = entry.file_name().to_string_lossy().into_owned();
+                if live_blobs.contains(&sha_name) {
+                    blobs_kept += 1;
+                } else {
+                    let blob_bytes: u64 = entry
+                        .metadata()
+                        .map(|meta: Metadata| meta.len())
+                        .unwrap_or(0);
+                    bytes_reclaimed = bytes_reclaimed.saturating_add(blob_bytes);
+                    blobs_removed += 1;
+                    removed_paths.push(path.display().to_string());
+                    if !config.get_dry_run() {
+                        let _: io::Result<()> = fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+        let mut staging_dirs_removed: usize = 0;
+        if config.get_prune_staging() {
+            let staging_root: PathBuf = self.get_root().join(STORE_DIR_STAGING);
+            if staging_root.is_dir() {
+                for entry_res in fs::read_dir(&staging_root)? {
+                    let entry: DirEntry = entry_res?;
+                    let path: PathBuf = entry.path();
+                    let dir_bytes: u64 = dir_total_bytes(&path);
+                    bytes_reclaimed = bytes_reclaimed.saturating_add(dir_bytes);
+                    staging_dirs_removed += 1;
+                    removed_paths.push(path.display().to_string());
+                    if !config.get_dry_run() {
+                        if path.is_dir() {
+                            let _: io::Result<()> = fs::remove_dir_all(&path);
+                        } else {
+                            let _: io::Result<()> = fs::remove_file(&path);
+                        }
+                    }
+                }
+            }
+        }
+        removed_paths.sort();
+        let mut report: OtaGcReport = OtaGcReport::default();
+        let _: &mut OtaGcReport = report
+            .set_store_root(self.get_root().display().to_string())
+            .set_dry_run(config.get_dry_run())
+            .set_releases_kept(releases_kept)
+            .set_releases_removed(releases_removed)
+            .set_blobs_kept(blobs_kept)
+            .set_blobs_removed(blobs_removed)
+            .set_staging_dirs_removed(staging_dirs_removed)
+            .set_bytes_reclaimed(bytes_reclaimed)
+            .set_removed_paths(removed_paths);
+        Ok(report)
     }
 
     /// Collects a structured status report across all blobs and channels (optionally filtered).
@@ -1203,11 +1895,9 @@ impl UpdateServerState {
             let last_sent: u64 = dispatched_seqs
                 .lock()
                 .ok()
-                .and_then(
-                    |text_value: MutexGuard<'_, HashMap<(String, String), u64>>| {
-                        text_value.get(&key).copied()
-                    },
-                )
+                .and_then(|seq_map: MutexGuard<'_, HashMap<(String, String), u64>>| {
+                    seq_map.get(&key).copied()
+                })
                 .unwrap_or(0);
             if ptr.get_active_release_seq() <= last_sent {
                 continue;
@@ -1320,8 +2010,8 @@ impl UpdateServerHandle {
                 ctrl.shutdown().await;
             });
             runtime_ref.shutdown_timeout(Duration::from_millis(500));
-        } else if let Some(render_target) = runtime.take() {
-            render_target.shutdown_timeout(Duration::from_millis(500));
+        } else if let Some(runtime_ref) = runtime.take() {
+            runtime_ref.shutdown_timeout(Duration::from_millis(500));
         }
     }
 }
@@ -1415,12 +2105,12 @@ impl ServerHook for ManifestRouteHook {
         let protocol: u32 = ctx
             .get_request()
             .try_get_query_front(QUERY_KEY_PROTOCOL)
-            .and_then(|text_value: String| text_value.parse::<u32>().ok())
+            .and_then(|protocol_raw: String| protocol_raw.parse::<u32>().ok())
             .unwrap_or(DYNAMIC_PROTOCOL_VERSION_V1);
         let host_abi: u32 = ctx
             .get_request()
             .try_get_query_front(QUERY_KEY_ABI)
-            .and_then(|label_str: String| label_str.parse::<u32>().ok())
+            .and_then(|abi_raw: String| abi_raw.parse::<u32>().ok())
             .unwrap_or(DYNAMIC_HOST_ABI_V1);
         let mode_raw: Option<String> = ctx.get_request().try_get_query_front(QUERY_KEY_MODE);
         let mode: DeliveryChannelMode = parse_delivery_mode_token(mode_raw.as_deref());
@@ -1436,7 +2126,9 @@ impl ServerHook for ManifestRouteHook {
         {
             Ok(Ok(manifest)) => {
                 let etag: String = manifest.manifest_sha256().unwrap_or_default();
-                let body: Vec<u8> = to_vec(&manifest).unwrap_or_default();
+                let if_none_match: Option<String> = ctx
+                    .get_request()
+                    .try_get_header_front(UPDATE_HDR_IF_NONE_MATCH_LOWER);
                 let fwd_proto: Option<String> = ctx
                     .get_request()
                     .try_get_header_front(UPDATE_HDR_X_FWD_PROTO);
@@ -1459,6 +2151,11 @@ impl ServerHook for ManifestRouteHook {
                 if let Some(base) = resolved_proxy_base {
                     let _: &mut Response = resp.set_header(UPDATE_HDR_X_PROXY_BASE, base);
                 }
+                if etag_matches_if_none_match(if_none_match.as_deref(), &etag) {
+                    return send_hyperlane_bytes(stream, ctx, 304, UPDATE_MIME_JSON, Vec::new())
+                        .await;
+                }
+                let body: Vec<u8> = to_vec(&manifest).unwrap_or_default();
                 send_hyperlane_bytes(stream, ctx, 200, UPDATE_MIME_JSON, body).await
             }
             Ok(Err(reason)) => {
@@ -1589,6 +2286,9 @@ impl ServerHook for BlobRouteHook {
                 .await;
             }
         };
+        let if_none_match: Option<String> = ctx
+            .get_request()
+            .try_get_header_front(UPDATE_HDR_IF_NONE_MATCH_LOWER);
         let range_hdr: Option<String> = ctx
             .get_request()
             .try_get_header_front(UPDATE_HDR_RANGE_LOWER);
@@ -1597,6 +2297,9 @@ impl ServerHook for BlobRouteHook {
             .set_header(CACHE_CONTROL, UPDATE_CACHE_IMMUTABLE)
             .set_header(UPDATE_HDR_ETAG, format!("\"{sha256}\""))
             .set_header(UPDATE_HDR_ACCEPT_RANGES, UPDATE_HDR_BYTES);
+        if etag_matches_if_none_match(if_none_match.as_deref(), &sha256) {
+            return send_hyperlane_bytes(stream, ctx, 304, UPDATE_MIME_OCTET, Vec::new()).await;
+        }
         match parse_http_byte_range(range_hdr.as_deref(), total_len) {
             ByteRangeSpec::Full => {
                 send_hyperlane_bytes(stream, ctx, 200, UPDATE_MIME_OCTET, blob_bytes).await
@@ -1743,5 +2446,81 @@ impl ServerHook for EventsRouteHook {
                 .await;
         stream.set_closed(true);
         Status::Reject
+    }
+}
+
+/// Hyperlane `ServerHook` serving JSON health and store status diagnostics at `GET /healthz`.
+#[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`HealthRouteHook`].
+impl ServerHook for HealthRouteHook {
+    /// Constructs a stateless `HealthRouteHook`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Stream` - Incoming client stream.
+    /// - `&mut Context` - Active request context.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Hook instance.
+    async fn new(_: &mut Stream, _: &mut Context) -> Self {
+        Self
+    }
+
+    /// Serves a JSON health summary including backing store blob and channel counts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Stream` - Client stream.
+    /// - `&mut Context` - Hyperlane context.
+    ///
+    /// # Returns
+    ///
+    /// - `Status` - Request lifecycle status.
+    async fn handle(self, stream: &mut Stream, ctx: &mut Context) -> Status {
+        if ctx.get_request().get_method().is_options() {
+            return send_hyperlane_bytes(stream, ctx, 204, UPDATE_MIME_JSON, Vec::new()).await;
+        }
+        let method_ok: bool = {
+            let method: &Method = ctx.get_request().get_method();
+            method.is_get() || method.is_head()
+        };
+        if !method_ok {
+            return send_hyperlane_bytes(
+                stream,
+                ctx,
+                405,
+                UPDATE_MIME_JSON,
+                ERR_BODY_METHOD_NOT_ALLOWED.as_bytes().to_vec(),
+            )
+            .await;
+        }
+        let Some(state) = resolve_server_state(stream) else {
+            return send_hyperlane_bytes(
+                stream,
+                ctx,
+                503,
+                UPDATE_MIME_JSON,
+                ERR_BODY_UNCONFIGURED.as_bytes().to_vec(),
+            )
+            .await;
+        };
+        let payload: Vec<u8> = match build_health_response(state.store(), state.is_running()) {
+            Ok(health) => to_vec(&health).unwrap_or_default(),
+            Err(_) => {
+                return send_hyperlane_bytes(
+                    stream,
+                    ctx,
+                    500,
+                    UPDATE_MIME_JSON,
+                    ERR_BODY_BAD_REQUEST.as_bytes().to_vec(),
+                )
+                .await;
+            }
+        };
+        let _: &mut Response = ctx
+            .get_mut_response()
+            .set_header(CACHE_CONTROL, UPDATE_CACHE_NO_CACHE);
+        send_hyperlane_bytes(stream, ctx, 200, UPDATE_MIME_JSON, payload).await
     }
 }

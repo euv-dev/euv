@@ -119,50 +119,19 @@ jobs:
           if command -v wasm-opt >/dev/null 2>&1; then
             echo "Installed $(wasm-opt --version)"
           else
-            echo "wasm-opt unavailable; build-web.sh will skip optional binaryen pass"
+            echo "wasm-opt unavailable; euv build will skip optional binaryen pass"
           fi
 
       - name: Build release WebAssembly showcase bundle
-        env:
-          EXPECTED_VERSION: ${{ steps.versions.outputs.workspace }}
-          RUSTFLAGS: -C target-feature=+simd128
         run: |
           set -euo pipefail
-          bash scripts/build/build-web.sh
+          cargo build --profile cli-fast -p euv-cli
+          ./target/cli-fast/euv build \
+            --target web \
+            --release \
+            --out-dir dist/web \
+            --verify
           ls -la dist/web
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          dist = Path('dist/web')
-          expected_version = os.environ['EXPECTED_VERSION']
-          manifest = json.loads((dist / 'euv-release.json').read_text(encoding='utf-8'))
-          assert manifest['format'] == 1, f"Unexpected manifest format: {manifest['format']}"
-          assert manifest['version'] == expected_version, (
-              f"Manifest version mismatch: {manifest['version']} != {expected_version}"
-          )
-          files = {item['path']: item for item in manifest['files']}
-          for required in ('index.html', '404.html', 'euv_example_bg.wasm', 'favicon.png', 'apple-touch-icon.png'):
-              assert required in files, f'Missing required release asset: {required}'
-              assert files[required]['size'] > 0, f'Empty release asset: {required}'
-          assert (dist / '.nojekyll').is_file(), 'Missing .nojekyll marker'
-          assert (dist / 'index.html').read_bytes() == (dist / '404.html').read_bytes(), (
-              '404.html SPA fallback does not match index.html'
-          )
-          html = (dist / 'index.html').read_text(encoding='utf-8')
-          assert './euv_example_bg.wasm' in html, 'index.html must reference relative ./euv_example_bg.wasm'
-          assert "'/euv_example_bg.wasm'" not in html and '"/euv_example_bg.wasm"' not in html, (
-              'index.html must not contain root-absolute /euv_example_bg.wasm links'
-          )
-          for rel_path, entry in files.items():
-              raw = (dist / rel_path).read_bytes()
-              digest = hashlib.sha256(raw).hexdigest()
-              assert digest == entry['sha256'], f'SHA-256 mismatch for {rel_path}'
-              assert len(raw) == entry['size'], f'Size mismatch for {rel_path}'
-          print(f'Verified dist/web bundle: version={expected_version}, files={len(files)}')
-          PY
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
