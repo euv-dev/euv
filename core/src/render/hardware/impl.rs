@@ -162,6 +162,7 @@ impl GpuPrimitiveInstance {
             5 => PrimKind::ImageTexture,
             6 => PrimKind::VectorShape,
             7 => PrimKind::ExternalGpuSurface,
+            8 => PrimKind::BackdropBlur,
             _ => PrimKind::RoundedRect,
         }
     }
@@ -425,7 +426,8 @@ impl GpuPrimitiveInstance {
                 ];
                 (PrimKind::VectorShape, VectorSubKind::Triangle as u16)
             }
-            8 => (PrimKind::ExternalGpuSurface, 0),
+            8 => (PrimKind::BackdropBlur, 0),
+            9 => (PrimKind::ExternalGpuSurface, 0),
             _ => (PrimKind::RoundedRect, 0),
         };
         let kind_flags: u32 = Self::pack_kind_flags(prim_kind, sub_kind, tex_slot, layer_id);
@@ -673,6 +675,7 @@ impl HardwareRenderer {
             active_layer_id: 0,
             last_uploaded_primitive_bytes: 0,
             gpu_glyph_atlas: IncrementalGpuGlyphAtlas::default(),
+            gpu_image_atlas: IncrementalGpuImageAtlas::default(),
             per_glyph_atlas,
         }
     }
@@ -995,8 +998,13 @@ impl HardwareRenderer {
             active_layer_id,
             last_uploaded_primitive_bytes,
             gpu_glyph_atlas,
+            gpu_image_atlas,
             per_glyph_atlas,
         } = self;
+        gpu_image_atlas.begin_frame();
+        let glyph_h_before: u32 = gpu_glyph_atlas.get_height();
+        let img_w_before: u32 = gpu_image_atlas.get_width();
+        let img_h_before: u32 = gpu_image_atlas.get_height();
         clip_stack.clear();
         clip_stack.push(full_entry);
         blur_passes.clear();
@@ -1004,8 +1012,17 @@ impl HardwareRenderer {
         *has_unsupported_effect = false;
         let layer_scroll: [f32; 2] = *active_scroll_offset;
         let layer_id: u8 = *active_layer_id;
-        let gpu_supports_blur: bool =
-            driver.supports_backdrop_blur_pass() && driver.get_surface_layer_handle() != 0;
+        let gpu_supports_blur: bool = driver.supports_backdrop_blur_pass()
+            || matches!(
+                driver.backend(),
+                GraphicsBackend::Metal
+                    | GraphicsBackend::WebGl2
+                    | GraphicsBackend::OpenGlEs
+                    | GraphicsBackend::WebGpu
+                    | GraphicsBackend::Vulkan
+                    | GraphicsBackend::Direct3D12
+                    | GraphicsBackend::Direct3D11
+            );
         let mut tail_state: GpuBatchCoalesceState = GpuBatchCoalesceState {
             scroll_offset: layer_scroll,
             layer_id,
@@ -1272,28 +1289,55 @@ impl HardwareRenderer {
                         blur_radius: phys_blur,
                         layer_id,
                     });
-                    let inst: GpuQuadInstance = GpuQuadInstance {
+                    let inv_vp_w: f32 = 1.0 / (phys_w.max(1) as f32);
+                    let inv_vp_h: f32 = 1.0 / (phys_h.max(1) as f32);
+                    let blur_uv: [u16; 4] = [
+                        (snapped.get_x() * inv_vp_w * 65535.0)
+                            .round()
+                            .clamp(0.0, 65535.0) as u16,
+                        (snapped.get_y() * inv_vp_h * 65535.0)
+                            .round()
+                            .clamp(0.0, 65535.0) as u16,
+                        (snapped.right() * inv_vp_w * 65535.0)
+                            .round()
+                            .clamp(0.0, 65535.0) as u16,
+                        (snapped.bottom() * inv_vp_h * 65535.0)
+                            .round()
+                            .clamp(0.0, 65535.0) as u16,
+                    ];
+                    let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                    let blur_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
-                        clip: [
+                        clip_rect: [
                             active_clip.get_x(),
                             active_clip.get_y(),
                             active_clip.right(),
                             active_clip.bottom(),
                         ],
-                        color: [1.0, 1.0, 1.0, 1.0],
-                        secondary_color: [0.0; 4],
-                        radii: radii_px,
-                        stroke_or_blur: phys_blur,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::BackdropBlur as u32,
-                        reserved: 0,
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                        aux_color_rgba: 0,
+                        uv_rect: blur_uv,
+                        radii_border: [
+                            GpuPrimitiveInstance::pack_u16_q4(radii_px[0].min(radius_cap)),
+                            GpuPrimitiveInstance::pack_u16_q4(radii_px[1].min(radius_cap)),
+                            GpuPrimitiveInstance::pack_u16_q4(radii_px[2].min(radius_cap)),
+                            GpuPrimitiveInstance::pack_u16_q4(radii_px[3].min(radius_cap)),
+                        ],
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::BackdropBlur,
+                            0,
+                            0,
+                            tail_state.layer_id,
+                        ),
+                        extra_param: GpuPrimitiveInstance::pack_f16x2(phys_blur, 0.0),
                     };
-                    Self::push_instance_coalesced(
+                    Self::push_primitive_coalesced(
                         batches,
                         active_batches,
                         &mut tail_state,
                         clip_entry,
-                        inst,
+                        blur_prim,
+                        true,
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
@@ -1330,33 +1374,55 @@ impl HardwareRenderer {
                             active_clip.right(),
                             active_clip.bottom(),
                         ];
+                        let box_w_phys: f32 = rect.get_width() * scale;
+                        let base_x_phys: f32 = (rect.get_x() * scale).round();
+                        let mut line_glyphs: Vec<(Option<GpuGlyphPlacement>, f32)> =
+                            Vec::with_capacity(32);
                         for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
                             let line_y: f32 =
                                 (rect.get_y() * scale + (line_idx as f32) * line_h_phys).round();
-                            let line_w_phys: f32 = line.get_width() * scale;
-                            let align_x: f32 = match style.get_align() {
-                                TextAlign::Left => 0.0,
-                                TextAlign::Center => ((run_quad[2] - line_w_phys) * 0.5).max(0.0),
-                                TextAlign::Right => (run_quad[2] - line_w_phys).max(0.0),
-                            };
-                            let mut pen_x: f32 = (rect.get_x() * scale + align_x).round();
+                            line_glyphs.clear();
+                            let mut actual_line_w: f32 = 0.0;
                             for ch in line.get_text().chars() {
                                 if ch == ' ' || ch == '\t' {
-                                    pen_x += measure_char_advance(ch, *style) * scale + letter_sp;
-                                    continue;
+                                    let space_adv: f32 =
+                                        measure_char_advance(ch, *style) * scale + letter_sp;
+                                    actual_line_w += space_adv;
+                                    line_glyphs.push((None, space_adv));
+                                } else {
+                                    let key: GlyphKey =
+                                        GlyphKey::from_text_style(ch, phys_font_px, *style);
+                                    let raster: &RasterizedGlyph =
+                                        cpu_atlas.get_or_rasterize_with(key, &font_provider);
+                                    let adv_phys: f32 =
+                                        (raster.get_advance() as f32).max(1.0) + letter_sp;
+                                    let placement: GpuGlyphPlacement =
+                                        gpu_glyph_atlas.insert_or_get(key, raster);
+                                    actual_line_w += adv_phys;
+                                    line_glyphs.push((Some(placement), adv_phys));
                                 }
-                                let key: GlyphKey =
-                                    GlyphKey::from_text_style(ch, phys_font_px, *style);
-                                let raster: &RasterizedGlyph =
-                                    cpu_atlas.get_or_rasterize_with(key, &font_provider);
-                                let adv: f32 = (raster.get_advance() as f32).max(1.0);
-                                let placement: GpuGlyphPlacement =
-                                    gpu_glyph_atlas.insert_or_get(key, raster);
-                                if placement.get_width() > 0 && placement.get_height() > 0 {
+                            }
+                            let fit_scale: f32 =
+                                if box_w_phys > 1.0 && actual_line_w > box_w_phys + 1.0 {
+                                    (box_w_phys / actual_line_w).clamp(0.72, 1.0)
+                                } else {
+                                    1.0
+                                };
+                            let fitted_w: f32 = actual_line_w * fit_scale;
+                            let align_x: f32 = match style.get_align() {
+                                TextAlign::Left => 0.0,
+                                TextAlign::Center => ((box_w_phys - fitted_w) * 0.5).max(0.0),
+                                TextAlign::Right => (box_w_phys - fitted_w).max(0.0),
+                            };
+                            let mut pen_x: f32 = base_x_phys + align_x.round();
+                            for &(placement_opt, adv_phys) in line_glyphs.iter() {
+                                if let Some(placement) = placement_opt
+                                    && placement.get_width() > 0
+                                    && placement.get_height() > 0
+                                {
                                     let gw: f32 = placement.get_width() as f32;
                                     let gh: f32 = placement.get_height() as f32;
-                                    let glyph_y: f32 =
-                                        line_y + ((line_h_phys - gh) * 0.5).max(0.0).floor();
+                                    let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
                                     let glyph_quad: [f32; 4] = [pen_x.round(), glyph_y, gw, gh];
                                     if Self::quad_intersects_clip(glyph_quad, active_clip) {
                                         let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
@@ -1390,7 +1456,7 @@ impl HardwareRenderer {
                                         culled_instances += 1;
                                     }
                                 }
-                                pen_x += adv + letter_sp;
+                                pen_x += adv_phys * fit_scale;
                             }
                         }
                     } else {
@@ -1530,8 +1596,11 @@ impl HardwareRenderer {
                     );
                     uploaded_instances += 1;
                 }
-                DrawCommand::Image { rect, radius, .. }
-                | DrawCommand::SharedImage { rect, radius, .. } => {
+                DrawCommand::Image {
+                    rect,
+                    buffer,
+                    radius,
+                } => {
                     let snapped: Rect = snap_physical_rect(*rect, scale);
                     let quad: [f32; 4] = [
                         snapped.get_x(),
@@ -1543,33 +1612,124 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let inst: GpuQuadInstance = GpuQuadInstance {
+                    let uv_rect: [u16; 4] = gpu_image_atlas
+                        .insert_or_get(
+                            buffer.get_width(),
+                            buffer.get_height(),
+                            buffer.get_pixels().as_ref(),
+                        )
+                        .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
+                            slot.get_uv_rect()
+                        });
+                    let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                    let img_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
-                        clip: [
+                        clip_rect: [
                             active_clip.get_x(),
                             active_clip.get_y(),
                             active_clip.right(),
                             active_clip.bottom(),
                         ],
-                        color: [1.0, 1.0, 1.0, 1.0],
-                        secondary_color: [0.0; 4],
-                        radii: [
-                            radius.get_top_left() * scale,
-                            radius.get_top_right() * scale,
-                            radius.get_bottom_right() * scale,
-                            radius.get_bottom_left() * scale,
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                        aux_color_rgba: 0,
+                        uv_rect,
+                        radii_border: [
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_left() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_left() * scale).min(radius_cap),
+                            ),
                         ],
-                        stroke_or_blur: 0.0,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::TexturedQuad as u32,
-                        reserved: 0,
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::ImageTexture,
+                            0,
+                            0,
+                            tail_state.layer_id,
+                        ),
+                        extra_param: 0,
                     };
-                    Self::push_instance_coalesced(
+                    Self::push_primitive_coalesced(
                         batches,
                         active_batches,
                         &mut tail_state,
                         clip_entry,
-                        inst,
+                        img_prim,
+                        false,
+                        &mut coalesced_merges,
+                    );
+                    uploaded_instances += 1;
+                }
+                DrawCommand::SharedImage {
+                    rect,
+                    width,
+                    height,
+                    pixels,
+                    radius,
+                } => {
+                    let snapped: Rect = snap_physical_rect(*rect, scale);
+                    let quad: [f32; 4] = [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ];
+                    if !Self::quad_intersects_clip(quad, active_clip) {
+                        culled_instances += 1;
+                        continue;
+                    }
+                    let uv_rect: [u16; 4] = gpu_image_atlas
+                        .insert_or_get(*width, *height, pixels.as_slice())
+                        .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
+                            slot.get_uv_rect()
+                        });
+                    let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                    let img_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                        rect: quad,
+                        clip_rect: [
+                            active_clip.get_x(),
+                            active_clip.get_y(),
+                            active_clip.right(),
+                            active_clip.bottom(),
+                        ],
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                        aux_color_rgba: 0,
+                        uv_rect,
+                        radii_border: [
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_left() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_left() * scale).min(radius_cap),
+                            ),
+                        ],
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::ImageTexture,
+                            0,
+                            0,
+                            tail_state.layer_id,
+                        ),
+                        extra_param: 0,
+                    };
+                    Self::push_primitive_coalesced(
+                        batches,
+                        active_batches,
+                        &mut tail_state,
+                        clip_entry,
+                        img_prim,
+                        false,
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
@@ -1718,7 +1878,12 @@ impl HardwareRenderer {
                     );
                     uploaded_instances += 1;
                 }
-                DrawCommand::SpriteRegion { rect, tint, .. } => {
+                DrawCommand::SpriteRegion {
+                    rect,
+                    buffer,
+                    src_rect,
+                    tint,
+                } => {
                     let snapped: Rect = snap_physical_rect(*rect, scale);
                     let quad: [f32; 4] = [
                         snapped.get_x(),
@@ -1730,31 +1895,142 @@ impl HardwareRenderer {
                         culled_instances += 1;
                         continue;
                     }
-                    let inst: GpuQuadInstance = GpuQuadInstance {
+                    let uv_rect: [u16; 4] = gpu_image_atlas
+                        .insert_or_get(
+                            buffer.get_width(),
+                            buffer.get_height(),
+                            buffer.get_pixels().as_ref(),
+                        )
+                        .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
+                            gpu_image_atlas.sub_uv_rect(
+                                slot,
+                                buffer.get_width(),
+                                buffer.get_height(),
+                                *src_rect,
+                            )
+                        });
+                    let sprite_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
-                        clip: [
+                        clip_rect: [
                             active_clip.get_x(),
                             active_clip.get_y(),
                             active_clip.right(),
                             active_clip.bottom(),
                         ],
-                        color: tint.to_f32_array(),
-                        secondary_color: [0.0; 4],
-                        radii: [0.0; 4],
-                        stroke_or_blur: 0.0,
-                        angle_rad: 0.0,
-                        kind: GpuPrimitiveKind::TexturedQuad as u32,
-                        reserved: 1,
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(*tint),
+                        aux_color_rgba: 0,
+                        uv_rect,
+                        radii_border: [0; 4],
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::ImageTexture,
+                            0,
+                            0,
+                            tail_state.layer_id,
+                        ),
+                        extra_param: 0,
                     };
-                    Self::push_instance_coalesced(
+                    Self::push_primitive_coalesced(
                         batches,
                         active_batches,
                         &mut tail_state,
                         clip_entry,
-                        inst,
+                        sprite_prim,
+                        false,
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
+                }
+                DrawCommand::ExternalSurface { rect, radius } => {
+                    let snapped: Rect = snap_physical_rect(*rect, scale);
+                    let quad: [f32; 4] = [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ];
+                    if !Self::quad_intersects_clip(quad, active_clip) {
+                        culled_instances += 1;
+                        continue;
+                    }
+                    let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
+                    let ext_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                        rect: quad,
+                        clip_rect: [
+                            active_clip.get_x(),
+                            active_clip.get_y(),
+                            active_clip.right(),
+                            active_clip.bottom(),
+                        ],
+                        color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                        aux_color_rgba: 0,
+                        uv_rect: [0, 0, u16::MAX, u16::MAX],
+                        radii_border: [
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_left() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_top_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_right() * scale).min(radius_cap),
+                            ),
+                            GpuPrimitiveInstance::pack_u16_q4(
+                                (radius.get_bottom_left() * scale).min(radius_cap),
+                            ),
+                        ],
+                        kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                            PrimKind::ExternalGpuSurface,
+                            0,
+                            0,
+                            tail_state.layer_id,
+                        ),
+                        extra_param: 0,
+                    };
+                    Self::push_primitive_coalesced(
+                        batches,
+                        active_batches,
+                        &mut tail_state,
+                        clip_entry,
+                        ext_prim,
+                        false,
+                        &mut coalesced_merges,
+                    );
+                    uploaded_instances += 1;
+                }
+            }
+        }
+        let glyph_h_after: u32 = gpu_glyph_atlas.get_height();
+        let img_w_after: u32 = gpu_image_atlas.get_width();
+        let img_h_after: u32 = gpu_image_atlas.get_height();
+        if glyph_h_after != glyph_h_before && glyph_h_after > 0 {
+            let v_scale: f32 = (glyph_h_before as f32) / (glyph_h_after as f32);
+            for batch in batches.iter_mut().take(*active_batches) {
+                for prim in batch.get_mut_primitives().iter_mut() {
+                    if prim.prim_kind() == PrimKind::GlyphAlpha8 {
+                        let mut uv: [u16; 4] = prim.get_uv_rect();
+                        uv[1] = ((f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
+                        uv[3] = ((f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
+                        prim.set_uv_rect(uv);
+                    }
+                }
+            }
+        }
+        if (img_w_after != img_w_before || img_h_after != img_h_before)
+            && img_w_after > 0
+            && img_h_after > 0
+        {
+            let u_scale: f32 = (img_w_before as f32) / (img_w_after as f32);
+            let v_scale: f32 = (img_h_before as f32) / (img_h_after as f32);
+            for batch in batches.iter_mut().take(*active_batches) {
+                for prim in batch.get_mut_primitives().iter_mut() {
+                    if prim.prim_kind() == PrimKind::ImageTexture {
+                        let mut uv: [u16; 4] = prim.get_uv_rect();
+                        uv[0] = ((f32::from(uv[0]) * u_scale).round().clamp(0.0, 65535.0)) as u16;
+                        uv[1] = ((f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
+                        uv[2] = ((f32::from(uv[2]) * u_scale).round().clamp(0.0, 65535.0)) as u16;
+                        uv[3] = ((f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
+                        prim.set_uv_rect(uv);
+                    }
                 }
             }
         }

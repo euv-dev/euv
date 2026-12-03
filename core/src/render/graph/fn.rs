@@ -40,6 +40,53 @@ pub(crate) fn encode_glyph_atlas_uv(
     [u0, v0, u1, v1]
 }
 
+/// Computes a fast deterministic 64-bit content signature over an RGBA8 pixel slice and its dimensions.
+///
+/// # Arguments
+///
+/// - `u32` - Source image width in pixels.
+/// - `u32` - Source image height in pixels.
+/// - `&[u8]` - Tightly packed RGBA8 pixel slice.
+///
+/// # Returns
+///
+/// - `u64` - Fast deterministic content hash for GPU image atlas caching.
+#[must_use]
+pub(crate) fn hash_rgba8_image_content(width: u32, height: u32, pixels: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325_u64;
+    let prime: u64 = 0x0000_0100_0000_01b3_u64;
+    hash = (hash ^ u64::from(width)).wrapping_mul(prime);
+    hash = (hash ^ u64::from(height)).wrapping_mul(prime);
+    hash = (hash ^ (pixels.len() as u64)).wrapping_mul(prime);
+    let len: usize = pixels.len();
+    if len <= 256 {
+        for byte_val in pixels.iter() {
+            hash = (hash ^ u64::from(*byte_val)).wrapping_mul(prime);
+        }
+        return hash;
+    }
+    let step: usize = (len / 64).max(4);
+    let mut offset: usize = 0;
+    while offset < len {
+        let word: u64 = if offset + 4 <= len {
+            u64::from(u32::from_le_bytes([
+                pixels[offset],
+                pixels[offset + 1],
+                pixels[offset + 2],
+                pixels[offset + 3],
+            ]))
+        } else {
+            u64::from(pixels[offset])
+        };
+        hash = (hash ^ word).wrapping_mul(prime);
+        offset = offset.saturating_add(step);
+    }
+    for byte_val in &pixels[len.saturating_sub(32)..] {
+        hash = (hash ^ u64::from(*byte_val)).wrapping_mul(prime);
+    }
+    hash
+}
+
 /// Coalesces a sorted list of dirty byte spans separated by at most `max_gap_bytes` in place.
 ///
 /// # Arguments

@@ -66,6 +66,11 @@ impl GpuComputeLayoutEngine {
                     offscreen_width: 0,
                     offscreen_height: 0,
                     total_dispatches: 0,
+                    cached_uniform_row_h: 0.0,
+                    upload_staging_handles: [0; 2],
+                    upload_staging_ptrs: [0; 2],
+                    upload_private_handle: 0,
+                    upload_capacity_bytes: 0,
                 };
             }
         }
@@ -100,6 +105,11 @@ impl GpuComputeLayoutEngine {
             offscreen_width: 0,
             offscreen_height: 0,
             total_dispatches: 0,
+            cached_uniform_row_h: 0.0,
+            upload_staging_handles: [0; 2],
+            upload_staging_ptrs: [0; 2],
+            upload_private_handle: 0,
+            upload_capacity_bytes: 0,
         }
     }
 
@@ -132,7 +142,8 @@ impl GpuComputeLayoutEngine {
     ) -> GpuComputeDispatchResult {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if self.is_hardware_compute_ready()
-            && let Some(hw_res) = metal_execute_compute_layout(self, scene, render_offscreen)
+            && let Some(hw_res) =
+                metal_execute_compute_layout_with_opts(self, scene, render_offscreen, true, true)
         {
             return hw_res;
         }
@@ -142,6 +153,89 @@ impl GpuComputeLayoutEngine {
         } = self;
         *total_dispatches = total_dispatches.wrapping_add(1);
         execute_cpu_reference_compute(scene)
+    }
+
+    /// Executes the steady-state zero-readback GPU compute layout and indirect render pipeline without copying outputs, primitives, or offscreen pixels back to CPU memory.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GpuComputeSceneInput` - Flat BFS scene descriptors (only root and uniform update when `upload_buffers` is `false`).
+    /// - `bool` - When `true`, encodes hardware `drawPrimitives:indirectBuffer:` into the offscreen `MTLTexture`.
+    /// - `bool` - When `true`, uploads full node and visual buffers; when `false`, reuses resident GPU buffers and updates only root + uniforms.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuComputeDispatchResult` - Hardware GPU timing, draw count, and indirect args with zero CPU readback allocations.
+    pub fn dispatch_steady_indirect(
+        &mut self,
+        scene: &GpuComputeSceneInput,
+        render_offscreen: bool,
+        upload_buffers: bool,
+    ) -> GpuComputeDispatchResult {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.is_hardware_compute_ready()
+            && let Some(hw_res) = metal_execute_compute_layout_with_opts(
+                self,
+                scene,
+                render_offscreen,
+                false,
+                upload_buffers,
+            )
+        {
+            return hw_res;
+        }
+        let _: (bool, bool) = (render_offscreen, upload_buffers);
+        let Self {
+            total_dispatches, ..
+        } = self;
+        *total_dispatches = total_dispatches.wrapping_add(1);
+        execute_cpu_reference_compute(scene)
+    }
+
+    /// Commits a zero-readback GPU compute layout and optional indirect render command buffer asynchronously so CPU worker threads can overlap concurrently (`MixedCoExec`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&GpuComputeSceneInput` - Flat BFS scene descriptors.
+    /// - `bool` - When `true`, also encodes hardware `drawPrimitives:indirectBuffer:` into the offscreen `MTLTexture`.
+    /// - `bool` - When `true`, uploads full node and visual buffers; when `false`, reuses resident GPU memory.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize, usize)>` - Retained in-flight command buffer tuple `(cmd_buf_handle, draw_calls, uploaded_bytes)` when submitted on hardware GPU, or `None` on CPU fallback.
+    pub fn begin_steady_indirect_async(
+        &mut self,
+        scene: &GpuComputeSceneInput,
+        render_offscreen: bool,
+        upload_buffers: bool,
+    ) -> Option<(usize, usize, usize)> {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.is_hardware_compute_ready() {
+            return metal_begin_steady_compute_async(self, scene, render_offscreen, upload_buffers);
+        }
+        let _: (&GpuComputeSceneInput, bool, bool) = (scene, render_offscreen, upload_buffers);
+        None
+    }
+
+    /// Awaits completion of a command buffer previously committed by `begin_steady_indirect_async` and returns exact hardware GPU execution telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize, usize)` - In-flight tuple `(cmd_buf_handle, draw_calls, uploaded_bytes)` returned by `begin_steady_indirect_async`.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuComputeDispatchResult` - Hardware GPU execution duration, draw calls, and indirect draw arguments.
+    pub fn finish_steady_indirect_async(
+        &mut self,
+        in_flight: (usize, usize, usize),
+    ) -> GpuComputeDispatchResult {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.is_hardware_compute_ready() {
+            return metal_finish_steady_compute_async(self, in_flight);
+        }
+        let _: (usize, usize, usize) = in_flight;
+        GpuComputeDispatchResult::default()
     }
 
     /// Ensures persistent Metal compute buffers can hold at least `node_count` BFS nodes without per-frame reallocation.
@@ -239,16 +333,64 @@ impl GpuComputeLayoutEngine {
             ..
         } = self;
         if *offscreen_texture_handle != 0
-            && *offscreen_width == width
-            && *offscreen_height == height
+            && *offscreen_width >= width
+            && *offscreen_height >= height
         {
             return;
         }
+        let alloc_w: u32 = width.max(*offscreen_width);
+        let alloc_h: u32 = height.max(*offscreen_height);
         release_native_gpu_object(*offscreen_texture_handle);
         *offscreen_texture_handle =
-            metal_create_offscreen_render_texture(dev, width, height, has_unified_memory);
-        *offscreen_width = width;
-        *offscreen_height = height;
+            metal_create_offscreen_render_texture(dev, alloc_w, alloc_h, has_unified_memory);
+        *offscreen_width = alloc_w;
+        *offscreen_height = alloc_h;
+    }
+
+    /// Uploads coalesced `DirtyBufferSpan` byte ranges from `primitives` into a GPU-private `MTLBuffer` via a real Metal `MTLBlitCommandEncoder`, supporting both `in_flight = 1` synchronous and `in_flight = 2` ping-pong asynchronous pipelining.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GpuPrimitiveInstance]` - Source frame primitive array (`64` bytes per entry).
+    /// - `&[DirtyBufferSpan]` - Coalesced dirty byte ranges produced by `DirtySpanCoalescer`.
+    /// - `usize` - Ping-pong staging slot index (`0` or `1`).
+    /// - `bool` - When `true`, blocks on `waitUntilCompleted` (`in_flight = 1`); when `false`, returns the retained command buffer for `finish_upload_metal` (`in_flight = 2`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, u64)>` - Tuple `(retained_cmd_buf_or_zero, gpu_exec_ns)` on hardware Metal, or `None` on CPU fallback.
+    pub fn upload_primitive_spans_metal(
+        &mut self,
+        primitives: &[GpuPrimitiveInstance],
+        spans: &[DirtyBufferSpan],
+        slot: usize,
+        wait_sync: bool,
+    ) -> Option<(usize, u64)> {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.is_hardware_compute_ready() {
+            return metal_upload_primitive_spans(self, primitives, spans, slot, wait_sync);
+        }
+        let _: (&[GpuPrimitiveInstance], &[DirtyBufferSpan], usize, bool) =
+            (primitives, spans, slot, wait_sync);
+        None
+    }
+
+    /// Awaits completion of an asynchronous Metal dirty-span blit command buffer returned by `upload_primitive_spans_metal`, returning hardware GPU execution nanoseconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Retained `id<MTLCommandBuffer>` handle (`0` is a no-op).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Hardware GPU execution duration in nanoseconds.
+    pub fn finish_upload_metal(&self, cmd_handle: usize) -> u64 {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if cmd_handle != 0 {
+            return metal_finish_upload_async(cmd_handle);
+        }
+        let _: usize = cmd_handle;
+        0
     }
 }
 
@@ -266,8 +408,13 @@ impl Drop for GpuComputeLayoutEngine {
             indirect_buffer_handle,
             hit_buffer_handle,
             offscreen_texture_handle,
+            upload_staging_handles,
+            upload_private_handle,
             ..
         } = self;
+        release_native_gpu_object(*upload_private_handle);
+        release_native_gpu_object(upload_staging_handles[1]);
+        release_native_gpu_object(upload_staging_handles[0]);
         release_native_gpu_object(*offscreen_texture_handle);
         release_native_gpu_object(*hit_buffer_handle);
         release_native_gpu_object(*indirect_buffer_handle);

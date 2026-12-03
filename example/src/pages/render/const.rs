@@ -9,8 +9,8 @@ pub(crate) const RENDER_CONTROLS_CARD_TITLE: &str = "GPU Effect Inspector";
 pub(crate) const RENDER_CONTROLS_CARD_SUB: &str =
     "Tune BackdropBlur radius, shadow elevation, gradient angle, and dirty-rect pulses.";
 pub(crate) const MODE_AUTO: &str = "Auto";
-pub(crate) const MODE_SOFTWARE: &str = "Software";
-pub(crate) const MODE_HARDWARE: &str = "Hardware";
+pub(crate) const MODE_SOFTWARE: &str = "CPU";
+pub(crate) const MODE_HARDWARE: &str = "GPU";
 pub(crate) const MODE_HYBRID: &str = "Hybrid";
 pub(crate) const CANVAS_LABEL: &str = "Retained 2D Vector Preview";
 pub(crate) const RENDER_BLUR_CARD_TITLE: &str = "Dual-Kawase BackdropBlur";

@@ -1,5 +1,85 @@
 use super::*;
 
+/// Lazily compiled WebGL2 offscreen hardware scene pipelines for Ocean + Origami Boat and Instanced 3D PBR Open-World rendering.
+#[derive(Clone)]
+pub(crate) struct WebGl2ScenePipeline {
+    /// Compiled fullscreen GPU ocean shader program.
+    pub(crate) ocean_program: WebGlProgram,
+    /// `u_time_agit_hor_aspect` uniform location.
+    pub(crate) ocean_time_loc: Option<WebGlUniformLocation>,
+    /// `u_roll_boat_uv` uniform location.
+    pub(crate) ocean_roll_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_dir_wake` uniform location.
+    pub(crate) ocean_sun_loc: Option<WebGlUniformLocation>,
+    /// Compiled origami paper boat shader program.
+    pub(crate) boat_program: WebGlProgram,
+    /// VAO for 32-byte `GpuOceanBoatVertex` attributes.
+    pub(crate) boat_vao: WebGlVertexArrayObject,
+    /// Dynamic VBO holding projected origami boat vertices.
+    pub(crate) boat_vbo: WebGlBuffer,
+    /// Allocated byte capacity of `boat_vbo`.
+    pub(crate) boat_vbo_cap: usize,
+    /// Compiled fullscreen 3D atmospheric sky gradient shader program.
+    pub(crate) sky3d_program: WebGlProgram,
+    /// `u_camera_pos` location on `sky3d_program`.
+    pub(crate) sky3d_cam_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_color_ambient` location on `sky3d_program`.
+    pub(crate) sky3d_sun_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_horizon_tod` location on `sky3d_program`.
+    pub(crate) sky3d_hor_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_zenith_aspect` location on `sky3d_program`.
+    pub(crate) sky3d_zen_loc: Option<WebGlUniformLocation>,
+    /// Compiled instanced 3D PBR open-world shader program.
+    pub(crate) mesh3d_program: WebGlProgram,
+    /// `u_view_proj` location on `mesh3d_program`.
+    pub(crate) mesh3d_vp_loc: Option<WebGlUniformLocation>,
+    /// `u_camera_pos` location on `mesh3d_program`.
+    pub(crate) mesh3d_cam_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_dir_fog` location on `mesh3d_program`.
+    pub(crate) mesh3d_sun_fog_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_color_ambient` location on `mesh3d_program`.
+    pub(crate) mesh3d_sun_col_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_horizon_tod` location on `mesh3d_program`.
+    pub(crate) mesh3d_hor_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_zenith_aspect` location on `mesh3d_program`.
+    pub(crate) mesh3d_zen_loc: Option<WebGlUniformLocation>,
+    /// VAO binding static 48-byte `GpuWorld3dVertex` + instanced 96-byte `GpuWorld3dInstance`.
+    pub(crate) mesh3d_vao: WebGlVertexArrayObject,
+    /// Static GPU vertex buffer uploaded once per `GpuWorld3dMeshBuffer::revision`.
+    pub(crate) mesh3d_vert_vbo: WebGlBuffer,
+    /// Uploaded mesh revision matching `mesh3d_vert_vbo`.
+    pub(crate) mesh3d_vert_rev: u64,
+    /// Allocated byte capacity of `mesh3d_vert_vbo`.
+    pub(crate) mesh3d_vert_cap: usize,
+    /// Per-frame instanced transform and material VBO.
+    pub(crate) mesh3d_inst_vbo: WebGlBuffer,
+    /// Allocated byte capacity of `mesh3d_inst_vbo`.
+    pub(crate) mesh3d_inst_cap: usize,
+    /// Offscreen scene FBO rendering color + depth before UI compositing.
+    pub(crate) scene_fbo: WebGlFramebuffer,
+    /// Offscreen RGBA8 color texture attached to `scene_fbo` and bound on UI `TEXTURE3`.
+    pub(crate) scene_color_tex: WebGlTexture,
+    /// Offscreen `DEPTH_COMPONENT24` renderbuffer attached to `scene_fbo` for 3D occlusion.
+    pub(crate) scene_depth_rbo: WebGlRenderbuffer,
+    /// Physical `(width, height)` currently allocated for `scene_color_tex` and `scene_depth_rbo`.
+    pub(crate) scene_dims: (u32, u32),
+    /// Interactive PBF wake RGBA8 texture bound on ocean `TEXTURE0`.
+    pub(crate) wake_tex: WebGlTexture,
+    /// Allocated `(width, height)` of `wake_tex`.
+    pub(crate) wake_dims: (u32, u32),
+}
+
+/// One sibling tiled WebGL2 `<canvas>` slice rendering a disjoint physical sub-rect of an oversized viewport (`> GL_MAX_TEXTURE_SIZE`).
+#[derive(Clone)]
+pub(crate) struct WebGl2TileCanvas {
+    /// Mounted sibling `<canvas data-euv-canvas-role="tile">` element.
+    pub(crate) canvas: HtmlCanvasElement,
+    /// Independent WebGL2 context locked to this tile canvas.
+    pub(crate) gl2: WebGl2RenderingContext,
+    /// Compiled instanced uber-shader pipeline for this tile canvas.
+    pub(crate) instanced: WebGl2InstancedPipeline,
+}
+
 /// Compiled WebGL2 64-byte instanced uber-shader pipeline drawing all `PrimKind` variants via `draw_arrays_instanced` with persistent glyph and image atlases.
 #[derive(Clone)]
 pub(crate) struct WebGl2InstancedPipeline {
@@ -15,6 +95,8 @@ pub(crate) struct WebGl2InstancedPipeline {
     pub(crate) viewport_loc: Option<WebGlUniformLocation>,
     /// Cached `u_scroll_offset` uniform location.
     pub(crate) scroll_loc: Option<WebGlUniformLocation>,
+    /// Cached `u_tile_origin` uniform location for multi-canvas tiled WebGL2 presentation.
+    pub(crate) tile_origin_loc: Option<WebGlUniformLocation>,
     /// Cached `gl.bindTexture` function handle (avoids per-frame `Reflect::get`).
     pub(crate) bind_texture_fn: Option<Function>,
     /// Resident R8 glyph coverage atlas texture bound on `TEXTURE0`.
@@ -35,6 +117,30 @@ pub(crate) struct WebGl2InstancedPipeline {
     pub(crate) external_tex: Option<JsValue>,
     /// Cached `GL_MAX_TEXTURE_SIZE` queried once at initialization (avoids per-frame GPU sync stall).
     pub(crate) max_tex_dim: u32,
+    /// Compiled Dual-Kawase `BackdropBlur` program (`GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER` + `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`).
+    pub(crate) blur_program: Option<WebGlProgram>,
+    /// `u_texel_size` uniform location on `blur_program`.
+    pub(crate) blur_texel_loc: Option<WebGlUniformLocation>,
+    /// `u_blur_offset` uniform location on `blur_program`.
+    pub(crate) blur_offset_loc: Option<WebGlUniformLocation>,
+    /// `u_blur_pass_mode` uniform location on `blur_program`.
+    pub(crate) blur_mode_loc: Option<WebGlUniformLocation>,
+    /// Offscreen scene FBO capturing pre-blur UI layers.
+    pub(crate) blur_scene_fbo: Option<WebGlFramebuffer>,
+    /// Offscreen scene RGBA8 color texture bound to `blur_scene_fbo`.
+    pub(crate) blur_scene_tex: Option<WebGlTexture>,
+    /// Offscreen half-resolution Dual-Kawase downsample FBO.
+    pub(crate) blur_half_fbo: Option<WebGlFramebuffer>,
+    /// Offscreen half-resolution RGBA8 texture bound to `blur_half_fbo`.
+    pub(crate) blur_half_tex: Option<WebGlTexture>,
+    /// Offscreen full-resolution Dual-Kawase upsample FBO.
+    pub(crate) blur_full_fbo: Option<WebGlFramebuffer>,
+    /// Offscreen full-resolution RGBA8 blurred texture bound on `TEXTURE3` during blur batch draw.
+    pub(crate) blur_full_tex: Option<WebGlTexture>,
+    /// Physical `(width, height)` currently allocated for the Dual-Kawase blur FBOs.
+    pub(crate) blur_dims: (u32, u32),
+    /// Lazily compiled hardware GPU Ocean and 3D PBR offscreen scene pipeline.
+    pub(crate) scene_gl: Option<WebGl2ScenePipeline>,
 }
 
 /// Borrowed uniform location bundle passed to `web_draw_gl2_direct_batches`.
@@ -334,6 +440,12 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) resize_observer: Option<Object>,
+    /// Active sibling tiled WebGL2 canvases for lossless physical surfaces exceeding `GL_MAX_TEXTURE_SIZE`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tiled_canvases: Vec<WebGl2TileCanvas>,
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.

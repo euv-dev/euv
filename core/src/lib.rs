@@ -118,7 +118,7 @@ use {
     web_sys::{
         CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,
         HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
-        WebGl2RenderingContext, WebGlBuffer, WebGlProgram, WebGlShader, WebGlUniformLocation,
-        WebGlVertexArrayObject, Window, window,
+        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
+        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
 };

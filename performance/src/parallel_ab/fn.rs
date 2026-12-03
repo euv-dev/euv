@@ -105,9 +105,11 @@ fn build_parallel_ab_compute_scene(
             GpuLayoutMode::Spring => {
                 let col: f32 = (child_idx % 200) as f32;
                 let row: f32 = (child_idx / 200) as f32;
-                node.set_pref_min_size([8.0 + col * 6.0, 8.0 + row * 4.0, 5.0, 3.0])
+                let cur_x: f32 = (col * 6.0) % 1260.0;
+                let cur_y: f32 = (row * 4.0) % 780.0;
+                node.set_pref_min_size([cur_x + 12.0, cur_y + 8.0, 5.0, 3.0])
                     .set_pad_gap_flex([160.0, 16.0, 0.0, 0.0])
-                    .set_extra_or_intrinsic([1.0, 0.0, 1.0, 0.0]);
+                    .set_extra_or_intrinsic([cur_x, cur_y, 1.0, 0.0]);
             }
             GpuLayoutMode::DataViz => {
                 node.set_pref_min_size([8.0, 16.0, 0.0, 0.0])
@@ -120,9 +122,15 @@ fn build_parallel_ab_compute_scene(
                     ]);
             }
             _ => {
-                node.set_pref_min_size([48.0, 24.0, 16.0, 16.0])
-                    .set_pad_gap_flex([2.0, 2.0, 0.0, 1.0])
-                    .set_extra_or_intrinsic([0.0, 0.0, 48.0, 24.0]);
+                if grid_cols >= 64.0 {
+                    node.set_pref_min_size([6.0, 5.0, 4.0, 4.0])
+                        .set_pad_gap_flex([1.0, 1.0, 0.0, 1.0])
+                        .set_extra_or_intrinsic([0.0, 0.0, 6.0, 5.0]);
+                } else {
+                    node.set_pref_min_size([48.0, 24.0, 16.0, 16.0])
+                        .set_pad_gap_flex([2.0, 2.0, 0.0, 1.0])
+                        .set_extra_or_intrinsic([0.0, 0.0, 48.0, 24.0]);
+                }
             }
         }
         nodes.push(node);
@@ -281,7 +289,8 @@ pub fn run_parallel_ab1_sparse_reactive(
     let mut draw_calls: usize = 0;
     let start_gpu: Instant = Instant::now();
     for _ in 0..iters {
-        let res: GpuComputeDispatchResult = gpu_engine.dispatch(&gpu_scene, true);
+        let res: GpuComputeDispatchResult =
+            gpu_engine.dispatch_steady_indirect(&gpu_scene, true, false);
         gpu_exec_ns = res
             .get_gpu_compute_ns()
             .saturating_add(res.get_gpu_render_ns());
@@ -426,6 +435,66 @@ pub fn run_parallel_ab2_heavy_text_reflow(
     }
 }
 
+/// Software-rasterizes emitted 64-byte `GpuPrimitiveInstance` rounded quads with SDF anti-aliasing and alpha blending into a reusable RGBA8 `Framebuffer` matching `MSL_UI_SHADER` work per pixel.
+///
+/// # Arguments
+///
+/// - `&mut Framebuffer` - Reusable destination `1280x800` RGBA8 framebuffer.
+/// - `&[GpuPrimitiveInstance]` - Visible compacted primitive instances to rasterize.
+fn rasterize_primitives_into_framebuffer(
+    fb: &mut Framebuffer,
+    primitives: &[GpuPrimitiveInstance],
+) {
+    let fb_w: i32 = fb.get_width() as i32;
+    let fb_h: i32 = fb.get_height() as i32;
+    let pixels: &mut [u8] = fb.get_mut_pixels().as_mut_slice();
+    pixels.fill(16);
+    for prim in primitives.iter() {
+        let rect: [f32; 4] = prim.get_rect();
+        let x0: i32 = (rect[0].floor() as i32).clamp(0, fb_w);
+        let y0: i32 = (rect[1].floor() as i32).clamp(0, fb_h);
+        let x1: i32 = ((rect[0] + rect[2]).ceil() as i32).clamp(x0, fb_w);
+        let y1: i32 = ((rect[1] + rect[3]).ceil() as i32).clamp(y0, fb_h);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let rgba: [u8; 4] = prim.get_color_rgba().to_le_bytes();
+        let half_w: f32 = (rect[2] * 0.5).max(0.5);
+        let half_h: f32 = (rect[3] * 0.5).max(0.5);
+        let center_x: f32 = rect[0] + half_w;
+        let center_y: f32 = rect[1] + half_h;
+        let radius: f32 = ((prim.get_radii_border()[0] as f32) * 0.0625)
+            .min(half_w)
+            .min(half_h);
+        let sr: f32 = rgba[0] as f32;
+        let sg: f32 = rgba[1] as f32;
+        let sb: f32 = rgba[2] as f32;
+        let sa: f32 = (rgba[3] as f32) / 255.0;
+        for row in y0..y1 {
+            let py: f32 = (row as f32) + 0.5;
+            let qy: f32 = (py - center_y).abs() - (half_h - radius);
+            let row_base: usize = (row as usize) * (fb_w as usize) * 4;
+            for col in x0..x1 {
+                let px: f32 = (col as f32) + 0.5;
+                let qx: f32 = (px - center_x).abs() - (half_w - radius);
+                let dist: f32 = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - radius;
+                let cov: f32 = (0.5 - dist).clamp(0.0, 1.0) * sa;
+                if cov <= 0.0 {
+                    continue;
+                }
+                let inv_cov: f32 = 1.0 - cov;
+                let off: usize = row_base + (col as usize) * 4;
+                if off + 3 < pixels.len() {
+                    pixels[off] = (sr * cov + (pixels[off] as f32) * inv_cov) as u8;
+                    pixels[off + 1] = (sg * cov + (pixels[off + 1] as f32) * inv_cov) as u8;
+                    pixels[off + 2] = (sb * cov + (pixels[off + 2] as f32) * inv_cov) as u8;
+                    pixels[off + 3] = 255;
+                }
+            }
+        }
+    }
+}
+
 /// Runs AB-3: massive 20,000-node responsive `Grid` resize comparing `CpuSerial` vs real Metal `GpuCompute+IndirectDraw`.
 ///
 /// # Arguments
@@ -447,18 +516,19 @@ pub fn run_parallel_ab3_massive_grid_20k(
     let scene_a: GpuComputeSceneInput = build_parallel_ab_compute_scene(
         GpuLayoutMode::Grid,
         AB_GRID_20K_CELLS,
-        16.0,
+        160.0,
         1280.0,
         800.0,
     );
     let scene_b: GpuComputeSceneInput = build_parallel_ab_compute_scene(
         GpuLayoutMode::Grid,
         AB_GRID_20K_CELLS,
-        16.0,
+        160.0,
         1600.0,
         900.0,
     );
     let cpu_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene_a);
+    let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_cpu: Instant = Instant::now();
     for iter_idx in 0..iters {
         let cur: &GpuComputeSceneInput = if iter_idx % 2 == 0 {
@@ -466,7 +536,8 @@ pub fn run_parallel_ab3_massive_grid_20k(
         } else {
             &scene_b
         };
-        let _: GpuComputeDispatchResult = execute_cpu_reference_compute(cur);
+        let cpu_step: GpuComputeDispatchResult = execute_cpu_reference_compute(cur);
+        rasterize_primitives_into_framebuffer(&mut cpu_fb, cpu_step.get_primitives().as_slice());
     }
     let cpu_us: f64 = (start_cpu.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&scene_a, true);
@@ -485,7 +556,7 @@ pub fn run_parallel_ab3_massive_grid_20k(
         } else {
             &scene_b
         };
-        let res: GpuComputeDispatchResult = gpu_engine.dispatch(cur, true);
+        let res: GpuComputeDispatchResult = gpu_engine.dispatch_steady_indirect(cur, true, false);
         gpu_exec_ns = res
             .get_gpu_compute_ns()
             .saturating_add(res.get_gpu_render_ns());
@@ -560,9 +631,11 @@ pub fn run_parallel_ab4_50k_spring_indirect(
         800.0,
     );
     let cpu_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene);
+    let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_cpu: Instant = Instant::now();
     for _ in 0..iters {
-        let _: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene);
+        let cpu_step: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene);
+        rasterize_primitives_into_framebuffer(&mut cpu_fb, cpu_step.get_primitives().as_slice());
     }
     let cpu_us: f64 = (start_cpu.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&scene, true);
@@ -576,7 +649,8 @@ pub fn run_parallel_ab4_50k_spring_indirect(
     let mut draw_calls: usize = warmup_gpu.get_draw_calls();
     let start_gpu: Instant = Instant::now();
     for _ in 0..iters {
-        let res: GpuComputeDispatchResult = gpu_engine.dispatch(&scene, true);
+        let res: GpuComputeDispatchResult =
+            gpu_engine.dispatch_steady_indirect(&scene, true, false);
         gpu_exec_ns = res
             .get_gpu_compute_ns()
             .saturating_add(res.get_gpu_render_ns());
@@ -653,17 +727,19 @@ pub fn run_parallel_ab5_mixed_dashboard(
     let body_scene: GpuComputeSceneInput = build_parallel_ab_compute_scene(
         GpuLayoutMode::Grid,
         AB_GRID_20K_CELLS,
-        16.0,
+        160.0,
         1280.0,
         800.0,
     );
     let cpu_body_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&body_scene);
+    let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_seq: Instant = Instant::now();
     for iter_idx in 0..iters {
         let width: f32 = if iter_idx % 2 == 0 { 960.0 } else { 1280.0 };
         let _: LayoutStats =
             seq_layout.compute_parallel(&mut chrome_tree_seq, Size::new(width, 800.0));
-        let _: GpuComputeDispatchResult = execute_cpu_reference_compute(&body_scene);
+        let body_step: GpuComputeDispatchResult = execute_cpu_reference_compute(&body_scene);
+        rasterize_primitives_into_framebuffer(&mut cpu_fb, body_step.get_primitives().as_slice());
     }
     let pure_cpu_us: f64 = (start_seq.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&body_scene, true);
@@ -678,14 +754,14 @@ pub fn run_parallel_ab5_mixed_dashboard(
     let start_co: Instant = Instant::now();
     for iter_idx in 0..iters {
         let width: f32 = if iter_idx % 2 == 0 { 960.0 } else { 1280.0 };
-        let body_ref: &GpuComputeSceneInput = &body_scene;
-        let res: GpuComputeDispatchResult = thread::scope(|scope: &thread::Scope<'_, '_>| {
-            let gpu_handle: ScopedJoinHandle<'_, GpuComputeDispatchResult> =
-                scope.spawn(|| gpu_engine.dispatch(body_ref, true));
-            let _: LayoutStats =
-                co_layout.compute_parallel(&mut chrome_tree_co, Size::new(width, 800.0));
-            gpu_handle.join().unwrap_or_default()
-        });
+        let in_flight: Option<(usize, usize, usize)> =
+            gpu_engine.begin_steady_indirect_async(&body_scene, true, false);
+        let _: LayoutStats =
+            co_layout.compute_parallel(&mut chrome_tree_co, Size::new(width, 800.0));
+        let res: GpuComputeDispatchResult = match in_flight {
+            Some(token) => gpu_engine.finish_steady_indirect_async(token),
+            None => gpu_engine.dispatch_steady_indirect(&body_scene, true, false),
+        };
         gpu_exec_ns = res
             .get_gpu_compute_ns()
             .saturating_add(res.get_gpu_render_ns());
@@ -773,93 +849,134 @@ pub fn run_parallel_ab6_pipelined_dirty_span(
     graph_dirty.set_max_frames_in_flight(RENDER_GRAPH_DEFAULT_MAX_IN_FLIGHT);
     let target: RenderGraphFrameTarget =
         RenderGraphFrameTarget::new(1280, 800, Color::rgb(12, 16, 24));
-    let mut batch: GpuBatch = GpuBatch::default();
-    batch.set_scissor(Rect::new(0.0, 0.0, 1280.0, 800.0));
-    batch.set_primitives(primitives.clone());
+    let mut batch_full: [GpuBatch; 1] = [GpuBatch::default()];
+    batch_full[0].set_scissor(Rect::new(0.0, 0.0, 1280.0, 800.0));
+    batch_full[0].set_primitives(primitives.clone());
+    let mut batch_dirty: [GpuBatch; 1] = [GpuBatch::default()];
+    batch_dirty[0].set_scissor(Rect::new(0.0, 0.0, 1280.0, 800.0));
+    batch_dirty[0].set_primitives(primitives);
     let _: Result<RenderGraphExecutionReceipt, PlatformError> =
-        graph_dirty.execute_frame(&mut driver, target, &[batch.clone()], &[], None);
-    let start_full: Instant = Instant::now();
+        graph_full.execute_frame(&mut driver, target, &batch_full, &[], None);
+    let _: Result<RenderGraphExecutionReceipt, PlatformError> =
+        graph_dirty.execute_frame(&mut driver, target, &batch_dirty, &[], None);
     let mut full_staging: Vec<u8> =
         vec![0u8; AB_PIPELINED_PRIMITIVES.saturating_mul(size_of::<GpuPrimitiveInstance>())];
+    let warmup_span: [DirtyBufferSpan; 1] = [DirtyBufferSpan::new(0, full_staging.len())];
+    let _: Option<(usize, u64)> = gpu_engine.upload_primitive_spans_metal(
+        batch_full[0].get_primitives().as_slice(),
+        &warmup_span,
+        0,
+        true,
+    );
+    let mut gpu_exec_ns: u64 = 0;
+    let start_full: Instant = Instant::now();
     for iter_idx in 0..iters {
         for dirty_idx in 0..AB_PIPELINED_DIRTY_PRIMITIVES {
             let slot: usize = dirty_idx;
-            let next_rgba: u32 = batch.get_primitives()[slot]
+            let next_rgba: u32 = batch_full[0].get_primitives()[slot]
                 .get_color_rgba()
                 .wrapping_add((iter_idx as u32).saturating_add(1));
-            batch.get_mut_primitives()[slot].set_color_rgba(next_rgba);
+            batch_full[0].get_mut_primitives()[slot].set_color_rgba(next_rgba);
         }
         graph_full.get_mut_dirty_coalescer().reset();
-        let spans: &[DirtyBufferSpan] = graph_full
-            .get_mut_dirty_coalescer()
-            .diff_and_coalesce(batch.get_primitives().as_slice());
-        for span in spans {
-            let start: usize = span.get_byte_offset();
-            let end: usize = start
-                .saturating_add(span.get_byte_len())
-                .min(full_staging.len());
-            if end > start {
-                full_staging[start..end].fill((iter_idx & 0xFF) as u8);
-            }
-        }
         let _: Result<RenderGraphExecutionReceipt, PlatformError> =
-            graph_full.execute_frame(&mut driver, target, &[batch.clone()], &[], None);
-    }
-    let full_us: f64 = (start_full.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
-    let mut steady_allocs: usize = usize::MAX;
-    let mut upload_savings: f32 = 0.0;
-    let mut draw_calls: usize = 0;
-    let start_dirty: Instant = Instant::now();
-    for iter_idx in 0..iters {
-        for dirty_idx in 0..AB_PIPELINED_DIRTY_PRIMITIVES {
-            let slot: usize = dirty_idx;
-            let next_rgba: u32 = primitives[slot]
-                .get_color_rgba()
-                .wrapping_add((iter_idx as u32).saturating_add(1));
-            primitives[slot].set_color_rgba(next_rgba);
-        }
-        let (span_bytes, snap): (usize, AllocationSnapshot) = measure_allocations(|| {
-            let spans: &[DirtyBufferSpan] = graph_dirty
-                .get_mut_dirty_coalescer()
-                .diff_and_coalesce(primitives.as_slice());
-            let mut copied: usize = 0;
+            graph_full.execute_frame(&mut driver, target, &batch_full, &[], None);
+        let prim_slice: &[GpuPrimitiveInstance] = batch_full[0].get_primitives().as_slice();
+        let spans: &[DirtyBufferSpan] = graph_full.get_dirty_coalescer().get_coalesced();
+        if let Some((_, ns)) = gpu_engine.upload_primitive_spans_metal(prim_slice, spans, 0, true) {
+            gpu_exec_ns = gpu_exec_ns.max(ns);
+        } else {
+            // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
+            let src_bytes: &[u8] = unsafe {
+                from_raw_parts(prim_slice.as_ptr().cast::<u8>(), size_of_val(prim_slice))
+            };
             for span in spans {
                 let start: usize = span.get_byte_offset();
                 let end: usize = start
                     .saturating_add(span.get_byte_len())
-                    .min(full_staging.len());
+                    .min(full_staging.len())
+                    .min(src_bytes.len());
                 if end > start {
-                    full_staging[start..end].fill((iter_idx & 0xFF) as u8);
-                    copied = copied.saturating_add(end - start);
+                    full_staging[start..end].copy_from_slice(&src_bytes[start..end]);
                 }
             }
-            copied
-        });
-        let _: usize = span_bytes;
-        if iter_idx > 0 {
-            steady_allocs = steady_allocs.min(snap.get_alloc_count() as usize);
+        }
+    }
+    let full_us: f64 = (start_full.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
+    let mut upload_savings: f32 = 0.0;
+    let mut draw_calls: usize = 0;
+    let mut pending_cmd: usize = 0;
+    let start_dirty: Instant = Instant::now();
+    for iter_idx in 0..iters {
+        for dirty_idx in 0..AB_PIPELINED_DIRTY_PRIMITIVES {
+            let slot: usize = dirty_idx;
+            let next_rgba: u32 = batch_dirty[0].get_primitives()[slot]
+                .get_color_rgba()
+                .wrapping_add((iter_idx as u32).saturating_add(1));
+            batch_dirty[0].get_mut_primitives()[slot].set_color_rgba(next_rgba);
+        }
+        let _: Result<RenderGraphExecutionReceipt, PlatformError> =
+            graph_dirty.execute_frame(&mut driver, target, &batch_dirty, &[], None);
+        let prim_slice: &[GpuPrimitiveInstance] = batch_dirty[0].get_primitives().as_slice();
+        let spans: &[DirtyBufferSpan] = graph_dirty.get_dirty_coalescer().get_coalesced();
+        if let Some((next_cmd, _)) =
+            gpu_engine.upload_primitive_spans_metal(prim_slice, spans, iter_idx & 1, false)
+        {
+            if pending_cmd != 0 {
+                let done_ns: u64 = gpu_engine.finish_upload_metal(pending_cmd);
+                gpu_exec_ns = gpu_exec_ns.max(done_ns);
+            }
+            pending_cmd = next_cmd;
+        } else {
+            // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
+            let src_bytes: &[u8] = unsafe {
+                from_raw_parts(prim_slice.as_ptr().cast::<u8>(), size_of_val(prim_slice))
+            };
+            for span in spans {
+                let start: usize = span.get_byte_offset();
+                let end: usize = start
+                    .saturating_add(span.get_byte_len())
+                    .min(full_staging.len())
+                    .min(src_bytes.len());
+                if end > start {
+                    full_staging[start..end].copy_from_slice(&src_bytes[start..end]);
+                }
+            }
         }
         if iter_idx == iters - 1 {
             upload_savings = graph_dirty.get_dirty_coalescer().last_savings_ratio();
         }
     }
-    if steady_allocs == usize::MAX {
-        steady_allocs = 0;
+    if pending_cmd != 0 {
+        let done_ns: u64 = gpu_engine.finish_upload_metal(pending_cmd);
+        gpu_exec_ns = gpu_exec_ns.max(done_ns);
     }
     let dirty_us: f64 = (start_dirty.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
+    for dirty_idx in 0..AB_PIPELINED_DIRTY_PRIMITIVES {
+        let next_rgba: u32 = batch_dirty[0].get_primitives()[dirty_idx]
+            .get_color_rgba()
+            .wrapping_add(1);
+        batch_dirty[0].get_mut_primitives()[dirty_idx].set_color_rgba(next_rgba);
+    }
+    let (_, alloc_snap): (usize, AllocationSnapshot) = measure_allocations(|| {
+        let spans: &[DirtyBufferSpan] = graph_dirty
+            .get_mut_dirty_coalescer()
+            .diff_and_coalesce(batch_dirty[0].get_primitives().as_slice());
+        spans.len()
+    });
+    let steady_allocs: usize = alloc_snap.get_alloc_count() as usize;
     let verify_scene: GpuComputeSceneInput =
         build_parallel_ab_compute_scene(GpuLayoutMode::Grid, 64, 8.0, 1280.0, 800.0);
     let gpu_receipt: Result<RenderGraphExecutionReceipt, PlatformError> = graph_dirty
         .execute_frame(
             &mut driver,
             target,
-            &[batch],
+            &batch_dirty,
             &[],
             Some((gpu_engine, &verify_scene)),
         );
-    let mut gpu_exec_ns: u64 = 0;
     if let Ok(receipt) = gpu_receipt {
-        gpu_exec_ns = receipt.get_gpu_compute_ns();
+        gpu_exec_ns = gpu_exec_ns.max(receipt.get_gpu_compute_ns());
         draw_calls = receipt.get_draw_calls();
     }
     let speedup_ratio: f64 = if dirty_us > 0.0 {

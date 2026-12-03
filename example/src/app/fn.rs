@@ -739,13 +739,13 @@ pub fn euv_web_boot() {
     let Some(doc): Option<Document> = win.document() else {
         return;
     };
+    let _: u64 = euv_example_web_start();
     let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS) else {
         return;
     };
     let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>() else {
         return;
     };
-    let _: u64 = euv_example_web_start();
     #[cfg(debug_assertions)]
     web_attach_dev_automation_bridge(&win);
     web_attach_ime_proxy(&doc);
@@ -1029,6 +1029,7 @@ pub fn euv_web_boot() {
     on_ro.forget();
     let win_dpr: Window = win.clone();
     let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
+        WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
         web_schedule_viewport_resize(&win_dpr);
     }) as Box<dyn FnMut()>);
     let attach_dpr_fn: Function =
@@ -1089,6 +1090,7 @@ pub fn euv_web_boot() {
                         let (left, top, css_w, css_h, prev_dpr): (f64, f64, f64, f64, f32) =
                             WEB_CACHED_VIEWPORT.with(Cell::get);
                         if (live_dpr - prev_dpr).abs() > 0.001 {
+                            WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
                             WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
                                 cell.set((left, top, css_w, css_h, live_dpr));
                             });
@@ -2634,7 +2636,8 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let est_w: u32 = compute_lossless_physical_dim(css_w, safe_dpr);
     let est_h: u32 = compute_lossless_physical_dim(css_h, safe_dpr);
     let (obs_w, obs_h): (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
-    let has_obs: bool = obs_w >= 64 && obs_h >= 64;
+    let has_obs: bool =
+        obs_w >= 64 && obs_h >= 64 && obs_w.abs_diff(est_w) <= 2 && obs_h.abs_diff(est_h) <= 2;
     let (phys_w, phys_h): (u32, u32) = if has_obs {
         (obs_w, obs_h)
     } else {

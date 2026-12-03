@@ -23,13 +23,13 @@ use std::{
     collections::{HashMap, HashSet},
     env::consts::OS,
     fmt::{self, Write},
-    mem::size_of,
+    mem::{size_of, size_of_val},
     rc::Rc,
+    slice::from_raw_parts,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
     },
-    thread::{self, ScopedJoinHandle},
     time::{Duration, Instant},
 };
 

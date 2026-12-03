@@ -12,3 +12,11 @@ pub const GPU_GLYPH_ATLAS_MAX_DIM: u32 = 4096;
 pub const GPU_GLYPH_ATLAS_PAD_PX: u32 = 1;
 /// Maximum Dual-Kawase blur ping-pong passes encoded per frame.
 pub const RENDER_GRAPH_MAX_BLUR_PASSES: usize = 16;
+/// Default initial width in pixels for the persistent incremental RGBA8 GPU image atlas.
+pub const GPU_IMAGE_ATLAS_INITIAL_WIDTH: u32 = 1024;
+/// Default initial height in pixels for the persistent incremental RGBA8 GPU image atlas.
+pub const GPU_IMAGE_ATLAS_INITIAL_HEIGHT: u32 = 512;
+/// Maximum width/height dimension in pixels for the persistent incremental RGBA8 GPU image atlas.
+pub const GPU_IMAGE_ATLAS_MAX_DIM: u32 = 4096;
+/// Gutter padding in texels separating packed images inside the RGBA8 GPU image atlas.
+pub const GPU_IMAGE_ATLAS_PAD_PX: u32 = 1;

@@ -3142,7 +3142,8 @@ impl SoftwareRenderer {
                 | DrawCommand::BackdropBlur { rect, .. }
                 | DrawCommand::Image { rect, .. }
                 | DrawCommand::SharedImage { rect, .. }
-                | DrawCommand::SpriteRegion { rect, .. } => {
+                | DrawCommand::SpriteRegion { rect, .. }
+                | DrawCommand::ExternalSurface { rect, .. } => {
                     let phys: Rect = snap_physical_rect(*rect, scale);
                     if let Some(vis) = phys.intersect(active_clip) {
                         let y0: u32 = (vis.get_y().floor().max(0.0) as u32).min(phys_h);
@@ -3893,6 +3894,7 @@ impl SoftwareRenderer {
             | DrawCommand::Image { rect, .. }
             | DrawCommand::SharedImage { rect, .. }
             | DrawCommand::SpriteRegion { rect, .. }
+            | DrawCommand::ExternalSurface { rect, .. }
             | DrawCommand::BackdropBlur { rect, .. } => snap_physical_rect(*rect, scale),
             DrawCommand::BoxShadow { rect, shadow, .. } => {
                 let spread: f32 = shadow.get_spread_radius() * scale;
@@ -5651,7 +5653,8 @@ impl SoftwareRenderer {
                         aa,
                     )
                 }
-                DrawCommand::PushClip(_)
+                DrawCommand::ExternalSurface { .. }
+                | DrawCommand::PushClip(_)
                 | DrawCommand::PushRoundedClip { .. }
                 | DrawCommand::PopClip => 0,
             };

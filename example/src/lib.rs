@@ -28,6 +28,7 @@ use std::{
     f32::consts::PI,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 #[cfg(target_arch = "wasm32")]
 use std::{

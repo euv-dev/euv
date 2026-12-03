@@ -148,6 +148,340 @@ pub(crate) const WEB_CANVAS_ROLE_ACTIVE: &str = "active";
 /// Role attribute value applied to a hidden pre-warming standby `<canvas>`.
 pub(crate) const WEB_CANVAS_ROLE_STANDBY: &str = "standby";
 
+/// Role attribute value applied to sibling tiled WebGL2 canvases for surfaces exceeding `GL_MAX_TEXTURE_SIZE`.
+pub(crate) const WEB_CANVAS_ROLE_TILE: &str = "tile";
+
+/// Fixed-position non-interactive inline CSS prefix for sibling tiled WebGL2 `<canvas>` slices.
+pub(crate) const WEB_TILE_CANVAS_STYLE_PREFIX: &str =
+    "position:fixed;display:block;outline:none;margin:0;pointer-events:none;z-index:2;";
+
+/// Uniform name carrying the tile physical pixel origin (`vec2`) in `GLSL_ES3_UI_VERTEX_SHADER`.
+pub(crate) const WEB_GL2_UBER_UNIFORM_TILE_ORIGIN: &str = "u_tile_origin";
+
+/// Uniform name binding the Dual-Kawase blur source texture sampler in `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_BLUR_UNIFORM_TEX: &str = "u_blur_tex";
+
+/// Uniform name carrying the reciprocal source texture dimensions in `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_BLUR_UNIFORM_TEXEL: &str = "u_texel_size";
+
+/// Uniform name carrying the Dual-Kawase blur tap radius in `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`.
+pub(crate) const WEB_GL2_BLUR_UNIFORM_OFFSET: &str = "u_blur_offset";
+
+/// Uniform name selecting Dual-Kawase downsample (`0`) or upsample (`1`) pass.
+pub(crate) const WEB_GL2_BLUR_UNIFORM_MODE: &str = "u_blur_pass_mode";
+
+/// Uniform name for packed ocean timing, agitation, horizon, and aspect ratio.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_OCEAN_TIME: &str = "u_time_agit_hor_aspect";
+
+/// Uniform name for packed ocean roll cosines and boat waterline UV.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_OCEAN_ROLL: &str = "u_roll_boat_uv";
+
+/// Uniform name for packed ocean sun direction and active wake flag.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_OCEAN_SUN: &str = "u_sun_dir_wake";
+
+/// Uniform name for ocean PBF interactive wake RGBA8 sampler.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_WAKE_TEX: &str = "u_wake_tex";
+
+/// Uniform name for 3D column-major `projection * view` matrix.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_VIEW_PROJ: &str = "u_view_proj";
+
+/// Uniform name for 3D camera world position and exposure.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_CAM_POS: &str = "u_camera_pos";
+
+/// Uniform name for 3D sun direction and exponential fog density.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_SUN_FOG: &str = "u_sun_dir_fog";
+
+/// Uniform name for 3D sun linear radiance and ambient strength.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_SUN_COL: &str = "u_sun_color_ambient";
+
+/// Uniform name for 3D atmospheric horizon RGB and time-of-day.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_SKY_HOR: &str = "u_sky_horizon_tod";
+
+/// Uniform name for 3D atmospheric zenith RGB and aspect ratio.
+pub(crate) const WEB_GL2_SCENE_UNIFORM_SKY_ZEN: &str = "u_sky_zenith_aspect";
+
+/// Fullscreen triangle vertex shader outputting top-down `v_uv` (`0.0` at top, `1.0` at bottom) for WebGL2 GPU ocean and 3D sky passes.
+pub(crate) const WEB_GL2_SCENE_FULLSCREEN_VERT: &str = "#version 300 es\n\
+precision highp float;\n\
+precision highp int;\n\
+out highp vec2 v_uv;\n\
+void main() {\n\
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    gl_Position = vec4(p, 0.0, 1.0);\n\
+    v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n\
+}\n";
+
+/// Hardware WebGL2 photorealistic 8-wave Gerstner ocean, stormy sunset sky, PBF wake, and waterline boat reflection fragment shader.
+pub(crate) const WEB_GL2_SCENE_OCEAN_FRAG: &str = r#"#version 300 es
+precision highp float;
+precision highp sampler2D;
+in highp vec2 v_uv;
+uniform highp vec4 u_time_agit_hor_aspect;
+uniform highp vec4 u_roll_boat_uv;
+uniform highp vec4 u_sun_dir_wake;
+uniform highp sampler2D u_wake_tex;
+out vec4 out_color;
+vec3 euv_aces(vec3 hdr) {
+    vec3 x = max(hdr, vec3(0.0));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+}
+float euv_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float euv_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = euv_hash(i);
+    float b = euv_hash(i + vec2(1.0, 0.0));
+    float c = euv_hash(i + vec2(0.0, 1.0));
+    float d = euv_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+vec3 euv_sky(vec3 ray, vec3 sun_dir, float sim_time) {
+    float ry = max(ray.y, 0.0);
+    float sdot = clamp(dot(ray, sun_dir), 0.0, 1.0);
+    float glow = pow(sdot, 14.0);
+    float halo = pow(sdot, 96.0);
+    float disk = smoothstep(0.9990, 0.99965, sdot);
+    float sky_t = smoothstep(0.0, 0.52, ry);
+    vec3 horiz = vec3(0.20, 0.18, 0.21) + vec3(0.95, 0.54, 0.24) * glow + vec3(1.6, 1.15, 0.65) * halo;
+    vec3 zenith = vec3(0.015, 0.028, 0.055);
+    vec3 base_sky = mix(horiz, zenith, sky_t);
+    vec2 cloud_uv = ray.xz / max(ry + 0.14, 0.14) * 1.15 + vec2(sim_time * 0.035, -sim_time * 0.018);
+    float c0 = euv_noise(cloud_uv);
+    float c1 = euv_noise(cloud_uv * 2.15 + vec2(3.7, 1.9));
+    float cloud = smoothstep(0.42, 0.78, c0 * 0.65 + c1 * 0.35) * smoothstep(0.01, 0.20, ry) * (1.0 - smoothstep(0.42, 0.85, ry));
+    vec3 cloud_col = mix(vec3(0.07, 0.09, 0.14), vec3(1.15, 0.68, 0.36), clamp(glow * 1.6 + 0.15, 0.0, 1.0));
+    return mix(base_sky, cloud_col, cloud * 0.68) + vec3(4.5, 3.6, 2.5) * disk;
+}
+void main() {
+    float sim_time = u_time_agit_hor_aspect.x;
+    float agitation = max(u_time_agit_hor_aspect.y, 1.0);
+    float horizon_v = u_time_agit_hor_aspect.z;
+    float aspect = max(u_time_agit_hor_aspect.w, 0.25);
+    float roll_cos = u_roll_boat_uv.x;
+    float roll_sin = u_roll_boat_uv.y;
+    vec2 boat_uv = u_roll_boat_uv.zw;
+    vec3 sun_dir = normalize(u_sun_dir_wake.xyz);
+    float wake_active = u_sun_dir_wake.w;
+    float raw_dx = (v_uv.x - 0.5) * 2.0 * aspect;
+    float raw_dy = (horizon_v - v_uv.y) * 2.0;
+    float rx_u = raw_dx * roll_cos + raw_dy * roll_sin;
+    float ry_u = -raw_dx * roll_sin + raw_dy * roll_cos;
+    vec3 ray = normalize(vec3(rx_u, ry_u, 1.62));
+    vec3 hdr;
+    if (ray.y >= 0.0) {
+        hdr = euv_sky(ray, sun_dir, sim_time);
+    } else {
+        float neg_ry = max(-ray.y, 0.0024);
+        float dist = min(1.42 / neg_ry, 240.0);
+        vec2 wp = ray.xz * dist;
+        float atten = exp(-dist * 0.022);
+        float hi_att = exp(-dist * 0.055);
+        float h = 0.0;
+        vec2 grad = vec2(0.0);
+        float p0 = dot(wp, vec2(0.18, 0.984)) * 0.62 + sim_time * 0.88;
+        h += sin(p0) * 0.230 * agitation;
+        grad += vec2(0.18, 0.984) * (cos(p0) * 0.62 * 0.230 * agitation);
+        float p1 = dot(wp, vec2(-0.36, 0.933)) * 1.08 + sim_time * 1.18;
+        h += sin(p1) * 0.160 * agitation;
+        grad += vec2(-0.36, 0.933) * (cos(p1) * 1.08 * 0.160 * agitation);
+        float p2 = dot(wp, vec2(0.52, 0.854)) * 1.88 + sim_time * 1.62;
+        h += sin(p2) * 0.098 * agitation * atten;
+        grad += vec2(0.52, 0.854) * (cos(p2) * 1.88 * 0.098 * agitation * atten);
+        float p3 = dot(wp, vec2(-0.60, 0.800)) * 3.10 + sim_time * 2.08;
+        h += sin(p3) * 0.062 * agitation * atten;
+        grad += vec2(-0.60, 0.800) * (cos(p3) * 3.10 * 0.062 * agitation * atten);
+        float p4 = dot(wp, vec2(0.46, 0.888)) * 5.15 + sim_time * 2.62;
+        grad += vec2(0.46, 0.888) * (cos(p4) * 5.15 * 0.038 * agitation * hi_att);
+        float p5 = dot(wp, vec2(-0.68, 0.733)) * 8.40 + sim_time * 3.18;
+        grad += vec2(-0.68, 0.733) * (cos(p5) * 8.40 * 0.024 * agitation * hi_att);
+        float p6 = dot(wp, vec2(0.74, 0.673)) * 13.80 + sim_time * 3.85;
+        grad += vec2(0.74, 0.673) * (cos(p6) * 13.80 * 0.015 * agitation * hi_att);
+        float p7 = dot(wp, vec2(-0.76, 0.650)) * 22.40 + sim_time * 4.65;
+        grad += vec2(-0.76, 0.650) * (cos(p7) * 22.40 * 0.009 * agitation * hi_att);
+        float foam_acc = 0.0;
+        if (wake_active > 0.5) {
+            vec4 wk = texture(u_wake_tex, v_uv);
+            grad += (wk.rg - vec2(0.5)) * 0.88;
+            foam_acc = wk.b * 0.72;
+        }
+        vec3 norm = normalize(vec3(-grad.x, 1.0, -grad.y));
+        vec3 view_dir = -ray;
+        float ndv = clamp(dot(norm, view_dir), 0.002, 1.0);
+        float fresnel = clamp(0.0204 + 0.9796 * pow(1.0 - ndv, 5.0), 0.022, 0.92);
+        vec3 refl_dir = reflect(ray, norm);
+        refl_dir.y = max(refl_dir.y, 0.006);
+        vec3 sky_refl = euv_sky(normalize(refl_dir), sun_dir, sim_time) * 0.85;
+        vec3 half_vec = normalize(view_dir + sun_dir);
+        float ndh = max(dot(norm, half_vec), 0.0);
+        float d1 = ndh * ndh * (0.00018 - 1.0) + 1.0;
+        float ggx_sharp = min(0.00018 / (3.14159265 * d1 * d1), 36.0);
+        float d2 = ndh * ndh * (0.012 - 1.0) + 1.0;
+        float ggx_broad = min(0.012 / (3.14159265 * d2 * d2), 8.0);
+        float sss = clamp(h * 1.45 + 0.16, 0.0, 1.0) * exp(-dist * 0.048) * (0.35 + 0.65 * pow(clamp(dot(-view_dir, sun_dir), 0.0, 1.0), 3.0));
+        vec3 deep_body = vec3(0.002, 0.048, 0.082) + vec3(0.008, 0.34, 0.40) * sss;
+        hdr = mix(deep_body, sky_refl, fresnel) + vec3(1.35, 1.08, 0.78) * (ggx_sharp * 0.42 + ggx_broad * 0.14);
+        vec2 boat_d = vec2((v_uv.x - boat_uv.x) * aspect, v_uv.y - boat_uv.y);
+        float wl_shadow = exp(-dot(boat_d * vec2(7.5, 42.0), boat_d * vec2(7.5, 42.0)));
+        hdr *= (1.0 - 0.52 * wl_shadow);
+        if (boat_d.y > 0.0 && boat_d.y < 0.24 && abs(boat_d.x) < 0.22) {
+            float ripple = sin(boat_d.y * 95.0 - sim_time * 4.5 + grad.x * 6.0) * 0.012;
+            float rx_b = abs(boat_d.x + ripple);
+            float tri_mask = smoothstep(0.14, 0.02, rx_b + boat_d.y * 0.55) * (1.0 - boat_d.y / 0.24);
+            hdr = mix(hdr, vec3(0.55, 0.52, 0.48), tri_mask * 0.34);
+        }
+        float crest_foam = smoothstep(0.28, 0.60, h * 0.9 + length(grad) * 0.35) * exp(-dist * 0.065);
+        hdr = mix(hdr, vec3(0.76, 0.82, 0.86), clamp(foam_acc + crest_foam * 0.42, 0.0, 0.85));
+        float horiz_fog = exp(-neg_ry * 38.0);
+        vec3 fog_col = euv_sky(normalize(vec3(ray.x, 0.01, ray.z)), sun_dir, sim_time);
+        hdr = mix(hdr, fog_col, clamp(horiz_fog * 0.82, 0.0, 0.88));
+    }
+    out_color = vec4(euv_aces(hdr), 1.0);
+}
+"#;
+
+/// Hardware WebGL2 origami paper boat vertex shader.
+pub(crate) const WEB_GL2_SCENE_BOAT_VERT: &str = "#version 300 es\n\
+precision highp float;\n\
+layout(location = 0) in vec4 a_pos_ndc;\n\
+layout(location = 1) in vec4 a_color;\n\
+out vec4 v_color;\n\
+void main() {\n\
+    gl_Position = vec4(a_pos_ndc.xy, 0.0, 1.0);\n\
+    v_color = a_color;\n\
+}\n";
+
+/// Hardware WebGL2 origami paper boat fragment shader.
+pub(crate) const WEB_GL2_SCENE_BOAT_FRAG: &str = "#version 300 es\n\
+precision highp float;\n\
+in vec4 v_color;\n\
+out vec4 out_color;\n\
+void main() {\n\
+    out_color = v_color;\n\
+}\n";
+
+/// Hardware WebGL2 3D atmospheric sky gradient fragment shader.
+pub(crate) const WEB_GL2_SCENE_3D_SKY_FRAG: &str = r#"#version 300 es
+precision highp float;
+in highp vec2 v_uv;
+uniform highp vec4 u_camera_pos;
+uniform highp vec4 u_sun_color_ambient;
+uniform highp vec4 u_sky_horizon_tod;
+uniform highp vec4 u_sky_zenith_aspect;
+out vec4 out_color;
+vec3 euv_aces(vec3 hdr) {
+    vec3 x = max(hdr, vec3(0.0));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+}
+void main() {
+    float sky_t = clamp(1.0 - v_uv.y * 1.15, 0.0, 1.0);
+    vec3 col = mix(u_sky_horizon_tod.rgb, u_sky_zenith_aspect.rgb, smoothstep(0.0, 0.85, sky_t));
+    float sun_glow = pow(clamp(1.0 - abs(v_uv.x - 0.55) * 1.6, 0.0, 1.0) * clamp(1.0 - abs(v_uv.y - 0.34) * 2.2, 0.0, 1.0), 3.0);
+    col += u_sun_color_ambient.rgb * sun_glow * 0.45;
+    out_color = vec4(euv_aces(col * u_camera_pos.w), 1.0);
+}
+"#;
+
+/// Hardware WebGL2 instanced 3D PBR open-world vertex shader.
+pub(crate) const WEB_GL2_SCENE_3D_MESH_VERT: &str = r#"#version 300 es
+precision highp float;
+layout(location = 0) in vec4 a_pos;
+layout(location = 1) in vec4 a_norm;
+layout(location = 2) in vec4 a_submat;
+layout(location = 3) in vec4 a_m0;
+layout(location = 4) in vec4 a_m1;
+layout(location = 5) in vec4 a_m2;
+layout(location = 6) in vec4 a_m3;
+layout(location = 7) in vec4 a_albedo_met;
+layout(location = 8) in vec4 a_emissive_rough;
+uniform highp mat4 u_view_proj;
+out highp vec3 v_world_pos;
+out highp vec3 v_world_norm;
+out highp vec4 v_base_met;
+out highp vec4 v_emissive_rough;
+out highp float v_submat_mode;
+void main() {
+    mat4 model = mat4(a_m0, a_m1, a_m2, a_m3);
+    vec4 wp = model * vec4(a_pos.xyz, 1.0);
+    gl_Position = u_view_proj * wp;
+    vec3 c0 = a_m0.xyz;
+    vec3 c1 = a_m1.xyz;
+    vec3 c2 = a_m2.xyz;
+    mat3 cof = mat3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
+    v_world_pos = wp.xyz;
+    v_world_norm = normalize(cof * a_norm.xyz);
+    v_base_met = (a_submat.w > 0.5)
+        ? vec4(a_submat.rgb, a_albedo_met.w)
+        : vec4(a_albedo_met.rgb * a_submat.rgb, a_albedo_met.w);
+    v_emissive_rough = a_emissive_rough;
+    v_submat_mode = a_submat.w;
+}
+"#;
+
+/// Hardware WebGL2 instanced 3D PBR open-world fragment shader (GGX + hemisphere IBL + emissive neon + fog + ACES).
+pub(crate) const WEB_GL2_SCENE_3D_MESH_FRAG: &str = r#"#version 300 es
+precision highp float;
+in highp vec3 v_world_pos;
+in highp vec3 v_world_norm;
+in highp vec4 v_base_met;
+in highp vec4 v_emissive_rough;
+in highp float v_submat_mode;
+uniform highp vec4 u_camera_pos;
+uniform highp vec4 u_sun_dir_fog;
+uniform highp vec4 u_sun_color_ambient;
+uniform highp vec4 u_sky_horizon_tod;
+uniform highp vec4 u_sky_zenith_aspect;
+out vec4 out_color;
+vec3 euv_aces(vec3 hdr) {
+    vec3 x = max(hdr, vec3(0.0));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+}
+void main() {
+    vec3 norm = normalize(v_world_norm);
+    vec3 view_dir = normalize(u_camera_pos.xyz - v_world_pos);
+    vec3 sun_dir = normalize(u_sun_dir_fog.xyz);
+    vec3 half_vec = normalize(view_dir + sun_dir);
+    float ndl = max(dot(norm, sun_dir), 0.0);
+    float ndv = max(dot(norm, view_dir), 0.002);
+    float ndh = max(dot(norm, half_vec), 0.0);
+    float hdv = max(dot(half_vec, view_dir), 0.0);
+    vec3 base_col = v_base_met.rgb;
+    float metallic = clamp(v_base_met.w, 0.0, 1.0);
+    float roughness = clamp(v_emissive_rough.w, 0.05, 1.0);
+    float a2 = roughness * roughness * roughness * roughness;
+    float d_den = ndh * ndh * (a2 - 1.0) + 1.0;
+    float ndf = a2 / max(3.14159265 * d_den * d_den, 0.0001);
+    vec3 f0 = mix(vec3(0.04), base_col, metallic);
+    vec3 fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - hdv, 5.0);
+    float k_g = (roughness + 1.0);
+    k_g = (k_g * k_g) * 0.125;
+    float g_v = ndv / (ndv * (1.0 - k_g) + k_g);
+    float g_l = ndl / (ndl * (1.0 - k_g) + k_g);
+    vec3 spec = (ndf * g_v * g_l * fresnel) / max(4.0 * ndv * ndl, 0.001);
+    vec3 kd = (vec3(1.0) - fresnel) * (1.0 - metallic);
+    vec3 direct = (kd * base_col / 3.14159265 + spec) * u_sun_color_ambient.rgb * ndl * 1.45;
+    float sky_w = norm.y * 0.5 + 0.5;
+    vec3 hemi = mix(u_sky_horizon_tod.rgb * 0.42, u_sky_zenith_aspect.rgb * 0.9 + u_sky_horizon_tod.rgb * 0.35, sky_w);
+    vec3 env_refl = mix(u_sky_horizon_tod.rgb, u_sky_zenith_aspect.rgb, clamp(reflect(-view_dir, norm).y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 f_env = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
+    vec3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi + env_refl * f_env * 0.85) * (0.45 + u_sun_color_ambient.w);
+    vec3 emissive = (v_submat_mode > 1.5) ? base_col * 1.15 : v_emissive_rough.rgb;
+    vec3 hdr = direct + ambient + emissive;
+    float dist = length(u_camera_pos.xyz - v_world_pos);
+    float fog_t = 1.0 - exp(-dist * u_sun_dir_fog.w);
+    hdr = mix(hdr, u_sky_horizon_tod.rgb, clamp(fog_t, 0.0, 0.86));
+    out_color = vec4(euv_aces(hdr * u_camera_pos.w), 1.0);
+}
+"#;
+
 /// Error message when WebGL2 direct GPU presentation is requested without a live WebGL2 direct pipeline.
 pub(crate) const ERR_WEB_GL2_DIRECT_MISSING: &str =
     "WebGL2 direct GPU primitive pipeline unavailable on active canvas";

@@ -192,3 +192,128 @@ fn windows_and_linux_native_gpu_and_idle_sleep_contracts() {
     assert!(linux_impl.contains("fn wake_event_loop"));
     assert!(linux_impl.contains("fn present_direct_gpu_batch"));
 }
+
+#[test]
+fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    app.set_telemetry_enabled(true);
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Px(640.0))
+                .height(Length::Px(400.0)),
+        );
+        let is_idle_sig: Signal<bool> = ctx.get_is_idle();
+        let fps_sig: Signal<f32> = ctx.get_present_fps();
+        let badge: NodeId = ctx.reactive_text(Style::default().font_size(12.0), move || {
+            let idle: bool = is_idle_sig.get();
+            let fps: f32 = fps_sig.get();
+            if idle {
+                "Idle".to_string()
+            } else {
+                format!("{fps:.0} FPS")
+            }
+        });
+        ctx.append(root, badge);
+        root
+    });
+    let mut initial_steps: usize = 0;
+    let mut shaded_any: bool = false;
+    loop {
+        let stats: FrameStats = app.step_frame().expect("initial frame");
+        if stats.get_pixels_shaded() > 0 {
+            shaded_any = true;
+        }
+        initial_steps += 1;
+        if !app.has_pending_work() || initial_steps >= 8 {
+            break;
+        }
+    }
+    assert!(shaded_any);
+    assert!(!app.has_pending_work());
+    assert!(initial_steps <= 3);
+    thread::sleep(Duration::from_millis(420));
+    let mut idle_settle_steps: usize = 0;
+    loop {
+        let _: FrameStats = app.step_frame().expect("idle settle frame");
+        idle_settle_steps += 1;
+        if !app.has_pending_work() || idle_settle_steps >= 8 {
+            break;
+        }
+    }
+    assert!(!app.has_pending_work());
+    assert!(idle_settle_steps <= 2);
+    for _ in 0..10usize {
+        let stats: FrameStats = app.step_frame().expect("steady idle frame");
+        assert_eq!(stats.get_pixels_shaded(), 0);
+        assert_eq!(
+            app.last_frame_telemetry().get_submit_outcome(),
+            FrameSubmitOutcome::SkippedNoDamage
+        );
+        assert!(app.is_idle());
+        assert!(!app.has_pending_work());
+    }
+    assert!(app.last_frame_telemetry().get_is_idle());
+}
+
+#[test]
+fn qa_round1_ultrawide_camera_fov_and_gpu_scene_pass_builders() {
+    let fov_16_9: f32 = Camera3D::effective_vertical_fov_rad(56.0, 16.0 / 9.0);
+    let fov_32_9: f32 = Camera3D::effective_vertical_fov_rad(56.0, 32.0 / 9.0);
+    assert!(fov_32_9 < fov_16_9);
+    let horiz_half_tan: f32 = (fov_32_9 * 0.5).tan() * (32.0 / 9.0);
+    assert!(horiz_half_tan <= 1.66);
+    let solver: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    solver.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let ocean: GpuOceanScenePass = renderer.build_gpu_ocean_pass(&snap, 1280, 400);
+    assert_eq!(ocean.get_wake_width(), 96);
+    assert_eq!(ocean.get_wake_height(), 72);
+    assert_eq!(ocean.get_wake_rgba8().len(), 96 * 72 * 4);
+    assert!(!ocean.get_boat_vertices().is_empty());
+    let world: World3D = World3D::create_open_world_city();
+    let world_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snaps: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(world_snap);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    assert!(!mesh_buf.get_vertices().is_empty());
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let pass3d: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snaps,
+        1.0,
+        (1280, 400),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    assert!(!pass3d.get_instances().is_empty());
+    assert_eq!(pass3d.get_target_width(), 1280);
+}
+
+#[test]
+fn qa_round1_incremental_glyph_and_image_atlas_submission_dirty_tracking() {
+    let mut glyph_atlas: IncrementalGpuGlyphAtlas = IncrementalGpuGlyphAtlas::default();
+    let key: GlyphKey = GlyphKey::new('A', 160, false);
+    let glyph: RasterizedGlyph = RasterizedGlyph::new(8, 10, 8, vec![255u8; 80]);
+    let _: GpuGlyphPlacement = glyph_atlas.insert_or_get(key, &glyph);
+    let driver_dirty: Vec<PixelDirtyRect> = glyph_atlas.take_dirty_rects();
+    assert!(!driver_dirty.is_empty());
+    let sub_dirty: Vec<PixelDirtyRect> = glyph_atlas.take_submission_dirty_rects();
+    assert!(!sub_dirty.is_empty());
+    assert!(glyph_atlas.take_submission_dirty_rects().is_empty());
+    let mut img_atlas: IncrementalGpuImageAtlas = IncrementalGpuImageAtlas::default();
+    let rgba: Vec<u8> = vec![255u8; 16 * 16 * 4];
+    let placed: Option<GpuImagePlacement> = img_atlas.insert_or_get(16, 16, &rgba);
+    assert!(placed.is_some());
+    let img_dirty: Vec<PixelDirtyRect> = img_atlas.take_submission_dirty_rects();
+    assert!(!img_dirty.is_empty());
+    assert!(img_atlas.take_submission_dirty_rects().is_empty());
+}

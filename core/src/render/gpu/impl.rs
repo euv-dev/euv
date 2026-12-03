@@ -38,11 +38,29 @@ impl NativeGpuDriver {
             blur_up_pipeline_handle: probed.blur_up_pipeline_handle,
             engine3d_pipeline_handle: probed.engine3d_pipeline_handle,
             ocean_pipeline_handle: probed.ocean_pipeline_handle,
+            scene_ocean_pipeline_handle: probed.scene_ocean_pipeline_handle,
+            scene_boat_pipeline_handle: probed.scene_boat_pipeline_handle,
+            scene_3d_sky_pipeline_handle: probed.scene_3d_sky_pipeline_handle,
+            scene_3d_mesh_pipeline_handle: probed.scene_3d_mesh_pipeline_handle,
+            scene_depth_stencil_handle: probed.scene_depth_stencil_handle,
+            scene_color_texture_handle: 0,
+            scene_depth_texture_handle: 0,
+            scene_wake_texture_handle: 0,
+            scene_texture_dims: (0, 0),
+            scene_3d_vertex_buffer_handle: 0,
+            scene_3d_vertex_revision: 0,
+            scene_3d_vertex_capacity: 0,
+            scene_3d_instance_buffer_handle: 0,
+            scene_3d_instance_capacity: 0,
+            scene_boat_buffer_handle: 0,
+            scene_boat_capacity: 0,
+            pending_gpu_scene_pass: None,
             surface_layer_handle: 0,
             glyph_r8_texture_handle: probed.dummy_r8_tex,
             glyph_rgba8_texture_handle: probed.dummy_rgba8_tex,
             image_texture_handle: retain_native_gpu_object(probed.dummy_rgba8_tex),
             external_texture_handle: 0,
+            blur_scene_texture_handle: 0,
             blur_half_texture_handle: 0,
             blur_full_texture_handle: 0,
             blur_texture_dims: (0, 0),
@@ -105,6 +123,19 @@ impl NativeGpuDriver {
             ..
         } = self;
         *external_texture_handle = texture_handle;
+    }
+
+    /// Stages an optional hardware GPU Ocean or 3D PBR offscreen scene pass for execution in the next frame's command buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<DirectGpuScenePass>` - Hardware scene pass rendered before UI compositing, or `None`.
+    pub fn set_pending_gpu_scene_pass(&mut self, pass: Option<DirectGpuScenePass>) {
+        let Self {
+            pending_gpu_scene_pass,
+            ..
+        } = self;
+        *pending_gpu_scene_pass = pass;
     }
 
     /// Uploads a dirty R8 or RGBA8 sub-rectangle to the resident glyph atlas or image texture on GPU.
@@ -276,9 +307,21 @@ impl Drop for NativeGpuDriver {
             blur_up_pipeline_handle,
             engine3d_pipeline_handle,
             ocean_pipeline_handle,
+            scene_ocean_pipeline_handle,
+            scene_boat_pipeline_handle,
+            scene_3d_sky_pipeline_handle,
+            scene_3d_mesh_pipeline_handle,
+            scene_depth_stencil_handle,
+            scene_color_texture_handle,
+            scene_depth_texture_handle,
+            scene_wake_texture_handle,
+            scene_3d_vertex_buffer_handle,
+            scene_3d_instance_buffer_handle,
+            scene_boat_buffer_handle,
             glyph_r8_texture_handle,
             glyph_rgba8_texture_handle,
             image_texture_handle,
+            blur_scene_texture_handle,
             blur_half_texture_handle,
             blur_full_texture_handle,
             ring_slots,
@@ -304,8 +347,20 @@ impl Drop for NativeGpuDriver {
         *staging_buffer_handle = 0;
         *staging_contents_ptr = 0;
         *staging_buffer_capacity = 0;
+        release_native_gpu_object(*blur_scene_texture_handle);
         release_native_gpu_object(*blur_half_texture_handle);
         release_native_gpu_object(*blur_full_texture_handle);
+        release_native_gpu_object(*scene_color_texture_handle);
+        release_native_gpu_object(*scene_depth_texture_handle);
+        release_native_gpu_object(*scene_wake_texture_handle);
+        release_native_gpu_object(*scene_3d_vertex_buffer_handle);
+        release_native_gpu_object(*scene_3d_instance_buffer_handle);
+        release_native_gpu_object(*scene_boat_buffer_handle);
+        release_native_gpu_object(*scene_depth_stencil_handle);
+        release_native_gpu_object(*scene_3d_mesh_pipeline_handle);
+        release_native_gpu_object(*scene_3d_sky_pipeline_handle);
+        release_native_gpu_object(*scene_boat_pipeline_handle);
+        release_native_gpu_object(*scene_ocean_pipeline_handle);
         release_native_gpu_object(*glyph_r8_texture_handle);
         release_native_gpu_object(*glyph_rgba8_texture_handle);
         release_native_gpu_object(*image_texture_handle);

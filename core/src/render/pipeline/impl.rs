@@ -1179,6 +1179,14 @@ impl Renderer {
         if took_composite_fast_path {
             *composite_fast_path_frames = composite_fast_path_frames.saturating_add(1);
         }
+        let direct_scene_ok: bool = matches!(
+            active_backend_impl,
+            ActiveRenderBackend::Hardware(hw) if !hw.get_enable_readback()
+        ) && matches!(
+            backend,
+            GraphicsBackend::Metal | GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs
+        );
+        display_list.set_direct_gpu_scene_enabled(direct_scene_ok);
         PaintPass::build_retained(
             tree,
             viewport,
@@ -1392,6 +1400,8 @@ impl Renderer {
         let width: u32 = self.get_surface_width().max(1);
         let height: u32 = self.get_surface_height().max(1);
         let scale_factor: f32 = self.get_display_list().get_scale_factor().clamp(0.25, 16.0);
+        let gpu_scene_pass: Option<DirectGpuScenePass> =
+            self.get_display_list().gpu_scene_pass_clone();
         let Self {
             active_backend_impl,
             ..
@@ -1409,12 +1419,14 @@ impl Renderer {
                     batches,
                     blur_passes,
                     external_texture_handle: external_tex,
+                    gpu_scene_pass,
                     glyph_atlas_r8: None,
                     glyph_dirty_rects: Vec::new(),
                     image_atlas_rgba8: None,
+                    image_dirty_rects: Vec::new(),
                 };
                 let dirty_rects: Vec<PixelDirtyRect> =
-                    hw.get_mut_gpu_glyph_atlas().take_dirty_rects();
+                    hw.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
                 if !dirty_rects.is_empty() {
                     let atlas: &IncrementalGpuGlyphAtlas = hw.get_gpu_glyph_atlas();
                     submission.set_glyph_atlas_payload(
@@ -1427,12 +1439,26 @@ impl Renderer {
                         dirty_rects,
                     );
                 }
+                let img_dirty_rects: Vec<PixelDirtyRect> =
+                    hw.get_mut_gpu_image_atlas().take_submission_dirty_rects();
+                if !img_dirty_rects.is_empty() {
+                    let img_atlas: &IncrementalGpuImageAtlas = hw.get_gpu_image_atlas();
+                    submission.set_image_atlas_payload(
+                        Some(DirectGpuAtlasUpload {
+                            width: img_atlas.get_width(),
+                            height: img_atlas.get_height(),
+                            revision: img_atlas.get_revision(),
+                            pixels: img_atlas.get_pixels().clone(),
+                        }),
+                        img_dirty_rects,
+                    );
+                }
                 Some(submission)
             }
             ActiveRenderBackend::Hybrid(hy) => {
                 let batches: Vec<GpuBatch> = hy.get_last_batches().clone();
                 let external_tex: usize = hy.get_driver().get_external_texture_handle();
-                Some(GpuFrameSubmission {
+                let mut submission: GpuFrameSubmission = GpuFrameSubmission {
                     width,
                     height,
                     scale_factor,
@@ -1440,10 +1466,27 @@ impl Renderer {
                     batches,
                     blur_passes: Vec::new(),
                     external_texture_handle: external_tex,
+                    gpu_scene_pass,
                     glyph_atlas_r8: None,
                     glyph_dirty_rects: Vec::new(),
                     image_atlas_rgba8: None,
-                })
+                    image_dirty_rects: Vec::new(),
+                };
+                let dirty_rects: Vec<PixelDirtyRect> =
+                    hy.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
+                if !dirty_rects.is_empty() {
+                    let atlas: &IncrementalGpuGlyphAtlas = hy.get_gpu_glyph_atlas();
+                    submission.set_glyph_atlas_payload(
+                        Some(DirectGpuAtlasUpload {
+                            width: atlas.get_width(),
+                            height: atlas.get_height(),
+                            revision: atlas.get_synced_revision(),
+                            pixels: atlas.get_pixels().clone(),
+                        }),
+                        dirty_rects,
+                    );
+                }
+                Some(submission)
             }
             ActiveRenderBackend::Software(_) => None,
         }

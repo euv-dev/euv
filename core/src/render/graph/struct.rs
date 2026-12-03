@@ -44,6 +44,8 @@ pub struct IncrementalGpuGlyphAtlas {
     pub(crate) placements: HashMap<GlyphKey, GpuGlyphPlacement>,
     /// Pending dirty sub-rectangles waiting to upload via `upload_texture_dirty_rect`.
     pub(crate) pending_dirty_rects: Vec<PixelDirtyRect>,
+    /// Pending dirty sub-rectangles queued exclusively for `GpuFrameSubmission` platform swapchain uploads.
+    pub(crate) submission_dirty_rects: Vec<PixelDirtyRect>,
     /// Last `GlyphAtlas::revision` synchronized into this GPU atlas.
     #[get(type(copy))]
     pub(crate) synced_revision: u64,
@@ -53,9 +55,64 @@ pub struct IncrementalGpuGlyphAtlas {
     /// True when the backing GPU texture was resized and requires a full upload once.
     #[get(type(copy))]
     pub(crate) needs_full_upload: bool,
+    /// True when platform direct-GPU submission still requires an initial or post-resize full atlas upload.
+    #[get(type(copy))]
+    pub(crate) submission_needs_full_upload: bool,
     /// Cumulative R8 bytes uploaded to the GPU glyph texture across all frames.
     #[get(type(copy))]
     pub(crate) total_uploaded_bytes: u64,
+}
+
+/// Cached RGBA8 image placement inside the persistent incremental GPU image atlas.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
+pub struct GpuImagePlacement {
+    /// Left texel coordinate inside the persistent RGBA8 atlas texture.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Top texel coordinate inside the persistent RGBA8 atlas texture.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Packed image width in texels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Packed image height in texels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Pre-encoded normalized UV rectangle `[u0, v0, u1, v1]` in `[0..=65535]`.
+    #[get(type(copy))]
+    pub(crate) uv_rect: [u16; 4],
+}
+
+/// Persistent shelf-packed RGBA8 GPU image atlas with content-hash caching and incremental dirty sub-rectangle tracking.
+#[derive(Clone, Data, Debug)]
+pub struct IncrementalGpuImageAtlas {
+    /// Backing RGBA8 atlas texture width in texels.
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Backing RGBA8 atlas texture height in texels.
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Backing RGBA8 pixel storage aligned to `width * height * 4`.
+    pub(crate) pixels: Vec<u8>,
+    /// Current shelf packing X cursor in texels.
+    #[get(type(copy))]
+    pub(crate) cursor_x: u32,
+    /// Current shelf packing Y cursor in texels.
+    #[get(type(copy))]
+    pub(crate) cursor_y: u32,
+    /// Tallest image height in the active shelf row.
+    #[get(type(copy))]
+    pub(crate) shelf_height: u32,
+    /// Per-image atlas placements indexed by fast content hash.
+    pub(crate) placements: HashMap<u64, GpuImagePlacement>,
+    /// Pending dirty sub-rectangles waiting for direct-GPU platform swapchain upload.
+    pub(crate) submission_dirty_rects: Vec<PixelDirtyRect>,
+    /// True when the backing RGBA8 atlas texture requires a full upload on next submission.
+    #[get(type(copy))]
+    pub(crate) submission_needs_full_upload: bool,
+    /// Monotonic revision incremented whenever image pixels are packed or repacked.
+    #[get(type(copy))]
+    pub(crate) revision: u64,
 }
 
 /// Scheduled render-graph frame plan listing the active passes and resource requirements for one frame.

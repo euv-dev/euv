@@ -616,27 +616,44 @@ impl GameScene for GyroLiquidGameScene {
         node_style.set_frame_fence(next_fence);
         #[cfg(not(target_arch = "wasm32"))]
         let t0: Instant = Instant::now();
-        let lease_opt: Option<PooledFrameLease> = {
-            let GyroLiquidSceneState {
-                snapshots,
-                renderer,
-                frame_pool,
-                ..
-            } = &mut *node_style;
-            let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
-            renderer.render_snapshot_into_pool(
-                snap,
-                target_phys_w,
-                target_phys_h,
-                frame_pool,
-                next_fence,
-            )
-        };
-        if let Some(lease) = lease_opt {
+        if ctx.is_direct_gpu_active() {
+            let ocean_pass: GpuOceanScenePass = {
+                let GyroLiquidSceneState {
+                    snapshots,
+                    renderer,
+                    ..
+                } = &mut *node_style;
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.build_gpu_ocean_pass(snap, target_phys_w, target_phys_h)
+            };
             let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
-            ctx.blit_pooled_frame(dst_rect, &lease);
-            lease.submit_in_flight();
-            let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+            ctx.submit_gpu_scene_pass(
+                dst_rect,
+                DirectGpuScenePass::OceanFluid(Box::new(ocean_pass)),
+            );
+        } else {
+            let lease_opt: Option<PooledFrameLease> = {
+                let GyroLiquidSceneState {
+                    snapshots,
+                    renderer,
+                    frame_pool,
+                    ..
+                } = &mut *node_style;
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.render_snapshot_into_pool(
+                    snap,
+                    target_phys_w,
+                    target_phys_h,
+                    frame_pool,
+                    next_fence,
+                )
+            };
+            if let Some(lease) = lease_opt {
+                let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
+                ctx.blit_pooled_frame(dst_rect, &lease);
+                lease.submit_in_flight();
+                let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

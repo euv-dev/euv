@@ -797,6 +797,7 @@ pub(crate) fn cached_metal_compute_selectors() -> &'static MetalComputeSelectors
         has_unified_memory: mtl_sel_cstr(MTL_SEL_HAS_UNIFIED_MEMORY) as usize,
         blit_encoder: mtl_sel_cstr(MTL_SEL_BLIT_ENCODER) as usize,
         sync_resource: mtl_sel_cstr(MTL_SEL_SYNC_RESOURCE) as usize,
+        copy_from_buffer: mtl_sel_cstr(MTL_SEL_COPY_FROM_BUFFER) as usize,
     })
 }
 
@@ -890,8 +891,12 @@ pub(crate) fn init_metal_compute_cache() -> &'static MetalComputePipelineCache {
         };
         let measure_pso: usize =
             metal_build_compute_pipeline(device, compute_lib, MTL_COMPUTE_FN_MEASURE);
+        let measure_leaves_pso: usize =
+            metal_build_compute_pipeline(device, compute_lib, MTL_COMPUTE_FN_MEASURE_LEAVES);
         let solve_pso: usize =
             metal_build_compute_pipeline(device, compute_lib, MTL_COMPUTE_FN_SOLVE);
+        let solve_flat_pso: usize =
+            metal_build_compute_pipeline(device, compute_lib, MTL_COMPUTE_FN_SOLVE_FLAT);
         let cull_emit_pso: usize =
             metal_build_compute_pipeline(device, compute_lib, MTL_COMPUTE_FN_CULL_EMIT);
         let hit_test_pso: usize =
@@ -904,7 +909,9 @@ pub(crate) fn init_metal_compute_cache() -> &'static MetalComputePipelineCache {
             device: shared.device,
             queue: shared.queue,
             measure_pso,
+            measure_leaves_pso,
             solve_pso,
+            solve_flat_pso,
             cull_emit_pso,
             hit_test_pso,
             ui_render_pso: shared.pipeline,
@@ -1087,22 +1094,61 @@ pub(crate) fn metal_count_non_zero_texture_pixels(
     non_zero
 }
 
-/// Executes all 4 Metal compute layout kernels and optional indirect draw into an offscreen `MTLTexture` on Apple Silicon / macOS / iOS.
+/// Computes uniform child row height (`> 0.0`) when every direct child of `parent` has an identical explicit positive row height.
 ///
 /// # Arguments
 ///
-/// - `&mut GpuComputeLayoutEngine` - Mutable compute engine owning persistent GPU buffers.
+/// - `&[GpuLayoutNodeInput]` - Flat BFS node array.
+/// - `usize` - Parent node index.
+///
+/// # Returns
+///
+/// - `f32` - Uniform positive child row height, or `0.0` when children have heterogeneous heights.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[must_use]
+fn detect_uniform_grid_row_height(nodes: &[GpuLayoutNodeInput], parent_idx: usize) -> f32 {
+    let Some(parent) = nodes.get(parent_idx) else {
+        return 0.0;
+    };
+    let count: usize = parent.get_child_count() as usize;
+    let first: usize = parent.get_first_child() as usize;
+    if count == 0 || first.saturating_add(count) > nodes.len() {
+        return 0.0;
+    }
+    let first_sz: [f32; 4] = nodes[first].get_pref_min_size();
+    if first_sz[1] <= 0.0 {
+        return 0.0;
+    }
+    let ref_h: f32 = first_sz[1].max(first_sz[3]);
+    for child in nodes[first..(first + count)].iter() {
+        let csz: [f32; 4] = child.get_pref_min_size();
+        if csz[1] <= 0.0 || (csz[1].max(csz[3]) - ref_h).abs() > 1.0e-4 {
+            return 0.0;
+        }
+    }
+    ref_h
+}
+
+/// Executes all GPU compute layout kernels and optional zero-readback indirect draw on physical Apple Metal hardware with configurable readback and upload modes.
+///
+/// # Arguments
+///
+/// - `&mut GpuComputeLayoutEngine` - Persistent compute engine owning resident Metal buffers and offscreen target.
 /// - `&GpuComputeSceneInput` - Flat BFS compute scene inputs.
-/// - `bool` - When `true`, also executes `drawPrimitives:indirectBuffer:` into the offscreen `BGRA8Unorm` `MTLTexture` and verifies rendered pixels.
+/// - `bool` - When `true`, also executes `drawPrimitives:indirectBuffer:` into the offscreen `BGRA8Unorm` `MTLTexture`.
+/// - `bool` - When `true`, reads back layout outputs, primitives, hit result, and offscreen pixel count, and measures compute vs render GPU time separately.
+/// - `bool` - When `true`, uploads full node and visual buffers; when `false`, updates only root node and uniforms against resident GPU memory.
 ///
 /// # Returns
 ///
 /// - `Option<GpuComputeDispatchResult>` - Hardware GPU compute + indirect draw result, or `None` if Metal compute pipelines are unavailable.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) fn metal_execute_compute_layout(
+pub(crate) fn metal_execute_compute_layout_with_opts(
     engine: &mut GpuComputeLayoutEngine,
     scene: &GpuComputeSceneInput,
     render_offscreen: bool,
+    readback: bool,
+    upload_buffers: bool,
 ) -> Option<GpuComputeDispatchResult> {
     let cache: &MetalComputePipelineCache = init_metal_compute_cache();
     if cache.device == 0
@@ -1123,6 +1169,9 @@ pub(crate) fn metal_execute_compute_layout(
         });
     }
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let need_initial_upload: bool = upload_buffers
+        || engine.get_allocated_node_capacity() < node_count
+        || engine.get_input_buffer_handle() == 0;
     engine.ensure_metal_buffers(node_count);
     let viewport: [f32; 2] = scene.get_viewport_size();
     let tex_w: u32 = (viewport[0].round() as u32).max(1);
@@ -1151,17 +1200,34 @@ pub(crate) fn metal_execute_compute_layout(
         base_instance: 0,
     };
     let zero_hit: u32 = 0;
-    unsafe {
-        (engine.input_contents_ptr as *mut GpuLayoutNodeInput)
-            .copy_from_nonoverlapping(scene.get_nodes().as_ptr(), node_count);
-        if visual_count > 0 {
-            (engine.visual_contents_ptr as *mut GpuVisualStyleInput)
-                .copy_from_nonoverlapping(scene.get_visuals().as_ptr(), visual_count);
+    let uploaded_bytes: usize = if need_initial_upload {
+        let root_mode: u32 = scene.get_nodes()[0].get_flags_kind() & GPU_LAYOUT_MODE_MASK;
+        engine.cached_uniform_row_h =
+            if root_mode == 0 && scene.get_nodes()[0].get_child_count() > 64 {
+                detect_uniform_grid_row_height(scene.get_nodes().as_slice(), 0)
+            } else {
+                0.0
+            };
+        unsafe {
+            (engine.input_contents_ptr as *mut GpuLayoutNodeInput)
+                .copy_from_nonoverlapping(scene.get_nodes().as_ptr(), node_count);
+            if visual_count > 0 {
+                (engine.visual_contents_ptr as *mut GpuVisualStyleInput)
+                    .copy_from_nonoverlapping(scene.get_visuals().as_ptr(), visual_count);
+            }
+            (engine.output_contents_ptr as *mut u8).write_bytes(0, output_bytes);
+            (engine.indirect_contents_ptr as *mut GpuDrawIndirectArgs).write(init_indirect);
+            (engine.hit_contents_ptr as *mut u32).write(zero_hit);
         }
-        (engine.output_contents_ptr as *mut u8).write_bytes(0, output_bytes);
-        (engine.indirect_contents_ptr as *mut GpuDrawIndirectArgs).write(init_indirect);
-        (engine.hit_contents_ptr as *mut u32).write(zero_hit);
-    }
+        input_bytes.saturating_add(visual_bytes)
+    } else {
+        unsafe {
+            (engine.input_contents_ptr as *mut GpuLayoutNodeInput).write(scene.get_nodes()[0]);
+            (engine.indirect_contents_ptr as *mut GpuDrawIndirectArgs).write(init_indirect);
+            (engine.hit_contents_ptr as *mut u32).write(zero_hit);
+        }
+        size_of::<GpuLayoutNodeInput>()
+    };
     let sel: &MetalSelectors = cached_metal_selectors();
     let compute_sel: &MetalComputeSelectors = cached_metal_compute_selectors();
     let cmd_buf: *mut c_void = mtl_send_ptr0(
@@ -1189,6 +1255,17 @@ pub(crate) fn metal_execute_compute_layout(
         height: 1,
         depth: 1,
     };
+    let nodes_slice: &[GpuLayoutNodeInput] = scene.get_nodes().as_slice();
+    let flat_root_mode: u32 = nodes_slice[0].get_flags_kind() & GPU_LAYOUT_MODE_MASK;
+    let flat_root_children: u32 = nodes_slice[0].get_child_count();
+    let can_use_flat_root_solve: bool = depth_count == 2
+        && level_offsets[1] == 1
+        && cache.solve_flat_pso != 0
+        && flat_root_children > 64
+        && (flat_root_mode == 4
+            || flat_root_mode == 5
+            || flat_root_mode == 6
+            || (flat_root_mode == 0 && engine.cached_uniform_row_h > 0.0));
     unsafe {
         let send_buf: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, usize, usize) =
             transmute(objc_msgSend as *const c_void);
@@ -1236,65 +1313,51 @@ pub(crate) fn metal_execute_compute_layout(
             0,
             4,
         );
-        mtl_send_void_ptr1(
-            comp_enc,
-            compute_sel.set_compute_pso as *mut c_void,
-            cache.measure_pso as *mut c_void,
-        );
-        for rev_level in 0..depth_count {
-            let level_idx: usize = depth_count - 1 - rev_level;
-            let start_u32: u32 = level_offsets[level_idx];
-            let end_u32: u32 = level_offsets[level_idx + 1];
-            let level_cnt: u32 = end_u32.saturating_sub(start_u32);
-            if level_cnt == 0 {
-                continue;
+        if can_use_flat_root_solve {
+            if flat_root_mode == 4 && cache.measure_leaves_pso != 0 {
+                let leaf_start: u32 = level_offsets[1];
+                let leaf_cnt: u32 = level_offsets[2].saturating_sub(leaf_start);
+                if leaf_cnt > 0 {
+                    let leaf_uniform: GpuLevelUniform = GpuLevelUniform {
+                        level_start: leaf_start,
+                        level_count: leaf_cnt,
+                        node_count: node_count as u32,
+                        pass_flags: 0,
+                        viewport_size: viewport,
+                        dt_secs: scene.get_dt_secs(),
+                        reserved: 0,
+                        root_boundary_rect: scene.get_root_boundary_rect(),
+                        pick_point: pick_pt,
+                        pad_tail: [0.0, 0.0],
+                    };
+                    mtl_send_void_ptr1(
+                        comp_enc,
+                        compute_sel.set_compute_pso as *mut c_void,
+                        cache.measure_leaves_pso as *mut c_void,
+                    );
+                    send_bytes(
+                        comp_enc,
+                        compute_sel.set_compute_bytes as *mut c_void,
+                        (&leaf_uniform as *const GpuLevelUniform).cast::<c_void>(),
+                        size_of::<GpuLevelUniform>(),
+                        5,
+                    );
+                    send_dispatch(
+                        comp_enc,
+                        compute_sel.dispatch_threadgroups as *mut c_void,
+                        MtlSize {
+                            width: (leaf_cnt as usize)
+                                .div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize),
+                            height: 1,
+                            depth: 1,
+                        },
+                        tg_size,
+                    );
+                }
             }
-            let uniform: GpuLevelUniform = GpuLevelUniform {
-                level_start: start_u32,
-                level_count: level_cnt,
-                node_count: node_count as u32,
-                pass_flags: 0,
-                viewport_size: viewport,
-                dt_secs: scene.get_dt_secs(),
-                reserved: 0,
-                root_boundary_rect: scene.get_root_boundary_rect(),
-                pick_point: pick_pt,
-                pad_tail: [0.0, 0.0],
-            };
-            send_bytes(
-                comp_enc,
-                compute_sel.set_compute_bytes as *mut c_void,
-                (&uniform as *const GpuLevelUniform).cast::<c_void>(),
-                size_of::<GpuLevelUniform>(),
-                5,
-            );
-            let grid_tg: MtlSize = MtlSize {
-                width: level_cnt as usize,
-                height: 1,
-                depth: 1,
-            };
-            send_dispatch(
-                comp_enc,
-                compute_sel.dispatch_threadgroups as *mut c_void,
-                grid_tg,
-                tg_size,
-            );
-        }
-        mtl_send_void_ptr1(
-            comp_enc,
-            compute_sel.set_compute_pso as *mut c_void,
-            cache.solve_pso as *mut c_void,
-        );
-        for level_idx in 0..depth_count {
-            let start_u32: u32 = level_offsets[level_idx];
-            let end_u32: u32 = level_offsets[level_idx + 1];
-            let level_cnt: u32 = end_u32.saturating_sub(start_u32);
-            if level_cnt == 0 {
-                continue;
-            }
-            let uniform: GpuLevelUniform = GpuLevelUniform {
-                level_start: start_u32,
-                level_count: level_cnt,
+            let flat_solve_uniform: GpuLevelUniform = GpuLevelUniform {
+                level_start: 0,
+                level_count: flat_root_children,
                 node_count: node_count as u32,
                 pass_flags: 1,
                 viewport_size: viewport,
@@ -1302,26 +1365,148 @@ pub(crate) fn metal_execute_compute_layout(
                 reserved: 0,
                 root_boundary_rect: scene.get_root_boundary_rect(),
                 pick_point: pick_pt,
-                pad_tail: [0.0, 0.0],
+                pad_tail: [engine.cached_uniform_row_h, 0.0],
             };
+            mtl_send_void_ptr1(
+                comp_enc,
+                compute_sel.set_compute_pso as *mut c_void,
+                cache.solve_flat_pso as *mut c_void,
+            );
             send_bytes(
                 comp_enc,
                 compute_sel.set_compute_bytes as *mut c_void,
-                (&uniform as *const GpuLevelUniform).cast::<c_void>(),
+                (&flat_solve_uniform as *const GpuLevelUniform).cast::<c_void>(),
                 size_of::<GpuLevelUniform>(),
                 5,
             );
-            let grid_tg: MtlSize = MtlSize {
-                width: level_cnt as usize,
-                height: 1,
-                depth: 1,
-            };
             send_dispatch(
                 comp_enc,
                 compute_sel.dispatch_threadgroups as *mut c_void,
-                grid_tg,
+                MtlSize {
+                    width: (flat_root_children as usize)
+                        .div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize),
+                    height: 1,
+                    depth: 1,
+                },
                 tg_size,
             );
+        } else {
+            for rev_level in 0..depth_count {
+                let level_idx: usize = depth_count - 1 - rev_level;
+                let start_u32: u32 = level_offsets[level_idx];
+                let end_u32: u32 = level_offsets[level_idx + 1];
+                let level_cnt: u32 = end_u32.saturating_sub(start_u32);
+                if level_cnt == 0 {
+                    continue;
+                }
+                let uniform: GpuLevelUniform = GpuLevelUniform {
+                    level_start: start_u32,
+                    level_count: level_cnt,
+                    node_count: node_count as u32,
+                    pass_flags: 0,
+                    viewport_size: viewport,
+                    dt_secs: scene.get_dt_secs(),
+                    reserved: 0,
+                    root_boundary_rect: scene.get_root_boundary_rect(),
+                    pick_point: pick_pt,
+                    pad_tail: [0.0, 0.0],
+                };
+                if rev_level == 0 && cache.measure_leaves_pso != 0 {
+                    mtl_send_void_ptr1(
+                        comp_enc,
+                        compute_sel.set_compute_pso as *mut c_void,
+                        cache.measure_leaves_pso as *mut c_void,
+                    );
+                    send_bytes(
+                        comp_enc,
+                        compute_sel.set_compute_bytes as *mut c_void,
+                        (&uniform as *const GpuLevelUniform).cast::<c_void>(),
+                        size_of::<GpuLevelUniform>(),
+                        5,
+                    );
+                    send_dispatch(
+                        comp_enc,
+                        compute_sel.dispatch_threadgroups as *mut c_void,
+                        MtlSize {
+                            width: (level_cnt as usize)
+                                .div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize),
+                            height: 1,
+                            depth: 1,
+                        },
+                        tg_size,
+                    );
+                } else {
+                    mtl_send_void_ptr1(
+                        comp_enc,
+                        compute_sel.set_compute_pso as *mut c_void,
+                        cache.measure_pso as *mut c_void,
+                    );
+                    send_bytes(
+                        comp_enc,
+                        compute_sel.set_compute_bytes as *mut c_void,
+                        (&uniform as *const GpuLevelUniform).cast::<c_void>(),
+                        size_of::<GpuLevelUniform>(),
+                        5,
+                    );
+                    send_dispatch(
+                        comp_enc,
+                        compute_sel.dispatch_threadgroups as *mut c_void,
+                        MtlSize {
+                            width: level_cnt as usize,
+                            height: 1,
+                            depth: 1,
+                        },
+                        tg_size,
+                    );
+                }
+            }
+            mtl_send_void_ptr1(
+                comp_enc,
+                compute_sel.set_compute_pso as *mut c_void,
+                cache.solve_pso as *mut c_void,
+            );
+            let solve_depth_limit: usize = if depth_count > 1 {
+                depth_count - 1
+            } else {
+                depth_count
+            };
+            for level_idx in 0..solve_depth_limit {
+                let start_u32: u32 = level_offsets[level_idx];
+                let end_u32: u32 = level_offsets[level_idx + 1];
+                let level_cnt: u32 = end_u32.saturating_sub(start_u32);
+                if level_cnt == 0 {
+                    continue;
+                }
+                let uniform: GpuLevelUniform = GpuLevelUniform {
+                    level_start: start_u32,
+                    level_count: level_cnt,
+                    node_count: node_count as u32,
+                    pass_flags: 1,
+                    viewport_size: viewport,
+                    dt_secs: scene.get_dt_secs(),
+                    reserved: 0,
+                    root_boundary_rect: scene.get_root_boundary_rect(),
+                    pick_point: pick_pt,
+                    pad_tail: [0.0, 0.0],
+                };
+                send_bytes(
+                    comp_enc,
+                    compute_sel.set_compute_bytes as *mut c_void,
+                    (&uniform as *const GpuLevelUniform).cast::<c_void>(),
+                    size_of::<GpuLevelUniform>(),
+                    5,
+                );
+                send_dispatch(
+                    comp_enc,
+                    compute_sel.dispatch_threadgroups as *mut c_void,
+                    MtlSize {
+                        width: level_cnt as usize,
+                        height: 1,
+                        depth: 1,
+                    },
+                    tg_size,
+                );
+            }
         }
         let flat_groups: usize = node_count.div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize);
         let flat_uniform: GpuLevelUniform = GpuLevelUniform {
@@ -1385,8 +1570,36 @@ pub(crate) fn metal_execute_compute_layout(
         mtl_send_void0(comp_enc, sel.end_encoding as *mut c_void);
     }
     let mut draw_calls: usize = 0;
+    let mut gpu_compute_ns: u64 = 0;
+    let mut gpu_render_ns: u64 = 0;
     let offscreen_tex: usize = engine.get_offscreen_texture_handle();
-    if render_offscreen && offscreen_tex != 0 && cache.ui_render_pso != 0 {
+    let split_timing_cb: bool =
+        readback && render_offscreen && offscreen_tex != 0 && cache.ui_render_pso != 0;
+    let render_cmd_buf: *mut c_void = if split_timing_cb {
+        let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::Release);
+        let comp_wall_start: Instant = Instant::now();
+        mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+        mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
+        let comp_wall_ns: u64 = comp_wall_start.elapsed().as_nanos() as u64;
+        let c_start: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
+        let c_end: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
+        gpu_compute_ns = if c_start.is_finite() && c_end.is_finite() && c_end > c_start {
+            ((c_end - c_start) * 1_000_000_000.0).round() as u64
+        } else {
+            comp_wall_ns.max(1)
+        };
+        mtl_send_ptr0(
+            cache.queue as *mut c_void,
+            sel.command_buffer as *mut c_void,
+        )
+    } else {
+        cmd_buf
+    };
+    if render_offscreen
+        && offscreen_tex != 0
+        && cache.ui_render_pso != 0
+        && !render_cmd_buf.is_null()
+    {
         let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
         let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
         if !pass_desc.is_null() {
@@ -1425,6 +1638,536 @@ pub(crate) fn metal_execute_compute_layout(
                         transmute(objc_msgSend as *const c_void);
                     send_clear(att0, sel.set_clear_color as *mut c_void, mtl_clear);
                 }
+            }
+            let render_enc: *mut c_void =
+                mtl_send_ptr1(render_cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
+            if !render_enc.is_null() {
+                mtl_send_void_ptr1(
+                    render_enc,
+                    sel.set_pipeline_state as *mut c_void,
+                    cache.ui_render_pso as *mut c_void,
+                );
+                let uniform: GpuLayerUniform =
+                    GpuLayerUniform::new(tex_w as f32, tex_h as f32, [0.0, 0.0]);
+                unsafe {
+                    let send_vbuf: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_vbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_ftex: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_scissor: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        MtlScissorRect,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_indirect: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        *mut c_void,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_vbuf(
+                        render_enc,
+                        sel.set_vertex_buffer as *mut c_void,
+                        engine.get_primitive_buffer_handle() as *mut c_void,
+                        0,
+                        0,
+                    );
+                    send_vbytes(
+                        render_enc,
+                        sel.set_vertex_bytes as *mut c_void,
+                        (&uniform as *const GpuLayerUniform).cast::<c_void>(),
+                        size_of::<GpuLayerUniform>(),
+                        1,
+                    );
+                    if cache.dummy_r8_tex != 0 {
+                        send_ftex(
+                            render_enc,
+                            sel.set_fragment_texture as *mut c_void,
+                            cache.dummy_r8_tex as *mut c_void,
+                            0,
+                        );
+                    }
+                    if cache.dummy_rgba8_tex != 0 {
+                        send_ftex(
+                            render_enc,
+                            sel.set_fragment_texture as *mut c_void,
+                            cache.dummy_rgba8_tex as *mut c_void,
+                            1,
+                        );
+                        send_ftex(
+                            render_enc,
+                            sel.set_fragment_texture as *mut c_void,
+                            cache.dummy_rgba8_tex as *mut c_void,
+                            2,
+                        );
+                        send_ftex(
+                            render_enc,
+                            sel.set_fragment_texture as *mut c_void,
+                            cache.dummy_rgba8_tex as *mut c_void,
+                            3,
+                        );
+                    }
+                    let send_vp: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlViewport) =
+                        transmute(objc_msgSend as *const c_void);
+                    send_vp(
+                        render_enc,
+                        sel.set_viewport as *mut c_void,
+                        MtlViewport {
+                            origin_x: 0.0,
+                            origin_y: 0.0,
+                            width: tex_w as f64,
+                            height: tex_h as f64,
+                            znear: 0.0,
+                            zfar: 1.0,
+                        },
+                    );
+                    send_scissor(
+                        render_enc,
+                        sel.set_scissor_rect as *mut c_void,
+                        MtlScissorRect {
+                            x: 0,
+                            y: 0,
+                            width: tex_w as usize,
+                            height: tex_h as usize,
+                        },
+                    );
+                    send_indirect(
+                        render_enc,
+                        compute_sel.draw_primitives_indirect as *mut c_void,
+                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                        engine.get_indirect_buffer_handle() as *mut c_void,
+                        0,
+                    );
+                    draw_calls = 1;
+                }
+                mtl_send_void0(render_enc, sel.end_encoding as *mut c_void);
+            }
+            if readback && !cache.has_unified_memory {
+                let blit_enc: *mut c_void =
+                    mtl_send_ptr0(render_cmd_buf, compute_sel.blit_encoder as *mut c_void);
+                if !blit_enc.is_null() {
+                    mtl_send_void_ptr1(
+                        blit_enc,
+                        compute_sel.sync_resource as *mut c_void,
+                        offscreen_tex as *mut c_void,
+                    );
+                    mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
+                }
+            }
+        }
+    }
+    if !render_cmd_buf.is_null() {
+        let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::Release);
+        let wall_start: Instant = Instant::now();
+        mtl_send_void0(render_cmd_buf, sel.commit as *mut c_void);
+        mtl_send_void0(render_cmd_buf, sel.wait_until_completed as *mut c_void);
+        let wall_ns: u64 = wall_start.elapsed().as_nanos() as u64;
+        let start_secs: f64 = mtl_send_f64_0(render_cmd_buf, sel.gpu_start_time as *mut c_void);
+        let end_secs: f64 = mtl_send_f64_0(render_cmd_buf, sel.gpu_end_time as *mut c_void);
+        let hw_gpu_ns: u64 =
+            if start_secs.is_finite() && end_secs.is_finite() && end_secs > start_secs {
+                ((end_secs - start_secs) * 1_000_000_000.0).round() as u64
+            } else {
+                wall_ns.max(1)
+            };
+        if split_timing_cb {
+            gpu_render_ns = hw_gpu_ns;
+        } else {
+            gpu_compute_ns = hw_gpu_ns;
+            gpu_render_ns = 0;
+        }
+    }
+    LAST_GPU_COMPUTE_NS.store(gpu_compute_ns, Ordering::Release);
+    if gpu_render_ns > 0 {
+        LAST_GPU_RENDER_NS.store(gpu_render_ns, Ordering::Release);
+    }
+    let indirect_args: GpuDrawIndirectArgs =
+        unsafe { (engine.indirect_contents_ptr as *const GpuDrawIndirectArgs).read() };
+    let emitted_count: usize = (indirect_args.get_instance_count() as usize).min(node_count);
+    let outputs: Vec<GpuLayoutNodeOutput> = if readback {
+        unsafe {
+            from_raw_parts(
+                engine.output_contents_ptr as *const GpuLayoutNodeOutput,
+                node_count,
+            )
+            .to_vec()
+        }
+    } else {
+        Vec::new()
+    };
+    let primitives: Vec<GpuPrimitiveInstance> = if readback {
+        unsafe {
+            from_raw_parts(
+                engine.primitive_contents_ptr as *const GpuPrimitiveInstance,
+                emitted_count,
+            )
+            .to_vec()
+        }
+    } else {
+        Vec::new()
+    };
+    let raw_hit: u32 = unsafe { (engine.hit_contents_ptr as *const u32).read() };
+    let hit_node_bfs: u32 = if raw_hit == 0 {
+        GPU_HIT_TEST_MISS
+    } else {
+        raw_hit - 1
+    };
+    let offscreen_non_zero_pixels: usize = if readback && render_offscreen && draw_calls > 0 {
+        metal_count_non_zero_texture_pixels(offscreen_tex, tex_w, tex_h)
+    } else {
+        0
+    };
+    unsafe { objc_autoreleasePoolPop(pool) };
+    engine.total_dispatches = engine.total_dispatches.wrapping_add(1);
+    Some(GpuComputeDispatchResult {
+        backend_kind: GpuComputeBackendKind::MetalHardware,
+        outputs,
+        primitives,
+        indirect_args,
+        hit_node_bfs,
+        gpu_compute_ns,
+        gpu_render_ns,
+        draw_calls,
+        offscreen_non_zero_pixels,
+        upload_bytes: uploaded_bytes,
+    })
+}
+
+/// Encodes and commits a zero-readback Metal compute layout + indirect draw command buffer without blocking, returning `(retained_cmd_buf, draw_calls, uploaded_bytes)` for real CPU+GPU overlap (`MixedCoExec`).
+///
+/// # Arguments
+///
+/// - `&mut GpuComputeLayoutEngine` - Persistent compute engine owning resident Metal buffers.
+/// - `&GpuComputeSceneInput` - Flat BFS scene descriptors.
+/// - `bool` - When `true`, also encodes `drawPrimitives:indirectBuffer:` into the offscreen texture.
+/// - `bool` - When `true`, uploads full node and visual buffers; when `false`, updates only root + uniforms.
+///
+/// # Returns
+///
+/// - `Option<(usize, usize, usize)>` - Retained command buffer handle, draw calls, and uploaded bytes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn metal_begin_steady_compute_async(
+    engine: &mut GpuComputeLayoutEngine,
+    scene: &GpuComputeSceneInput,
+    render_offscreen: bool,
+    upload_buffers: bool,
+) -> Option<(usize, usize, usize)> {
+    let cache: &MetalComputePipelineCache = init_metal_compute_cache();
+    if cache.device == 0
+        || cache.queue == 0
+        || cache.measure_pso == 0
+        || cache.solve_pso == 0
+        || cache.cull_emit_pso == 0
+        || cache.hit_test_pso == 0
+    {
+        return None;
+    }
+    let node_count: usize = scene.get_nodes().len();
+    if node_count == 0 {
+        return None;
+    }
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let need_initial_upload: bool = upload_buffers
+        || engine.get_allocated_node_capacity() < node_count
+        || engine.get_input_buffer_handle() == 0;
+    engine.ensure_metal_buffers(node_count);
+    let viewport: [f32; 2] = scene.get_viewport_size();
+    let tex_w: u32 = (viewport[0].round() as u32).max(1);
+    let tex_h: u32 = (viewport[1].round() as u32).max(1);
+    if render_offscreen {
+        engine.ensure_offscreen_texture(tex_w, tex_h, cache.has_unified_memory);
+    }
+    if engine.get_input_buffer_handle() == 0 || engine.get_indirect_buffer_handle() == 0 {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return None;
+    }
+    let input_bytes: usize = node_count.saturating_mul(size_of::<GpuLayoutNodeInput>());
+    let visual_count: usize = scene.get_visuals().len().min(node_count);
+    let visual_bytes: usize = visual_count.saturating_mul(size_of::<GpuVisualStyleInput>());
+    let output_bytes: usize = node_count.saturating_mul(size_of::<GpuLayoutNodeOutput>());
+    let init_indirect: GpuDrawIndirectArgs = GpuDrawIndirectArgs {
+        vertex_count: GPU_INDIRECT_QUAD_VERTEX_COUNT,
+        instance_count: 0,
+        vertex_start: 0,
+        base_instance: 0,
+    };
+    let uploaded_bytes: usize = if need_initial_upload {
+        let root_mode: u32 = scene.get_nodes()[0].get_flags_kind() & GPU_LAYOUT_MODE_MASK;
+        engine.cached_uniform_row_h =
+            if root_mode == 0 && scene.get_nodes()[0].get_child_count() > 64 {
+                detect_uniform_grid_row_height(scene.get_nodes().as_slice(), 0)
+            } else {
+                0.0
+            };
+        unsafe {
+            (engine.input_contents_ptr as *mut GpuLayoutNodeInput)
+                .copy_from_nonoverlapping(scene.get_nodes().as_ptr(), node_count);
+            if visual_count > 0 {
+                (engine.visual_contents_ptr as *mut GpuVisualStyleInput)
+                    .copy_from_nonoverlapping(scene.get_visuals().as_ptr(), visual_count);
+            }
+            (engine.output_contents_ptr as *mut u8).write_bytes(0, output_bytes);
+            (engine.indirect_contents_ptr as *mut GpuDrawIndirectArgs).write(init_indirect);
+            (engine.hit_contents_ptr as *mut u32).write(0);
+        }
+        input_bytes.saturating_add(visual_bytes)
+    } else {
+        unsafe {
+            (engine.input_contents_ptr as *mut GpuLayoutNodeInput).write(scene.get_nodes()[0]);
+            (engine.indirect_contents_ptr as *mut GpuDrawIndirectArgs).write(init_indirect);
+            (engine.hit_contents_ptr as *mut u32).write(0);
+        }
+        size_of::<GpuLayoutNodeInput>()
+    };
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let compute_sel: &MetalComputeSelectors = cached_metal_compute_selectors();
+    let cmd_buf: *mut c_void = mtl_send_ptr0(
+        cache.queue as *mut c_void,
+        sel.command_buffer as *mut c_void,
+    );
+    if cmd_buf.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return None;
+    }
+    let comp_enc: *mut c_void = mtl_send_ptr0(cmd_buf, compute_sel.compute_encoder as *mut c_void);
+    if comp_enc.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return None;
+    }
+    let level_offsets: &[u32] = scene.get_level_offsets().as_slice();
+    let depth_count: usize = level_offsets.len().saturating_sub(1);
+    let pick_pt: [f32; 2] = scene.pick_point_value().unwrap_or([-1.0, -1.0]);
+    let tg_size: MtlSize = MtlSize {
+        width: GPU_COMPUTE_WORKGROUP_SIZE as usize,
+        height: 1,
+        depth: 1,
+    };
+    let nodes_slice: &[GpuLayoutNodeInput] = scene.get_nodes().as_slice();
+    let flat_root_mode: u32 = nodes_slice[0].get_flags_kind() & GPU_LAYOUT_MODE_MASK;
+    let flat_root_children: u32 = nodes_slice[0].get_child_count();
+    let can_use_flat_root_solve: bool = depth_count == 2
+        && level_offsets[1] == 1
+        && cache.solve_flat_pso != 0
+        && flat_root_children > 64
+        && (flat_root_mode == 4
+            || flat_root_mode == 5
+            || flat_root_mode == 6
+            || (flat_root_mode == 0 && engine.cached_uniform_row_h > 0.0));
+    unsafe {
+        let send_buf: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, usize, usize) =
+            transmute(objc_msgSend as *const c_void);
+        let send_bytes: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_void,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        let send_dispatch: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlSize, MtlSize) =
+            transmute(objc_msgSend as *const c_void);
+        send_buf(
+            comp_enc,
+            compute_sel.set_compute_buffer as *mut c_void,
+            engine.get_input_buffer_handle() as *mut c_void,
+            0,
+            0,
+        );
+        send_buf(
+            comp_enc,
+            compute_sel.set_compute_buffer as *mut c_void,
+            engine.get_output_buffer_handle() as *mut c_void,
+            0,
+            1,
+        );
+        send_buf(
+            comp_enc,
+            compute_sel.set_compute_buffer as *mut c_void,
+            engine.get_visual_buffer_handle() as *mut c_void,
+            0,
+            2,
+        );
+        send_buf(
+            comp_enc,
+            compute_sel.set_compute_buffer as *mut c_void,
+            engine.get_primitive_buffer_handle() as *mut c_void,
+            0,
+            3,
+        );
+        send_buf(
+            comp_enc,
+            compute_sel.set_compute_buffer as *mut c_void,
+            engine.get_indirect_buffer_handle() as *mut c_void,
+            0,
+            4,
+        );
+        if can_use_flat_root_solve {
+            let flat_solve_uniform: GpuLevelUniform = GpuLevelUniform {
+                level_start: 0,
+                level_count: flat_root_children,
+                node_count: node_count as u32,
+                pass_flags: 1,
+                viewport_size: viewport,
+                dt_secs: scene.get_dt_secs(),
+                reserved: 0,
+                root_boundary_rect: scene.get_root_boundary_rect(),
+                pick_point: pick_pt,
+                pad_tail: [engine.cached_uniform_row_h, 0.0],
+            };
+            mtl_send_void_ptr1(
+                comp_enc,
+                compute_sel.set_compute_pso as *mut c_void,
+                cache.solve_flat_pso as *mut c_void,
+            );
+            send_bytes(
+                comp_enc,
+                compute_sel.set_compute_bytes as *mut c_void,
+                (&flat_solve_uniform as *const GpuLevelUniform).cast::<c_void>(),
+                size_of::<GpuLevelUniform>(),
+                5,
+            );
+            send_dispatch(
+                comp_enc,
+                compute_sel.dispatch_threadgroups as *mut c_void,
+                MtlSize {
+                    width: (flat_root_children as usize)
+                        .div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize),
+                    height: 1,
+                    depth: 1,
+                },
+                tg_size,
+            );
+        } else {
+            mtl_send_void_ptr1(
+                comp_enc,
+                compute_sel.set_compute_pso as *mut c_void,
+                cache.solve_pso as *mut c_void,
+            );
+            let solve_depth_limit: usize = if depth_count > 1 {
+                depth_count - 1
+            } else {
+                depth_count
+            };
+            for level_idx in 0..solve_depth_limit {
+                let start_u32: u32 = level_offsets[level_idx];
+                let end_u32: u32 = level_offsets[level_idx + 1];
+                let level_cnt: u32 = end_u32.saturating_sub(start_u32);
+                if level_cnt == 0 {
+                    continue;
+                }
+                let uniform: GpuLevelUniform = GpuLevelUniform {
+                    level_start: start_u32,
+                    level_count: level_cnt,
+                    node_count: node_count as u32,
+                    pass_flags: 1,
+                    viewport_size: viewport,
+                    dt_secs: scene.get_dt_secs(),
+                    reserved: 0,
+                    root_boundary_rect: scene.get_root_boundary_rect(),
+                    pick_point: pick_pt,
+                    pad_tail: [0.0, 0.0],
+                };
+                send_bytes(
+                    comp_enc,
+                    compute_sel.set_compute_bytes as *mut c_void,
+                    (&uniform as *const GpuLevelUniform).cast::<c_void>(),
+                    size_of::<GpuLevelUniform>(),
+                    5,
+                );
+                send_dispatch(
+                    comp_enc,
+                    compute_sel.dispatch_threadgroups as *mut c_void,
+                    MtlSize {
+                        width: level_cnt as usize,
+                        height: 1,
+                        depth: 1,
+                    },
+                    tg_size,
+                );
+            }
+        }
+        let flat_groups: usize = node_count.div_ceil(GPU_COMPUTE_WORKGROUP_SIZE as usize);
+        let flat_uniform: GpuLevelUniform = GpuLevelUniform {
+            level_start: 0,
+            level_count: node_count as u32,
+            node_count: node_count as u32,
+            pass_flags: 2,
+            viewport_size: viewport,
+            dt_secs: scene.get_dt_secs(),
+            reserved: 0,
+            root_boundary_rect: scene.get_root_boundary_rect(),
+            pick_point: pick_pt,
+            pad_tail: [0.0, 0.0],
+        };
+        mtl_send_void_ptr1(
+            comp_enc,
+            compute_sel.set_compute_pso as *mut c_void,
+            cache.cull_emit_pso as *mut c_void,
+        );
+        send_bytes(
+            comp_enc,
+            compute_sel.set_compute_bytes as *mut c_void,
+            (&flat_uniform as *const GpuLevelUniform).cast::<c_void>(),
+            size_of::<GpuLevelUniform>(),
+            5,
+        );
+        send_dispatch(
+            comp_enc,
+            compute_sel.dispatch_threadgroups as *mut c_void,
+            MtlSize {
+                width: flat_groups,
+                height: 1,
+                depth: 1,
+            },
+            tg_size,
+        );
+        mtl_send_void0(comp_enc, sel.end_encoding as *mut c_void);
+    }
+    let mut draw_calls: usize = 0;
+    let offscreen_tex: usize = engine.get_offscreen_texture_handle();
+    if render_offscreen && offscreen_tex != 0 && cache.ui_render_pso != 0 {
+        let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
+        let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+        if !pass_desc.is_null() {
+            let color_atts: *mut c_void =
+                mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
+            let att0: *mut c_void = unsafe {
+                let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+                    transmute(objc_msgSend as *const c_void);
+                send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+            };
+            if !att0.is_null() {
+                mtl_send_void_ptr1(
+                    att0,
+                    sel.set_texture as *mut c_void,
+                    offscreen_tex as *mut c_void,
+                );
+                mtl_send_void_usize(
+                    att0,
+                    sel.set_load_action as *mut c_void,
+                    MTL_LOAD_ACTION_CLEAR,
+                );
+                mtl_send_void_usize(
+                    att0,
+                    sel.set_store_action as *mut c_void,
+                    MTL_STORE_ACTION_STORE,
+                );
             }
             let render_enc: *mut c_void =
                 mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
@@ -1511,6 +2254,20 @@ pub(crate) fn metal_execute_compute_layout(
                             3,
                         );
                     }
+                    let send_vp: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlViewport) =
+                        transmute(objc_msgSend as *const c_void);
+                    send_vp(
+                        render_enc,
+                        sel.set_viewport as *mut c_void,
+                        MtlViewport {
+                            origin_x: 0.0,
+                            origin_y: 0.0,
+                            width: tex_w as f64,
+                            height: tex_h as f64,
+                            znear: 0.0,
+                            zfar: 1.0,
+                        },
+                    );
                     send_scissor(
                         render_enc,
                         sel.set_scissor_rect as *mut c_void,
@@ -1532,23 +2289,37 @@ pub(crate) fn metal_execute_compute_layout(
                 }
                 mtl_send_void0(render_enc, sel.end_encoding as *mut c_void);
             }
-            if !cache.has_unified_memory {
-                let blit_enc: *mut c_void =
-                    mtl_send_ptr0(cmd_buf, compute_sel.blit_encoder as *mut c_void);
-                if !blit_enc.is_null() {
-                    mtl_send_void_ptr1(
-                        blit_enc,
-                        compute_sel.sync_resource as *mut c_void,
-                        offscreen_tex as *mut c_void,
-                    );
-                    mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
-                }
-            }
         }
     }
+    let retained: usize = mtl_retain_handle(cmd_buf as usize);
     let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::Release);
-    let wall_start: Instant = Instant::now();
     mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+    unsafe { objc_autoreleasePoolPop(pool) };
+    Some((retained, draw_calls, uploaded_bytes))
+}
+
+/// Awaits completion of a Metal command buffer submitted by `metal_begin_steady_compute_async`, releases it, and returns exact hardware GPU timing.
+///
+/// # Arguments
+///
+/// - `&mut GpuComputeLayoutEngine` - Compute engine owning the indirect args buffer.
+/// - `(usize, usize, usize)` - Tuple `(retained_cmd_buf, draw_calls, uploaded_bytes)`.
+///
+/// # Returns
+///
+/// - `GpuComputeDispatchResult` - Hardware GPU execution telemetry without CPU readback.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn metal_finish_steady_compute_async(
+    engine: &mut GpuComputeLayoutEngine,
+    in_flight: (usize, usize, usize),
+) -> GpuComputeDispatchResult {
+    let (cmd_handle, draw_calls, uploaded_bytes): (usize, usize, usize) = in_flight;
+    if cmd_handle == 0 {
+        return GpuComputeDispatchResult::default();
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let cmd_buf: *mut c_void = cmd_handle as *mut c_void;
+    let wall_start: Instant = Instant::now();
     mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
     let wall_ns: u64 = wall_start.elapsed().as_nanos() as u64;
     let start_secs: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
@@ -1559,50 +2330,220 @@ pub(crate) fn metal_execute_compute_layout(
     } else {
         wall_ns.max(1)
     };
+    mtl_send_void0(cmd_buf, sel.release as *mut c_void);
     LAST_GPU_COMPUTE_NS.store(hw_gpu_ns, Ordering::Release);
-    if draw_calls > 0 {
-        LAST_GPU_RENDER_NS.store(hw_gpu_ns, Ordering::Release);
-    }
     let indirect_args: GpuDrawIndirectArgs =
         unsafe { (engine.indirect_contents_ptr as *const GpuDrawIndirectArgs).read() };
-    let emitted_count: usize = (indirect_args.get_instance_count() as usize).min(node_count);
-    let outputs: Vec<GpuLayoutNodeOutput> = unsafe {
-        from_raw_parts(
-            engine.output_contents_ptr as *const GpuLayoutNodeOutput,
-            node_count,
-        )
-        .to_vec()
-    };
-    let primitives: Vec<GpuPrimitiveInstance> = unsafe {
-        from_raw_parts(
-            engine.primitive_contents_ptr as *const GpuPrimitiveInstance,
-            emitted_count,
-        )
-        .to_vec()
-    };
-    let raw_hit: u32 = unsafe { (engine.hit_contents_ptr as *const u32).read() };
-    let hit_node_bfs: u32 = if raw_hit == 0 {
-        GPU_HIT_TEST_MISS
-    } else {
-        raw_hit - 1
-    };
-    let offscreen_non_zero_pixels: usize = if render_offscreen && draw_calls > 0 {
-        metal_count_non_zero_texture_pixels(offscreen_tex, tex_w, tex_h)
-    } else {
-        0
-    };
-    unsafe { objc_autoreleasePoolPop(pool) };
     engine.total_dispatches = engine.total_dispatches.wrapping_add(1);
-    Some(GpuComputeDispatchResult {
+    GpuComputeDispatchResult {
         backend_kind: GpuComputeBackendKind::MetalHardware,
-        outputs,
-        primitives,
+        outputs: Vec::new(),
+        primitives: Vec::new(),
         indirect_args,
-        hit_node_bfs,
+        hit_node_bfs: GPU_HIT_TEST_MISS,
         gpu_compute_ns: hw_gpu_ns,
-        gpu_render_ns: if draw_calls > 0 { hw_gpu_ns } else { 0 },
+        gpu_render_ns: 0,
         draw_calls,
-        offscreen_non_zero_pixels,
-        upload_bytes: input_bytes.saturating_add(visual_bytes),
-    })
+        offscreen_non_zero_pixels: 0,
+        upload_bytes: uploaded_bytes,
+    }
+}
+
+/// Allocates a GPU-private `MTLBuffer` (`MTLResourceStorageModePrivate`) of `byte_len` bytes.
+///
+/// # Arguments
+///
+/// - `usize` - Retained `id<MTLDevice>` handle.
+/// - `usize` - Required capacity in bytes (`>= 16`).
+///
+/// # Returns
+///
+/// - `usize` - Retained GPU-private `id<MTLBuffer>` handle (`0` on failure).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_alloc_private_buffer(device_handle: usize, byte_len: usize) -> usize {
+    if device_handle == 0 {
+        return 0;
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let alloc_bytes: usize = byte_len.max(16);
+    unsafe {
+        let send_new_len: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        let buf: *mut c_void = send_new_len(
+            device_handle as *mut c_void,
+            sel.new_buffer_with_length as *mut c_void,
+            alloc_bytes,
+            MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+        );
+        buf as usize
+    }
+}
+
+/// Uploads coalesced `DirtyBufferSpan` byte ranges from `primitives` into a GPU-private `MTLBuffer` via `MTLBlitCommandEncoder`.
+///
+/// # Arguments
+///
+/// - `&mut GpuComputeLayoutEngine` - Compute engine owning persistent ping-pong staging and private GPU buffers.
+/// - `&[GpuPrimitiveInstance]` - Source frame primitive array (`64` bytes per entry).
+/// - `&[DirtyBufferSpan]` - Coalesced dirty byte ranges produced by `DirtySpanCoalescer`.
+/// - `usize` - Ping-pong staging slot index (`0` or `1`).
+/// - `bool` - When `true`, blocks on `waitUntilCompleted` (`in_flight = 1`); when `false`, returns retained command buffer handle for `in_flight = 2`.
+///
+/// # Returns
+///
+/// - `Option<(usize, u64)>` - Tuple `(retained_cmd_buf_or_zero, gpu_exec_ns)` on hardware Metal, or `None` on setup failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn metal_upload_primitive_spans(
+    engine: &mut GpuComputeLayoutEngine,
+    primitives: &[GpuPrimitiveInstance],
+    spans: &[DirtyBufferSpan],
+    slot: usize,
+    wait_sync: bool,
+) -> Option<(usize, u64)> {
+    let cache: &MetalComputePipelineCache = init_metal_compute_cache();
+    if cache.device == 0 || cache.queue == 0 || primitives.is_empty() {
+        return None;
+    }
+    let total_bytes: usize = primitives
+        .len()
+        .saturating_mul(size_of::<GpuPrimitiveInstance>());
+    let GpuComputeLayoutEngine {
+        upload_staging_handles,
+        upload_staging_ptrs,
+        upload_private_handle,
+        upload_capacity_bytes,
+        ..
+    } = engine;
+    if *upload_capacity_bytes < total_bytes
+        || upload_staging_handles[0] == 0
+        || upload_staging_handles[1] == 0
+        || *upload_private_handle == 0
+    {
+        release_native_gpu_object(*upload_private_handle);
+        release_native_gpu_object(upload_staging_handles[1]);
+        release_native_gpu_object(upload_staging_handles[0]);
+        let next_cap: usize = total_bytes.next_power_of_two().max(4096);
+        let (h0, p0): (usize, usize) = metal_alloc_shared_buffer(cache.device, next_cap);
+        let (h1, p1): (usize, usize) = metal_alloc_shared_buffer(cache.device, next_cap);
+        let priv_h: usize = metal_alloc_private_buffer(cache.device, next_cap);
+        upload_staging_handles[0] = h0;
+        upload_staging_handles[1] = h1;
+        upload_staging_ptrs[0] = p0;
+        upload_staging_ptrs[1] = p1;
+        *upload_private_handle = priv_h;
+        *upload_capacity_bytes = next_cap;
+    }
+    let ring_slot: usize = slot & 1;
+    let stage_handle: usize = upload_staging_handles[ring_slot];
+    let stage_ptr: usize = upload_staging_ptrs[ring_slot];
+    let priv_handle: usize = *upload_private_handle;
+    if stage_handle == 0 || stage_ptr == 0 || priv_handle == 0 {
+        return None;
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let compute_sel: &MetalComputeSelectors = cached_metal_compute_selectors();
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let cmd_buf: *mut c_void = mtl_send_ptr0(
+        cache.queue as *mut c_void,
+        sel.command_buffer as *mut c_void,
+    );
+    if cmd_buf.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return None;
+    }
+    let blit_enc: *mut c_void = mtl_send_ptr0(cmd_buf, compute_sel.blit_encoder as *mut c_void);
+    if blit_enc.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return None;
+    }
+    let src_base: *const u8 = primitives.as_ptr().cast::<u8>();
+    let dst_base: *mut u8 = stage_ptr as *mut u8;
+    unsafe {
+        let send_copy: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            usize,
+            *mut c_void,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        for span in spans.iter() {
+            let offset: usize = span.get_byte_offset();
+            let byte_len: usize = span.get_byte_len().min(total_bytes.saturating_sub(offset));
+            if byte_len == 0 {
+                continue;
+            }
+            dst_base
+                .add(offset)
+                .copy_from_nonoverlapping(src_base.add(offset), byte_len);
+            send_copy(
+                blit_enc,
+                compute_sel.copy_from_buffer as *mut c_void,
+                stage_handle as *mut c_void,
+                offset,
+                priv_handle as *mut c_void,
+                offset,
+                byte_len,
+            );
+        }
+    }
+    mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
+    let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::Release);
+    if wait_sync {
+        let wall_start: Instant = Instant::now();
+        mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+        mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
+        let wall_ns: u64 = wall_start.elapsed().as_nanos() as u64;
+        let start_secs: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
+        let end_secs: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
+        let hw_gpu_ns: u64 =
+            if start_secs.is_finite() && end_secs.is_finite() && end_secs > start_secs {
+                ((end_secs - start_secs) * 1_000_000_000.0).round() as u64
+            } else {
+                wall_ns.max(1)
+            };
+        unsafe { objc_autoreleasePoolPop(pool) };
+        Some((0, hw_gpu_ns))
+    } else {
+        let retained: usize = mtl_retain_handle(cmd_buf as usize);
+        mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+        unsafe { objc_autoreleasePoolPop(pool) };
+        Some((retained, 0))
+    }
+}
+
+/// Awaits completion of an async Metal blit command buffer returned by `metal_upload_primitive_spans` and releases it.
+///
+/// # Arguments
+///
+/// - `usize` - Retained `id<MTLCommandBuffer>` handle.
+///
+/// # Returns
+///
+/// - `u64` - Hardware GPU execution duration in nanoseconds.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn metal_finish_upload_async(cmd_handle: usize) -> u64 {
+    if cmd_handle == 0 {
+        return 0;
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let cmd_buf: *mut c_void = cmd_handle as *mut c_void;
+    let wall_start: Instant = Instant::now();
+    mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
+    let wall_ns: u64 = wall_start.elapsed().as_nanos() as u64;
+    let start_secs: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
+    let end_secs: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
+    let hw_gpu_ns: u64 = if start_secs.is_finite() && end_secs.is_finite() && end_secs > start_secs
+    {
+        ((end_secs - start_secs) * 1_000_000_000.0).round() as u64
+    } else {
+        wall_ns.max(1)
+    };
+    mtl_send_void0(cmd_buf, sel.release as *mut c_void);
+    hw_gpu_ns
 }

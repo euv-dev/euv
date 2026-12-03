@@ -5365,6 +5365,10 @@ impl DemoOpenWorld3DScene {
             cached_dims: (0, 0),
             cached_quality: Engine3dSignals::max_quality_config(),
             last_render_ms: 0.0,
+            gpu_mesh_buffer: None,
+            gpu_mesh_ranges: Vec::new(),
+            gpu_mesh_rev: 0,
+            gpu_mesh_lib_len: 0,
         }
     }
 
@@ -5397,6 +5401,9 @@ impl DemoOpenWorld3DScene {
         self.get_mut_gpu_target().mark_world_dirty();
         self.set_cached_world_frame(None);
         self.set_cached_world_rev(u64::MAX);
+        self.set_gpu_mesh_buffer(None);
+        self.get_mut_gpu_mesh_ranges().clear();
+        self.set_gpu_mesh_lib_len(0);
         self.set_initialized(true);
         let _: bool = self
             .active_signals()
@@ -5697,7 +5704,65 @@ impl GameScene for DemoOpenWorld3DScene {
             && self.get_cached_alpha_milli() == alpha_milli;
         let mut blitted_pooled: bool = false;
         let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();
-        if gpu_handle.is_valid() && ctx.composite_gpu_texture(dst_rect, gpu_handle) {
+        if ctx.is_direct_gpu_active() {
+            #[cfg(not(target_arch = "wasm32"))]
+            let render_started: Instant = Instant::now();
+            let mesh_lib_len: usize = self.get_world().get_mesh_library().len();
+            let needs_mesh_rebuild: bool = {
+                let Self {
+                    gpu_mesh_buffer, ..
+                } = self;
+                gpu_mesh_buffer.is_none() || self.get_gpu_mesh_lib_len() != mesh_lib_len
+            };
+            if needs_mesh_rebuild {
+                let next_rev: u64 = self.get_gpu_mesh_rev().saturating_add(1);
+                let (built_buf, built_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+                    self.get_world().build_gpu_mesh_buffer(next_rev);
+                self.set_gpu_mesh_rev(next_rev);
+                self.set_gpu_mesh_lib_len(mesh_lib_len);
+                self.set_gpu_mesh_buffer(Some(built_buf));
+                self.set_gpu_mesh_ranges(built_ranges);
+            }
+            let scene_pass_opt: Option<GpuWorld3dScenePass> = {
+                let Self {
+                    world,
+                    snapshots,
+                    gpu_mesh_buffer,
+                    gpu_mesh_ranges,
+                    ..
+                } = self;
+                gpu_mesh_buffer
+                    .as_ref()
+                    .map(|mesh_buf: &Arc<GpuWorld3dMeshBuffer>| {
+                        world.build_gpu_scene_pass(
+                            snapshots,
+                            alpha,
+                            (vw, vh),
+                            &quality,
+                            (mesh_buf, gpu_mesh_ranges.as_slice()),
+                        )
+                    })
+            };
+            if let Some(scene_pass) = scene_pass_opt {
+                ctx.submit_gpu_scene_pass(
+                    dst_rect,
+                    DirectGpuScenePass::World3d(Box::new(scene_pass)),
+                );
+                #[cfg(not(target_arch = "wasm32"))]
+                let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
+                #[cfg(target_arch = "wasm32")]
+                let measured_ms: f32 = 0.25;
+                self.set_last_render_ms(measured_ms);
+                let last_stats: &mut RenderStats3D = self.get_mut_renderer().get_mut_last_stats();
+                last_stats.set_render_width(vw);
+                last_stats.set_render_height(vh);
+                let hud_rev: u64 = self.get_gpu_target().get_hud_revision();
+                let target: &mut GpuCompositeTarget = self.get_mut_gpu_target();
+                target.set_presented_world_revision(world_rev);
+                target.set_presented_hud_revision(hud_rev);
+                blitted_pooled = true;
+            }
+        } else if gpu_handle.is_valid() && ctx.composite_gpu_texture(dst_rect, gpu_handle) {
             let _: Option<GpuCompositeDescriptor> = self
                 .get_mut_gpu_target()
                 .record_composite_present(next_fence);

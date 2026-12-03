@@ -125,8 +125,12 @@ pub(crate) struct MetalComputePipelineCache {
     pub(crate) queue: usize,
     /// Retained `id<MTLComputePipelineState>` for `euv_layout_measure_bottom_up`.
     pub(crate) measure_pso: usize,
+    /// Retained `id<MTLComputePipelineState>` for `euv_layout_measure_flat_leaves`.
+    pub(crate) measure_leaves_pso: usize,
     /// Retained `id<MTLComputePipelineState>` for `euv_layout_solve_top_down`.
     pub(crate) solve_pso: usize,
+    /// Retained `id<MTLComputePipelineState>` for `euv_layout_solve_flat_children`.
+    pub(crate) solve_flat_pso: usize,
     /// Retained `id<MTLComputePipelineState>` for `euv_layout_cull_and_emit`.
     pub(crate) cull_emit_pso: usize,
     /// Retained `id<MTLComputePipelineState>` for `euv_layout_hit_test`.
@@ -169,6 +173,8 @@ pub(crate) struct MetalComputeSelectors {
     pub(crate) blit_encoder: usize,
     /// Selector `synchronizeResource:`.
     pub(crate) sync_resource: usize,
+    /// Selector `copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:`.
+    pub(crate) copy_from_buffer: usize,
 }
 
 /// Persistent GPU compute layout and zero-readback indirect draw engine supporting Apple Metal hardware and bit-exact CPU parity.
@@ -234,4 +240,19 @@ pub struct GpuComputeLayoutEngine {
     /// Cumulative hardware or reference compute dispatches executed.
     #[get(type(copy))]
     pub(crate) total_dispatches: u64,
+    /// Cached uniform grid row height (`> 0.0` when the uploaded flat grid root has uniform child row heights).
+    #[get(type(copy))]
+    pub(crate) cached_uniform_row_h: f32,
+    /// Ping-pong `MTLStorageModeShared` staging buffer handles for `in_flight = 2` dirty-span GPU blits.
+    #[get(type(copy))]
+    pub(crate) upload_staging_handles: [usize; 2],
+    /// Mapped CPU write pointers for `upload_staging_handles`.
+    #[get(type(copy))]
+    pub(crate) upload_staging_ptrs: [usize; 2],
+    /// GPU-private `MTLStorageModePrivate` destination buffer handle receiving coalesced dirty spans.
+    #[get(type(copy))]
+    pub(crate) upload_private_handle: usize,
+    /// Allocated byte capacity of `upload_staging_handles` and `upload_private_handle`.
+    #[get(type(copy))]
+    pub(crate) upload_capacity_bytes: usize,
 }

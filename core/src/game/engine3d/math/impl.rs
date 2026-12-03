@@ -1645,6 +1645,30 @@ impl Camera3D {
         }
     }
 
+    /// Computes the aspect-aware vertical field of view in radians, clamping horizontal half-tangent on ultrawide viewports to prevent edge fisheye stretching.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Base vertical field of view in degrees.
+    /// - `f32` - Viewport aspect ratio `width / height`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective vertical field of view in radians.
+    #[must_use]
+    pub fn effective_vertical_fov_rad(base_fov_deg: f32, aspect: f32) -> f32 {
+        let base_rad: f32 = base_fov_deg.clamp(15.0, 115.0).to_radians();
+        let safe_aspect: f32 = aspect.max(0.1);
+        let base_tan_half_v: f32 = (base_rad * 0.5).tan();
+        let max_tan_half_h: f32 = 1.65;
+        let effective_tan_half_v: f32 = if base_tan_half_v * safe_aspect > max_tan_half_h {
+            (max_tan_half_h / safe_aspect).max(0.14)
+        } else {
+            base_tan_half_v
+        };
+        2.0 * effective_tan_half_v.atan()
+    }
+
     /// Computes the combined `projection * view` matrix for viewport `aspect`.
     ///
     /// # Arguments
@@ -1659,8 +1683,9 @@ impl Camera3D {
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let pos: Vec3 = self.get_position();
         let view: Mat4 = Mat4::look_at(pos, pos.add(self.forward()), Vec3::new(0.0, 1.0, 0.0));
+        let eff_fov_rad: f32 = Self::effective_vertical_fov_rad(self.get_fov_deg(), aspect);
         let proj: Mat4 = Mat4::perspective(
-            self.get_fov_deg().to_radians(),
+            eff_fov_rad,
             aspect.max(0.1),
             self.get_near().max(0.05),
             self.get_far().max(10.0),

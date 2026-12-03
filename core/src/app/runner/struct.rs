@@ -311,6 +311,9 @@ pub struct App {
     /// Whether the most recent `step_frame` call skipped rendering due to a clean idle scene.
     #[get(type(copy))]
     pub(crate) is_idle_frame: bool,
+    /// True when the only pending paint was triggered by transitioning the HUD into idle state (prevents `Idle <-> FPS` wakeup ping-pong).
+    #[get(type(copy))]
+    pub(crate) idle_badge_paint_pending: bool,
     /// Toggle enabling surgical pre/post-layout conservative bounds diffing instead of full-screen layout fallback (default `true`).
     #[get(type(copy))]
     #[set(skip)]

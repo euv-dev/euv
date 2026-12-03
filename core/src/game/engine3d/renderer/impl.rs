@@ -9318,7 +9318,8 @@ impl Renderer3D {
         let cam_fwd: Vec3 = cam.forward();
         let cam_right: Vec3 = cam.right();
         let cam_up: Vec3 = cam_right.cross(cam_fwd).normalize();
-        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan();
+        let eff_fov_rad: f32 = Camera3D::effective_vertical_fov_rad(cam.get_fov_deg(), aspect);
+        let half_h: f32 = (eff_fov_rad * 0.5).tan();
         let half_w: f32 = half_h * aspect;
         let focal_px: f32 = (span_height as f32) * 0.5 / half_h.max(0.05);
         let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
@@ -10893,7 +10894,8 @@ impl Renderer3D {
         let cam_fwd: Vec3 = cam.forward();
         let cam_right: Vec3 = cam.right();
         let cam_up: Vec3 = cam_right.cross(cam_fwd).normalize();
-        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan();
+        let eff_fov_rad: f32 = Camera3D::effective_vertical_fov_rad(cam.get_fov_deg(), aspect);
+        let half_h: f32 = (eff_fov_rad * 0.5).tan();
         let half_w: f32 = half_h * aspect;
         let tsr_params: TsrFrameParams = TsrFrameParams {
             src_width: src_w as usize,

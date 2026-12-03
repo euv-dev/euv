@@ -740,4 +740,15 @@ pub struct DemoOpenWorld3DScene {
     /// Measured render duration of the most recent active 3D world frame in milliseconds for closed-loop frame pacing.
     #[get(type(copy))]
     pub(crate) last_render_ms: f32,
+    /// Cached immutable static GPU vertex buffer built once per mesh-library change for zero-CPU-rasterization 3D rendering.
+    #[get(skip)]
+    pub(crate) gpu_mesh_buffer: Option<Arc<GpuWorld3dMeshBuffer>>,
+    /// Per-mesh `(vertex_start, vertex_count)` table paired with `gpu_mesh_buffer`.
+    pub(crate) gpu_mesh_ranges: Vec<(u32, u32)>,
+    /// Monotonic revision counter for `gpu_mesh_buffer` VRAM upload deduplication.
+    #[get(type(copy))]
+    pub(crate) gpu_mesh_rev: u64,
+    /// Mesh library length cached in `gpu_mesh_buffer` so imported models trigger an immediate refresh.
+    #[get(type(copy))]
+    pub(crate) gpu_mesh_lib_len: usize,
 }

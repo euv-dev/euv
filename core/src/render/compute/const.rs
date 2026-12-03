@@ -169,6 +169,15 @@ kernel void euv_layout_measure_bottom_up(
     float pad_v = node.pad_gap_flex.y;
     float gap_main = node.pad_gap_flex.z;
     float col_gap = node.pad_gap_flex.w;
+    uint count = node.child_count;
+    if (count == 0u || (pref_w > 0.0f && pref_h > 0.0f)) {
+        if (lid == 0u) {
+            float mw = max((pref_w > 0.0f) ? pref_w : node.extra_or_intrinsic.z, min_w);
+            float mh = max((pref_h > 0.0f) ? pref_h : node.extra_or_intrinsic.w, min_h);
+            outputs[node_idx].content_rect = float4(0.0f, 0.0f, mw, mh);
+        }
+        return;
+    }
 
     threadgroup float sum_w[64];
     threadgroup float sum_h[64];
@@ -180,7 +189,6 @@ kernel void euv_layout_measure_bottom_up(
     float local_mw = 0.0f;
     float local_mh = 0.0f;
 
-    uint count = node.child_count;
     uint first = node.first_child;
     for (uint child_offset = lid; child_offset < count; child_offset += 64u) {
         uint child_idx = first + child_offset;
@@ -524,6 +532,147 @@ kernel void euv_layout_solve_top_down(
                 outputs[ci].content_rect = float4(npx, npy, nvx, nvy);
             }
         }
+    }
+}
+
+kernel void euv_layout_measure_flat_leaves(
+    const device GpuLayoutNodeInput* inputs [[buffer(0)]],
+    device GpuLayoutNodeOutput* outputs [[buffer(1)]],
+    constant GpuLevelUniform& uniform [[buffer(5)]],
+    uint gid [[thread_position_in_grid]]
+) {
+    if (gid >= uniform.level_count) {
+        return;
+    }
+    uint node_idx = uniform.level_start + gid;
+    if (node_idx >= uniform.node_count) {
+        return;
+    }
+    GpuLayoutNodeInput node = inputs[node_idx];
+    float pref_w = node.pref_min_size.x;
+    float pref_h = node.pref_min_size.y;
+    float min_w = node.pref_min_size.z;
+    float min_h = node.pref_min_size.w;
+    float mw = max((pref_w > 0.0f) ? pref_w : node.extra_or_intrinsic.z, min_w);
+    float mh = max((pref_h > 0.0f) ? pref_h : node.extra_or_intrinsic.w, min_h);
+    outputs[node_idx].content_rect = float4(0.0f, 0.0f, mw, mh);
+}
+
+kernel void euv_layout_solve_flat_children(
+    const device GpuLayoutNodeInput* inputs [[buffer(0)]],
+    device GpuLayoutNodeOutput* outputs [[buffer(1)]],
+    constant GpuLevelUniform& uniform [[buffer(5)]],
+    uint gid [[thread_position_in_grid]]
+) {
+    uint parent_idx = uniform.level_start;
+    if (parent_idx >= uniform.node_count) {
+        return;
+    }
+    GpuLayoutNodeInput parent = inputs[parent_idx];
+    float pad_h = parent.pad_gap_flex.x;
+    float pad_v = parent.pad_gap_flex.y;
+    float gap_main = parent.pad_gap_flex.z;
+    float col_gap = parent.pad_gap_flex.w;
+    uint mode = parent.flags_kind & 0xFu;
+    float4 p_rect = outputs[parent_idx].rect;
+    if (parent.parent_bfs == 0xFFFFFFFFu) {
+        p_rect = uniform.root_boundary_rect;
+        if (p_rect.z <= 0.0f || p_rect.w <= 0.0f) {
+            p_rect = float4(0.0f, 0.0f, uniform.viewport_size.x, uniform.viewport_size.y);
+        }
+        if (gid == 0u) {
+            outputs[parent_idx].rect = p_rect;
+            outputs[parent_idx].content_rect = float4(
+                p_rect.x + pad_h,
+                p_rect.y + pad_v,
+                max(0.0f, p_rect.z - pad_h * 2.0f),
+                max(0.0f, p_rect.w - pad_v * 2.0f)
+            );
+        }
+    }
+    uint count = parent.child_count;
+    if (gid >= count) {
+        return;
+    }
+    uint ci = parent.first_child + gid;
+    if (ci >= uniform.node_count) {
+        return;
+    }
+    float cx = p_rect.x + pad_h;
+    float cy = p_rect.y + pad_v;
+    float cw = max(0.0f, p_rect.z - pad_h * 2.0f);
+    float ch = max(0.0f, p_rect.w - pad_v * 2.0f);
+    GpuLayoutNodeInput child = inputs[ci];
+    if (mode == 0u) {
+        uint cols = max(1u, uint(round(max(parent.extra_or_intrinsic.x, 1.0f))));
+        uint row_idx = gid / cols;
+        uint col = gid - row_idx * cols;
+        float cell_w = max(0.0f, (cw - float(cols > 0u ? cols - 1u : 0u) * col_gap) / float(cols));
+        float row_h = uniform.pad_tail.x;
+        float x_pos = cx + float(col) * (cell_w + col_gap);
+        float y_pos = cy + float(row_idx) * (row_h + gap_main);
+        float child_w = (child.pref_min_size.x > 0.0f) ? min(child.pref_min_size.x, cell_w) : cell_w;
+        float child_h = (child.pref_min_size.y > 0.0f) ? child.pref_min_size.y : row_h;
+        float cph = child.pad_gap_flex.x;
+        float cpv = child.pad_gap_flex.y;
+        outputs[ci].rect = float4(x_pos, y_pos, child_w, child_h);
+        outputs[ci].content_rect = float4(
+            x_pos + cph,
+            y_pos + cpv,
+            max(0.0f, child_w - cph * 2.0f),
+            max(0.0f, child_h - cpv * 2.0f)
+        );
+    } else if (mode == 4u) {
+        float4 meas = outputs[ci].content_rect;
+        float x_pos = cx + child.pad_gap_flex.x;
+        float y_pos = cy + child.pad_gap_flex.y;
+        float w_val = (child.pref_min_size.x > 0.0f) ? child.pref_min_size.x : max(meas.z, child.pref_min_size.z);
+        float h_val = (child.pref_min_size.y > 0.0f) ? child.pref_min_size.y : max(meas.w, child.pref_min_size.w);
+        outputs[ci].rect = float4(x_pos, y_pos, w_val, h_val);
+        outputs[ci].content_rect = float4(x_pos, y_pos, w_val, h_val);
+    } else if (mode == 5u) {
+        float slot_w = (count > 0u) ? (cw / float(count)) : cw;
+        float norm_v = clamp(child.extra_or_intrinsic.x, 0.0f, 1.0f);
+        float norm_x = clamp(child.extra_or_intrinsic.y, 0.0f, 1.0f);
+        float viz_kind = child.extra_or_intrinsic.w;
+        float x_pos = 0.0f;
+        float y_pos = 0.0f;
+        float w_val = 0.0f;
+        float h_val = 0.0f;
+        if (viz_kind < 0.5f) {
+            w_val = max(1.0f, slot_w - gap_main);
+            h_val = max(1.0f, norm_v * ch);
+            x_pos = cx + float(gid) * slot_w + gap_main * 0.5f;
+            y_pos = cy + (ch - h_val);
+        } else {
+            w_val = max(child.pref_min_size.x, 4.0f);
+            h_val = max(child.pref_min_size.y, 4.0f);
+            x_pos = cx + norm_x * max(0.0f, cw - w_val);
+            y_pos = cy + (1.0f - norm_v) * max(0.0f, ch - h_val);
+        }
+        outputs[ci].rect = float4(x_pos, y_pos, w_val, h_val);
+        outputs[ci].content_rect = float4(x_pos, y_pos, w_val, h_val);
+    } else if (mode == 6u) {
+        float dt = clamp(uniform.dt_secs, 0.0001f, 0.05f);
+        float tx = child.pref_min_size.x;
+        float ty = child.pref_min_size.y;
+        float w_val = max(child.pref_min_size.z, 1.0f);
+        float h_val = max(child.pref_min_size.w, 1.0f);
+        float stiffness = max(child.pad_gap_flex.x, 0.0f);
+        float damping = max(child.pad_gap_flex.y, 0.0f);
+        float vx = child.pad_gap_flex.z;
+        float vy = child.pad_gap_flex.w;
+        float px = child.extra_or_intrinsic.x;
+        float py = child.extra_or_intrinsic.y;
+        float inv_mass = 1.0f / max(child.extra_or_intrinsic.z, 0.1f);
+        float ax = ((tx - px) * stiffness - vx * damping) * inv_mass;
+        float ay = ((ty - py) * stiffness - vy * damping) * inv_mass;
+        float nvx = vx + ax * dt;
+        float nvy = vy + ay * dt;
+        float npx = px + nvx * dt;
+        float npy = py + nvy * dt;
+        outputs[ci].rect = float4(cx + npx, cy + npy, w_val, h_val);
+        outputs[ci].content_rect = float4(npx, npy, nvx, nvy);
     }
 }
 
@@ -916,7 +1065,11 @@ void main() {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_COMPUTE_FN_MEASURE: &str = "euv_layout_measure_bottom_up";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_COMPUTE_FN_MEASURE_LEAVES: &str = "euv_layout_measure_flat_leaves";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_COMPUTE_FN_SOLVE: &str = "euv_layout_solve_top_down";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_COMPUTE_FN_SOLVE_FLAT: &str = "euv_layout_solve_flat_children";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_COMPUTE_FN_CULL_EMIT: &str = "euv_layout_cull_and_emit";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -948,8 +1101,13 @@ pub(crate) const MTL_SEL_BLIT_ENCODER: &str = "blitCommandEncoder\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_SYNC_RESOURCE: &str = "synchronizeResource:\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_COPY_FROM_BUFFER: &str =
+    "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_TEX_USAGE_SHADER_READ_RENDER_TARGET: usize = 5;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_STORAGE_MODE_SHARED: usize = 0;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_STORAGE_MODE_MANAGED: usize = 1;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_RESOURCE_STORAGE_MODE_PRIVATE: usize = 32;

@@ -37,6 +37,14 @@ pub struct DisplayList {
     /// Command index separating base-scene commands `[0..portal_split_index]` from top-layer portal/fixed overlays.
     #[get(type(copy))]
     pub(crate) portal_split_index: usize,
+    /// True when direct-GPU hardware scene passes (`OceanFluid` / `World3d`) are active on the target compositor.
+    #[get(type(copy))]
+    pub(crate) direct_gpu_scene_enabled: bool,
+    /// Optional offscreen GPU scene pass submitted by an active game viewport during this frame.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gpu_scene_pass: Option<DirectGpuScenePass>,
     /// Persistent per-frame arena holding recycled strings, scratch queues, and O(1) streaming digests.
     #[get(skip)]
     #[get_mut(skip)]

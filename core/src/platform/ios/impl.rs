@@ -764,20 +764,53 @@ impl PlatformBackend for IosPlatform {
                         }
                     }
                 }
+                if let Some(atlas) = submission.image_atlas_rgba8_ref()
+                    && atlas.get_width() > 0
+                    && atlas.get_height() > 0
+                {
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let stride: usize = (atlas_w as usize).saturating_mul(4);
+                    let pixels: &[u8] = atlas.get_pixels().as_slice();
+                    if submission.get_image_dirty_rects().is_empty() {
+                        let _: bool = drv.upload_texture_dirty_rect(
+                            GpuAtlasPixelFormat::Rgba8Unorm,
+                            2,
+                            (atlas_w, atlas_h),
+                            (0, 0, atlas_w, atlas_h),
+                            pixels,
+                            stride,
+                        );
+                    } else {
+                        for rect in submission.get_image_dirty_rects().iter() {
+                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                                let off: usize = (clamped.get_y() as usize)
+                                    .saturating_mul(stride)
+                                    .saturating_add((clamped.get_x() as usize).saturating_mul(4));
+                                if off < pixels.len() {
+                                    let _: bool = drv.upload_texture_dirty_rect(
+                                        GpuAtlasPixelFormat::Rgba8Unorm,
+                                        2,
+                                        (atlas_w, atlas_h),
+                                        (
+                                            clamped.get_x(),
+                                            clamped.get_y(),
+                                            clamped.get_width(),
+                                            clamped.get_height(),
+                                        ),
+                                        &pixels[off..],
+                                        stride,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 if submission.get_external_texture_handle() != 0 {
                     drv.set_external_texture(submission.get_external_texture_handle());
                 }
-                let blur_draws: usize = if !submission.get_blur_passes().is_empty()
-                    && drv.supports_backdrop_blur_pass()
-                {
-                    drv.execute_dual_kawase_blur_passes(
-                        submission.get_width(),
-                        submission.get_height(),
-                        submission.get_blur_passes().as_slice(),
-                    )
-                } else {
-                    0
-                };
+                drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
+                let blur_draws: usize = submission.get_blur_passes().len();
                 let ui_draws: usize = drv.submit_batches(
                     submission.get_width(),
                     submission.get_height(),

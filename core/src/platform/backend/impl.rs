@@ -53,6 +53,27 @@ impl GpuFrameSubmission {
         image_atlas_rgba8.as_ref()
     }
 
+    /// Returns a borrowed reference to the optional hardware GPU offscreen scene pass (`OceanFluid` or `World3d`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DirectGpuScenePass>` - Borrowed offscreen GPU scene pass when present.
+    #[must_use]
+    pub fn gpu_scene_pass_ref(&self) -> Option<&DirectGpuScenePass> {
+        let Self { gpu_scene_pass, .. } = self;
+        gpu_scene_pass.as_ref()
+    }
+
+    /// Attaches an optional hardware GPU offscreen scene pass (`OceanFluid` or `World3d`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<DirectGpuScenePass>` - Offscreen GPU scene pass executed before UI compositing.
+    pub fn set_gpu_scene_pass(&mut self, pass: Option<DirectGpuScenePass>) {
+        let Self { gpu_scene_pass, .. } = self;
+        *gpu_scene_pass = pass;
+    }
+
     /// Attaches an optional R8 glyph atlas upload payload and its dirty sub-rectangles.
     ///
     /// # Arguments
@@ -71,6 +92,26 @@ impl GpuFrameSubmission {
         } = self;
         *glyph_atlas_r8 = atlas;
         *glyph_dirty_rects = dirty_rects;
+    }
+
+    /// Attaches an optional RGBA8 image atlas upload payload and its dirty sub-rectangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<DirectGpuAtlasUpload>` - Backing RGBA8 image atlas upload payload.
+    /// - `Vec<PixelDirtyRect>` - Dirty sub-rectangles pending GPU upload.
+    pub fn set_image_atlas_payload(
+        &mut self,
+        atlas: Option<DirectGpuAtlasUpload>,
+        dirty_rects: Vec<PixelDirtyRect>,
+    ) {
+        let Self {
+            image_atlas_rgba8,
+            image_dirty_rects,
+            ..
+        } = self;
+        *image_atlas_rgba8 = atlas;
+        *image_dirty_rects = dirty_rects;
     }
 
     /// Returns total 64-byte primitive instance count across all queued `GpuBatch` records.

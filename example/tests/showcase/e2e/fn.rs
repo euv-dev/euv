@@ -29,7 +29,7 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
     let f_render_hy: FrameStats = click_label(&mut app, "Hybrid");
     assert_eq!(state.get_render_mode_index().get_untracked(), 3);
     assert_ne!(f_render_hy.get_frame_hash(), f_render_0.get_frame_hash());
-    let f_render_hw: FrameStats = click_label(&mut app, "Hardware");
+    let f_render_hw: FrameStats = click_label(&mut app, "GPU");
     assert_eq!(state.get_render_mode_index().get_untracked(), 2);
     assert_ne!(f_render_hw.get_frame_hash(), f_render_hy.get_frame_hash());
     let f_win_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_WINDOW);

@@ -469,6 +469,7 @@ impl WebPlatform {
                         standby_canvas: None,
                         last_telemetry: WebPresentTelemetry::default(),
                         resize_observer: None,
+                        tiled_canvases: Vec::new(),
                     };
                     let uploaded: Option<u64> =
                         web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
@@ -872,10 +873,14 @@ impl WindowController for WebPlatform {
                 let WebWindowRecord {
                     canvas,
                     resize_observer,
+                    tiled_canvases,
                     ..
                 } = rec;
                 if let Some(obs) = resize_observer {
                     web_disconnect_resize_observer(&obs);
+                }
+                for tile_canvas in tiled_canvases {
+                    tile_canvas.canvas.remove();
                 }
                 if let Some(el) = canvas {
                     el.remove();
@@ -1029,6 +1034,7 @@ impl PlatformBackend for WebPlatform {
                     raf_callback_count: 0,
                 },
                 resize_observer: None,
+                tiled_canvases: Vec::new(),
             },
         );
         Ok(state)
@@ -1266,9 +1272,6 @@ impl PlatformBackend for WebPlatform {
         id: WindowId,
         submission: &GpuFrameSubmission,
     ) -> Result<GpuPresentReceipt, PlatformError> {
-        if !submission.get_blur_passes().is_empty() {
-            return Ok(GpuPresentReceipt::unsupported());
-        }
         if let Some(rec) = self.get_mut_windows().get_mut(&id)
             && let Some((draw_calls, drawn_primitives)) =
                 web_draw_gl2_instanced_submission(rec, submission)?

@@ -254,6 +254,8 @@ pub struct HardwareRenderer {
     pub(crate) last_uploaded_primitive_bytes: usize,
     /// Persistent incremental R8 glyph atlas synchronized via dirty sub-rect uploads to GPU texture slot 0.
     pub(crate) gpu_glyph_atlas: IncrementalGpuGlyphAtlas,
+    /// Persistent incremental RGBA8 image atlas synchronized via dirty sub-rect uploads to GPU texture slot 2.
+    pub(crate) gpu_image_atlas: IncrementalGpuImageAtlas,
     /// When `true` (enabled in direct GPU mode), expands `DrawCommand::TextRun` into per-glyph UV-mapped `PrimKind::GlyphAlpha8` quads.
     #[get(type(copy))]
     pub(crate) per_glyph_atlas: bool,

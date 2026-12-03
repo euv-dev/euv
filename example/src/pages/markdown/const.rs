@@ -8,9 +8,9 @@ pub(crate) const MD_SELECTABLE_LABEL: &str = "Selectable Text";
 pub(crate) const MD_CODE_CARD_TITLE: &str = "Eva Bold CodeBlock Inspector";
 pub(crate) const MD_CODE_CARD_SUB: &str = "Inspect syntax highlighting, line highlights, sizing modes, fullscreen portal, and clipboard copy.";
 pub(crate) const MD_SIZE_MODE_LABEL: &str = "CodeBlock Size Mode";
-pub(crate) const MD_SIZE_MODE_AUTO: &str = "AutoExpand";
-pub(crate) const MD_SIZE_MODE_AUTO_H: &str = "AutoExpandHeight";
-pub(crate) const MD_SIZE_MODE_AUTO_W: &str = "AutoExpandWidth";
+pub(crate) const MD_SIZE_MODE_AUTO: &str = "Both";
+pub(crate) const MD_SIZE_MODE_AUTO_H: &str = "Height";
+pub(crate) const MD_SIZE_MODE_AUTO_W: &str = "Width";
 pub(crate) const MD_SIZE_MODE_FIXED: &str = "Fixed";
 pub(crate) const MD_SIZE_DESC_AUTO: &str =
     "AutoExpand: full height with parent-bounded horizontal scroll.";

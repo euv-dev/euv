@@ -139,6 +139,42 @@ impl<'a> GameRenderContext<'a> {
         });
     }
 
+    /// Returns `true` when the active compositor executes hardware GPU offscreen scene passes (`OceanFluid` / `World3d`) directly without CPU pixel rasterization.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when direct-GPU hardware scene rendering is active.
+    #[must_use]
+    pub fn is_direct_gpu_active(&self) -> bool {
+        let Self { display_list, .. } = self;
+        display_list.get_direct_gpu_scene_enabled()
+    }
+
+    /// Submits a hardware GPU offscreen scene pass (`OceanFluid` or `World3d`) and emits a matching `DrawCommand::ExternalSurface` composite quad.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Local destination rectangle inside the viewport.
+    /// - `DirectGpuScenePass` - Hardware GPU offscreen render pass descriptor.
+    pub fn submit_gpu_scene_pass(&mut self, rect: Rect, pass: DirectGpuScenePass) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        let world: Rect = Rect::new(
+            bounds.get_x() + rect.get_x(),
+            bounds.get_y() + rect.get_y(),
+            rect.get_width(),
+            rect.get_height(),
+        );
+        display_list.set_gpu_scene_pass(Some(pass));
+        display_list.push(DrawCommand::ExternalSurface {
+            rect: world,
+            radius: CornerRadius::default(),
+        });
+    }
+
     /// Returns the logical width and height of the game viewport.
     ///
     /// # Arguments

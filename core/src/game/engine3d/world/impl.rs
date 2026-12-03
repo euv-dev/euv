@@ -4533,6 +4533,269 @@ impl World3D {
             arr[3].as_f64()? as f32,
         ])
     }
+
+    /// Flattens every registered `LOD0` prototype mesh in `mesh_library` into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `u64` - Monotonic revision tag attached to the built buffer for VRAM upload caching.
+    ///
+    /// # Returns
+    ///
+    /// - `(Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>)` - Shared static GPU vertex buffer and per-mesh range table.
+    #[must_use]
+    pub fn build_gpu_mesh_buffer(
+        &self,
+        revision: u64,
+    ) -> (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) {
+        let mut vertices: Vec<GpuWorld3dVertex> = Vec::new();
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.get_mesh_library().len());
+        for chain in self.get_mesh_library() {
+            let start_idx: u32 = vertices.len() as u32;
+            if let Some(mesh) = chain.get_levels().first() {
+                let mesh_verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+                let tri_mats: &[u16] = mesh.get_tri_materials().as_slice();
+                let sub_mats: &[PbrMaterial] = mesh.get_sub_materials().as_slice();
+                vertices.reserve(mesh.get_indices().len() * 3);
+                for (tri_idx, &[i0, i1, i2]) in mesh.get_indices().iter().enumerate() {
+                    let (Some(v0), Some(v1), Some(v2)) = (
+                        mesh_verts.get(i0 as usize),
+                        mesh_verts.get(i1 as usize),
+                        mesh_verts.get(i2 as usize),
+                    ) else {
+                        continue;
+                    };
+                    let mat_slot: usize = tri_mats.get(tri_idx).copied().unwrap_or(0) as usize;
+                    let color_submat: [f32; 4] = if mat_slot > 0
+                        && let Some(sub_mat) = sub_mats.get(mat_slot - 1)
+                    {
+                        let base_c: Vec3 = sub_mat.get_base_color();
+                        let em_c: Vec3 = sub_mat.get_emissive();
+                        if em_c.length_sq() > 0.01 {
+                            [
+                                base_c.get_x() + em_c.get_x() * 1.4,
+                                base_c.get_y() + em_c.get_y() * 1.4,
+                                base_c.get_z() + em_c.get_z() * 1.4,
+                                2.0,
+                            ]
+                        } else {
+                            [base_c.get_x(), base_c.get_y(), base_c.get_z(), 1.0]
+                        }
+                    } else {
+                        [1.0, 1.0, 1.0, 0.0]
+                    };
+                    for vert in [v0, v1, v2] {
+                        let pos: Vec3 = vert.get_position();
+                        let nrm: Vec3 = vert.get_normal();
+                        vertices.push(GpuWorld3dVertex::new(
+                            [pos.get_x(), pos.get_y(), pos.get_z(), 1.0],
+                            [nrm.get_x(), nrm.get_y(), nrm.get_z(), 0.0],
+                            color_submat,
+                        ));
+                    }
+                }
+            }
+            let vert_count: u32 = (vertices.len() as u32).saturating_sub(start_idx);
+            ranges.push((start_idx, vert_count));
+        }
+        (
+            Arc::new(GpuWorld3dMeshBuffer { revision, vertices }),
+            ranges,
+        )
+    }
+
+    /// Builds a self-contained hardware GPU 3D PBR instanced scene pass with frustum culling and snapshot interpolation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Double-buffered simulation pose snapshots.
+    /// - `f32` - Interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target physical `(width, height)` in device pixels.
+    /// - `&RenderQualityConfig` - Active quality and draw-distance settings.
+    /// - `(&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)])` - Cached resident GPU mesh buffer and per-mesh ranges.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuWorld3dScenePass` - Hardware instanced 3D scene pass descriptor ready for Metal or WebGL2.
+    #[must_use]
+    pub fn build_gpu_scene_pass(
+        &self,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        mesh_cache: (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]),
+    ) -> GpuWorld3dScenePass {
+        let (target_width, target_height): (u32, u32) = viewport;
+        let (mesh_buffer, mesh_ranges): (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]) = mesh_cache;
+        let blend_alpha: f32 = alpha.clamp(0.0, 1.0);
+        let prev_snap: &World3DSnapshot = snapshots.get_prev_state();
+        let curr_snap: &World3DSnapshot = snapshots.get_curr_state();
+        let interp_cam: Camera3D = if curr_snap.get_camera_cut() {
+            curr_snap.get_camera()
+        } else {
+            prev_snap
+                .get_camera()
+                .lerp(curr_snap.get_camera(), blend_alpha)
+        };
+        let aspect: f32 = (target_width.max(1) as f32) / (target_height.max(1) as f32);
+        let view_proj_mat: Mat4 = if let Some(cam_idx) = self.active_scene_camera_index()
+            && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+        {
+            scene_cam.view_projection(aspect)
+        } else {
+            interp_cam.view_projection(aspect)
+        };
+        let frustum: Frustum3D = Frustum3D::from_view_proj(&view_proj_mat);
+        let cam_pos: Vec3 = interp_cam.get_position();
+        let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
+        let frustum_on: bool = quality.get_frustum_culling();
+        let prev_objs: &[ObjectPose3D] = prev_snap.get_objects().as_slice();
+        let next_objs: &[ObjectPose3D] = curr_snap.get_objects().as_slice();
+        let mut dynamic_poses: Vec<(usize, Transform3D)> = Vec::with_capacity(next_objs.len());
+        for (slot_idx, curr) in next_objs.iter().copied().enumerate() {
+            let obj_idx: usize = curr.get_object_index();
+            let mut blended_tr: Transform3D = curr.get_transform();
+            if curr.get_visible()
+                && let Some(prev) = prev_objs.get(slot_idx).copied()
+            {
+                let continuous: bool = prev.get_visible()
+                    && prev.get_object_index() == obj_idx
+                    && prev.get_teleport_epoch() == curr.get_teleport_epoch();
+                if continuous {
+                    blended_tr = prev
+                        .get_transform()
+                        .lerp_shortest_angle(curr.get_transform(), blend_alpha);
+                }
+            }
+            dynamic_poses.push((obj_idx, blended_tr));
+        }
+        let mut per_mesh: Vec<Vec<GpuWorld3dInstance>> = vec![Vec::new(); mesh_ranges.len()];
+        let principled_mats: &[PrincipledMaterial3D] = self.get_principled_materials().as_slice();
+        for (obj_idx, obj) in self.get_objects().iter().enumerate() {
+            if !self.is_object_visible(obj_idx) {
+                continue;
+            }
+            let mesh_id: usize = obj.get_mesh_id();
+            let Some(&(_, vert_count)) = mesh_ranges.get(mesh_id) else {
+                continue;
+            };
+            if vert_count == 0 {
+                continue;
+            }
+            let mut tr: Transform3D = obj.get_transform();
+            let mut world_bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            if let Some(&(_, dyn_tr)) = dynamic_poses
+                .iter()
+                .find(|entry: &&(usize, Transform3D)| entry.0 == obj_idx)
+            {
+                tr = dyn_tr;
+                if let Some(chain) = self.get_mesh_library().get(mesh_id)
+                    && let Some(mesh0) = chain.get_levels().first()
+                {
+                    world_bounds = tr.transform_bounds(mesh0.get_bounds());
+                }
+            }
+            let dist_sq: f32 = world_bounds.center().sub(cam_pos).length_sq();
+            let radius: f32 = world_bounds.get_max().sub(world_bounds.get_min()).length() * 0.5;
+            if dist_sq > draw_dist_sq + radius * radius * 4.0 {
+                continue;
+            }
+            if frustum_on && !frustum.intersects_bounds(&world_bounds) {
+                continue;
+            }
+            let mat: PbrMaterial = obj.get_material();
+            let (albedo, metallic, roughness, emissive): (Vec3, f32, f32, Vec3) = if let Some(pm_id) =
+                obj.try_get_principled_material_id()
+                && let Some(pm) = principled_mats.get(pm_id as usize)
+            {
+                let bc: [f32; 4] = pm.get_base_color_factor();
+                let em: [f32; 3] = pm.get_emissive_factor();
+                let em_str: f32 = pm.get_emissive_strength();
+                (
+                    Vec3::new(bc[0], bc[1], bc[2]),
+                    pm.get_metallic_factor(),
+                    pm.get_roughness_factor(),
+                    Vec3::new(em[0] * em_str, em[1] * em_str, em[2] * em_str),
+                )
+            } else {
+                (
+                    mat.get_base_color(),
+                    mat.get_metallic(),
+                    mat.get_roughness(),
+                    mat.get_emissive(),
+                )
+            };
+            per_mesh[mesh_id].push(GpuWorld3dInstance::new(
+                tr.to_mat4().get_elements(),
+                [
+                    albedo.get_x(),
+                    albedo.get_y(),
+                    albedo.get_z(),
+                    metallic.clamp(0.0, 1.0),
+                ],
+                [
+                    emissive.get_x(),
+                    emissive.get_y(),
+                    emissive.get_z(),
+                    roughness.clamp(0.05, 1.0),
+                ],
+            ));
+        }
+        let total_instances: usize = per_mesh.iter().map(Vec::len).sum();
+        let mut instances: Vec<GpuWorld3dInstance> = Vec::with_capacity(total_instances);
+        let mut draw_batches: Vec<GpuWorld3dMeshRange> = Vec::with_capacity(mesh_ranges.len());
+        for (mesh_id, mesh_instances) in per_mesh.into_iter().enumerate() {
+            if mesh_instances.is_empty() {
+                continue;
+            }
+            let (vertex_start, vertex_count): (u32, u32) = mesh_ranges[mesh_id];
+            let instance_start: u32 = instances.len() as u32;
+            let instance_count: u32 = mesh_instances.len() as u32;
+            instances.extend(mesh_instances);
+            draw_batches.push(GpuWorld3dMeshRange::new(
+                vertex_start,
+                vertex_count,
+                instance_start,
+                instance_count,
+            ));
+        }
+        let sun: DirectionalLight3D = self.get_sun();
+        let sun_dir: Vec3 = sun.get_direction().normalize();
+        let sun_col: Vec3 = sun.get_color();
+        let sky_hor: Vec3 = sun.get_sky_horizon();
+        let sky_zen: Vec3 = sun.get_sky_zenith();
+        let fog_density: f32 = if quality.get_volumetric_fog() {
+            0.0028
+        } else {
+            0.0008
+        };
+        GpuWorld3dScenePass {
+            target_width,
+            target_height,
+            view_proj: view_proj_mat.get_elements(),
+            camera_pos: [cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15],
+            sun_dir_fog: [
+                sun_dir.get_x(),
+                sun_dir.get_y(),
+                sun_dir.get_z(),
+                fog_density,
+            ],
+            sun_color_ambient: [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34],
+            sky_horizon_tod: [
+                sky_hor.get_x(),
+                sky_hor.get_y(),
+                sky_hor.get_z(),
+                sun.get_time_of_day(),
+            ],
+            sky_zenith_aspect: [sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), aspect],
+            mesh_buffer: Arc::clone(mesh_buffer),
+            instances,
+            draw_batches,
+        }
+    }
 }
 
 /// Perspective and Orthographic projection matrix builders for `SceneCamera3D`.

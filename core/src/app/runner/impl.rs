@@ -322,6 +322,7 @@ impl App {
             active_present_fps: 0.0,
             idle_secs_since_present: 0.0,
             is_idle_frame: true,
+            idle_badge_paint_pending: false,
             partial_layout_damage: true,
             mount_scope: None,
             background_frozen: false,
@@ -3291,12 +3292,16 @@ impl App {
             let idle_secs: f32 = self.get_idle_secs_since_present() + anim_dt;
             self.set_idle_secs_since_present(idle_secs);
             self.set_is_idle_frame(true);
-            let _: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let mut fps_changed: bool = false;
             if idle_secs >= 0.35 || self.get_fps_accum_frames() == 0 {
                 self.set_fps_accum_secs(0.0);
                 self.set_fps_accum_frames(0);
                 self.set_active_present_fps(0.0);
-                let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+                fps_changed = self.get_context().get_present_fps().set_if_changed(0.0);
+            }
+            if idle_changed || fps_changed {
+                self.set_idle_badge_paint_pending(true);
             }
             if prev_rev > 0
                 && !self.get_was_animating()
@@ -3467,7 +3472,18 @@ impl App {
                             if let Some(fb) = renderer.framebuffer() {
                                 platform.present_framebuffer_region(window_id, fb, damage)
                             } else {
-                                Ok(())
+                                let _: bool =
+                                    renderer.recover_gpu_present_fault(DamageRegion::full());
+                                frame_stats.set_gpu_direct_draw(false);
+                                if let Some(fb) = renderer.framebuffer() {
+                                    platform.present_framebuffer_region(
+                                        window_id,
+                                        fb,
+                                        DamageRegion::full(),
+                                    )
+                                } else {
+                                    Ok(())
+                                }
                             }
                         }
                         Err(PlatformError::SurfaceError(_)) => {
@@ -3543,6 +3559,13 @@ impl App {
         self.get_mut_surface_present()
             .record_submitted(Some(present_ts_ns));
         frame_stats.set_submit_outcome(FrameSubmitOutcome::Submitted);
+        let was_idle_badge_paint: bool = self.get_idle_badge_paint_pending()
+            && !had_input_events
+            && !active_anim_after
+            && !active_scroll_after
+            && viewport == self.get_last_rendered_viewport()
+            && scale.to_bits() == self.get_last_rendered_scale().to_bits();
+        self.set_idle_badge_paint_pending(false);
         self.set_last_frame_damage(damage);
         self.set_last_rendered_revision(scene_rev);
         self.set_last_rendered_viewport(viewport);
@@ -3555,35 +3578,40 @@ impl App {
         if post_rev != scene_rev {
             notify_frame_needed();
         }
-        self.set_idle_secs_since_present(0.0);
-        self.set_is_idle_frame(false);
-        let _: bool = self.get_context().get_is_idle().set_if_changed(false);
-        let next_fps_secs: f32 = self.get_fps_accum_secs() + anim_dt;
-        let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
-        if next_fps_secs >= 0.35 {
-            let measured: f32 =
-                ((next_fps_frames as f32) / next_fps_secs).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
-            let rounded: f32 = (measured * 2.0).round() * 0.5;
-            self.set_active_present_fps(rounded);
-            let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
-            let _: bool = self.get_context().get_live_fps().set_if_changed(rounded);
-            self.set_fps_accum_secs(0.0);
-            self.set_fps_accum_frames(0);
+        if was_idle_badge_paint {
+            self.set_is_idle_frame(true);
         } else {
-            self.set_fps_accum_secs(next_fps_secs);
-            self.set_fps_accum_frames(next_fps_frames);
-            if self.get_active_present_fps() <= 0.0 {
-                let instant_fps: f32 = if anim_dt > 0.0001 {
-                    (((1.0 / anim_dt).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ) * 2.0).round() * 0.5)
-                        .min(target_hz)
-                } else {
-                    target_hz
-                };
-                self.set_active_present_fps(instant_fps);
-                let _: bool = self
-                    .get_context()
-                    .get_present_fps()
-                    .set_if_changed(instant_fps);
+            self.set_idle_secs_since_present(0.0);
+            self.set_is_idle_frame(false);
+            let _: bool = self.get_context().get_is_idle().set_if_changed(false);
+            let next_fps_secs: f32 = self.get_fps_accum_secs() + anim_dt;
+            let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
+            if next_fps_secs >= 0.35 {
+                let measured: f32 = ((next_fps_frames as f32) / next_fps_secs)
+                    .clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_active_present_fps(rounded);
+                let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
+                let _: bool = self.get_context().get_live_fps().set_if_changed(rounded);
+                self.set_fps_accum_secs(0.0);
+                self.set_fps_accum_frames(0);
+            } else {
+                self.set_fps_accum_secs(next_fps_secs);
+                self.set_fps_accum_frames(next_fps_frames);
+                if self.get_active_present_fps() <= 0.0 {
+                    let instant_fps: f32 = if anim_dt > 0.0001 {
+                        (((1.0 / anim_dt).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ) * 2.0).round()
+                            * 0.5)
+                            .min(target_hz)
+                    } else {
+                        target_hz
+                    };
+                    self.set_active_present_fps(instant_fps);
+                    let _: bool = self
+                        .get_context()
+                        .get_present_fps()
+                        .set_if_changed(instant_fps);
+                }
             }
         }
         let active_completed_hz: f32 = self.get_active_present_fps();
@@ -3629,7 +3657,7 @@ impl App {
             full_redraw_reason: full_reason,
             target_hz,
             present_fps: active_completed_hz,
-            is_idle: false,
+            is_idle: was_idle_badge_paint,
             layout_nodes: frame_stats.get_layout_nodes(),
             draw_commands: frame_stats.get_draw_commands(),
             pixels_shaded: frame_stats.get_pixels_shaded(),

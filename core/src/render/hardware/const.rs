@@ -208,7 +208,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
-    if (kind == 7u) {
+    if (kind == 7u || kind == 8u) {
         let ext_texel = textureSample(external_tex, u_sampler, in.uv);
         return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box * clip_cov);
     }
@@ -490,7 +490,7 @@ fragment float4 euv_ui_fragment(
         }
         return float4(in.color.rgb, in.color.a * shape_cov * clip_cov);
     }
-    if (kind == 7u) {
+    if (kind == 7u || kind == 8u) {
         float4 ext_texel = external_tex.sample(linear_sampler, in.uv);
         return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * cov_box * clip_cov);
     }
@@ -581,6 +581,7 @@ precision highp float;
 precision highp int;
 uniform vec2 u_viewport;
 uniform vec2 u_scroll_offset;
+uniform vec2 u_tile_origin;
 layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_rect;
 layout(location = 2) in vec4 a_clip_rect;
@@ -607,7 +608,7 @@ vec4 unpack_rgba8(uint c) {
 }
 void main() {
     vec2 vp = max(u_viewport, vec2(1.0));
-    vec2 px = (a_rect.xy - u_scroll_offset) + a_corner * a_rect.zw;
+    vec2 px = (a_rect.xy - u_scroll_offset - u_tile_origin) + a_corner * a_rect.zw;
     vec2 ndc = vec2((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
     vec4 uv_raw = vec4(
         float(a_uv_radii.x & 0xFFFFu),
@@ -618,7 +619,7 @@ void main() {
     v_half_size = a_rect.zw * 0.5;
     v_local_pos = (a_corner - 0.5) * a_rect.zw;
     v_uv = mix(uv_raw.xy, uv_raw.zw, a_corner);
-    v_clip_rect = a_clip_rect;
+    v_clip_rect = vec4(a_clip_rect.xy - u_tile_origin, a_clip_rect.zw - u_tile_origin);
     v_color = unpack_rgba8(a_colors.x);
     v_aux_color = unpack_rgba8(a_colors.y);
     v_radii = vec4(
@@ -794,8 +795,8 @@ void main() {
         frag_color = vec4(v_color.rgb, v_color.a * shape_cov * clip_cov);
         return;
     }
-    if (kind == 7u) {
-        vec4 ext_texel = texture(u_external_tex, v_uv);
+    if (kind == 7u || kind == 8u) {
+        vec4 ext_texel = texture(u_external_tex, vec2(v_uv.x, 1.0 - v_uv.y));
         frag_color = vec4(ext_texel.rgb * v_color.rgb, ext_texel.a * v_color.a * cov_box * clip_cov);
         return;
     }
@@ -1065,7 +1066,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
         }
         return float4(input.color.rgb, input.color.a * shape_cov * clip_cov);
     }
-    if (kind == 7u) {
+    if (kind == 7u || kind == 8u) {
         float4 ext_texel = ExternalTex.Sample(LinearSampler, input.uv);
         return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * cov_box * clip_cov);
     }
