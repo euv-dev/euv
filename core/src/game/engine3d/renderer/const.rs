@@ -23,21 +23,63 @@ pub(crate) const ENGINE3D_TILE_MAX_PX: usize = 64;
 /// Maximum tangent edge-walk radius in pixels for morphological silhouette anti-aliasing.
 pub(crate) const MLAA_MAX_WALK_STEPS: usize = 8;
 
-/// 2x2 tangent offsets for precomputed per-frame soft-shadow ray directions.
-pub(crate) const SOFT_SHADOW_OFFSETS_4: [(f32, f32); 4] = [
-    (0.016, 0.012),
-    (-0.014, 0.016),
-    (0.012, -0.016),
-    (-0.016, -0.012),
+/// 16-tap Vogel-disk blue-noise tangent offsets for frame-rotated soft-shadow ray penumbras.
+pub(crate) const SOFT_SHADOW_RING_16: [(f32, f32); 16] = [
+    (0.005, 0.004),
+    (-0.009, 0.007),
+    (0.004, -0.013),
+    (0.014, 0.006),
+    (-0.015, -0.009),
+    (-0.002, 0.018),
+    (0.017, -0.011),
+    (-0.020, 0.005),
+    (0.009, 0.019),
+    (0.011, -0.019),
+    (-0.019, -0.013),
+    (-0.008, 0.021),
+    (0.022, 0.002),
+    (-0.014, -0.018),
+    (-0.003, -0.022),
+    (0.016, 0.016),
 ];
 
-/// 2x2 hemisphere jitter vectors for precomputed per-triangle Lumen GI/AO bounce rays.
-pub(crate) const GI_JITTER_4: [[f32; 3]; 4] = [
+/// 16-direction Fibonacci hemisphere blue-noise jitter vectors rotated across frames for silky Lumen GI convergence.
+pub(crate) const GI_HEMI_RING_16: [[f32; 3]; 16] = [
     [0.38, 0.52, -0.24],
     [-0.34, 0.56, 0.28],
     [0.24, 0.48, 0.36],
     [-0.28, 0.50, -0.34],
+    [0.44, 0.42, 0.16],
+    [-0.42, 0.44, -0.18],
+    [0.14, 0.60, -0.40],
+    [-0.16, 0.58, 0.42],
+    [0.36, 0.46, 0.30],
+    [-0.38, 0.48, -0.28],
+    [0.26, 0.54, -0.32],
+    [-0.22, 0.52, 0.38],
+    [0.46, 0.38, -0.14],
+    [-0.44, 0.40, 0.16],
+    [0.18, 0.56, 0.38],
+    [-0.18, 0.58, -0.36],
 ];
+
+/// Minimum frustum-visible object count activating the 8-way parallel geometry front-end.
+pub(crate) const GEOM_PARALLEL_MIN_OBJECTS: usize = 48;
+
+/// Fixed worker chunk count for deterministic parallel geometry projection and triangle setup.
+pub(crate) const GEOM_PARALLEL_CHUNKS: usize = 8;
+
+/// Target mid-gray normalized luminance for UE5-style eye-adaptation auto-exposure.
+pub(crate) const AUTO_EXPOSURE_TARGET_LUMA: f32 = 0.38;
+
+/// Lower clamp bound for smooth eye-adaptation exposure multiplier.
+pub(crate) const AUTO_EXPOSURE_MIN: f32 = 0.80;
+
+/// Upper clamp bound for smooth eye-adaptation exposure multiplier.
+pub(crate) const AUTO_EXPOSURE_MAX: f32 = 1.38;
+
+/// Per-frame eye-adaptation smoothing blend weight.
+pub(crate) const AUTO_EXPOSURE_ADAPT_RATE: f32 = 0.14;
 
 /// 8-tap Halton(2, 3) subpixel jitter pattern centered in `[-0.35, +0.35]` pixels for temporal super-sampling (TAA).
 pub(crate) const HALTON_JITTER_8: [(f32, f32); 8] = [

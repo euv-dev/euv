@@ -594,19 +594,29 @@ impl Mesh3D {
         let lower: Self = Self::box_mesh(MESH_CAR_LOWER, 2.2, 0.80, 4.6, true, material);
         let cabin: Self = Self::box_mesh(MESH_CAR_CABIN, 1.82, 0.72, 2.2, true, material);
         let wheel: Self = Self::box_mesh(MESH_CAR_WHEEL, 0.34, 0.56, 0.62, true, material);
-        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(144);
-        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(72);
+        let wing: Self = Self::box_mesh(MESH_CAR_WING, 2.04, 0.11, 0.42, true, material);
+        let strut: Self = Self::box_mesh(MESH_CAR_STRUT, 0.10, 0.30, 0.18, true, material);
+        let mut vertices: Vec<Vertex3D> = Vec::with_capacity(216);
+        let mut indices: Vec<[u32; 3]> = Vec::with_capacity(108);
         let lower_offset: u32 = vertices.len() as u32;
         for item_val in lower.get_vertices().iter() {
             let vec_value: Vec3 = item_val.get_position();
-            vertices.push(Vertex3D::new(
-                Vec3::new(
-                    vec_value.get_x(),
-                    vec_value.get_y() + 0.24,
-                    vec_value.get_z(),
-                ),
-                item_val.get_normal(),
-            ));
+            let mut px: f32 = vec_value.get_x();
+            let mut py: f32 = vec_value.get_y();
+            let pz: f32 = vec_value.get_z();
+            let mut norm: Vec3 = item_val.get_normal();
+            if py > 0.4 {
+                if pz < 0.0 {
+                    px *= 0.86;
+                    py *= 0.66;
+                    norm = norm.add(Vec3::new(0.0, 0.35, -0.45)).normalize();
+                } else {
+                    px *= 0.98;
+                    py *= 1.04;
+                    norm = norm.add(Vec3::new(0.0, 0.20, 0.15)).normalize();
+                }
+            }
+            vertices.push(Vertex3D::new(Vec3::new(px, py + 0.24, pz), norm));
         }
         for tri in lower.get_indices().iter() {
             indices.push([
@@ -618,14 +628,23 @@ impl Mesh3D {
         let cabin_offset: u32 = vertices.len() as u32;
         for tex_v in cabin.get_vertices().iter() {
             let direction_vec: Vec3 = tex_v.get_position();
-            vertices.push(Vertex3D::new(
-                Vec3::new(
-                    direction_vec.get_x(),
-                    direction_vec.get_y() + 1.04,
-                    direction_vec.get_z() - 0.15,
-                ),
-                tex_v.get_normal(),
-            ));
+            let mut px: f32 = direction_vec.get_x();
+            let py: f32 = direction_vec.get_y();
+            let mut pz: f32 = direction_vec.get_z();
+            let mut norm: Vec3 = tex_v.get_normal();
+            if py > 0.35 {
+                px *= 0.76;
+                if pz < 0.0 {
+                    pz += 0.46;
+                    norm = norm.add(Vec3::new(0.0, 0.55, -0.50)).normalize();
+                } else {
+                    pz -= 0.18;
+                    norm = norm.add(Vec3::new(0.0, 0.45, 0.35)).normalize();
+                }
+            } else if pz > 0.0 {
+                pz += 0.26;
+            }
+            vertices.push(Vertex3D::new(Vec3::new(px, py + 0.98, pz + 0.06), norm));
         }
         for tri in cabin.get_indices().iter() {
             indices.push([
@@ -633,6 +652,34 @@ impl Mesh3D {
                 tri[1] + cabin_offset,
                 tri[2] + cabin_offset,
             ]);
+        }
+        let wing_offset: u32 = vertices.len() as u32;
+        for wing_v in wing.get_vertices().iter() {
+            let wp: Vec3 = wing_v.get_position();
+            vertices.push(Vertex3D::new(
+                Vec3::new(wp.get_x(), wp.get_y() + 1.24, wp.get_z() + 1.98),
+                wing_v.get_normal(),
+            ));
+        }
+        for tri in wing.get_indices().iter() {
+            indices.push([
+                tri[0] + wing_offset,
+                tri[1] + wing_offset,
+                tri[2] + wing_offset,
+            ]);
+        }
+        for strut_x in [-0.66_f32, 0.66_f32] {
+            let strut_off: u32 = vertices.len() as u32;
+            for sv in strut.get_vertices().iter() {
+                let sp: Vec3 = sv.get_position();
+                vertices.push(Vertex3D::new(
+                    Vec3::new(sp.get_x() + strut_x, sp.get_y() + 0.98, sp.get_z() + 1.94),
+                    sv.get_normal(),
+                ));
+            }
+            for tri in strut.get_indices().iter() {
+                indices.push([tri[0] + strut_off, tri[1] + strut_off, tri[2] + strut_off]);
+            }
         }
         let wheel_offsets: [(f32, f32); 4] =
             [(-1.12, -1.45), (1.12, -1.45), (-1.12, 1.45), (1.12, 1.45)];

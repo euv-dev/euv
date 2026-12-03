@@ -145,6 +145,8 @@ impl Engine3dSignals {
             engine3d_import_queue: Signal::new(0),
             engine3d_import_status: Signal::new(DEFAULT_ENGINE3D_STATUS.to_string()),
             engine3d_camera_mode: Signal::new(0),
+            engine3d_tsr_idx: Signal::new(0),
+            engine3d_atmosphere_idx: Signal::new(0),
         }
     }
 
@@ -364,6 +366,36 @@ impl LazyWaterScene {
         Self {
             scene_cell,
             signals_cell,
+            stats_throttle_tick: Rc::new(Cell::new(0)),
+        }
+    }
+
+    /// Publishes `next` into the `/water` telemetry signal immediately when physical state changed, throttling timing-only jitter updates to once every 10 frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `GyroLiquidStats` - Latest liquid physics and frame-timing snapshot.
+    fn sync_water_stats_throttled(&self, next: GyroLiquidStats) {
+        let Some(sig) = self.get_signals_cell().get() else {
+            return;
+        };
+        let stats_sig: Signal<GyroLiquidStats> = sig.get_stats();
+        let prev: GyroLiquidStats = stats_sig.get_untracked();
+        let state_changed: bool = prev.get_sensor_active() != next.get_sensor_active()
+            || prev.get_particle_count() != next.get_particle_count()
+            || prev.get_buoyant_body_count() != next.get_buoyant_body_count()
+            || prev.get_bubble_count() != next.get_bubble_count()
+            || (prev.get_tilt_angle_deg() - next.get_tilt_angle_deg()).abs() > 0.25
+            || (prev.get_gravity_x() - next.get_gravity_x()).abs() > 0.15
+            || (prev.get_gravity_y() - next.get_gravity_y()).abs() > 0.15
+            || (prev.get_fill_ratio() - next.get_fill_ratio()).abs() > 0.005
+            || (prev.get_kinetic_energy_mj() - next.get_kinetic_energy_mj()).abs() > 0.08;
+        let tick: u8 = self.get_stats_throttle_tick().get().wrapping_add(1);
+        if state_changed || tick >= 10 {
+            self.get_stats_throttle_tick().set(0);
+            let _: bool = stats_sig.set_if_changed(next);
+        } else {
+            self.get_stats_throttle_tick().set(tick);
         }
     }
 
@@ -399,9 +431,7 @@ impl GameScene for LazyWaterScene {
     fn fixed_update(&mut self, dt: f32, input: &InputState) {
         let mut scene: GyroLiquidGameScene = self.ensure_scene();
         scene.fixed_update(dt, input);
-        if let Some(sig) = self.get_signals_cell().get() {
-            let _: bool = sig.get_stats().set_if_changed(scene.stats());
-        }
+        self.sync_water_stats_throttled(scene.stats());
     }
 
     /// Renders the optical liquid frame into `ctx` and mirrors updated frame timings into `/water` signals.
@@ -414,9 +444,7 @@ impl GameScene for LazyWaterScene {
     fn render(&mut self, alpha: f32, ctx: &mut GameRenderContext<'_>) {
         let mut scene: GyroLiquidGameScene = self.ensure_scene();
         scene.render(alpha, ctx);
-        if let Some(sig) = self.get_signals_cell().get() {
-            let _: bool = sig.get_stats().set_if_changed(scene.stats());
-        }
+        self.sync_water_stats_throttled(scene.stats());
     }
 }
 
@@ -1991,6 +2019,26 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_engine3d_camera_mode(&self) -> Signal<u8> {
         self.engine3d_group().get_engine3d_camera_mode()
+    }
+
+    /// Returns the active 3D TSR upscaling mode index signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - 3D TSR mode index signal (`0=Native, 1=TSR 67%, 2=TSR 50%`).
+    #[must_use]
+    pub fn get_engine3d_tsr_idx(&self) -> Signal<usize> {
+        self.engine3d_group().get_engine3d_tsr_idx()
+    }
+
+    /// Returns the active 3D atmosphere mood preset index signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - 3D atmosphere preset signal (`0=Sunset, 1=Rainy Night, 2=Noon, 3=Midnight`).
+    #[must_use]
+    pub fn get_engine3d_atmosphere_idx(&self) -> Signal<usize> {
+        self.engine3d_group().get_engine3d_atmosphere_idx()
     }
 
     /// Returns the preserved sibling counter signal on `/dynamic`.
@@ -4607,6 +4655,7 @@ impl DemoOpenWorld3DScene {
             gpu_target: GpuCompositeTarget::default(),
             frame_fence: 0,
             last_camera_mode: 0,
+            last_atmosphere_idx: 0,
             ticks: 0,
             cached_world_frame: None,
             cached_world_rev: u64::MAX,
@@ -4728,6 +4777,8 @@ impl DemoOpenWorld3DScene {
             engine3d_import_queue: import_signal,
             engine3d_import_status: status_signal,
             engine3d_camera_mode: camera_mode_signal,
+            engine3d_tsr_idx: Signal::new(0),
+            engine3d_atmosphere_idx: Signal::new(0),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let mut scene: Self = Self::create_lazy_city_deferred(
@@ -4789,10 +4840,21 @@ impl GameScene for DemoOpenWorld3DScene {
                 let _: bool = signals.get_engine3d_import_status().set_if_changed(msg);
             }
         }
-        let hour: f32 = signals.get_engine3d_time_of_day().get_untracked();
-        if (hour - self.get_world().get_sun().get_time_of_day()).abs() > 0.05 {
-            self.get_mut_world()
-                .set_sun(DirectionalLight3D::from_time_of_day(hour));
+        let atmo_idx: usize = signals.get_engine3d_atmosphere_idx().get_untracked();
+        if atmo_idx != self.get_last_atmosphere_idx() {
+            self.set_last_atmosphere_idx(atmo_idx);
+            let preset_hour: f32 = self
+                .get_mut_world()
+                .apply_atmosphere_preset(atmo_idx.min(3) as u8);
+            let _: bool = signals
+                .get_engine3d_time_of_day()
+                .set_if_changed(preset_hour);
+        } else {
+            let hour: f32 = signals.get_engine3d_time_of_day().get_untracked();
+            if (hour - self.get_world().get_sun().get_time_of_day()).abs() > 0.05 {
+                self.get_mut_world()
+                    .set_sun(DirectionalLight3D::from_time_of_day(hour));
+            }
         }
         let cam_mode: u8 = signals.get_engine3d_camera_mode().get_untracked();
         let cam_cut: bool = cam_mode != self.get_last_camera_mode();
@@ -4943,6 +5005,8 @@ impl GameScene for DemoOpenWorld3DScene {
             self.set_cached_world_frame(None);
             #[cfg(not(target_arch = "wasm32"))]
             let render_started: Instant = Instant::now();
+            let use_tsr_upscale: bool = quality.get_anti_aliasing() == AntiAliasingMode::Tsr
+                && quality.get_resolution_scale() < 0.99;
             let pooled_lease: Option<PooledFrameLease> = {
                 let Self {
                     world,
@@ -4951,14 +5015,23 @@ impl GameScene for DemoOpenWorld3DScene {
                     frame_pool,
                     ..
                 } = self;
-                renderer.render_world_interpolated_into_pool(
-                    world,
-                    snapshots,
-                    alpha,
-                    (vw, vh),
-                    &quality,
-                    (frame_pool, next_fence),
-                )
+                if use_tsr_upscale {
+                    renderer.render_world_tsr_into_pool(
+                        world,
+                        (vw, vh),
+                        &quality,
+                        (frame_pool, next_fence),
+                    )
+                } else {
+                    renderer.render_world_interpolated_into_pool(
+                        world,
+                        snapshots,
+                        alpha,
+                        (vw, vh),
+                        &quality,
+                        (frame_pool, next_fence),
+                    )
+                }
             };
             if let Some(lease) = pooled_lease {
                 ctx.blit_pooled_frame(dst_rect, &lease);
@@ -4997,10 +5070,17 @@ impl GameScene for DemoOpenWorld3DScene {
         }
         let stats: RenderStats3D = self.get_renderer().get_last_stats();
         let fps: f32 = self.get_smoothed_fps();
+        let exp_val: f32 = self.get_renderer().get_adapted_exposure();
+        let aa_tag: &str = match quality.get_anti_aliasing() {
+            AntiAliasingMode::Tsr => HUD_AA_TSR,
+            AntiAliasingMode::Taa => HUD_AA_TAA,
+            AntiAliasingMode::Fxaa => HUD_AA_FXAA,
+            AntiAliasingMode::Off => HUD_AA_OFF,
+        };
         let compact_hud: bool = size.get_width() < 520.0;
         let hud_text: String = if compact_hud {
             format!(
-                "{fps:.0} FPS | {:?} | {}x{} | {} rays",
+                "{fps:.0} FPS | {:?} {aa_tag} | {}x{} | {} rays",
                 quality.get_preset(),
                 stats.get_render_width(),
                 stats.get_render_height(),
@@ -5008,15 +5088,14 @@ impl GameScene for DemoOpenWorld3DScene {
             )
         } else {
             format!(
-                "{fps:.0} FPS | 3D {:?} | RT {:?} | {}x{} | Tris {} | Rays {} | Reproj {} | Lights {}",
+                "{fps:.0} FPS | {:?} {aa_tag} | RT {:?} | {}x{} | Rays {} | Reproj {} | HiZ {} | Exp {exp_val:.2}",
                 quality.get_preset(),
                 quality.get_ray_tracing(),
                 stats.get_render_width(),
                 stats.get_render_height(),
-                stats.get_triangles_drawn(),
                 stats.get_rays_traced(),
                 stats.get_probe_reproj_hits(),
-                stats.get_active_local_lights()
+                stats.get_hiz_culled_objects()
             )
         };
         ctx.fill_rounded_rect(

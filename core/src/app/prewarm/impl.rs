@@ -491,7 +491,9 @@ impl RoutePrewarmer {
                 *cancelled_tasks = cancelled_tasks.saturating_add(1);
                 continue;
             }
-            if !task.get_sample_text().is_empty()
+            if task.get_kind() == PrewarmWorkKind::PipelineWarmup {
+                precompile_shaders_async(default_native_gpu_backend());
+            } else if !task.get_sample_text().is_empty()
                 && matches!(
                     task.get_kind(),
                     PrewarmWorkKind::TextShaping | PrewarmWorkKind::GlyphRaster

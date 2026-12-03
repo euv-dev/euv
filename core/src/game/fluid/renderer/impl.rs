@@ -1,8 +1,8 @@
 use super::*;
 
-/// Default empty pre-warmed optical liquid renderer.
+/// Default empty pre-warmed photorealistic ocean & origami boat optical renderer.
 impl Default for LiquidOpticalRenderer {
-    /// Creates a `LiquidOpticalRenderer` ready to allocate field scratch buffers on first render.
+    /// Creates a `LiquidOpticalRenderer` ready to render photorealistic ocean scenes with zero steady-state allocations.
     ///
     /// # Returns
     ///
@@ -12,32 +12,32 @@ impl Default for LiquidOpticalRenderer {
     }
 }
 
-/// Continuous normalized scalar field splatting, Neumann wall-mirroring, sub-cell gravity-ray hydrostatic depth & wave-normal propagation, and parallel glass-aquarium optical shading for `LiquidOpticalRenderer`.
+/// Interactive PBF wake extraction, 3D origami paper boat projection, multi-threaded perspective ocean shading, and quarter-res HDR bloom compositing for `LiquidOpticalRenderer`.
 impl LiquidOpticalRenderer {
-    /// Constructs a new `LiquidOpticalRenderer` with pre-allocated default field storage.
+    /// Constructs a new `LiquidOpticalRenderer` with pre-allocated default scratch storage.
     ///
     /// # Returns
     ///
     /// - `Self` - Ready optical liquid renderer.
     #[must_use]
     pub fn new_renderer() -> Self {
-        let init_w: usize = 144;
-        let init_h: usize = 108;
+        let init_w: usize = 96;
+        let init_h: usize = 72;
         let len: usize = init_w * init_h;
         Self {
             field_w: init_w,
             field_h: init_h,
-            phi: vec![0.0; len],
-            phi_tmp: vec![0.0; len],
             flow_u: vec![0.0; len],
             flow_v: vec![0.0; len],
             foam: vec![0.0; len],
-            grad_x: vec![0.0; len],
-            grad_y: vec![0.0; len],
-            surf_depth: vec![0.0; len],
-            surf_nx: vec![0.0; len],
-            surf_ny: vec![0.0; len],
-            caustic: vec![0.0; len],
+            wake_tmp: vec![0.0; len],
+            hdr_rgb: Vec::new(),
+            bloom_a: Vec::new(),
+            bloom_b: Vec::new(),
+            sky_lut: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
+            refl_lut: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
+            aces_lut: build_aces_srgb_lut(),
+            last_sky_lut_time: -1.0e9,
             last_width: 0,
             last_height: 0,
         }
@@ -70,553 +70,452 @@ impl LiquidOpticalRenderer {
         (rw, rh)
     }
 
-    /// Ensures internal scalar field arrays match `(fw, fh)` without reallocating when dimensions are unchanged.
+    /// Ensures internal PBF wake, linear HDR, and quarter-res bloom buffers match output dimensions without steady-state allocations.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable optical renderer.
-    /// - `usize` - Target field width in cells.
-    /// - `usize` - Target field height in cells.
-    fn ensure_field_capacity(&mut self, fw: usize, fh: usize) {
-        let len: usize = fw * fh;
-        if self.get_field_w() == fw && self.get_field_h() == fh && self.get_phi().len() == len {
-            return;
-        }
+    /// - `usize` - Wake grid width in cells.
+    /// - `usize` - Wake grid height in cells.
+    /// - `usize` - Output width in pixels.
+    /// - `usize` - Output height in pixels.
+    fn ensure_buffers(&mut self, fw: usize, fh: usize, out_w: usize, out_h: usize) {
+        let field_len: usize = fw * fh;
+        let hdr_len: usize = out_w * out_h * 3;
+        let bloom_len: usize = out_w.div_ceil(4) * out_h.div_ceil(4);
         self.set_field_w(fw);
         self.set_field_h(fh);
         let Self {
-            phi,
-            phi_tmp,
             flow_u,
             flow_v,
             foam,
-            grad_x,
-            grad_y,
-            surf_depth,
-            surf_nx,
-            surf_ny,
-            caustic,
+            wake_tmp,
+            hdr_rgb,
+            bloom_a,
+            bloom_b,
             ..
         } = self;
-        phi.resize(len, 0.0);
-        phi_tmp.resize(len, 0.0);
-        flow_u.resize(len, 0.0);
-        flow_v.resize(len, 0.0);
-        foam.resize(len, 0.0);
-        grad_x.resize(len, 0.0);
-        grad_y.resize(len, 0.0);
-        surf_depth.resize(len, 0.0);
-        surf_nx.resize(len, 0.0);
-        surf_ny.resize(len, 0.0);
-        caustic.resize(len, 0.0);
+        if flow_u.len() != field_len {
+            flow_u.resize(field_len, 0.0);
+            flow_v.resize(field_len, 0.0);
+            foam.resize(field_len, 0.0);
+            wake_tmp.resize(field_len, 0.0);
+        }
+        if hdr_rgb.len() != hdr_len {
+            hdr_rgb.resize(hdr_len, 0.0);
+        }
+        if bloom_a.len() != bloom_len {
+            bloom_a.resize(bloom_len, [0.0, 0.0, 0.0]);
+            bloom_b.resize(bloom_len, [0.0, 0.0, 0.0]);
+        }
     }
 
-    /// Applies one separable 5-tap binomial Gaussian pass (`[1, 4, 6, 4, 1] / 16`) with clamped Neumann boundaries across `src` using `tmp`.
+    /// Applies one separable 3-tap box blur pass to smooth PBF interactive velocity and foam wakes.
     ///
     /// # Arguments
     ///
-    /// - `&mut [f32]` - Input and output field slice.
-    /// - `&mut [f32]` - Horizontal pass scratch slice.
+    /// - `&mut [f32]` - Input and output wake field slice.
+    /// - `&mut [f32]` - Horizontal intermediate scratch slice.
     /// - `usize` - Field width in cells.
     /// - `usize` - Field height in cells.
-    fn blur_field_separable(src: &mut [f32], tmp: &mut [f32], width_val: usize, height_val: usize) {
-        if width_val < 5 || height_val < 5 {
+    fn blur_wake_field(src: &mut [f32], tmp: &mut [f32], fw: usize, fh: usize) {
+        if fw < 3 || fh < 3 {
             return;
         }
-        let inv16: f32 = 1.0 / 16.0;
-        for pos_y in 0..height_val {
-            let row: usize = pos_y * width_val;
-            tmp[row] = (src[row] * 11.0 + src[row + 1] * 4.0 + src[row + 2]) * inv16;
-            tmp[row + 1] =
-                (src[row] * 5.0 + src[row + 1] * 6.0 + src[row + 2] * 4.0 + src[row + 3]) * inv16;
-            for pos_x in 2..(width_val - 2) {
-                let idx: usize = row + pos_x;
-                tmp[idx] = (src[idx - 2]
-                    + src[idx - 1] * 4.0
-                    + src[idx] * 6.0
-                    + src[idx + 1] * 4.0
-                    + src[idx + 2])
-                    * inv16;
+        let max_x: usize = fw - 1;
+        let max_y: usize = fh - 1;
+        for py in 0..fh {
+            let row: usize = py * fw;
+            for px in 0..fw {
+                tmp[row + px] = (src[row + px.saturating_sub(1)]
+                    + src[row + px] * 2.0
+                    + src[row + (px + 1).min(max_x)])
+                    * 0.25;
             }
-            let r2: usize = row + width_val - 2;
-            tmp[r2] = (src[r2 - 2] + src[r2 - 1] * 4.0 + src[r2] * 6.0 + src[r2 + 1] * 5.0) * inv16;
-            let r1: usize = row + width_val - 1;
-            tmp[r1] = (src[r1 - 2] + src[r1 - 1] * 4.0 + src[r1] * 11.0) * inv16;
         }
-        for coord_y in 0..height_val {
-            let ym2: usize = coord_y.saturating_sub(2) * width_val;
-            let ym1: usize = coord_y.saturating_sub(1) * width_val;
-            let y0: usize = coord_y * width_val;
-            let yp1: usize = (coord_y + 1).min(height_val - 1) * width_val;
-            let yp2: usize = (coord_y + 2).min(height_val - 1) * width_val;
-            for coord_x in 0..width_val {
-                src[y0 + coord_x] = (tmp[ym2 + coord_x]
-                    + tmp[ym1 + coord_x] * 4.0
-                    + tmp[y0 + coord_x] * 6.0
-                    + tmp[yp1 + coord_x] * 4.0
-                    + tmp[yp2 + coord_x])
-                    * inv16;
+        for py in 0..fh {
+            let ym: usize = py.saturating_sub(1) * fw;
+            let y0: usize = py * fw;
+            let yp: usize = (py + 1).min(max_y) * fw;
+            for px in 0..fw {
+                src[y0 + px] = (tmp[ym + px] + tmp[y0 + px] * 2.0 + tmp[yp + px]) * 0.25;
             }
         }
     }
 
-    /// Accumulates one isotropic particle kernel at field coordinates `(fx, fy)` into `(phi, flow_u, flow_v, foam)`.
+    /// Refreshes the pre-baked primary storm-cloud and ocean-reflection spherical sky LUTs in parallel whenever cloud drift exceeds `SKY_LUT_REFRESH_INTERVAL_SECS`.
     ///
     /// # Arguments
     ///
-    /// - `(&mut [f32], &mut [f32], &mut [f32], &mut [f32])` - Target `(phi, flow_u, flow_v, foam)` slices.
-    /// - `(usize, usize)` - Field `(fw, fh)` dimensions.
-    /// - `(f32, f32)` - Particle center `(fx, fy)` in field cells.
-    /// - `(f32, f32)` - Splat radii `(splat_rx, splat_ry)` in field cells.
-    /// - `(f32, f32, f32, f32)` - `(norm_w, vx, vy, foam_emit)` weights.
-    #[inline(always)]
-    fn splat_kernel_at(
-        buffers: (&mut [f32], &mut [f32], &mut [f32], &mut [f32]),
-        dims: (usize, usize),
-        center: (f32, f32),
-        radii: (f32, f32),
-        payload: (f32, f32, f32, f32),
-    ) {
-        let (phi, flow_u, flow_v, foam): (&mut [f32], &mut [f32], &mut [f32], &mut [f32]) = buffers;
-        let (fw, fh): (usize, usize) = dims;
-        let (fx, fy): (f32, f32) = center;
-        let (splat_rx, splat_ry): (f32, f32) = radii;
-        let (norm_w, vx_i, vy_i, foam_emit): (f32, f32, f32, f32) = payload;
-        let irx: i32 = splat_rx.ceil() as i32;
-        let iry: i32 = splat_ry.ceil() as i32;
-        let fw_i: i32 = fw as i32;
-        let fh_i: i32 = fh as i32;
-        let cx: i32 = fx.round() as i32;
-        let cy: i32 = fy.round() as i32;
-        let x0: i32 = (cx - irx).max(0);
-        let x1: i32 = (cx + irx).min(fw_i - 1);
-        let y0: i32 = (cy - iry).max(0);
-        let y1: i32 = (cy + iry).min(fh_i - 1);
-        if x0 > x1 || y0 > y1 {
-            return;
-        }
-        let inv_rx: f32 = 1.0 / splat_rx;
-        let inv_ry: f32 = 1.0 / splat_ry;
-        for gy_i in y0..=y1 {
-            let dy: f32 = ((gy_i as f32) - fy) * inv_ry;
-            let dy2: f32 = dy * dy;
-            if dy2 >= 1.0 {
-                continue;
+    /// - `[f32; 3]` - Normalized 3D sun direction `[lx, ly, lz]`.
+    /// - `f32` - Monotonic simulation time in seconds.
+    fn ensure_sky_luts(&mut self, sun_dir: [f32; 3], sim_time: f32) {
+        let sky_len: usize = SKY_LUT_W * SKY_LUT_H;
+        let refl_len: usize = REFL_LUT_W * REFL_LUT_H;
+        let elapsed: f32 = (sim_time - self.get_last_sky_lut_time()).abs();
+        {
+            let Self {
+                sky_lut, refl_lut, ..
+            } = self;
+            let needs_resize: bool = sky_lut.len() != sky_len || refl_lut.len() != refl_len;
+            if !needs_resize && elapsed < SKY_LUT_REFRESH_INTERVAL_SECS {
+                return;
             }
-            let row: usize = (gy_i as usize) * fw;
-            for gx_i in x0..=x1 {
-                let dx: f32 = ((gx_i as f32) - fx) * inv_rx;
-                let q2: f32 = dx * dx + dy2;
-                if q2 < 1.0 {
-                    let omt: f32 = 1.0 - q2;
-                    let w_kern: f32 = omt * omt * norm_w;
-                    let idx: usize = row + (gx_i as usize);
-                    phi[idx] += w_kern;
-                    flow_u[idx] += w_kern * vx_i;
-                    flow_v[idx] += w_kern * vy_i;
-                    if foam_emit > 0.0 {
-                        foam[idx] += w_kern * foam_emit;
+            if sky_lut.len() != sky_len {
+                sky_lut.resize(sky_len, [0.0, 0.0, 0.0]);
+            }
+            if refl_lut.len() != refl_len {
+                refl_lut.resize(refl_len, [0.0, 0.0, 0.0]);
+            }
+            let sky_ptr: usize = sky_lut.as_mut_ptr() as usize;
+            let inv_sky_w: f32 = 1.0 / ((SKY_LUT_W - 1) as f32);
+            let inv_sky_h: f32 = 1.0 / ((SKY_LUT_H - 1) as f32);
+            parallel_for_ranges(SKY_LUT_H, 12, |y0: usize, y1: usize| {
+                let base: *mut [f32; 3] = sky_ptr as *mut [f32; 3];
+                for row_idx in y0..y1 {
+                    let norm_v: f32 = (row_idx as f32) * inv_sky_h;
+                    let base_ry: f32 = norm_v * norm_v;
+                    // SAFETY: `parallel_for_ranges` partitions `[0, SKY_LUT_H)` into disjoint rows of `sky_lut`.
+                    let row: &mut [[f32; 3]] =
+                        unsafe { from_raw_parts_mut(base.add(row_idx * SKY_LUT_W), SKY_LUT_W) };
+                    for (col_idx, dst) in row.iter_mut().enumerate() {
+                        let mut rx: f32 = (col_idx as f32) * inv_sky_w * 2.0 - 1.0;
+                        let mut ry: f32 = base_ry;
+                        let horiz_sq: f32 = rx * rx + ry * ry;
+                        let rz: f32 = if horiz_sq >= 1.0 {
+                            let inv_norm: f32 = 1.0 / horiz_sq.sqrt();
+                            rx *= inv_norm;
+                            ry *= inv_norm;
+                            0.0
+                        } else {
+                            (1.0 - horiz_sq).sqrt()
+                        };
+                        *dst = eval_storm_sunset_sky([rx, ry, rz], sun_dir, sim_time, true);
                     }
                 }
-            }
+            });
+            let refl_ptr: usize = refl_lut.as_mut_ptr() as usize;
+            let inv_refl_w: f32 = 1.0 / ((REFL_LUT_W - 1) as f32);
+            let inv_refl_h: f32 = 1.0 / ((REFL_LUT_H - 1) as f32);
+            parallel_for_ranges(REFL_LUT_H, 16, |y0: usize, y1: usize| {
+                let base: *mut [f32; 3] = refl_ptr as *mut [f32; 3];
+                for row_idx in y0..y1 {
+                    let sv: f32 = (row_idx as f32) * inv_refl_h * 2.0 - 1.0;
+                    // SAFETY: `parallel_for_ranges` partitions `[0, REFL_LUT_H)` into disjoint rows of `refl_lut`.
+                    let row: &mut [[f32; 3]] =
+                        unsafe { from_raw_parts_mut(base.add(row_idx * REFL_LUT_W), REFL_LUT_W) };
+                    for (col_idx, dst) in row.iter_mut().enumerate() {
+                        let su: f32 = (col_idx as f32) * inv_refl_w * 2.0 - 1.0;
+                        let oct_px: f32 = 0.5 * (su + sv);
+                        let oct_pz: f32 = 0.5 * (su - sv);
+                        let oct_py: f32 = (1.0 - oct_px.abs() - oct_pz.abs()).max(0.0);
+                        let inv_norm: f32 =
+                            1.0 / (oct_px * oct_px + oct_py * oct_py + oct_pz * oct_pz).sqrt();
+                        *dst = eval_storm_sunset_sky(
+                            [oct_px * inv_norm, oct_py * inv_norm, oct_pz * inv_norm],
+                            sun_dir,
+                            sim_time,
+                            false,
+                        );
+                    }
+                }
+            });
         }
+        self.set_last_sky_lut_time(sim_time);
     }
 
-    /// Samples a scalar `field` of size `(fw, fh)` bilinearly at fractional cell coordinates `(fx, fy)`.
+    /// Extracts interactive PBF velocity/foam wake fields, global agitation energy, fill elevation shift, and wake activity flag from `snapshot`.
     ///
     /// # Arguments
     ///
-    /// - `&[f32]` - Scalar field slice.
-    /// - `usize` - Field width in cells.
-    /// - `usize` - Field height in cells.
-    /// - `f32` - Fractional x-coordinate in cells.
-    /// - `f32` - Fractional y-coordinate in cells.
+    /// - `&FluidSimSnapshot` - Interpolated simulation snapshot.
     ///
     /// # Returns
     ///
-    /// - `f32` - Bilinearly interpolated scalar value.
-    #[inline(always)]
-    #[must_use]
-    fn sample_bilinear(field: &[f32], fw: usize, fh: usize, fx: f32, fy: f32) -> f32 {
-        let cx: f32 = fx.clamp(0.0, (fw.saturating_sub(1)) as f32);
-        let cy: f32 = fy.clamp(0.0, (fh.saturating_sub(1)) as f32);
-        let x0: usize = cx as usize;
-        let y0: usize = cy as usize;
-        let x1: usize = (x0 + 1).min(fw.saturating_sub(1));
-        let y1: usize = (y0 + 1).min(fh.saturating_sub(1));
-        let tx: f32 = cx - (x0 as f32);
-        let ty: f32 = cy - (y0 as f32);
-        let r0: usize = y0 * fw;
-        let r1: usize = y1 * fw;
-        let v0: f32 = field[r0 + x0] * (1.0 - tx) + field[r0 + x1] * tx;
-        let v1: f32 = field[r1 + x0] * (1.0 - tx) + field[r1 + x1] * tx;
-        v0 * (1.0 - ty) + v1 * ty
-    }
-
-    /// Reconstructs continuous gap-free liquid density, Neumann wall contact, sub-cell hydrostatic depth, overhead wave normals, and physical wave-focused caustics.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable optical renderer.
-    /// - `&FluidSimSnapshot` - Interpolated simulation snapshot to reconstruct.
-    fn build_optical_fields(&mut self, snapshot: &FluidSimSnapshot) {
+    /// - `(f32, f32, bool)` - `(wave_agitation, fill_elevation_shift, has_active_wake)`.
+    fn build_wake_fields(&mut self, snapshot: &FluidSimSnapshot) -> (f32, f32, bool) {
         let fw: usize = self.get_field_w();
         let fh: usize = self.get_field_h();
         let len: usize = fw * fh;
         let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
         let vh: f32 = snapshot.get_vessel_height_m().max(1.0e-4);
-        let item_count: usize = snapshot.get_particle_count().min(FLUID_MAX_PARTICLES);
-        let h_m: f32 = snapshot.get_kernel_radius_m().max(0.003);
-        let d0_m: f32 = (h_m / FLUID_KERNEL_RADIUS_MULT).max(0.0012);
-        let r_splat_m: f32 = d0_m * 2.72;
+        let count: usize = snapshot.get_particle_count().min(FLUID_MAX_PARTICLES);
+        let px_arr: &[f32] = snapshot.get_pos_x();
+        let py_arr: &[f32] = snapshot.get_pos_y();
+        let vx_arr: &[f32] = snapshot.get_vel_x();
+        let vy_arr: &[f32] = snapshot.get_vel_y();
         let scale_x: f32 = ((fw.saturating_sub(1)) as f32) / vw;
         let scale_y: f32 = ((fh.saturating_sub(1)) as f32) / vh;
-        let splat_rx: f32 = (r_splat_m * scale_x).clamp(3.2, 18.5);
-        let splat_ry: f32 = (r_splat_m * scale_y).clamp(3.2, 18.5);
-        let cell_dx: f32 = (d0_m * scale_x).max(0.35);
-        let cell_dy: f32 = (d0_m * scale_y).max(0.35);
-        let kernel_sum_est: f32 = FRAC_PI_3 * (splat_rx / cell_dx) * (splat_ry / cell_dy);
-        let norm_w: f32 = (1.30 / kernel_sum_est.max(1.0)).clamp(0.04, 0.55);
-        let px: &[f32] = snapshot.get_pos_x();
-        let py: &[f32] = snapshot.get_pos_y();
-        let vx: &[f32] = snapshot.get_vel_x();
-        let vy: &[f32] = snapshot.get_vel_y();
-        let dens_ratio: &[f32] = snapshot.get_density_ratio();
         let fw_i: i32 = fw as i32;
         let fh_i: i32 = fh as i32;
-        let gx_grav: f32 = snapshot.get_gravity_x();
-        let gy_grav: f32 = snapshot.get_gravity_y();
-        let g_mag: f32 = (gx_grav * gx_grav + gy_grav * gy_grav).sqrt();
-        let (up_x, up_y): (f32, f32) = if g_mag > 0.25 {
-            (-gx_grav / g_mag, -gy_grav / g_mag)
-        } else {
-            (0.0, -1.0)
-        };
-        let Self {
-            phi,
-            phi_tmp,
-            flow_u,
-            flow_v,
-            foam,
-            grad_x,
-            grad_y,
-            surf_depth,
-            surf_nx,
-            surf_ny,
-            caustic,
-            ..
-        } = self;
-        phi[..len].fill(0.0);
-        flow_u[..len].fill(0.0);
-        flow_v[..len].fill(0.0);
-        foam[..len].fill(0.0);
-        surf_depth[..len].fill(0.0);
-        surf_nx[..len].fill(0.0);
-        surf_ny[..len].fill(0.0);
-        caustic[..len].fill(0.0);
-        let wall_mirror_m: f32 = r_splat_m * 0.92;
-        for item_index in 0..item_count {
-            let pxi: f32 = px[item_index];
-            let pyi: f32 = py[item_index];
-            let vxi: f32 = vx[item_index];
-            let vyi: f32 = vy[item_index];
-            let fx: f32 = pxi * scale_x;
-            let fy: f32 = pyi * scale_y;
-            let spd2: f32 = vxi * vxi + vyi * vyi;
-            let foam_emit: f32 = if spd2 > 0.11 && dens_ratio[item_index] < 0.86 {
-                ((spd2.sqrt() - 0.32) * 1.10).clamp(0.0, 0.90)
-            } else {
-                0.0
-            };
-            Self::splat_kernel_at(
-                (phi, flow_u, flow_v, foam),
-                (fw, fh),
-                (fx, fy),
-                (splat_rx, splat_ry),
-                (norm_w, vxi, vyi, foam_emit),
-            );
-            if pxi < wall_mirror_m {
-                Self::splat_kernel_at(
-                    (phi, flow_u, flow_v, foam),
-                    (fw, fh),
-                    (-pxi * scale_x, fy),
-                    (splat_rx, splat_ry),
-                    (norm_w * 0.88, -vxi, vyi, 0.0),
-                );
-            } else if vw - pxi < wall_mirror_m {
-                Self::splat_kernel_at(
-                    (phi, flow_u, flow_v, foam),
-                    (fw, fh),
-                    ((2.0 * vw - pxi) * scale_x, fy),
-                    (splat_rx, splat_ry),
-                    (norm_w * 0.88, -vxi, vyi, 0.0),
-                );
+        let mut speed_acc: f32 = 0.0;
+        let mut y_acc: f32 = 0.0;
+        let mut max_wake: f32 = 0.0;
+        {
+            let Self {
+                flow_u,
+                flow_v,
+                foam,
+                wake_tmp,
+                ..
+            } = self;
+            flow_u[..len].fill(0.0);
+            flow_v[..len].fill(0.0);
+            foam[..len].fill(0.0);
+            for idx in 0..count {
+                let gx: usize =
+                    ((px_arr[idx] * scale_x).round() as i32).clamp(0, fw_i - 1) as usize;
+                let gy: usize =
+                    ((py_arr[idx] * scale_y).round() as i32).clamp(0, fh_i - 1) as usize;
+                let cell: usize = gy * fw + gx;
+                let vx_i: f32 = vx_arr[idx];
+                let vy_i: f32 = vy_arr[idx];
+                let vel_l1: f32 = vx_i.abs() + vy_i.abs();
+                if vel_l1 > max_wake {
+                    max_wake = vel_l1;
+                }
+                flow_u[cell] = (flow_u[cell] + vx_i * 0.35).clamp(-2.0, 2.0);
+                flow_v[cell] = (flow_v[cell] + vy_i * 0.35).clamp(-2.0, 2.0);
+                let spd: f32 = vx_i.hypot(vy_i);
+                speed_acc += spd;
+                y_acc += py_arr[idx] / vh;
+                if spd > 0.35 {
+                    foam[cell] = (foam[cell] + (spd - 0.35) * 0.45).clamp(0.0, 1.0);
+                }
             }
-            if pyi < wall_mirror_m {
-                Self::splat_kernel_at(
-                    (phi, flow_u, flow_v, foam),
-                    (fw, fh),
-                    (fx, -pyi * scale_y),
-                    (splat_rx, splat_ry),
-                    (norm_w * 0.88, vxi, -vyi, 0.0),
-                );
-            } else if vh - pyi < wall_mirror_m {
-                Self::splat_kernel_at(
-                    (phi, flow_u, flow_v, foam),
-                    (fw, fh),
-                    (fx, (2.0 * vh - pyi) * scale_y),
-                    (splat_rx, splat_ry),
-                    (norm_w * 0.88, vxi, -vyi, 0.0),
-                );
+            let bub_cnt: usize = snapshot.get_bubble_count().min(FLUID_MAX_BUBBLES);
+            if bub_cnt > 0 {
+                max_wake = max_wake.max(1.0);
             }
-        }
-        for idx in 0..len {
-            let p_w: f32 = phi[idx];
-            if p_w > 0.04 {
-                let inv_p: f32 = 1.0 / p_w;
-                flow_u[idx] *= inv_p;
-                flow_v[idx] *= inv_p;
-            } else {
-                flow_u[idx] = 0.0;
-                flow_v[idx] = 0.0;
-            }
-        }
-        let bub_cnt: usize = snapshot.get_bubble_count().min(FLUID_MAX_BUBBLES);
-        for bub in snapshot.get_bubbles().iter().take(bub_cnt) {
-            if bub.get_foam_factor() > 0.35 {
-                let bx: usize =
+            for bub in snapshot.get_bubbles().iter().take(bub_cnt) {
+                let gx: usize =
                     ((bub.get_x() * scale_x).round() as i32).clamp(0, fw_i - 1) as usize;
-                let by: usize =
+                let gy: usize =
                     ((bub.get_y() * scale_y).round() as i32).clamp(0, fh_i - 1) as usize;
                 let fade: f32 =
                     (1.0 - bub.get_age() / bub.get_lifetime().max(0.05)).clamp(0.0, 1.0);
-                foam[by * fw + bx] += bub.get_foam_factor() * fade * 0.58;
+                foam[gy * fw + gx] =
+                    (foam[gy * fw + gx] + bub.get_foam_factor() * fade * 0.35).clamp(0.0, 1.0);
+            }
+            if max_wake > 0.06 {
+                Self::blur_wake_field(flow_u, wake_tmp, fw, fh);
+                Self::blur_wake_field(flow_v, wake_tmp, fw, fh);
+                Self::blur_wake_field(foam, wake_tmp, fw, fh);
             }
         }
-        Self::blur_field_separable(phi, phi_tmp, fw, fh);
-        Self::blur_field_separable(phi, phi_tmp, fw, fh);
-        Self::blur_field_separable(phi, phi_tmp, fw, fh);
-        Self::blur_field_separable(flow_u, phi_tmp, fw, fh);
-        Self::blur_field_separable(flow_u, phi_tmp, fw, fh);
-        Self::blur_field_separable(flow_v, phi_tmp, fw, fh);
-        Self::blur_field_separable(flow_v, phi_tmp, fw, fh);
-        Self::blur_field_separable(foam, phi_tmp, fw, fh);
-        let dx_m: f32 = vw / ((fw.saturating_sub(1)).max(1) as f32);
-        let dy_m: f32 = vh / ((fh.saturating_sub(1)).max(1) as f32);
-        let inv_2dx: f32 = 0.5 / dx_m.max(1.0e-5);
-        let inv_2dy: f32 = 0.5 / dy_m.max(1.0e-5);
-        for pos_y in 0..fh {
-            let ym: usize = pos_y.saturating_sub(1) * fw;
-            let y0: usize = pos_y * fw;
-            let yp: usize = (pos_y + 1).min(fh - 1) * fw;
-            for pos_x in 0..fw {
-                let xm: usize = pos_x.saturating_sub(1);
-                let xp: usize = (pos_x + 1).min(fw - 1);
-                let idx: usize = y0 + pos_x;
-                grad_x[idx] = (phi[y0 + xp] - phi[y0 + xm]) * inv_2dx;
-                grad_y[idx] = (phi[yp + pos_x] - phi[ym + pos_x]) * inv_2dy;
-            }
-        }
-        let raw_step_fx: f32 = up_x * scale_x;
-        let raw_step_fy: f32 = up_y * scale_y;
-        let step_cell_mag: f32 = raw_step_fx.hypot(raw_step_fy).max(1.0e-4);
-        let step_fx: f32 = raw_step_fx / step_cell_mag;
-        let step_fy: f32 = raw_step_fy / step_cell_mag;
-        let step_m: f32 = ((step_fx * dx_m).hypot(step_fy * dy_m)).max(1.0e-5);
-        let max_march: usize = fw.max(fh) + 4;
-        let max_fx_f: f32 = (fw.saturating_sub(1)) as f32;
-        let max_fy_f: f32 = (fh.saturating_sub(1)) as f32;
-        let tan_x: f32 = -up_y;
-        let tan_y: f32 = up_x;
-        for coord_y in 0..fh {
-            let row: usize = coord_y * fw;
-            for coord_x in 0..fw {
-                let idx: usize = row + coord_x;
-                let p0: f32 = phi[idx];
-                if p0 <= FLUID_ISO_LOW * 0.82 {
-                    continue;
-                }
-                if p0 <= FLUID_ISO_MID {
-                    surf_depth[idx] = 0.0;
-                    let gx_s: f32 = -grad_x[idx];
-                    let gy_s: f32 = -grad_y[idx];
-                    let g_len: f32 = gx_s.hypot(gy_s);
-                    if g_len > 1.0e-3 {
-                        let nx_u: f32 = gx_s / g_len;
-                        let ny_u: f32 = gy_s / g_len;
-                        let tan_comp: f32 = nx_u * tan_x + ny_u * tan_y;
-                        surf_nx[idx] = tan_x * tan_comp;
-                        surf_ny[idx] = tan_y * tan_comp;
-                    }
-                    continue;
-                }
-                let mut sx_prev: f32 = coord_x as f32;
-                let mut sy_prev: f32 = coord_y as f32;
-                let mut p_prev: f32 = p0;
-                let mut found_surface: bool = false;
-                let mut marched_m: f32 = 0.0;
-                let mut hit_sx: f32 = sx_prev;
-                let mut hit_sy: f32 = sy_prev;
-                for step_i in 1..=max_march {
-                    let sx_cur: f32 = sx_prev + step_fx;
-                    let sy_cur: f32 = sy_prev + step_fy;
-                    let out_x: bool = sx_cur < 0.0 || sx_cur > max_fx_f;
-                    let out_y: bool = sy_cur < 0.0 || sy_cur > max_fy_f;
-                    if out_x || out_y {
-                        marched_m = (step_i as f32) * step_m;
-                        hit_sx = sx_cur.clamp(0.0, max_fx_f);
-                        hit_sy = sy_cur.clamp(0.0, max_fy_f);
-                        break;
-                    }
-                    let p_cur: f32 = Self::sample_bilinear(phi, fw, fh, sx_cur, sy_cur);
-                    if p_cur <= FLUID_ISO_MID {
-                        let frac: f32 = ((p_prev - FLUID_ISO_MID) / (p_prev - p_cur).max(1.0e-4))
-                            .clamp(0.0, 1.0);
-                        marched_m = (((step_i - 1) as f32) + frac) * step_m;
-                        hit_sx = sx_prev + step_fx * frac;
-                        hit_sy = sy_prev + step_fy * frac;
-                        found_surface = true;
-                        break;
-                    }
-                    sx_prev = sx_cur;
-                    sy_prev = sy_cur;
-                    p_prev = p_cur;
-                }
-                surf_depth[idx] = marched_m;
-                if found_surface {
-                    let gx_s: f32 = -Self::sample_bilinear(grad_x, fw, fh, hit_sx, hit_sy);
-                    let gy_s: f32 = -Self::sample_bilinear(grad_y, fw, fh, hit_sx, hit_sy);
-                    let g_len: f32 = gx_s.hypot(gy_s);
-                    if g_len > 1.0e-3 {
-                        let nx_u: f32 = gx_s / g_len;
-                        let ny_u: f32 = gy_s / g_len;
-                        let tan_comp: f32 = nx_u * tan_x + ny_u * tan_y;
-                        let cleaned_tan: f32 = if tan_comp.abs() < 0.008 {
-                            0.0
-                        } else {
-                            tan_comp
-                        };
-                        surf_nx[idx] = tan_x * cleaned_tan;
-                        surf_ny[idx] = tan_y * cleaned_tan;
-                    }
-                }
-            }
-        }
-        Self::blur_field_separable(surf_nx, phi_tmp, fw, fh);
-        Self::blur_field_separable(surf_ny, phi_tmp, fw, fh);
-        for sample_y in 0..fh {
-            let ym: usize = sample_y.saturating_sub(1) * fw;
-            let y0: usize = sample_y * fw;
-            let yp: usize = (sample_y + 1).min(fh - 1) * fw;
-            for sample_x in 0..fw {
-                let xm: usize = sample_x.saturating_sub(1);
-                let xp: usize = (sample_x + 1).min(fw - 1);
-                let idx: usize = y0 + sample_x;
-                if phi[idx] <= FLUID_ISO_LOW * 0.85 {
-                    caustic[idx] = 0.0;
-                    continue;
-                }
-                let dnx_dx: f32 = (surf_nx[y0 + xp] - surf_nx[y0 + xm]) * 0.5;
-                let dny_dy: f32 = (surf_ny[yp + sample_x] - surf_ny[ym + sample_x]) * 0.5;
-                let conv: f32 = (-(dnx_dx + dny_dy) * 5.2).max(0.0);
-                let flow_mag: f32 = flow_u[idx].hypot(flow_v[idx]);
-                let slope_mag: f32 = surf_nx[idx].hypot(surf_ny[idx]);
-                caustic[idx] = (conv + slope_mag * 0.65 + flow_mag * 0.18).clamp(0.0, 1.25);
-            }
-        }
-        Self::blur_field_separable(caustic, phi_tmp, fw, fh);
+        let avg_speed: f32 = if count > 0 {
+            speed_acc / (count as f32)
+        } else {
+            0.0
+        };
+        let avg_y: f32 = if count > 0 {
+            y_acc / (count as f32)
+        } else {
+            0.75
+        };
+        let agitation: f32 = (1.0 + avg_speed * 1.85).clamp(1.0, 2.35);
+        let fill_shift: f32 = ((avg_y - 0.74) * 0.14).clamp(-0.04, 0.04);
+        (agitation, fill_shift, max_wake > 0.06)
     }
 
-    /// Stamps crisp translucent rising underwater micro-bubbles within the aquarium interior cavity.
+    /// Projects a single world-space origami boat vertex onto rolled viewport pixel space `(sx, sy, depth)`.
     ///
     /// # Arguments
     ///
-    /// - `&FluidSimSnapshot` - Interpolated simulation snapshot containing active bubbles.
-    /// - `usize` - Framebuffer width in pixels.
-    /// - `usize` - Framebuffer height in pixels.
-    /// - `&mut [u8]` - Destination RGBA8 framebuffer slice.
-    fn stamp_rising_bubbles(
-        snapshot: &FluidSimSnapshot,
-        out_w: usize,
-        out_h: usize,
-        rgba: &mut [u8],
-    ) {
-        let bub_cnt: usize = snapshot.get_bubble_count().min(FLUID_MAX_BUBBLES);
-        if bub_cnt == 0 {
-            return;
+    /// - `[f32; 3]` - World-space vertex position `[wx, wy, wz]`.
+    /// - `(f32, f32)` - Camera horizon roll `(roll_cos, roll_sin)`.
+    /// - `(f32, f32, f32, f32)` - Viewport metrics `(aspect, horizon_v, out_w_f, out_h_f)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32)` - Projected screen `(sx, sy_px, camera_depth)`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    fn project_boat_point(
+        world: [f32; 3],
+        roll_cs: (f32, f32),
+        viewport: (f32, f32, f32, f32),
+    ) -> (f32, f32, f32) {
+        let (roll_cos, roll_sin): (f32, f32) = roll_cs;
+        let (aspect, horizon_v, out_w_f, out_h_f): (f32, f32, f32, f32) = viewport;
+        let cz: f32 = world[2].max(0.35);
+        let rx_p: f32 = world[0] * (OCEAN_CAMERA_FOCAL / cz);
+        let ry_p: f32 = (world[1] - OCEAN_CAMERA_HEIGHT_M) * (OCEAN_CAMERA_FOCAL / cz);
+        let raw_dx: f32 = rx_p * roll_cos - ry_p * roll_sin;
+        let raw_dy: f32 = rx_p * roll_sin + ry_p * roll_cos;
+        let sx: f32 = (0.5 + raw_dx / (2.0 * aspect)) * out_w_f;
+        let sy_px: f32 = (horizon_v - raw_dy * 0.5) * out_h_f;
+        (sx, sy_px, cz)
+    }
+
+    /// Projects the 3D origami paper boat onto viewport coordinates `(out_w, out_h)` with live wave-coupled heave, pitch, roll, backlit translucency, and camera roll alignment.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize)` - Output viewport `(out_w, out_h)` in pixels.
+    /// - `(f32, f32, f32)` - `(sim_time, wave_agitation, horizon_v)`.
+    /// - `(f32, f32)` - Active camera horizon `(roll_cos, roll_sin)`.
+    /// - `[f32; 3]` - Normalized 3D sun direction `[lx, ly, lz]`.
+    /// - `(f32, f32)` - Optional PBF sway `(sway_x, sway_angle)` derived from the buoyant body and tilt.
+    /// - `&[f32; 8]` - Precomputed temporal wave phases `sim_time * speed[i]`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32, [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT])` - `(boat_sx, boat_wl_y, boat_depth_m, boat_bbox, projected_tris)`.
+    fn project_origami_boat(
+        dims: (usize, usize),
+        ocean_state: (f32, f32, f32),
+        roll_cs: (f32, f32),
+        sun_dir: [f32; 3],
+        sway: (f32, f32),
+        wave_phases: &[f32; 8],
+    ) -> (f32, f32, f32, [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT]) {
+        let (out_w, out_h): (usize, usize) = dims;
+        let (sim_time, agitation, horizon_v): (f32, f32, f32) = ocean_state;
+        let (_roll_cos, roll_sin): (f32, f32) = roll_cs;
+        let (sway_x, sway_angle): (f32, f32) = sway;
+        let out_w_f: f32 = out_w.max(1) as f32;
+        let out_h_f: f32 = out_h.max(1) as f32;
+        let aspect: f32 = (out_w_f / out_h_f).clamp(0.55, 2.25);
+        let boat_z: f32 = 6.15;
+        let roll_abs: f32 = roll_sin.abs();
+        let roll_pos_fit: f32 = 1.0 - 0.56 * roll_abs;
+        let roll_scale_fit: f32 = 1.0 - 0.22 * roll_abs;
+        let boat_x: f32 = (1.38 * (aspect / 1.33).clamp(0.42, 1.25)) * roll_pos_fit + sway_x * 0.40;
+        let boat_scale: f32 = 1.34 * (aspect / 1.33).clamp(0.70, 1.06) * roll_scale_fit;
+        let wave_at_boat: [f32; 4] =
+            eval_ocean_waves(boat_x, boat_z, wave_phases, agitation, 0.01, 4);
+        let boat_y: f32 = wave_at_boat[0] * 0.78 + 0.04;
+        let yaw_rad: f32 =
+            -(FRAC_PI_3 * 0.325) + (sim_time * 0.42).sin() * 0.035 + sway_angle * 0.14;
+        let roll_boat: f32 = (wave_at_boat[1] * 0.48 + sway_angle * 0.24).clamp(-0.34, 0.34);
+        let pitch_boat: f32 = (-wave_at_boat[2] * 0.44).clamp(-0.28, 0.28);
+        let (sy, cy): (f32, f32) = yaw_rad.sin_cos();
+        let (sr, cr): (f32, f32) = roll_boat.sin_cos();
+        let (sp, cp): (f32, f32) = pitch_boat.sin_cos();
+        let proj_vp: (f32, f32, f32, f32) = (aspect, horizon_v, out_w_f, out_h_f);
+        let mut world_verts: [[f32; 3]; BOAT_VERT_COUNT] = [[0.0; 3]; BOAT_VERT_COUNT];
+        let mut screen_verts: [(f32, f32, f32); BOAT_VERT_COUNT] =
+            [(0.0, 0.0, 1.0); BOAT_VERT_COUNT];
+        for (idx, local) in BOAT_LOCAL_VERTS.iter().enumerate() {
+            let lx: f32 = local[0] * boat_scale;
+            let ly: f32 = local[1] * boat_scale;
+            let lz: f32 = local[2] * boat_scale;
+            let x1: f32 = lx * cr - ly * sr;
+            let y1: f32 = lx * sr + ly * cr;
+            let z1: f32 = lz;
+            let y2: f32 = y1 * cp - z1 * sp;
+            let z2: f32 = y1 * sp + z1 * cp;
+            let x2: f32 = x1;
+            let wx: f32 = x2 * cy - z2 * sy + boat_x;
+            let wy: f32 = y2 + boat_y;
+            let wz: f32 = x2 * sy + z2 * cy + boat_z;
+            world_verts[idx] = [wx, wy, wz];
+            screen_verts[idx] = Self::project_boat_point([wx, wy, wz], roll_cs, proj_vp);
         }
-        let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
-        let vh: f32 = snapshot.get_vessel_height_m().max(1.0e-4);
-        let out_w_f: f32 = out_w as f32;
-        let out_h_f: f32 = out_h as f32;
-        let inner_x0: f32 = AQUARIUM_INNER_U0 * out_w_f;
-        let inner_y0: f32 = AQUARIUM_INNER_V0 * out_h_f;
-        let inner_w: f32 = (AQUARIUM_INNER_U1 - AQUARIUM_INNER_U0) * out_w_f;
-        let inner_h: f32 = (AQUARIUM_INNER_V1 - AQUARIUM_INNER_V0) * out_h_f;
-        let px_per_m_x: f32 = inner_w / vw;
-        let px_per_m_y: f32 = inner_h / vh;
-        let px_per_m: f32 = px_per_m_x.min(px_per_m_y);
-        let min_x: i32 = (inner_x0.ceil() as i32).max(2);
-        let max_x: i32 = ((inner_x0 + inner_w).floor() as i32).min((out_w as i32) - 2);
-        let min_y: i32 = (inner_y0.ceil() as i32).max(2);
-        let max_y: i32 = ((inner_y0 + inner_h).floor() as i32).min((out_h as i32) - 2);
-        for bub in snapshot.get_bubbles().iter().take(bub_cnt) {
-            let fade: f32 = (1.0 - bub.get_age() / bub.get_lifetime().max(0.05)).clamp(0.0, 1.0);
-            if fade <= 0.04 {
+        let (boat_sx, boat_wl_y, _): (f32, f32, f32) =
+            Self::project_boat_point([boat_x, boat_y + 0.03, boat_z], roll_cs, proj_vp);
+        let mut projected: [ProjectedBoatTri; BOAT_TRI_COUNT] =
+            [ProjectedBoatTri::default(); BOAT_TRI_COUNT];
+        let mut min_bx: f32 = out_w_f;
+        let mut max_bx: f32 = 0.0;
+        let mut min_by: f32 = out_h_f;
+        let mut max_by: f32 = 0.0;
+        for (tri_slot, &(i0, i1, i2, facet_kind)) in BOAT_TRIANGLES.iter().enumerate() {
+            let p0: [f32; 3] = world_verts[i0];
+            let p1: [f32; 3] = world_verts[i1];
+            let p2: [f32; 3] = world_verts[i2];
+            let s0: (f32, f32, f32) = screen_verts[i0];
+            let s1: (f32, f32, f32) = screen_verts[i1];
+            let s2: (f32, f32, f32) = screen_verts[i2];
+            let area: f32 = edge_cross_2d(s0.0, s0.1, s1.0, s1.1, s2.0, s2.1);
+            if area.abs() < 0.25 {
                 continue;
             }
-            let cx: f32 = inner_x0 + bub.get_x() * px_per_m_x;
-            let cy: f32 = inner_y0 + bub.get_y() * px_per_m_y;
-            let rad_px: f32 = (bub.get_radius() * px_per_m).clamp(1.5, 5.0);
-            let ir: i32 = (rad_px + 1.5).ceil() as i32;
-            let x0: i32 = ((cx as i32) - ir).max(min_x);
-            let x1: i32 = ((cx as i32) + ir).min(max_x);
-            let y0: i32 = ((cy as i32) - ir).max(min_y);
-            let y1: i32 = ((cy as i32) + ir).min(max_y);
-            let inv_r: f32 = 1.0 / rad_px;
-            let foam_f: f32 = bub.get_foam_factor();
-            for py in y0..=y1 {
-                let dy: f32 = ((py as f32) + 0.5 - cy) * inv_r;
-                let dy2: f32 = dy * dy;
-                if dy2 >= 1.2 {
-                    continue;
-                }
-                let row: usize = (py as usize) * out_w * 4;
-                for px in x0..=x1 {
-                    let dx: f32 = ((px as f32) + 0.5 - cx) * inv_r;
-                    let d2: f32 = dx * dx + dy2;
-                    if d2 >= 1.05 {
-                        continue;
-                    }
-                    let dist: f32 = d2.sqrt();
-                    let edge: f32 = 1.0 - fluid_smoothstep(0.75, 1.02, dist);
-                    let ring: f32 = fluid_smoothstep(0.45, 0.85, dist) * edge;
-                    let spec_dx: f32 = dx + 0.36;
-                    let spec_dy: f32 = dy + 0.38;
-                    let spec: f32 = (1.0 - (spec_dx * spec_dx + spec_dy * spec_dy) * 3.8).max(0.0);
-                    let alpha: f32 = ((ring * 0.45 + spec * 0.82 + foam_f * edge * 0.40) * fade)
-                        .clamp(0.0, 0.88);
-                    if alpha <= 0.01 {
-                        continue;
-                    }
-                    let dst: usize = row + (px as usize) * 4;
-                    let inv_a: f32 = 1.0 - alpha;
-                    let tint_r: f32 = 220.0 + 35.0 * spec;
-                    let tint_g: f32 = 246.0 + 9.0 * spec;
-                    let tint_b: f32 = 255.0;
-                    rgba[dst] = ((rgba[dst] as f32) * inv_a + tint_r * alpha) as u8;
-                    rgba[dst + 1] = ((rgba[dst + 1] as f32) * inv_a + tint_g * alpha) as u8;
-                    rgba[dst + 2] = ((rgba[dst + 2] as f32) * inv_a + tint_b * alpha) as u8;
-                }
+            let e1x: f32 = p1[0] - p0[0];
+            let e1y: f32 = p1[1] - p0[1];
+            let e1z: f32 = p1[2] - p0[2];
+            let e2x: f32 = p2[0] - p0[0];
+            let e2y: f32 = p2[1] - p0[1];
+            let e2z: f32 = p2[2] - p0[2];
+            let mut nx: f32 = e1y * e2z - e1z * e2y;
+            let mut ny: f32 = e1z * e2x - e1x * e2z;
+            let mut nz: f32 = e1x * e2y - e1y * e2x;
+            let nlen: f32 = (nx * nx + ny * ny + nz * nz).sqrt().max(1.0e-5);
+            nx /= nlen;
+            ny /= nlen;
+            nz /= nlen;
+            let cen_x: f32 = (p0[0] + p1[0] + p2[0]) * (1.0 / 3.0);
+            let cen_y: f32 = (p0[1] + p1[1] + p2[1]) * (1.0 / 3.0) - OCEAN_CAMERA_HEIGHT_M;
+            let cen_z: f32 = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
+            let view_dot: f32 = nx * (-cen_x) + ny * (-cen_y) + nz * (-cen_z);
+            if view_dot < 0.0 {
+                nx = -nx;
+                ny = -ny;
+                nz = -nz;
             }
+            let ndl: f32 = nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2];
+            let diff_sun: f32 = (ndl * 0.62 + 0.38).clamp(0.14, 1.0);
+            let back_trans: f32 = (-ndl).max(0.0);
+            let paper_sss: f32 = back_trans * back_trans * 0.34;
+            let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
+            let facet_shade: f32 = match facet_kind {
+                0 => 1.08,
+                1 => 0.99,
+                2 => 1.15,
+                3 => 0.64,
+                4 => 0.84,
+                5 => 0.80,
+                6 => 0.92,
+                _ => 0.95,
+            };
+            let sun_r: f32 = 0.96 * diff_sun + paper_sss * 1.18;
+            let sun_g: f32 = 0.88 * diff_sun + paper_sss * 0.92;
+            let sun_b: f32 = 0.78 * diff_sun + paper_sss * 0.62;
+            let amb_r: f32 = 0.28 + 0.14 * sky_hemi;
+            let amb_g: f32 = 0.30 + 0.14 * sky_hemi;
+            let amb_b: f32 = 0.33 + 0.16 * sky_hemi;
+            let base_rgb: [f32; 3] = [
+                (0.95 * (sun_r * 0.78 + amb_r * 0.42)) * facet_shade,
+                (0.93 * (sun_g * 0.78 + amb_g * 0.42)) * facet_shade,
+                (0.91 * (sun_b * 0.78 + amb_b * 0.42)) * facet_shade,
+            ];
+            let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
+            let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);
+            let t_min_y: f32 = s0.1.min(s1.1).min(s2.1);
+            let t_max_y: f32 = s0.1.max(s1.1).max(s2.1);
+            min_bx = min_bx.min(t_min_x);
+            max_bx = max_bx.max(t_max_x);
+            min_by = min_by.min(t_min_y);
+            max_by = max_by.max(t_max_y);
+            let inv_e0: f32 = 1.0 / (s2.0 - s1.0).hypot(s2.1 - s1.1).max(1.0e-4);
+            let inv_e1: f32 = 1.0 / (s0.0 - s2.0).hypot(s0.1 - s2.1).max(1.0e-4);
+            let inv_e2: f32 = 1.0 / (s1.0 - s0.0).hypot(s1.1 - s0.1).max(1.0e-4);
+            projected[tri_slot] = ProjectedBoatTri {
+                sx: [s0.0, s1.0, s2.0],
+                sy: [s0.1, s1.1, s2.1],
+                depth: [s0.2, s1.2, s2.2],
+                local_y: [p0[1], p1[1], p2[1]],
+                inv_area: 1.0 / area,
+                edge_inv_len: [inv_e0, inv_e1, inv_e2],
+                area_sign: if area >= 0.0 { 1.0 } else { -1.0 },
+                base_rgb,
+                bbox: [t_min_x, t_max_x, t_min_y, t_max_y],
+                facet_kind,
+                valid: true,
+            };
         }
+        (
+            boat_sx,
+            boat_wl_y,
+            boat_z,
+            [min_bx, max_bx, min_by, max_by],
+            projected,
+        )
     }
 
     /// Renders `snapshot` directly into an existing RGBA8 byte buffer `rgba_out` sized `(width, height)` with zero steady-state heap allocations.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable optical liquid renderer.
     /// - `&FluidSimSnapshot` - Interpolated simulation snapshot.
     /// - `u32` - Output width in pixels.
     /// - `u32` - Output height in pixels.
@@ -638,62 +537,150 @@ impl LiquidOpticalRenderer {
         if rgba_out.len() != needed {
             rgba_out.resize(needed, 255);
         }
-        let fw: usize = (out_w / 3).clamp(FLUID_FIELD_MIN_DIM, FLUID_FIELD_MAX_W);
-        let fh: usize = (out_h / 3).clamp(FLUID_FIELD_MIN_DIM, FLUID_FIELD_MAX_H);
-        self.ensure_field_capacity(fw, fh);
-        self.build_optical_fields(snapshot);
+        let fw: usize = (out_w / 6).clamp(FLUID_FIELD_MIN_DIM, FLUID_FIELD_MAX_W);
+        let fh: usize = (out_h / 6).clamp(FLUID_FIELD_MIN_DIM, FLUID_FIELD_MAX_H);
+        let bloom_w: usize = out_w.div_ceil(4);
+        let bloom_h: usize = out_h.div_ceil(4);
+        self.ensure_buffers(fw, fh, out_w, out_h);
+        let (agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+            self.build_wake_fields(snapshot);
         let gx: f32 = snapshot.get_gravity_x();
         let gy: f32 = snapshot.get_gravity_y();
-        let g_mag: f32 = (gx * gx + gy * gy).sqrt();
-        let (up_x, up_y): (f32, f32) = if g_mag > 0.25 {
-            (-gx / g_mag, -gy / g_mag)
+        let g_mag: f32 = gx.hypot(gy);
+        let (roll_cos, roll_sin): (f32, f32) = if g_mag > 0.25 {
+            (gy / g_mag, gx / g_mag)
         } else {
-            (0.0, -1.0)
+            (1.0, 0.0)
         };
-        let b_cnt: usize = snapshot
-            .get_buoyant_body_count()
-            .min(FLUID_MAX_BUOYANT_BODIES);
-        let mut bodies_copy: [BuoyantBody; FLUID_MAX_BUOYANT_BODIES] =
-            [BuoyantBody::default(); FLUID_MAX_BUOYANT_BODIES];
-        bodies_copy[..b_cnt].copy_from_slice(&snapshot.get_buoyant_bodies()[..b_cnt]);
-        let min_px: f32 = (out_w.min(out_h)) as f32;
-        let params: FluidShadeParams = FluidShadeParams {
+        let sun_len: f32 = (OCEAN_SUN_RAW_X * OCEAN_SUN_RAW_X
+            + OCEAN_SUN_RAW_Y * OCEAN_SUN_RAW_Y
+            + OCEAN_SUN_RAW_Z * OCEAN_SUN_RAW_Z)
+            .sqrt();
+        let sun_dir: [f32; 3] = [
+            OCEAN_SUN_RAW_X / sun_len,
+            OCEAN_SUN_RAW_Y / sun_len,
+            OCEAN_SUN_RAW_Z / sun_len,
+        ];
+        let sim_time: f32 = snapshot.get_sim_time_secs();
+        self.ensure_sky_luts(sun_dir, sim_time);
+        let mut wave_time_phases: [f32; 8] = [0.0; 8];
+        for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
+            wave_time_phases[slot] = sim_time * wave[4];
+        }
+        let horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
+        let (sway_x, sway_angle): (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
+            let lead: BuoyantBody = snapshot.get_buoyant_bodies()[0];
+            let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
+            (
+                (lead.get_x() / vw - 0.5) * 1.4,
+                lead.get_angle().clamp(-0.6, 0.6),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let (boat_sx, boat_wl_y, _, boat_bbox, boat_tris): (
+            f32,
+            f32,
+            f32,
+            [f32; 4],
+            [ProjectedBoatTri; BOAT_TRI_COUNT],
+        ) = Self::project_origami_boat(
+            (out_w, out_h),
+            (sim_time, agitation, horizon_v),
+            (roll_cos, roll_sin),
+            sun_dir,
+            (sway_x, sway_angle),
+            &wave_time_phases,
+        );
+        let params: OceanShadeParams = OceanShadeParams {
             out_w,
             out_h,
             field_w: fw,
             field_h: fh,
-            vessel_w: snapshot.get_vessel_width_m().max(1.0e-4),
-            vessel_h: snapshot.get_vessel_height_m().max(1.0e-4),
-            up_x,
-            up_y,
-            corner_px: (min_px * FLUID_CORNER_RADIUS_RATIO).clamp(8.0, 22.0),
-            body_count: b_cnt,
-            bodies: bodies_copy,
+            sim_time,
+            wave_agitation: agitation,
+            horizon_v,
+            roll_cos,
+            roll_sin,
+            sun_dir,
+            boat_screen_x: boat_sx,
+            boat_waterline_y: boat_wl_y,
+            boat_bbox,
+            boat_tris,
+            wave_time_phases,
+            has_active_wake,
         };
-        let fields: FluidFieldViews<'_> = FluidFieldViews {
-            phi: self.get_phi().as_slice(),
-            flow_u: self.get_flow_u().as_slice(),
-            flow_v: self.get_flow_v().as_slice(),
-            foam: self.get_foam().as_slice(),
-            grad_x: self.get_grad_x().as_slice(),
-            grad_y: self.get_grad_y().as_slice(),
-            surf_depth: self.get_surf_depth().as_slice(),
-            surf_nx: self.get_surf_nx().as_slice(),
-            surf_ny: self.get_surf_ny().as_slice(),
-            caustic: self.get_caustic().as_slice(),
+        let Self {
+            flow_u,
+            flow_v,
+            foam,
+            hdr_rgb,
+            bloom_a,
+            bloom_b,
+            sky_lut,
+            refl_lut,
+            aces_lut,
+            ..
+        } = self;
+        let wake: FluidWakeViews<'_> = FluidWakeViews {
+            flow_u: flow_u.as_slice(),
+            flow_v: flow_v.as_slice(),
+            foam: foam.as_slice(),
+            sky_lut: sky_lut.as_slice(),
+            refl_lut: refl_lut.as_slice(),
         };
-        let dst_ptr: usize = rgba_out.as_mut_ptr() as usize;
-        let row_stride: usize = out_w * 4;
+        let hdr_ptr: usize = hdr_rgb.as_mut_ptr() as usize;
+        let bloom_ptr: usize = bloom_a.as_mut_ptr() as usize;
+        let hdr_stride: usize = out_w * 3;
         parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |y0: usize, y1: usize| {
-            let base: *mut u8 = dst_ptr as *mut u8;
+            let hdr_base: *mut f32 = hdr_ptr as *mut f32;
+            let bloom_base: *mut [f32; 3] = bloom_ptr as *mut [f32; 3];
             for pos_y in y0..y1 {
-                // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint scanline bands within `rgba_out`.
-                let row_slice: &mut [u8] =
-                    unsafe { from_raw_parts_mut(base.add(pos_y * row_stride), row_stride) };
-                shade_fluid_scanline(&params, &fields, pos_y, row_slice);
+                // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint scanlines within `hdr_rgb`.
+                let hdr_row: &mut [f32] =
+                    unsafe { from_raw_parts_mut(hdr_base.add(pos_y * hdr_stride), hdr_stride) };
+                let bloom_row: Option<&mut [[f32; 3]]> = if (pos_y & 3) == 0 {
+                    let by: usize = pos_y >> 2;
+                    if by < bloom_h {
+                        // SAFETY: `(pos_y & 3) == 0` maps each bloom row index `by` uniquely to a single scanline `pos_y`.
+                        Some(unsafe { from_raw_parts_mut(bloom_base.add(by * bloom_w), bloom_w) })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                shade_ocean_scanline(&params, &wake, pos_y, hdr_row, bloom_row);
             }
         });
-        Self::stamp_rising_bubbles(snapshot, out_w, out_h, rgba_out.as_mut_slice());
+        blur_ocean_bloom(
+            bloom_w,
+            bloom_h,
+            bloom_a.as_mut_slice(),
+            bloom_b.as_mut_slice(),
+        );
+        let hdr_slice: &[f32] = hdr_rgb.as_slice();
+        let bloom_slice: &[[f32; 3]] = bloom_a.as_slice();
+        let aces_slice: &[u8] = aces_lut.as_slice();
+        let rgba_ptr: usize = rgba_out.as_mut_ptr() as usize;
+        let rgba_stride: usize = out_w * 4;
+        parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |y0: usize, y1: usize| {
+            let rgba_base: *mut u8 = rgba_ptr as *mut u8;
+            for pos_y in y0..y1 {
+                let hdr_row: &[f32] = &hdr_slice[(pos_y * hdr_stride)..((pos_y + 1) * hdr_stride)];
+                // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint RGBA8 scanlines.
+                let rgba_row: &mut [u8] =
+                    unsafe { from_raw_parts_mut(rgba_base.add(pos_y * rgba_stride), rgba_stride) };
+                tonemap_ocean_scanline(
+                    (out_w, out_h, bloom_w, bloom_h),
+                    pos_y,
+                    hdr_row,
+                    bloom_slice,
+                    aces_slice,
+                    rgba_row,
+                );
+            }
+        });
         self.set_last_width(out_w as u32);
         self.set_last_height(out_h as u32);
         (out_w as u32, out_h as u32)
@@ -703,7 +690,6 @@ impl LiquidOpticalRenderer {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable optical liquid renderer.
     /// - `&FluidSimSnapshot` - Interpolated simulation snapshot.
     /// - `u32` - Target viewport width in logical pixels.
     /// - `u32` - Target viewport height in logical pixels.

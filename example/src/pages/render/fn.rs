@@ -601,6 +601,145 @@ pub(crate) fn mount_render_damage_card(
     (card, damage_canvas_id)
 }
 
+/// Mounts the GPU Shader Precompilation & PSO Cache inspector card displaying live cold vs warm compile latency across all 4 built-in shaders.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted shader precompilation card node.
+pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
+    let initial_report: Option<ShaderPrecompileReport> = shader_precompile_status();
+    let report_sig: Signal<Option<ShaderPrecompileReport>> = Signal::new(initial_report);
+    let summary_text = move || -> String {
+        if let Some(report) = report_sig.get() {
+            report.summary_line()
+        } else if is_shader_precompile_in_flight() {
+            "Compiling GPU shader pipelines on background worker thread...".to_string()
+        } else {
+            RENDER_SHADER_STATUS_PENDING.to_string()
+        }
+    };
+    let archive_text = move || -> String {
+        if let Some(report) = report_sig.get() {
+            let archive_label: &str = if report.get_binary_archive_hit() {
+                "Disk Archive Hit"
+            } else if report.get_binary_archive_enabled() {
+                "Disk Archive Written"
+            } else {
+                "Process PSO Cache"
+            };
+            format!(
+                "Backend: {:?} · Hardware PSOs: {}/{} · Cache: {archive_label}",
+                report.get_backend(),
+                report.get_hardware_compiled_programs(),
+                report.get_total_programs(),
+            )
+        } else {
+            format!(
+                "Target Backend: {:?} · Registered Shaders: {} (UI, Blur, 3D PBR, Ocean)",
+                default_native_gpu_backend(),
+                ShaderProgramId::all().len(),
+            )
+        }
+    };
+    let entries_text = move || -> String {
+        if let Some(report) = report_sig.get() {
+            let mut lines: Vec<String> = Vec::with_capacity(report.get_entries().len());
+            for entry in report.get_entries().iter() {
+                let compile_ms: f64 = (entry.get_compile_time_us() as f64) / 1000.0;
+                let short_name: &str = match entry.get_program() {
+                    ShaderProgramId::UiUber => "UI Uber",
+                    ShaderProgramId::BackdropBlur => "BackdropBlur",
+                    ShaderProgramId::Engine3dPbr => "3D PBR",
+                    ShaderProgramId::FluidOceanOptical => "Fluid Ocean",
+                };
+                lines.push(format!(
+                    "{short_name} [{}] · {} ({compile_ms:.2}ms)",
+                    entry.get_language(),
+                    entry.get_state().label(),
+                ));
+            }
+            lines.join("\n")
+        } else {
+            "UI Uber · Dual-Kawase Blur · 3D Engine PBR · Fluid Ocean Optical".to_string()
+        }
+    };
+    let on_precompile_now = move |_: &UiEvent| {
+        let report: ShaderPrecompileReport = precompile_shaders(default_native_gpu_backend());
+        let _: bool = report_sig.set(Some(report));
+    };
+    let on_warmup_async = move |_: &UiEvent| {
+        precompile_shaders_async(default_native_gpu_backend());
+        let status: Option<ShaderPrecompileReport> = shader_precompile_status();
+        if status.is_some() {
+            let _: bool = report_sig.set(status);
+        }
+    };
+    let primary_mono_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.5)
+            FontFamily::Monospace
+            FontWeight::SemiBold
+            TextColor(live.get_palette().get_primary())
+        }
+    };
+    let muted_mono_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(11.5)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let card_col_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Gap(SPACE_SM)
+    };
+    view! {
+        EuvCard {
+            title: RENDER_SHADER_CARD_TITLE.to_string()
+            tokens: tokens
+            subtitle: RENDER_SHADER_CARD_SUB
+            column {
+                style: card_col_style
+                text {
+                    bind_style: primary_mono_style
+                    { summary_text }
+                }
+                text {
+                    bind_style: muted_mono_style
+                    { archive_text }
+                }
+                text {
+                    bind_style: muted_mono_style
+                    { entries_text }
+                }
+                EuvActionRow {
+                    EuvButton {
+                        label: RENDER_BTN_PRECOMPILE_SHADERS.to_string()
+                        tokens: tokens
+                        small()
+                        on_click: on_precompile_now
+                    }
+                    EuvButton {
+                        label: RENDER_BTN_WARMUP_ASYNC.to_string()
+                        tokens: tokens
+                        outline()
+                        small()
+                        on_click: on_warmup_async
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Mounts the Rendering & GPU Effects studio page with strictly widget-scoped controls.
 ///
 /// # Arguments
@@ -744,6 +883,7 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             }
         }
     };
+    let shader_cache_card: NodeId = mount_render_shader_cache_card(tokens);
     let column_secondary_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_MD)
@@ -763,6 +903,7 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         column {
             style: column_style
             { vector_card }
+            { shader_cache_card }
             { effects_grid }
         }
     };

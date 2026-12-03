@@ -45,3 +45,11 @@ pub(crate) static WINDOWS_D3D12_CACHE: OnceLock<WindowsD3d12ProbeCache> = OnceLo
 /// Process-wide cached Linux / Android Vulkan ICD loader handle and probe result.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) static VULKAN_PROBE_CACHE: OnceLock<VulkanProbeCache> = OnceLock::new();
+
+/// Process-wide warm cache of precompiled GPU shader pipeline reports keyed by `GraphicsBackend`.
+pub(crate) static SHADER_PRECOMPILE_CACHE: OnceLock<
+    Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>>,
+> = OnceLock::new();
+
+/// Guard flag preventing duplicate concurrent background shader precompilation worker threads.
+pub(crate) static SHADER_PRECOMPILE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);

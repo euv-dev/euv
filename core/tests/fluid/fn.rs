@@ -415,3 +415,69 @@ fn fluid_optical_renderer_scales_crisply_on_hidpi_viewports() {
     let w_3x: u32 = scene_3x.stats().get_render_width();
     assert!(w_3x > w_1x, "expected 3x render width {w_3x} > 1x {w_1x}");
 }
+
+#[test]
+fn fluid_ocean_renders_blazing_sun_glitter_and_origami_paper_boat() {
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..20_usize {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("ocean scene frame");
+    let rw: usize = lease.get_width() as usize;
+    let rh: usize = lease.get_height() as usize;
+    let pixels: &[u8] = lease.as_slice();
+    let mut sun_peak_luma: u8 = 0;
+    for py in (rh * 36 / 100)..(rh * 56 / 100) {
+        for px in (rw * 32 / 100)..(rw * 48 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let luma: u8 = ((pixels[idx] as u16 * 77
+                + pixels[idx + 1] as u16 * 150
+                + pixels[idx + 2] as u16 * 29)
+                >> 8) as u8;
+            if luma > sun_peak_luma {
+                sun_peak_luma = luma;
+            }
+        }
+    }
+    let mut glitter_pixels: usize = 0;
+    for py in (rh * 58 / 100)..(rh * 95 / 100) {
+        for px in (rw * 25 / 100)..(rw * 55 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let luma: u16 = (pixels[idx] as u16 * 77
+                + pixels[idx + 1] as u16 * 150
+                + pixels[idx + 2] as u16 * 29)
+                >> 8;
+            if luma >= 205 {
+                glitter_pixels += 1;
+            }
+        }
+    }
+    let mut boat_paper_pixels: usize = 0;
+    for py in (rh * 48 / 100)..(rh * 76 / 100) {
+        for px in (rw * 50 / 100)..(rw * 82 / 100) {
+            let idx: usize = (py * rw + px) * 4;
+            let r_ch: u8 = pixels[idx];
+            let g_ch: u8 = pixels[idx + 1];
+            let b_ch: u8 = pixels[idx + 2];
+            if r_ch >= 145 && g_ch >= 140 && b_ch >= 130 && r_ch >= b_ch {
+                boat_paper_pixels += 1;
+            }
+        }
+    }
+    lease.release_now();
+    assert!(
+        sun_peak_luma >= 235,
+        "expected bright sunset sun peak, got {sun_peak_luma}"
+    );
+    assert!(
+        glitter_pixels >= 80,
+        "expected sparkling sun glitter ribbons, got {glitter_pixels}"
+    );
+    assert!(
+        boat_paper_pixels >= 400,
+        "expected visible 3D origami paper boat, got {boat_paper_pixels}"
+    );
+}

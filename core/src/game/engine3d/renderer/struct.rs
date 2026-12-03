@@ -486,6 +486,8 @@ pub(crate) struct ShadeBandInputs<'a> {
     pub(crate) wide_denoised_probes: &'a RtProbeGridSoa,
     /// Whether bilateral 3x3 probe denoising is active during row streaming (`gw <= 256`).
     pub(crate) denoise_probes: bool,
+    /// Whether GI/AO channels require 3x3 bilateral denoising (`true` for `FullPathTracedGi`, `false` for analytic clustered local lights).
+    pub(crate) denoise_gi_channels: bool,
     /// Static world BVH4/BVH8 acceleration structure.
     pub(crate) static_bvh: &'a Bvh3D,
     /// Active object-space dynamic raytracing instances.
@@ -543,8 +545,10 @@ pub(crate) struct DeferredFrameContext {
     pub(crate) sun: DirectionalLight3D,
     /// Precomputed safe reciprocal sun direction for fast shadow BVH traversal.
     pub(crate) inv_sun_dir: Vec3,
-    /// Precomputed 2x2 soft-shadow jittered `(dir, inv_dir)` ray table hoisted once per frame.
-    pub(crate) soft_shadow_rays: [(Vec3, Vec3); 4],
+    /// Precomputed 16-tap Vogel-disk blue-noise soft-shadow `(dir, inv_dir)` ray table hoisted once per frame.
+    pub(crate) soft_shadow_rays: [(Vec3, Vec3); 16],
+    /// Monotonic frame index driving deterministic blue-noise temporal rotation across TSR/TAA frames.
+    pub(crate) frame_index: usize,
     /// Active ray-tracing quality tier.
     pub(crate) raytrace_mode: RayTracingMode,
     /// Maximum reflection/GI bounce depth (`0..=3`).
@@ -561,6 +565,105 @@ pub(crate) struct DeferredFrameContext {
     pub(crate) has_clustered_lights: bool,
     /// Monotonic frame generation tag for per-thread probe denoise scratch cache invalidation.
     pub(crate) probe_frame_generation: u64,
+}
+
+/// Per-chunk reusable scratch buffers eliminating heap allocations in the 8-way parallel geometry front-end.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GeomChunkScratch {
+    /// Per-chunk precomputed GGX shading triangle records.
+    pub(crate) shaded_tris: Vec<GShadeTri>,
+    /// Per-chunk precomputed screen-space rasterization setup records.
+    pub(crate) raster_tris: Vec<RasterTri2D>,
+    /// Per-chunk transformed vertex scratch `(clip_pos, world_pos)`.
+    pub(crate) projected_verts: Vec<([f32; 4], Vec3)>,
+    /// Per-chunk visible meshlet triangle ranges.
+    pub(crate) cluster_ranges: Vec<(usize, usize)>,
+    /// Per-chunk visible object count.
+    pub(crate) visible_objects: usize,
+    /// Per-chunk Hi-Z occluded object count.
+    pub(crate) hiz_culled_objects: usize,
+    /// Per-chunk simplified LOD object count.
+    pub(crate) lod_simplified_objects: usize,
+    /// Per-chunk drawn meshlet count.
+    pub(crate) meshlets_drawn: usize,
+    /// Per-chunk culled meshlet count.
+    pub(crate) meshlets_culled: usize,
+    /// Per-chunk unique mesh IDs for instanced batch telemetry.
+    pub(crate) mesh_ids: Vec<usize>,
+}
+
+/// Shared read-only scene, frustum, Hi-Z, and lighting state passed to per-object geometry front-end projection.
+pub(crate) struct GeomPassContext<'a> {
+    /// All scene objects in the world.
+    pub(crate) objects: &'a [SceneObject3D],
+    /// Mesh LOD chain library indexed by `mesh_id`.
+    pub(crate) mesh_lib: &'a [MeshLodChain],
+    /// Conservative Hi-Z depth pyramid for occlusion queries.
+    pub(crate) hiz_pyramid: &'a HiZPyramid,
+    /// Flags marking near pre-pass occluders (`1` = stamped occluder).
+    pub(crate) hiz_occluder_flags: &'a [u8],
+    /// Active view frustum planes.
+    pub(crate) frustum: Frustum3D,
+    /// Current frame view-projection matrix.
+    pub(crate) view_proj: Mat4,
+    /// Camera world-space position.
+    pub(crate) cam_pos: Vec3,
+    /// Normalized directional sun vector.
+    pub(crate) sun_dir: Vec3,
+    /// Linear HDR horizon sky color.
+    pub(crate) sky_horizon: Vec3,
+    /// Linear HDR zenith sky color.
+    pub(crate) sky_zenith: Vec3,
+    /// Vertical projection focal length in pixels.
+    pub(crate) focal_px: f32,
+    /// LOD distance bias multiplier.
+    pub(crate) lod_bias: f32,
+    /// Clamped near clip plane distance.
+    pub(crate) near_plane: f32,
+    /// Render viewport width in pixels as `f32`.
+    pub(crate) w_f: f32,
+    /// Render viewport height in pixels as `f32`.
+    pub(crate) h_f: f32,
+    /// Maximum valid pixel X coordinate (`width - 1`).
+    pub(crate) w_max_i: i32,
+    /// Maximum valid pixel Y coordinate (`height - 1`).
+    pub(crate) h_max_i: i32,
+    /// Subpixel temporal jitter X in pixels.
+    pub(crate) jitter_x: f32,
+    /// Subpixel temporal jitter Y in pixels.
+    pub(crate) jitter_y: f32,
+    /// Whether frustum and meshlet culling are active.
+    pub(crate) frustum_on: bool,
+    /// Whether Hi-Z occlusion culling is active.
+    pub(crate) hiz_active: bool,
+    /// Whether ray-traced reflections are enabled.
+    pub(crate) use_rt_refl: bool,
+}
+
+/// Writable per-pass or per-chunk geometry buffers and counters updated by `process_visible_object_geom`.
+pub(crate) struct GeomPassOut<'a> {
+    /// Destination precomputed GGX triangle shading list.
+    pub(crate) shaded_tris: &'a mut Vec<GShadeTri>,
+    /// Destination 2D screen-space raster setup list.
+    pub(crate) raster_tris: &'a mut Vec<RasterTri2D>,
+    /// Reusable per-object transformed vertex buffer.
+    pub(crate) projected_verts: &'a mut Vec<([f32; 4], Vec3)>,
+    /// Reusable per-object visible meshlet triangle ranges.
+    pub(crate) cluster_ranges: &'a mut Vec<(usize, usize)>,
+    /// Optional mesh ID accumulator for parallel chunks (`None` when writing directly to `unique_meshes`).
+    pub(crate) mesh_ids: Option<&'a mut Vec<usize>>,
+    /// Optional direct unique mesh set for sequential processing.
+    pub(crate) unique_meshes: Option<&'a mut HashSet<usize>>,
+    /// Visible object count accumulator.
+    pub(crate) visible_objects: usize,
+    /// Hi-Z occluded object count accumulator.
+    pub(crate) hiz_culled_objects: usize,
+    /// Simplified LOD object count accumulator.
+    pub(crate) lod_simplified_objects: usize,
+    /// Drawn meshlet count accumulator.
+    pub(crate) meshlets_drawn: usize,
+    /// Culled meshlet count accumulator.
+    pub(crate) meshlets_culled: usize,
 }
 
 /// Zero-allocation UE5-class Deferred GGX PBR + Persistent Multi-Core SIMD BVH4/BVH8 + Nanite Hi-Z + Lumen GI + VSM + Clustered Lighting + TSR 3D renderer.
@@ -774,6 +877,14 @@ pub struct Renderer3D {
     /// Optional additive RT probe stride bias (`0..=2`) modulated by `AdaptiveFrameGovernor` under heavy load.
     #[get(type(copy))]
     pub(crate) rt_stride_bias: usize,
+    /// Persistent reusable per-chunk buffers for deterministic 8-way parallel geometry front-end processing in dense worlds.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) geom_chunks_scratch: Vec<GeomChunkScratch>,
+    /// Smoothly adapted UE5-style eye-adaptation exposure multiplier (`1.0` on frame 0).
+    #[get(type(copy))]
+    pub(crate) adapted_exposure: f32,
     /// Monotonic frame counter driving Halton(2, 3) temporal subpixel jitter.
     #[get(skip)]
     #[get_mut(skip)]

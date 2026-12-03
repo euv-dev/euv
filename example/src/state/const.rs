@@ -186,6 +186,10 @@ pub(crate) const DEFAULT_SYS_EVENT_LOG: &str =
     "Listening for normalized SystemEvent hooks (Appear / Disappear / Foreground / Background)";
 pub(crate) const HUD_3D_LOADING_TITLE: &str =
     "Loading Vice Boulevard 3D City & BVH on background worker...";
+pub(crate) const HUD_AA_TSR: &str = "TSR";
+pub(crate) const HUD_AA_TAA: &str = "TAA";
+pub(crate) const HUD_AA_FXAA: &str = "FXAA";
+pub(crate) const HUD_AA_OFF: &str = "AA0";
 pub(crate) const WASM_TITLE_PARTIAL_V2: &str = "Hot-Swapped Partial WASM Widget v2";
 pub(crate) const WASM_TITLE_GLOBAL_V1: &str = "Global Dynamic WASM App Shell v1";
 pub(crate) const WASM_TITLE_GLOBAL_V2: &str = "Global Dynamic WASM App Shell v2";

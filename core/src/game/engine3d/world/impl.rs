@@ -831,6 +831,8 @@ impl Default for World3D {
             point_lights: Vec::new(),
             spot_lights: Vec::new(),
             niagara: NiagaraSystem3D::default(),
+            atmosphere_preset: 0,
+            traffic_vehicles: Vec::new(),
         }
     }
 }
@@ -2022,9 +2024,75 @@ impl World3D {
                         Vec3::new(0.36, 1.4, 8.2),
                     ),
                     neon_mat,
+                    true,
+                );
+                if height_val >= 28.0 {
+                    let spire_mat: PbrMaterial =
+                        PbrMaterial::pbr(Color::hex(0x1E293B), 0.85, 0.14, 0.75);
+                    let _: usize = world.spawn_object(
+                        &format!("penthouse_{idx_counter}"),
+                        tower_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x, height_val, pos_z),
+                            0.0,
+                            Vec3::new(width_val * 0.52, 4.2, 5.8),
+                        ),
+                        spire_mat,
+                        false,
+                    );
+                    let _: usize = world.spawn_object(
+                        &format!("spire_{idx_counter}"),
+                        neon_unit,
+                        Transform3D::new(
+                            Vec3::new(pos_x, height_val + 4.2, pos_z),
+                            0.0,
+                            Vec3::new(0.45, 7.5, 0.45),
+                        ),
+                        neon_mat,
+                        false,
+                    );
+                }
+                idx_counter += 1;
+            }
+        }
+        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
+        for (arch_idx, &arch_z) in [-22.0_f32, -58.0_f32, -92.0_f32].iter().enumerate() {
+            let arch_neon: PbrMaterial =
+                PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
+            let _: usize = world.spawn_object(
+                &format!("arch_beam_{arch_idx}"),
+                tower_unit,
+                Transform3D::new(
+                    Vec3::new(0.0, 11.4, arch_z),
+                    0.0,
+                    Vec3::new(22.4, 0.65, 0.75),
+                ),
+                arch_frame_mat,
+                false,
+            );
+            let _: usize = world.spawn_object(
+                &format!("arch_glow_{arch_idx}"),
+                neon_unit,
+                Transform3D::new(
+                    Vec3::new(0.0, 11.05, arch_z),
+                    0.0,
+                    Vec3::new(20.6, 0.28, 0.36),
+                ),
+                arch_neon,
+                false,
+            );
+            for side in [-1.0_f32, 1.0_f32] {
+                let _: usize = world.spawn_object(
+                    &format!("arch_pillar_{arch_idx}_{}", if side < 0.0 { 0 } else { 1 }),
+                    tower_unit,
+                    Transform3D::new(
+                        Vec3::new(side * 10.9, 0.0, arch_z),
+                        0.0,
+                        Vec3::new(0.58, 11.6, 0.68),
+                    ),
+                    arch_frame_mat,
                     false,
                 );
-                idx_counter += 1;
             }
         }
         let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xF43F5E), 0.88, 0.12, 0.72);
@@ -2040,6 +2108,27 @@ impl World3D {
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
+        let traffic_specs: [(f32, f32, f32, f32, Color); 4] = [
+            (-5.6, -16.0, PI, 11.5, Color::hex(0x38BDF8)),
+            (-5.6, -56.0, PI, 10.0, Color::hex(0xA855F7)),
+            (5.6, -24.0, 0.0, -13.0, Color::hex(0x34D399)),
+            (5.6, -68.0, 0.0, -11.0, Color::hex(0xF59E0B)),
+        ];
+        for (t_idx, &(tx, tz, tyaw, tvel, tcol)) in traffic_specs.iter().enumerate() {
+            let tmat: PbrMaterial = PbrMaterial::pbr(tcol, 0.86, 0.14, 0.74);
+            let obj_id: usize = world.spawn_object(
+                &format!("ai_traffic_{t_idx}"),
+                car_mesh,
+                Transform3D::new(Vec3::new(tx, 0.0, tz), tyaw, Vec3::splat(1.04)),
+                tmat,
+                true,
+            );
+            let _: bool = world.set_object_dynamic(obj_id, true);
+            let Self {
+                traffic_vehicles, ..
+            } = &mut world;
+            traffic_vehicles.push((obj_id, tvel, -94.0, 68.0));
+        }
         let lamp_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
             Color::hex(0xF43F5E),
@@ -2049,9 +2138,32 @@ impl World3D {
         for lamp_idx in 0..8usize {
             let side: f32 = if lamp_idx % 2 == 0 { -1.0 } else { 1.0 };
             let z_pos: f32 = -42.0 + ((lamp_idx / 2) as f32) * 24.0;
+            let lamp_color: Color = lamp_palette[lamp_idx % lamp_palette.len()];
+            let _: usize = world.spawn_object(
+                &format!("lamp_pole_{lamp_idx}"),
+                tower_unit,
+                Transform3D::new(
+                    Vec3::new(side * 10.35, 0.0, z_pos),
+                    0.0,
+                    Vec3::new(0.20, 6.2, 0.20),
+                ),
+                arch_frame_mat,
+                false,
+            );
+            let _: usize = world.spawn_object(
+                &format!("lamp_head_{lamp_idx}"),
+                neon_unit,
+                Transform3D::new(
+                    Vec3::new(side * 9.85, 6.1, z_pos),
+                    0.0,
+                    Vec3::new(1.1, 0.18, 0.28),
+                ),
+                PbrMaterial::neon(lamp_color, 2.2),
+                false,
+            );
             let _: usize = world.add_point_light(PointLight3D::new(
                 Vec3::new(side * 9.5, 6.2, z_pos),
-                lamp_palette[lamp_idx % lamp_palette.len()],
+                lamp_color,
                 1.6,
                 14.0,
             ));
@@ -2082,6 +2194,74 @@ impl World3D {
         });
         world.ensure_bvh();
         world
+    }
+
+    /// Returns the number of autonomous cruising traffic vehicles registered in this world.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active cruising traffic vehicle count.
+    #[must_use]
+    pub fn traffic_vehicle_count(&self) -> usize {
+        let Self {
+            traffic_vehicles, ..
+        } = self;
+        traffic_vehicles.len()
+    }
+
+    /// Applies an atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`), updating sun lighting and ambient Niagara rain streaks.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Atmosphere preset index (`0..=3`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Corresponding time-of-day hour in `[0.0, 24.0]`.
+    pub fn apply_atmosphere_preset(&mut self, preset: u8) -> f32 {
+        let clamped: u8 = preset.min(3);
+        let hour: f32 = match clamped {
+            1 => ATMOSPHERE_HOUR_RAINY_NIGHT,
+            2 => ATMOSPHERE_HOUR_NOON,
+            3 => ATMOSPHERE_HOUR_MIDNIGHT,
+            _ => ATMOSPHERE_HOUR_SUNSET,
+        };
+        self.set_atmosphere_preset(clamped);
+        let sun_light: DirectionalLight3D = match clamped {
+            1 => DirectionalLight3D {
+                direction: Vec3::new(-0.32, 0.56, 0.62).normalize(),
+                color: Vec3::new(0.58, 0.78, 1.20),
+                sky_zenith: Vec3::new(0.018, 0.045, 0.115),
+                sky_horizon: Vec3::new(0.085, 0.165, 0.285),
+                time_of_day: hour,
+            },
+            3 => DirectionalLight3D {
+                direction: Vec3::new(-0.48, 0.72, 0.44).normalize(),
+                color: Vec3::new(0.38, 0.34, 0.86),
+                sky_zenith: Vec3::new(0.008, 0.004, 0.025),
+                sky_horizon: Vec3::new(0.145, 0.038, 0.225),
+                time_of_day: hour,
+            },
+            _ => DirectionalLight3D::from_time_of_day(hour),
+        };
+        self.set_sun(sun_light);
+        if clamped == 1 && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
+            let cam_pos: Vec3 = self.get_camera().get_position();
+            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 4.5, -14.0)));
+            rain_cfg.set_base_velocity(Vec3::new(-0.4, -17.0, 0.3));
+            rain_cfg.set_velocity_spread(2.4);
+            rain_cfg.set_start_color(Color::rgba(175, 222, 255, 165));
+            rain_cfg.set_end_color(Color::rgba(92, 162, 235, 42));
+            rain_cfg.set_start_size_m(0.042);
+            rain_cfg.set_end_size_m(0.016);
+            rain_cfg.set_min_lifetime(0.55);
+            rain_cfg.set_max_lifetime(0.95);
+            rain_cfg.set_emissive_boost(0.85);
+            self.get_mut_niagara().emit_burst(8, &rain_cfg);
+        }
+        self.bump_world_revision();
+        hour
     }
 
     /// Registers a dynamic `PointLight3D` into this world for UE5 Clustered Deferred Lighting and returns its index.
@@ -2849,8 +3029,41 @@ impl World3D {
         let Self {
             objects,
             mesh_library,
+            traffic_vehicles,
             ..
         } = self;
+        for &(traffic_idx, vel_z, z_min, z_max) in traffic_vehicles.iter() {
+            if let Some(obj) = objects.get_mut(traffic_idx) {
+                let mut tr: Transform3D = obj.get_transform();
+                let mut pos: Vec3 = tr.get_position();
+                let mut next_z: f32 = pos.get_z() + vel_z * dt;
+                let mut wrapped: bool = false;
+                if next_z < z_min {
+                    next_z = z_max;
+                    wrapped = true;
+                } else if next_z > z_max {
+                    next_z = z_min;
+                    wrapped = true;
+                }
+                pos.set_z(next_z);
+                tr.set_position(pos);
+                obj.set_transform(tr);
+                if wrapped {
+                    obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
+                }
+                let local_bounds: AxisAlignedBox3D = mesh_library
+                    .get(obj.get_mesh_id())
+                    .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+                    .map(Mesh3D::get_bounds)
+                    .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+                obj.set_world_bounds(tr.transform_bounds(local_bounds));
+                if obj.get_is_dynamic() {
+                    any_dynamic_moved = true;
+                } else {
+                    any_static_moved = true;
+                }
+            }
+        }
         for obj in objects.iter_mut() {
             let spin: f32 = obj.get_spin_speed();
             if spin.abs() > 0.001 {
@@ -2869,6 +3082,24 @@ impl World3D {
                     any_static_moved = true;
                 }
             }
+        }
+        if self.get_atmosphere_preset() == 1
+            && (self.get_world_revision() & 1) == 0
+            && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
+        {
+            let cam_pos: Vec3 = self.get_camera().get_position();
+            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+            rain_cfg.set_origin(cam_pos.add(Vec3::new(0.0, 5.0, -14.0)));
+            rain_cfg.set_base_velocity(Vec3::new(-0.5, -15.5, 0.3));
+            rain_cfg.set_velocity_spread(3.6);
+            rain_cfg.set_start_color(Color::rgba(150, 218, 255, 210));
+            rain_cfg.set_end_color(Color::rgba(68, 152, 240, 60));
+            rain_cfg.set_start_size_m(0.07);
+            rain_cfg.set_end_size_m(0.03);
+            rain_cfg.set_min_lifetime(0.6);
+            rain_cfg.set_max_lifetime(0.95);
+            rain_cfg.set_emissive_boost(1.4);
+            self.get_mut_niagara().emit_burst(2, &rain_cfg);
         }
         if self.get_niagara().get_active_count() > 0 {
             let _: usize = self.get_mut_niagara().update(dt, 0.0);

@@ -53,6 +53,12 @@ pub struct NativeGpuDriver {
     /// Opaque compiled Dual-Kawase `BackdropBlur` pipeline handle (`id<MTLRenderPipelineState>` on Apple).
     #[get(type(copy))]
     pub(crate) blur_pipeline_handle: usize,
+    /// Opaque precompiled 3D Engine PBR pipeline handle (`id<MTLRenderPipelineState>` on Apple).
+    #[get(type(copy))]
+    pub(crate) engine3d_pipeline_handle: usize,
+    /// Opaque precompiled Fluid Ocean optical pipeline handle (`id<MTLRenderPipelineState>` on Apple).
+    #[get(type(copy))]
+    pub(crate) ocean_pipeline_handle: usize,
     /// Attached native presentation layer handle (`CAMetalLayer*` on Apple, `0` when headless).
     #[get(type(copy))]
     pub(crate) surface_layer_handle: usize,
@@ -129,6 +135,10 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) pipeline_handle: usize,
     /// Retained cached Dual-Kawase blur render pipeline handle (`0` when headless).
     pub(crate) blur_pipeline_handle: usize,
+    /// Retained cached 3D Engine PBR render pipeline handle (`0` when headless).
+    pub(crate) engine3d_pipeline_handle: usize,
+    /// Retained cached Fluid Ocean optical render pipeline handle (`0` when headless).
+    pub(crate) ocean_pipeline_handle: usize,
     /// Retained 1x1 fallback R8Unorm texture handle (`0` when headless).
     pub(crate) dummy_r8_tex: usize,
     /// Retained 1x1 fallback RGBA8Unorm texture handle (`0` when headless).
@@ -233,6 +243,24 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the Dual-Kawase blur shader.
     pub(crate) blur_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the 3D Engine PBR shader.
+    pub(crate) engine3d_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the Fluid Ocean optical shader.
+    pub(crate) ocean_pipeline: usize,
+    /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
+    pub(crate) binary_archive_enabled: bool,
+    /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.
+    pub(crate) binary_archive_hit: bool,
+    /// Measured UI uber-shader compilation time in microseconds.
+    pub(crate) ui_compile_us: u64,
+    /// Measured Dual-Kawase blur shader compilation time in microseconds.
+    pub(crate) blur_compile_us: u64,
+    /// Measured 3D Engine PBR shader compilation time in microseconds.
+    pub(crate) engine3d_compile_us: u64,
+    /// Measured Fluid Ocean optical shader compilation time in microseconds.
+    pub(crate) ocean_compile_us: u64,
+    /// Total cold pipeline precompilation time in microseconds.
+    pub(crate) total_compile_us: u64,
     /// Retained 1x1 fallback R8Unorm `MTLTexture` bound when glyph atlas is empty.
     pub(crate) dummy_r8_tex: usize,
     /// Retained 1x1 fallback RGBA8Unorm `MTLTexture` bound when color/image textures are unbound.
@@ -626,4 +654,70 @@ pub struct MobileFailoverController {
     /// Cumulative immediate fallback path transitions executed without waiting for perf comparisons.
     #[get(type(copy))]
     pub(crate) fallback_transitions: u64,
+}
+
+/// Per-shader telemetry entry recorded inside `ShaderPrecompileReport`.
+#[derive(Clone, Data, Debug, Eq, PartialEq)]
+pub struct ShaderProgramCacheEntry {
+    /// Canonical built-in shader program identifier.
+    #[get(type(copy))]
+    pub(crate) program: ShaderProgramId,
+    /// Human-readable shader pipeline title.
+    pub(crate) name: String,
+    /// Target shading language compiled or validated (`MSL`, `WGSL`, `GLSL ES 3.0`, `HLSL SM 6.0`).
+    pub(crate) language: String,
+    /// Current compilation/caching lifecycle state.
+    #[get(type(copy))]
+    pub(crate) state: ShaderCompileState,
+    /// Deterministic 64-bit FNV-1a cache key over shader source and target GPU identity.
+    #[get(type(copy))]
+    pub(crate) source_hash: u64,
+    /// Total shader source payload length in UTF-8 bytes.
+    #[get(type(copy))]
+    pub(crate) source_bytes: usize,
+    /// Measured cold compilation or validation latency in microseconds.
+    #[get(type(copy))]
+    pub(crate) compile_time_us: u64,
+    /// True when the pipeline state object or validated shader cache is ready for zero-hitch drawing.
+    #[get(type(copy))]
+    pub(crate) pipeline_ready: bool,
+}
+
+/// Comprehensive telemetry report returned by ahead-of-time GPU shader precompilation and PSO cache queries.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct ShaderPrecompileReport {
+    /// Graphics API backend targeted by this precompilation run.
+    #[get(type(copy))]
+    pub(crate) backend: GraphicsBackend,
+    /// Probed physical GPU adapter name or software fallback label.
+    pub(crate) device_name: String,
+    /// True when real OS GPU hardware compiled the pipelines.
+    #[get(type(copy))]
+    pub(crate) hardware_gpu: bool,
+    /// True when persistent disk-backed binary shader archive caching is active on this device.
+    #[get(type(copy))]
+    pub(crate) binary_archive_enabled: bool,
+    /// True when compiled pipeline binaries were loaded from disk archive instead of fresh compilation.
+    #[get(type(copy))]
+    pub(crate) binary_archive_hit: bool,
+    /// True when this call hit the process-wide warm in-memory PSO cache with zero recompilation.
+    #[get(type(copy))]
+    pub(crate) cache_hit: bool,
+    /// Total built-in shader pipeline programs registered for precompilation.
+    #[get(type(copy))]
+    pub(crate) total_programs: usize,
+    /// Number of shader pipeline programs currently ready for zero-hitch rendering.
+    #[get(type(copy))]
+    pub(crate) ready_programs: usize,
+    /// Number of shader programs compiled into live hardware GPU pipeline state objects.
+    #[get(type(copy))]
+    pub(crate) hardware_compiled_programs: usize,
+    /// Cold first-time compilation duration across all shader programs in microseconds.
+    #[get(type(copy))]
+    pub(crate) cold_compile_us: u64,
+    /// Measured wall-clock duration of this specific `precompile_shaders` invocation in microseconds.
+    #[get(type(copy))]
+    pub(crate) last_call_us: u64,
+    /// Detailed per-shader cache entries ordered by `ShaderProgramId`.
+    pub(crate) entries: Vec<ShaderProgramCacheEntry>,
 }

@@ -42,5 +42,11 @@ pub(crate) const RENDER_ANGLE_0: &str = "0 deg";
 pub(crate) const RENDER_ANGLE_45: &str = "45 deg";
 pub(crate) const RENDER_ANGLE_90: &str = "90 deg";
 pub(crate) const RENDER_ANGLE_135: &str = "135 deg";
+pub(crate) const RENDER_SHADER_CARD_TITLE: &str = "GPU Shader Precompilation & PSO Cache";
+pub(crate) const RENDER_SHADER_CARD_SUB: &str = "Ahead-of-time Metal/WGSL/GLSL/HLSL PSO compilation, disk binary archives, and warm LUT caching eliminating 40-180ms first-frame hitches.";
+pub(crate) const RENDER_BTN_PRECOMPILE_SHADERS: &str = "Precompile All";
+pub(crate) const RENDER_BTN_WARMUP_ASYNC: &str = "Warmup Async";
+pub(crate) const RENDER_SHADER_STATUS_PENDING: &str =
+    "PSO Cache Idle — warm UI, Blur, 3D PBR & Ocean shader pipelines below.";
 pub(crate) const RENDER_VECTOR_CANVAS_HEIGHT: f32 = 180.0;
 pub(crate) const RENDER_EFFECT_STAGE_HEIGHT: f32 = 148.0;

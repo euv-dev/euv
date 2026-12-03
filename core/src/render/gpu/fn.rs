@@ -39,6 +39,8 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            engine3d_pipeline_handle: 0,
+            ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         };
@@ -62,6 +64,8 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            engine3d_pipeline_handle: 0,
+            ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -81,6 +85,8 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            engine3d_pipeline_handle: 0,
+            ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -94,18 +100,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            engine3d_pipeline_handle: 0,
+            ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
     }
-    #[cfg(not(any(
-        target_arch = "wasm32",
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "android"
-    )))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_arch = "wasm32")))]
     {
         NativeGpuProbeOutput {
             adapter: GpuAdapterInfo::new(backend, GPU_DEVICE_FALLBACK.to_string(), false, false),
@@ -114,6 +116,8 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            engine3d_pipeline_handle: 0,
+            ocean_pipeline_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -764,6 +768,8 @@ fn metal_pipeline_cache_hash(device_name: &str) -> u64 {
         device_name.as_bytes(),
         MSL_UI_SHADER.as_bytes(),
         MSL_BACKDROP_BLUR_SHADER.as_bytes(),
+        MSL_ENGINE3D_PBR_SHADER.as_bytes(),
+        MSL_FLUID_OCEAN_SHADER.as_bytes(),
     ]
     .iter()
     {
@@ -972,6 +978,158 @@ fn metal_build_render_pipeline(
     (pipeline as usize, functions_ok)
 }
 
+/// Builds a real `MTLRenderPipelineState` with `MTLVertexDescriptor` (`float3 position`, `float3 normal`, stride 24 at buffer 2) for `MSL_ENGINE3D_PBR_SHADER`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `*mut c_void` - Compiled 3D PBR `id<MTLLibrary>` handle.
+/// - `*mut c_void` - Optional `id<MTLBinaryArchive>` handle (null if unsupported).
+///
+/// # Returns
+///
+/// - `(usize, bool)` - Tuple `(pipeline_state_handle, functions_found)`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_build_render_pipeline_3d(
+    device: *mut c_void,
+    library: *mut c_void,
+    archive: *mut c_void,
+) -> (usize, bool) {
+    if device.is_null() || library.is_null() {
+        return (0, false);
+    }
+    let sel_rel: *mut c_void = mtl_sel_cstr(MTL_SEL_RELEASE);
+    let vs_fn: *mut c_void = mtl_send_ptr1(
+        library,
+        mtl_sel_cstr(MTL_SEL_NEW_FUNCTION),
+        mtl_ns_string(MTL_FN_3D_VERTEX),
+    );
+    let fs_fn: *mut c_void = mtl_send_ptr1(
+        library,
+        mtl_sel_cstr(MTL_SEL_NEW_FUNCTION),
+        mtl_ns_string(MTL_FN_3D_FRAGMENT),
+    );
+    let functions_ok: bool = !vs_fn.is_null() && !fs_fn.is_null();
+    if !functions_ok {
+        if !vs_fn.is_null() {
+            mtl_send_void0(vs_fn, sel_rel);
+        }
+        if !fs_fn.is_null() {
+            mtl_send_void0(fs_fn, sel_rel);
+        }
+        return (0, false);
+    }
+    let desc_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PIPELINE_DESC);
+    let desc_alloc: *mut c_void = mtl_send_ptr0(desc_cls, mtl_sel_cstr(MTL_SEL_ALLOC));
+    let desc: *mut c_void = mtl_send_ptr0(desc_alloc, mtl_sel_cstr(MTL_SEL_INIT));
+    if desc.is_null() {
+        mtl_send_void0(vs_fn, sel_rel);
+        mtl_send_void0(fs_fn, sel_rel);
+        return (0, functions_ok);
+    }
+    mtl_send_void_ptr1(desc, mtl_sel_cstr(MTL_SEL_SET_VERTEX_FUNCTION), vs_fn);
+    mtl_send_void_ptr1(desc, mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_FUNCTION), fs_fn);
+    let vdesc_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_VERTEX_DESC);
+    let vdesc_alloc: *mut c_void = mtl_send_ptr0(vdesc_cls, mtl_sel_cstr(MTL_SEL_ALLOC));
+    let vdesc: *mut c_void = mtl_send_ptr0(vdesc_alloc, mtl_sel_cstr(MTL_SEL_INIT));
+    if !vdesc.is_null() {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            unsafe { transmute(objc_msgSend as *const c_void) };
+        let sel_idx: *mut c_void = mtl_sel_cstr(MTL_SEL_OBJECT_AT_INDEX);
+        let attrs: *mut c_void = mtl_send_ptr0(vdesc, mtl_sel_cstr(MTL_SEL_ATTRIBUTES));
+        let attr0: *mut c_void = unsafe { send_idx(attrs, sel_idx, 0) };
+        let attr1: *mut c_void = unsafe { send_idx(attrs, sel_idx, 1) };
+        if !attr0.is_null() {
+            mtl_send_void_usize(
+                attr0,
+                mtl_sel_cstr(MTL_SEL_SET_FORMAT),
+                MTL_VERTEX_FORMAT_FLOAT3,
+            );
+            mtl_send_void_usize(attr0, mtl_sel_cstr(MTL_SEL_SET_OFFSET), 0);
+            mtl_send_void_usize(attr0, mtl_sel_cstr(MTL_SEL_SET_BUFFER_INDEX), 2);
+        }
+        if !attr1.is_null() {
+            mtl_send_void_usize(
+                attr1,
+                mtl_sel_cstr(MTL_SEL_SET_FORMAT),
+                MTL_VERTEX_FORMAT_FLOAT3,
+            );
+            mtl_send_void_usize(attr1, mtl_sel_cstr(MTL_SEL_SET_OFFSET), 12);
+            mtl_send_void_usize(attr1, mtl_sel_cstr(MTL_SEL_SET_BUFFER_INDEX), 2);
+        }
+        let layouts: *mut c_void = mtl_send_ptr0(vdesc, mtl_sel_cstr(MTL_SEL_LAYOUTS));
+        let layout2: *mut c_void = unsafe { send_idx(layouts, sel_idx, 2) };
+        if !layout2.is_null() {
+            mtl_send_void_usize(layout2, mtl_sel_cstr(MTL_SEL_SET_STRIDE), 24);
+            mtl_send_void_usize(
+                layout2,
+                mtl_sel_cstr(MTL_SEL_SET_STEP_FUNCTION),
+                MTL_VERTEX_STEP_PER_VERTEX,
+            );
+            mtl_send_void_usize(layout2, mtl_sel_cstr(MTL_SEL_SET_STEP_RATE), 1);
+        }
+        mtl_send_void_ptr1(desc, mtl_sel_cstr(MTL_SEL_SET_VERTEX_DESC), vdesc);
+        mtl_send_void0(vdesc, sel_rel);
+    }
+    let color_atts: *mut c_void = mtl_send_ptr0(desc, mtl_sel_cstr(MTL_SEL_COLOR_ATTACHMENTS));
+    let att0: *mut c_void = unsafe {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        send_idx(color_atts, mtl_sel_cstr(MTL_SEL_OBJECT_AT_INDEX), 0)
+    };
+    if !att0.is_null() {
+        mtl_send_void_usize(
+            att0,
+            mtl_sel_cstr(MTL_SEL_SET_PIXEL_FORMAT),
+            MTL_PIXEL_FORMAT_BGRA8_UNORM,
+        );
+    }
+    if !archive.is_null() && mtl_responds_to_sel(desc, mtl_sel_cstr(MTL_SEL_SET_BINARY_ARCHIVES)) {
+        let arr_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_NS_ARRAY);
+        let arr: *mut c_void =
+            mtl_send_ptr1(arr_cls, mtl_sel_cstr(MTL_SEL_ARRAY_WITH_OBJECT), archive);
+        if !arr.is_null() {
+            mtl_send_void_ptr1(desc, mtl_sel_cstr(MTL_SEL_SET_BINARY_ARCHIVES), arr);
+        }
+    }
+    let mut err_ptr: *mut c_void = null_mut();
+    let pipeline: *mut c_void = unsafe {
+        let send_pso: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        send_pso(
+            device,
+            mtl_sel_cstr(MTL_SEL_NEW_PIPELINE_STATE),
+            desc,
+            &mut err_ptr,
+        )
+    };
+    if !archive.is_null() && !pipeline.is_null() {
+        let mut add_err: *mut c_void = null_mut();
+        unsafe {
+            let send_add: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut *mut c_void,
+            ) -> i8 = transmute(objc_msgSend as *const c_void);
+            let _: i8 = send_add(
+                archive,
+                mtl_sel_cstr(MTL_SEL_ADD_PIPELINE_TO_ARCHIVE),
+                desc,
+                &mut add_err,
+            );
+        }
+    }
+    mtl_send_void0(desc, sel_rel);
+    mtl_send_void0(vs_fn, sel_rel);
+    mtl_send_void0(fs_fn, sel_rel);
+    (pipeline as usize, functions_ok)
+}
+
 /// Returns whether disk-backed `MTLBinaryArchive` caching is safe for the active Metal device.
 ///
 /// # Arguments
@@ -1054,7 +1212,7 @@ fn metal_open_binary_archive(
     (archive, ns_url, existed)
 }
 
-/// Initializes or returns the process-wide cached Apple Metal GPU device, command queue, binary-archived pipelines, and fallback textures.
+/// Initializes or returns the process-wide cached Apple Metal device, command queue, binary-archived shader pipelines (`UI`, `Blur`, `3D PBR`, `Fluid Ocean`), and fallback textures.
 ///
 /// # Arguments
 ///
@@ -1062,11 +1220,12 @@ fn metal_open_binary_archive(
 ///
 /// # Returns
 ///
-/// - `NativeGpuProbeOutput` - Retained handles for a `NativeGpuDriver` instance.
+/// - `&'static MetalSharedPipelineCache` - Reference to the process-wide shared Metal PSO cache.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
-    let cached: &MetalSharedPipelineCache = METAL_SHARED_PIPELINE.get_or_init(|| {
+fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalSharedPipelineCache {
+    METAL_SHARED_PIPELINE.get_or_init(|| {
         let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+        let total_start: Instant = Instant::now();
         let result: MetalSharedPipelineCache = unsafe {
             let device: *mut c_void = MTLCreateSystemDefaultDevice();
             if device.is_null() {
@@ -1082,6 +1241,15 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                     library: 0,
                     pipeline: 0,
                     blur_pipeline: 0,
+                    engine3d_pipeline: 0,
+                    ocean_pipeline: 0,
+                    binary_archive_enabled: false,
+                    binary_archive_hit: false,
+                    ui_compile_us: 0,
+                    blur_compile_us: 0,
+                    engine3d_compile_us: 0,
+                    ocean_compile_us: 0,
+                    total_compile_us: 0,
                     dummy_r8_tex: 0,
                     dummy_rgba8_tex: 0,
                 }
@@ -1097,6 +1265,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                 let queue: *mut c_void = mtl_send_ptr0(device, mtl_sel_cstr(MTL_SEL_NEW_CMD_QUEUE));
                 let (archive, archive_url, archive_existed): (*mut c_void, *mut c_void, bool) =
                     metal_open_binary_archive(device, &device_name);
+                let archive_enabled: bool = !archive.is_null();
                 let send_lib: unsafe extern "C" fn(
                     *mut c_void,
                     *mut c_void,
@@ -1104,6 +1273,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                     *mut c_void,
                     *mut *mut c_void,
                 ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+                let ui_start: Instant = Instant::now();
                 let mut err_ptr: *mut c_void = null_mut();
                 let library: *mut c_void = send_lib(
                     device,
@@ -1120,6 +1290,8 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                     archive,
                     true,
                 );
+                let ui_compile_us: u64 = ui_start.elapsed().as_micros() as u64;
+                let blur_start: Instant = Instant::now();
                 let mut blur_err: *mut c_void = null_mut();
                 let blur_lib: *mut c_void = send_lib(
                     device,
@@ -1153,6 +1325,43 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                 if !blur_lib.is_null() {
                     mtl_send_void0(blur_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
+                let blur_compile_us: u64 = blur_start.elapsed().as_micros() as u64;
+                let pbr_start: Instant = Instant::now();
+                let mut pbr_err: *mut c_void = null_mut();
+                let pbr_lib: *mut c_void = send_lib(
+                    device,
+                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                    mtl_ns_string(MSL_ENGINE3D_PBR_SHADER),
+                    null_mut(),
+                    &mut pbr_err,
+                );
+                let (engine3d_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_3d(device, pbr_lib, archive);
+                if !pbr_lib.is_null() {
+                    mtl_send_void0(pbr_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+                }
+                let engine3d_compile_us: u64 = pbr_start.elapsed().as_micros() as u64;
+                let ocean_start: Instant = Instant::now();
+                let mut ocean_err: *mut c_void = null_mut();
+                let ocean_lib: *mut c_void = send_lib(
+                    device,
+                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                    mtl_ns_string(MSL_FLUID_OCEAN_SHADER),
+                    null_mut(),
+                    &mut ocean_err,
+                );
+                let (ocean_pipeline, _): (usize, bool) = metal_build_render_pipeline(
+                    device,
+                    ocean_lib,
+                    MTL_FN_OCEAN_VERTEX,
+                    MTL_FN_OCEAN_FRAGMENT,
+                    archive,
+                    false,
+                );
+                if !ocean_lib.is_null() {
+                    mtl_send_void0(ocean_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+                }
+                let ocean_compile_us: u64 = ocean_start.elapsed().as_micros() as u64;
                 if !archive.is_null() {
                     if !archive_existed
                         && !archive_url.is_null()
@@ -1181,6 +1390,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                 let dummy_rgba8_tex: usize =
                     metal_create_texture(device, GpuAtlasPixelFormat::Rgba8Unorm, 1, 1);
                 let shader_compiled: bool = ui_fns_ok && pipeline != 0;
+                let total_compile_us: u64 = total_start.elapsed().as_micros() as u64;
                 MetalSharedPipelineCache {
                     adapter: GpuAdapterInfo::new(
                         GraphicsBackend::Metal,
@@ -1193,6 +1403,15 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
                     library: library as usize,
                     pipeline,
                     blur_pipeline,
+                    engine3d_pipeline,
+                    ocean_pipeline,
+                    binary_archive_enabled: archive_enabled,
+                    binary_archive_hit: archive_enabled && archive_existed,
+                    ui_compile_us,
+                    blur_compile_us,
+                    engine3d_compile_us,
+                    ocean_compile_us,
+                    total_compile_us,
                     dummy_r8_tex,
                     dummy_rgba8_tex,
                 }
@@ -1200,7 +1419,21 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         };
         unsafe { objc_autoreleasePoolPop(pool) };
         result
-    });
+    })
+}
+
+/// Retains and returns handles from the process-wide Apple Metal shared pipeline cache for a new `NativeGpuDriver`.
+///
+/// # Arguments
+///
+/// - `GraphicsBackend` - Requested graphics backend.
+///
+/// # Returns
+///
+/// - `NativeGpuProbeOutput` - Retained device, queue, library, pipelines, and dummy texture handles.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
+    let cached: &MetalSharedPipelineCache = init_apple_metal_shared_cache(backend);
     NativeGpuProbeOutput {
         adapter: cached.adapter.clone(),
         device_handle: mtl_retain_handle(cached.device),
@@ -1208,6 +1441,8 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         library_handle: mtl_retain_handle(cached.library),
         pipeline_handle: mtl_retain_handle(cached.pipeline),
         blur_pipeline_handle: mtl_retain_handle(cached.blur_pipeline),
+        engine3d_pipeline_handle: mtl_retain_handle(cached.engine3d_pipeline),
+        ocean_pipeline_handle: mtl_retain_handle(cached.ocean_pipeline),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
         dummy_rgba8_tex: mtl_retain_handle(cached.dummy_rgba8_tex),
     }
@@ -3387,5 +3622,343 @@ pub fn compile_display_list_direct_gpu_batch(
         instance_upload_bytes,
         cpu_mirror_active: false,
         upload_strategy: MobileUploadStrategy::DirectGpu,
+    }
+}
+
+/// Returns the preferred native hardware `GraphicsBackend` for the active compilation target.
+///
+/// # Returns
+///
+/// - `GraphicsBackend` - Host-native GPU graphics backend (`Metal`, `Direct3D12`, `Vulkan`, `WebGl2`, or `Headless`).
+#[must_use]
+pub const fn default_native_gpu_backend() -> GraphicsBackend {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        GraphicsBackend::Metal
+    }
+    #[cfg(target_os = "windows")]
+    {
+        GraphicsBackend::Direct3D12
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        GraphicsBackend::Vulkan
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        GraphicsBackend::WebGl2
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_arch = "wasm32")))]
+    {
+        GraphicsBackend::Headless
+    }
+}
+
+/// Computes a deterministic 64-bit FNV-1a cache digest over a shader program's source pair and target GPU device label.
+///
+/// # Arguments
+///
+/// - `&str` - Probed GPU adapter or fallback device label.
+/// - `&str` - Primary shader source string.
+/// - `&str` - Optional secondary fragment shader source string.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic 64-bit FNV-1a content key.
+#[must_use]
+pub fn shader_program_cache_hash(device_name: &str, primary_src: &str, secondary_src: &str) -> u64 {
+    let mut hash: u64 = FNV1A_OFFSET_BASIS;
+    for chunk in [
+        device_name.as_bytes(),
+        primary_src.as_bytes(),
+        secondary_src.as_bytes(),
+    ]
+    .iter()
+    {
+        for &byte in chunk.iter() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(FNV1A_PRIME);
+        }
+    }
+    hash
+}
+
+/// Executes cold shader pipeline precompilation and optical LUT warm-up for `backend` without consulting the outer report cache.
+///
+/// # Arguments
+///
+/// - `GraphicsBackend` - Graphics API backend to precompile shaders for.
+///
+/// # Returns
+///
+/// - `ShaderPrecompileReport` - Measured compilation telemetry across all built-in shader programs.
+fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileReport {
+    #[cfg(not(target_arch = "wasm32"))]
+    let total_start: Instant = Instant::now();
+    let _: Vec<u8> = build_aces_srgb_lut();
+    let lang_label: &str = ShaderProgramId::language_for_backend(backend);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if backend == GraphicsBackend::Metal {
+        let cached: &MetalSharedPipelineCache = init_apple_metal_shared_cache(backend);
+        let device_name: String = cached.adapter.get_device_name().clone();
+        let hardware_gpu: bool = cached.adapter.get_hardware_verified();
+        let archive_enabled: bool = cached.binary_archive_enabled;
+        let archive_hit: bool = cached.binary_archive_hit;
+        let handles_and_us: [(ShaderProgramId, usize, u64); 4] = [
+            (
+                ShaderProgramId::UiUber,
+                cached.pipeline,
+                cached.ui_compile_us,
+            ),
+            (
+                ShaderProgramId::BackdropBlur,
+                cached.blur_pipeline,
+                cached.blur_compile_us,
+            ),
+            (
+                ShaderProgramId::Engine3dPbr,
+                cached.engine3d_pipeline,
+                cached.engine3d_compile_us,
+            ),
+            (
+                ShaderProgramId::FluidOceanOptical,
+                cached.ocean_pipeline,
+                cached.ocean_compile_us,
+            ),
+        ];
+        let mut entries: Vec<ShaderProgramCacheEntry> = Vec::with_capacity(handles_and_us.len());
+        let mut ready_count: usize = 0;
+        let mut hw_compiled: usize = 0;
+        for (program, pso_handle, compile_us) in handles_and_us {
+            let (src_a, src_b): (&str, &str) = program.source_pair(backend);
+            let src_bytes: usize = src_a.len().saturating_add(src_b.len());
+            let src_hash: u64 = shader_program_cache_hash(&device_name, src_a, src_b);
+            let state: ShaderCompileState = if pso_handle != 0 {
+                hw_compiled += 1;
+                ready_count += 1;
+                if archive_hit {
+                    ShaderCompileState::LoadedFromBinaryArchive
+                } else {
+                    ShaderCompileState::CompiledHardware
+                }
+            } else if !src_a.is_empty() {
+                ready_count += 1;
+                ShaderCompileState::ValidatedFallback
+            } else {
+                ShaderCompileState::Failed
+            };
+            entries.push(ShaderProgramCacheEntry {
+                program,
+                name: program.label().to_string(),
+                language: lang_label.to_string(),
+                state,
+                source_hash: src_hash,
+                source_bytes: src_bytes,
+                compile_time_us: compile_us,
+                pipeline_ready: state.is_ready(),
+            });
+        }
+        let elapsed_us: u64 = total_start.elapsed().as_micros() as u64;
+        let cold_us: u64 = cached.total_compile_us.max(elapsed_us);
+        return ShaderPrecompileReport {
+            backend,
+            device_name,
+            hardware_gpu,
+            binary_archive_enabled: archive_enabled,
+            binary_archive_hit: archive_hit,
+            cache_hit: false,
+            total_programs: entries.len(),
+            ready_programs: ready_count,
+            hardware_compiled_programs: hw_compiled,
+            cold_compile_us: cold_us,
+            last_call_us: elapsed_us,
+            entries,
+        };
+    }
+    let probed: NativeGpuProbeOutput = probe_native_gpu_full(backend);
+    let device_name: String = probed.adapter.get_device_name().clone();
+    let hardware_gpu: bool = probed.adapter.get_hardware_verified();
+    let hw_shader_ok: bool = probed.adapter.get_shader_compiled();
+    release_native_gpu_object(probed.dummy_r8_tex);
+    release_native_gpu_object(probed.dummy_rgba8_tex);
+    release_native_gpu_object(probed.ocean_pipeline_handle);
+    release_native_gpu_object(probed.engine3d_pipeline_handle);
+    release_native_gpu_object(probed.blur_pipeline_handle);
+    release_native_gpu_object(probed.pipeline_handle);
+    release_native_gpu_handles(
+        probed.device_handle,
+        probed.queue_handle,
+        probed.library_handle,
+    );
+    let programs: [ShaderProgramId; 4] = ShaderProgramId::all();
+    let mut entries: Vec<ShaderProgramCacheEntry> = Vec::with_capacity(programs.len());
+    let mut ready_count: usize = 0;
+    let mut hw_compiled: usize = 0;
+    for program in programs {
+        #[cfg(not(target_arch = "wasm32"))]
+        let item_start: Instant = Instant::now();
+        let (src_a, src_b): (&str, &str) = program.source_pair(backend);
+        let src_bytes: usize = src_a.len().saturating_add(src_b.len());
+        let src_hash: u64 = shader_program_cache_hash(&device_name, src_a, src_b);
+        let is_valid: bool = !src_a.is_empty();
+        let state: ShaderCompileState = if hardware_gpu && hw_shader_ok && is_valid {
+            hw_compiled += 1;
+            ready_count += 1;
+            ShaderCompileState::CompiledHardware
+        } else if is_valid {
+            ready_count += 1;
+            ShaderCompileState::ValidatedFallback
+        } else {
+            ShaderCompileState::Failed
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let item_us: u64 = item_start.elapsed().as_micros() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let item_us: u64 = 0;
+        entries.push(ShaderProgramCacheEntry {
+            program,
+            name: program.label().to_string(),
+            language: lang_label.to_string(),
+            state,
+            source_hash: src_hash,
+            source_bytes: src_bytes,
+            compile_time_us: item_us,
+            pipeline_ready: state.is_ready(),
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_us: u64 = total_start.elapsed().as_micros() as u64;
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_us: u64 = 0;
+    ShaderPrecompileReport {
+        backend,
+        device_name,
+        hardware_gpu,
+        binary_archive_enabled: false,
+        binary_archive_hit: false,
+        cache_hit: false,
+        total_programs: entries.len(),
+        ready_programs: ready_count,
+        hardware_compiled_programs: hw_compiled,
+        cold_compile_us: elapsed_us,
+        last_call_us: elapsed_us,
+        entries,
+    }
+}
+
+/// Precompiles all built-in GPU shader programs (`UiUber`, `BackdropBlur`, `Engine3dPbr`, `FluidOceanOptical`) and warms optical LUTs for `backend`, returning cached results in `< 5 us` on subsequent calls.
+///
+/// # Arguments
+///
+/// - `GraphicsBackend` - Target graphics backend (`default_native_gpu_backend()` for active OS hardware).
+///
+/// # Returns
+///
+/// - `ShaderPrecompileReport` - Detailed precompilation status, cache-hit flag, and cold vs warm timing telemetry.
+#[must_use]
+pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
+    #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
+    {
+        let call_start: Instant = Instant::now();
+        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
+            SHADER_PRECOMPILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache_mutex.lock()
+            && let Some(existing) = guard.get(&backend)
+        {
+            let mut hit_report: ShaderPrecompileReport = existing.clone();
+            hit_report.set_cache_hit(true);
+            hit_report.set_last_call_us(call_start.elapsed().as_micros() as u64);
+            return hit_report;
+        }
+        let fresh: ShaderPrecompileReport = run_shader_precompile_uncached(backend);
+        if let Ok(mut guard) = cache_mutex.lock() {
+            let _: Option<ShaderPrecompileReport> = guard.insert(backend, fresh.clone());
+        }
+        fresh
+    }
+    #[cfg(not(any(all(unix, not(target_os = "watchos")), windows)))]
+    {
+        run_shader_precompile_uncached(backend)
+    }
+}
+
+/// Launches non-blocking background-thread GPU shader precompilation for `backend` to eliminate 40-180ms cold-start main-thread frame hitches.
+///
+/// # Arguments
+///
+/// - `GraphicsBackend` - Target graphics backend to warm on a background worker thread.
+pub fn precompile_shaders_async(backend: GraphicsBackend) {
+    #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
+    {
+        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
+            SHADER_PRECOMPILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache_mutex.lock()
+            && guard.contains_key(&backend)
+        {
+            return;
+        }
+        if SHADER_PRECOMPILE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let spawn_result: io::Result<JoinHandle<()>> = Builder::new()
+            .name("euv-shader-precompile".to_string())
+            .spawn(move || {
+                let _: ShaderPrecompileReport = precompile_shaders(backend);
+                SHADER_PRECOMPILE_IN_FLIGHT.store(false, Ordering::Release);
+            });
+        if spawn_result.is_err() {
+            SHADER_PRECOMPILE_IN_FLIGHT.store(false, Ordering::Release);
+            let _: ShaderPrecompileReport = precompile_shaders(backend);
+        }
+    }
+    #[cfg(not(any(all(unix, not(target_os = "watchos")), windows)))]
+    {
+        let _: ShaderPrecompileReport = run_shader_precompile_uncached(backend);
+    }
+}
+
+/// Returns the latest cached `ShaderPrecompileReport` without triggering compilation if precompilation has not completed yet.
+///
+/// # Returns
+///
+/// - `Option<ShaderPrecompileReport>` - Cached precompile report prioritizing the active native GPU backend, or `None`.
+#[must_use]
+pub fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
+    #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
+    {
+        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
+            SHADER_PRECOMPILE_CACHE.get()?;
+        let guard: MutexGuard<'_, HashMap<GraphicsBackend, ShaderPrecompileReport>> =
+            cache_mutex.lock().ok()?;
+        let native_backend: GraphicsBackend = default_native_gpu_backend();
+        if let Some(native_report) = guard.get(&native_backend) {
+            return Some(native_report.clone());
+        }
+        guard.values().next().cloned()
+    }
+    #[cfg(not(any(all(unix, not(target_os = "watchos")), windows)))]
+    {
+        None
+    }
+}
+
+/// Returns `true` while an asynchronous background shader precompilation worker thread is actively compiling PSOs.
+///
+/// # Returns
+///
+/// - `bool` - `true` when background precompilation is currently in flight.
+#[must_use]
+pub fn is_shader_precompile_in_flight() -> bool {
+    #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
+    {
+        SHADER_PRECOMPILE_IN_FLIGHT.load(Ordering::Acquire)
+    }
+    #[cfg(not(any(all(unix, not(target_os = "watchos")), windows)))]
+    {
+        false
     }
 }

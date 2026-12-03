@@ -240,4 +240,12 @@ pub struct World3D {
     pub(crate) spot_lights: Vec<SpotLight3D>,
     /// Zero-allocation 3D Niagara particle system for sparks, exhaust trails, and atmospheric effects.
     pub(crate) niagara: NiagaraSystem3D,
+    /// Active atmospheric mood preset (`0=Sunset, 1=RainyNight, 2=Noon, 3=Midnight`).
+    #[get(type(copy))]
+    pub(crate) atmosphere_preset: u8,
+    /// Cruising AI traffic vehicles `(object_index, velocity_z_mps, z_min, z_max)` animated smoothly on outer boulevard lanes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) traffic_vehicles: Vec<(usize, f32, f32, f32)>,
 }

@@ -1339,7 +1339,16 @@ impl LiquidFluidSolver {
         let gw: i32 = self.get_grid_w() as i32;
         let gh: i32 = self.get_grid_h() as i32;
         let gw_u: usize = gw as usize;
-        let iters: u32 = config_spec.get_solver_iterations().clamp(2, 6);
+        let base_iters: u32 = config_spec.get_solver_iterations().clamp(2, 6);
+        let iters: u32 = if frame_calm
+            && self.get_sim_time_secs() > 0.6
+            && self.get_kinetic_energy_mj() < 0.05
+            && self.get_bubble_count() == 0
+        {
+            base_iters.min(2)
+        } else {
+            base_iters
+        };
         let g_mag: f32 = (gx * gx + gy * gy).sqrt();
         let (up_x, up_y): (f32, f32) = if g_mag > 0.25 {
             (-gx / g_mag, -gy / g_mag)
@@ -2007,7 +2016,16 @@ impl LiquidFluidSolver {
             return;
         }
         let clamped_dt: f32 = dt.clamp(1.0 / 480.0, FLUID_MAX_STEP_DT);
-        let substeps: u32 = self.get_config().get_substeps().clamp(2, 4);
+        let base_substeps: u32 = self.get_config().get_substeps().clamp(2, 4);
+        let lin_mag: f32 = (self.get_linear_accel_x() + self.get_shake_accel_x())
+            .hypot(self.get_linear_accel_y() + self.get_shake_accel_y());
+        let is_settled_rest: bool = self.get_sim_time_secs() > 0.8
+            && self.get_kinetic_energy_mj() < 0.04
+            && self.get_bubble_count() == 0
+            && lin_mag < 0.05
+            && self.get_angular_vel_cw().abs() < 0.02
+            && self.get_angular_accel_cw().abs() < 0.08;
+        let substeps: u32 = if is_settled_rest { 1 } else { base_substeps };
         let sub_dt: f32 = clamped_dt / (substeps as f32);
         let shake_decay: f32 = (-clamped_dt * FLUID_SHAKE_DECAY_PER_SEC).exp();
         for _ in 0..substeps {

@@ -35,6 +35,8 @@ impl NativeGpuDriver {
             library_handle: probed.library_handle,
             pipeline_handle: probed.pipeline_handle,
             blur_pipeline_handle: probed.blur_pipeline_handle,
+            engine3d_pipeline_handle: probed.engine3d_pipeline_handle,
+            ocean_pipeline_handle: probed.ocean_pipeline_handle,
             surface_layer_handle: 0,
             glyph_r8_texture_handle: probed.dummy_r8_tex,
             glyph_rgba8_texture_handle: probed.dummy_rgba8_tex,
@@ -156,6 +158,19 @@ impl NativeGpuDriver {
     pub fn supports_backdrop_blur_pass(&self) -> bool {
         self.get_blur_pipeline_handle() != 0 && self.get_surface_layer_handle() != 0
     }
+
+    /// Returns the count of resident hardware GPU render pipeline state objects (`UI`, `Blur`, `3D PBR`, `Fluid Ocean`) currently cached on this driver.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of non-zero resident hardware pipeline handles (`0..=4`).
+    #[must_use]
+    pub fn precompiled_pipeline_count(&self) -> usize {
+        usize::from(self.get_pipeline_handle() != 0)
+            + usize::from(self.get_blur_pipeline_handle() != 0)
+            + usize::from(self.get_engine3d_pipeline_handle() != 0)
+            + usize::from(self.get_ocean_pipeline_handle() != 0)
+    }
 }
 
 /// `GpuDriver` implementation uploading packed 64-byte `GpuPrimitiveInstance` streams to the active physical OS GPU.
@@ -232,6 +247,8 @@ impl Drop for NativeGpuDriver {
             library_handle,
             pipeline_handle,
             blur_pipeline_handle,
+            engine3d_pipeline_handle,
+            ocean_pipeline_handle,
             glyph_r8_texture_handle,
             glyph_rgba8_texture_handle,
             image_texture_handle,
@@ -261,6 +278,8 @@ impl Drop for NativeGpuDriver {
         release_native_gpu_object(*glyph_r8_texture_handle);
         release_native_gpu_object(*glyph_rgba8_texture_handle);
         release_native_gpu_object(*image_texture_handle);
+        release_native_gpu_object(*ocean_pipeline_handle);
+        release_native_gpu_object(*engine3d_pipeline_handle);
         release_native_gpu_object(*blur_pipeline_handle);
         release_native_gpu_object(*pipeline_handle);
         release_native_gpu_handles(*device_handle, *queue_handle, *library_handle);
@@ -733,5 +752,200 @@ impl MobileFailoverController {
             }
             MobileSurfaceFault::SurfaceLost => MobileFailoverAction::KeepLastFrameAndRetry,
         }
+    }
+}
+
+/// Canonical shader program listing, metadata, and per-backend source lookup for `ShaderProgramId`.
+impl ShaderProgramId {
+    /// Returns all built-in GPU shader programs ordered for ahead-of-time precompilation.
+    ///
+    /// # Returns
+    ///
+    /// - `[Self; 4]` - Complete ordered list of built-in shader programs.
+    #[must_use]
+    pub const fn all() -> [Self; 4] {
+        [
+            Self::UiUber,
+            Self::BackdropBlur,
+            Self::Engine3dPbr,
+            Self::FluidOceanOptical,
+        ]
+    }
+
+    /// Returns the human-readable diagnostic title for this shader program.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Descriptive shader pipeline name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UiUber => "UI Uber-Shader (64B SDF)",
+            Self::BackdropBlur => "Dual-Kawase BackdropBlur",
+            Self::Engine3dPbr => "3D Engine PBR (GGX + ACES)",
+            Self::FluidOceanOptical => "Fluid Ocean Optical (Gerstner + GGX)",
+        }
+    }
+
+    /// Resolves the shading language name paired with `backend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Active graphics API backend.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Target shading language label (`MSL`, `WGSL`, `GLSL ES 3.0`, or `HLSL SM 6.0`).
+    #[must_use]
+    pub const fn language_for_backend(backend: GraphicsBackend) -> &'static str {
+        match backend {
+            GraphicsBackend::Metal => "MSL",
+            GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs => "GLSL ES 3.0",
+            GraphicsBackend::Direct3D12 | GraphicsBackend::Direct3D11 => "HLSL SM 6.0",
+            GraphicsBackend::WebGpu
+            | GraphicsBackend::Vulkan
+            | GraphicsBackend::SoftwareCpu
+            | GraphicsBackend::Canvas2d
+            | GraphicsBackend::Headless => "WGSL",
+        }
+    }
+
+    /// Returns the primary and optional secondary shader source slices for this program on `backend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Active graphics API backend.
+    ///
+    /// # Returns
+    ///
+    /// - `(&'static str, &'static str)` - Primary shader source and optional paired fragment shader source (empty when unified).
+    #[must_use]
+    pub const fn source_pair(self, backend: GraphicsBackend) -> (&'static str, &'static str) {
+        match (self, backend) {
+            (Self::UiUber, GraphicsBackend::Metal) => (MSL_UI_SHADER, ""),
+            (Self::UiUber, GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs) => {
+                (GLSL_ES3_UI_VERTEX_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER)
+            }
+            (Self::UiUber, GraphicsBackend::Direct3D12 | GraphicsBackend::Direct3D11) => {
+                (HLSL_UI_SHADER, "")
+            }
+            (Self::UiUber, _) => (WGSL_UI_SHADER, ""),
+            (Self::BackdropBlur, GraphicsBackend::Metal) => (MSL_BACKDROP_BLUR_SHADER, ""),
+            (Self::BackdropBlur, GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs) => (
+                GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
+                GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+            ),
+            (Self::BackdropBlur, GraphicsBackend::Direct3D12 | GraphicsBackend::Direct3D11) => {
+                (HLSL_BACKDROP_BLUR_SHADER, "")
+            }
+            (Self::BackdropBlur, _) => (WGSL_BACKDROP_BLUR_SHADER, ""),
+            (Self::Engine3dPbr, GraphicsBackend::Metal) => (MSL_ENGINE3D_PBR_SHADER, ""),
+            (Self::Engine3dPbr, GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs) => (
+                GLSL_ES3_ENGINE3D_VERTEX_SHADER,
+                GLSL_ES3_ENGINE3D_FRAGMENT_SHADER,
+            ),
+            (Self::Engine3dPbr, GraphicsBackend::Direct3D12 | GraphicsBackend::Direct3D11) => {
+                (HLSL_ENGINE3D_PBR_SHADER, "")
+            }
+            (Self::Engine3dPbr, _) => (WGSL_ENGINE3D_PBR_SHADER, ""),
+            (Self::FluidOceanOptical, GraphicsBackend::Metal) => (MSL_FLUID_OCEAN_SHADER, ""),
+            (Self::FluidOceanOptical, GraphicsBackend::WebGl2 | GraphicsBackend::OpenGlEs) => (
+                GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
+                GLSL_ES3_FLUID_OCEAN_FRAGMENT_SHADER,
+            ),
+            (
+                Self::FluidOceanOptical,
+                GraphicsBackend::Direct3D12 | GraphicsBackend::Direct3D11,
+            ) => (HLSL_FLUID_OCEAN_SHADER, ""),
+            (Self::FluidOceanOptical, _) => (WGSL_FLUID_OCEAN_SHADER, ""),
+        }
+    }
+}
+
+/// Diagnostic label and readiness query helpers for `ShaderCompileState`.
+impl ShaderCompileState {
+    /// Returns a concise human-readable label for UI telemetry displays.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Status label string.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Pending",
+            Self::Compiling => "Compiling",
+            Self::CompiledHardware => "GPU PSO Ready",
+            Self::LoadedFromBinaryArchive => "Binary Archive Hit",
+            Self::ValidatedFallback => SHADER_STATE_LABEL_VALIDATED_FALLBACK,
+            Self::Failed => "Fallback",
+        }
+    }
+
+    /// Returns `true` when this state represents a ready precompiled or validated shader entry.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for hardware compiled, archive hit, or validated fallback states.
+    #[must_use]
+    pub const fn is_ready(self) -> bool {
+        matches!(
+            self,
+            Self::CompiledHardware | Self::LoadedFromBinaryArchive | Self::ValidatedFallback
+        )
+    }
+}
+
+/// Summary and lookup helpers for `ShaderPrecompileReport`.
+impl ShaderPrecompileReport {
+    /// Returns `true` when all registered shader programs are ready for zero-hitch rendering.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `total_programs > 0 && ready_programs == total_programs`.
+    #[must_use]
+    pub fn is_all_ready(&self) -> bool {
+        self.get_total_programs() > 0 && self.get_ready_programs() == self.get_total_programs()
+    }
+
+    /// Looks up the cache entry for a specific `ShaderProgramId`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ShaderProgramId` - Target built-in shader program identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ShaderProgramCacheEntry>` - Matching shader cache entry if present.
+    #[must_use]
+    pub fn entry_for(&self, program: ShaderProgramId) -> Option<&ShaderProgramCacheEntry> {
+        self.get_entries()
+            .iter()
+            .find(|entry: &&ShaderProgramCacheEntry| entry.get_program() == program)
+    }
+
+    /// Formats a single-line telemetry summary suitable for HUD badges and developer inspector cards.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted shader precompile status line.
+    #[must_use]
+    pub fn summary_line(&self) -> String {
+        let mode_label: &str = if self.get_binary_archive_hit() {
+            "Disk Archive Hit"
+        } else if self.get_cache_hit() {
+            "Warm PSO Hit"
+        } else if self.get_hardware_gpu() {
+            "GPU Compiled"
+        } else {
+            SHADER_STATE_LABEL_VALIDATED_FALLBACK
+        };
+        let cold_ms: f64 = (self.get_cold_compile_us() as f64) / 1000.0;
+        let call_ms: f64 = (self.get_last_call_us() as f64) / 1000.0;
+        format!(
+            "PSO {}/{} ({mode_label}) | {} | Cold {cold_ms:.2}ms -> Call {call_ms:.3}ms",
+            self.get_ready_programs(),
+            self.get_total_programs(),
+            self.get_device_name(),
+        )
     }
 }

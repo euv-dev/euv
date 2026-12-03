@@ -2099,3 +2099,84 @@ fn engine3d_ue5_tsr_governor_rdg_gpu_shaders_chaos_and_skinning_work() {
     );
     assert!(bvh_hit.is_some());
 }
+
+#[test]
+fn game_engine3d_round2_parallel_geom_swar_tsr_determinism_and_auto_exposure() {
+    let mut world_a: World3D = World3D::create_dense_open_world_city(3);
+    let mut world_b: World3D = world_a.clone();
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    cfg.set_anti_aliasing(AntiAliasingMode::Tsr);
+    cfg.set_resolution_scale(0.67);
+    let mut ren_a: Renderer3D = Renderer3D::default();
+    let mut ren_b: Renderer3D = Renderer3D::default();
+    let img_a0: ImageBuffer = ren_a.render_world_tsr(&mut world_a, 640, 360, &cfg);
+    let img_b0: ImageBuffer = ren_b.render_world_tsr(&mut world_b, 640, 360, &cfg);
+    assert_eq!(img_a0.get_pixels(), img_b0.get_pixels());
+    assert!(ren_a.get_last_stats().get_visible_objects() >= 48);
+    let img_a1: ImageBuffer = ren_a.render_world_tsr(&mut world_a, 640, 360, &cfg);
+    let img_b1: ImageBuffer = ren_b.render_world_tsr(&mut world_b, 640, 360, &cfg);
+    assert_eq!(img_a1.get_pixels(), img_b1.get_pixels());
+    let mut exp_world: World3D = World3D::create_open_world_city();
+    let exp_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let mut exp_ren: Renderer3D = Renderer3D::default();
+    let _: f32 = exp_world.apply_atmosphere_preset(3);
+    for _ in 0..8_usize {
+        let _: ImageBuffer = exp_ren.render_world(&mut exp_world, 320, 180, &exp_cfg);
+    }
+    let night_exp: f32 = exp_ren.get_adapted_exposure();
+    assert!(night_exp > 1.01);
+    exp_ren.invalidate_taa_history();
+    assert!((exp_ren.get_adapted_exposure() - 1.0).abs() < 1e-5);
+    let _: f32 = exp_world.apply_atmosphere_preset(2);
+    for _ in 0..8_usize {
+        let _: ImageBuffer = exp_ren.render_world(&mut exp_world, 320, 180, &exp_cfg);
+    }
+    let noon_exp: f32 = exp_ren.get_adapted_exposure();
+    assert!(noon_exp < night_exp);
+}
+
+#[test]
+fn game_engine3d_round2_supercar_ai_traffic_and_rainy_night_atmosphere() {
+    let car: Mesh3D = Mesh3D::sports_car("test_gt", PbrMaterial::default());
+    assert!(car.get_is_closed());
+    assert!(car.get_indices().len() >= 100);
+    let mut world: World3D = World3D::create_open_world_city();
+    assert_eq!(world.traffic_vehicle_count(), 4);
+    let ai_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "ai_traffic_0")
+        .unwrap();
+    let initial_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let v_idx: usize = world.vehicle_index().unwrap();
+    let initial_car_z: f32 = world.get_objects()[v_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let mut input: InputState = InputState::new();
+    input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let actions: ActionMap = ActionMap::default();
+    for _ in 0..10_usize {
+        world.step_simulation(0.05, &input, &actions);
+    }
+    let moved_ai_z: f32 = world.get_objects()[ai_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    let moved_car_z: f32 = world.get_objects()[v_idx]
+        .get_transform()
+        .get_position()
+        .get_z();
+    assert!((moved_ai_z - initial_ai_z).abs() > 1.0);
+    assert!(moved_car_z < initial_car_z - 5.0);
+    let rain_hour: f32 = world.apply_atmosphere_preset(1);
+    assert!(rain_hour > 20.0);
+    assert_eq!(world.get_atmosphere_preset(), 1);
+    assert!(world.get_niagara().get_active_count() > 0);
+}

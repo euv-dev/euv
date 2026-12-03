@@ -1,36 +1,37 @@
 use super::*;
 
-/// Persistent zero-allocation photorealistic glass aquarium liquid renderer producing RGBA8 frames with continuous SDF surface reconstruction, 3D foreshortened top water sheet, capillary glass meniscus, Snell refraction, Beer-Lambert depth absorption, and low-iron borosilicate tank framing.
+/// Persistent zero-allocation photorealistic ocean & origami paper boat renderer producing RGBA8 frames with perspective stormy-sunset sky, multi-scale Gerstner ocean waves, dual-lobe GGX sun glitter, emerald subsurface scattering, 3D floating origami boat with wave-warped reflection, and quarter-res HDR bloom.
 #[derive(Clone, Data, Debug)]
 pub struct LiquidOpticalRenderer {
-    /// Active scalar field grid width in cells.
+    /// Active scalar field grid width in cells for PBF interactive wake transfer.
     #[get(type(copy))]
     pub(crate) field_w: usize,
-    /// Active scalar field grid height in cells.
+    /// Active scalar field grid height in cells for PBF interactive wake transfer.
     #[get(type(copy))]
     pub(crate) field_h: usize,
-    /// Smoothed continuous liquid density isosurface field `φ(x, y)`.
-    pub(crate) phi: Vec<f32>,
-    /// Separable horizontal smoothing scratch buffer.
-    pub(crate) phi_tmp: Vec<f32>,
-    /// Smoothed horizontal fluid velocity field `u(x, y)` in `m/s`.
+    /// Smoothed PBF horizontal flow velocity wake field.
     pub(crate) flow_u: Vec<f32>,
-    /// Smoothed vertical fluid velocity field `v(x, y)` in `m/s`.
+    /// Smoothed PBF vertical flow velocity wake field.
     pub(crate) flow_v: Vec<f32>,
-    /// Aerated wave-crest foam intensity field.
+    /// Smoothed PBF wave-crest foam intensity wake field.
     pub(crate) foam: Vec<f32>,
-    /// Precomputed surface gradient x-component `∂φ/∂x`.
-    pub(crate) grad_x: Vec<f32>,
-    /// Precomputed surface gradient y-component `∂φ/∂y`.
-    pub(crate) grad_y: Vec<f32>,
-    /// Sub-cell hydrostatic water depth in meters measured along gravity from the free surface.
-    pub(crate) surf_depth: Vec<f32>,
-    /// Propagated overhead free-surface wave normal x-component along each water column.
-    pub(crate) surf_nx: Vec<f32>,
-    /// Propagated overhead free-surface wave normal y-component along each water column.
-    pub(crate) surf_ny: Vec<f32>,
-    /// Focused optical caustic intensity field derived from actual wave slope convergence.
-    pub(crate) caustic: Vec<f32>,
+    /// Separable horizontal smoothing scratch buffer.
+    pub(crate) wake_tmp: Vec<f32>,
+    /// Persistent linear HDR RGB frame scratch buffer (`len == out_w * out_h * 3`) feeding filmic tone-mapping and HDR sun/glitter bloom.
+    pub(crate) hdr_rgb: Vec<f32>,
+    /// Quarter-resolution HDR bloom extraction and vertical blur buffer.
+    pub(crate) bloom_a: Vec<[f32; 3]>,
+    /// Quarter-resolution HDR bloom horizontal blur scratch buffer.
+    pub(crate) bloom_b: Vec<[f32; 3]>,
+    /// Pre-baked `SKY_LUT_W x SKY_LUT_H` spherical stormy-sunset sky dome radiance LUT (excluding full-res sun disk).
+    pub(crate) sky_lut: Vec<[f32; 3]>,
+    /// Pre-baked `REFL_LUT_W x REFL_LUT_H` spherical ocean-reflection sky radiance LUT.
+    pub(crate) refl_lut: Vec<[f32; 3]>,
+    /// Precomputed 1025-entry L1-resident ACES filmic tone-mapping + sRGB gamma LUT eliminating per-pixel `powf`.
+    pub(crate) aces_lut: Vec<u8>,
+    /// Simulation timestamp at which `sky_lut` and `refl_lut` were last baked.
+    #[get(type(copy))]
+    pub(crate) last_sky_lut_time: f32,
     /// Last rendered output width in pixels.
     #[get(type(copy))]
     pub(crate) last_width: u32,
@@ -39,9 +40,58 @@ pub struct LiquidOpticalRenderer {
     pub(crate) last_height: u32,
 }
 
-/// Immutable per-frame glass aquarium optical shading context shared safely across parallel horizontal scanline bands.
+/// Pre-projected screen-space 3D origami paper boat triangle ready for per-pixel barycentric depth shading and wave-warped water reflection.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct ProjectedBoatTri {
+    /// Projected screen X coordinates `(x0, x1, x2)` in viewport pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) sx: [f32; 3],
+    /// Projected screen Y coordinates `(y0, y1, y2)` in viewport pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) sy: [f32; 3],
+    /// View-space depth Z at each vertex `(z0, z1, z2)` in meters.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) depth: [f32; 3],
+    /// Local height above boat waterline `(h0, h1, h2)` in meters for wet-paper capillary absorption.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) local_y: [f32; 3],
+    /// Reciprocal signed 2D screen area for fast barycentric interpolation.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) inv_area: f32,
+    /// Reciprocal screen pixel lengths `(1/|v1v2|, 1/|v2v0|, 1/|v0v1|)` for analytical 1.35px edge anti-aliasing.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) edge_inv_len: [f32; 3],
+    /// Sign of the signed 2D screen area (`+1.0` or `-1.0`) orienting signed pixel edge distances inward.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) area_sign: f32,
+    /// Precomputed linear HDR diffuse + translucent paper color `[r, g, b]` for this facet.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) base_rgb: [f32; 3],
+    /// Screen-space bounding box `(min_x, max_x, min_y, max_y)` in pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) bbox: [f32; 4],
+    /// Origami facet classification (`0=outer_wing`, `1=center_flap`, `2=sail_peak`, `3=inner_cavity`).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) facet_kind: u8,
+    /// Whether this triangle is valid and visible in front of the camera.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) valid: bool,
+}
+
+/// Immutable per-frame ocean, sky, sun, gyro-tilt, and projected 3D origami boat parameters shared across parallel scanline workers.
 #[derive(Clone, Copy, Data, Debug)]
-pub(crate) struct FluidShadeParams {
+pub(crate) struct OceanShadeParams {
     /// Output framebuffer width in pixels.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
@@ -50,85 +100,85 @@ pub(crate) struct FluidShadeParams {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) out_h: usize,
-    /// Scalar field width in cells.
+    /// PBF wake field width in cells.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) field_w: usize,
-    /// Scalar field height in cells.
+    /// PBF wake field height in cells.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) field_h: usize,
-    /// Physical vessel width in meters.
+    /// Monotonic simulation time in seconds driving continuous ocean swells and drifting storm clouds.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) vessel_w: f32,
-    /// Physical vessel height in meters.
+    pub(crate) sim_time: f32,
+    /// Dynamic wave choppiness multiplier amplified by PBF kinetic energy, shaking, and stirring (`1.0..=2.0`).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) vessel_h: f32,
-    /// Normalized gravity up-vector x-component for 3D meniscus and sky reflection alignment.
+    pub(crate) wave_agitation: f32,
+    /// Effective normalized screen horizon Y coordinate (`~0.545`, subtly shifted by fill level).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) up_x: f32,
-    /// Normalized gravity up-vector y-component for 3D meniscus and sky reflection alignment.
+    pub(crate) horizon_v: f32,
+    /// Cosine of active camera horizon roll angle derived from gravity/gyroscope.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) up_y: f32,
-    /// Outer glass tank corner radius in pixels.
+    pub(crate) roll_cos: f32,
+    /// Sine of active camera horizon roll angle derived from gravity/gyroscope.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) corner_px: f32,
-    /// Active buoyant floating body count.
+    pub(crate) roll_sin: f32,
+    /// Normalized 3D sun direction vector `[lx, ly, lz]` in ocean camera coordinates.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) body_count: usize,
-    /// Snapshot of active buoyant bodies copied onto stack for lock-free parallel shading.
+    pub(crate) sun_dir: [f32; 3],
+    /// Projected screen X coordinate of the origami paper boat center in pixels.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) bodies: [BuoyantBody; FLUID_MAX_BUOYANT_BODIES],
+    pub(crate) boat_screen_x: f32,
+    /// Projected screen Y coordinate of the origami paper boat waterline in pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_waterline_y: f32,
+    /// Overall projected screen bounding box `[min_x, max_x, min_y, max_y]` of the origami paper boat in pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_bbox: [f32; 4],
+    /// Pre-projected origami paper boat triangles ready for per-pixel shading and water reflection.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_tris: [ProjectedBoatTri; BOAT_TRI_COUNT],
+    /// Precomputed per-frame wave temporal phase offsets `sim_time * speed[i]` for all 8 wave trains.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) wave_time_phases: [f32; 8],
+    /// Whether the PBF wake field contains non-negligible interactive stirring or foam requiring bilinear sampling.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) has_active_wake: bool,
 }
 
-/// Read-only borrowed slice bundle of precomputed scalar optical fields for parallel scanline shading.
+/// Read-only borrowed slice bundle of interactive PBF wake fields and pre-baked spherical sky LUTs for parallel ocean shading.
 #[derive(Clone, Copy, Data, Debug)]
-pub(crate) struct FluidFieldViews<'a> {
-    /// Smoothed continuous liquid density isosurface field `φ`.
-    #[get(pub(crate), type(copy))]
-    #[set(pub(crate))]
-    pub(crate) phi: &'a [f32],
-    /// Smoothed horizontal fluid flow velocity field `u`.
+pub(crate) struct FluidWakeViews<'a> {
+    /// Smoothed PBF horizontal flow velocity wake field.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) flow_u: &'a [f32],
-    /// Smoothed vertical fluid flow velocity field `v`.
+    /// Smoothed PBF vertical flow velocity wake field.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) flow_v: &'a [f32],
-    /// Aerated wave-crest foam intensity field.
+    /// Smoothed PBF foam intensity wake field.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) foam: &'a [f32],
-    /// Precomputed surface gradient x-component.
+    /// Pre-baked `SKY_LUT_W x SKY_LUT_H` primary storm-cloud dome radiance LUT.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) grad_x: &'a [f32],
-    /// Precomputed surface gradient y-component.
+    pub(crate) sky_lut: &'a [[f32; 3]],
+    /// Pre-baked `REFL_LUT_W x REFL_LUT_H` ocean-reflection sky radiance LUT.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
-    pub(crate) grad_y: &'a [f32],
-    /// Sub-cell hydrostatic depth below free surface in meters.
-    #[get(pub(crate), type(copy))]
-    #[set(pub(crate))]
-    pub(crate) surf_depth: &'a [f32],
-    /// Overhead free-surface wave normal x-component.
-    #[get(pub(crate), type(copy))]
-    #[set(pub(crate))]
-    pub(crate) surf_nx: &'a [f32],
-    /// Overhead free-surface wave normal y-component.
-    #[get(pub(crate), type(copy))]
-    #[set(pub(crate))]
-    pub(crate) surf_ny: &'a [f32],
-    /// Wave-slope-converged optical caustic intensity field.
-    #[get(pub(crate), type(copy))]
-    #[set(pub(crate))]
-    pub(crate) caustic: &'a [f32],
+    pub(crate) refl_lut: &'a [[f32; 3]],
 }

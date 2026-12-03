@@ -5367,3 +5367,67 @@ fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
         "HardwareRenderer must propagate rounded_clip_bits into GpuPrimitiveInstance"
     );
 }
+
+#[test]
+fn shader_precompilation_compiles_all_four_programs_and_hits_warm_pso_cache() {
+    let headless_first: ShaderPrecompileReport = precompile_shaders(GraphicsBackend::Headless);
+    assert_eq!(headless_first.get_total_programs(), 4);
+    assert_eq!(headless_first.get_ready_programs(), 4);
+    assert!(headless_first.is_all_ready());
+    for program in ShaderProgramId::all() {
+        let entry: &ShaderProgramCacheEntry = headless_first
+            .entry_for(program)
+            .expect("missing shader precompile entry");
+        assert!(entry.get_pipeline_ready());
+        assert!(entry.get_source_bytes() > 64);
+        assert_ne!(entry.get_source_hash(), 0);
+    }
+    let headless_second: ShaderPrecompileReport = precompile_shaders(GraphicsBackend::Headless);
+    assert!(headless_second.get_cache_hit());
+    assert!(headless_second.is_all_ready());
+    let native_backend: GraphicsBackend = default_native_gpu_backend();
+    let native_first: ShaderPrecompileReport = precompile_shaders(native_backend);
+    assert_eq!(native_first.get_total_programs(), 4);
+    assert!(native_first.is_all_ready());
+    assert!(!native_first.summary_line().is_empty());
+    let native_second: ShaderPrecompileReport = precompile_shaders(native_backend);
+    assert!(native_second.get_cache_hit());
+    assert!(
+        native_second.get_last_call_us() <= native_first.get_cold_compile_us().saturating_add(500)
+    );
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if native_first.get_hardware_gpu() {
+        assert_eq!(
+            native_first.get_hardware_compiled_programs(),
+            4,
+            "all 4 Metal shaders (UI, Blur, 3D PBR, Fluid Ocean) must compile cleanly: {:?}",
+            native_first.get_entries()
+        );
+        let driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+        assert_eq!(driver.precompiled_pipeline_count(), 4);
+    }
+}
+
+#[test]
+fn shader_precompilation_async_and_route_prewarmer_pipeline_warmup_work() {
+    let backend: GraphicsBackend = default_native_gpu_backend();
+    precompile_shaders_async(backend);
+    let mut prewarmer: RoutePrewarmer = RoutePrewarmer::default();
+    let ctx: PrewarmContextKey = prewarmer.get_active_context();
+    let task: RoutePrewarmTask = RoutePrewarmTask::new(
+        "/render".to_string(),
+        PrewarmWorkKind::PipelineWarmup,
+        ctx,
+        4096,
+        50,
+    );
+    assert!(prewarmer.enqueue(task));
+    let completed: usize = prewarmer.step_budgeted(ctx, 2000);
+    assert_eq!(completed, 1);
+    let ready: ShaderPrecompileReport = precompile_shaders(backend);
+    assert!(ready.is_all_ready());
+    let cached: ShaderPrecompileReport =
+        shader_precompile_status().expect("shader precompile cache should be populated");
+    assert!(cached.is_all_ready());
+    let _: bool = is_shader_precompile_in_flight();
+}

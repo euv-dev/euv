@@ -114,6 +114,9 @@ pub fn create_showcase_app_with_viewport(
         app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
     }
     let enable_bg_workers: bool = !headless && cfg!(not(target_arch = "wasm32"));
+    if enable_bg_workers {
+        precompile_shaders_async(default_native_gpu_backend());
+    }
     let state: ShowcaseState =
         ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
