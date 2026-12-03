@@ -13,6 +13,7 @@ mod platform_bridge;
 mod reactive;
 mod reactive_coherency;
 mod render;
+mod runtime_prod;
 mod scroll_chain;
 mod system;
 mod terminal;
@@ -22,7 +23,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     f32::consts::FRAC_1_SQRT_2,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, panic_any},
     rc::Rc,
     thread,
 };

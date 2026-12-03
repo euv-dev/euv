@@ -300,4 +300,161 @@ impl ResourceAccountant {
         }
         snap
     }
+
+    /// Allocates the next non-zero monotonic resource handle identifier for runtime subsystems.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unique non-zero resource handle identifier.
+    pub fn allocate_handle_id(&mut self) -> u64 {
+        let next_id: u64 = self.get_next_handle_id().saturating_add(1).max(1);
+        self.set_next_handle_id(next_id);
+        next_id
+    }
+
+    /// Allocates a unique handle and registers a tracked resource under `owner` in one call.
+    ///
+    /// # Arguments
+    ///
+    /// - `ResourceOwnerId` - Authoritative resource owner.
+    /// - `TrackedResourceKind` - Resource category.
+    /// - `usize` - Estimated memory or VRAM byte footprint.
+    /// - `ResourceRetentionClass` - Initial retention classification.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Allocated unique resource handle identifier.
+    pub fn register_auto_handle(
+        &mut self,
+        owner: ResourceOwnerId,
+        kind: TrackedResourceKind,
+        byte_size: usize,
+        retention: ResourceRetentionClass,
+    ) -> u64 {
+        let handle_id: u64 = self.allocate_handle_id();
+        self.register_resource(owner, kind, handle_id, byte_size, retention);
+        handle_id
+    }
+
+    /// Releases all live resources attributed to `owner`, optionally restricted to a single resource kind.
+    ///
+    /// # Arguments
+    ///
+    /// - `ResourceOwnerId` - Owner whose resources should be released.
+    /// - `Option<TrackedResourceKind>` - Optional category filter (`None` releases every category).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of resources removed from the live registry.
+    pub fn release_owner_resources(
+        &mut self,
+        owner: ResourceOwnerId,
+        kind_filter: Option<TrackedResourceKind>,
+    ) -> usize {
+        let Self {
+            live_resources,
+            total_releases,
+            ..
+        } = self;
+        let before_count: usize = live_resources.len();
+        live_resources.retain(|_, record: &mut TrackedResourceRecord| {
+            let owner_matches: bool = record.get_owner() == owner;
+            let kind_matches: bool = match kind_filter {
+                Some(target_kind) => record.get_kind() == target_kind,
+                None => true,
+            };
+            !(owner_matches && kind_matches)
+        });
+        let released_count: usize = before_count.saturating_sub(live_resources.len());
+        *total_releases = total_releases.saturating_add(released_count as u64);
+        released_count
+    }
+
+    /// Returns the number of live tracked resources currently owned by `owner`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ResourceOwnerId` - Owner identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Live resource count for `owner`.
+    #[must_use]
+    pub fn live_count_for_owner(&self, owner: ResourceOwnerId) -> usize {
+        self.get_live_resources()
+            .values()
+            .filter(|record: &&TrackedResourceRecord| record.get_owner() == owner)
+            .count()
+    }
+
+    /// Returns the aggregate live memory and VRAM bytes currently owned by `owner`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ResourceOwnerId` - Owner identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Aggregate tracked byte footprint for `owner`.
+    #[must_use]
+    pub fn live_bytes_for_owner(&self, owner: ResourceOwnerId) -> usize {
+        self.get_live_resources()
+            .values()
+            .filter(|record: &&TrackedResourceRecord| record.get_owner() == owner)
+            .fold(0usize, |acc: usize, record: &TrackedResourceRecord| {
+                acc.saturating_add(record.get_byte_size())
+            })
+    }
+
+    /// Removes destroyed owner records that have zero remaining live resources to prevent unbounded growth.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of retired destroyed-owner entries pruned.
+    pub fn prune_clean_destroyed_owners(&mut self) -> usize {
+        let Self {
+            live_resources,
+            destroyed_owners,
+            ..
+        } = self;
+        let active_owners: HashSet<ResourceOwnerId> = live_resources
+            .values()
+            .map(|record: &TrackedResourceRecord| record.get_owner())
+            .collect();
+        let before_count: usize = destroyed_owners.len();
+        destroyed_owners.retain(|owner_id: &ResourceOwnerId, _: &mut (u64, u64)| {
+            active_owners.contains(owner_id)
+        });
+        before_count.saturating_sub(destroyed_owners.len())
+    }
+
+    /// Reports whether any destroyed owner still retains overdue live resources past `grace_period_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current monotonic timestamp in milliseconds.
+    /// - `u64` - Grace period in milliseconds after owner destruction.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one leaked resource is attributed.
+    #[must_use]
+    pub fn has_leaks(&self, now_ms: u64, grace_period_ms: u64) -> bool {
+        self.snapshot(now_ms, grace_period_ms)
+            .get_destroyed_owner_live_objects()
+            > 0
+    }
+}
+
+/// Leak-status inspection helpers for `ResourceAccountingSnapshot`.
+impl ResourceAccountingSnapshot {
+    /// Returns `true` when zero overdue objects remain alive under destroyed owners.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when no leaked objects are present.
+    #[must_use]
+    pub fn is_leak_free(&self) -> bool {
+        self.get_destroyed_owner_live_objects() == 0 && self.get_leaks().is_empty()
+    }
 }

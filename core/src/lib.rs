@@ -14,6 +14,7 @@ mod media;
 mod platform;
 mod reactive;
 mod render;
+mod runtime;
 mod scene;
 mod style;
 mod system;
@@ -25,7 +26,7 @@ mod tests;
 
 pub use {
     app::*, dynamic::*, font::*, game::*, layout::*, media::*, platform::*, reactive::*, render::*,
-    scene::*, style::*, system::*, window::*,
+    runtime::*, scene::*, style::*, system::*, window::*,
 };
 
 #[cfg(all(unix, not(target_os = "watchos")))]
@@ -46,21 +47,8 @@ use std::ptr::copy_nonoverlapping;
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    any::Any,
-    env, fs,
-    hint::spin_loop,
-    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
-    slice::from_raw_parts,
-    str::Lines,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
-    time::{Duration, Instant},
-};
-use std::{
-    any::TypeId,
+    any::{Any, TypeId},
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
@@ -71,6 +59,7 @@ use std::{
     marker::PhantomData,
     mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     ptr::{drop_in_place, null_mut},
     rc::Rc,
@@ -78,6 +67,18 @@ use std::{
     str::{Chars, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    env, fs,
+    hint::spin_loop,
+    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    slice::from_raw_parts,
+    str::Lines,
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
+    time::{Duration, Instant},
 };
 #[cfg(unix)]
 use std::{mem::zeroed, sync::atomic::AtomicI32};
