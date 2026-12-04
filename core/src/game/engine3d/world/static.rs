@@ -1,5 +1,11 @@
 use super::*;
 
+/// Process-wide monotonic revision allocator for `GpuPbrMeshBuffer` uploads so distinct `World3D` instances never collide on `revision == 1`.
+pub(crate) static NEXT_GPU_PBR_MESH_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// Process-wide monotonic revision allocator for `GpuWorld3dMeshBuffer` uploads so distinct `World3D` instances never collide on cached GPU VBOs.
+pub(crate) static NEXT_GPU_WORLD3D_MESH_REVISION: AtomicU64 = AtomicU64::new(1);
+
 thread_local! {
     /// Per-thread reusable `World3dGpuPassScratch` eliminating per-frame `Vec<Vec<_>>` heap allocations when `&World3D` builds GPU passes.
     pub(crate) static WORLD3D_GPU_PASS_SCRATCH: RefCell<World3dGpuPassScratch> =

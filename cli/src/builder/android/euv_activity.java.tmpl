@@ -1116,7 +1116,7 @@ public final class EuvActivity extends Activity {
             if (immersiveFullscreen) {
                 top = 0.0f;
                 right = 0.0f;
-                bottom = imeVisible ? (ime.bottom / d) : 0.0f;
+                bottom = 0.0f;
                 left = 0.0f;
             } else {
                 int cutoutTopPx = extractCutoutTopPx(insets.getDisplayCutout(), ctx);
@@ -1126,7 +1126,7 @@ public final class EuvActivity extends Activity {
                     Math.max(cutoutTopPx, fallbackTopPx)
                 );
                 int rightPx = Math.max(visibleEdges.right, ignoringEdges.right);
-                int bottomPx = Math.max(Math.max(visibleEdges.bottom, ignoringEdges.bottom), ime.bottom);
+                int bottomPx = Math.max(visibleEdges.bottom, ignoringEdges.bottom);
                 int leftPx = Math.max(visibleEdges.left, ignoringEdges.left);
                 float roundInset = computeRoundWatchSafeInsetDp(ctx);
                 top = Math.max(roundInset, topPx / d);

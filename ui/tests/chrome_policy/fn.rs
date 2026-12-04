@@ -2796,3 +2796,107 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on_hide() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(390, 844)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("mobile keyboard shell app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let nav_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let nav_capture: Rc<Cell<NodeId>> = Rc::clone(&nav_slot);
+    let _: NodeId = app.mount(move || {
+        let sidebar_node: NodeId = view! {
+            EuvSidebarNav {
+                items: vec![EuvNavItem::new("/".to_string(), "Home".to_string())]
+                active_route: route_sig
+                tokens: tokens
+            }
+        };
+        let bottom_nav_node: NodeId = view! {
+            EuvBottomNav {
+                items: vec![
+                    EuvNavItem::new("/".to_string(), "Home".to_string()).section("H"),
+                    EuvNavItem::new("/forms".to_string(), "Forms".to_string()).section("F"),
+                ]
+                active_route: route_sig
+                tokens: tokens
+            }
+        };
+        nav_capture.set(bottom_nav_node);
+        let body_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
+        let main_node: NodeId = view! {
+            column {
+                style: body_style
+                text { "Forms" }
+            }
+        };
+        view! {
+            EuvAppShell {
+                brand: "Euv Studio".to_string()
+                sidebar: sidebar_node
+                main_content: main_node
+                tokens: tokens
+                bottom_nav: bottom_nav_node
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let _: FrameStats = app.step_frame().expect("settled frame");
+    let read_host_state: fn(&App, NodeId) -> (Display, PointerEvents, f32) =
+        |target_app: &App, nav_id: NodeId| -> (Display, PointerEvents, f32) {
+            target_app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let host_id: NodeId = tree
+                        .get_node(nav_id)
+                        .and_then(SceneNode::parent_id)
+                        .expect("bottom_bar_host parent");
+                    let host_node: &SceneNode = tree.get_node(host_id).expect("host node");
+                    let disp: Display = host_node.style_ref().get_layout().get_display();
+                    let pe: PointerEvents = host_node.style_ref().get_paint().get_pointer_events();
+                    let height_px: f32 = tree
+                        .node_screen_bounds(host_id)
+                        .map(|rect_val: Rect| rect_val.get_height())
+                        .unwrap_or(0.0);
+                    (disp, pe, height_px)
+                },
+                (Display::None, PointerEvents::None, 0.0),
+            )
+        };
+    let (init_disp, init_pe, init_h): (Display, PointerEvents, f32) =
+        read_host_state(&app, nav_slot.get());
+    assert_eq!(init_disp, Display::Flex);
+    assert_eq!(init_pe, PointerEvents::Auto);
+    assert!(init_h >= 40.0);
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 320.0,
+    });
+    let _: FrameStats = app.step_frame().expect("keyboard open frame 1");
+    let _: FrameStats = app.step_frame().expect("keyboard open frame 2");
+    let (kb_disp, kb_pe, _): (Display, PointerEvents, f32) = read_host_state(&app, nav_slot.get());
+    assert_eq!(kb_disp, Display::None);
+    assert_eq!(kb_pe, PointerEvents::None);
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    let _: FrameStats = app.step_frame().expect("keyboard hide frame 1");
+    let _: FrameStats = app.step_frame().expect("keyboard hide frame 2");
+    let (restored_disp, restored_pe, restored_h): (Display, PointerEvents, f32) =
+        read_host_state(&app, nav_slot.get());
+    assert_eq!(restored_disp, Display::Flex);
+    assert_eq!(restored_pe, PointerEvents::Auto);
+    assert!(restored_h >= 40.0);
+    reset_reactive_runtime();
+}

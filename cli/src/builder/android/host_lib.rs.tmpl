@@ -292,6 +292,7 @@ struct EglScenePipeline {
     mesh3d_hor_loc: i32,
     mesh3d_zen_loc: i32,
     pbr: Option<EglPbrResources>,
+    pbr_init_failed: bool,
 }
 
 struct EglResidentMipTexture {
@@ -931,6 +932,7 @@ impl EglPresenter {
                 mesh3d_hor_loc,
                 mesh3d_zen_loc,
                 pbr: None,
+                pbr_init_failed: false,
             })
         }
     }
@@ -1013,15 +1015,19 @@ impl EglPresenter {
         }
     }
 
-    fn ensure_pbr_resources(slot: &mut Option<EglPbrResources>) -> bool {
+    fn ensure_pbr_resources(slot: &mut Option<EglPbrResources>, failed: &mut bool) -> bool {
         if slot.is_some() {
             return true;
+        }
+        if *failed {
+            return false;
         }
         unsafe {
             let Some(sky_program) = Self::link_program_cached(
                 GLSL_ES3_PBR_SKY_VERT_SHADER,
                 GLSL_ES3_PBR_SKY_FRAG_SHADER,
             ) else {
+                *failed = true;
                 return false;
             };
             let Some(scene_program) = Self::link_program_cached(
@@ -1029,6 +1035,7 @@ impl EglPresenter {
                 GLSL_ES3_PBR_SCENE_FRAG_SHADER,
             ) else {
                 glDeleteProgram(sky_program);
+                *failed = true;
                 return false;
             };
             let mut vao: u32 = 0;
@@ -1677,7 +1684,7 @@ impl EglPresenter {
                     glClearDepthf(1.0);
                     glClearColor(0.04, 0.05, 0.09, 1.0);
                     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-                    if Self::ensure_pbr_resources(&mut scene.pbr)
+                    if Self::ensure_pbr_resources(&mut scene.pbr, &mut scene.pbr_init_failed)
                         && let Some(res) = scene.pbr.as_mut()
                     {
                         Self::apply_pbr_mip_uploads(res, pbr.get_texture_uploads().as_slice());

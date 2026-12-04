@@ -679,3 +679,85 @@ fn world3d_vehicle_reverse_steering_matches_ackermann_physics() {
             < -0.05
     );
 }
+
+#[test]
+fn glsl_es3_pbr_shaders_avoid_es310_builtins() {
+    let shaders: [&str; 4] = [
+        GLSL_ES3_PBR_SKY_VERT_SHADER,
+        GLSL_ES3_PBR_SKY_FRAG_SHADER,
+        GLSL_ES3_PBR_SCENE_VERT_SHADER,
+        GLSL_ES3_PBR_SCENE_FRAG_SHADER,
+    ];
+    let forbidden: [&str; 6] = [
+        "unpackUnorm4x8",
+        "packUnorm4x8",
+        "unpackSnorm4x8",
+        "packSnorm4x8",
+        "bitfieldExtract",
+        "bitfieldInsert",
+    ];
+    for shader_src in shaders {
+        assert!(shader_src.starts_with("#version 300 es"));
+        for builtin_name in forbidden {
+            assert!(
+                !shader_src.contains(builtin_name),
+                "GLSL ES 3.00 shader must not contain ES 3.10+ builtin {builtin_name}"
+            );
+        }
+    }
+    assert!(GLSL_ES3_PBR_SCENE_VERT_SHADER.contains("unpack_unorm4x8_es3"));
+}
+
+#[test]
+fn distinct_worlds_emit_globally_unique_pbr_and_world3d_mesh_revisions() {
+    let mut world_first: World3D = World3D::default();
+    let mesh_first: usize = world_first.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "cube_first",
+        1.0,
+        1.0,
+        1.0,
+        false,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world_first.spawn_object(
+        "CubeFirst",
+        mesh_first,
+        Transform3D::new(Vec3::new(0.0, 0.0, -4.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    let mut world_second: World3D = World3D::default();
+    let mesh_second: usize = world_second.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "cube_second",
+        2.0,
+        2.0,
+        2.0,
+        false,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world_second.spawn_object(
+        "CubeSecond",
+        mesh_second,
+        Transform3D::new(Vec3::new(0.0, 0.0, -4.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass_first: GpuPbrScenePass = GpuPbrScenePass::default();
+    let mut pass_second: GpuPbrScenePass = GpuPbrScenePass::default();
+    belt.begin_frame();
+    world_first.build_gpu_pbr_scene_pass_into((640, 360), &quality, &mut belt, &mut pass_first);
+    belt.begin_frame();
+    world_second.build_gpu_pbr_scene_pass_into((640, 360), &quality, &mut belt, &mut pass_second);
+    let rev_first: u64 = pass_first.get_mesh_buffer().get_revision();
+    let rev_second: u64 = pass_second.get_mesh_buffer().get_revision();
+    assert!(rev_first > 0);
+    assert!(rev_second > 0);
+    assert_ne!(rev_first, rev_second);
+    let world_rev_first: u64 = World3D::allocate_gpu_mesh_revision();
+    let world_rev_second: u64 = World3D::allocate_gpu_mesh_revision();
+    assert!(world_rev_first > 0);
+    assert!(world_rev_second > 0);
+    assert_ne!(world_rev_first, world_rev_second);
+}

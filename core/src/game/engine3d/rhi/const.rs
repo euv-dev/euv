@@ -2592,6 +2592,15 @@ vec4 fetch_bone_col(int bone_idx, int col) {
     return texelFetch(u_bone_tex, ivec2(bx, by), 0);
 }
 
+vec4 unpack_unorm4x8_es3(uint packed) {
+    return vec4(
+        float(packed & 255u),
+        float((packed >> 8u) & 255u),
+        float((packed >> 16u) & 255u),
+        float((packed >> 24u) & 255u)
+    ) * (1.0 / 255.0);
+}
+
 void main() {
     vec3 q_norm = vec3(a_pos_flags.xyz) * (1.0 / 65535.0);
     vec3 lpos = a_quant_origin.xyz + q_norm * a_quant_extent.xyz;
@@ -2599,7 +2608,7 @@ void main() {
     vec3 ltan = oct_decode(vec2(a_norm_tan.zw) * (1.0 / 32767.0));
     float tan_sign = ((a_pos_flags.w & 16u) != 0u) ? -1.0 : 1.0;
     vec2 uv0 = unpackHalf2x16(a_uv_col.x);
-    vec4 col0 = unpackUnorm4x8(a_uv_col.y);
+    vec4 col0 = unpack_unorm4x8_es3(a_uv_col.y);
     uint flags = a_inst_meta.w;
     if ((flags & 2u) != 0u && u_draw_offsets.z > 0) {
         int stride = u_draw_offsets.z;

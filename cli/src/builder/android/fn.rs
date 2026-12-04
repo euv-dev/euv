@@ -471,6 +471,7 @@ pub fn render_android_manifest_xml(
 {wearos_meta}\
         <activity\n\
             android:name=\".EuvActivity\"\n\
+            android:launchMode=\"singleTop\"\n\
             android:exported=\"true\"\n\
             android:windowSoftInputMode=\"adjustResize|stateHidden\"\n\
             android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|uiMode|locale|keyboard|keyboardHidden|navigation\">\n\

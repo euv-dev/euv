@@ -2346,20 +2346,24 @@ fn mount_viewport3d_live_link_pane(
                 style: info_style
                 { info_text }
             }
-            EuvButton {
-                label: toggle_label
-                tokens: live
-                fill: true
-                small()
-                on_click: on_toggle
+            EuvActionRow {
+                EuvButton {
+                    label: toggle_label
+                    tokens: live
+                    fill: true
+                    small()
+                    on_click: on_toggle
+                }
             }
-            EuvButton {
-                label: VIEWPORT3D_LINK_RELOAD.to_string()
-                tokens: live
-                outline()
-                fill: true
-                small()
-                on_click: on_reload
+            EuvActionRow {
+                EuvButton {
+                    label: VIEWPORT3D_LINK_RELOAD.to_string()
+                    tokens: live
+                    outline()
+                    fill: true
+                    small()
+                    on_click: on_reload
+                }
             }
         }
     }

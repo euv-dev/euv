@@ -9165,3 +9165,149 @@ fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_t
     assert!(chk_hov);
     reset_reactive_runtime();
 }
+
+#[test]
+fn fill_button_inside_column_never_collapses_below_control_height() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(390, 844)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("column fill button app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let expected_min_h: f32 = tokens.get_geometry().get_control_md();
+    let btn_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_capture: Rc<Cell<NodeId>> = Rc::clone(&btn_slot);
+    let _: NodeId = app.mount(move || {
+        let col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+        };
+        let fill_btn: NodeId = view! {
+            EuvButton {
+                label: "Column Fill Action".to_string()
+                tokens: tokens
+                fill: true
+            }
+        };
+        btn_capture.set(fill_btn);
+        view! {
+            column {
+                style: col_style
+                { fill_btn }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("column fill layout frame");
+    let btn_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(btn_slot.get()).unwrap_or_default(),
+        Rect::default(),
+    );
+    assert!(
+        btn_bounds.get_height() >= expected_min_h - 0.5,
+        "EuvButton(fill=true) inside Column must never collapse vertically: {btn_bounds:?}"
+    );
+    assert!(
+        btn_bounds.get_width() >= 72.0,
+        "EuvButton(fill=true) inside Column must keep readable width: {btn_bounds:?}"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
+    let router_mount: EuvRouter = router.clone();
+    let theme_mount: UiThemeState = theme.clone();
+    let order: Vec<String> = vec!["/".to_string(), "/sheet".to_string()];
+    let open_sig: Signal<bool> = Signal::new(false);
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
+    let scrim_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scrim_capture: Rc<Cell<NodeId>> = Rc::clone(&scrim_slot);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("inactive router webview app");
+    let _: NodeId = app.mount(move || {
+        router_mount
+            .outlet(move |route_match: &EuvRouteMatch| {
+                let page_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Percent(100.0))
+                };
+                if route_match.get_path() == "/sheet" {
+                    let sheet_node: NodeId = view! {
+                        EuvWebViewSheet {
+                            open: open_sig
+                            url: url_sig
+                            title: "Inactive State Sheet".to_string()
+                            tokens: tokens
+                        }
+                    };
+                    scrim_capture.set(sheet_node);
+                    view! {
+                        column {
+                            style: page_style
+                            text { "Sheet Route" }
+                            { sheet_node }
+                        }
+                    }
+                } else {
+                    view! {
+                        column {
+                            style: page_style
+                            text { "Home Route" }
+                        }
+                    }
+                }
+            })
+            .with_theme(theme_mount)
+            .with_route_order(order)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("home initial frame");
+    router.push("/sheet");
+    for _ in 0..16usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("navigate frame");
+    }
+    app.dispatch_system_event(SystemEvent::Inactive);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("inactive frame");
+    let _: bool = open_sig.set(true);
+    for _ in 0..40usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("sheet enter frame");
+    }
+    let scrim_id: NodeId = scrim_slot.get();
+    let (scrim_disp, scrim_op, panel_bounds): (Display, f32, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_node: &SceneNode = tree.get_node(scrim_id).expect("scrim node");
+            let disp: Display = scrim_node.style_ref().get_layout().get_display();
+            let op: f32 = scrim_node.style_ref().get_paint().get_opacity();
+            let panel_id: NodeId = tree.children_vec(scrim_id)[0];
+            let p_rect: Rect = tree.node_screen_bounds(panel_id).unwrap_or_default();
+            (disp, op, p_rect)
+        },
+        (Display::None, 0.0, Rect::default()),
+    );
+    assert_eq!(scrim_disp, Display::Flex);
+    assert!(
+        scrim_op >= 0.99,
+        "EuvWebViewSheet enter transition must settle to full opacity when AppState::Inactive, got {scrim_op}"
+    );
+    assert!(
+        panel_bounds.get_y() < 600.0 && panel_bounds.get_height() >= 200.0,
+        "EuvWebViewSheet panel must settle on-screen instead of off-screen, got {panel_bounds:?}"
+    );
+    let _: bool = open_sig.set(false);
+    reset_reactive_runtime();
+}

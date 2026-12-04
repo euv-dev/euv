@@ -1211,11 +1211,13 @@ fn mount_blender_stress_tab(
             subtitle: BLENDER_STRESS_CTRL_SUB
             column {
                 style: ctrl_col
-                EuvButton {
-                    label: BLENDER_BTN_TRIGGER_BURST.to_string()
-                    tokens: tokens
-                    fill: true
-                    on_click: on_trigger_burst
+                EuvActionRow {
+                    EuvButton {
+                        label: BLENDER_BTN_TRIGGER_BURST.to_string()
+                        tokens: tokens
+                        fill: true
+                        on_click: on_trigger_burst
+                    }
                 }
                 EuvSwitch {
                     checked: signals.get_fly_through()

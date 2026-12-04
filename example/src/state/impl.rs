@@ -6120,7 +6120,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 gpu_mesh_buffer.is_none() || self.get_gpu_mesh_lib_len() != mesh_lib_len
             };
             if needs_mesh_rebuild {
-                let next_rev: u64 = self.get_gpu_mesh_rev().saturating_add(1);
+                let next_rev: u64 = World3D::allocate_gpu_mesh_revision();
                 let (built_buf, built_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
                     self.get_world().build_gpu_mesh_buffer(next_rev);
                 self.set_gpu_mesh_rev(next_rev);

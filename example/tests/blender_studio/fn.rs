@@ -205,3 +205,48 @@ fn blender_route_zero_ui_anomalies_mobile_and_desktop_light_and_dark() {
         violations.join("\n")
     );
 }
+
+#[test]
+fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_BLENDER.to_string());
+    let _: bool = state.get_blender_active_tab().set_if_changed(1usize);
+    for (viewport_w, viewport_h) in [(1280u32, 800u32), (390u32, 844u32)] {
+        app.dispatch_window_event(WindowEvent::Resized(wid, viewport_w, viewport_h, 1.0));
+        let _: FrameStats = step_blender_frames(&mut app, 6);
+        let btn_bounds: Option<Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let matched: bool = node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                        props
+                            .get_label()
+                            .contains("Trigger 1,024-Tex + 256-Mesh Burst")
+                    });
+                    if matched {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        return tree.node_screen_bounds(nid);
+                    }
+                }
+                None
+            },
+            None,
+        );
+        let rect: Rect = btn_bounds.expect("Trigger Burst button bounds on /blender Tab 2");
+        assert!(
+            rect.get_height() >= 32.0,
+            "Trigger Burst button collapsed vertically at {viewport_w}x{viewport_h}: {rect:?}"
+        );
+        assert!(
+            rect.get_width() >= 72.0,
+            "Trigger Burst button collapsed horizontally at {viewport_w}x{viewport_h}: {rect:?}"
+        );
+    }
+    reset_reactive_runtime();
+}

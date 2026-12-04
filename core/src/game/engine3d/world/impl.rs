@@ -5698,6 +5698,18 @@ impl World3D {
         ])
     }
 
+    /// Allocates a globally unique non-zero revision tag for `GpuWorld3dMeshBuffer` VRAM caching across distinct `World3D` instances.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonically increasing non-zero mesh revision tag.
+    #[must_use]
+    pub fn allocate_gpu_mesh_revision() -> u64 {
+        NEXT_GPU_WORLD3D_MESH_REVISION
+            .fetch_add(1, Ordering::Relaxed)
+            .max(1)
+    }
+
     /// Flattens every registered `LOD0` prototype mesh in `mesh_library` into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
     ///
     /// # Arguments
@@ -6070,10 +6082,8 @@ impl World3D {
         if scratch.cached_signature == signature && scratch.cached_mesh_buffer.get_revision() > 0 {
             return;
         }
-        let next_rev: u64 = scratch
-            .cached_mesh_buffer
-            .get_revision()
-            .wrapping_add(1)
+        let next_rev: u64 = NEXT_GPU_PBR_MESH_REVISION
+            .fetch_add(1, Ordering::Relaxed)
             .max(1);
         let mut vertices: Vec<QuantizedVertex3D> = Vec::with_capacity(total_verts);
         let mut indices: Vec<u32> = Vec::with_capacity(total_indices);
