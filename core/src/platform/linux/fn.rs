@@ -3358,7 +3358,7 @@ unsafe fn linux_gles_destroy_scene_pipeline(
                     pbr_res.dummy_white_tex,
                 ];
                 del_tex(5, data_texs.as_ptr());
-                for (_, entry) in pbr_res.textures.iter() {
+                for entry in pbr_res.textures.values() {
                     if entry.tex_id != 0 {
                         del_tex(1, &entry.tex_id);
                     }

@@ -1132,7 +1132,7 @@ fn win32_pack_bgra_subrect(
         let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
         let row_end: usize = row_start + (width as usize) * 4;
         if row_end <= src.len() {
-            for px in src[row_start..row_end].chunks_exact(4) {
+            for px in src[row_start..row_end].as_chunks::<4>().0 {
                 bgra.push(px[2]);
                 bgra.push(px[1]);
                 bgra.push(px[0]);
@@ -1450,17 +1450,6 @@ unsafe fn win32_com_query_interface(obj: *mut c_void, iid: &[u8; 16]) -> Option<
     }
 }
 
-/// Compiles an HLSL entry point from `HLSL_UI_SHADER` via dynamic `D3DCompile` and returns the raw bytecode buffer.
-///
-/// # Arguments
-///
-/// - `usize` - Resolved `D3DCompile` function pointer.
-/// - `&str` - Null-terminated HLSL entry-point symbol (`VSMain\0` or `PSMain\0`).
-/// - `&str` - Null-terminated shader profile (`vs_5_0\0` or `ps_5_0\0`).
-///
-/// # Returns
-///
-/// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
 /// Compiles an arbitrary HLSL SM 5.0 shader `source` (`entry` and `target`) via `d3dcompiler_47.dll!D3DCompile`.
 ///
 /// # Arguments
@@ -2395,7 +2384,7 @@ pub(crate) fn win32_d3d11_release_scene_pipeline(scene: &Win32D3d11ScenePipeline
 ///
 /// - `&Win32D3d11PbrResources` - Resident PBR resource bundle to release.
 fn win32_d3d11_release_pbr_resources(pbr_res: &Win32D3d11PbrResources) {
-    for (_, tex) in pbr_res.textures.iter() {
+    for tex in pbr_res.textures.values() {
         win32_com_release(tex.srv);
         win32_com_release(tex.tex);
     }
