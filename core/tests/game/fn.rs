@@ -3193,3 +3193,119 @@ fn hardware_shaders_enforce_world_sky_coastal_day_and_pixel_snap_aa() {
     assert!(HLSL_UI_SHADER.contains("snap_bounds"));
     assert!(HLSL_UI_SHADER.contains("bw_alpha"));
 }
+
+#[test]
+fn game3d_wet_asphalt_pbr_fresnel_and_coastal_bay_parity() {
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_loop_arc_s"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.02 + 0.98"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("1.15, 0.88, 0.72"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("curb_pool_guard"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("seawall_lip"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.005, 0.044, 0.118"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.018, 0.165, 0.205"));
+    let mut world: World3D = World3D::create_open_world_city();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let pass_t0: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        0.5,
+        (640, 360),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    world.set_world_time_secs(world.get_world_time_secs() + 4.25);
+    let pass_t1: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        0.5,
+        (640, 360),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    let tod_delta: f32 =
+        (pass_t1.get_sky_horizon_tod()[3] - pass_t0.get_sky_horizon_tod()[3]).abs();
+    assert!(
+        tod_delta > 4.0 && tod_delta < 4.5,
+        "gpu scene pass sky_horizon_tod[3] must advance with world_time_secs (delta={tod_delta:.3})"
+    );
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut chase_cam: Camera3D = world.get_camera();
+    chase_cam.set_position(Vec3::new(1.5, 2.35, 22.0));
+    chase_cam.set_yaw(-FRAC_PI_2);
+    chase_cam.set_pitch(-0.12);
+    world.set_camera(chase_cam);
+    let chase_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let mut steep_cam: Camera3D = world.get_camera();
+    steep_cam.set_position(Vec3::new(-3.6, 5.2, 12.0));
+    steep_cam.set_yaw(-FRAC_PI_2);
+    steep_cam.set_pitch(-1.08);
+    world.set_camera(steep_cam);
+    let steep_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let mut bay_cam: Camera3D = world.get_camera();
+    bay_cam.set_position(Vec3::new(138.0, 5.5, 0.0));
+    bay_cam.set_yaw(0.0);
+    bay_cam.set_pitch(-0.22);
+    world.set_camera(bay_cam);
+    let bay_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let measure_road_luma: fn(&ImageBuffer) -> (f64, f64) = |img: &ImageBuffer| -> (f64, f64) {
+        let width: usize = img.get_width() as usize;
+        let height: usize = img.get_height() as usize;
+        let pixels: &[u8] = img.get_pixels();
+        let row_start: usize = (height * 65) / 100;
+        let row_end: usize = (height * 94) / 100;
+        let col_start: usize = (width * 20) / 100;
+        let col_end: usize = (width * 80) / 100;
+        let mut sum: f64 = 0.0;
+        let mut sum_sq: f64 = 0.0;
+        let mut count: usize = 0;
+        for row_idx in row_start..row_end {
+            for col_idx in col_start..col_end {
+                let offset: usize = (row_idx * width + col_idx) * 4;
+                let luma: f64 = 0.2126 * (pixels[offset] as f64)
+                    + 0.7152 * (pixels[offset + 1] as f64)
+                    + 0.0722 * (pixels[offset + 2] as f64);
+                sum += luma;
+                sum_sq += luma * luma;
+                count += 1;
+            }
+        }
+        let denom: f64 = count.max(1) as f64;
+        let mean: f64 = sum / denom;
+        let variance: f64 = (sum_sq / denom - mean * mean).max(0.0);
+        (mean, variance.sqrt())
+    };
+    let (chase_mean, chase_std): (f64, f64) = measure_road_luma(&chase_frame);
+    let (steep_mean, steep_std): (f64, f64) = measure_road_luma(&steep_frame);
+    assert!(
+        chase_std > 6.0 && steep_std > 4.0,
+        "wet road must preserve aggregate, lane-paint, and puddle contrast (chase_std={chase_std:.2}, steep_std={steep_std:.2})"
+    );
+    assert!(
+        steep_mean < chase_mean + 35.0 && steep_mean < 165.0,
+        "steep downward view must not produce blown-out silver film glare (steep_mean={steep_mean:.2}, chase_mean={chase_mean:.2})"
+    );
+    let bay_width: usize = bay_frame.get_width() as usize;
+    let bay_height: usize = bay_frame.get_height() as usize;
+    let bay_pixels: &[u8] = bay_frame.get_pixels();
+    let mut bay_r: f64 = 0.0;
+    let mut bay_b: f64 = 0.0;
+    let mut bay_cnt: usize = 0;
+    for row_idx in ((bay_height * 60) / 100)..((bay_height * 90) / 100) {
+        for col_idx in ((bay_width * 20) / 100)..((bay_width * 80) / 100) {
+            let offset: usize = (row_idx * bay_width + col_idx) * 4;
+            bay_r += bay_pixels[offset] as f64;
+            bay_b += bay_pixels[offset + 2] as f64;
+            bay_cnt += 1;
+        }
+    }
+    let bay_denom: f64 = bay_cnt.max(1) as f64;
+    let mean_bay_r: f64 = bay_r / bay_denom;
+    let mean_bay_b: f64 = bay_b / bay_denom;
+    assert!(
+        mean_bay_b > mean_bay_r * 1.05,
+        "east coastal bay view must show marine blue-turquoise water (r={mean_bay_r:.1}, b={mean_bay_b:.1})"
+    );
+}

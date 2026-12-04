@@ -5723,12 +5723,9 @@ impl World3D {
             fog_density,
         ];
         out.sun_color_ambient = [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34];
-        out.sky_horizon_tod = [
-            sky_hor.get_x(),
-            sky_hor.get_y(),
-            sky_hor.get_z(),
-            sun.get_time_of_day(),
-        ];
+        let anim_time: f32 =
+            (sun.get_time_of_day() + self.get_world_time_secs()).rem_euclid(3600.0);
+        out.sky_horizon_tod = [sky_hor.get_x(), sky_hor.get_y(), sky_hor.get_z(), anim_time];
         out.sky_zenith_aspect = [sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), aspect];
         out.mesh_buffer = Arc::clone(mesh_buffer);
     }
