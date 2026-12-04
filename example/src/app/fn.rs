@@ -761,8 +761,13 @@ pub fn euv_web_boot() {
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
     register_frame_wakeup(web_mark_needs_frame);
-    let _: bool = web_refresh_cached_viewport(&win, &canvas);
-    let _: bool = web_apply_cached_viewport(&canvas);
+    let refreshed_boot: bool = web_refresh_cached_viewport(&win, &canvas);
+    let safe_boot: bool = web_sync_safe_area();
+    let applied_boot: bool = web_apply_cached_viewport(&canvas);
+    let boot_changed: bool = refreshed_boot || safe_boot;
+    if boot_changed || applied_boot {
+        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    }
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |point_coords: web_sys::PointerEvent| {
             let ptype: String = point_coords.pointer_type();
@@ -990,6 +995,7 @@ pub fn euv_web_boot() {
     on_copy.forget();
     let win_resize: Window = win.clone();
     let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
         web_schedule_viewport_resize(&win_resize);
     }) as Box<dyn FnMut(Event)>);
     drop(
@@ -1046,6 +1052,31 @@ pub fn euv_web_boot() {
         Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_DPR_BODY);
     drop(attach_dpr_fn.call1(&JsValue::NULL, on_dpr.as_ref().unchecked_ref()));
     on_dpr.forget();
+    let win_fonts: Window = win.clone();
+    let on_fonts_ready: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            if let Ok(mut borrow) = slot.try_borrow_mut()
+                && let Some((app, _)) = borrow.as_mut()
+            {
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let root_id: NodeId = tree.get_root();
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                    },
+                    (),
+                );
+            }
+        });
+        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+        if web_should_pump_frames() {
+            web_start_raf_pump(&win_fonts);
+        }
+    }) as Box<dyn FnMut()>);
+    let attach_fonts_fn: Function =
+        Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_FONTS_READY_BODY);
+    drop(attach_fonts_fn.call1(&JsValue::NULL, on_fonts_ready.as_ref().unchecked_ref()));
+    on_fonts_ready.forget();
     let win_raf: Window = win.clone();
     let canvas_raf: HtmlCanvasElement = canvas.clone();
     WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
@@ -1148,6 +1179,9 @@ pub fn euv_web_boot() {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
                     WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
                     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
+                    if let Some(delay_ms) = web_idle_settle_delay_ms() {
+                        web_schedule_idle_settle_timer(&win_raf, delay_ms);
+                    }
                 }
             }) as Box<dyn FnMut(f64)>));
         }
@@ -1155,6 +1189,7 @@ pub fn euv_web_boot() {
     if doc.hidden() {
         web_dispatch_system_event(SystemEvent::Background);
     } else {
+        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
         web_start_raf_pump(&win);
     }
 }
@@ -1278,6 +1313,7 @@ fn web_start_raf_pump(win: &Window) {
     if !web_should_pump_frames() {
         return;
     }
+    web_cancel_idle_settle_timer(Some(win));
     let already_scheduled: bool =
         WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_some());
     if already_scheduled {
@@ -1295,9 +1331,95 @@ fn web_start_raf_pump(win: &Window) {
     });
 }
 
+/// Cancels any pending one-shot idle settle `setTimeout` handle on WebAssembly.
+///
+/// # Arguments
+///
+/// - `Option<&Window>` - Active browser `Window`, or `None` to query the global window.
+#[cfg(target_arch = "wasm32")]
+fn web_cancel_idle_settle_timer(win_opt: Option<&Window>) {
+    let pending_timer: Option<i32> =
+        WEB_IDLE_SETTLE_TIMER_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.take());
+    if let Some(timer_id) = pending_timer {
+        if let Some(win) = win_opt {
+            win.clear_timeout_with_handle(timer_id);
+        } else if let Some(win) = window() {
+            win.clear_timeout_with_handle(timer_id);
+        }
+    }
+}
+
+/// Queries the active WebAssembly `App` for the remaining settle delay in milliseconds before painting `Idle`.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Delay in milliseconds for a single one-shot timer, or `None` when active or already idle.
+#[cfg(target_arch = "wasm32")]
+fn web_idle_settle_delay_ms() -> Option<u64> {
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(borrow) = slot.try_borrow()
+            && let Some((app, _)) = borrow.as_ref()
+        {
+            app.idle_settle_delay_ms()
+        } else {
+            None
+        }
+    })
+}
+
+/// Schedules a single one-shot `setTimeout` callback transitioning the WebAssembly FPS badge to `Idle` without any rAF polling.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `u64` - Delay in milliseconds before settling into `Idle`.
+#[cfg(target_arch = "wasm32")]
+fn web_schedule_idle_settle_timer(win: &Window, delay_ms: u64) {
+    if !web_should_pump_frames() {
+        return;
+    }
+    web_cancel_idle_settle_timer(Some(win));
+    let win_cb: Window = win.clone();
+    WEB_IDLE_SETTLE_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut()>>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            if guard.is_none() {
+                *guard = Some(Closure::wrap(Box::new(move || {
+                    WEB_IDLE_SETTLE_TIMER_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
+                    let needs_paint: bool = WEB_SHOWCASE_RUNTIME.with(
+                        |rt_slot: &RefCell<Option<(App, ShowcaseState)>>| {
+                            if let Ok(mut borrow) = rt_slot.try_borrow_mut()
+                                && let Some((app, _)) = borrow.as_mut()
+                            {
+                                app.transition_to_idle_if_settled()
+                            } else {
+                                false
+                            }
+                        },
+                    );
+                    if needs_paint && web_should_pump_frames() {
+                        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                        web_start_raf_pump(&win_cb);
+                    }
+                }) as Box<dyn FnMut()>));
+            }
+            if let Some(callback_fn) = guard.as_ref() {
+                let func: &Function = callback_fn.as_ref().unchecked_ref();
+                let ms_i32: i32 = delay_ms.min(i32::MAX as u64) as i32;
+                if let Ok(timer_id) =
+                    win.set_timeout_with_callback_and_timeout_and_arguments_0(func, ms_i32)
+                {
+                    WEB_IDLE_SETTLE_TIMER_ID
+                        .with(|id_cell: &Cell<Option<i32>>| id_cell.set(Some(timer_id)));
+                }
+            }
+        }
+    });
+}
+
 /// Cancels any pending browser `requestAnimationFrame` callback and resets rAF timing accumulators for zero-CPU background sleep.
 #[cfg(target_arch = "wasm32")]
 fn web_stop_raf_pump() {
+    web_cancel_idle_settle_timer(None);
     let pending_id: Option<i32> = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.take());
     if let Some(req_id) = pending_id
         && let Some(win) = window()
@@ -1805,6 +1927,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
             let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
             let height: f32 = if visible { kb_delta } else { 0.0 };
             web_dispatch_system_event(SystemEvent::KeyboardVisibilityChanged { visible, height });
+            web_mark_needs_frame();
             if web_sync_safe_area() {
                 web_mark_needs_frame();
             }

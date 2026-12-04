@@ -48,3 +48,9 @@ pub(crate) const DISCRETE_WHEEL_DETENT_MIN_DP: f32 = 24.0;
 
 /// Exponential velocity decay constant (`1/s`) for frame-rate-invariant smooth scroll inertia.
 pub(crate) const SCROLL_INERTIA_DECAY_RATE: f32 = 2.15;
+
+/// Continuous static duration in seconds before transitioning the live FPS badge to `Idle`.
+pub(crate) const IDLE_SETTLE_SECS: f32 = 0.35;
+
+/// Continuous static duration in milliseconds before firing a one-shot host settle timer to paint `Idle`.
+pub(crate) const IDLE_SETTLE_MS: u64 = 350;

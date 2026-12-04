@@ -19,6 +19,7 @@ use std::{
     ffi::OsStr,
     fs::{self, write},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 

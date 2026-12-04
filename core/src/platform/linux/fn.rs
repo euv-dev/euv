@@ -3652,7 +3652,10 @@ pub(crate) fn linux_egl_present_submission(
             scratch_ranges.clear();
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
+                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                if prims.is_empty() || only_blur {
                     continue;
                 }
                 let base_inst: usize = scratch_prims.len();
@@ -5246,6 +5249,23 @@ pub(crate) fn linux_x11_wait_events(
     out_events: &mut Vec<WindowEvent>,
     wake_read_fd: i32,
 ) {
+    linux_x11_wait_events_timeout(windows, out_events, wake_read_fd, -1);
+}
+
+/// Blocks on Wayland/X11 socket and wakeup pipe until an event arrives or `timeout_ms` elapses (`-1` blocks indefinitely).
+///
+/// # Arguments
+///
+/// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
+/// - `i32` - Optional non-blocking wakeup pipe read descriptor (`-1` when unavailable).
+/// - `i32` - Maximum wait duration in milliseconds (`-1` for infinite wait).
+pub(crate) fn linux_x11_wait_events_timeout(
+    windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+    wake_read_fd: i32,
+    timeout_ms: i32,
+) {
     if windows.is_empty() {
         return;
     }
@@ -5296,7 +5316,7 @@ pub(crate) fn linux_x11_wait_events(
                     },
                 ];
                 let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
-                let ready: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                let ready: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, timeout_ms);
                 if ready > 0 && (fds[0].revents & LINUX_POLLIN) != 0 {
                     let _: i32 = read_events(dpy_ptr);
                     let _: i32 = dispatch_pending(dpy_ptr);
@@ -5356,7 +5376,7 @@ pub(crate) fn linux_x11_wait_events(
                     },
                 ];
                 let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
-                let _: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                let _: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, timeout_ms);
                 if nfds == 2 && (fds[1].revents & LINUX_POLLIN) != 0 {
                     linux_drain_wake_pipe(wake_read_fd);
                 }

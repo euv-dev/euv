@@ -1460,7 +1460,11 @@ impl EuvMarkdownHeading {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_align_items(AlignItems::Center)
+            .set_align_items(if lvl == 1 {
+                AlignItems::Stretch
+            } else {
+                AlignItems::Center
+            })
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         let row_id: NodeId = tree.create_view(row_st);
@@ -1724,7 +1728,9 @@ impl EuvMarkdownHeading {
             bar_st
                 .get_mut_layout()
                 .set_width(Length::Px(4.0))
-                .set_height(Length::Px(22.0));
+                .set_min_height(Length::Px(22.0))
+                .set_align_self(AlignSelf::Stretch)
+                .set_flex_shrink(0.0);
             bar_st
                 .get_mut_paint()
                 .set_radius(CornerRadius::all(RADIUS_PILL))

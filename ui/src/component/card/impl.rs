@@ -144,14 +144,15 @@ impl EuvHeader {
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
             .set_min_width(Length::Px(0.0))
-            .set_align_items(AlignItems::Center)
+            .set_align_items(AlignItems::Stretch)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         let mut accent_st: Style = Style::default();
         let _: &mut LayoutStyle = accent_st
             .get_mut_layout()
             .set_width(Length::Px(4.0))
-            .set_height(Length::Px(24.0))
+            .set_min_height(Length::Px(24.0))
+            .set_align_self(AlignSelf::Stretch)
             .set_flex_shrink(0.0);
         let _: &mut PaintStyle = accent_st
             .get_mut_paint()

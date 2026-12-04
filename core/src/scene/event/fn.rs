@@ -46,6 +46,46 @@ pub(crate) fn node_scroll_metrics(node: &SceneNode) -> ScrollAxisMetrics {
     }
 }
 
+/// Computes scrollability metrics for `id` inside `tree`, including any temporary bottom keyboard scroll allowance while a soft keyboard overlaps the viewport.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active scene tree.
+/// - `NodeId` - Target scroll container handle.
+///
+/// # Returns
+///
+/// - `ScrollAxisMetrics` - Effective scroll extents including temporary keyboard clearance allowance.
+#[must_use]
+pub(crate) fn node_scroll_metrics_in_tree(tree: &SceneTree, id: NodeId) -> ScrollAxisMetrics {
+    let Some(node) = tree.get_node(id) else {
+        return ScrollAxisMetrics::default();
+    };
+    let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+    if !metrics.get_is_scroll_box() || metrics.get_is_virtual() {
+        return metrics;
+    }
+    let allowance: f32 = tree.scroll_keyboard_bottom_allowance(id);
+    if allowance > 0.0 {
+        let next_max_y: f32 = metrics.get_max_y() + allowance;
+        let cur_y: f32 = node
+            .layout_box_ref()
+            .get_scroll_offset()
+            .get_y()
+            .clamp(0.0, next_max_y);
+        return ScrollAxisMetrics::new(
+            true,
+            false,
+            metrics.get_cur_x(),
+            metrics.get_max_x(),
+            cur_y,
+            next_max_y,
+            0.0,
+        );
+    }
+    metrics
+}
+
 /// Returns `true` when an axis has scrollable overflow and remaining travel in the direction of `delta`.
 ///
 /// # Arguments
@@ -454,6 +494,7 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
             continue;
         }
         let has_children: bool = tree.has_children(candidate);
+        let kb_allowance: f32 = tree.scroll_keyboard_bottom_allowance(candidate);
         let clamp_target: Option<Point> = tree.get_node(candidate).and_then(|node: &SceneNode| {
             if !node.get_alive()
                 || node.layout_ref().get_overflow() != Overflow::Scroll
@@ -472,7 +513,7 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
                 return None;
             }
             let max_x: f32 = (content_w - view_w).max(0.0);
-            let max_y: f32 = (content_h - view_h).max(0.0);
+            let max_y: f32 = (content_h - view_h).max(0.0) + kb_allowance;
             let cur: Point = layout_box.get_scroll_offset();
             let clamped: Point =
                 Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));

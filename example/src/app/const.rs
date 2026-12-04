@@ -433,3 +433,6 @@ pub(crate) const HOST_DEFAULT_VENDOR: &str = "generic";
 /// JS body listening for `devicePixelRatio` transitions via a pure event-driven `matchMedia` watcher with zero periodic polling timers.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();";
+/// JS body attaching a one-shot `document.fonts.ready` listener that triggers one full repaint once asynchronous WebView fonts finish settling.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str = "try{if(document&&document.fonts&&document.fonts.ready&&typeof document.fonts.ready.then==='function'){document.fonts.ready.then(function(){cb();});}}catch(_){}";

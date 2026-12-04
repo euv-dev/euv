@@ -3542,3 +3542,104 @@ fn game_engine3d_closed_loop_962m_circuit_continuous_full_lap_and_seawall_collis
         "closed-loop AI traffic must travel more than one full 962m lap continuously (traveled {total_dist}m)"
     );
 }
+
+#[test]
+fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
+    reset_reactive_runtime();
+    let actions: ActionMap = ActionMap::default();
+    let run_drag: fn(f32, f32, &ActionMap) -> (f32, f32, f32) =
+        |dx_px: f32, dy_px: f32, act_map: &ActionMap| -> (f32, f32, f32) {
+            let mut world: World3D = World3D::create_open_world_city();
+            let vehicle_idx: usize = world.vehicle_index().expect("street racer vehicle");
+            let start_pos: Vec3 = world.get_objects()[vehicle_idx]
+                .get_transform()
+                .get_position();
+            let mut input: InputState = InputState::new();
+            input.set_virtual_stick(
+                (dx_px / 48.0).clamp(-1.0, 1.0),
+                (dy_px / 48.0).clamp(-1.0, 1.0),
+            );
+            for _ in 0..10usize {
+                world.step_simulation(1.0 / 60.0, &input, act_map);
+            }
+            let tr: Transform3D = world.get_objects()[vehicle_idx].get_transform();
+            let end_pos: Vec3 = tr.get_position();
+            (
+                end_pos.get_x() - start_pos.get_x(),
+                end_pos.get_z() - start_pos.get_z(),
+                tr.get_yaw_rad(),
+            )
+        };
+    let (fl_dx, fl_dz, fl_yaw): (f32, f32, f32) = run_drag(-48.0, -48.0, &actions);
+    assert!(fl_dx < -0.05 && fl_dz < -0.5 && fl_yaw > 0.05);
+    let (fr_dx, fr_dz, fr_yaw): (f32, f32, f32) = run_drag(48.0, -48.0, &actions);
+    assert!(fr_dx > 0.05 && fr_dz < -0.5 && fr_yaw < -0.05);
+    let (rl_dx, rl_dz, rl_yaw): (f32, f32, f32) = run_drag(-48.0, 48.0, &actions);
+    assert!(rl_dx < -0.05 && rl_dz > 0.5 && rl_yaw < -0.05);
+    let (rr_dx, rr_dz, rr_yaw): (f32, f32, f32) = run_drag(48.0, 48.0, &actions);
+    assert!(rr_dx > 0.05 && rr_dz > 0.5 && rr_yaw > 0.05);
+    let mut kb_world: World3D = World3D::create_open_world_city();
+    let kb_idx: usize = kb_world.vehicle_index().expect("street racer vehicle");
+    let kb_start: Vec3 = kb_world.get_objects()[kb_idx]
+        .get_transform()
+        .get_position();
+    let mut kb_input: InputState = InputState::new();
+    kb_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    kb_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    for _ in 0..10usize {
+        kb_world.step_simulation(1.0 / 60.0, &kb_input, &actions);
+    }
+    let kb_end: Vec3 = kb_world.get_objects()[kb_idx]
+        .get_transform()
+        .get_position();
+    assert!((kb_end.get_x() - kb_start.get_x()) < -0.05);
+    assert!((kb_end.get_z() - kb_start.get_z()) > 0.5);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 300)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless 3d host app");
+    let host: GameEngineHost = GameEngineHost::new(
+        TestBounceScene {
+            x: 16.0,
+            vx: 60.0,
+            steps: 0,
+        },
+        1.0 / 60.0,
+    );
+    let host_mount: GameEngineHost = host.clone();
+    let _: NodeId = app.mount(move || {
+        let mut vp_style: Style = Style::default();
+        let _: &mut LayoutStyle = vp_style
+            .get_mut_layout()
+            .set_width(Length::Px(400.0))
+            .set_height(Length::Px(300.0));
+        host_mount.mount_viewport(vp_style)
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 200.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 152.0, 198.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("drag move frame");
+    let axis_active: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_active.get_x() < -0.5 && axis_active.get_y() > 0.5);
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 1));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("cancel frame");
+    let axis_cleared: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_cleared.get_x().abs() < 1e-4 && axis_cleared.get_y().abs() < 1e-4);
+    reset_reactive_runtime();
+}

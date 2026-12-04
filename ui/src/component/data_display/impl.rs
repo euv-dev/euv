@@ -492,9 +492,16 @@ impl EuvTimeline {
             Width(Length::Percent(100.0))
             Gap(SPACE_MD)
         };
+        let timeline_row_style: Style = style! {
+            FlexDirection::Row
+            Width(Length::Percent(100.0))
+            AlignItems::Start
+            Gap(SPACE_MD)
+        };
         let view_secondary_style: Style = style! {
             Width(Length::Px(10.0))
             Height(Length::Px(10.0))
+            Margin(Edges::new(5.0, 0.0, 0.0, 0.0))
             FlexShrink(0.0)
             Background(theme_palette.get_primary())
             Radius(RADIUS_PILL)
@@ -526,7 +533,7 @@ impl EuvTimeline {
                 style: column_tertiary_style
                 for item in items.iter() {
                     row {
-                        style: column_tertiary_style
+                        style: timeline_row_style
                         view {
                             style: view_secondary_style
                         }

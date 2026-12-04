@@ -815,6 +815,7 @@ public final class EuvActivity extends Activity {
         private float cachedSafeTop = 28.0f;
         private float cachedSafeRight = 0.0f;
         private float cachedSafeBottom = 24.0f;
+        private float cachedImeHeight = 0.0f;
         private float cachedSafeLeft = 0.0f;
         private boolean surfaceReady = false;
         private int surfaceW = 0;
@@ -900,6 +901,7 @@ public final class EuvActivity extends Activity {
                     || moreMoves
                     || (handle != 0 && EuvNativeBridge.nativeNeedsFrame(handle) != 0);
                 if (needsNext) {
+                    renderHandler.removeCallbacks(idleSettleRunnable);
                     pumpActive = true;
                     ensureSurfaceFrameRateLocked(true);
                     choreographerArmed = true;
@@ -908,11 +910,28 @@ public final class EuvActivity extends Activity {
                     pumpActive = false;
                     lastNanos = 0;
                     ensureSurfaceFrameRateLocked(false);
+                    if (handle != 0) {
+                        int settleMs = EuvNativeBridge.nativeIdleSettleDelayMs(handle);
+                        renderHandler.removeCallbacks(idleSettleRunnable);
+                        if (settleMs > 0) {
+                            renderHandler.postDelayed(idleSettleRunnable, settleMs);
+                        }
+                    }
                 }
             }
         };
 
+        private final Runnable idleSettleRunnable = () -> {
+            if (!running || destroyed || !activityResumed || !surfaceReady || handle == 0) {
+                return;
+            }
+            if (EuvNativeBridge.nativeTransitionToIdleIfSettled(handle) != 0) {
+                scheduleNextFrameOnRenderThread(false);
+            }
+        };
+
         private void scheduleNextFrameOnRenderThread(boolean forcePresent) {
+            renderHandler.removeCallbacks(idleSettleRunnable);
             if (forcePresent) {
                 pendingForcePresent = true;
             }
@@ -1121,13 +1140,15 @@ public final class EuvActivity extends Activity {
                 changed = Math.abs(top - cachedSafeTop) > 0.25f
                     || Math.abs(right - cachedSafeRight) > 0.25f
                     || Math.abs(bottom - cachedSafeBottom) > 0.25f
-                    || Math.abs(left - cachedSafeLeft) > 0.25f;
+                    || Math.abs(left - cachedSafeLeft) > 0.25f
+                    || Math.abs(imeHeight - cachedImeHeight) > 0.25f;
                 cachedSafeTop = top;
                 cachedSafeRight = right;
                 cachedSafeBottom = bottom;
                 cachedSafeLeft = left;
+                cachedImeHeight = imeHeight;
             }
-            final boolean shouldRedraw = changed;
+            final boolean shouldRedraw = changed || imeHiddenNow;
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeKeyboardChanged(handle, imeVisible ? 1 : 0, imeHeight);
@@ -1620,6 +1641,7 @@ public final class EuvActivity extends Activity {
             running = false;
             pumpActive = false;
             choreographerArmed = false;
+            renderHandler.removeCallbacks(idleSettleRunnable);
             ensureSurfaceFrameRateLocked(false);
             Choreographer.getInstance().removeFrameCallback(renderFrameCallback);
         }

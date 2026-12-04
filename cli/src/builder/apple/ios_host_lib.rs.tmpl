@@ -783,7 +783,32 @@ pub unsafe extern "C" fn euv_ios_needs_frame(handle: *mut EuvIosHandle) -> i32 {
     if !h.app.get_running() {
         return 0;
     }
-    if h.width == 0 || h.height == 0 || h.app.has_pending_work() || !h.app.is_idle() {
+    if h.width == 0 || h.height == 0 || h.app.has_pending_work() {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_idle_settle_delay_ms(handle: *mut EuvIosHandle) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let h: &EuvIosHandle = unsafe { &*handle };
+    match h.app.idle_settle_delay_ms() {
+        Some(delay_ms) => delay_ms.min(i32::MAX as u64) as i32,
+        None => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_transition_to_idle_if_settled(handle: *mut EuvIosHandle) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    if h.app.transition_to_idle_if_settled() {
         1
     } else {
         0

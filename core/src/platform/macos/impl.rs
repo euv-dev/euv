@@ -1197,6 +1197,27 @@ impl PlatformBackend for MacOsPlatform {
         self.poll_events()
     }
 
+    /// Blocks in AppKit's event queue with zero CPU usage until an OS event arrives or `timeout_ms` elapses.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `u32` - Maximum wait duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Events received upon wake (empty on timeout).
+    fn wait_for_events_timeout(&mut self, timeout_ms: u32) -> Vec<WindowEvent> {
+        macos_with_autorelease_pool(|| {
+            if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
+                let mut waited: Vec<WindowEvent> = Vec::new();
+                macos_wait_next_event_timeout(self.get_windows(), &mut waited, Some(timeout_ms));
+                self.get_mut_pending_events().extend(waited);
+            }
+        });
+        self.poll_events()
+    }
+
     /// Updates macOS background frame-pump pause state and stops/starts `CVDisplayLink`.
     ///
     /// # Arguments

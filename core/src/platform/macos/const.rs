@@ -37,6 +37,10 @@ pub(crate) const OBJC_SEL_SET_BACKGROUND_COLOR: &str = "setBackgroundColor:\0";
 /// Objective-C selector for `distantFuture` on `NSDate`.
 pub(crate) const OBJC_SEL_DISTANT_FUTURE: &str = "distantFuture\0";
 
+/// Objective-C selector for `dateWithTimeIntervalSinceNow:` on `NSDate`.
+pub(crate) const OBJC_SEL_DATE_WITH_TIME_INTERVAL_SINCE_NOW: &str =
+    "dateWithTimeIntervalSinceNow:\0";
+
 /// Objective-C selector for `isHidden` on `NSApplication`.
 pub(crate) const OBJC_SEL_IS_HIDDEN: &str = "isHidden\0";
 

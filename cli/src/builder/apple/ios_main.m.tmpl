@@ -179,6 +179,8 @@ extern int32_t euv_ios_upload_strategy(EuvIosHandle *handle);
 extern uint64_t euv_ios_last_upload_bytes(EuvIosHandle *handle);
 extern int32_t euv_ios_timing_source(EuvIosHandle *handle);
 extern int32_t euv_ios_needs_frame(EuvIosHandle *handle);
+extern int32_t euv_ios_idle_settle_delay_ms(EuvIosHandle *handle);
+extern int32_t euv_ios_transition_to_idle_if_settled(EuvIosHandle *handle);
 extern int32_t euv_ios_step_direct_gpu(EuvIosHandle *handle, float dt, int32_t force, uint32_t *out_w, uint32_t *out_h);
 extern int32_t euv_ios_step_upload_plan(EuvIosHandle *handle, float dt, int32_t force, const uint8_t **out_ptr, uint32_t *out_w, uint32_t *out_h, const EuvIosDirtyRect **out_rects_ptr, size_t *out_rects_len, int32_t *out_strategy);
 extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_metal_upload);
@@ -216,6 +218,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, copy) NSString *activeWebUrl;
 @property (nonatomic, assign) BOOL webSheetOpen;
 @property (nonatomic, assign) NSUInteger webNavGeneration;
+@property (nonatomic, assign) NSUInteger idleSettleGeneration;
 @end
 
 @implementation EuvCanvasView
@@ -312,6 +315,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         [_displayLink invalidate];
         _displayLink = nil;
     }
+    _idleSettleGeneration += 1;
     if (gEuvActiveCanvasView == self) {
         gEuvActiveCanvasView = nil;
     }
@@ -402,6 +406,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (void)setDisplayLinkPaused:(BOOL)paused {
+    _idleSettleGeneration += 1;
     if (_displayLink) {
         if (!paused) {
             [self applyActiveDisplayLinkFrameRateRange];
@@ -414,11 +419,33 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 }
 
 - (void)wakeDisplayLink {
+    _idleSettleGeneration += 1;
     if (_displayLink && _displayLink.paused) {
         [self applyActiveDisplayLinkFrameRateRange];
         _displayLink.paused = NO;
         _lastTimestamp = 0.0;
     }
+}
+
+- (void)scheduleIdleSettleCheckIfNeeded {
+    if (!_handle) return;
+    int32_t delayMs = euv_ios_idle_settle_delay_ms(_handle);
+    if (delayMs <= 0) return;
+    NSUInteger token = ++_idleSettleGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayMs * NSEC_PER_MSEC),
+        dispatch_get_main_queue(),
+        ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.handle || strongSelf.idleSettleGeneration != token) {
+                return;
+            }
+            if (euv_ios_transition_to_idle_if_settled(strongSelf.handle) != 0) {
+                [strongSelf wakeDisplayLink];
+            }
+        }
+    );
 }
 
 - (float)nominalFrameDt {
@@ -432,15 +459,37 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     [self presentFrameWithDt:[self nominalFrameDt] force:YES];
 }
 
-- (void)onKeyboardWillShow:(NSNotification *)note {
-    _keyboardVisible = YES;
-    CGFloat kbH = 0.0;
+- (CGFloat)keyboardOverlapHeightFromNotification:(NSNotification *)note {
     NSValue *rectVal = note.userInfo[UIKeyboardFrameEndUserInfoKey];
-    if (rectVal) {
-        kbH = [rectVal CGRectValue].size.height;
-    }
+    if (!rectVal) return 0.0;
+    CGRect kbScreen = [rectVal CGRectValue];
+    CGRect kbInView = [self convertRect:kbScreen fromView:nil];
+    return fmax(0.0, CGRectGetMaxY(self.bounds) - CGRectGetMinY(kbInView));
+}
+
+- (void)onKeyboardWillShow:(NSNotification *)note {
+    CGFloat kbH = [self keyboardOverlapHeightFromNotification:note];
+    _keyboardVisible = (kbH > 0.5);
     if (_handle) {
-        euv_ios_keyboard(_handle, 1, (float)kbH);
+        euv_ios_keyboard(_handle, _keyboardVisible ? 1 : 0, (float)kbH);
+        [self wakeDisplayLink];
+    }
+}
+
+- (void)onKeyboardWillChangeFrame:(NSNotification *)note {
+    CGFloat kbH = [self keyboardOverlapHeightFromNotification:note];
+    _keyboardVisible = (kbH > 0.5);
+    if (_handle) {
+        euv_ios_keyboard(_handle, _keyboardVisible ? 1 : 0, (float)kbH);
+        [self wakeDisplayLink];
+    }
+}
+
+- (void)onKeyboardWillHide:(NSNotification *)note {
+    (void)note;
+    _keyboardVisible = NO;
+    if (_handle) {
+        euv_ios_keyboard(_handle, 0, 0.0f);
         [self wakeDisplayLink];
     }
 }
@@ -588,6 +637,14 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onKeyboardWillShow:)
                                                      name:UIKeyboardWillShowNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(onKeyboardWillChangeFrame:)
+                                                     name:UIKeyboardWillChangeFrameNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(onKeyboardWillHide:)
+                                                     name:UIKeyboardWillHideNotification
                                                    object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onKeyboardDidHide:)
@@ -840,9 +897,11 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         return;
     }
     BOOL presented = [self presentFrameWithDt:dt force:NO];
-    if (!presented && _handle && euv_ios_needs_frame(_handle) == 0) {
+    (void)presented;
+    if (_handle && euv_ios_needs_frame(_handle) == 0) {
         _displayLink.paused = YES;
         _lastTimestamp = 0.0;
+        [self scheduleIdleSettleCheckIfNeeded];
     }
 }
 

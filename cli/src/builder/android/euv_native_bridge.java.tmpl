@@ -383,6 +383,8 @@ public final class EuvNativeBridge {
     public static native int nativeStepSurface(long handle, float dt, int forcePresent);
     public static native int nativeStepSurfaceWithTimestamp(long handle, float dt, int forcePresent, long choreographerFrameTimeNanos);
     public static native int nativeNeedsFrame(long handle);
+    public static native int nativeIdleSettleDelayMs(long handle);
+    public static native int nativeTransitionToIdleIfSettled(long handle);
     public static native long nativeGetLastStepUs(long handle);
     public static native long nativeGetLastBlitUs(long handle);
     public static native int nativeGetCpuMirrorActive(long handle);

@@ -2287,6 +2287,15 @@ pub(crate) fn win32_d3d11_present_batch(
                     continue;
                 }
                 let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let range_start: usize = base as usize;
+                let range_end: usize = range_start.saturating_add(draw_count as usize);
+                if let Some(range_prims) = batch.get_primitives().get(range_start..range_end)
+                    && range_prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                        prim_item.prim_kind() == PrimKind::BackdropBlur
+                    })
+                {
+                    continue;
+                }
                 let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
                     viewport_size: [vw as f32, vh as f32],
                     scroll_offset: [range.get_scroll_x(), range.get_scroll_y()],
@@ -4230,7 +4239,10 @@ pub(crate) fn win32_d3d11_present_submission(
             scratch_ranges.clear();
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
+                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                if prims.is_empty() || only_blur {
                     continue;
                 }
                 let base: u32 = scratch_prims.len() as u32;

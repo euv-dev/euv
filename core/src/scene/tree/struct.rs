@@ -167,6 +167,31 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) scrollbars_suppressed: bool,
+    /// Active soft-keyboard height in logical dp (`0.0` when hidden).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) keyboard_inset_height: f32,
+    /// Logical viewport height paired with `keyboard_inset_height`.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) keyboard_viewport_height: f32,
+    /// Logical top safe-area inset paired with `keyboard_inset_height`.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) keyboard_safe_top: f32,
+    /// Flag requesting post-layout keyboard visibility adjustment for the currently focused editable input.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) keyboard_avoidance_pending: bool,
+    /// Temporary vertical lift `(overlay_node, lift_dp)` applied to a bottom-anchored overlay panel while a soft keyboard is visible.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) keyboard_lifted_overlay: Option<(NodeId, f32)>,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

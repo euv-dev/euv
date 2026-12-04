@@ -1763,6 +1763,7 @@ impl EuvAppShell {
             Height(Length::Percent(100.0))
             FlexShrink(0.0)
             Background(palette.get_border())
+            ZIndex(Z_INDEX_CHROME)
         };
         let column_quaternary_style: Style = style! {
             FlexGrow(1.0)
@@ -1785,6 +1786,7 @@ impl EuvAppShell {
             Width(Length::Percent(100.0))
             FlexShrink(0.0)
             Overflow::Hidden
+            ZIndex(Z_INDEX_CHROME - 1)
         };
         let top_chrome_portal_style: Style = style! {
             FlexDirection::Column

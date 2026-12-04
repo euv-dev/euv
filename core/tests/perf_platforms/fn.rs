@@ -351,3 +351,67 @@ fn qa_round1_incremental_glyph_and_image_atlas_submission_dirty_tracking() {
     assert!(!img_dirty.is_empty());
     assert!(img_atlas.take_submission_dirty_rects().is_empty());
 }
+
+#[test]
+fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(320, 200)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless idle pill app");
+    let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let idle_sig: Signal<bool> = ctx.get_is_idle();
+        let fps_sig: Signal<f32> = ctx.get_present_fps();
+        let root: NodeId = ctx.view(Style::default());
+        let badge: NodeId = ctx.reactive_text(Style::default(), move || {
+            if idle_sig.get() {
+                "Idle".to_string()
+            } else {
+                format!("{:.0} FPS", fps_sig.get())
+            }
+        });
+        badge_out.set(badge);
+        ctx.append(root, badge);
+        root
+    });
+    let mut boot_steps: usize = 0;
+    loop {
+        let _: FrameStats = app.step_frame().expect("boot frame");
+        boot_steps += 1;
+        if !app.has_pending_work() || boot_steps >= 6 {
+            break;
+        }
+    }
+    assert!(boot_steps <= 3);
+    assert!(!app.is_idle());
+    assert!(!app.has_pending_work());
+    let settle_delay: Option<u64> = app.idle_settle_delay_ms();
+    assert!(settle_delay.is_some());
+    assert!(app.transition_to_idle_if_settled());
+    assert!(app.has_pending_work());
+    let idle_stats: FrameStats = app.step_frame().expect("idle badge paint frame");
+    assert!(idle_stats.get_pixels_shaded() > 0);
+    assert!(app.is_idle());
+    assert!(!app.has_pending_work());
+    assert!(app.idle_settle_delay_ms().is_none());
+    let badge_id: NodeId = badge_cell.get();
+    let badge_text: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(badge_id)
+                .and_then(|node: &SceneNode| match node.get_kind() {
+                    NodeKind::Text(content) => Some(content.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert_eq!(badge_text, "Idle");
+    reset_reactive_runtime();
+}

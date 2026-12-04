@@ -380,15 +380,18 @@ pub struct EglPresenter {
     blur_fbo: u32,
     blur_tex_a: u32,
     blur_tex_b: u32,
+    blur_full_tex: u32,
     blur_w: u32,
     blur_h: u32,
+    blur_full_w: u32,
+    blur_full_h: u32,
     blur_texel_loc: i32,
     blur_offset_loc: i32,
     blur_mode_loc: i32,
     max_tex_dim: u32,
     scene: Option<EglScenePipeline>,
     scratch_prims: Vec<GpuPrimitiveInstance>,
-    scratch_ranges: Vec<(usize, usize, Rect, [f32; 2], u8)>,
+    scratch_ranges: Vec<(usize, usize, Rect, [f32; 2], bool)>,
     tex_w: u32,
     tex_h: u32,
     surface_w: u32,
@@ -2436,6 +2439,7 @@ impl EglPresenter {
             let mut blur_fbo: u32 = 0;
             let mut blur_tex_a: u32 = 0;
             let mut blur_tex_b: u32 = 0;
+            let mut blur_full_tex: u32 = 0;
             let mut blur_texel_loc: i32 = -1;
             let mut blur_offset_loc: i32 = -1;
             let mut blur_mode_loc: i32 = -1;
@@ -2456,6 +2460,7 @@ impl EglPresenter {
                 glGenFramebuffers(1, &mut blur_fbo);
                 blur_tex_a = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
                 blur_tex_b = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
+                blur_full_tex = Self::init_dummy_texture(GL_RGBA8, GL_RGBA);
             }
             let mut max_tex_i32: i32 = 4096;
             glGetIntegerv(GL_MAX_TEXTURE_SIZE, &mut max_tex_i32);
@@ -2505,8 +2510,11 @@ impl EglPresenter {
                 blur_fbo,
                 blur_tex_a,
                 blur_tex_b,
+                blur_full_tex,
                 blur_w: 0,
                 blur_h: 0,
+                blur_full_w: 0,
+                blur_full_h: 0,
                 blur_texel_loc,
                 blur_offset_loc,
                 blur_mode_loc,
@@ -2635,6 +2643,9 @@ impl EglPresenter {
             if prims.is_empty() {
                 continue;
             }
+            let has_blur: bool = prims.iter().any(|prim_item: &GpuPrimitiveInstance| {
+                prim_item.prim_kind() == PrimKind::BackdropBlur
+            });
             let base_inst: usize = self.scratch_prims.len();
             self.scratch_prims.extend_from_slice(prims);
             self.scratch_ranges.push((
@@ -2642,7 +2653,7 @@ impl EglPresenter {
                 prims.len(),
                 batch.get_scissor(),
                 batch.get_scroll_offset(),
-                batch.get_layer_id(),
+                has_blur,
             ));
         }
         let total_prims: usize = self.scratch_prims.len();
@@ -2671,7 +2682,7 @@ impl EglPresenter {
                     self.scratch_prims.as_ptr().cast::<c_void>(),
                 );
             }
-            let draw_ranges_slice = |egl_self: &EglPresenter, start_idx: usize, end_idx: usize| {
+            let draw_ranges_slice = |egl_self: &EglPresenter, start_idx: usize, end_idx: usize, ext_tex: u32| {
                 if byte_len == 0 || start_idx >= end_idx {
                     return;
                 }
@@ -2696,7 +2707,7 @@ impl EglPresenter {
                 glActiveTexture(GL_TEXTURE2);
                 glBindTexture(GL_TEXTURE_2D, egl_self.image_tex);
                 glActiveTexture(GL_TEXTURE3);
-                glBindTexture(GL_TEXTURE_2D, active_external_tex);
+                glBindTexture(GL_TEXTURE_2D, ext_tex);
                 glBindVertexArray(egl_self.direct_vao);
                 for &(base_inst, count, scissor, scroll, _) in
                     egl_self.scratch_ranges[start_idx..end_idx].iter()
@@ -2723,10 +2734,13 @@ impl EglPresenter {
                 }
                 glDisable(GL_SCISSOR_TEST);
             };
-            let can_blur: bool =
-                !backdrop_blurs.is_empty() && self.blur_program != 0 && self.blur_fbo != 0;
+            let has_blur_range: bool = self.scratch_ranges.iter().any(|range_item| range_item.4);
+            let can_blur: bool = (has_blur_range || !backdrop_blurs.is_empty())
+                && self.blur_program != 0
+                && self.blur_fbo != 0
+                && self.blur_full_tex != 0;
             if !can_blur {
-                draw_ranges_slice(self, 0, total_ranges);
+                draw_ranges_slice(self, 0, total_ranges, active_external_tex);
             } else {
                 let half_w: u32 = (vw / 2).max(1);
                 let half_h: u32 = (vh / 2).max(1);
@@ -2737,17 +2751,23 @@ impl EglPresenter {
                     self.blur_w = half_w;
                     self.blur_h = half_h;
                 }
+                if self.blur_full_w != vw || self.blur_full_h != vh {
+                    glActiveTexture(GL_TEXTURE0);
+                    Self::recreate_immutable_texture(&mut self.blur_full_tex, GL_RGBA8, vw, vh);
+                    self.blur_full_w = vw;
+                    self.blur_full_h = vh;
+                }
                 let mut range_cursor: usize = 0;
-                for pass in backdrop_blurs.iter() {
-                    let target_layer: u8 = pass.get_layer_id();
-                    let mut next_cursor: usize = range_cursor;
-                    while next_cursor < total_ranges && self.scratch_ranges[next_cursor].4 <= target_layer
-                    {
-                        next_cursor += 1;
+                while range_cursor < total_ranges {
+                    let mut next_blur: usize = range_cursor;
+                    while next_blur < total_ranges && !self.scratch_ranges[next_blur].4 {
+                        next_blur += 1;
                     }
-                    if next_cursor > range_cursor {
-                        draw_ranges_slice(self, range_cursor, next_cursor);
-                        range_cursor = next_cursor;
+                    if next_blur > range_cursor {
+                        draw_ranges_slice(self, range_cursor, next_blur, active_external_tex);
+                    }
+                    if next_blur >= total_ranges {
+                        break;
                     }
                     glDisable(GL_BLEND);
                     glDisable(GL_SCISSOR_TEST);
@@ -2793,33 +2813,27 @@ impl EglPresenter {
                         );
                     }
                     if self.blur_offset_loc >= 0 {
-                        glUniform1f(self.blur_offset_loc, 1.5);
+                        glUniform1f(self.blur_offset_loc, 2.0);
                     }
                     if self.blur_mode_loc >= 0 {
                         glUniform1i(self.blur_mode_loc, 0);
                     }
                     glDrawArrays(GL_TRIANGLES, 0, 3);
-                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glFramebufferTexture2D(
+                        GL_FRAMEBUFFER,
+                        GL_COLOR_ATTACHMENT0,
+                        GL_TEXTURE_2D,
+                        self.blur_full_tex,
+                        0,
+                    );
                     glViewport(0, 0, vw as i32, vh as i32);
                     glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
                     if self.blur_mode_loc >= 0 {
                         glUniform1i(self.blur_mode_loc, 1);
                     }
-                    glEnable(GL_SCISSOR_TEST);
-                    let b: Rect = pass.get_bounds();
-                    let sc: [i32; 4] = gles3_scissor_from_top_down(
-                        vh,
-                        b.get_x().max(0.0) as u32,
-                        b.get_y().max(0.0) as u32,
-                        b.get_width().max(1.0) as u32,
-                        b.get_height().max(1.0) as u32,
-                    );
-                    glScissor(sc[0], sc[1], sc[2], sc[3]);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
-                    glDisable(GL_SCISSOR_TEST);
-                }
-                if range_cursor < total_ranges {
-                    draw_ranges_slice(self, range_cursor, total_ranges);
+                    draw_ranges_slice(self, next_blur, next_blur + 1, self.blur_full_tex);
+                    range_cursor = next_blur + 1;
                 }
             }
             glDisable(GL_BLEND);
@@ -3020,6 +3034,7 @@ impl EglPresenter {
                     &mut self.external_tex,
                     &mut self.blur_tex_a,
                     &mut self.blur_tex_b,
+                    &mut self.blur_full_tex,
                 ] {
                     if *tex != 0 {
                         glDeleteTextures(1, tex);
@@ -3528,6 +3543,39 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNeedsF
         || h.app.has_pending_work()
         || is_frame_needed()
     {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeIdleSettleDelayMs(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return -1;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    match h.app.idle_settle_delay_ms() {
+        Some(delay_ms) => delay_ms.min(i32::MAX as u64) as i32,
+        None => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeTransitionToIdleIfSettled(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    if h.app.transition_to_idle_if_settled() {
         1
     } else {
         0

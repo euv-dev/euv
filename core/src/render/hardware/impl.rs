@@ -1002,9 +1002,9 @@ impl HardwareRenderer {
             per_glyph_atlas,
         } = self;
         gpu_image_atlas.begin_frame();
-        let glyph_h_before: u32 = gpu_glyph_atlas.get_height();
-        let img_w_before: u32 = gpu_image_atlas.get_width();
-        let img_h_before: u32 = gpu_image_atlas.get_height();
+        let mut current_glyph_h: u32 = gpu_glyph_atlas.get_height();
+        let mut current_img_w: u32 = gpu_image_atlas.get_width();
+        let mut current_img_h: u32 = gpu_image_atlas.get_height();
         clip_stack.clear();
         clip_stack.push(full_entry);
         blur_passes.clear();
@@ -1264,7 +1264,11 @@ impl HardwareRenderer {
                         snapped.get_width(),
                         snapped.get_height(),
                     ];
-                    if !Self::quad_intersects_clip(quad, active_clip) {
+                    let Some(vis_blur) = snapped.intersect(active_clip) else {
+                        culled_instances += 1;
+                        continue;
+                    };
+                    if vis_blur.get_width() <= 0.0 || vis_blur.get_height() <= 0.0 {
                         culled_instances += 1;
                         continue;
                     }
@@ -1275,19 +1279,32 @@ impl HardwareRenderer {
                         radius.get_bottom_right() * scale,
                         radius.get_bottom_left() * scale,
                     ];
+                    let halo_x0: f32 = (vis_blur.get_x() - phys_blur)
+                        .max(active_clip.get_x())
+                        .max(0.0);
+                    let halo_y0: f32 = (vis_blur.get_y() - phys_blur)
+                        .max(active_clip.get_y())
+                        .max(0.0);
+                    let halo_x1: f32 = (vis_blur.right() + phys_blur)
+                        .min(active_clip.right())
+                        .min(phys_w as f32);
+                    let halo_y1: f32 = (vis_blur.bottom() + phys_blur)
+                        .min(active_clip.bottom())
+                        .min(phys_h as f32);
                     let halo: Rect = Rect::new(
-                        (snapped.get_x() - phys_blur).max(0.0),
-                        (snapped.get_y() - phys_blur).max(0.0),
-                        (snapped.get_width() + phys_blur * 2.0).min(phys_w as f32),
-                        (snapped.get_height() + phys_blur * 2.0).min(phys_h as f32),
+                        halo_x0,
+                        halo_y0,
+                        (halo_x1 - halo_x0).max(0.0),
+                        (halo_y1 - halo_y0).max(0.0),
                     );
+                    let pass_layer_id: u8 = tail_state.layer_id;
                     blur_passes.push(GpuBackdropBlurPass {
                         bounds: snapped,
                         input_bounds: halo,
                         clip_rect: active_clip,
                         radii: radii_px,
                         blur_radius: phys_blur,
-                        layer_id,
+                        layer_id: pass_layer_id,
                     });
                     let inv_vp_w: f32 = 1.0 / (phys_w.max(1) as f32);
                     let inv_vp_h: f32 = 1.0 / (phys_h.max(1) as f32);
@@ -1327,7 +1344,7 @@ impl HardwareRenderer {
                             PrimKind::BackdropBlur,
                             0,
                             0,
-                            tail_state.layer_id,
+                            pass_layer_id,
                         ),
                         extra_param: GpuPrimitiveInstance::pack_f16x2(phys_blur, 0.0),
                     };
@@ -1340,6 +1357,7 @@ impl HardwareRenderer {
                         true,
                         &mut coalesced_merges,
                     );
+                    tail_state.layer_id = tail_state.layer_id.saturating_add(1);
                     uploaded_instances += 1;
                 }
                 DrawCommand::TextRun { rect, text, style } => {
@@ -1401,6 +1419,17 @@ impl HardwareRenderer {
                                         (raster.get_advance() as f32).max(1.0) + letter_sp;
                                     let placement: GpuGlyphPlacement =
                                         gpu_glyph_atlas.insert_or_get(key, raster);
+                                    let next_glyph_h: u32 = gpu_glyph_atlas.get_height();
+                                    if next_glyph_h != current_glyph_h && next_glyph_h > 0 {
+                                        Self::rescale_emitted_glyph_uvs(
+                                            batches.as_mut_slice(),
+                                            *active_batches,
+                                            line_glyphs.as_mut_slice(),
+                                            current_glyph_h,
+                                            next_glyph_h,
+                                        );
+                                        current_glyph_h = next_glyph_h;
+                                    }
                                     actual_line_w += adv_phys;
                                     line_glyphs.push((Some(placement), adv_phys));
                                 }
@@ -1624,6 +1653,21 @@ impl HardwareRenderer {
                         .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
                             slot.get_uv_rect()
                         });
+                    let next_img_w: u32 = gpu_image_atlas.get_width();
+                    let next_img_h: u32 = gpu_image_atlas.get_height();
+                    if (next_img_w != current_img_w || next_img_h != current_img_h)
+                        && next_img_w > 0
+                        && next_img_h > 0
+                    {
+                        Self::rescale_emitted_image_uvs(
+                            batches.as_mut_slice(),
+                            *active_batches,
+                            (current_img_w, current_img_h),
+                            (next_img_w, next_img_h),
+                        );
+                        current_img_w = next_img_w;
+                        current_img_h = next_img_h;
+                    }
                     let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
                     let img_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
@@ -1692,6 +1736,21 @@ impl HardwareRenderer {
                         .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
                             slot.get_uv_rect()
                         });
+                    let next_img_w: u32 = gpu_image_atlas.get_width();
+                    let next_img_h: u32 = gpu_image_atlas.get_height();
+                    if (next_img_w != current_img_w || next_img_h != current_img_h)
+                        && next_img_w > 0
+                        && next_img_h > 0
+                    {
+                        Self::rescale_emitted_image_uvs(
+                            batches.as_mut_slice(),
+                            *active_batches,
+                            (current_img_w, current_img_h),
+                            (next_img_w, next_img_h),
+                        );
+                        current_img_w = next_img_w;
+                        current_img_h = next_img_h;
+                    }
                     let radius_cap: f32 = GpuPrimitiveInstance::corner_radius_cap(quad, 0, 0.0);
                     let img_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
@@ -1912,6 +1971,21 @@ impl HardwareRenderer {
                                 *src_rect,
                             )
                         });
+                    let next_img_w: u32 = gpu_image_atlas.get_width();
+                    let next_img_h: u32 = gpu_image_atlas.get_height();
+                    if (next_img_w != current_img_w || next_img_h != current_img_h)
+                        && next_img_w > 0
+                        && next_img_h > 0
+                    {
+                        Self::rescale_emitted_image_uvs(
+                            batches.as_mut_slice(),
+                            *active_batches,
+                            (current_img_w, current_img_h),
+                            (next_img_w, next_img_h),
+                        );
+                        current_img_w = next_img_w;
+                        current_img_h = next_img_h;
+                    }
                     let sprite_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
                         rect: quad,
                         clip_rect: [
@@ -1999,41 +2073,6 @@ impl HardwareRenderer {
                         &mut coalesced_merges,
                     );
                     uploaded_instances += 1;
-                }
-            }
-        }
-        let glyph_h_after: u32 = gpu_glyph_atlas.get_height();
-        let img_w_after: u32 = gpu_image_atlas.get_width();
-        let img_h_after: u32 = gpu_image_atlas.get_height();
-        if glyph_h_after != glyph_h_before && glyph_h_after > 0 {
-            let v_scale: f32 = (glyph_h_before as f32) / (glyph_h_after as f32);
-            for batch in batches.iter_mut().take(*active_batches) {
-                for prim in batch.get_mut_primitives().iter_mut() {
-                    if prim.prim_kind() == PrimKind::GlyphAlpha8 {
-                        let mut uv: [u16; 4] = prim.get_uv_rect();
-                        uv[1] = ((f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
-                        uv[3] = ((f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
-                        prim.set_uv_rect(uv);
-                    }
-                }
-            }
-        }
-        if (img_w_after != img_w_before || img_h_after != img_h_before)
-            && img_w_after > 0
-            && img_h_after > 0
-        {
-            let u_scale: f32 = (img_w_before as f32) / (img_w_after as f32);
-            let v_scale: f32 = (img_h_before as f32) / (img_h_after as f32);
-            for batch in batches.iter_mut().take(*active_batches) {
-                for prim in batch.get_mut_primitives().iter_mut() {
-                    if prim.prim_kind() == PrimKind::ImageTexture {
-                        let mut uv: [u16; 4] = prim.get_uv_rect();
-                        uv[0] = ((f32::from(uv[0]) * u_scale).round().clamp(0.0, 65535.0)) as u16;
-                        uv[1] = ((f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
-                        uv[2] = ((f32::from(uv[2]) * u_scale).round().clamp(0.0, 65535.0)) as u16;
-                        uv[3] = ((f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0)) as u16;
-                        prim.set_uv_rect(uv);
-                    }
                 }
             }
         }
@@ -2221,5 +2260,85 @@ impl HardwareRenderer {
         tail_state.all_unclipped = inst_unclipped;
         tail_state.has_backdrop_blur = is_blur;
         tail_state.bounds = Rect::new(quad_rect[0], quad_rect[1], quad_rect[2], quad_rect[3]);
+    }
+
+    /// Rescales normalized V coordinates of already-emitted `GlyphAlpha8` primitives and pending line glyphs after mid-frame glyph atlas height growth.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [GpuBatch]` - Active batch slice containing primitives already emitted in this frame.
+    /// - `usize` - Number of active batches populated so far.
+    /// - `&mut [(Option<GpuGlyphPlacement>, f32)]` - Pending placements collected for the current text line before growth.
+    /// - `u32` - Atlas height before growth in texels.
+    /// - `u32` - Atlas height after growth in texels.
+    fn rescale_emitted_glyph_uvs(
+        batches: &mut [GpuBatch],
+        active_batches: usize,
+        line_glyphs: &mut [(Option<GpuGlyphPlacement>, f32)],
+        old_height: u32,
+        new_height: u32,
+    ) {
+        if old_height == 0 || new_height == 0 || old_height == new_height {
+            return;
+        }
+        let v_scale: f32 = (old_height as f32) / (new_height as f32);
+        for batch in batches.iter_mut().take(active_batches) {
+            for prim in batch.get_mut_primitives().iter_mut() {
+                if prim.prim_kind() == PrimKind::GlyphAlpha8 {
+                    let mut uv: [u16; 4] = prim.get_uv_rect();
+                    uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[3] = (f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    prim.set_uv_rect(uv);
+                }
+            }
+        }
+        for (placement_opt, _) in line_glyphs.iter_mut() {
+            if let Some(placement) = placement_opt.as_mut() {
+                let mut uv: [u16; 4] = placement.get_uv_rect();
+                uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                uv[3] = (f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                placement.set_uv_rect(uv);
+            }
+        }
+    }
+
+    /// Rescales normalized UV coordinates of already-emitted `ImageTexture` primitives after mid-frame image atlas growth.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [GpuBatch]` - Active batch slice containing primitives already emitted in this frame.
+    /// - `usize` - Number of active batches populated so far.
+    /// - `(u32, u32)` - Atlas `(width, height)` before growth in texels.
+    /// - `(u32, u32)` - Atlas `(width, height)` after growth in texels.
+    fn rescale_emitted_image_uvs(
+        batches: &mut [GpuBatch],
+        active_batches: usize,
+        old_dims: (u32, u32),
+        new_dims: (u32, u32),
+    ) {
+        let (old_w, old_h): (u32, u32) = old_dims;
+        let (new_w, new_h): (u32, u32) = new_dims;
+        if old_w == 0
+            || old_h == 0
+            || new_w == 0
+            || new_h == 0
+            || (old_w == new_w && old_h == new_h)
+        {
+            return;
+        }
+        let u_scale: f32 = (old_w as f32) / (new_w as f32);
+        let v_scale: f32 = (old_h as f32) / (new_h as f32);
+        for batch in batches.iter_mut().take(active_batches) {
+            for prim in batch.get_mut_primitives().iter_mut() {
+                if prim.prim_kind() == PrimKind::ImageTexture {
+                    let mut uv: [u16; 4] = prim.get_uv_rect();
+                    uv[0] = (f32::from(uv[0]) * u_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[2] = (f32::from(uv[2]) * u_scale).round().clamp(0.0, 65535.0) as u16;
+                    uv[3] = (f32::from(uv[3]) * v_scale).round().clamp(0.0, 65535.0) as u16;
+                    prim.set_uv_rect(uv);
+                }
+            }
+        }
     }
 }

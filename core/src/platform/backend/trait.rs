@@ -84,6 +84,20 @@ pub trait PlatformBackend: WindowController {
         self.poll_events()
     }
 
+    /// Blocks with zero CPU usage until at least one OS event arrives or `timeout_ms` elapses, then drains all pending events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `u32` - Maximum wait duration in milliseconds before returning.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Ordered events received upon wake (empty when timed out).
+    fn wait_for_events_timeout(&mut self, _timeout_ms: u32) -> Vec<WindowEvent> {
+        self.wait_for_events()
+    }
+
     /// Pauses or resumes the native host frame pump when entering or leaving background-frozen state.
     ///
     /// # Arguments
