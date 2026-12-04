@@ -11,12 +11,14 @@ mod hybrid;
 mod pipeline;
 mod ring;
 mod software;
+mod staging;
 mod telemetry;
 mod terminal;
 
 pub use {
     adaptive::*, buffer::*, command::*, compute::*, config::*, fallback::*, gpu::*, graph::*,
-    hardware::*, hybrid::*, pipeline::*, ring::*, software::*, telemetry::*, terminal::*,
+    hardware::*, hybrid::*, pipeline::*, ring::*, software::*, staging::*, telemetry::*,
+    terminal::*,
 };
 
 pub(crate) use buffer::{

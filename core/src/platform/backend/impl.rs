@@ -237,3 +237,18 @@ impl GpuPresentReceipt {
         Self::default()
     }
 }
+
+/// Zero-allocation frame payload reset helpers for `GpuPbrScenePass`.
+impl GpuPbrScenePass {
+    /// Clears per-frame instance, batch, material, skinning, morph, local light, and mip-upload buffers while retaining heap capacity.
+    pub fn clear_frame_payloads(&mut self) {
+        self.get_mut_materials().clear();
+        self.get_mut_instances().clear();
+        self.get_mut_draw_batches().clear();
+        self.get_mut_bone_matrices().clear();
+        self.get_mut_morph_weights().clear();
+        self.get_mut_local_lights().clear();
+        self.get_mut_texture_uploads().clear();
+        self.set_stats(GpuPbrCullStats::default());
+    }
+}

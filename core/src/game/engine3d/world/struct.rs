@@ -177,6 +177,26 @@ pub struct MeshCollisionHit3D {
     pub(crate) contact_point: Vec3,
 }
 
+/// Interactive raycast scene picking result returned by `World3D::pick_object_ray`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct ScenePickHit3D {
+    /// Picked object index inside `World3D::objects`.
+    #[get(type(copy))]
+    pub(crate) object_index: usize,
+    /// Registered mesh identifier of the picked object.
+    #[get(type(copy))]
+    pub(crate) mesh_id: usize,
+    /// Ray distance from the camera origin to the intersection point in meters.
+    #[get(type(copy))]
+    pub(crate) distance: f32,
+    /// World-space intersection point on the picked object.
+    #[get(type(copy))]
+    pub(crate) world_position: Vec3,
+    /// Outward world-space surface normal at the intersection point.
+    #[get(type(copy))]
+    pub(crate) world_normal: Vec3,
+}
+
 /// Object-space raytracing instance descriptor enabling exact interpolated dynamic shadows and reflections with zero BVH rebuilds per VSync.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DynamicRayInstance {

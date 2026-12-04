@@ -2890,6 +2890,10 @@ unsafe fn win32_d3d11_execute_scene_pass(
                 world.get_target_width().clamp(64, 4096),
                 world.get_target_height().clamp(64, 4096),
             ),
+            DirectGpuScenePass::PbrScene(pbr) => (
+                pbr.get_target_width().clamp(64, 4096),
+                pbr.get_target_height().clamp(64, 4096),
+            ),
         };
         let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
             transmute(win32_com_vtable_slot(context, 8));
@@ -3204,6 +3208,7 @@ unsafe fn win32_d3d11_execute_scene_pass(
                     }
                 }
             }
+            DirectGpuScenePass::PbrScene(_) => {}
         }
         let null_rtv: [*mut c_void; 1] = [null_mut()];
         om_set_rt(context, 1, null_rtv.as_ptr(), null_mut());

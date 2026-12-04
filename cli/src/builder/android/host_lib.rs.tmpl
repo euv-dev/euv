@@ -858,6 +858,10 @@ impl EglPresenter {
                 world.get_target_width().clamp(64, max_dim),
                 world.get_target_height().clamp(64, max_dim),
             ),
+            DirectGpuScenePass::PbrScene(pbr) => (
+                pbr.get_target_width().clamp(64, max_dim),
+                pbr.get_target_height().clamp(64, max_dim),
+            ),
         };
         unsafe {
             if scene.scene_dims != (req_w, req_h) {
@@ -1183,6 +1187,7 @@ impl EglPresenter {
                         glDepthMask(GL_FALSE);
                     }
                 }
+                DirectGpuScenePass::PbrScene(_) => {}
             }
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             scene.scene_color_tex

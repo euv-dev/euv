@@ -1,9 +1,8 @@
-mod r#const;
-mod r#enum;
-mod r#fn;
-mod r#impl;
-mod r#struct;
+mod inspect;
+mod scene;
+mod sdna;
+mod zstd;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {inspect::*, scene::*, sdna::*, zstd::*};
 
 use super::*;

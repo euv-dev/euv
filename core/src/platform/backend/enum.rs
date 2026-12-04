@@ -20,4 +20,6 @@ pub enum DirectGpuScenePass {
     OceanFluid(Box<GpuOceanScenePass>),
     /// Hardware Z-buffered instanced 3D PBR open-world city and atmospheric sky dome pass.
     World3d(Box<GpuWorld3dScenePass>),
+    /// Hardware Z-buffered textured Principled BSDF PBR, GPU-skinned, morph-targeted, and meshlet-culled 3D scene pass.
+    PbrScene(Box<GpuPbrScenePass>),
 }

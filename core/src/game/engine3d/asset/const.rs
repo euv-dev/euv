@@ -1,8 +1,13 @@
+use super::*;
+
 /// 8-byte binary magic signature identifying `.euv3d` baked asset packages.
 pub const EUV3D_MAGIC: [u8; 8] = *b"EUV3D\0\0\0";
 
 /// Current `.euv3d` binary format specification version.
 pub const EUV3D_FORMAT_VERSION: u32 = 1;
+
+/// Quantized `.euv3d` v2 binary format version featuring 24-byte vertices and mip-tail-first streaming sections.
+pub const EUV3D_FORMAT_VERSION_V2: u32 = 2;
 
 /// Fixed byte length of the `.euv3d` file header.
 pub const EUV3D_HEADER_BYTES: usize = 64;
@@ -108,3 +113,6 @@ pub(crate) const ERR_EUV3D_TRUNCATED_BLOB: &str = "euv3d: truncated binary secti
 
 /// Error message returned when a pre-baked BVH4 node references an out-of-range child or leaf packet.
 pub(crate) const ERR_EUV3D_INVALID_BVH4: &str = "euv3d: pre-baked BVH4 child index out of bounds";
+
+const _: () = assert!(size_of::<QuantizedVertex3D>() == 24);
+const _: () = assert!(size_of::<QuantizedSkinVertex3D>() == 16);

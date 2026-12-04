@@ -2862,6 +2862,11 @@ fn metal_encode_gpu_scene_pass(
             world.get_target_height().clamp(64, 16384),
             true,
         ),
+        DirectGpuScenePass::PbrScene(pbr) => (
+            pbr.get_target_width().clamp(64, 16384),
+            pbr.get_target_height().clamp(64, 16384),
+            true,
+        ),
     };
     if *color_tex_h == 0 || *tex_dims != (req_w, req_h) || (needs_depth && *depth_tex_h == 0) {
         release_native_gpu_object(*color_tex_h);
@@ -3248,6 +3253,7 @@ fn metal_encode_gpu_scene_pass(
                 }
             }
         }
+        DirectGpuScenePass::PbrScene(_) => {}
     }
     mtl_send_void0(encoder, sel.end_encoding as *mut c_void);
     Some(color_tex)

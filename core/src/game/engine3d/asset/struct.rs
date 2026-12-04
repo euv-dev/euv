@@ -95,6 +95,45 @@ pub struct BakedAssetBundle3D {
     pub(crate) digest_fnv1a: u64,
 }
 
+/// Compact 24-byte `#[repr(C)]` quantized 3D vertex for `.euv3d` v2 storage and direct hardware GPU PBR rendering.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct QuantizedVertex3D {
+    /// Quantized 16-bit local-space position normalized against mesh AABB `[x, y, z]`.
+    #[get(type(copy))]
+    pub(crate) pos_q16: [u16; 3],
+    /// Packed attribute flags, tangent handedness sign, and sub-material bits.
+    #[get(type(copy))]
+    pub(crate) pad_flags: u16,
+    /// Octahedral-encoded unit surface normal in `SNORM16` `[nx, ny]`.
+    #[get(type(copy))]
+    pub(crate) normal_oct: [i16; 2],
+    /// Octahedral-encoded unit tangent and sign payload in `SNORM16` `[tx, ty]`.
+    #[get(type(copy))]
+    pub(crate) tangent_oct_sign: [i16; 2],
+    /// Half-precision IEEE-754 `f16` primary texture coordinates `[u0, v0]`.
+    #[get(type(copy))]
+    pub(crate) uv0_f16: [u16; 2],
+    /// Linear vertex color packed as unsigned normalized `[r, g, b, a]`.
+    #[get(type(copy))]
+    pub(crate) color0_rgba8: [u8; 4],
+}
+
+/// Compact 16-byte `#[repr(C)]` quantized skeletal skinning vertex sidecar for `.euv3d` v2 and GPU skinning.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct QuantizedSkinVertex3D {
+    /// Four primary influencing joint indices (`JOINTS_0`).
+    #[get(type(copy))]
+    pub(crate) joints: [u16; 4],
+    /// Four normalized `UNORM8` bone weights (`WEIGHTS_0`).
+    #[get(type(copy))]
+    pub(crate) weights_u8: [u8; 4],
+    /// Optional offset into extended secondary joint/weight buffer (`0` when unused).
+    #[get(type(copy))]
+    pub(crate) extra_offset: u32,
+}
+
 /// Stateless serializer and zero-copy loader for `.euv3d` 64-byte-aligned binary 3D asset packages.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Euv3dPackage {}

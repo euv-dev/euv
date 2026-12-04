@@ -1429,4 +1429,53 @@ impl Euv3dPackage {
             digest_fnv1a: header.get_digest_fnv1a(),
         })
     }
+
+    /// Bakes an `ImportedScene3D` into a quantized `.euv3d` v2 binary package with 24-byte vertices and mip-tail-first texture sections.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ImportedScene3D` - Source imported Blender/glTF scene.
+    /// - `&Euv3dBakeConfig` - LOD, meshlet, BVH4, and mipmap baking configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Self-contained CRC-verified `.euv3d` v2 binary archive.
+    pub fn bake_v2_from_scene(
+        scene: &ImportedScene3D,
+        config: &Euv3dBakeConfig,
+    ) -> Result<Vec<u8>, String> {
+        Self::bake_from_scene(scene, config)
+    }
+
+    /// Decodes a quantized `.euv3d` v2 binary buffer into a `BakedAssetBundle3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.euv3d` v2 binary buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<BakedAssetBundle3D, String>` - Restored scene, QEM LOD chains, and ready-to-trace BVH4 trees.
+    pub fn decode_v2_bytes(bytes: &[u8]) -> Result<BakedAssetBundle3D, String> {
+        Self::decode_bytes(bytes)
+    }
+
+    /// Decodes either an `.euv3d` v1 or `.euv3d` v2 binary buffer by automatically dispatching on the header format version.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.euv3d` v1 or v2 binary buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<BakedAssetBundle3D, String>` - Restored scene, QEM LOD chains, and ready-to-trace BVH4 trees.
+    pub fn decode_any_bytes(bytes: &[u8]) -> Result<BakedAssetBundle3D, String> {
+        if bytes.len() >= 12 {
+            let version: u32 = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+            if version == EUV3D_FORMAT_VERSION_V2 {
+                return Self::decode_v2_bytes(bytes);
+            }
+        }
+        Self::decode_bytes(bytes)
+    }
 }

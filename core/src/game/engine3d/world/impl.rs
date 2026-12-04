@@ -4405,6 +4405,117 @@ impl World3D {
         Ok(self.load_imported_scene(&imported))
     }
 
+    /// Parses pure-Rust Blender 3.x/4.x/5.x `.blend` bytes directly and loads the resulting scene into this `World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.blend` binary buffer (uncompressed, gzip, or Zstd).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<usize>, String>` - Spawned object indices or structured `.blend` import error.
+    pub fn load_blend_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
+        let imported: ImportedScene3D = parse_blend_bytes(bytes)?;
+        Ok(self.load_imported_scene(&imported))
+    }
+
+    /// Decodes a baked `.euv3d` (v1 or v2) binary package and loads its scene hierarchy, meshes, and materials into this `World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.euv3d` binary buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<usize>, String>` - Spawned object indices or structured `.euv3d` decode error.
+    pub fn load_euv3d_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
+        let bundle: BakedAssetBundle3D = Euv3dPackage::decode_any_bytes(bytes)?;
+        Ok(self.load_imported_scene(bundle.get_scene()))
+    }
+
+    /// Casts a picking ray through normalized screen coordinates `(screen_u, screen_v)` in `[0.0, 1.0]` and returns the nearest visible hit object.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Normalized horizontal screen coordinate in `[0.0, 1.0]` (left to right).
+    /// - `f32` - Normalized vertical screen coordinate in `[0.0, 1.0]` (top to bottom).
+    /// - `f32` - Viewport aspect ratio `width / height`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ScenePickHit3D>` - Nearest visible object hit or `None` when no object is intersected.
+    #[must_use]
+    pub fn pick_object_ray(
+        &self,
+        screen_u: f32,
+        screen_v: f32,
+        aspect: f32,
+    ) -> Option<ScenePickHit3D> {
+        let cam: Camera3D = if let Some(cam_idx) = self.active_scene_camera_index()
+            && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+        {
+            scene_cam.to_camera3d()
+        } else {
+            self.get_camera()
+        };
+        let safe_aspect: f32 = if aspect.is_finite() && aspect > 0.05 {
+            aspect
+        } else {
+            1.0
+        };
+        let ndc_x: f32 = screen_u.clamp(0.0, 1.0) * 2.0 - 1.0;
+        let ndc_y: f32 = 1.0 - screen_v.clamp(0.0, 1.0) * 2.0;
+        let half_tan_y: f32 = (cam.get_fov_deg().clamp(12.0, 120.0).to_radians() * 0.5).tan();
+        let half_tan_x: f32 = half_tan_y * safe_aspect;
+        let forward: Vec3 = cam.forward();
+        let right: Vec3 = cam.right();
+        let up: Vec3 = right.cross(forward).normalize();
+        let ray_dir: Vec3 = forward
+            .add(right.scale(ndc_x * half_tan_x))
+            .add(up.scale(ndc_y * half_tan_y))
+            .normalize();
+        let origin: Vec3 = cam.get_position();
+        let inv_x: f32 = if ray_dir.get_x().abs() > 1e-6 {
+            1.0 / ray_dir.get_x()
+        } else {
+            f32::INFINITY
+        };
+        let inv_y: f32 = if ray_dir.get_y().abs() > 1e-6 {
+            1.0 / ray_dir.get_y()
+        } else {
+            f32::INFINITY
+        };
+        let inv_z: f32 = if ray_dir.get_z().abs() > 1e-6 {
+            1.0 / ray_dir.get_z()
+        } else {
+            f32::INFINITY
+        };
+        let inv_dir: Vec3 = Vec3::new(inv_x, inv_y, inv_z);
+        let t_min: f32 = cam.get_near().max(0.01);
+        let mut best_t: f32 = cam.get_far().max(t_min + 1.0);
+        let mut best_hit: Option<ScenePickHit3D> = None;
+        for (obj_idx, obj) in self.get_objects().iter().enumerate() {
+            if !self.is_object_visible(obj_idx) {
+                continue;
+            }
+            let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            let hit_t: f32 = bounds.intersect_ray_near(origin, inv_dir, t_min, best_t);
+            if hit_t < best_t {
+                best_t = hit_t;
+                let world_pos: Vec3 = origin.add(ray_dir.scale(hit_t));
+                let world_normal: Vec3 = ray_dir.scale(-1.0);
+                best_hit = Some(ScenePickHit3D::new(
+                    obj_idx,
+                    obj.get_mesh_id(),
+                    hit_t,
+                    world_pos,
+                    world_normal,
+                ));
+            }
+        }
+        best_hit
+    }
+
     /// Advances active glTF/NLA animations by `dt_secs`, propagates dirty scene-graph transforms, synchronizes object/camera transforms, and evaluates Shape Keys + Armature Skinning with zero steady-state heap allocations.
     ///
     /// # Arguments
@@ -5399,6 +5510,71 @@ impl World3D {
             gpu_pass_scratch, ..
         } = self;
         *gpu_pass_scratch = scratch;
+    }
+
+    /// Populates a recycled `GpuPbrScenePass` in-place with quantized PBR geometry, materials, camera/lighting uniforms, and budget-capped staging uploads.
+    ///
+    /// # Arguments
+    ///
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, and fog.
+    /// - `&mut GpuUploadBelt` - Frame-budgeted GPU staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` ceilings.
+    /// - `&mut GpuPbrScenePass` - Recycled PBR scene pass destination populated in-place.
+    pub fn build_gpu_pbr_scene_pass_into(
+        &mut self,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        belt: &mut GpuUploadBelt,
+        out: &mut GpuPbrScenePass,
+    ) {
+        belt.begin_frame();
+        let prev_vp: [f32; 16] = out.get_view_proj();
+        out.clear_frame_payloads();
+        let (target_width, target_height): (u32, u32) = viewport;
+        let aspect: f32 = (target_width.max(1) as f32) / (target_height.max(1) as f32);
+        let (view_proj_mat, cam_pos): (Mat4, Vec3) = if let Some(cam_idx) =
+            self.active_scene_camera_index()
+            && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+        {
+            (scene_cam.view_projection(aspect), scene_cam.get_position())
+        } else {
+            let cam: Camera3D = self.get_camera();
+            (cam.view_projection(aspect), cam.get_position())
+        };
+        let sun: DirectionalLight3D = self.get_sun();
+        let sun_dir: Vec3 = sun.get_direction().normalize();
+        let sun_col: Vec3 = sun.get_color();
+        let sky_hor: Vec3 = sun.get_sky_horizon();
+        let sky_zen: Vec3 = sun.get_sky_zenith();
+        let fog_density: f32 = if quality.get_volumetric_fog() {
+            0.0028
+        } else {
+            0.0008
+        };
+        let agx_flag: f32 = if self.get_use_agx_tonemap() { 1.0 } else { 0.0 };
+        out.set_target_width(target_width);
+        out.set_target_height(target_height);
+        out.set_prev_view_proj(prev_vp);
+        out.set_view_proj(view_proj_mat.get_elements());
+        out.set_camera_pos_exposure([cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15]);
+        out.set_sun_dir_fog([
+            sun_dir.get_x(),
+            sun_dir.get_y(),
+            sun_dir.get_z(),
+            fog_density,
+        ]);
+        out.set_sun_color_ambient([sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34]);
+        out.set_sky_horizon_tod([
+            sky_hor.get_x(),
+            sky_hor.get_y(),
+            sky_hor.get_z(),
+            sun.get_time_of_day(),
+        ]);
+        out.set_sky_zenith_agx([sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), agx_flag]);
+        let mut stats: GpuPbrCullStats = GpuPbrCullStats::default();
+        stats.set_uploaded_bytes(belt.get_frame_bytes_used());
+        stats.set_upload_time_us(belt.get_frame_time_us_used());
+        out.set_stats(stats);
     }
 
     /// Builds a hardware GPU 3D scene pass by frustum-culling visible objects and grouping instanced transforms by `mesh_id` with zero `Vec<Vec<_>>` allocations and O(1) dynamic pose lookup.

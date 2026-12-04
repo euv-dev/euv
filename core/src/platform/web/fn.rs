@@ -2141,6 +2141,10 @@ fn web_execute_gl2_scene_pass(
             world.get_target_width().clamp(64, max_dim),
             world.get_target_height().clamp(64, max_dim),
         ),
+        DirectGpuScenePass::PbrScene(pbr) => (
+            pbr.get_target_width().clamp(64, max_dim),
+            pbr.get_target_height().clamp(64, max_dim),
+        ),
     };
     if scene.scene_dims != (req_w, req_h) {
         gl.bind_texture(
@@ -2468,6 +2472,7 @@ fn web_execute_gl2_scene_pass(
                 gl.disable(WebGl2RenderingContext::DEPTH_TEST);
             }
         }
+        DirectGpuScenePass::PbrScene(_) => {}
     }
     if use_scissor {
         gl.disable(WebGl2RenderingContext::SCISSOR_TEST);

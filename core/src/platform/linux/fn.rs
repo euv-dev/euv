@@ -1819,6 +1819,10 @@ unsafe fn linux_gles_execute_scene_pass(
                 world.get_target_width().clamp(64, max_dim),
                 world.get_target_height().clamp(64, max_dim),
             ),
+            DirectGpuScenePass::PbrScene(pbr) => (
+                pbr.get_target_width().clamp(64, max_dim),
+                pbr.get_target_height().clamp(64, max_dim),
+            ),
         };
         let active_tex: unsafe extern "C" fn(u32) =
             transmute(syms.get_gl_active_texture() as *const c_void);
@@ -2226,6 +2230,7 @@ unsafe fn linux_gles_execute_scene_pass(
                     depth_mask(0);
                 }
             }
+            DirectGpuScenePass::PbrScene(_) => {}
         }
         bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
         sc.get_scene_color_tex()
