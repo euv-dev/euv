@@ -236,7 +236,7 @@ pub(crate) fn sample_hemi_oct_lut_bilinear(
     ]
 }
 
-/// Evaluates the full-resolution crisp sunset solar disk and tight golden corona radiance added on top of the spherical sky LUT.
+/// Evaluates the full-resolution crisp sunlit coastal solar disk and soft golden-white Mie corona radiance added on top of the spherical sky LUT.
 ///
 /// # Arguments
 ///
@@ -252,14 +252,14 @@ pub(crate) fn eval_sun_disk_radiance(dir: [f32; 3], sun_dir: [f32; 3]) -> [f32; 
     let sun_dot: f32 =
         (dir[0] * sun_dir[0] + dir[1] * sun_dir[1] + dir[2] * sun_dir[2]).clamp(-1.0, 1.0);
     let disk_ang: f32 = (1.0 - sun_dot).max(0.0);
-    if disk_ang >= 0.0032 {
+    if disk_ang >= 0.0045 {
         return [0.0, 0.0, 0.0];
     }
-    let sun_core: f32 = 1.0 - fluid_smoothstep(0.000_24, 0.000_52, disk_ang);
-    let sun_corona: f32 = fast_exp_neg(disk_ang * 1_650.0);
-    let wisp_atten: f32 = 1.0 - 0.06 * fluid_smoothstep(0.04, 0.14, dir[1]);
-    let disk_boost: f32 = (sun_core * 2.95 + sun_corona * 0.92) * wisp_atten;
-    [disk_boost * 1.20, disk_boost * 1.04, disk_boost * 0.78]
+    let sun_core: f32 = 1.0 - fluid_smoothstep(0.000_20, 0.000_54, disk_ang);
+    let sun_corona: f32 = fast_exp_neg(disk_ang * 1_150.0);
+    let above_hor: f32 = fluid_smoothstep(0.0, 0.035, dir[1]);
+    let disk_boost: f32 = (sun_core * 3.10 + sun_corona * 1.05) * (0.65 + 0.35 * above_hor);
+    [disk_boost * 1.18, disk_boost * 1.10, disk_boost * 0.92]
 }
 
 /// Deterministic fast 2D hash returning a pseudo-random float in `[0.0, 1.0]` for volumetric cloud FBM and micro-grain.
@@ -344,14 +344,14 @@ pub(crate) fn eval_cloud_fbm(cx: f32, cz: f32, octaves: usize) -> f32 {
     if norm > 0.0 { sum / norm } else { 0.0 }
 }
 
-/// Evaluates the dramatic stormy-to-golden sunset sky dome and blazing low-horizon sun disk along normalized view or reflection ray `(rx, ry, rz)`.
+/// Evaluates the bright, airy sunlit coastal golden-day sky dome with cerulean zenith, warm horizon mist, and fluffy sunlit white cumulus clouds along normalized view or reflection ray `(rx, ry, rz)`.
 ///
 /// # Arguments
 ///
 /// - `[f32; 3]` - Normalized direction `[rx, ry, rz]` with `ry >= 0.0`.
 /// - `[f32; 3]` - Normalized sun direction `[lx, ly, lz]`.
 /// - `f32` - Simulation time in seconds for slow volumetric cloud drift.
-/// - `bool` - `true` for high-detail primary sky dome (4 cloud octaves + crisp sun disk), `false` for fast ocean reflections.
+/// - `bool` - `true` for high-detail primary sky dome, `false` for fast ocean reflections.
 ///
 /// # Returns
 ///
@@ -370,123 +370,101 @@ pub(crate) fn eval_storm_sunset_sky(
     let sun_dot: f32 = (rx * sun_dir[0] + ry * sun_dir[1] + rz * sun_dir[2]).clamp(-1.0, 1.0);
     let sun_pos: f32 = sun_dot.max(0.0);
     let az_dx: f32 = rx - sun_dir[0];
-    let az_focus: f32 = if high_detail { 11.5 } else { 52.0 };
-    let sun_az_glow: f32 = fast_exp_neg(az_dx * az_dx * az_focus);
-    let sun_az_wide: f32 = fast_exp_neg(az_dx * az_dx * (if high_detail { 3.2 } else { 16.0 }));
-    let elev_t: f32 = (ry * 2.25).clamp(0.0, 1.0);
-    let horizon_band: f32 = fast_exp_neg(ry * 9.5);
-    let zenith_r: f32 = 0.007;
-    let zenith_g: f32 = 0.013;
-    let zenith_b: f32 = 0.022;
-    let horiz_r: f32 = if high_detail {
-        0.13 + 0.68 * sun_az_glow + 0.11 * sun_az_wide
-    } else {
-        0.004 + 0.22 * sun_az_glow + 0.012 * sun_az_wide
-    };
-    let horiz_g: f32 = if high_detail {
-        0.15 + 0.48 * sun_az_glow + 0.11 * sun_az_wide
-    } else {
-        0.076 + 0.22 * sun_az_glow + 0.038 * sun_az_wide
-    };
-    let horiz_b: f32 = if high_detail {
-        0.18 + 0.22 * sun_az_glow + 0.09 * sun_az_wide
-    } else {
-        0.148 + 0.19 * sun_az_glow + 0.072 * sun_az_wide
-    };
-    let sky_mix: f32 = fluid_smoothstep(0.0, 0.56, elev_t);
-    let mut r_col: f32 = horiz_r * (1.0 - sky_mix) + zenith_r * sky_mix;
-    let mut g_col: f32 = horiz_g * (1.0 - sky_mix) + zenith_g * sky_mix;
-    let mut b_col: f32 = horiz_b * (1.0 - sky_mix) + zenith_b * sky_mix;
+    let sun_az_glow: f32 = fast_exp_neg(az_dx * az_dx * (if high_detail { 4.2 } else { 7.5 }));
+    let sun_az_wide: f32 = fast_exp_neg(az_dx * az_dx * 1.15);
+    let elev_t: f32 = (ry * 2.10).clamp(0.0, 1.0);
+    let horizon_band: f32 = fast_exp_neg(ry * 7.2);
+    let zenith_r: f32 = if high_detail { 0.042 } else { 0.050 };
+    let zenith_g: f32 = if high_detail { 0.165 } else { 0.175 };
+    let zenith_b: f32 = if high_detail { 0.275 } else { 0.52 };
+    let mid_r: f32 = if high_detail { 0.11 } else { 0.12 };
+    let mid_g: f32 = if high_detail { 0.30 } else { 0.32 };
+    let mid_b: f32 = if high_detail { 0.42 } else { 0.70 };
+    let warm_scale: f32 = if high_detail { 1.0 } else { 0.68 };
+    let horiz_r: f32 = 0.56 + (0.48 * sun_az_glow + 0.12 * sun_az_wide) * warm_scale;
+    let horiz_g: f32 = 0.70 + (0.28 * sun_az_glow + 0.10 * sun_az_wide) * warm_scale;
+    let horiz_b: f32 = 0.76 + (0.08 * sun_az_glow + 0.05 * sun_az_wide) * warm_scale;
+    let low_t: f32 = fluid_smoothstep(0.0, 0.24, elev_t);
+    let high_t: f32 = fluid_smoothstep(0.18, 0.95, elev_t);
+    let base_r: f32 = horiz_r * (1.0 - low_t) + mid_r * low_t;
+    let base_g: f32 = horiz_g * (1.0 - low_t) + mid_g * low_t;
+    let base_b: f32 = horiz_b * (1.0 - low_t) + mid_b * low_t;
+    let mut r_col: f32 = base_r * (1.0 - high_t) + zenith_r * high_t;
+    let mut g_col: f32 = base_g * (1.0 - high_t) + zenith_g * high_t;
+    let mut b_col: f32 = base_b * (1.0 - high_t) + zenith_b * high_t;
     let sp2: f32 = sun_pos * sun_pos;
     let sp4: f32 = sp2 * sp2;
     let sp8: f32 = sp4 * sp4;
     let sp16: f32 = sp8 * sp8;
     let sp64: f32 = sp16 * sp16 * sp16 * sp16;
-    let mie_scale: f32 = if high_detail { 1.0 } else { 0.30 };
-    let mie_wide: f32 = sp8 * (0.30 + 0.46 * horizon_band) * mie_scale;
-    let mie_tight: f32 = sp64 * 1.38 * mie_scale;
+    let mie_scale: f32 = if high_detail { 1.0 } else { 0.42 };
+    let mie_wide: f32 = sp4 * (0.22 + 0.34 * horizon_band) * mie_scale;
+    let mie_tight: f32 = sp64 * 0.88 * mie_scale;
     let crepuscular: f32 = if high_detail {
-        let ray_ang: f32 = (rx - sun_dir[0]) / (ry + 0.085);
-        let fan_a: f32 = fast_sin_cos(ray_ang * 4.2 + sim_time * 0.05).0 * 0.5 + 0.5;
-        let fan_b: f32 = fast_sin_cos(ray_ang * 9.5 - 1.3).0 * 0.5 + 0.5;
+        let ray_ang: f32 = (rx - sun_dir[0]) / (ry + 0.11);
+        let fan_a: f32 = fast_sin_cos(ray_ang * 3.6 + sim_time * 0.04).0 * 0.5 + 0.5;
+        let fan_b: f32 = fast_sin_cos(ray_ang * 7.8 - 1.1).0 * 0.5 + 0.5;
         let shafts: f32 = (fan_a * 0.62 + fan_b * 0.38).clamp(0.0, 1.0);
-        shafts * shafts * sun_az_glow * fast_exp_neg(ry * 5.2) * 0.16
+        shafts * shafts * sun_az_glow * fast_exp_neg(ry * 4.8) * 0.11
     } else {
         0.0
     };
-    r_col += mie_wide * 0.92 + mie_tight * 1.46 + crepuscular * 1.12;
-    g_col += mie_wide * 0.65 + mie_tight * 1.08 + crepuscular * 0.84;
-    b_col += mie_wide * 0.34 + mie_tight * 0.62 + crepuscular * 0.46;
-    let strat_y: f32 = ry.max(0.0).powf(0.62) * 3.95;
-    let base_cx: f32 = rx * (1.68 + 0.42 * (1.0 - ry.min(1.0))) + sim_time * 0.015;
-    let base_cz: f32 = strat_y * 2.28 + sim_time * 0.007;
-    let warp_a: f32 = ocean_value_noise_2d(base_cx * 0.62 + 3.1, base_cz * 0.72 - 1.4);
+    r_col += mie_wide * 0.96 + mie_tight * 1.24 + crepuscular * 1.08;
+    g_col += mie_wide * 0.80 + mie_tight * 1.10 + crepuscular * 0.92;
+    b_col += mie_wide * 0.56 + mie_tight * 0.86 + crepuscular * 0.68;
+    let t_shell: f32 = ((ry * ry + 0.08).sqrt() - ry) * 25.0;
+    let base_cx: f32 = rx * (t_shell * 0.46) + sim_time * 0.016;
+    let base_cz: f32 = rz * (t_shell * 0.46) - sim_time * 0.009;
+    let warp_a: f32 = ocean_value_noise_2d(base_cx * 0.48 + 3.1, base_cz * 0.48 - 1.4);
     let warp_b: f32 = if high_detail {
-        ocean_value_noise_2d(base_cx * 1.60 - 2.3, base_cz * 1.85 + 5.7)
+        ocean_value_noise_2d(base_cx * 1.35 - 2.3, base_cz * 1.35 + 5.7)
     } else {
         0.5
     };
-    let cx: f32 = base_cx + (warp_a - 0.5) * 1.15 + (warp_b - 0.5) * 0.42;
-    let cz: f32 = base_cz + (warp_a - 0.5) * 0.66 - (warp_b - 0.5) * 0.24;
-    let octs: usize = if high_detail { 6 } else { 2 };
+    let cx: f32 = base_cx + (warp_a - 0.5) * 0.72 + (warp_b - 0.5) * 0.24;
+    let cz: f32 = base_cz + (warp_a - 0.5) * 0.72 - (warp_b - 0.5) * 0.24;
+    let octs: usize = if high_detail { 4 } else { 2 };
     let cloud_raw: f32 = eval_cloud_fbm(cx, cz, octs);
-    let (billow, wisp_ridge): (f32, f32) = if high_detail {
-        let grain1: f32 = ocean_value_noise_2d(cx * 3.10 + 8.4, cz * 4.40 - 3.9);
-        let grain2: f32 = ocean_value_noise_2d(cx * 7.80 - 4.2, cz * 10.60 + 9.1);
-        let grain3: f32 = ocean_value_noise_2d(cx * 15.5 + 1.4, cz * 21.0 - 6.3);
-        let r_raw: f32 =
-            1.0 - (ocean_value_noise_2d(cx * 5.2 + 1.9, cz * 8.4 - 2.6) * 2.0 - 1.0).abs();
-        let r_fine: f32 = 1.0 - (grain3 * 2.0 - 1.0).abs();
-        (
-            grain1 * 0.13 + grain2 * 0.09 + grain3 * 0.05,
-            (r_raw * r_raw * 0.09 + r_fine * r_fine * 0.055),
-        )
-    } else {
-        (0.0, 0.0)
-    };
-    let cloud_field: f32 = (cloud_raw * 0.77 + billow + wisp_ridge).clamp(0.0, 1.0);
-    let overhead_cover: f32 = fluid_smoothstep(0.035, 0.24, ry);
-    let clearing: f32 = sun_az_glow * fast_exp_neg(ry * 7.2) * 0.60;
-    let cloud_cov: f32 =
-        fluid_smoothstep(0.24, 0.66, cloud_field + overhead_cover * 0.36 - clearing);
-    let cloud_dark: f32 = (0.54 + 0.42 * overhead_cover) * cloud_cov;
-    let rim_sample: f32 = if high_detail {
-        eval_cloud_fbm(cx + sun_dir[0] * 0.32, cz + 0.18, 4)
-    } else {
-        cloud_field * 0.90
-    };
-    let edge_lacy: f32 = 1.0 - (cloud_cov * 2.0 - 1.0).abs();
-    let sun_lit_edge: f32 = (((cloud_field - rim_sample) * 3.5 + 0.14).clamp(0.0, 1.0)
-        + edge_lacy * edge_lacy * 0.42)
-        * (0.14 + 0.86 * sun_az_glow)
-        * (1.0 - overhead_cover * 0.62)
-        * mie_scale;
-    let wisp_tex: f32 = if high_detail {
-        (cloud_field - 0.5) * 0.058 + wisp_ridge * 0.18
+    let puff_detail: f32 = if high_detail {
+        let p1: f32 =
+            1.0 - (ocean_value_noise_2d(cx * 2.4 + 8.4, cz * 2.4 - 3.9) * 2.0 - 1.0).abs();
+        let p2: f32 =
+            1.0 - (ocean_value_noise_2d(cx * 5.2 + 1.9, cz * 5.2 - 2.6) * 2.0 - 1.0).abs();
+        p1 * 0.16 + p2 * 0.08
     } else {
         0.0
     };
-    let cloud_r: f32 = if high_detail {
-        (0.010 + 0.042 * (1.0 - cloud_dark) + wisp_tex * 0.90 + sun_lit_edge * (0.86 + 0.58 * sp4))
-            .max(0.005)
+    let cloud_field: f32 = (cloud_raw * 0.76 + puff_detail).clamp(0.0, 1.0);
+    let sun_clearing: f32 = sp8 * 0.20;
+    let cloud_cov: f32 = fluid_smoothstep(0.50, 0.76, cloud_field - sun_clearing);
+    let rim_sample: f32 = if high_detail {
+        eval_cloud_fbm(cx + sun_dir[0] * 0.24, cz + sun_dir[2] * 0.16, 3)
     } else {
-        0.003 + 0.015 * (1.0 - cloud_dark) + sun_lit_edge * (0.40 + 0.28 * sp4)
+        cloud_field * 0.94
     };
-    let cloud_g: f32 = if high_detail {
-        (0.016 + 0.052 * (1.0 - cloud_dark) + wisp_tex * 1.06 + sun_lit_edge * (0.60 + 0.38 * sp4))
-            .max(0.009)
-    } else {
-        0.018 + 0.056 * (1.0 - cloud_dark) + sun_lit_edge * (0.34 + 0.22 * sp4)
-    };
-    let cloud_b: f32 = if high_detail {
-        (0.026 + 0.072 * (1.0 - cloud_dark) + wisp_tex * 1.24 + sun_lit_edge * (0.32 + 0.16 * sp4))
-            .max(0.016)
-    } else {
-        0.036 + 0.094 * (1.0 - cloud_dark) + sun_lit_edge * (0.26 + 0.15 * sp4)
-    };
-    let horiz_clear: f32 = fluid_smoothstep(0.002, 0.035, ry);
-    let cloud_alpha: f32 =
-        (cloud_cov * (0.72 + 0.24 * overhead_cover) * horiz_clear).clamp(0.0, 0.96);
+    let sun_lit_top: f32 = (((cloud_field - rim_sample) * 2.6 + 0.58).clamp(0.0, 1.0)
+        + 0.24 * fluid_smoothstep(0.05, 0.32, ry))
+    .clamp(0.0, 1.0);
+    let edge_silver: f32 = (1.0 - (cloud_cov * 2.0 - 1.0).abs()).powi(2) * (0.28 + 0.72 * sp4);
+    let shadow_r: f32 = 0.32;
+    let shadow_g: f32 = 0.44;
+    let shadow_b: f32 = 0.58;
+    let bright_r: f32 = 1.22;
+    let bright_g: f32 = 1.18;
+    let bright_b: f32 = 1.08;
+    let mut cloud_r: f32 =
+        shadow_r * (1.0 - sun_lit_top) + bright_r * sun_lit_top + edge_silver * 0.58 * mie_scale;
+    let mut cloud_g: f32 =
+        shadow_g * (1.0 - sun_lit_top) + bright_g * sun_lit_top + edge_silver * 0.50 * mie_scale;
+    let mut cloud_b: f32 =
+        shadow_b * (1.0 - sun_lit_top) + bright_b * sun_lit_top + edge_silver * 0.34 * mie_scale;
+    let aerial: f32 = fluid_smoothstep(0.02, 0.22, ry);
+    cloud_r = horiz_r * (1.0 - aerial) + cloud_r * aerial;
+    cloud_g = horiz_g * (1.0 - aerial) + cloud_g * aerial;
+    cloud_b = horiz_b * (1.0 - aerial) + cloud_b * aerial;
+    let horiz_clear: f32 = fluid_smoothstep(0.015, 0.095, ry);
+    let zenith_fade: f32 = 1.0 - 0.28 * fluid_smoothstep(0.45, 0.95, ry);
+    let cloud_alpha: f32 = (cloud_cov * 0.82 * horiz_clear * zenith_fade).clamp(0.0, 0.84);
     r_col = r_col * (1.0 - cloud_alpha) + cloud_r * cloud_alpha;
     g_col = g_col * (1.0 - cloud_alpha) + cloud_g * cloud_alpha;
     b_col = b_col * (1.0 - cloud_alpha) + cloud_b * cloud_alpha;
@@ -631,6 +609,8 @@ pub(crate) fn eval_ocean_waves_aniso(
             let slope: f32 = amp * freq * steep_k * sharp_e * cos_p * aa_weight;
             dh_dx += slope * dir_x;
             dh_dz += slope * dir_z;
+            let curv: f32 = amp * freq * freq * steep_k * sharp_e * aa_weight * w_span;
+            normal_var += (curv * curv * 0.28).min(0.06);
             crest_acc += sharp_e * amp * aa_weight;
             let warp_step: f32 = cos_p * amp * 0.78 * aa_weight;
             wx += warp_step * dir_x;
@@ -1022,7 +1002,7 @@ pub(crate) fn shade_ocean_scanline(
                 dh_dx += g2a * -0.7547 + g2b * 0.2924;
                 dh_dz += g2a * -0.6561 - g2b * 0.9563;
             }
-            normal_var = (normal_var + (px_span * 0.006).min(0.016)).clamp(0.0005, 0.036);
+            normal_var = (normal_var + (px_span * 0.008).min(0.024)).clamp(0.0012, 0.072);
             let crest_sharp: f32 = w_eval[3];
             let mut wake_foam: f32 = 0.0;
             if has_active_wake {
@@ -1075,8 +1055,15 @@ pub(crate) fn shade_ocean_scanline(
                 boat_ring_d2 = boat_local_nx * boat_local_nx + boat_local_ny * boat_local_ny;
                 if boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8 {
                     let r_hull: f32 = boat_ring_d2.sqrt();
+                    let rip_nyq: f32 = 16.5 * inv_boat_wl_half_h * 1.15;
+                    let rip_aa: f32 = if rip_nyq < 4.5 {
+                        fast_exp_neg(0.5 * rip_nyq * rip_nyq)
+                    } else {
+                        0.0
+                    };
                     let rip_env: f32 = fast_exp_neg((r_hull - 0.85).max(0.0) * 1.08)
-                        * fluid_smoothstep(0.55, 0.92, r_hull);
+                        * fluid_smoothstep(0.55, 0.92, r_hull)
+                        * rip_aa;
                     let rip_wave: f32 =
                         fast_sin_cos(r_hull * 16.5 - boat_wake_phase).1 * 0.34 * rip_env;
                     let inv_rh: f32 = 1.0 / r_hull.max(0.1);
@@ -1118,9 +1105,9 @@ pub(crate) fn shade_ocean_scanline(
             } else {
                 0.0
             };
-            let body_r: f32 = 0.0002 + 0.0010 * sss_term;
-            let body_g: f32 = 0.056 + 0.40 * sss_term + caustic_glow * 0.90;
-            let body_b: f32 = 0.116 + 0.54 * sss_term + caustic_glow * 1.12;
+            let body_r: f32 = 0.004 + 0.018 * sss_term;
+            let body_g: f32 = 0.145 + 0.52 * sss_term + caustic_glow * 0.95;
+            let body_b: f32 = 0.54 + 0.98 * sss_term + caustic_glow * 1.25;
             let hx_u: f32 = vx + sun_dir[0];
             let hy_u: f32 = vy + sun_dir[1];
             let hz_u: f32 = vz + sun_dir[2];
@@ -1136,22 +1123,22 @@ pub(crate) fn shade_ocean_scanline(
             let fresnel_h: f32 =
                 WATER_FRESNEL_F0 + (1.0 - WATER_FRESNEL_F0) * om_vh2 * om_vh2 * om_vh;
             let ndh2: f32 = ndh * ndh;
-            let a1_sq: f32 = 0.00045 + normal_var * 0.22;
+            let a1_sq: f32 = 0.0012 + normal_var * 0.56;
             let d1_den: f32 = ndh2 * (a1_sq - 1.0) + 1.0;
             let ndf1: f32 = a1_sq / (PI * d1_den * d1_den).max(1.0e-5);
             let k1: f32 = a1_sq.sqrt() * 0.5;
-            let vis1: f32 = 0.25 / ((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1)).max(0.012);
-            let a2_sq: f32 = 0.0040 + normal_var * 0.34;
+            let vis1: f32 = 0.25 / ((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1)).max(0.015);
+            let a2_sq: f32 = 0.0068 + normal_var * 0.72;
             let d2_den: f32 = ndh2 * (a2_sq - 1.0) + 1.0;
             let ndf2: f32 = a2_sq / (PI * d2_den * d2_den).max(1.0e-5);
             let k2: f32 = a2_sq.sqrt() * 0.5;
-            let vis2: f32 = 0.25 / ((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2)).max(0.032);
-            let core_e: f32 = (ndf1 * vis1 * ndl * fresnel_h).min(14.0);
-            let sheen_e: f32 = (ndf2 * vis2 * ndl * fresnel_h).min(2.2);
-            let spec_r: f32 = core_e * 0.78 * 1.48 + sheen_e * 0.18 * 1.24;
-            let spec_g: f32 = core_e * 0.78 * 1.32 + sheen_e * 0.18 * 0.86;
-            let spec_b: f32 = core_e * 0.78 * 1.06 + sheen_e * 0.18 * 0.48;
-            let refl_weight: f32 = (fresnel * 0.52 + 0.020).clamp(0.020, 0.68);
+            let vis2: f32 = 0.25 / ((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2)).max(0.036);
+            let core_e: f32 = (ndf1 * vis1 * ndl * fresnel_h).min(11.0);
+            let sheen_e: f32 = (ndf2 * vis2 * ndl * fresnel_h).min(2.0);
+            let spec_r: f32 = core_e * 0.74 * 1.44 + sheen_e * 0.16 * 1.24;
+            let spec_g: f32 = core_e * 0.74 * 1.32 + sheen_e * 0.16 * 0.96;
+            let spec_b: f32 = core_e * 0.74 * 1.12 + sheen_e * 0.16 * 0.64;
+            let refl_weight: f32 = (fresnel * 0.54 + 0.035).clamp(0.035, 0.72);
             r_out = body_r * (1.0 - refl_weight) + sky_refl[0] * refl_weight + spec_r;
             g_out = body_g * (1.0 - refl_weight) + sky_refl[1] * refl_weight + spec_g;
             b_out = body_b * (1.0 - refl_weight) + sky_refl[2] * refl_weight + spec_b;

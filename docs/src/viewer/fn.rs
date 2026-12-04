@@ -282,6 +282,7 @@ fn navigate_doc_href(
     if let Some(anchor) = trimmed.strip_prefix('#') {
         if !anchor.is_empty() {
             let _: bool = active_toc_slug.set_if_changed(anchor.to_string());
+            request_shell_chrome_reveal();
         }
         return;
     }
@@ -301,6 +302,7 @@ fn navigate_doc_href(
     if let Some(page) = site.find_by_route(trimmed) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
+        request_shell_chrome_reveal();
         return;
     }
     let clean: &str = trimmed
@@ -313,6 +315,7 @@ fn navigate_doc_href(
     if let Some(page) = site.find_by_route(clean) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
+        request_shell_chrome_reveal();
     } else {
         #[cfg(target_arch = "wasm32")]
         open_browser_url(trimmed, false);
@@ -5251,6 +5254,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 if active_route.get_untracked() != home_for_bnav {
                     let _: bool = active_route.set_if_changed(home_for_bnav.clone());
                 }
+                request_shell_chrome_reveal();
             }
         });
         let _: Effect = Effect::new(move || {
@@ -5298,6 +5302,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let _: bool = locale_open.set_if_changed(false);
         let _: bool = scheme_open.set_if_changed(false);
         let _: bool = active_route.set_if_changed(home_for_brand.clone());
+        request_shell_chrome_reveal();
         brand_scene.with_write(
             |tree: &mut SceneTree| {
                 reset_active_scroll_in_subtree(tree, outlet_node);
@@ -5688,6 +5693,7 @@ pub fn apply_docs_history_navigation(
     let _: bool = state.get_pending_anchor_scroll().set_if_changed(anchor);
     let _: bool = state.get_pending_scroll_restore().set_if_changed(None);
     state.get_pending_post_layout_sync().set(true);
+    request_shell_chrome_reveal();
     target_route
 }
 

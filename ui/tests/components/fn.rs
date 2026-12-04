@@ -3335,19 +3335,17 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
         },
         (-1.0, -1.0, -1.0, None, None),
     );
-    let expected_island_bar_h: f32 = 56.0
-        + SHELL_TOPBAR_CONTROL_HEIGHT
-        + SHELL_TOPBAR_SAFE_TOP_GAP
-        + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
-    assert!((expected_island_bar_h - 96.0).abs() < 0.5);
+    let expected_island_bar_h: f32 =
+        56.0 + SHELL_BRAND_TARGET_HEIGHT + SHELL_TOPBAR_SAFE_TOP_GAP * 2.0;
+    assert!((expected_island_bar_h - 100.0).abs() < 0.5);
     assert!((island_bar_h - expected_island_bar_h).abs() < 0.5);
     assert!(title_y_island >= 56.0);
     let menu_b: Rect = menu_rect.expect("visible Menu control");
     let fps_b: Rect = fps_rect.expect("visible Live FPS control");
     assert!(menu_b.get_y() >= 56.0);
     assert!(fps_b.get_y() >= 56.0);
-    assert!(menu_b.get_y() - 56.0 <= 4.0);
-    assert!(fps_b.get_y() - 56.0 <= 4.0);
+    assert!(menu_b.get_y() - 56.0 <= SHELL_BRAND_PAD_V + SHELL_TOPBAR_SAFE_TOP_GAP + 0.5);
+    assert!(fps_b.get_y() - 56.0 <= SHELL_BRAND_PAD_V + SHELL_TOPBAR_SAFE_TOP_GAP + 0.5);
     assert!(content_y_island >= expected_island_bar_h);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
     let _: FrameStats = app.step_frame().unwrap();
@@ -6892,11 +6890,17 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
         f32,
         f32,
     ) = read_chrome_and_viewport(&app);
-    assert_eq!(td_rt, Display::None);
-    assert_eq!(tp_rt, PointerEvents::None);
-    assert_eq!(bd_rt, Display::None);
-    assert_eq!(bp_rt, PointerEvents::None);
+    assert_eq!(td_rt, Display::Flex);
+    assert_eq!(tp_rt, PointerEvents::Auto);
+    assert_eq!(bd_rt, Display::Flex);
+    assert_eq!(bp_rt, PointerEvents::Auto);
     assert!((h_rt - 844.0).abs() <= 1.0);
+    assert_pill_aligned_to_tab(&app, 4, 390.0);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -36.0)));
     let _: FrameStats = app.step_frame().unwrap();
     for _ in 0..28 {
@@ -7774,10 +7778,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         f32,
         f32,
     ) = inspect_shell_state(&app, sidebar_ref.get());
-    let expected_safe_h: f32 = 47.0
-        + SHELL_TOPBAR_CONTROL_HEIGHT
-        + SHELL_TOPBAR_SAFE_TOP_GAP
-        + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
+    let expected_safe_h: f32 = 47.0 + SHELL_BRAND_TARGET_HEIGHT + SHELL_TOPBAR_SAFE_TOP_GAP * 2.0;
     assert!((safe_top_h - expected_safe_h).abs() <= 0.5);
     assert!((safe_pad_t - (47.0 + SHELL_TOPBAR_SAFE_TOP_GAP)).abs() <= 0.5);
     let _: bool = drawer_sig.set_if_changed(true);

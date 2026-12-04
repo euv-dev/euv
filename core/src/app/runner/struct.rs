@@ -430,6 +430,8 @@ pub(crate) struct AppFrameArena {
     pub(crate) active_host_indices: Vec<usize>,
     /// Reusable clipped scroll container `(node_id, old_bounds)` list whose `DIRTY_SUBTREE_LAYOUT` bit is temporarily stashed during paint-damage collection.
     pub(crate) stashed_scroll_nodes: Vec<(NodeId, Rect)>,
+    /// Reusable pre-layout scroll anchor snapshots preserving scrolled viewports across dynamic content height changes.
+    pub(crate) scroll_anchors: Vec<ScrollAnchorSnapshot>,
     /// Reusable UI event callback queue avoiding per-pointer-move and per-scroll `Vec` allocations.
     #[debug(skip)]
     pub(crate) callbacks: Vec<(UiEventHandler, UiEvent)>,

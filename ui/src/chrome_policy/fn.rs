@@ -76,8 +76,8 @@ pub(crate) fn resolve_top_safe_header(
     left_raw: f32,
     right_raw: f32,
 ) -> (f32, Edges) {
-    let pad_bottom: f32 = ((top_raw - SHELL_TOPBAR_CONTROL_HEIGHT) * 0.36).clamp(14.0, 20.0);
-    let pad_top: f32 = (top_raw - SHELL_TOPBAR_CONTROL_HEIGHT - pad_bottom).max(0.0);
+    let pad_bottom: f32 = ((top_raw - SHELL_BRAND_TARGET_HEIGHT) * 0.36).clamp(12.0, 18.0);
+    let pad_top: f32 = (top_raw - SHELL_BRAND_TARGET_HEIGHT - pad_bottom).max(0.0);
     let pad_left: f32 = left_raw + CHROME_TOP_SAFE_LEFT_CORNER_PAD;
     let desired_right: f32 = CHROME_TOP_SAFE_RIGHT_AVOIDANCE;
     let max_right: f32 = (vp_w - pad_left - CHROME_TOP_SAFE_MIN_CONTENT_WIDTH)
@@ -156,22 +156,21 @@ pub(crate) fn resolve_standard_mobile_header(
     right_inset: f32,
     corner_h: f32,
 ) -> (f32, Edges) {
-    let safe_bar_content_h: f32 =
-        SHELL_TOPBAR_CONTROL_HEIGHT + SHELL_TOPBAR_SAFE_TOP_GAP + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
+    let safe_bar_content_h: f32 = SHELL_BRAND_TARGET_HEIGHT + SHELL_TOPBAR_SAFE_TOP_GAP * 2.0;
     if eff_top_inset > 0.0 {
         return (
             eff_top_inset + safe_bar_content_h,
             Edges::new(
                 eff_top_inset + SHELL_TOPBAR_SAFE_TOP_GAP,
                 (SPACE_SM + right_inset).max(corner_h),
-                SHELL_TOPBAR_SAFE_BOTTOM_GAP,
+                SHELL_TOPBAR_SAFE_TOP_GAP,
                 (SPACE_SM + left_inset).max(corner_h),
             ),
         );
     }
     if corner_h > 0.0 {
         let bar_h: f32 = CHROME_LANDSCAPE_CORNER_TOP_PAD
-            + SHELL_TOPBAR_CONTROL_HEIGHT
+            + SHELL_BRAND_TARGET_HEIGHT
             + SHELL_TOPBAR_SAFE_BOTTOM_GAP;
         return (
             bar_h,

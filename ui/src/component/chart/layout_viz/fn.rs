@@ -133,7 +133,7 @@ fn render_treemap_level(
                             rect.get_x() + 4.0,
                             rect.get_y() + 2.0,
                             rect.get_width() - 8.0,
-                            12.0,
+                            14.0,
                         ),
                         node.get_name().clone(),
                         9.5,
@@ -575,12 +575,18 @@ pub(crate) fn render_graph_series(
     for (item_index, node) in nodes.iter().enumerate() {
         let _: Option<usize> = id_map.insert(node.get_id().as_str(), item_index);
     }
-    let pad: f32 = 28.0;
+    let max_node_r: f32 = nodes
+        .iter()
+        .map(|node_item: &EuvChartGraphNode| node_item.get_size().clamp(5.0, 22.0))
+        .fold(10.0_f32, f32::max);
+    let pad_x: f32 = (max_node_r + 18.0).max(28.0);
+    let pad_top: f32 = (max_node_r + 10.0).max(28.0);
+    let pad_bot: f32 = (max_node_r + 22.0).max(32.0);
     let inner: Rect = Rect::new(
-        plot.get_x() + pad,
-        plot.get_y() + pad,
-        (plot.get_width() - pad * 2.0).max(40.0),
-        (plot.get_height() - pad * 2.0).max(40.0),
+        plot.get_x() + pad_x,
+        plot.get_y() + pad_top,
+        (plot.get_width() - pad_x * 2.0).max(40.0),
+        (plot.get_height() - pad_top - pad_bot).max(40.0),
     );
     let mut positions: Vec<(f32, f32)> = Vec::with_capacity(item_count);
     match graph.get_layout() {
@@ -813,22 +819,34 @@ pub(crate) fn render_tree_series(
     for item in flat.iter_mut() {
         item.order = (item.order + 0.5) / total_leaves;
     }
-    let pad_x: f32 = 34.0;
-    let pad_y: f32 = 22.0;
-    let inner_w: f32 = (plot.get_width() - pad_x * 2.0).max(40.0);
+    let red_val: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
+    let pad_left: f32 = 26.0;
+    let pad_right: f32 =
+        if tree.get_show_labels() && tree.get_layout() == EuvChartTreeLayout::OrthogonalLeftRight {
+            74.0
+        } else {
+            34.0
+        };
+    let pad_y: f32 = (red_val + 16.0).max(22.0);
+    let inner_w: f32 = (plot.get_width() - pad_left - pad_right).max(40.0);
     let inner_h: f32 = (plot.get_height() - pad_y * 2.0).max(40.0);
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
     let cy: f32 = plot.get_y() + plot.get_height() * 0.5;
-    let max_r: f32 = (plot.get_width().min(plot.get_height()) * 0.42).max(24.0);
+    let max_safe_r: f32 = (plot.get_height() * 0.5 - red_val - 20.0)
+        .min(plot.get_width() * 0.5 - 36.0)
+        .max(20.0);
+    let max_r: f32 = (plot.get_width().min(plot.get_height()) * 0.42)
+        .min(max_safe_r)
+        .max(20.0);
     for item in flat.iter_mut() {
         let d_frac: f32 = (item.depth as f32) / (max_depth as f32);
         item.pos = match tree.get_layout() {
             EuvChartTreeLayout::OrthogonalLeftRight => Point::new(
-                plot.get_x() + pad_x + d_frac * inner_w,
+                plot.get_x() + pad_left + d_frac * inner_w,
                 plot.get_y() + pad_y + item.order * inner_h,
             ),
             EuvChartTreeLayout::OrthogonalTopBottom => Point::new(
-                plot.get_x() + pad_x + item.order * inner_w,
+                plot.get_x() + pad_left + item.order * inner_w,
                 plot.get_y() + pad_y + d_frac * inner_h,
             ),
             EuvChartTreeLayout::Radial => {
@@ -877,7 +895,6 @@ pub(crate) fn render_tree_series(
     let halo: Color = frame.get_tokens().get_palette().get_card();
     let label_col: Color = frame.get_tokens().get_palette().get_foreground();
     let pal_len: usize = frame.get_palette().len().max(1);
-    let red_val: f32 = tree.get_symbol_size().clamp(3.0, 12.0);
     for (item_index, item) in flat.iter().enumerate() {
         let col: Color = item
             .color
@@ -894,7 +911,7 @@ pub(crate) fn render_tree_series(
             let (lx, ly, align): (f32, f32, TextAlign) = match tree.get_layout() {
                 EuvChartTreeLayout::OrthogonalLeftRight => (
                     item.pos.get_x() + red_val + 4.0,
-                    item.pos.get_y() - 6.0,
+                    item.pos.get_y() - 7.0,
                     TextAlign::Left,
                 ),
                 EuvChartTreeLayout::OrthogonalTopBottom | EuvChartTreeLayout::Radial => (
@@ -903,9 +920,13 @@ pub(crate) fn render_tree_series(
                     TextAlign::Center,
                 ),
             };
+            let clamped_ly: f32 = ly.clamp(
+                plot.get_y() + 2.0,
+                (plot.bottom() - 16.0).max(plot.get_y() + 2.0),
+            );
             draw_label(
                 display_list,
-                Rect::new(lx, ly, 64.0, 12.0),
+                Rect::new(lx, clamped_ly, 64.0, 14.0),
                 item.name.clone(),
                 9.5,
                 FontWeight::Medium,
@@ -1002,7 +1023,7 @@ pub(crate) fn render_parallel_series(
     }
     let theme_palette: ThemePalette = frame.get_tokens().get_palette();
     let pad_x: f32 = 28.0;
-    let pad_top: f32 = 24.0;
+    let pad_top: f32 = 38.0;
     let pad_bot: f32 = 16.0;
     let x0: f32 = plot.get_x() + pad_x;
     let width_val: f32 = (plot.get_width() - pad_x * 2.0).max(40.0);
@@ -1093,16 +1114,16 @@ pub(crate) fn render_parallel_series(
         let (lo, hi): (f32, f32) = bounds[dim_i];
         draw_label(
             display_list,
-            Rect::new(ax_x + 4.0, y0 - 2.0, 38.0, 11.0),
+            Rect::new(ax_x - 20.0, plot.get_y() + 20.0, 40.0, 13.0),
             format_chart_number(hi, ""),
             8.5,
             FontWeight::Normal,
-            TextAlign::Left,
+            TextAlign::Center,
             theme_palette.get_muted_foreground(),
         );
         draw_label(
             display_list,
-            Rect::new(ax_x + 4.0, y1 - 10.0, 38.0, 11.0),
+            Rect::new(ax_x + 4.0, y1 - 11.0, 38.0, 13.0),
             format_chart_number(lo, ""),
             8.5,
             FontWeight::Normal,
@@ -1229,9 +1250,11 @@ pub(crate) fn render_geo_system(
         min_lat = -60.0;
         max_lat = 75.0;
     }
-    let pad: f32 = 10.0;
-    let inner_w: f32 = (plot.get_width() - pad * 2.0).max(20.0);
-    let inner_h: f32 = (plot.get_height() - pad * 2.0).max(20.0);
+    let pad_x: f32 = 12.0;
+    let pad_top: f32 = 22.0;
+    let pad_bot: f32 = 12.0;
+    let inner_w: f32 = (plot.get_width() - pad_x * 2.0).max(20.0);
+    let inner_h: f32 = (plot.get_height() - pad_top - pad_bot).max(20.0);
     let geo_aspect: f32 = ((max_lon - min_lon).max(1.0)) / ((max_lat - min_lat).max(1.0));
     let (vp_w, vp_h): (f32, f32) = if inner_w / inner_h > geo_aspect {
         (inner_h * geo_aspect, inner_h)
@@ -1245,7 +1268,7 @@ pub(crate) fn render_geo_system(
         max_lat,
         viewport: Rect::new(
             plot.get_x() + (plot.get_width() - vp_w) * 0.5,
-            plot.get_y() + (plot.get_height() - vp_h) * 0.5,
+            plot.get_y() + pad_top + (inner_h - vp_h) * 0.5,
             vp_w,
             vp_h,
         ),
@@ -1442,9 +1465,9 @@ pub(crate) fn render_geo_system(
                             display_list,
                             Rect::new(
                                 center.get_x() - 32.0,
-                                center.get_y() - radius_val - 13.0,
+                                (center.get_y() - radius_val - 15.0).max(plot.get_y() + 4.0),
                                 64.0,
-                                12.0,
+                                14.0,
                             ),
                             target_point.get_label().clone(),
                             9.0,

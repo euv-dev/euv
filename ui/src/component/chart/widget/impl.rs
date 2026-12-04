@@ -1382,10 +1382,11 @@ impl EuvEChart {
         .with_overrides(outer_overrides);
         let row_style: Style = style! {
             Width(Length::Percent(100.0))
+            FlexShrink(0.0)
             if has_header { Display::Flex } else { Display::None }
             init_header_justify
             AlignItems::Center
-            Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_XS, SPACE_MD))
+            Padding(Edges::new(SPACE_SM + 2.0, SPACE_MD, SPACE_XS + 2.0, SPACE_MD))
             Gap(SPACE_SM)
             Overflow::Hidden
         };
@@ -1394,6 +1395,7 @@ impl EuvEChart {
             FlexGrow(1.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
+            Padding(Edges::symmetric(1.0, 0.0))
             JustifyContent::Center
             Gap(2.0)
             Overflow::Hidden

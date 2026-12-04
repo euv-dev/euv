@@ -1602,9 +1602,17 @@ unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<Linu
             ocean_program,
             LINUX_GL_UNIFORM_OCEAN_SUN.as_ptr().cast::<c_char>(),
         );
+        let sky3d_vp_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_VIEW_PROJ.as_ptr().cast::<c_char>(),
+        );
         let sky3d_cam_loc: i32 = get_uni(
             sky3d_program,
             LINUX_GL_UNIFORM_CAM_POS.as_ptr().cast::<c_char>(),
+        );
+        let sky3d_sun_dir_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_SUN_FOG.as_ptr().cast::<c_char>(),
         );
         let sky3d_sun_loc: i32 = get_uni(
             sky3d_program,
@@ -1751,7 +1759,9 @@ unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<Linu
             boat_vbo: bufs[0],
             boat_vbo_cap: 0,
             sky3d_program,
+            sky3d_vp_loc,
             sky3d_cam_loc,
+            sky3d_sun_dir_loc,
             sky3d_sun_loc,
             sky3d_hor_loc,
             sky3d_zen_loc,
@@ -2051,8 +2061,21 @@ unsafe fn linux_gles_execute_scene_pass(
                 gl_disable(LINUX_GL_DEPTH_TEST);
                 depth_mask(0);
                 use_prog(sc.get_sky3d_program());
+                let sky_vp: [f32; 16] = world.get_view_proj();
+                if sc.get_sky3d_vp_loc() >= 0 {
+                    uni_mat4(sc.get_sky3d_vp_loc(), 1, 0, sky_vp.as_ptr());
+                }
                 if sc.get_sky3d_cam_loc() >= 0 {
                     uni4f(sc.get_sky3d_cam_loc(), cam[0], cam[1], cam[2], cam[3]);
+                }
+                if sc.get_sky3d_sun_dir_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_sun_dir_loc(),
+                        sun_fog[0],
+                        sun_fog[1],
+                        sun_fog[2],
+                        sun_fog[3],
+                    );
                 }
                 if sc.get_sky3d_sun_loc() >= 0 {
                     uni4f(

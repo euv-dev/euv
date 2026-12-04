@@ -127,6 +127,8 @@ pub(crate) struct PaintSceneSignature {
     pub(crate) caret_visible: bool,
     /// Deterministic digest of active text selection range.
     pub(crate) text_sel_sig: u64,
+    /// True when host-level scrollbar suppression (mobile/tablet/wearable/miniapp) is active.
+    pub(crate) scrollbars_suppressed: bool,
 }
 
 /// Bounded cross-frame cache retaining whole display lists and clean nested subtree `DrawCommand` fragments.

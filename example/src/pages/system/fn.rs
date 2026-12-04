@@ -1,5 +1,144 @@
 use super::*;
 
+/// Mounts a fixed-slot rolling monospace log box that mutates pre-mounted text rows in place with zero child teardown or layout thrash.
+///
+/// # Arguments
+///
+/// - `Signal<Vec<String>>` - Reactive rolling log entries signal.
+/// - `&'static str` - Placeholder message displayed in slot 0 when the log is empty.
+/// - `usize` - Fixed pre-mounted row slot capacity.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted log container node with an attached in-place reactive update scope.
+pub(crate) fn mount_stable_log_box(
+    log_sig: Signal<Vec<String>>,
+    empty_label: &'static str,
+    max_slots: usize,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let mut ctx: Context = current_context();
+    let scene_handle: SceneHandle = ctx.get_scene().clone();
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let slot_cap: usize = max_slots.max(1);
+    let mut slot_ids: Vec<NodeId> = Vec::with_capacity(slot_cap);
+    for idx in 0..slot_cap {
+        let initial_color: Color = if idx == 0 {
+            palette.get_muted_foreground()
+        } else {
+            palette.get_foreground()
+        };
+        let initial_display: Display = if idx == 0 {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        let slot_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(initial_color)
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+            initial_display
+        };
+        let slot_node: NodeId = view! {
+            text {
+                style: slot_style
+                { "" }
+            }
+        };
+        slot_ids.push(slot_node);
+    }
+    let container_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let box_node: NodeId = view! {
+        column {
+            style: container_style
+        }
+    };
+    ctx.append_many(box_node, slot_ids.as_slice());
+    let prev_visible: Rc<Cell<usize>> = Rc::new(Cell::new(1));
+    let was_empty: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let update_scene: SceneHandle = scene_handle.clone();
+    let (log_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let entries: Vec<String> = log_sig.get();
+            let is_empty: bool = entries.is_empty();
+            let next_visible: usize = if is_empty {
+                1
+            } else {
+                entries.len().min(slot_cap)
+            };
+            let prev_vis_count: usize = prev_visible.get();
+            let visibility_changed: bool = prev_vis_count != next_visible;
+            if visibility_changed {
+                prev_visible.set(next_visible);
+            }
+            let empty_flipped: bool = was_empty.replace(is_empty) != is_empty;
+            let slot0_color: Option<Color> = if empty_flipped {
+                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                Some(if is_empty {
+                    live_p.get_muted_foreground()
+                } else {
+                    live_p.get_foreground()
+                })
+            } else {
+                None
+            };
+            update_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if is_empty {
+                        tree.set_text_str(slot_ids[0], empty_label);
+                    } else {
+                        for (idx, entry) in entries.iter().take(slot_cap).enumerate() {
+                            tree.set_text_str(slot_ids[idx], entry.as_str());
+                        }
+                    }
+                    if let Some(color) = slot0_color {
+                        let _: bool = tree.mutate_style(slot_ids[0], |st: &mut Style| {
+                            st.get_mut_text().set_color(color);
+                        });
+                    }
+                    if visibility_changed {
+                        for (idx, &slot_id) in slot_ids.iter().enumerate() {
+                            let next_disp: Display = if idx < next_visible {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            };
+                            let _: bool = tree.mutate_style(slot_id, |st: &mut Style| {
+                                st.get_mut_layout().set_display(next_disp);
+                            });
+                            if idx >= next_visible {
+                                tree.set_text_str(slot_id, "");
+                            }
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    scene_handle.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(box_node, log_scope);
+        },
+        (),
+    );
+    box_node
+}
+
 /// Records a simulated OS diagnostic event entry into the shared showcase event log and increments the counter.
 ///
 /// # Arguments
@@ -46,7 +185,6 @@ pub(crate) fn mount_system_event_card(
     tokens: ThemeTokens,
 ) -> (NodeId, Scope) {
     let palette: ThemePalette = tokens.get_palette();
-    let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = current_context();
     let app_state_sig: Signal<AppState> = use_app_state();
     let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
@@ -142,44 +280,8 @@ pub(crate) fn mount_system_event_card(
     let on_clear_log = move |_: &UiEvent| {
         let _: bool = sys_log_sig.set_if_changed(Vec::new());
     };
-    let build_sys_log_rows = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let entries: Vec<String> = sys_log_sig.get();
-        if entries.is_empty() {
-            return vec![{
-                let text_twelfth_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_muted_foreground())
-                };
-                view! {
-                    text {
-                        style: text_twelfth_style
-                        { SYSTEM_LOG_EMPTY }
-                    }
-                }
-            }];
-        }
-        entries
-            .into_iter()
-            .map(|entry: String| {
-                let text_eleventh_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_foreground())
-                };
-                view! {
-                    text {
-                        style: text_eleventh_style
-                        { entry }
-                    }
-                }
-            })
-            .collect()
-    };
+    let sys_log_box: NodeId =
+        mount_stable_log_box(sys_log_sig, SYSTEM_LOG_EMPTY, SYSTEM_LOG_MAX, tokens);
     let euv_card_style: Style = style! {
         TextSelectMode::SelectAndCopy
     };
@@ -204,15 +306,6 @@ pub(crate) fn mount_system_event_card(
         FontSize(12.0)
         FontFamily::Monospace
         TextColor(palette.get_foreground())
-    };
-    let column_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
-        Overflow::Hidden
     };
     let card: NodeId = view! {
         EuvCard {
@@ -277,10 +370,7 @@ pub(crate) fn mount_system_event_card(
                         on_click: on_clear_log
                     }
                 }
-                column {
-                    style: column_sixth_style
-                    bind_children: build_sys_log_rows
-                }
+                { sys_log_box }
             }
         }
     };
@@ -319,73 +409,181 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         )
     };
     let last_hook_line = move || -> String { format!("Last Hook: {}", last_ev_sig.get()) };
-    let build_cached_entries = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let live_g: ThemeGeometry = live.get_geometry();
-        let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();
-        if entries.is_empty() {
-            return vec![{
-                let text_seventh_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_muted_foreground())
-                };
-                view! {
-                    text {
-                        style: text_seventh_style
-                        { SYSTEM_CACHED_EMPTY }
-                    }
-                }
-            }];
-        }
-        entries
-            .into_iter()
-            .map(|entry: EuvRouteLifecycleEntry| {
-                let path_txt: String = entry.get_path().clone();
-                let phase_txt: String = format!("{:?}", entry.get_phase());
-                let tone: EuvTone = if phase_txt == SYSTEM_PHASE_ACTIVE {
-                    EuvTone::Success
-                } else {
-                    EuvTone::Primary
-                };
-                let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Gap(SPACE_SM)
-                    Background(live_p.get_card())
-                    Border::new(live_g.get_border_width(), live_p.get_border())
-                    Radius(live_g.get_radius_sm())
-                    Overflow::Hidden
-                };
-                let text_sixth_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_card_foreground())
-                };
-                view! {
-                    row {
-                        style: row_style
-                        text {
-                            style: text_sixth_style
-                            { path_txt }
-                        }
-                        EuvBadge {
-                            label: phase_txt
-                            tone: tone
-                            tokens: live
-                        }
-                    }
-                }
-            })
-            .collect()
+    let mut ctx: Context = current_context();
+    let scene_handle: SceneHandle = ctx.get_scene().clone();
+    let empty_text_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+        FontSize(12.0)
+        FontFamily::Monospace
+        TextColor(palette.get_muted_foreground())
+        Overflow::Hidden
+        TextOverflow::Ellipsis
+        Display::Flex
     };
+    let empty_text_id: NodeId = view! {
+        text {
+            style: empty_text_style
+            { SYSTEM_CACHED_EMPTY }
+        }
+    };
+    let primary_badge_colors: SurfaceColors = palette.surface(SurfaceRole::Primary);
+    let mut row_slots: Vec<(NodeId, NodeId, NodeId, NodeId)> =
+        Vec::with_capacity(SYSTEM_FREEZE_SLOT_MAX);
+    let mut slot_nodes: Vec<NodeId> = Vec::with_capacity(SYSTEM_FREEZE_SLOT_MAX + 1);
+    slot_nodes.push(empty_text_id);
+    for _ in 0..SYSTEM_FREEZE_SLOT_MAX {
+        let mut path_text_id: NodeId = NodeId::default();
+        let mut badge_box_id: NodeId = NodeId::default();
+        let mut badge_text_id: NodeId = NodeId::default();
+        let row_style: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            AlignItems::Center
+            JustifyContent::SpaceBetween
+            Gap(SPACE_SM)
+            Background(palette.get_card())
+            Border::new(geometry.get_border_width(), palette.get_border())
+            Radius(geometry.get_radius_sm())
+            Overflow::Hidden
+            Display::None
+        };
+        let path_style: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            Height(Length::Px(SYSTEM_LOG_ROW_HEIGHT))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(palette.get_card_foreground())
+            Overflow::Hidden
+            TextOverflow::Ellipsis
+        };
+        let badge_box_style: Style = style! {
+            FlexShrink(0.0)
+            Padding(Edges::symmetric(2.0, SPACE_SM))
+            AlignItems::Center
+            JustifyContent::Center
+            Background(primary_badge_colors.get_bg())
+            Radius(geometry.get_radius_sm())
+            Overflow::Hidden
+        };
+        let badge_text_style: Style = style! {
+            FontSize(11.0)
+            FontWeight::SemiBold
+            TextColor(primary_badge_colors.get_fg())
+            TextOverflow::Clip
+        };
+        let row_id: NodeId = view! {
+            row {
+                style: row_style
+                text {
+                    node_ref: path_text_id
+                    style: path_style
+                    { "" }
+                }
+                row {
+                    node_ref: badge_box_id
+                    style: badge_box_style
+                    text {
+                        node_ref: badge_text_id
+                        style: badge_text_style
+                        { "" }
+                    }
+                }
+            }
+        };
+        row_slots.push((row_id, path_text_id, badge_box_id, badge_text_id));
+        slot_nodes.push(row_id);
+    }
+    let column_quaternary_style: Style = style! {
+        Width(Length::Percent(100.0))
+        Padding(Edges::all(SPACE_SM))
+        Gap(SPACE_XS)
+        Background(palette.get_muted())
+        Border::new(geometry.get_border_width(), palette.get_border())
+        Radius(geometry.get_radius_md())
+        Overflow::Hidden
+    };
+    let list_col: NodeId = view! {
+        column {
+            style: column_quaternary_style
+        }
+    };
+    ctx.append_many(list_col, slot_nodes.as_slice());
+    let prev_count: Rc<Cell<usize>> = Rc::new(Cell::new(usize::MAX));
+    let mut initial_flags: Vec<Cell<bool>> = Vec::with_capacity(SYSTEM_FREEZE_SLOT_MAX);
+    for _ in 0..SYSTEM_FREEZE_SLOT_MAX {
+        initial_flags.push(Cell::new(false));
+    }
+    let prev_active_flags: Rc<Vec<Cell<bool>>> = Rc::new(initial_flags);
+    let update_scene: SceneHandle = scene_handle.clone();
+    let (freeze_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();
+            let visible_count: usize = entries.len().min(SYSTEM_FREEZE_SLOT_MAX);
+            let count_changed: bool = prev_count.replace(visible_count) != visible_count;
+            let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let success_surface: SurfaceColors = live_palette.surface(SurfaceRole::Success);
+            let primary_surface: SurfaceColors = live_palette.surface(SurfaceRole::Primary);
+            update_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if count_changed {
+                        let empty_disp: Display = if visible_count == 0 {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let _: bool = tree.mutate_style(empty_text_id, |st: &mut Style| {
+                            st.get_mut_layout().set_display(empty_disp);
+                        });
+                    }
+                    for (idx, &(row_id, path_id, badge_box_id, badge_text_id)) in
+                        row_slots.iter().enumerate()
+                    {
+                        if let Some(entry) = entries.get(idx) {
+                            let phase_txt: String = format!("{:?}", entry.get_phase());
+                            let is_active: bool = phase_txt == SYSTEM_PHASE_ACTIVE;
+                            tree.set_text_str(path_id, entry.get_path().as_str());
+                            tree.set_text_str(badge_text_id, phase_txt.as_str());
+                            let was_active: bool = prev_active_flags[idx].replace(is_active);
+                            if count_changed || was_active != is_active {
+                                let surface: SurfaceColors = if is_active {
+                                    success_surface
+                                } else {
+                                    primary_surface
+                                };
+                                let _: bool = tree.mutate_style(badge_box_id, |st: &mut Style| {
+                                    st.get_mut_paint().set_background(Some(surface.get_bg()));
+                                });
+                                let _: bool = tree.mutate_style(badge_text_id, |st: &mut Style| {
+                                    st.get_mut_text().set_color(surface.get_fg());
+                                });
+                            }
+                            if count_changed {
+                                let _: bool = tree.mutate_style(row_id, |st: &mut Style| {
+                                    st.get_mut_layout().set_display(Display::Flex);
+                                });
+                            }
+                        } else if count_changed {
+                            let _: bool = tree.mutate_style(row_id, |st: &mut Style| {
+                                st.get_mut_layout().set_display(Display::None);
+                            });
+                            tree.set_text_str(path_id, "");
+                            tree.set_text_str(badge_text_id, "");
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    scene_handle.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(list_col, freeze_scope);
+        },
+        (),
+    );
     let column_tertiary_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
@@ -402,15 +600,6 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         FontFamily::Monospace
         TextColor(palette.get_muted_foreground())
     };
-    let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
-        Overflow::Hidden
-    };
     view! {
         EuvCard {
             title: SYSTEM_FREEZE_CARD_TITLE.to_string()
@@ -426,10 +615,7 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
                     style: text_fifth_style
                     { last_hook_line }
                 }
-                column {
-                    style: column_quaternary_style
-                    bind_children: build_cached_entries
-                }
+                { list_col }
             }
         }
     }
@@ -446,7 +632,6 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
 /// - `NodeId` - Mounted input diagnostics card node.
 pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let geometry: ThemeGeometry = tokens.get_geometry();
     let pointer_down: Signal<bool> = Signal::new(false);
     let pointer_state: Signal<String> = Signal::new(SYSTEM_PAD_IDLE.to_string());
     let pointer_pos: Signal<String> = Signal::new(SYSTEM_COORDS_ORIGIN.to_string());
@@ -617,44 +802,12 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         let _: bool = key_count.set_if_changed(0);
         let _: bool = input_log.set_if_changed(Vec::new());
     };
-    let build_input_log = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let entries: Vec<String> = input_log.get();
-        if entries.is_empty() {
-            return vec![{
-                let text_tertiary_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_muted_foreground())
-                };
-                view! {
-                    text {
-                        style: text_tertiary_style
-                        { SYSTEM_INPUT_LOG_EMPTY }
-                    }
-                }
-            }];
-        }
-        entries
-            .into_iter()
-            .map(|line: String| {
-                let text_secondary_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_foreground())
-                };
-                view! {
-                    text {
-                        style: text_secondary_style
-                        { line }
-                    }
-                }
-            })
-            .collect()
-    };
+    let input_log_box: NodeId = mount_stable_log_box(
+        input_log,
+        SYSTEM_INPUT_LOG_EMPTY,
+        SYSTEM_INPUT_LOG_MAX,
+        tokens,
+    );
     let column_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
@@ -664,15 +817,6 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         FontSize(12.5)
         FontWeight::SemiBold
         TextColor(palette.get_primary())
-    };
-    let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
-        Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
-        Overflow::Hidden
     };
     view! {
         EuvCard {
@@ -714,10 +858,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                         on_click: on_reset_pad
                     }
                 }
-                column {
-                    style: column_secondary_style
-                    bind_children: build_input_log
-                }
+                { input_log_box }
             }
         }
     }

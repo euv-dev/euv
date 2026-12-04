@@ -1,5 +1,5 @@
 /// Header bar height in logical pixels for nested treemap group boxes.
-pub(crate) const LAYOUT_TREEMAP_HEADER_H: f32 = 16.0;
+pub(crate) const LAYOUT_TREEMAP_HEADER_H: f32 = 18.0;
 
 /// Golden angle in radians used for deterministic force-directed graph seeding.
 pub(crate) const LAYOUT_GOLDEN_ANGLE: f32 = 2.399_963_1;

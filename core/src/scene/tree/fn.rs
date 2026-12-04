@@ -205,6 +205,28 @@ pub fn is_frame_needed() -> bool {
     FRAME_NEEDED.load(Ordering::Acquire)
 }
 
+/// Requests that the active application immediately cancel ongoing touch-fling inertia and smooth-scroll momentum.
+pub fn request_cancel_scroll_inertia() {
+    let _: bool = SCROLL_INERTIA_CANCEL_REQUESTED
+        .try_with(|flag: &Cell<bool>| {
+            flag.set(true);
+            true
+        })
+        .unwrap_or(false);
+}
+
+/// Consumes and clears any pending scroll-inertia cancellation request for the current thread.
+///
+/// # Returns
+///
+/// - `bool` - `true` when active scroll inertia and smooth-scroll momentum should be halted immediately.
+#[must_use]
+pub fn take_cancel_scroll_inertia_request() -> bool {
+    SCROLL_INERTIA_CANCEL_REQUESTED
+        .try_with(|flag: &Cell<bool>| flag.replace(false))
+        .unwrap_or(false)
+}
+
 /// Returns `true` when any `SceneTree` borrow is currently active on the current thread.
 ///
 /// # Returns

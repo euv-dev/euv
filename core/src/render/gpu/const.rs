@@ -99,10 +99,10 @@ fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
     if (ray.y >= 0.0) {
         let sdot = clamp(dot(ray, sun_dir), 0.0, 1.0);
         let glow = pow(sdot, 16.0);
-        let disk = smoothstep(0.9992, 0.9997, sdot);
-        let sky_t = smoothstep(0.0, 0.55, ray.y);
-        let horiz = vec3<f32>(0.16, 0.17, 0.19) + vec3<f32>(0.68, 0.48, 0.22) * glow;
-        col = mix(horiz, vec3<f32>(0.01, 0.015, 0.024), sky_t) + vec3<f32>(3.2, 2.7, 2.0) * disk;
+        let disk = smoothstep(0.9991, 0.9997, sdot);
+        let sky_t = smoothstep(0.0, 0.62, ray.y);
+        let horiz = vec3<f32>(0.76, 0.88, 0.98) + vec3<f32>(0.78, 0.54, 0.24) * glow;
+        col = mix(horiz, vec3<f32>(0.09, 0.36, 0.96), sky_t) + vec3<f32>(4.2, 3.6, 2.7) * disk;
     } else {
         let dist = min(1.42 / max(-ray.y, 0.0024), 240.0);
         let wp = ray.xz * dist;
@@ -114,10 +114,11 @@ fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
         let fresnel = clamp(0.0204 + 0.9796 * pow(1.0 - ndv, 5.0), 0.022, 0.88);
         let hvec = normalize(vdir + sun_dir);
         let ndh = max(dot(norm, hvec), 0.0);
-        let den = ndh * ndh * (0.00018 - 1.0) + 1.0;
-        let ggx = min(0.00018 / (3.14159265 * den * den), 24.0);
-        let body = vec3<f32>(0.0004, 0.052, 0.086) + vec3<f32>(0.002, 0.34, 0.43) * clamp(w0 + w1 + 0.12, 0.0, 1.0) * exp(-dist * 0.05);
-        col = mix(body, vec3<f32>(0.02, 0.09, 0.16), fresnel * 0.58) + vec3<f32>(1.16, 1.02, 0.82) * ggx * 0.55;
+        let a2 = 0.0014;
+        let den = ndh * ndh * (a2 - 1.0) + 1.0;
+        let ggx = min(a2 / (3.14159265 * den * den), 14.0);
+        let body = vec3<f32>(0.004, 0.095, 0.185) + vec3<f32>(0.018, 0.48, 0.58) * clamp(w0 + w1 + 0.18, 0.0, 1.0) * exp(-dist * 0.05);
+        col = mix(body, vec3<f32>(0.24, 0.56, 0.94), fresnel * 0.54) + vec3<f32>(1.36, 1.24, 1.02) * ggx * 0.55;
     }
     return vec4<f32>(pow(euv_ocean_aces(col), vec3<f32>(1.0 / 2.2)), 1.0);
 }
@@ -160,11 +161,11 @@ fragment float4 euv_ocean_fragment(
     if (ray.y >= 0.0) {
         float sun_dot = clamp(dot(ray, sun_dir), 0.0, 1.0);
         float glow = pow(sun_dot, 16.0);
-        float disk = smoothstep(0.9992, 0.9997, sun_dot);
-        float sky_t = smoothstep(0.0, 0.55, ray.y);
-        float3 horiz = float3(0.16, 0.17, 0.19) + float3(0.68, 0.48, 0.22) * glow;
-        float3 zenith = float3(0.01, 0.015, 0.024);
-        color = mix(horiz, zenith, sky_t) + float3(3.2, 2.7, 2.0) * disk;
+        float disk = smoothstep(0.9991, 0.9997, sun_dot);
+        float sky_t = smoothstep(0.0, 0.62, ray.y);
+        float3 horiz = float3(0.76, 0.88, 0.98) + float3(0.78, 0.54, 0.24) * glow;
+        float3 zenith = float3(0.09, 0.36, 0.96);
+        color = mix(horiz, zenith, sky_t) + float3(4.2, 3.6, 2.7) * disk;
     } else {
         float dist = min(1.42 / max(-ray.y, 0.0024), 240.0);
         float2 wp = ray.xz * dist;
@@ -176,11 +177,12 @@ fragment float4 euv_ocean_fragment(
         float fresnel = clamp(0.0204 + 0.9796 * pow(1.0 - ndv, 5.0), 0.022, 0.88);
         float3 half_vec = normalize(view_dir + sun_dir);
         float ndh = max(dot(norm, half_vec), 0.0);
-        float denom = ndh * ndh * (0.00018 - 1.0) + 1.0;
-        float ggx = min(0.00018 / (3.14159265 * denom * denom), 24.0);
-        float3 body = float3(0.0004, 0.052, 0.086) + float3(0.002, 0.34, 0.43) * clamp(w0 + w1 + 0.12, 0.0, 1.0) * exp(-dist * 0.05);
-        float3 sky_refl = float3(0.02, 0.09, 0.16);
-        color = mix(body, sky_refl, fresnel * 0.58) + float3(1.16, 1.02, 0.82) * ggx * 0.55;
+        float a2 = 0.0014;
+        float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+        float ggx = min(a2 / (3.14159265 * denom * denom), 14.0);
+        float3 body = float3(0.004, 0.095, 0.185) + float3(0.018, 0.48, 0.58) * clamp(w0 + w1 + 0.18, 0.0, 1.0) * exp(-dist * 0.05);
+        float3 sky_refl = float3(0.24, 0.56, 0.94);
+        color = mix(body, sky_refl, fresnel * 0.54) + float3(1.36, 1.24, 1.02) * ggx * 0.55;
     }
     float3 ldr = pow(euv_ocean_aces(color), float3(1.0 / 2.2));
     return float4(ldr, 1.0);
@@ -206,7 +208,7 @@ void main() {
     vec3 color;
     if (ray.y >= 0.0) {
         float sdot = clamp(dot(ray, sun_dir), 0.0, 1.0);
-        color = mix(vec3(0.16, 0.17, 0.19) + vec3(0.68, 0.48, 0.22) * pow(sdot, 16.0), vec3(0.01, 0.015, 0.024), smoothstep(0.0, 0.55, ray.y));
+        color = mix(vec3(0.76, 0.88, 0.98) + vec3(0.78, 0.54, 0.24) * pow(sdot, 16.0), vec3(0.09, 0.36, 0.96), smoothstep(0.0, 0.62, ray.y));
     } else {
         float dist = min(1.42 / max(-ray.y, 0.0024), 240.0);
         vec2 wp = ray.xz * dist;
@@ -214,7 +216,7 @@ void main() {
         vec3 norm = normalize(vec3(-w0 * 0.12, 1.0, -w0 * 0.62));
         float ndv = clamp(dot(norm, -ray), 0.002, 1.0);
         float fresnel = clamp(0.0204 + 0.9796 * pow(1.0 - ndv, 5.0), 0.022, 0.88);
-        color = mix(vec3(0.0004, 0.052, 0.086), vec3(0.02, 0.09, 0.16), fresnel * 0.58);
+        color = mix(vec3(0.004, 0.095, 0.185), vec3(0.24, 0.56, 0.94), fresnel * 0.54);
     }
     out_color = vec4(pow(euv_ocean_aces(color), vec3(1.0 / 2.2)), 1.0);
 }
@@ -244,7 +246,7 @@ float3 euv_ocean_aces(float3 hdr) {
 float4 euv_ocean_fragment(OceanVertOut i) : SV_Target {
     float3 sun_dir = normalize(sun_dir_horizon.xyz);
     float3 ray = normalize(float3((i.uv.x - 0.5) * 2.0, (sun_dir_horizon.w - i.uv.y) * 2.0, 1.62));
-    float3 col = (ray.y >= 0.0) ? lerp(float3(0.16, 0.17, 0.19), float3(0.01, 0.015, 0.024), smoothstep(0.0, 0.55, ray.y)) : float3(0.002, 0.08, 0.12);
+    float3 col = (ray.y >= 0.0) ? lerp(float3(0.76, 0.88, 0.98), float3(0.09, 0.36, 0.96), smoothstep(0.0, 0.62, ray.y)) : float3(0.006, 0.12, 0.20);
     return float4(pow(euv_ocean_aces(col), 1.0 / 2.2), 1.0);
 }
 "#;
@@ -346,45 +348,51 @@ static inline float3 euv_ocean_sky(float3 ray, float3 sun_dir, float sim_time, b
     float az = clamp(dot(normalize(float2(ray.x, ray.z)), normalize(float2(sun_dir.x, sun_dir.z))), 0.0, 1.0);
     float az2 = az * az;
     float sun_az_glow = az2 * az2;
-    float disk = smoothstep(0.99905, 0.99968, sdot);
-    float corona = exp(-(1.0 - sdot) * 460.0);
-    float sky_t = smoothstep(0.0, 0.56, ry);
-    float3 horiz = float3(0.14, 0.13, 0.17) + float3(0.76, 0.40, 0.17) * sp16 + float3(1.18, 0.82, 0.44) * sp64;
-    float3 zenith = float3(0.010, 0.022, 0.048);
-    float3 base_sky = mix(horiz, zenith, sky_t);
-    float horiz_clear = smoothstep(0.002, 0.035, ry);
+    float disk = smoothstep(0.99910, 0.99968, sdot);
+    float horiz_band = exp(-ry * 7.5);
+    float3 horiz_mist = float3(0.56, 0.70, 0.76)
+        + float3(0.62, 0.34, 0.08) * (sun_az_glow * (0.45 + 0.55 * horiz_band))
+        + float3(0.85, 0.58, 0.24) * sp16
+        + float3(1.25, 0.96, 0.58) * sp64;
+    float3 mid_sky = high_detail ? float3(0.11, 0.30, 0.42) : float3(0.12, 0.32, 0.70);
+    float3 zenith = high_detail ? float3(0.042, 0.165, 0.275) : float3(0.050, 0.175, 0.52);
+    float sky_t1 = smoothstep(0.0, 0.22, ry);
+    float sky_t2 = smoothstep(0.14, 0.68, ry);
+    float3 base_sky = mix(mix(horiz_mist, mid_sky, sky_t1), zenith, sky_t2);
+    base_sky += float3(0.32, 0.22, 0.11) * (sp4 * (0.30 + 0.70 * horiz_band));
+    float horiz_clear = smoothstep(0.014, 0.115, ry);
+    float cloud_alpha = 0.0;
     if (horiz_clear > 0.001) {
-        float strat_y = pow(ry, 0.62) * 3.95;
-        float2 base_c = float2(ray.x * (1.68 + 0.42 * (1.0 - min(ry, 1.0))) + sim_time * 0.015, strat_y * 2.28 + sim_time * 0.007);
-        float warp_a = euv_scene_noise(base_c * float2(0.62, 0.72) + float2(3.1, -1.4));
-        float warp_b = high_detail ? euv_scene_noise(base_c * float2(1.60, 1.85) + float2(-2.3, 5.7)) : 0.5;
-        float2 c_uv = base_c + float2((warp_a - 0.5) * 1.10 + (warp_b - 0.5) * 0.36, (warp_a - 0.5) * 0.62 - (warp_b - 0.5) * 0.20);
+        float t_shell = (sqrt(ry * ry + 0.08) - ry) * 25.0;
+        float2 base_c = ray.xz * (t_shell * 0.46) + float2(sim_time * 0.016, -sim_time * 0.009);
+        float warp_a = euv_scene_noise(base_c * 0.48 + float2(3.1, -1.4));
+        float warp_b = high_detail ? euv_scene_noise(base_c * 1.35 + float2(-2.3, 5.7)) : 0.5;
+        float2 c_uv = base_c + float2((warp_a - 0.5) * 0.72 + (warp_b - 0.5) * 0.24, (warp_a - 0.5) * 0.72 - (warp_b - 0.5) * 0.24);
         float cloud_raw = euv_cloud_fbm(c_uv, high_detail ? 4 : 2);
-        float billow = 0.0;
-        float wisp_ridge = 0.0;
-        if (high_detail) {
-            float g1 = euv_scene_noise(c_uv * float2(3.10, 4.40) + float2(8.4, -3.9));
-            float r_raw = 1.0 - abs(euv_scene_noise(c_uv * float2(5.2, 8.4) + float2(1.9, -2.6)) * 2.0 - 1.0);
-            billow = g1 * 0.14;
-            wisp_ridge = r_raw * r_raw * 0.09;
-        }
-        float cloud_field = clamp(cloud_raw * 0.78 + billow + wisp_ridge, 0.0, 1.0);
-        float overhead = smoothstep(0.04, 0.26, ry);
-        float clearing = sun_az_glow * exp(-ry * 7.0) * 0.56;
-        float cloud_cov = smoothstep(0.25, 0.68, cloud_field + overhead * 0.34 - clearing);
-        float cloud_dark = (0.52 + 0.40 * overhead) * cloud_cov;
-        float rim_sample = high_detail ? euv_cloud_fbm(c_uv + float2(sun_dir.x * 0.32, 0.18), 2) : (cloud_field * 0.90);
-        float edge_lacy = 1.0 - abs(cloud_cov * 2.0 - 1.0);
-        float sun_lit_edge = (clamp((cloud_field - rim_sample) * 3.0 + 0.12, 0.0, 1.0) + edge_lacy * edge_lacy * 0.36) * (0.16 + 0.84 * sun_az_glow) * (1.0 - overhead * 0.58);
-        float wisp_tex = high_detail ? ((cloud_field - 0.5) * 0.042 + wisp_ridge * 0.12) : 0.0;
-        float3 cloud_col = high_detail
-            ? max(float3(0.006, 0.010, 0.018), float3(0.012, 0.018, 0.028) + float3(0.046, 0.056, 0.076) * (1.0 - cloud_dark) + float3(0.82, 0.94, 1.08) * wisp_tex + float3(0.84 + 0.54 * sp4, 0.58 + 0.36 * sp4, 0.30 + 0.16 * sp4) * sun_lit_edge)
-            : (float3(0.004, 0.018, 0.036) + float3(0.016, 0.056, 0.094) * (1.0 - cloud_dark) + float3(0.42 + 0.26 * sp4, 0.34 + 0.20 * sp4, 0.24 + 0.14 * sp4) * sun_lit_edge);
-        float cloud_alpha = clamp(cloud_cov * (0.72 + 0.24 * overhead) * horiz_clear, 0.0, 0.96);
+        float puff_a = high_detail ? (1.0 - abs(euv_scene_noise(c_uv * 2.4 + float2(8.4, -3.9)) * 2.0 - 1.0)) : 0.0;
+        float puff_b = high_detail ? (1.0 - abs(euv_scene_noise(c_uv * 5.2 + float2(1.9, -2.6)) * 2.0 - 1.0)) : 0.0;
+        float cloud_field = clamp(cloud_raw * 0.76 + puff_a * 0.16 + puff_b * 0.08, 0.0, 1.0);
+        float clearing = sun_az_glow * exp(-ry * 5.5) * 0.20;
+        float cloud_cov = smoothstep(0.50, 0.76, cloud_field - clearing);
+        float light_sample = high_detail ? euv_cloud_fbm(c_uv + sun_dir.xz * 0.22, 3) : (cloud_field * 0.92);
+        float sun_lit = clamp((cloud_field - light_sample) * 3.1 + 0.54, 0.0, 1.0);
+        float puff_top = smoothstep(0.48, 0.84, cloud_field);
+        float edge_thin = (1.0 - cloud_cov * 0.55) * smoothstep(0.04, 0.42, cloud_cov);
+        float silver_gold = (edge_thin * (0.34 + 0.90 * sp4) + (1.0 - cloud_cov) * sp16 * 0.35) * (0.40 + 0.60 * sun_lit);
+        float3 cloud_shadow = float3(0.32, 0.44, 0.58);
+        float3 cloud_bright = float3(1.22, 1.18, 1.08);
+        float3 cloud_col = mix(cloud_shadow, cloud_bright, clamp(sun_lit * 0.72 + puff_top * 0.28, 0.0, 1.0));
+        cloud_col += float3(1.18, 0.94, 0.62) * (silver_gold * 0.56);
+        float dist_aerial = smoothstep(0.015, 0.17, ry);
+        cloud_col = mix(horiz_mist, cloud_col, dist_aerial);
+        cloud_alpha = clamp(cloud_cov * 0.90 * horiz_clear, 0.0, 0.92);
         base_sky = mix(base_sky, cloud_col, cloud_alpha);
     }
     if (high_detail) {
-        base_sky += float3(4.2, 3.35, 2.30) * disk + float3(1.15, 0.78, 0.42) * (corona * 0.95);
+        float sun_trans = 1.0 - cloud_alpha * 0.45;
+        float corona_inner = exp(-(1.0 - sdot) * 420.0);
+        float corona_outer = exp(-(1.0 - sdot) * 42.0);
+        base_sky += (float3(4.6, 3.95, 2.95) * disk + float3(1.35, 1.02, 0.60) * corona_inner + float3(0.32, 0.24, 0.13) * corona_outer) * sun_trans;
     }
     return base_sky;
 }
@@ -526,17 +534,26 @@ fragment float4 euv_scene_ocean_frag(
         if (boat_ring_d2 > 0.30 && boat_ring_d2 < 12.8) {
             float r_hull = sqrt(boat_ring_d2);
             float rip_env = exp(-max(r_hull - 0.85, 0.0) * 1.08) * smoothstep(0.55, 0.92, r_hull);
+            float rip_nyq = px_span * 16.5 * 1.8;
+            float rip_aa = (rip_nyq < 4.5) ? exp(-0.5 * rip_nyq * rip_nyq) : 0.0;
             float rip_ph = (fract(r_hull * 16.5 * INV_TAU) - fract(sim_time * 4.2 * INV_TAU)) * TAU;
-            float rip_wave = cos(rip_ph) * 0.34 * rip_env;
+            float rip_wave = cos(rip_ph) * 0.34 * rip_env * rip_aa;
             float inv_rh = 1.0 / max(r_hull, 0.1);
             grad += float2(boat_local.x * inv_rh * rip_wave, boat_local.y * inv_rh * rip_wave * 1.38);
         }
         float3 norm = normalize(float3(-grad.x, 1.0, -grad.y));
+        float3 dndx = dfdx(norm);
+        float3 dndy = dfdy(norm);
+        float dn_sq = dot(dndx, dndx) + dot(dndy, dndy);
+        float screen_nvar = (neg_ry_true > d_ry * 2.5 && dn_sq < 64.0)
+            ? min(dn_sq * 0.48, 0.16) * smoothstep(d_ry * 2.5, d_ry * 5.0, neg_ry_true)
+            : 0.0;
+        float eff_nvar = clamp(normal_var + screen_nvar, 0.0012, 0.18);
         float3 view_dir = -ray;
         float ndv = clamp(dot(norm, view_dir), 0.005, 1.0);
         float om_nv = 1.0 - ndv;
         float om_nv2 = om_nv * om_nv;
-        float fresnel = clamp(0.0204 + (0.94 - min(normal_var * 1.8, 0.32)) * (om_nv2 * om_nv2 * om_nv), 0.022, 0.90);
+        float fresnel = clamp(0.0204 + (0.94 - min(eff_nvar * 1.6, 0.34)) * (om_nv2 * om_nv2 * om_nv), 0.022, 0.90);
         float3 refl_dir = reflect(ray, norm);
         refl_dir.y = max(refl_dir.y, 0.008);
         float3 sky_refl = euv_ocean_sky(normalize(refl_dir), sun_dir, sim_time, false);
@@ -547,23 +564,23 @@ fragment float4 euv_scene_ocean_frag(
         float om_vh = 1.0 - vdh;
         float om_vh2 = om_vh * om_vh;
         float fresnel_h = 0.0204 + 0.9796 * (om_vh2 * om_vh2 * om_vh);
-        float a1_sq = 0.00045 + normal_var * 0.22;
+        float a1_sq = 0.0012 + eff_nvar * 0.56;
         float d1 = ndh * ndh * (a1_sq - 1.0) + 1.0;
         float ndf1 = a1_sq / max(3.14159265 * d1 * d1, 1.0e-5);
         float k1 = sqrt(a1_sq) * 0.5;
-        float vis1 = 0.25 / max((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1), 0.012);
-        float a2_sq = 0.0040 + normal_var * 0.34;
+        float vis1 = 0.25 / max((ndv * (1.0 - k1) + k1) * (ndl * (1.0 - k1) + k1), 0.014);
+        float a2_sq = 0.0068 + eff_nvar * 0.72;
         float d2 = ndh * ndh * (a2_sq - 1.0) + 1.0;
         float ndf2 = a2_sq / max(3.14159265 * d2 * d2, 1.0e-5);
         float k2 = sqrt(a2_sq) * 0.5;
-        float vis2 = 0.25 / max((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2), 0.032);
-        float core_e = min(ndf1 * vis1 * ndl * fresnel_h, 14.0);
-        float sheen_e = min(ndf2 * vis2 * ndl * fresnel_h, 2.2);
-        float3 spec = float3(1.48, 1.32, 1.06) * (core_e * 0.78) + float3(1.24, 0.86, 0.48) * (sheen_e * 0.18);
+        float vis2 = 0.25 / max((ndv * (1.0 - k2) + k2) * (ndl * (1.0 - k2) + k2), 0.034);
+        float core_e = min(ndf1 * vis1 * ndl * fresnel_h, 11.0);
+        float sheen_e = min(ndf2 * vis2 * ndl * fresnel_h, 2.0);
+        float3 spec = float3(1.52, 1.38, 1.12) * (core_e * 0.76) + float3(1.28, 0.96, 0.60) * (sheen_e * 0.20);
         float sss_dot = clamp(dot(-view_dir, sun_dir), 0.0, 1.0);
-        float sss = clamp(h * 2.35 + 0.26, 0.0, 1.0) * exp(-dist * 0.048) * (0.45 + 0.55 * (sss_dot * sss_dot * sss_dot));
-        float3 deep_body = float3(0.0002, 0.056, 0.116) + float3(0.0010, 0.40, 0.54) * sss;
-        float refl_weight = clamp(fresnel * 0.52 + 0.020, 0.020, 0.68);
+        float sss = clamp(h * 2.35 + 0.28, 0.0, 1.0) * exp(-dist * 0.045) * (0.48 + 0.52 * (sss_dot * sss_dot * sss_dot));
+        float3 deep_body = float3(0.004, 0.145, 0.54) + float3(0.018, 0.52, 0.98) * sss;
+        float refl_weight = clamp(fresnel * 0.54 + 0.035, 0.035, 0.72);
         hdr = mix(deep_body, sky_refl, refl_weight) + spec;
         if (rot_bd.y > -0.01 && rot_bd.y < 0.24 && abs(rot_bd.x) < 0.22) {
             float ripple = sin(rot_bd.y * 95.0 - sim_time * 4.5 + grad.x * 6.0) * 0.012;
@@ -628,6 +645,25 @@ vertex GpuOceanOut euv_scene_3d_sky_vert(uint vid [[vertex_id]]) {
     out.uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     return out;
 }
+static inline float euv_box_pulse(float x, float a, float b, float fw) {
+    float w = b - a;
+    float f = max(fw, 1.0e-4);
+    float x0 = x - 0.5 * f;
+    float x1 = x + 0.5 * f;
+    float i0 = floor(x0) * w + clamp(fract(x0) - a, 0.0, w);
+    float i1 = floor(x1) * w + clamp(fract(x1) - a, 0.0, w);
+    return clamp((i1 - i0) / f, 0.0, 1.0);
+}
+static inline float euv_box_band(float x, float lo, float hi, float fw) {
+    float f = max(fw, 1.0e-4);
+    float x0 = x - 0.5 * f;
+    float x1 = x + 0.5 * f;
+    return clamp((min(x1, hi) - max(x0, lo)) / f, 0.0, 1.0);
+}
+static inline float euv_box_step(float x, float edge, float fw) {
+    float f = max(fw, 1.0e-4);
+    return clamp((x - edge) / f + 0.5, 0.0, 1.0);
+}
 static inline float3 euv_city_env_radiance(
     float3 origin,
     float3 refl_dir,
@@ -656,20 +692,23 @@ static inline float3 euv_city_env_radiance(
                 float rough_att = 1.0 / (1.0 + roughness * 8.5);
                 float dist_att = exp(-t_hit * 0.016);
                 float3 facade_col = sky_hor * 0.24 + float3(0.025, 0.030, 0.042);
+                float refl_blur = clamp(roughness * 1.8 + t_hit * 0.012, 0.08, 1.25);
                 if (hit_y < 3.45) {
                     float su_s = hit_z * 0.26;
                     float sh = euv_scene_hash(float2(floor(su_s), 7.0));
                     float3 shop_glow = (sh < 0.40) ? float3(1.22, 0.80, 0.36) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.16, 0.34, 0.72) : float3(0.0)));
-                    facade_col += shop_glow * (0.72 * rough_att);
+                    float3 mean_shop = float3(0.76, 0.58, 0.54);
+                    float shop_coh = 1.0 - smoothstep(0.22, 0.80, refl_blur);
+                    facade_col += mix(mean_shop, shop_glow, shop_coh) * (0.72 * rough_att);
                 } else {
                     float su = hit_z * 0.48;
                     float sy = hit_y * 0.33;
-                    float fx = fract(su);
-                    float fy = fract(sy);
-                    float pane = step(0.14, fx) * step(fx, 0.86) * step(0.18, fy) * step(fy, 0.84);
+                    float pane = euv_box_pulse(su, 0.14, 0.86, refl_blur) * euv_box_pulse(sy, 0.18, 0.84, refl_blur);
                     float ch = euv_scene_hash(float2(floor(su), floor(sy)));
                     float3 win_glow = (ch < 0.22) ? float3(1.28, 0.88, 0.44) : ((ch < 0.33) ? float3(0.30, 0.90, 1.28) : ((ch < 0.42) ? float3(0.98, 0.96, 0.90) : ((ch < 0.50) ? float3(1.10, 0.36, 0.74) : float3(0.0))));
-                    facade_col += win_glow * (pane * (0.38 + 0.56 * rough_att));
+                    float3 mean_win = float3(0.49, 0.40, 0.36);
+                    float win_coh = 1.0 - smoothstep(0.20, 0.75, refl_blur);
+                    facade_col += mix(mean_win, win_glow, win_coh) * (pane * (0.38 + 0.56 * rough_att));
                 }
                 env = mix(env, facade_col, clamp((0.42 + 0.48 * rough_att) * dist_att, 0.0, 0.90));
             }
@@ -696,16 +735,41 @@ fragment float4 euv_scene_3d_sky_frag(
     GpuOceanOut in [[stage_in]],
     constant GpuWorld3dUniform& u [[buffer(0)]]
 ) {
-    float sky_t = clamp(1.0 - in.uv.y * 1.15, 0.0, 1.0);
-    float3 col = mix(u.sky_horizon_tod.rgb, u.sky_zenith_aspect.rgb, smoothstep(0.0, 0.85, sky_t));
-    float2 sun_d = float2((in.uv.x - 0.55) * max(u.sky_zenith_aspect.w, 0.5), in.uv.y - 0.34);
-    float sun_r2 = dot(sun_d, sun_d);
-    float sun_aureole = exp(-sun_r2 * 14.0);
-    float sun_disk = smoothstep(0.0022, 0.0005, sun_r2);
-    float horiz_band = exp(-sky_t * 6.5);
-    float wisp = euv_scene_noise(float2(in.uv.x * 5.2 + u.sky_horizon_tod.w * 0.08, sky_t * 7.5)) * smoothstep(0.10, 0.55, sky_t) * (1.0 - smoothstep(0.60, 0.95, sky_t));
-    col += u.sun_color_ambient.rgb * (sun_aureole * 0.52 + sun_disk * 2.4 + horiz_band * 0.14);
-    col = mix(col, u.sky_horizon_tod.rgb * 1.15 + u.sun_color_ambient.rgb * 0.22, wisp * 0.20);
+    float2 ndc = float2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    float3 r0 = float3(u.view_proj[0].x, u.view_proj[1].x, u.view_proj[2].x);
+    float3 r1 = float3(u.view_proj[0].y, u.view_proj[1].y, u.view_proj[2].y);
+    float3 r3 = float3(u.view_proj[0].w, u.view_proj[1].w, u.view_proj[2].w);
+    float3 c0 = cross(r1, r3);
+    float3 c1 = cross(r3, r0);
+    float3 c2 = cross(r0, r1);
+    float det = dot(r0, c0);
+    float sgn = (det < 0.0) ? -1.0 : 1.0;
+    float3 world_ray = normalize((c0 * ndc.x + c1 * ndc.y + c2) * sgn);
+    float3 sun_dir = normalize(u.sun_dir_fog.xyz);
+    float ry = max(world_ray.y, 0.0);
+    float sky_t = smoothstep(0.0, 0.62, pow(ry, 0.72));
+    float3 col = mix(u.sky_horizon_tod.rgb, u.sky_zenith_aspect.rgb, sky_t);
+    if (world_ray.y < 0.0) {
+        col = mix(u.sky_horizon_tod.rgb, u.sky_horizon_tod.rgb * 0.52, smoothstep(0.0, 0.35, -world_ray.y));
+    }
+    float sdot = clamp(dot(world_ray, sun_dir), 0.0, 1.0);
+    float sp2 = sdot * sdot;
+    float sp4 = sp2 * sp2;
+    float sp8 = sp4 * sp4;
+    float horiz_band = exp(-ry * 6.5);
+    float sun_aureole = exp(-(1.0 - sdot) * 28.0);
+    float sun_corona = exp(-(1.0 - sdot) * 420.0);
+    float sun_disk = smoothstep(0.99925, 0.99975, sdot);
+    float above_hor = smoothstep(-0.02, 0.03, world_ray.y);
+    col += u.sun_color_ambient.rgb * (sp8 * 0.36 * horiz_band + sun_aureole * 0.42 + (sun_corona * 0.95 + sun_disk * 3.4) * above_hor);
+    if (ry > 0.015) {
+        float2 dome_uv = world_ray.xz / (ry + 0.16);
+        float2 cloud_p = dome_uv * 0.85 + float2(u.sky_horizon_tod.w * 0.04, -u.sky_horizon_tod.w * 0.02);
+        float wisp_n = euv_scene_noise(cloud_p * 1.45) * 0.65 + euv_scene_noise(cloud_p * 3.10 + float2(4.2, -2.7)) * 0.35;
+        float wisp_mask = smoothstep(0.42, 0.78, wisp_n) * smoothstep(0.015, 0.16, ry) * (1.0 - smoothstep(0.55, 0.92, ry));
+        float3 wisp_col = u.sky_horizon_tod.rgb * 1.15 + u.sun_color_ambient.rgb * (0.14 + 0.34 * sp4);
+        col = mix(col, wisp_col, wisp_mask * 0.28);
+    }
     return float4(euv_scene_aces(col * u.camera_pos.w), 1.0);
 }
 vertex GpuWorld3dOut euv_scene_3d_mesh_vert(
@@ -750,8 +814,8 @@ fragment float4 euv_scene_3d_mesh_frag(
     float3 view_dir = normalize(u.camera_pos.xyz - in.world_pos);
     float3 sun_dir = normalize(u.sun_dir_fog.xyz);
     float dist = length(u.camera_pos.xyz - in.world_pos);
-    float fw_pos = length(fwidth(in.world_pos));
-    float fw_xz = length(fwidth(in.world_pos.xz));
+    float3 fw_p = fwidth(in.world_pos);
+    float fw_xz = length(fw_p.xz);
     float3 base_col = in.base_metallic.rgb;
     float metallic = clamp(in.base_metallic.w, 0.0, 1.0);
     float roughness = clamp(in.emissive_rough.w, 0.05, 1.0);
@@ -764,11 +828,12 @@ fragment float4 euv_scene_3d_mesh_frag(
         float wpx = in.world_pos.x;
         float wpz = in.world_pos.z;
         float abs_x = abs(wpx);
-        float edge_aa = clamp(fw_xz * 0.9, 0.035, 0.36);
-        float curb_w = smoothstep(9.9 - edge_aa, 9.9 + edge_aa, abs_x);
-        float walk_w = smoothstep(10.6 - edge_aa, 10.6 + edge_aa, abs_x);
-        float micro_fade = 1.0 - smoothstep(22.0, 70.0, dist);
-        float grain_n = euv_scene_hash(floor(float2(wpx * 4.3, wpz * 4.3))) - 0.5;
+        float fw_x = max(fw_p.x, 0.015);
+        float fw_z = max(fw_p.z, 0.015);
+        float curb_w = euv_box_step(abs_x, 9.9, fw_x);
+        float walk_w = euv_box_step(abs_x, 10.6, fw_x);
+        float micro_fade = (1.0 - smoothstep(14.0, 48.0, dist)) * (1.0 - smoothstep(0.06, 0.22, max(fw_x, fw_z)));
+        float grain_n = (micro_fade > 0.005) ? (euv_scene_hash(floor(float2(wpx * 4.3, wpz * 4.3))) - 0.5) : 0.0;
         float om_curb = 1.0 - curb_w;
         float inner_lin = 1.0 - clamp(abs(abs_x - 3.65) * 0.85, 0.0, 1.0);
         float outer_lin = 1.0 - clamp(abs(abs_x - 6.85) * 0.95, 0.0, 1.0);
@@ -782,23 +847,27 @@ fragment float4 euv_scene_3d_mesh_frag(
         float puddle = smoothstep(0.42, 0.88, puddle_raw) * om_curb * puddle_fade;
         float tarmac_scale = (1.0 + grain_n * 0.24 * micro_fade * (1.0 - puddle)) * (1.0 - 0.14 * tire_wear) * (1.0 - 0.40 * puddle) * (1.0 - 0.30 * gutter_band);
         float3 road_col = base_col * tarmac_scale;
-        float yellow_w = (1.0 - smoothstep(0.085 - edge_aa, 0.085 + edge_aa, abs(abs_x - 0.22))) * om_curb;
-        if (yellow_w > 0.01) {
+        float yellow_w = euv_box_band(abs_x, 0.135, 0.305, fw_x) * om_curb;
+        if (yellow_w > 0.005) {
             float pv = (1.0 - 0.14 * puddle) * (0.92 + grain_n * 0.14 * micro_fade);
             road_col = mix(road_col, float3(0.92, 0.65, 0.10) * pv, yellow_w * 0.95);
         }
-        float dash_on = (fract(wpz * 0.125) < 0.42) ? 1.0 : 0.0;
-        float lane_w = (1.0 - smoothstep(0.085 - edge_aa, 0.085 + edge_aa, abs(abs_x - 4.65))) * dash_on * om_curb;
-        float shoulder_w = (1.0 - smoothstep(0.10 - edge_aa, 0.10 + edge_aa, abs(abs_x - 8.95))) * om_curb;
-        float cross_cell = (wpz + 18.0) - 40.0 * floor((wpz + 18.0) / 40.0) - 20.0;
-        float cross_w = (abs(cross_cell) < 1.80 && abs_x < 8.40 && abs_x > 0.55 && fract(wpx * 0.85) < 0.50) ? (0.88 * om_curb) : 0.0;
+        float dash_on = euv_box_pulse(wpz * 0.125, 0.0, 0.42, fw_z * 0.125);
+        float lane_w = euv_box_band(abs_x, 4.565, 4.735, fw_x) * dash_on * om_curb;
+        float shoulder_w = euv_box_band(abs_x, 8.85, 9.05, fw_x) * om_curb;
+        float cross_z = euv_box_pulse((wpz + 18.0) * 0.025, 0.455, 0.545, fw_z * 0.025);
+        float cross_x_mask = euv_box_band(abs_x, 0.55, 8.40, fw_x);
+        float cross_bars = euv_box_pulse(wpx * 0.85, 0.0, 0.50, fw_x * 0.85);
+        float cross_w = cross_z * cross_x_mask * cross_bars * 0.88 * om_curb;
         float white_w = max(max(shoulder_w, lane_w), cross_w);
-        if (white_w > 0.01) {
+        if (white_w > 0.005) {
             float pv = (1.0 - 0.16 * puddle) * (0.90 + grain_n * 0.12 * micro_fade);
             road_col = mix(road_col, float3(0.82, 0.85, 0.90) * pv, white_w * 0.92);
         }
         float3 curb_col = float3(0.36, 0.38, 0.42) * (1.0 + grain_n * 0.10 * micro_fade);
-        float tile_seam = (fract(wpx * 0.45) < 0.045 || fract(wpz * 0.45) < 0.045) ? 0.72 : 1.0;
+        float seam_u = euv_box_pulse(wpx * 0.45, 0.0, 0.045, fw_x * 0.45);
+        float seam_v = euv_box_pulse(wpz * 0.45, 0.0, 0.045, fw_z * 0.45);
+        float tile_seam = mix(1.0, 0.72, clamp(seam_u + seam_v - seam_u * seam_v, 0.0, 1.0));
         float3 walk_col = float3(0.24, 0.26, 0.30) * tile_seam * (1.0 + grain_n * 0.10 * micro_fade);
         base_col = mix(mix(road_col, curb_col, curb_w), walk_col, walk_w);
         roughness = mix(mix(roughness, 0.045, puddle), 0.76, walk_w);
@@ -814,62 +883,67 @@ fragment float4 euv_scene_3d_mesh_frag(
         float3 lamp_dir = to_lamp * rsqrt(max(d2_lamp, 0.1));
         float3 lamp_h = normalize(view_dir + lamp_dir);
         float l_ndh = max(dot(norm, lamp_h), 0.0);
-        float l_a2 = max(roughness * roughness, 0.008);
+        float l_a2 = max(roughness * roughness, 0.010);
         float l_den = l_ndh * l_ndh * (l_a2 - 1.0) + 1.0;
-        float l_spec = min(l_a2 / max(3.14159265 * l_den * l_den, 0.0002), 16.0);
+        float l_spec = min(l_a2 / max(3.14159265 * l_den * l_den, 0.0002), 14.0);
         float lp_h = fract(abs(z_idx) * 0.25);
         float3 lamp_col = (lp_h < 0.25) ? float3(1.15, 0.78, 0.34) : ((lp_h < 0.50) ? float3(0.36, 0.88, 1.18) : ((lp_h < 0.75) ? float3(1.10, 0.44, 0.72) : float3(1.12, 0.84, 0.46)));
         local_lamp_light = lamp_col * lamp_att * (base_col * 0.52 + float3(0.08 + 0.32 * puddle) * l_spec);
     } else if (in.detail_mode > 1.5 && in.detail_mode < 2.5 && abs(norm.y) < 0.35 && in.submat_mode < 0.5) {
         float u_coord = (abs(norm.x) > abs(norm.z)) ? in.world_pos.z : in.world_pos.x;
+        float fw_u_w = (abs(norm.x) > abs(norm.z)) ? fw_p.z : fw_p.x;
         float world_y = in.world_pos.y;
+        float fw_y_w = fw_p.y;
         float dist_fade = 1.0 - smoothstep(130.0, 320.0, dist);
-        float px_sz = max(fw_pos * 0.75, dist * 0.0022);
         surface_ao = mix(0.54, 1.0, smoothstep(0.0, 4.2, max(world_y, 0.0)));
         if (world_y < 3.45) {
             float su_s = u_coord * 0.26;
-            float fx_s = fract(su_s);
+            float fw_su_s = max(fw_u_w * 0.26, 0.005);
             float fy_s = clamp(world_y / 3.45, 0.0, 1.0);
-            float pane_w = smoothstep(0.08, 0.14, fx_s) * (1.0 - smoothstep(0.86, 0.92, fx_s)) * smoothstep(0.14, 0.22, fy_s) * (1.0 - smoothstep(0.86, 0.92, fy_s)) * dist_fade;
+            float fw_fy_s = max(fw_y_w / 3.45, 0.005);
+            float pane_w = euv_box_pulse(su_s, 0.11, 0.89, fw_su_s) * euv_box_band(fy_s, 0.18, 0.89, fw_fy_s) * dist_fade;
             float sh = euv_scene_hash(float2(floor(su_s), 7.0));
             float3 shop_glow = (sh < 0.40) ? float3(1.24, 0.82, 0.38) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.18, 0.34, 0.72) : float3(0.0)));
+            float shop_coh = 1.0 - smoothstep(0.28, 0.78, fw_su_s);
+            float3 shop_eff = mix(float3(0.77, 0.59, 0.55), shop_glow, shop_coh);
             base_col = mix(base_col * 0.64, base_col * 0.40, pane_w);
-            emissive += shop_glow * (pane_w * (0.58 + 0.56 * (1.0 - fy_s)) * 0.96);
+            emissive += shop_eff * (pane_w * (0.58 + 0.56 * (1.0 - fy_s)) * 0.96);
             roughness = mix(roughness, 0.10, pane_w);
             env_boost = mix(0.95, 1.65, pane_w);
         } else {
             float su = u_coord * 0.48;
             float sy = world_y * 0.33;
-            float fx_win = fract(su);
+            float fw_su = max(fw_u_w * 0.48, 0.005);
+            float fw_sy = max(fw_y_w * 0.33, 0.005);
             float fy_win = fract(sy);
-            float aa_u = clamp(px_sz * 0.48, 0.018, 0.32);
-            float aa_v = clamp(px_sz * 0.33, 0.018, 0.32);
-            float pane_u = smoothstep(0.14 - aa_u, 0.14 + aa_u, fx_win) * (1.0 - smoothstep(0.86 - aa_u, 0.86 + aa_u, fx_win));
-            float pane_v = smoothstep(0.18 - aa_v, 0.18 + aa_v, fy_win) * (1.0 - smoothstep(0.84 - aa_v, 0.84 + aa_v, fy_win));
+            float pane_u = euv_box_pulse(su, 0.14, 0.86, fw_su);
+            float pane_v = euv_box_pulse(sy, 0.18, 0.84, fw_sy);
             float pane_w = clamp(pane_u * pane_v * dist_fade, 0.0, 1.0);
-            float spandrel = (fy_win < 0.14 || fy_win > 0.88) ? 0.70 : 0.84;
+            float spandrel = mix(0.70, 0.84, euv_box_pulse(sy, 0.14, 0.88, fw_sy));
             float3 wall_base = base_col * spandrel;
             float ch = euv_scene_hash(float2(floor(su), floor(sy)));
             float room_lvl = 0.70 + fract(ch * 17.3) * 0.46;
             float blind_grad = clamp(0.48 + 0.66 * (1.0 - fy_win), 0.38, 1.14);
-            float r_scale = pane_w * room_lvl * blind_grad;
+            float cell_detail = 1.0 - smoothstep(0.22, 0.72, max(fw_su, fw_sy));
+            float3 cell_em = float3(0.0);
+            float cell_glass_mul = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
             if (ch < 0.22) {
-                base_col = mix(wall_base, base_col * 0.86, pane_w);
-                emissive += float3(1.28, 0.88, 0.44) * r_scale;
+                cell_glass_mul = 0.86;
+                cell_em = float3(1.28, 0.88, 0.44) * (room_lvl * blind_grad);
             } else if (ch < 0.33) {
-                base_col = mix(wall_base, base_col * 0.84, pane_w);
-                emissive += float3(0.30, 0.90, 1.28) * r_scale;
+                cell_glass_mul = 0.84;
+                cell_em = float3(0.30, 0.90, 1.28) * (room_lvl * blind_grad);
             } else if (ch < 0.42) {
-                base_col = mix(wall_base, base_col * 0.88, pane_w);
-                emissive += float3(0.98, 0.96, 0.90) * (r_scale * 0.84);
+                cell_glass_mul = 0.88;
+                cell_em = float3(0.98, 0.96, 0.90) * (room_lvl * blind_grad * 0.84);
             } else if (ch < 0.50) {
-                base_col = mix(wall_base, base_col * 0.84, pane_w);
-                emissive += float3(1.10, 0.36, 0.74) * (r_scale * 0.88);
-            } else {
-                float dark_g = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
-                base_col = mix(wall_base, base_col * dark_g, pane_w);
+                cell_glass_mul = 0.84;
+                cell_em = float3(1.10, 0.36, 0.74) * (room_lvl * blind_grad * 0.88);
             }
-            roughness = mix(roughness, 0.08, pane_w);
+            float3 mean_em = float3(0.36, 0.29, 0.26);
+            base_col = mix(wall_base, base_col * mix(0.65, cell_glass_mul, cell_detail), pane_w);
+            emissive += mix(mean_em, cell_em, cell_detail) * pane_w;
+            roughness = mix(roughness, mix(0.24, 0.08, cell_detail), pane_w);
             env_boost = mix(0.90, 1.65, pane_w);
         }
     } else if (in.detail_mode > 2.5 && norm.y > 0.80) {
@@ -884,6 +958,10 @@ fragment float4 euv_scene_3d_mesh_frag(
         env_boost = 1.85;
         surface_ao = 1.0;
     }
+    float3 dndx = dfdx(norm);
+    float3 dndy = dfdy(norm);
+    float norm_var = clamp(dot(dndx, dndx) + dot(dndy, dndy), 0.0, 0.50);
+    float rough_aa = sqrt(clamp(roughness * roughness + min(norm_var * 0.50, 0.18), 0.0025, 1.0));
     float3 half_vec = normalize(view_dir + sun_dir);
     float ndl = max(dot(norm, sun_dir), 0.0);
     float ndv = max(dot(norm, view_dir), 0.002);
@@ -895,21 +973,21 @@ fragment float4 euv_scene_3d_mesh_frag(
     float om_ndv = 1.0 - ndv;
     float om_ndv2 = om_ndv * om_ndv;
     float fresnel_v = om_ndv2 * om_ndv2 * om_ndv;
-    float r2 = roughness * roughness;
-    float a2 = r2 * r2;
+    float r2 = rough_aa * rough_aa;
+    float a2 = max(r2 * r2, 0.0004);
     float d_den = ndh * ndh * (a2 - 1.0) + 1.0;
     float ndf = a2 / max(3.14159265 * d_den * d_den, 0.0001);
     float3 f0 = mix(float3(0.04), base_col, metallic);
     float3 fresnel = f0 + (float3(1.0) - f0) * fresnel_h;
-    float k_g = (roughness + 1.0);
+    float k_g = (rough_aa + 1.0);
     k_g = (k_g * k_g) * 0.125;
     float g_v = ndv / (ndv * (1.0 - k_g) + k_g);
     float g_l = ndl / (ndl * (1.0 - k_g) + k_g);
     float3 spec = (ndf * g_v * g_l * fresnel) / max(4.0 * ndv * ndl, 0.001);
     if (clearcoat > 0.01) {
-        float cc_a2 = 0.0022;
+        float cc_a2 = clamp(0.0045 + norm_var * 0.45, 0.0045, 0.25);
         float cc_den = ndh * ndh * (cc_a2 - 1.0) + 1.0;
-        float cc_ndf = cc_a2 / max(3.14159265 * cc_den * cc_den, 0.0001);
+        float cc_ndf = min(cc_a2 / max(3.14159265 * cc_den * cc_den, 0.0001), 24.0);
         float cc_f = 0.04 + 0.96 * fresnel_h;
         spec += float3(cc_ndf * cc_f * 0.25 * clearcoat);
     }
@@ -930,9 +1008,9 @@ fragment float4 euv_scene_3d_mesh_frag(
         u.sky_horizon_tod.rgb,
         u.sky_zenith_aspect.rgb,
         u.sun_color_ambient.rgb,
-        roughness
+        rough_aa
     );
-    float3 f_env = f0 + (max(float3(1.0 - roughness), f0) - f0) * fresnel_v;
+    float3 f_env = f0 + (max(float3(1.0 - rough_aa), f0) - f0) * fresnel_v;
     float3 cc_refl = (clearcoat > 0.01) ? (env_refl * ((0.04 + 0.96 * fresnel_v) * clearcoat * 0.62)) : float3(0.0);
     float3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi * surface_ao + (env_refl * f_env * env_boost + cc_refl) * (0.65 + 0.35 * surface_ao)) * (0.46 + u.sun_color_ambient.w);
     float3 hdr = direct + ambient + local_lamp_light + emissive;

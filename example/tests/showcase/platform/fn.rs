@@ -308,3 +308,253 @@ fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
     );
     assert!(has_sandbox_hit);
 }
+
+fn find_ancestor_vertical_scroll_container(app: &App, start: NodeId) -> (NodeId, f32) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut cursor: Option<NodeId> = Some(start);
+            while let Some(nid) = cursor {
+                let Some(node) = tree.get_node(nid) else {
+                    break;
+                };
+                if node.get_alive()
+                    && tree.is_node_visible(nid)
+                    && node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                {
+                    let lb: LayoutBox = node.get_layout_box();
+                    let view_h: f32 = lb.get_content_bounds().get_height();
+                    let content_h: f32 = lb.get_content_size().get_height();
+                    let max_y: f32 = (content_h - view_h).max(0.0);
+                    return (nid, max_y);
+                }
+                cursor = node.parent_id();
+            }
+            (NodeId::default(), 0.0)
+        },
+        (NodeId::default(), 0.0),
+    )
+}
+
+fn read_node_scroll_y(app: &App, scroll_id: NodeId) -> f32 {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    )
+}
+
+fn dispatch_live_showcase_system_event(app: &mut App, step_idx: u32) {
+    let cycle: u32 = step_idx / 6;
+    match step_idx % 6 {
+        0 => {
+            let mut sample: DeviceMotionSample = DeviceMotionSample::default();
+            sample.set_gravity_x((step_idx as f32) * 0.05);
+            sample.set_gravity_y(9.80665 - ((step_idx % 10) as f32) * 0.02);
+            app.dispatch_system_event(SystemEvent::DeviceMotion(sample));
+        }
+        1 => {
+            let net: NetworkStatus = if cycle.is_multiple_of(2) {
+                NetworkStatus::Wifi
+            } else {
+                NetworkStatus::Cellular
+            };
+            app.dispatch_system_event(SystemEvent::NetworkStatusChanged(net));
+        }
+        2 => {
+            let pressure: MemoryPressure = if cycle.is_multiple_of(2) {
+                MemoryPressure::Warning
+            } else {
+                MemoryPressure::Normal
+            };
+            app.dispatch_system_event(SystemEvent::MemoryWarning(pressure));
+        }
+        3 => {
+            app.dispatch_system_event(SystemEvent::LowPowerModeChanged(cycle.is_multiple_of(2)));
+        }
+        4 => {
+            app.dispatch_system_event(SystemEvent::ClipboardChanged);
+        }
+        _ => {
+            let orient: ScreenOrientation = if cycle.is_multiple_of(2) {
+                ScreenOrientation::Portrait
+            } else {
+                ScreenOrientation::Landscape
+            };
+            app.dispatch_system_event(SystemEvent::OrientationChanged(orient));
+        }
+    }
+}
+
+fn find_system_log_box_and_slots(app: &App) -> (NodeId, Point, Vec<NodeId>) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(content) = node.get_kind()
+                    && content.starts_with("#")
+                    && let Some(parent_id) = node.parent_id()
+                {
+                    let slots: Vec<NodeId> = tree.children_iter(parent_id).collect();
+                    let bounds: Rect = tree
+                        .node_screen_bounds(nid)
+                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    let center: Point = Point::new(
+                        bounds.get_x() + bounds.get_width() * 0.5,
+                        bounds.get_y() + bounds.get_height() * 0.5,
+                    );
+                    return (parent_id, center, slots);
+                }
+            }
+            (NodeId::default(), Point::new(-1.0, -1.0), Vec::new())
+        },
+        (NodeId::default(), Point::new(-1.0, -1.0), Vec::new()),
+    )
+}
+
+#[test]
+fn system_page_scrolls_smoothly_under_rapid_live_system_events_on_desktop_and_mobile() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set(ROUTE_SYSTEM.to_string());
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    dispatch_live_showcase_system_event(&mut app, 0);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let (desktop_log_box, desktop_log_pt, desktop_slots_before): (NodeId, Point, Vec<NodeId>) =
+        find_system_log_box_and_slots(&app);
+    assert!(desktop_log_pt.get_x() >= 0.0);
+    assert!(!desktop_slots_before.is_empty());
+    let (desktop_scroll, desktop_max_y): (NodeId, f32) =
+        find_ancestor_vertical_scroll_container(&app, desktop_log_box);
+    assert!(
+        desktop_max_y > 40.0,
+        "expected scrollable desktop /system page, got max_y={desktop_max_y}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(desktop_log_pt.get_x(), desktop_log_pt.get_y()),
+    ));
+    let mut prev_desktop_y: f32 = read_node_scroll_y(&app, desktop_scroll);
+    for step_idx in 1..=60u32 {
+        dispatch_live_showcase_system_event(&mut app, step_idx);
+        if step_idx % 2 == 1 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 28.0)));
+        }
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_node_scroll_y(&app, desktop_scroll);
+        assert!(
+            cur_y + 0.5 >= prev_desktop_y,
+            "desktop /system scroll regressed at step {step_idx}: {prev_desktop_y} -> {cur_y}"
+        );
+        prev_desktop_y = cur_y;
+    }
+    let desktop_slots_after: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(desktop_log_box).collect(),
+        Vec::new(),
+    );
+    assert_eq!(desktop_slots_after, desktop_slots_before);
+    assert!(
+        prev_desktop_y >= (desktop_max_y * 0.7).min(120.0),
+        "desktop /system scroll did not advance: final={prev_desktop_y}, max_y={desktop_max_y}"
+    );
+    assert!(state.get_system_event_count().get_untracked() >= 60);
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let desktop_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    assert_eq!(
+        desktop_report.get_error_count(),
+        0,
+        "desktop /system audit errors: {:?}",
+        desktop_report.get_findings()
+    );
+    reset_reactive_runtime();
+    let (mut mobile_app, mobile_state): (App, ShowcaseState) =
+        create_showcase_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
+    let mwid: WindowId = mobile_app.get_window_state().get_id();
+    mobile_app.queue_window_command(WindowCommand::SetSize(mwid, 390, 844));
+    mobile_app.dispatch_window_event(WindowEvent::Resized(mwid, 390, 844, 2.0));
+    let _: FrameStats = mobile_app.step_frame().unwrap();
+    let _: bool = mobile_state.get_route().set(ROUTE_SYSTEM.to_string());
+    for _ in 0..20 {
+        let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    dispatch_live_showcase_system_event(&mut mobile_app, 0);
+    dispatch_live_showcase_system_event(&mut mobile_app, 1);
+    let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+    let (mobile_log_box, mobile_log_pt, mobile_slots_before): (NodeId, Point, Vec<NodeId>) =
+        find_system_log_box_and_slots(&mobile_app);
+    assert!(mobile_log_pt.get_x() >= 0.0);
+    assert!(!mobile_slots_before.is_empty());
+    let (mobile_scroll, mobile_max_y): (NodeId, f32) =
+        find_ancestor_vertical_scroll_container(&mobile_app, mobile_log_box);
+    assert!(
+        mobile_max_y > 200.0,
+        "expected scrollable mobile /system page, got max_y={mobile_max_y}"
+    );
+    mobile_app.dispatch_window_event(WindowEvent::PointerDown(
+        mwid,
+        PointerEvent::touch(7, mobile_log_pt.get_x(), mobile_log_pt.get_y()),
+    ));
+    for pre_idx in 2..=4u32 {
+        dispatch_live_showcase_system_event(&mut mobile_app, pre_idx);
+    }
+    let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+    let mut touch_y: f32 = mobile_log_pt.get_y();
+    let mut prev_mobile_y: f32 = read_node_scroll_y(&mobile_app, mobile_scroll);
+    for step_idx in 5..=34u32 {
+        dispatch_live_showcase_system_event(&mut mobile_app, step_idx);
+        touch_y -= 9.0;
+        mobile_app.dispatch_window_event(WindowEvent::PointerMove(
+            mwid,
+            PointerEvent::touch(7, mobile_log_pt.get_x(), touch_y),
+        ));
+        let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_node_scroll_y(&mobile_app, mobile_scroll);
+        assert!(cur_y + 0.5 >= prev_mobile_y);
+        prev_mobile_y = cur_y;
+    }
+    assert_eq!(
+        mobile_app.active_gesture(),
+        ActiveGesture::VerticalScroll(mobile_scroll)
+    );
+    assert!(prev_mobile_y > 180.0);
+    mobile_app.dispatch_window_event(WindowEvent::PointerUp(
+        mwid,
+        PointerEvent::touch(7, mobile_log_pt.get_x(), touch_y),
+    ));
+    let release_y: f32 = read_node_scroll_y(&mobile_app, mobile_scroll);
+    let mut prev_fling_y: f32 = release_y;
+    for step_idx in 35..=55u32 {
+        dispatch_live_showcase_system_event(&mut mobile_app, step_idx);
+        let _: FrameStats = mobile_app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_node_scroll_y(&mobile_app, mobile_scroll);
+        assert!(cur_y + 0.5 >= prev_fling_y);
+        prev_fling_y = cur_y;
+    }
+    assert!(prev_fling_y > release_y + 10.0);
+    let mobile_slots_after: Vec<NodeId> = mobile_app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(mobile_log_box).collect(),
+        Vec::new(),
+    );
+    assert_eq!(mobile_slots_after, mobile_slots_before);
+    let mobile_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&mobile_app, &audit_cfg);
+    assert_eq!(
+        mobile_report.get_error_count(),
+        0,
+        "mobile /system audit errors: {:?}",
+        mobile_report.get_findings()
+    );
+    reset_reactive_runtime();
+}

@@ -69,8 +69,8 @@ pub(crate) const OCEAN_HORIZON_V: f32 = 0.545;
 /// Sun azimuth X offset in camera ray space placing the sun slightly left of center.
 pub(crate) const OCEAN_SUN_RAW_X: f32 = -0.30;
 
-/// Sun elevation Y component in camera ray space placing the sun low above the horizon.
-pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.132;
+/// Sun elevation Y component in camera ray space placing the sunlit golden-day sun cleanly above the horizon mist.
+pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.205;
 
 /// Sun depth Z component in camera ray space.
 pub(crate) const OCEAN_SUN_RAW_Z: f32 = 1.62;

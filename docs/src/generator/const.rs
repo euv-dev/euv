@@ -72,10 +72,11 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .content a:not(.anchor):not(.pager-card){border-radius:4px;padding:1px 2px;transition:background .12s;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .content a:not(.anchor):not(.pager-card):hover{background:color-mix(in srgb,var(--link) 12%,transparent);text-decoration:underline}
 .topbar{position:sticky;top:0;z-index:40;height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
-.brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:4px 8px;border-radius:8px;font-weight:700;font-size:15px;color:var(--fg);text-decoration:none;min-width:0;transition:background .15s}
+.brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:40px;padding:6px 10px;border-radius:8px;font-weight:700;font-size:15px;color:var(--fg);text-decoration:none;min-width:0;transition:background .15s}
 .brand:hover{background:var(--muted);text-decoration:none}
-.brand-mark{width:26px;height:26px;flex:0 0 26px;border-radius:7px;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
-.brand-logo{width:26px;height:26px;flex:0 0 26px;border-radius:7px;object-fit:contain;display:block}
+.brand:active{background:color-mix(in srgb,var(--fg) 10%,var(--muted));text-decoration:none}
+.brand-mark{width:28px;height:28px;flex:0 0 28px;border-radius:7px;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.brand-logo{width:28px;height:28px;flex:0 0 28px;border-radius:7px;object-fit:contain;display:block}
 .brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .search-wrap{position:relative;width:240px;max-width:44vw}
@@ -164,12 +165,13 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:10px 12
 footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted-fg)}
 .hmr-err{position:fixed;bottom:16px;right:16px;max-width:min(420px,calc(100vw - 32px));padding:12px 14px;border-radius:10px;background:#7f1d1d;color:#fef2f2;font-size:12.5px;z-index:90;box-shadow:0 10px 28px rgba(0,0,0,.35)}
 @media(max-width:1100px){.shell,.shell.no-toc{grid-template-columns:240px minmax(0,1fr)}.toc{display:none}}
+@media(max-width:899px),(max-height:539px){html,body,*{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{width:0;height:0;display:none}}
 @media(max-width:780px){.topbar{padding:0 12px;gap:8px}.brand-name{max-width:112px}.search-wrap{width:124px;max-width:34vw}.btn{padding:0 9px;font-size:12px}.shell,.shell.no-toc{grid-template-columns:minmax(0,1fr)}.menu-btn{display:inline-flex}.sidebar{display:none;position:fixed;left:0;top:56px;width:272px;max-width:82vw;z-index:50;box-shadow:0 12px 32px rgba(0,0,0,.22)}.sidebar.open{display:block}.content{padding:20px 14px 40px;max-width:100%;overflow-x:clip}.content h1{font-size:26px}.pager{grid-template-columns:1fr}}
 </style></head><body>"#;
 pub(crate) const HTML_TOPBAR_START: &str = "<header class=\"topbar\"><a class=\"brand\" href=\"";
 pub(crate) const HTML_TOPBAR_MARK_OPEN: &str = "\"><span class=\"brand-mark\">";
 pub(crate) const HTML_TOPBAR_MARK_CLOSE: &str = "</span><span class=\"brand-name\">";
-pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"Euv logo\" width=\"26\" height=\"26\"><span class=\"brand-name\">";
+pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"Euv logo\" width=\"28\" height=\"28\"><span class=\"brand-name\">";
 pub(crate) const BRAND_PREFIX_EUV: &str = "euv";
 pub(crate) const HTML_TOPBAR_END: &str = "</span></a><div class=\"top-actions\"><div class=\"search-wrap\"><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" aria-label=\"Search documentation\"><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn\" type=\"button\" aria-label=\"Toggle theme\">Theme</button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-expanded=\"false\" aria-controls=\"euv-sidebar\">Menu</button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
 pub(crate) const HTML_SHELL_OPEN: &str = "<div class=\"shell\">";
@@ -252,12 +254,16 @@ var root=document.documentElement,tKey='euv-docs-theme',tBtn=document.getElement
 function syncThemeBtn(){if(!tBtn)return;var d=root.getAttribute('data-theme')==='dark';tBtn.textContent=d?'Light':'Dark';}
 syncThemeBtn();
 if(tBtn){tBtn.onclick=function(){var d=root.getAttribute('data-theme')==='dark';if(d){root.removeAttribute('data-theme');try{localStorage.setItem(tKey,'light');}catch(e){}}else{root.setAttribute('data-theme','dark');try{localStorage.setItem(tKey,'dark');}catch(e){}}syncThemeBtn();};}
-var mBtn=document.getElementById('euv-menu'),sb=document.getElementById('euv-sidebar'),bd=document.getElementById('euv-backdrop');
+var mBtn=document.getElementById('euv-menu'),sb=document.getElementById('euv-sidebar'),bd=document.getElementById('euv-backdrop'),tb=document.querySelector('.topbar');
+function revealChrome(){if(tb){tb.style.transform='none';tb.style.opacity='1';tb.style.visibility='visible';}if(res){res.classList.remove('open');}}
 function closeNav(){if(sb)sb.classList.remove('open');if(bd)bd.classList.remove('open');if(mBtn)mBtn.setAttribute('aria-expanded','false');}
 function toggleNav(){if(!sb)return;var open=sb.classList.toggle('open');if(bd)bd.classList.toggle('open',open);if(mBtn)mBtn.setAttribute('aria-expanded',open?'true':'false');}
 if(mBtn){mBtn.onclick=toggleNav;}
 if(bd){bd.onclick=closeNav;}
-if(sb){sb.querySelectorAll('a').forEach(function(a){a.addEventListener('click',closeNav);});}
+if(sb){sb.querySelectorAll('a').forEach(function(a){a.addEventListener('click',function(){closeNav();revealChrome();});});}
+window.addEventListener('hashchange',function(){closeNav();revealChrome();});
+window.addEventListener('popstate',function(){closeNav();revealChrome();});
+window.addEventListener('pageshow',function(){closeNav();revealChrome();});
 document.querySelectorAll('.copy-btn').forEach(function(b){b.onclick=function(){var w=b.closest('.code-wrap'),c=w&&w.querySelector('code');if(!c)return;var lines=c.querySelectorAll('.code-txt');var txt=lines.length?Array.prototype.map.call(lines,function(n){return n.textContent||'';}).join('\n'):(c.textContent||'');var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1200);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,function(){fallbackCopy(txt,done);});}else{fallbackCopy(txt,done);}};});
 function fallbackCopy(t,cb){try{var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);cb();}catch(e){}}
 var inp=document.getElementById('euv-search'),res=document.getElementById('euv-search-res'),idx=window.__EUV_DOCS_INDEX__||[],base=window.__EUV_DOCS_BASE__||'',sel=-1;

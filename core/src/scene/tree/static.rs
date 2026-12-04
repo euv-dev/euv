@@ -13,6 +13,8 @@ thread_local! {
     pub(crate) static SCENE_BORROW_DEPTH: Cell<u32> = const { Cell::new(0) };
     /// Flag set when `flush_effects` deferred flushing because a `SceneTree` borrow was active.
     pub(crate) static DEFERRED_EFFECT_FLUSH: Cell<bool> = const { Cell::new(false) };
+    /// Thread-local request flag instructing `App` to immediately cancel active scroll inertia and smooth-scroll momentum.
+    pub(crate) static SCROLL_INERTIA_CANCEL_REQUESTED: Cell<bool> = const { Cell::new(false) };
     /// Thread-local decoded RGBA8 image cache keyed by resolved asset URL.
     pub(crate) static NETWORK_IMAGE_CACHE: RefCell<HashMap<String, ImageBuffer>> =
         RefCell::new(HashMap::new());

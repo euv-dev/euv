@@ -246,15 +246,214 @@ pub(crate) fn find_scroll_chain_target(
     None
 }
 
-/// Re-clamps all live non-virtual scroll container offsets into their latest laid-out `[0, max_scroll]` extents after a viewport resize.
+/// Locates the first visible flow child intersecting the top of `scroll_id`'s viewport to anchor across dynamic re-layouts.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree prior to layout.
+/// - `NodeId` - Active scrolled container node handle.
+/// - `f32` - Current visible viewport top coordinate in layout space.
+/// - `f32` - Current visible viewport bottom coordinate in layout space.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Stable visual anchor descendant handle, if any.
+#[must_use]
+fn find_scroll_anchor_node(
+    tree: &SceneTree,
+    scroll_id: NodeId,
+    view_top: f32,
+    view_bottom: f32,
+) -> Option<NodeId> {
+    let mut container_id: NodeId = scroll_id;
+    for _ in 0..SCROLL_ANCHOR_MAX_WRAPPER_DEPTH {
+        let mut visible_flow_child: Option<NodeId> = None;
+        let mut flow_count: usize = 0;
+        for child_id in tree.children_iter(container_id) {
+            let Some(child_node) = tree.get_node(child_id) else {
+                continue;
+            };
+            let child_layout: &LayoutStyle = child_node.layout_ref();
+            if child_layout.get_display() == Display::None
+                || child_layout.get_position() != Position::Relative
+            {
+                continue;
+            }
+            flow_count += 1;
+            visible_flow_child = Some(child_id);
+            if flow_count > 1 {
+                break;
+            }
+        }
+        if flow_count == 1
+            && let Some(only_child) = visible_flow_child
+            && let Some(only_node) = tree.get_node(only_child)
+            && only_node.layout_ref().get_overflow() != Overflow::Scroll
+            && only_node.layout_ref().get_flex_direction() == FlexDirection::Column
+            && tree.has_children(only_child)
+        {
+            container_id = only_child;
+        } else {
+            break;
+        }
+    }
+    let container_node: &SceneNode = tree.get_node(container_id)?;
+    if container_node.layout_ref().get_flex_direction() != FlexDirection::Column
+        || container_node.layout_ref().get_justify_content() != JustifyContent::Start
+    {
+        return None;
+    }
+    let dirty_layout_base: u16 = DIRTY_LAYOUT | DIRTY_CHILDREN;
+    let dirty_layout_mask: u16 = dirty_layout_base | DIRTY_SUBTREE_LAYOUT;
+    let mut fallback_anchor: Option<NodeId> = None;
+    for child_id in tree.children_iter(container_id) {
+        let Some(child_node) = tree.get_node(child_id) else {
+            continue;
+        };
+        let child_layout: &LayoutStyle = child_node.layout_ref();
+        if child_layout.get_display() == Display::None
+            || child_layout.get_position() != Position::Relative
+        {
+            continue;
+        }
+        let bounds: Rect = child_node.layout_box_ref().get_bounds();
+        if bounds.get_height() <= 0.0 || bounds.bottom() <= view_top + SCROLL_ANCHOR_DELTA_EPS {
+            continue;
+        }
+        if bounds.get_y() >= view_bottom {
+            break;
+        }
+        if (child_node.get_dirty().get_bits() & dirty_layout_mask) == 0 {
+            return Some(child_id);
+        }
+        if fallback_anchor.is_none() && bounds.get_y() >= view_top - SCROLL_ANCHOR_DELTA_EPS {
+            fallback_anchor = Some(child_id);
+        }
+    }
+    fallback_anchor
+}
+
+/// Captures pre-layout scroll anchors for visible scrolled containers whose subtrees are about to re-layout.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree prior to layout.
+/// - `&mut Vec<ScrollAnchorSnapshot>` - Reusable output buffer cleared and populated in place.
+pub(crate) fn capture_scroll_anchors(tree: &SceneTree, out: &mut Vec<ScrollAnchorSnapshot>) {
+    out.clear();
+    let subtree_mask: u16 = DIRTY_SUBTREE_LAYOUT | DIRTY_CHILDREN;
+    for &candidate in tree.scroll_nodes().iter() {
+        let Some(node) = tree.get_node(candidate) else {
+            continue;
+        };
+        if !node.get_alive()
+            || !tree.is_node_visible(candidate)
+            || node.layout_ref().get_overflow() != Overflow::Scroll
+            || node.virtual_scroll_metrics().is_some()
+            || (node.get_dirty().get_bits() & subtree_mask) == 0
+        {
+            continue;
+        }
+        let layout_box: &LayoutBox = node.layout_box_ref();
+        let cur_scroll_y: f32 = layout_box.get_scroll_offset().get_y();
+        if cur_scroll_y <= SCROLL_ANCHOR_MIN_OFFSET_DP {
+            continue;
+        }
+        let view_rect: Rect = layout_box.get_content_bounds();
+        let view_h: f32 = view_rect.get_height();
+        let old_content_h: f32 = layout_box.get_content_size().get_height();
+        if view_h <= 1.0 || old_content_h <= view_h + SCROLL_OVERFLOW_EPS {
+            continue;
+        }
+        let view_top: f32 = view_rect.get_y() + cur_scroll_y;
+        let view_bottom: f32 = view_top + view_h;
+        if let Some(anchor_id) = find_scroll_anchor_node(tree, candidate, view_top, view_bottom)
+            && let Some(anchor_node) = tree.get_node(anchor_id)
+        {
+            let old_anchor_rel_y: f32 =
+                anchor_node.layout_box_ref().get_bounds().get_y() - view_rect.get_y();
+            out.push(ScrollAnchorSnapshot::new(
+                candidate,
+                anchor_id,
+                old_anchor_rel_y,
+            ));
+        }
+    }
+}
+
+/// Applies captured pre-layout scroll anchors after layout so height changes above the viewport keep scrolled content visually pinned.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree immediately after layout.
+/// - `&[ScrollAnchorSnapshot]` - Anchor snapshots captured immediately before layout.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one scroll container's offset was adjusted.
+pub(crate) fn apply_scroll_anchors(tree: &mut SceneTree, anchors: &[ScrollAnchorSnapshot]) -> bool {
+    let mut adjusted_any: bool = false;
+    for snap in anchors {
+        let scroll_id: NodeId = snap.get_scroll_id();
+        let anchor_id: NodeId = snap.get_anchor_id();
+        if !tree.is_node_visible(scroll_id) || !tree.is_node_visible(anchor_id) {
+            continue;
+        }
+        let next_offset_opt: Option<Point> =
+            match (tree.get_node(scroll_id), tree.get_node(anchor_id)) {
+                (Some(scroll_node), Some(anchor_node)) => {
+                    let layout_box: &LayoutBox = scroll_node.layout_box_ref();
+                    let view_rect: Rect = layout_box.get_content_bounds();
+                    let view_h: f32 = view_rect.get_height();
+                    let new_content_h: f32 = layout_box.get_content_size().get_height();
+                    if view_h <= 1.0 {
+                        None
+                    } else {
+                        let new_anchor_rel_y: f32 =
+                            anchor_node.layout_box_ref().get_bounds().get_y() - view_rect.get_y();
+                        let delta_y: f32 = new_anchor_rel_y - snap.get_old_anchor_rel_y();
+                        if delta_y.abs() <= SCROLL_ANCHOR_DELTA_EPS {
+                            None
+                        } else {
+                            let max_y: f32 = (new_content_h - view_h).max(0.0);
+                            let cur: Point = layout_box.get_scroll_offset();
+                            let next_y: f32 = (cur.get_y() + delta_y).clamp(0.0, max_y);
+                            if (next_y - cur.get_y()).abs() > SCROLL_DELTA_EPS {
+                                Some(Point::new(cur.get_x(), next_y))
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                }
+                _ => None,
+            };
+        if let Some(next_offset) = next_offset_opt {
+            tree.set_scroll_offset(scroll_id, next_offset);
+            adjusted_any = true;
+        }
+    }
+    adjusted_any
+}
+
+/// Re-clamps all live visible non-virtual scroll container offsets into their latest laid-out `[0, max_scroll]` extents without resetting unlaid-out containers.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree after layout.
-pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) {
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one scroll container's offset was clamped.
+pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
+    let mut clamped_any: bool = false;
     let scroll_count: usize = tree.scroll_nodes().len();
     for idx in 0..scroll_count {
         let candidate: NodeId = tree.scroll_nodes()[idx];
+        if !tree.is_node_visible(candidate) {
+            continue;
+        }
+        let has_children: bool = tree.has_children(candidate);
         let clamp_target: Option<Point> = tree.get_node(candidate).and_then(|node: &SceneNode| {
             if !node.get_alive()
                 || node.layout_ref().get_overflow() != Overflow::Scroll
@@ -265,11 +464,15 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) {
             let layout_box: &LayoutBox = node.layout_box_ref();
             let view_w: f32 = layout_box.get_content_bounds().get_width();
             let view_h: f32 = layout_box.get_content_bounds().get_height();
-            if view_w <= 0.0 && view_h <= 0.0 {
+            let content_w: f32 = layout_box.get_content_size().get_width();
+            let content_h: f32 = layout_box.get_content_size().get_height();
+            if (view_w <= 0.0 && view_h <= 0.0)
+                || (has_children && content_w <= 0.0 && content_h <= 0.0)
+            {
                 return None;
             }
-            let max_x: f32 = (layout_box.get_content_size().get_width() - view_w).max(0.0);
-            let max_y: f32 = (layout_box.get_content_size().get_height() - view_h).max(0.0);
+            let max_x: f32 = (content_w - view_w).max(0.0);
+            let max_y: f32 = (content_h - view_h).max(0.0);
             let cur: Point = layout_box.get_scroll_offset();
             let clamped: Point =
                 Point::new(cur.get_x().clamp(0.0, max_x), cur.get_y().clamp(0.0, max_y));
@@ -283,6 +486,8 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) {
         });
         if let Some(clamped) = clamp_target {
             tree.set_scroll_offset(candidate, clamped);
+            clamped_any = true;
         }
     }
+    clamped_any
 }

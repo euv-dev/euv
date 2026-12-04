@@ -2841,4 +2841,64 @@ impl Mat4 {
             ],
         }
     }
+
+    /// Reconstructs the exact world-space unit sky ray corresponding to top-left screen UV `(uv_x, uv_y)` from a combined perspective `view_proj` matrix using the cofactor inverse of rows `(0, 1, 3)`.
+    ///
+    /// Matches all hardware GPU 3D sky shaders (`Metal MSL`, `WebGL2 GLSL`, `Android/Linux GLES3`, `Windows D3D11 HLSL`) bit-for-bit so the sky dome, clouds, and sun stay locked in world space across arbitrary camera yaw, pitch, roll, FOV, and aspect ratio.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Combined perspective `projection * view` matrix.
+    /// - `f32` - Normalized horizontal screen UV in `[0.0, 1.0]` (`0.0` = left, `1.0` = right).
+    /// - `f32` - Normalized vertical screen UV in `[0.0, 1.0]` (`0.0` = top, `1.0` = bottom).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit world-space view ray whose clip projection equals `(uv_x * 2 - 1, 1 - uv_y * 2)`.
+    #[must_use]
+    pub fn unproject_sky_ray(&self, uv_x: f32, uv_y: f32) -> Vec3 {
+        let e: [f32; 16] = self.get_elements();
+        let ndc_x: f32 = uv_x * 2.0 - 1.0;
+        let ndc_y: f32 = 1.0 - uv_y * 2.0;
+        let r0: Vec3 = Vec3::new(e[0], e[4], e[8]);
+        let r1: Vec3 = Vec3::new(e[1], e[5], e[9]);
+        let r3: Vec3 = Vec3::new(e[3], e[7], e[11]);
+        let c0: Vec3 = r1.cross(r3);
+        let c1: Vec3 = r3.cross(r0);
+        let c2: Vec3 = r0.cross(r1);
+        let det: f32 = r0.dot(c0);
+        let sgn: f32 = if det < 0.0 { -1.0 } else { 1.0 };
+        c0.scale(ndc_x)
+            .add(c1.scale(ndc_y))
+            .add(c2)
+            .scale(sgn)
+            .normalize()
+    }
+
+    /// Projects an infinite world-space direction (such as a fixed directional sun vector) into top-left screen UV `(uv_x, uv_y)` when it lies in front of the camera (`clip_w > 0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Combined perspective `projection * view` matrix.
+    /// - `Vec3` - World-space direction vector at infinity (`w = 0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, f32)>` - Projected screen UV `(uv_x, uv_y)` when in front of the camera, or `None` when behind or on the camera plane.
+    #[must_use]
+    pub fn project_direction_uv(&self, world_dir: Vec3) -> Option<(f32, f32)> {
+        let e: [f32; 16] = self.get_elements();
+        let dx: f32 = world_dir.get_x();
+        let dy: f32 = world_dir.get_y();
+        let dz: f32 = world_dir.get_z();
+        let clip_x: f32 = e[0] * dx + e[4] * dy + e[8] * dz;
+        let clip_y: f32 = e[1] * dx + e[5] * dy + e[9] * dz;
+        let clip_w: f32 = e[3] * dx + e[7] * dy + e[11] * dz;
+        if clip_w <= 1.0e-5 {
+            return None;
+        }
+        let ndc_x: f32 = clip_x / clip_w;
+        let ndc_y: f32 = clip_y / clip_w;
+        Some((ndc_x * 0.5 + 0.5, 0.5 - ndc_y * 0.5))
+    }
 }

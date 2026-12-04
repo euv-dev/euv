@@ -2866,3 +2866,330 @@ fn water_sailboat_camera_remains_smooth_across_60hz_and_180hz_with_active_waves_
         );
     }
 }
+
+#[test]
+fn game3d_world_space_sky_sun_stays_fixed_across_car_headings() {
+    let sun_dir: Vec3 = Vec3::new(0.0, 0.24, -0.9708).normalize();
+    let base_yaw: f32 = (-0.9708_f32).atan2(0.0);
+    let pitch_rad: f32 = 0.08;
+    let aspects: [f32; 3] = [16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0];
+    for aspect in aspects {
+        let cam_front: Camera3D = Camera3D {
+            position: Vec3::new(0.0, 2.6, 12.0),
+            yaw: base_yaw,
+            pitch: pitch_rad,
+            fov_deg: 64.0,
+            near: 0.25,
+            far: 480.0,
+        };
+        let vp_front: Mat4 = cam_front.view_projection(aspect);
+        let (u_front, v_front): (f32, f32) = vp_front
+            .project_direction_uv(sun_dir)
+            .expect("sun must project when facing sun");
+        assert!(
+            (u_front - 0.5).abs() < 0.02,
+            "expected centered sun u, got {u_front}"
+        );
+        assert!(
+            v_front > 0.05 && v_front < 0.50,
+            "expected sun above horizon, got {v_front}"
+        );
+        let ray_front: Vec3 = vp_front.unproject_sky_ray(u_front, v_front);
+        assert!(
+            ray_front.dot(sun_dir) > 0.9999,
+            "unprojected ray must match sun_dir, dot={}",
+            ray_front.dot(sun_dir)
+        );
+        let cam_turn_right: Camera3D = Camera3D {
+            yaw: base_yaw + 0.26,
+            ..cam_front
+        };
+        let vp_right: Mat4 = cam_turn_right.view_projection(aspect);
+        let (u_right, v_right): (f32, f32) = vp_right
+            .project_direction_uv(sun_dir)
+            .expect("sun must stay visible on slight right turn");
+        assert!(
+            u_right < u_front - 0.05,
+            "turning car right must move fixed world sun left in viewport: front={u_front} right={u_right}"
+        );
+        let ray_right: Vec3 = vp_right.unproject_sky_ray(u_right, v_right);
+        assert!(ray_right.dot(sun_dir) > 0.9999);
+        let cam_turn_left: Camera3D = Camera3D {
+            yaw: base_yaw - 0.26,
+            ..cam_front
+        };
+        let vp_left: Mat4 = cam_turn_left.view_projection(aspect);
+        let (u_left, v_left): (f32, f32) = vp_left
+            .project_direction_uv(sun_dir)
+            .expect("sun must stay visible on slight left turn");
+        assert!(
+            u_left > u_front + 0.05,
+            "turning car left must move fixed world sun right in viewport: front={u_front} left={u_left}"
+        );
+        let ray_left: Vec3 = vp_left.unproject_sky_ray(u_left, v_left);
+        assert!(ray_left.dot(sun_dir) > 0.9999);
+        let heading_offsets: [f32; 4] = [0.0, FRAC_PI_2, PI, -FRAC_PI_2];
+        for deg_offset in heading_offsets {
+            let cam_rot: Camera3D = Camera3D {
+                yaw: base_yaw + deg_offset,
+                ..cam_front
+            };
+            let vp_rot: Mat4 = cam_rot.view_projection(aspect);
+            for iy in 0..5_usize {
+                for ix in 0..5_usize {
+                    let uv_x: f32 = ((ix as f32) + 0.5) / 5.0;
+                    let uv_y: f32 = ((iy as f32) + 0.5) / 5.0;
+                    let ray: Vec3 = vp_rot.unproject_sky_ray(uv_x, uv_y);
+                    let (proj_u, proj_v): (f32, f32) = vp_rot
+                        .project_direction_uv(ray)
+                        .expect("viewport sky ray must lie in front of camera");
+                    assert!(
+                        (proj_u - uv_x).abs() < 1.0e-4 && (proj_v - uv_y).abs() < 1.0e-4,
+                        "sky ray roundtrip mismatch: ({uv_x}, {uv_y}) -> ({proj_u}, {proj_v})"
+                    );
+                }
+            }
+        }
+        let cam_away: Camera3D = Camera3D {
+            yaw: base_yaw + PI,
+            ..cam_front
+        };
+        let vp_away: Mat4 = cam_away.view_projection(aspect);
+        assert!(
+            vp_away.project_direction_uv(sun_dir).is_none(),
+            "sun must disappear behind camera when turned 180 degrees"
+        );
+        for iy in 0..9_usize {
+            for ix in 0..9_usize {
+                let uv_x: f32 = ((ix as f32) + 0.5) / 9.0;
+                let uv_y: f32 = ((iy as f32) + 0.5) / 9.0;
+                let ray_away: Vec3 = vp_away.unproject_sky_ray(uv_x, uv_y);
+                assert!(
+                    ray_away.dot(sun_dir) < 0.0,
+                    "180-deg away viewport ray must not face world sun, dot={}",
+                    ray_away.dot(sun_dir)
+                );
+            }
+        }
+    }
+    let mut world: World3D = World3D::create_open_world_city();
+    let world_sun: Vec3 = world.get_sun().get_direction().normalize();
+    let sun_yaw: f32 = world_sun.get_z().atan2(world_sun.get_x());
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
+    let mut cam_toward: Camera3D = world.get_camera();
+    cam_toward.set_position(Vec3::new(0.0, 24.0, 0.0));
+    cam_toward.set_yaw(sun_yaw);
+    cam_toward.set_pitch(0.18);
+    world.set_camera(cam_toward);
+    let img_toward: ImageBuffer = renderer.render_world(&mut world, 240, 140, &quality);
+    let mut cam_opposite: Camera3D = cam_toward;
+    cam_opposite.set_yaw(sun_yaw + PI);
+    world.set_camera(cam_opposite);
+    let img_opposite: ImageBuffer = renderer.render_world(&mut world, 240, 140, &quality);
+    let pix_toward: &[u8] = img_toward.get_pixels();
+    let pix_opposite: &[u8] = img_opposite.get_pixels();
+    let mut bright_toward: usize = 0;
+    let mut bright_opposite: usize = 0;
+    for py in 0..60_usize {
+        for px in 60..180_usize {
+            let idx: usize = (py * 240 + px) * 4;
+            let l_t: u32 = ((pix_toward[idx] as u32) * 77
+                + (pix_toward[idx + 1] as u32) * 150
+                + (pix_toward[idx + 2] as u32) * 29)
+                >> 8;
+            let l_o: u32 = ((pix_opposite[idx] as u32) * 77
+                + (pix_opposite[idx + 1] as u32) * 150
+                + (pix_opposite[idx + 2] as u32) * 29)
+                >> 8;
+            if l_t >= 235 {
+                bright_toward += 1;
+            }
+            if l_o >= 235 {
+                bright_opposite += 1;
+            }
+        }
+    }
+    assert!(
+        bright_toward > bright_opposite + 25,
+        "world sun disk must appear when facing sun ({bright_toward}) and disappear when facing 180 deg away ({bright_opposite})"
+    );
+}
+
+#[test]
+fn water_ocean_sky_is_bright_sunlit_coastal_day_not_dark() {
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..10_usize {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("ocean coastal day frame");
+    let rw: usize = lease.get_width() as usize;
+    let rh: usize = lease.get_height() as usize;
+    let pixels: &[u8] = lease.as_slice();
+    let sky_end_y: usize = ((rh as f32) * 0.48) as usize;
+    let mut sum_r: f64 = 0.0;
+    let mut sum_g: f64 = 0.0;
+    let mut sum_b: f64 = 0.0;
+    let mut sum_luma: f64 = 0.0;
+    let mut dark_pixels: usize = 0;
+    let mut sky_count: usize = 0;
+    for py in 0..sky_end_y {
+        for px in 0..rw {
+            let idx: usize = (py * rw + px) * 4;
+            let rv: f64 = pixels[idx] as f64;
+            let gv: f64 = pixels[idx + 1] as f64;
+            let bv: f64 = pixels[idx + 2] as f64;
+            let luma: f64 = 0.2126 * rv + 0.7152 * gv + 0.0722 * bv;
+            sum_r += rv;
+            sum_g += gv;
+            sum_b += bv;
+            sum_luma += luma;
+            if luma < 75.0 {
+                dark_pixels += 1;
+            }
+            sky_count += 1;
+        }
+    }
+    let water_start_y: usize = ((rh as f32) * 0.62) as usize;
+    let mut water_g: f64 = 0.0;
+    let mut water_b: f64 = 0.0;
+    let mut water_cnt: usize = 0;
+    for py in water_start_y..rh {
+        for px in (rw / 8)..(rw * 7 / 8) {
+            let idx: usize = (py * rw + px) * 4;
+            water_g += pixels[idx + 1] as f64;
+            water_b += pixels[idx + 2] as f64;
+            water_cnt += 1;
+        }
+    }
+    lease.release_now();
+    let denom: f64 = sky_count.max(1) as f64;
+    let mean_r: f64 = sum_r / denom;
+    let mean_g: f64 = sum_g / denom;
+    let mean_b: f64 = sum_b / denom;
+    let mean_luma: f64 = sum_luma / denom;
+    let dark_ratio: f64 = (dark_pixels as f64) / denom;
+    assert!(
+        mean_luma > 135.0,
+        "ocean sky must be bright sunlit coastal day (mean_luma={mean_luma:.1}, rgb=({mean_r:.1},{mean_g:.1},{mean_b:.1}))"
+    );
+    assert!(
+        mean_b > mean_r * 1.02,
+        "ocean sky must have clear azure/blue hue (mean_r={mean_r:.1}, mean_g={mean_g:.1}, mean_b={mean_b:.1})"
+    );
+    assert!(
+        dark_ratio < 0.01,
+        "ocean sky must not have dark gloomy storm clouds (dark_ratio={dark_ratio:.4})"
+    );
+    let w_denom: f64 = water_cnt.max(1) as f64;
+    assert!(
+        water_b / w_denom > 95.0 && water_g / w_denom > 75.0,
+        "ocean surface must reflect sunlit turquoise-emerald tones"
+    );
+}
+
+#[test]
+fn game3d_and_water_anti_aliasing_suppresses_thin_line_shimmer() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Medium);
+    let mut cam: Camera3D = world.get_camera();
+    cam.set_position(Vec3::new(0.0, 2.2, 24.0));
+    cam.set_yaw(-FRAC_PI_2);
+    cam.set_pitch(-0.04);
+    world.set_camera(cam);
+    let frame0: ImageBuffer = renderer.render_world(&mut world, 360, 200, &quality);
+    cam.set_position(Vec3::new(0.0, 2.2, 23.65));
+    world.set_camera(cam);
+    let frame1: ImageBuffer = renderer.render_world(&mut world, 360, 200, &quality);
+    let fw: usize = frame0.get_width() as usize;
+    let fh: usize = frame0.get_height() as usize;
+    let p0: &[u8] = frame0.get_pixels();
+    let p1: &[u8] = frame1.get_pixels();
+    let mut high_flicker_px: usize = 0;
+    let mut total_px: usize = 0;
+    let y0: usize = fh / 6;
+    let y1: usize = fh.saturating_sub(fh / 12);
+    let x0: usize = fw / 32;
+    let x1: usize = fw.saturating_sub(fw / 32);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let idx: usize = (py * fw + px) * 4;
+            let l0: i32 =
+                (((p0[idx] as u32) * 77 + (p0[idx + 1] as u32) * 150 + (p0[idx + 2] as u32) * 29)
+                    >> 8) as i32;
+            let l1: i32 =
+                (((p1[idx] as u32) * 77 + (p1[idx + 1] as u32) * 150 + (p1[idx + 2] as u32) * 29)
+                    >> 8) as i32;
+            if (l1 - l0).abs() > 48 {
+                high_flicker_px += 1;
+            }
+            total_px += 1;
+        }
+    }
+    let flicker_ratio: f64 = (high_flicker_px as f64) / (total_px.max(1) as f64);
+    assert!(
+        flicker_ratio < 0.06,
+        "game3d motion shimmer ratio too high: {flicker_ratio:.4}"
+    );
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..16_usize {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease0: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("water shimmer frame 0");
+    let rw: usize = lease0.get_width() as usize;
+    let rh: usize = lease0.get_height() as usize;
+    let w0: Vec<u8> = lease0.as_slice().to_vec();
+    lease0.release_now();
+    scene.fixed_update(1.0 / 60.0, &input);
+    let lease1: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("water shimmer frame 1");
+    let w1: &[u8] = lease1.as_slice();
+    let hy: usize = ((rh as f32) * 0.55) as usize;
+    let mut water_diff_sum: f64 = 0.0;
+    let mut water_cnt: usize = 0;
+    for py in hy..rh {
+        for px in 0..rw {
+            let idx: usize = (py * rw + px) * 4;
+            let l0: f64 = 0.2126 * (w0[idx] as f64)
+                + 0.7152 * (w0[idx + 1] as f64)
+                + 0.0722 * (w0[idx + 2] as f64);
+            let l1: f64 = 0.2126 * (w1[idx] as f64)
+                + 0.7152 * (w1[idx + 1] as f64)
+                + 0.0722 * (w1[idx + 2] as f64);
+            water_diff_sum += (l1 - l0).abs();
+            water_cnt += 1;
+        }
+    }
+    lease1.release_now();
+    let mean_water_temporal_diff: f64 = water_diff_sum / (water_cnt.max(1) as f64);
+    assert!(
+        mean_water_temporal_diff < 5.5,
+        "water consecutive-frame temporal shimmer too high: {mean_water_temporal_diff:.3}"
+    );
+}
+
+#[test]
+fn hardware_shaders_enforce_world_sky_coastal_day_and_pixel_snap_aa() {
+    assert!(MSL_GPU_SCENE_SHADER.contains("u.view_proj[0].x"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_box_pulse"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_box_band"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("dfdx(norm)"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("cloud_bright"));
+    assert!(!MSL_GPU_SCENE_SHADER.contains("float2(0.55, 0.34)"));
+    assert!(WGSL_UI_SHADER.contains("snap_bounds"));
+    assert!(WGSL_UI_SHADER.contains("bw_alpha"));
+    assert!(MSL_UI_SHADER.contains("snap_bounds"));
+    assert!(MSL_UI_SHADER.contains("bw_alpha"));
+    assert!(GLSL_ES3_UI_VERTEX_SHADER.contains("snap_bounds"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("bw_alpha"));
+    assert!(HLSL_UI_SHADER.contains("snap_bounds"));
+    assert!(HLSL_UI_SHADER.contains("bw_alpha"));
+}

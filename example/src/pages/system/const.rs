@@ -36,3 +36,5 @@ pub(crate) const SYSTEM_INPUT_LOG_EMPTY: &str =
     "No input telemetry captured yet — interact with the pad or input above.";
 pub(crate) const SYSTEM_LOG_MAX: usize = 8;
 pub(crate) const SYSTEM_INPUT_LOG_MAX: usize = 6;
+pub(crate) const SYSTEM_FREEZE_SLOT_MAX: usize = 24;
+pub(crate) const SYSTEM_LOG_ROW_HEIGHT: f32 = 18.0;

@@ -144,6 +144,7 @@ impl Default for SceneTree {
             has_stale_hidden_dirty: false,
             pending_scroll_into_view: Vec::new(),
             active_webview_node: None,
+            scrollbars_suppressed: false,
         }
     }
 }
@@ -1956,6 +1957,32 @@ impl SceneTree {
         true
     }
 
+    /// Returns `true` when `layout` declares definite non-`Auto` width and height without scroll overflow, so text mutations only dirty paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LayoutStyle` - Target text node layout style.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when changing text characters cannot alter the node's laid-out box dimensions.
+    #[must_use]
+    fn has_definite_text_box(layout: &LayoutStyle) -> bool {
+        matches!(
+            layout.get_width(),
+            Length::Px(_)
+                | Length::Percent(_)
+                | Length::ViewportWidth(_)
+                | Length::ViewportHeight(_)
+        ) && matches!(
+            layout.get_height(),
+            Length::Px(_)
+                | Length::Percent(_)
+                | Length::ViewportWidth(_)
+                | Length::ViewportHeight(_)
+        ) && layout.get_overflow() != Overflow::Scroll
+    }
+
     /// Surgically updates the UTF-8 string of a `NodeKind::Text` node.
     ///
     /// # Arguments
@@ -1967,8 +1994,7 @@ impl SceneTree {
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if *current == text {
@@ -2034,8 +2060,7 @@ impl SceneTree {
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if current.as_str() == text {
@@ -2075,8 +2100,7 @@ impl SceneTree {
         let (updated, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         mutate(current);
@@ -3394,6 +3418,39 @@ impl SceneTree {
             let style: &Style = node.style_ref();
             if style.get_layout().get_display() == Display::None
                 || style.get_paint().get_opacity() <= 0.001
+            {
+                return false;
+            }
+            if cur == root {
+                return true;
+            }
+            cursor = node.parent_id();
+        }
+        false
+    }
+
+    /// Returns `true` when `id` and every ancestor up to the scene root are alive, visible, and accept pointer events (`PointerEvents != None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the node can actively participate in pointer and scroll interaction.
+    #[must_use]
+    pub fn is_node_interactive(&self, id: NodeId) -> bool {
+        let root: NodeId = self.get_root();
+        let mut cursor: Option<NodeId> = Some(id);
+        while let Some(cur) = cursor {
+            let Some(node) = self.get_node(cur) else {
+                return false;
+            };
+            let style: &Style = node.style_ref();
+            if style.get_layout().get_display() == Display::None
+                || style.get_paint().get_opacity() <= 0.001
+                || style.get_paint().get_pointer_events() == PointerEvents::None
             {
                 return false;
             }
@@ -4898,6 +4955,7 @@ impl SceneHandle {
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Subtree root handle to freeze.
     pub fn freeze_subtree(&self, root: NodeId) {
+        request_cancel_scroll_inertia();
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self.with_write(
             |tree: &mut SceneTree| {
                 let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = tree.collect_subtree_lifecycles(root);
@@ -4932,6 +4990,7 @@ impl SceneHandle {
     /// - `NodeId` - Subtree root handle to freeze and animate out.
     /// - `NodeTransition` - Exit transition specification (`hide_on_complete` is enforced).
     pub fn freeze_subtree_animated(&self, root: NodeId, exit_transition: NodeTransition) {
+        request_cancel_scroll_inertia();
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self.with_write(
             |tree: &mut SceneTree| {
                 let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = tree.collect_subtree_lifecycles(root);

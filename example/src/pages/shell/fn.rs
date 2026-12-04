@@ -60,6 +60,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
                 match SHOWCASE_ROUTES.get(idx) {
                     Some(spec) => {
                         let _: bool = cmd_route.set_if_changed(spec.get_path().to_string());
+                        request_shell_chrome_reveal();
                     }
                     None => {
                         cmd_state.toggle_theme_mode();
@@ -158,6 +159,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                         let _: bool = sys_state
                             .get_route()
                             .set_if_changed(ROUTE_DYNAMIC.to_string());
+                        request_shell_chrome_reveal();
                     }
                 } else {
                     let candidate: String = if trimmed.is_empty() {
@@ -170,6 +172,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                         .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
                     {
                         let _: bool = sys_state.get_route().set_if_changed(candidate);
+                        request_shell_chrome_reveal();
                     }
                 }
             }
@@ -429,6 +432,7 @@ pub(crate) fn mount_native_app_shell(
     let brand_route_sig: Signal<String> = state_shell.get_route();
     let on_brand_home = move |_: &UiEvent| {
         let _: bool = brand_route_sig.set_if_changed(ROUTE_OVERVIEW.to_string());
+        request_shell_chrome_reveal();
     };
     let shell_node: NodeId = view! {
         EuvAppShell {
@@ -1336,6 +1340,7 @@ pub(crate) fn mount_topbar_actions(
     let on_open_settings = move |_: &UiEvent| {
         let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
+        request_shell_chrome_reveal();
     };
     let mut palette_btn: NodeId = NodeId::default();
     let row_style: Style = style! {

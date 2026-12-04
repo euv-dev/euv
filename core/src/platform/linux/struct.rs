@@ -441,9 +441,15 @@ pub(crate) struct LinuxEglScenePipeline {
     /// Compiled 3D atmospheric sky program ID.
     #[get(type(copy))]
     pub(crate) sky3d_program: u32,
+    /// Cached 3D sky uniform `u_view_proj`.
+    #[get(type(copy))]
+    pub(crate) sky3d_vp_loc: i32,
     /// Cached 3D sky uniform `u_camera_pos`.
     #[get(type(copy))]
     pub(crate) sky3d_cam_loc: i32,
+    /// Cached 3D sky uniform `u_sun_dir_fog`.
+    #[get(type(copy))]
+    pub(crate) sky3d_sun_dir_loc: i32,
     /// Cached 3D sky uniform `u_sun_color_ambient`.
     #[get(type(copy))]
     pub(crate) sky3d_sun_loc: i32,
