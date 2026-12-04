@@ -486,7 +486,7 @@ impl EuvCodeBlock {
         };
         let row_tenth_style: Style = style! {
             FlexShrink(0.0)
-            Gap(5.0)
+            Gap(SPACE_XS)
             AlignItems::Center
         };
         let view_quaternary_style: Style = style! {
@@ -853,8 +853,8 @@ impl EuvCodeBlock {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_flex_shrink(0.0)
-            .set_row_gap(5.0)
-            .set_column_gap(5.0)
+            .set_row_gap(SPACE_XS)
+            .set_column_gap(SPACE_XS)
             .set_align_items(AlignItems::Center);
         let dots_row: NodeId = tree.create_view(dots_st);
         let mut dot_st: Style = Style::default();

@@ -309,11 +309,32 @@ fn mount_water_fullscreen_portal(
             TextOverflow::Clip
         }
     };
+    let exit_hov: Signal<bool> = Signal::new(false);
+    let exit_press: Signal<bool> = Signal::new(false);
+    let on_exit_enter = move |_: &UiEvent| {
+        let _: bool = exit_hov.set_if_changed(true);
+    };
+    let on_exit_leave = move |_: &UiEvent| {
+        let _: bool = exit_hov.set_if_changed(false);
+        let _: bool = exit_press.set_if_changed(false);
+    };
+    let on_exit_down = move |_: &UiEvent| {
+        let _: bool = exit_press.set_if_changed(true);
+    };
+    let on_exit_up = move |_: &UiEvent| {
+        let _: bool = exit_press.set_if_changed(false);
+    };
     let hud_exit_icon_btn_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        let surface: SurfaceColors = dark_p.interaction_colors(
+            InteractionRole::OutlineSurface,
+            false,
+            exit_hov.get(),
+            exit_press.get(),
+        );
         let fs_lay: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
@@ -326,8 +347,8 @@ fn mount_water_fullscreen_portal(
             JustifyContent::Center
             AlignItems::Center
             Radius(WATER_FS_PILL_RADIUS)
-            Background(dark_p.get_card().with_alpha(232))
-            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            Background(surface.get_bg().with_alpha(232))
+            Border::new(dark_g.get_border_width(), surface.get_border())
             CursorIcon::Pointer
             PointerEvents::Auto
             StopEventPropagation(true)
@@ -344,6 +365,9 @@ fn mount_water_fullscreen_portal(
             dark_tok.get_palette().get_foreground(),
         );
     };
+    let init_dark_p: ThemePalette =
+        ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark)
+            .get_palette();
     let portal_style: Style = style! {
         FlexDirection::Column
         Display::None
@@ -353,7 +377,7 @@ fn mount_water_fullscreen_portal(
         Height(Length::Percent(100.0))
         Padding(Edges::all(0.0))
         Margin(Edges::all(0.0))
-        Background(Color::hex(WATER_FS_BG_HEX))
+        Background(init_dark_p.get_media_surface())
         Border::new(0.0, COLOR_TRANSPARENT)
         Radius(0.0)
         Overflow::Hidden
@@ -381,6 +405,10 @@ fn mount_water_fullscreen_portal(
                 bind_style: hud_exit_icon_btn_style
                 role: A11yRole::Button
                 a11y_label: BTN_WATER_EXIT_FS.to_string()
+                on_pointer_enter: on_exit_enter
+                on_pointer_leave: on_exit_leave
+                on_pointer_down: on_exit_down
+                on_pointer_up: on_exit_up
                 on_click: on_fs_exit_top
                 canvas {
                     caching: CanvasCaching::RetainedStatic
@@ -416,6 +444,11 @@ fn mount_water_fullscreen_portal(
             handle.with_write(
                 |tree: &mut SceneTree| {
                     tree.cancel_subtree_transitions(portal);
+                    if !is_open {
+                        tree.clear_subtree_hover(portal);
+                        let _: bool = exit_hov.set_if_changed(false);
+                        let _: bool = exit_press.set_if_changed(false);
+                    }
                     if let Some(item_count) = tree.get_node_mut(inline_viewport) {
                         let mut computed_style: Style = item_count.get_style();
                         computed_style.get_mut_layout().set_display(if is_open {

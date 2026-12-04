@@ -616,6 +616,7 @@ fn mount_blender_studio_tab(
     let vp_height_style = move || -> Style {
         let h_val: f32 = adaptive_viewport_height(vp_sig.get().get_height()).clamp(300.0, 500.0);
         style! {
+            FlexDirection::Column
             Width(Length::Percent(100.0))
             Height(Length::Px(h_val))
         }

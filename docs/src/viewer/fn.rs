@@ -2334,7 +2334,7 @@ fn mount_docs_toc_tree_branch(
             FlexDirection::Row
             Width(Length::Percent(100.0))
             MinHeight(Length::Px(28.0))
-            AlignItems::Center
+            AlignItems::Stretch
             Gap(SPACE_XS)
             Padding(Edges::symmetric(4.0, SPACE_SM))
             Background(bg)
@@ -2349,7 +2349,8 @@ fn mount_docs_toc_tree_branch(
         let is_active: bool = active_slug.get() == slug_for_bar;
         style! {
             Width(Length::Px(2.0))
-            Height(Length::Px(14.0))
+            MinHeight(Length::Px(14.0))
+            AlignSelf::Stretch
             FlexShrink(0.0)
             Radius(RADIUS_PILL)
             Background(if is_active {
@@ -3121,7 +3122,6 @@ fn mount_unlocked_doc_article(
         Width(Length::Percent(100.0))
         MaxHeight(Length::Px(init_toc_max_h))
         Overflow::Scroll
-        StopScrollPropagation(true)
     };
     let layout_root: NodeId = view! {
         column {
@@ -3790,11 +3790,8 @@ fn mount_docs_catalog_branch(
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         let cur: String = active_route.get();
         let is_active: bool = route_for_txt.as_deref() == Some(cur.as_str());
-        let is_hov: bool = hovered_sig.get();
         let fg: Color = if is_active {
             lp.surface(SurfaceRole::Primary).get_fg()
-        } else if is_hov {
-            lp.surface(SurfaceRole::Accent).get_fg()
         } else if is_dir {
             lp.get_foreground()
         } else {
@@ -4334,6 +4331,9 @@ fn mount_docs_locale_dropdown_portal(
                             .set_width(Length::Px(width));
                         tree.mark_dirty(card, dirty_all);
                     }
+                    if !is_open {
+                        tree.clear_subtree_hover(portal);
+                    }
                     if let Some(node_entry) = tree.get_node_mut(portal) {
                         let computed_style: &mut Style = node_entry.get_mut_style();
                         computed_style.get_mut_layout().set_display(if is_open {
@@ -4360,8 +4360,6 @@ fn mount_docs_locale_dropdown_portal(
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
-            let ps: SurfaceColors = lp.surface(SurfaceRole::Primary);
-            let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
             sc_paint.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(normal_vec) = tree.get_node_mut(card) {
@@ -4375,13 +4373,14 @@ fn mount_docs_locale_dropdown_portal(
                     }
                     for (idx, &(rid, tid, cid, is_cur)) in item_rows.iter().enumerate() {
                         let is_hov: bool = hov == Some(idx);
-                        let (bg, fg): (Color, Color) = if is_cur {
-                            (ps.get_bg(), ps.get_fg())
-                        } else if is_hov {
-                            (ac.get_bg(), ac.get_fg())
-                        } else {
-                            (COLOR_TRANSPARENT, cs.get_fg())
-                        };
+                        let opt_surface: SurfaceColors = lp.interaction_colors(
+                            InteractionRole::OptionItem,
+                            is_cur,
+                            is_hov,
+                            false,
+                        );
+                        let bg: Color = opt_surface.get_bg();
+                        let fg: Color = opt_surface.get_fg();
                         if let Some(total_len) = tree.get_node_mut(rid) {
                             total_len
                                 .get_mut_style()
@@ -4491,7 +4490,7 @@ fn mount_docs_scheme_dropdown_portal(
             Height(Length::Px(12.0))
             FlexShrink(0.0)
             Background(init_swatch)
-            Border::new(1.0, palette.get_border())
+            Border::new(geometry.get_border_width(), palette.get_border())
             Radius(RADIUS_PILL)
         };
         let text_style: Style = style! {
@@ -4660,6 +4659,9 @@ fn mount_docs_scheme_dropdown_portal(
                             .set_width(Length::Px(width));
                         tree.mark_dirty(card, dirty_all);
                     }
+                    if !is_open {
+                        tree.clear_subtree_hover(portal);
+                    }
                     if let Some(normal_vec) = tree.get_node_mut(portal) {
                         let computed_style: &mut Style = normal_vec.get_mut_style();
                         computed_style.get_mut_layout().set_display(if is_open {
@@ -4689,7 +4691,6 @@ fn mount_docs_scheme_dropdown_portal(
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
             let ps: SurfaceColors = lp.surface(SurfaceRole::Primary);
-            let ac: SurfaceColors = lp.surface(SurfaceRole::Accent);
             sc_paint.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(total_len) = tree.get_node_mut(card) {
@@ -4704,13 +4705,14 @@ fn mount_docs_scheme_dropdown_portal(
                     for (idx, &(sc_item, rid, did, tid, cid)) in item_handles.iter().enumerate() {
                         let is_sel: bool = sc_item == cur_scheme;
                         let is_hov: bool = hov == Some(idx);
-                        let (bg, fg): (Color, Color) = if is_sel {
-                            (ps.get_bg(), ps.get_fg())
-                        } else if is_hov {
-                            (ac.get_bg(), ac.get_fg())
-                        } else {
-                            (COLOR_TRANSPARENT, cs.get_fg())
-                        };
+                        let opt_surface: SurfaceColors = lp.interaction_colors(
+                            InteractionRole::OptionItem,
+                            is_sel,
+                            is_hov,
+                            false,
+                        );
+                        let bg: Color = opt_surface.get_bg();
+                        let fg: Color = opt_surface.get_fg();
                         let sw_col: Color = ThemeTokens::resolve(sc_item, cur_mode)
                             .get_palette()
                             .get_primary();
@@ -4731,7 +4733,7 @@ fn mount_docs_scheme_dropdown_portal(
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(sw_col))
-                                .set_border(Border::new(1.0, sw_border));
+                                .set_border(Border::new(lg.get_border_width(), sw_border));
                             tree.mark_dirty(did, DIRTY_PAINT);
                         }
                         if let Some(item_count_next) = tree.get_node_mut(tid) {
@@ -4761,6 +4763,48 @@ fn mount_docs_scheme_dropdown_portal(
         (),
     );
     portal
+}
+
+/// Resolves the live reactive `Style` for a square docs topbar icon button with hover-invariant border and icon contrast.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Fallback base theme tokens.
+/// - `Signal<bool>` - Reactive pointer hover state signal.
+/// - `Signal<bool>` - Reactive pointer press state signal.
+///
+/// # Returns
+///
+/// - `Style` - Resolved button style with resting background recess and hover/press surface tint.
+fn resolve_docs_topbar_icon_btn_style(
+    tokens: ThemeTokens,
+    hov_sig: Signal<bool>,
+    press_sig: Signal<bool>,
+) -> Style {
+    let live_tok: ThemeTokens = use_live_tokens(tokens);
+    let live_p: ThemePalette = live_tok.get_palette();
+    let live_g: ThemeGeometry = live_tok.get_geometry();
+    let is_hov: bool = hov_sig.get();
+    let is_press: bool = press_sig.get();
+    let surface: SurfaceColors =
+        live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
+    let btn_bg: Color = if is_hov || is_press {
+        surface.get_bg()
+    } else {
+        live_p.get_background()
+    };
+    style! {
+        FlexDirection::Row
+        Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+        Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+        FlexShrink(0.0)
+        JustifyContent::Center
+        AlignItems::Center
+        Background(btn_bg)
+        Border::new(live_g.get_border_width(), surface.get_border())
+        Radius(live_g.get_radius_md())
+        CursorIcon::Pointer
+    }
 }
 
 /// Mounts the full showcase-parity reactive documentation shell (`EuvAppShell`, `EuvRouter` `PageRetention::Freeze`, pure recursive filesystem catalog tree sidebar, topbar live Search + Locale Globe dropdown + 17-Scheme Palette dropdown + Light/Dark toggle, sticky right tree TOC, and mobile 2-item `EuvBottomNav`).
@@ -4915,55 +4959,67 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let has_multi_locales: bool = state.get_site().get_locales().len() > 1;
     let search_pill_lbl: &'static str = state.search_button_label();
-    let icon_btn_style_desk = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live_tok.get_palette();
-        let live_g: ThemeGeometry = live_tok.get_geometry();
-        style! {
-            FlexDirection::Row
-            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            FlexShrink(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            Background(live_p.get_background())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius(live_g.get_radius_md())
-            CursorIcon::Pointer
-        }
+    let search_pill_hov: Signal<bool> = Signal::new(false);
+    let search_pill_press: Signal<bool> = Signal::new(false);
+    let locale_desk_hov: Signal<bool> = Signal::new(false);
+    let locale_desk_press: Signal<bool> = Signal::new(false);
+    let scheme_desk_hov: Signal<bool> = Signal::new(false);
+    let scheme_desk_press: Signal<bool> = Signal::new(false);
+    let mode_desk_hov: Signal<bool> = Signal::new(false);
+    let mode_desk_press: Signal<bool> = Signal::new(false);
+    let search_mob_hov: Signal<bool> = Signal::new(false);
+    let search_mob_press: Signal<bool> = Signal::new(false);
+    let locale_mob_hov: Signal<bool> = Signal::new(false);
+    let locale_mob_press: Signal<bool> = Signal::new(false);
+    let scheme_mob_hov: Signal<bool> = Signal::new(false);
+    let scheme_mob_press: Signal<bool> = Signal::new(false);
+    let mode_mob_hov: Signal<bool> = Signal::new(false);
+    let mode_mob_press: Signal<bool> = Signal::new(false);
+    let locale_btn_style_desk = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, locale_desk_hov, locale_desk_press)
     };
-    let icon_btn_style_mob = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live_tok.get_palette();
-        let live_g: ThemeGeometry = live_tok.get_geometry();
-        style! {
-            FlexDirection::Row
-            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            FlexShrink(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            Background(live_p.get_background())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius(live_g.get_radius_md())
-            CursorIcon::Pointer
-        }
+    let scheme_btn_style_desk = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, scheme_desk_hov, scheme_desk_press)
+    };
+    let mode_btn_style_desk = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, mode_desk_hov, mode_desk_press)
+    };
+    let search_btn_style_mob = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, search_mob_hov, search_mob_press)
+    };
+    let locale_btn_style_mob = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, locale_mob_hov, locale_mob_press)
+    };
+    let scheme_btn_style_mob = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, scheme_mob_hov, scheme_mob_press)
+    };
+    let mode_btn_style_mob = move || -> Style {
+        resolve_docs_topbar_icon_btn_style(tokens, mode_mob_hov, mode_mob_press)
     };
     let search_pill_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
+        let is_hov: bool = search_pill_hov.get();
+        let is_press: bool = search_pill_press.get();
+        let surface: SurfaceColors =
+            live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
+        let pill_bg: Color = if is_hov || is_press {
+            surface.get_bg()
+        } else {
+            live_p.get_background()
+        };
         style! {
             FlexDirection::Row
             MinWidth(Length::Px(136.0))
             Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
             FlexShrink(0.0)
-            Padding(Edges::symmetric(0.0, 10.0))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(live_p.get_background())
-            Border::new(live_g.get_border_width(), live_p.get_border())
+            Background(pill_bg)
+            Border::new(live_g.get_border_width(), surface.get_border())
             Radius(live_g.get_radius_md())
             CursorIcon::Pointer
         }
@@ -5092,7 +5148,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let row_quaternary_style: Style = style! {
         AlignItems::Center
-        Gap(6.0)
+        Gap(SPACE_SM)
     };
     let canvas_secondary_style: Style = style! {
         Width(Length::Px(15.0))
@@ -5103,6 +5159,110 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         Width(Length::Px(DOCS_TOPBAR_ICON_SIZE))
         Height(Length::Px(DOCS_TOPBAR_ICON_SIZE))
     };
+    let on_search_pill_enter = move |_: &UiEvent| {
+        let _: bool = search_pill_hov.set_if_changed(true);
+    };
+    let on_search_pill_leave = move |_: &UiEvent| {
+        let _: bool = search_pill_hov.set_if_changed(false);
+        let _: bool = search_pill_press.set_if_changed(false);
+    };
+    let on_search_pill_down = move |_: &UiEvent| {
+        let _: bool = search_pill_press.set_if_changed(true);
+    };
+    let on_search_pill_up = move |_: &UiEvent| {
+        let _: bool = search_pill_press.set_if_changed(false);
+    };
+    let on_locale_desk_enter = move |_: &UiEvent| {
+        let _: bool = locale_desk_hov.set_if_changed(true);
+    };
+    let on_locale_desk_leave = move |_: &UiEvent| {
+        let _: bool = locale_desk_hov.set_if_changed(false);
+        let _: bool = locale_desk_press.set_if_changed(false);
+    };
+    let on_locale_desk_down = move |_: &UiEvent| {
+        let _: bool = locale_desk_press.set_if_changed(true);
+    };
+    let on_locale_desk_up = move |_: &UiEvent| {
+        let _: bool = locale_desk_press.set_if_changed(false);
+    };
+    let on_scheme_desk_enter = move |_: &UiEvent| {
+        let _: bool = scheme_desk_hov.set_if_changed(true);
+    };
+    let on_scheme_desk_leave = move |_: &UiEvent| {
+        let _: bool = scheme_desk_hov.set_if_changed(false);
+        let _: bool = scheme_desk_press.set_if_changed(false);
+    };
+    let on_scheme_desk_down = move |_: &UiEvent| {
+        let _: bool = scheme_desk_press.set_if_changed(true);
+    };
+    let on_scheme_desk_up = move |_: &UiEvent| {
+        let _: bool = scheme_desk_press.set_if_changed(false);
+    };
+    let on_mode_desk_enter = move |_: &UiEvent| {
+        let _: bool = mode_desk_hov.set_if_changed(true);
+    };
+    let on_mode_desk_leave = move |_: &UiEvent| {
+        let _: bool = mode_desk_hov.set_if_changed(false);
+        let _: bool = mode_desk_press.set_if_changed(false);
+    };
+    let on_mode_desk_down = move |_: &UiEvent| {
+        let _: bool = mode_desk_press.set_if_changed(true);
+    };
+    let on_mode_desk_up = move |_: &UiEvent| {
+        let _: bool = mode_desk_press.set_if_changed(false);
+    };
+    let on_search_mob_enter = move |_: &UiEvent| {
+        let _: bool = search_mob_hov.set_if_changed(true);
+    };
+    let on_search_mob_leave = move |_: &UiEvent| {
+        let _: bool = search_mob_hov.set_if_changed(false);
+        let _: bool = search_mob_press.set_if_changed(false);
+    };
+    let on_search_mob_down = move |_: &UiEvent| {
+        let _: bool = search_mob_press.set_if_changed(true);
+    };
+    let on_search_mob_up = move |_: &UiEvent| {
+        let _: bool = search_mob_press.set_if_changed(false);
+    };
+    let on_locale_mob_enter = move |_: &UiEvent| {
+        let _: bool = locale_mob_hov.set_if_changed(true);
+    };
+    let on_locale_mob_leave = move |_: &UiEvent| {
+        let _: bool = locale_mob_hov.set_if_changed(false);
+        let _: bool = locale_mob_press.set_if_changed(false);
+    };
+    let on_locale_mob_down = move |_: &UiEvent| {
+        let _: bool = locale_mob_press.set_if_changed(true);
+    };
+    let on_locale_mob_up = move |_: &UiEvent| {
+        let _: bool = locale_mob_press.set_if_changed(false);
+    };
+    let on_scheme_mob_enter = move |_: &UiEvent| {
+        let _: bool = scheme_mob_hov.set_if_changed(true);
+    };
+    let on_scheme_mob_leave = move |_: &UiEvent| {
+        let _: bool = scheme_mob_hov.set_if_changed(false);
+        let _: bool = scheme_mob_press.set_if_changed(false);
+    };
+    let on_scheme_mob_down = move |_: &UiEvent| {
+        let _: bool = scheme_mob_press.set_if_changed(true);
+    };
+    let on_scheme_mob_up = move |_: &UiEvent| {
+        let _: bool = scheme_mob_press.set_if_changed(false);
+    };
+    let on_mode_mob_enter = move |_: &UiEvent| {
+        let _: bool = mode_mob_hov.set_if_changed(true);
+    };
+    let on_mode_mob_leave = move |_: &UiEvent| {
+        let _: bool = mode_mob_hov.set_if_changed(false);
+        let _: bool = mode_mob_press.set_if_changed(false);
+    };
+    let on_mode_mob_down = move |_: &UiEvent| {
+        let _: bool = mode_mob_press.set_if_changed(true);
+    };
+    let on_mode_mob_up = move |_: &UiEvent| {
+        let _: bool = mode_mob_press.set_if_changed(false);
+    };
     let top_actions: NodeId = view! {
         row {
             style: row_tertiary_style
@@ -5110,6 +5270,10 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 bind_style: search_pill_style
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
+                on_pointer_enter: on_search_pill_enter
+                on_pointer_leave: on_search_pill_leave
+                on_pointer_down: on_search_pill_down
+                on_pointer_up: on_search_pill_up
                 on_click: on_open_cmd_desk
                 row {
                     style: row_quaternary_style
@@ -5131,9 +5295,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             if has_multi_locales {
                 row {
                     node_ref: locale_btn_desk
-                    bind_style: icon_btn_style_desk
+                    bind_style: locale_btn_style_desk
                     role: A11yRole::Button
                     a11y_label: BTN_LOCALE_A11Y.to_string()
+                    on_pointer_enter: on_locale_desk_enter
+                    on_pointer_leave: on_locale_desk_leave
+                    on_pointer_down: on_locale_desk_down
+                    on_pointer_up: on_locale_desk_up
                     on_click: on_toggle_locale_desk
                     canvas {
                         style: canvas_tertiary_style
@@ -5144,9 +5312,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
             row {
                 node_ref: scheme_btn_desk
-                bind_style: icon_btn_style_desk
+                bind_style: scheme_btn_style_desk
                 role: A11yRole::Button
                 a11y_label: BTN_SCHEME_A11Y.to_string()
+                on_pointer_enter: on_scheme_desk_enter
+                on_pointer_leave: on_scheme_desk_leave
+                on_pointer_down: on_scheme_desk_down
+                on_pointer_up: on_scheme_desk_up
                 on_click: on_toggle_scheme_desk
                 canvas {
                     style: canvas_tertiary_style
@@ -5155,9 +5327,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 }
             }
             row {
-                bind_style: icon_btn_style_desk
+                bind_style: mode_btn_style_desk
                 role: A11yRole::Button
                 a11y_label: BTN_MODE_A11Y.to_string()
+                on_pointer_enter: on_mode_desk_enter
+                on_pointer_leave: on_mode_desk_leave
+                on_pointer_down: on_mode_desk_down
+                on_pointer_up: on_mode_desk_up
                 on_click: on_toggle_mode_desk
                 canvas {
                     style: canvas_tertiary_style
@@ -5179,9 +5355,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         row {
             style: row_secondary_style
             row {
-                bind_style: icon_btn_style_mob
+                bind_style: search_btn_style_mob
                 role: A11yRole::Button
                 a11y_label: BTN_SEARCH_A11Y.to_string()
+                on_pointer_enter: on_search_mob_enter
+                on_pointer_leave: on_search_mob_leave
+                on_pointer_down: on_search_mob_down
+                on_pointer_up: on_search_mob_up
                 on_click: on_open_cmd_mob
                 canvas {
                     style: canvas_style
@@ -5192,9 +5372,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             if has_multi_locales {
                 row {
                     node_ref: locale_btn_mob
-                    bind_style: icon_btn_style_mob
+                    bind_style: locale_btn_style_mob
                     role: A11yRole::Button
                     a11y_label: BTN_LOCALE_A11Y.to_string()
+                    on_pointer_enter: on_locale_mob_enter
+                    on_pointer_leave: on_locale_mob_leave
+                    on_pointer_down: on_locale_mob_down
+                    on_pointer_up: on_locale_mob_up
                     on_click: on_toggle_locale_mob
                     canvas {
                         style: canvas_style
@@ -5205,9 +5389,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
             row {
                 node_ref: scheme_btn_mob
-                bind_style: icon_btn_style_mob
+                bind_style: scheme_btn_style_mob
                 role: A11yRole::Button
                 a11y_label: BTN_SCHEME_A11Y.to_string()
+                on_pointer_enter: on_scheme_mob_enter
+                on_pointer_leave: on_scheme_mob_leave
+                on_pointer_down: on_scheme_mob_down
+                on_pointer_up: on_scheme_mob_up
                 on_click: on_toggle_scheme_mob
                 canvas {
                     style: canvas_style
@@ -5216,9 +5404,13 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 }
             }
             row {
-                bind_style: icon_btn_style_mob
+                bind_style: mode_btn_style_mob
                 role: A11yRole::Button
                 a11y_label: BTN_MODE_A11Y.to_string()
+                on_pointer_enter: on_mode_mob_enter
+                on_pointer_leave: on_mode_mob_leave
+                on_pointer_down: on_mode_mob_down
+                on_pointer_up: on_mode_mob_up
                 on_click: on_toggle_mode_mob
                 canvas {
                     style: canvas_style

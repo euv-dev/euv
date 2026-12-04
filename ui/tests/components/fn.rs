@@ -8938,3 +8938,230 @@ fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
     }
     reset_reactive_runtime();
 }
+
+#[test]
+fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_toc_stretch() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let err_sig: Signal<Option<String>> = Signal::new(Some("Invalid address".to_string()));
+    let val_sig: Signal<String> = Signal::new("bad".to_string());
+    let hover_open: Signal<bool> = Signal::new(false);
+    let sw_sig: Signal<bool> = Signal::new(false);
+    let chk_sig: Signal<bool> = Signal::new(false);
+    let rad_sig: Signal<usize> = Signal::new(0);
+    let col_open: Signal<bool> = Signal::new(false);
+    let cmd_q: Signal<String> = Signal::new(String::new());
+    let cmd_sel: Signal<Option<usize>> = Signal::new(None);
+    let toc_slug: Signal<String> = Signal::new("wrap-heading".to_string());
+    let field_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cmd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let toc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sw_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chk_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let field_out: Rc<Cell<NodeId>> = Rc::clone(&field_cell);
+    let cmd_out: Rc<Cell<NodeId>> = Rc::clone(&cmd_cell);
+    let toc_out: Rc<Cell<NodeId>> = Rc::clone(&toc_cell);
+    let sw_out: Rc<Cell<NodeId>> = Rc::clone(&sw_cell);
+    let chk_out: Rc<Cell<NodeId>> = Rc::clone(&chk_cell);
+    let _: NodeId = app.mount(move || {
+        let input_node: NodeId = view! {
+            EuvInput {
+                value: val_sig
+                placeholder: "email".to_string()
+                tokens: tokens
+            }
+        };
+        let field_node: NodeId = view! {
+            EuvField {
+                label: "Email".to_string()
+                control: input_node
+                error_signal: err_sig
+                tokens: tokens
+            }
+        };
+        let sw_node: NodeId = view! {
+            EuvSwitch {
+                checked: sw_sig
+                label: "Switch".to_string()
+                tokens: tokens
+            }
+        };
+        let chk_node: NodeId = view! {
+            EuvCheckbox {
+                checked: chk_sig
+                label: "Checkbox".to_string()
+                tokens: tokens
+            }
+        };
+        let rad_node: NodeId = view! {
+            EuvRadioGroup {
+                options: vec!["Alpha".to_string(), "Beta".to_string()]
+                selected: rad_sig
+                tokens: tokens
+            }
+        };
+        let col_body: NodeId = view! {
+            text {
+                { "Body" }
+            }
+        };
+        let col_node: NodeId = view! {
+            EuvCollapsible {
+                open: col_open
+                title: "Details".to_string()
+                content: col_body
+                tokens: tokens
+            }
+        };
+        let hover_card_node: NodeId = view! {
+            EuvHoverCard {
+                trigger_label: "@euv".to_string()
+                title: "Euv".to_string()
+                open: hover_open
+                description: "Native UI".to_string()
+                tokens: tokens
+            }
+        };
+        let cmd_node: NodeId = view! {
+            EuvCommand {
+                query: cmd_q
+                items: vec!["One".to_string(), "Two".to_string()]
+                selected: cmd_sel
+                tokens: tokens
+            }
+        };
+        let toc_node: NodeId = view! {
+            EuvDocToc {
+                items: vec![EuvDocTocItem::new(
+                    2,
+                    "wrap-heading".to_string(),
+                    "Extremely Long Wrapped Documentation Heading Title For Rail Stretch Verification"
+                    .to_string(),
+                )]
+                active_slug: toc_slug
+                tokens: tokens
+            }
+        };
+        field_out.set(field_node);
+        cmd_out.set(cmd_node);
+        toc_out.set(toc_node);
+        sw_out.set(sw_node);
+        chk_out.set(chk_node);
+        let root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(220.0))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: root_st
+                { field_node }
+                { sw_node }
+                { chk_node }
+                { rad_node }
+                { col_node }
+                { hover_card_node }
+                { cmd_node }
+                { toc_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("frame 1");
+    let field_id: NodeId = field_cell.get();
+    let initial_err_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(field_id);
+            tree.get_node(kids[2])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(initial_err_disp, Display::Flex);
+    let _: bool = err_sig.set(None);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("frame 2");
+    let cleared_err_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(field_id);
+            tree.get_node(kids[2])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(cleared_err_disp, Display::None);
+    let _: bool = hover_open.set(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hover open");
+    assert!(EuvOverlayStack::dismiss_top());
+    assert!(!hover_open.get_untracked());
+    let cmd_id: NodeId = cmd_cell.get();
+    let cmd_stops_scroll: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_stop: bool = false;
+            let mut stack: Vec<NodeId> = vec![cmd_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if node.style_ref().paint_ref().get_stop_scroll_propagation() {
+                        found_stop = true;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            found_stop
+        },
+        true,
+    );
+    assert!(!cmd_stops_scroll);
+    let toc_id: NodeId = toc_cell.get();
+    let (bar_h, lbl_h, row_align, bar_align): (f32, f32, AlignItems, AlignSelf) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(toc_id);
+                let first_row: NodeId = kids[1];
+                let row_kids: Vec<NodeId> = tree.children_vec(first_row);
+                let bar_r: Rect = tree.node_screen_bounds(row_kids[0]).unwrap();
+                let txt_r: Rect = tree.node_screen_bounds(row_kids[1]).unwrap();
+                let row_a: AlignItems = tree
+                    .get_node(first_row)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_align_items();
+                let bar_a: AlignSelf = tree
+                    .get_node(row_kids[0])
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_align_self();
+                (bar_r.get_height(), txt_r.get_height(), row_a, bar_a)
+            },
+            (0.0, 0.0, AlignItems::Center, AlignSelf::Auto),
+        );
+    assert_eq!(row_align, AlignItems::Stretch);
+    assert_eq!(bar_align, AlignSelf::Stretch);
+    assert!(bar_h >= 14.0);
+    assert!(bar_h >= lbl_h - 2.0);
+    let sw_id: NodeId = sw_cell.get();
+    let chk_id: NodeId = chk_cell.get();
+    let (sw_hov, chk_hov): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(sw_id).unwrap().hover_paint().is_some(),
+                tree.get_node(chk_id).unwrap().hover_paint().is_some(),
+            )
+        },
+        (false, false),
+    );
+    assert!(sw_hov);
+    assert!(chk_hov);
+    reset_reactive_runtime();
+}

@@ -466,13 +466,28 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
             Overflow::Hidden
         }
     };
+    let grad_caption_box_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live.get_palette();
+        let lg: ThemeGeometry = live.get_geometry();
+        style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Gap(SPACE_XS)
+            Background(lp.get_card().with_alpha(236))
+            Border::new(lg.get_border_width(), lp.get_border())
+            Radius(lg.get_radius_sm())
+            Overflow::Hidden
+        }
+    };
     let grad_title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
             Width(Length::Percent(100.0))
             FontSize(14.0)
             FontWeight::Bold
-            TextColor(live.get_palette().get_primary_foreground())
+            TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
         }
     };
     let grad_meta_style = move || -> Style {
@@ -481,7 +496,7 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
             Width(Length::Percent(100.0))
             FontSize(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_primary_foreground())
+            TextColor(live.get_palette().get_muted_foreground())
         }
     };
     let grad_meta = move || -> String {
@@ -495,13 +510,16 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
             subtitle: RENDER_GRADIENT_CARD_SUB
             view {
                 bind_style: grad_box_style
-                text {
-                    bind_style: grad_title_style
-                    { RENDER_GRADIENT_SAMPLE_TITLE }
-                }
-                text {
-                    bind_style: grad_meta_style
-                    { grad_meta }
+                column {
+                    bind_style: grad_caption_box_style
+                    text {
+                        bind_style: grad_title_style
+                        { RENDER_GRADIENT_SAMPLE_TITLE }
+                    }
+                    text {
+                        bind_style: grad_meta_style
+                        { grad_meta }
+                    }
                 }
             }
         }

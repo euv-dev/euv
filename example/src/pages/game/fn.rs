@@ -97,6 +97,21 @@ pub(crate) fn mount_game_fullscreen_enter_button(
 ) -> NodeId {
     let label_text: String = label.to_string();
     let label_a11y: String = label.to_string();
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let pressed_sig: Signal<bool> = Signal::new(false);
+    let on_enter = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(true);
+    };
+    let on_leave = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
+    let on_down = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(true);
+    };
+    let on_up = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
     let on_open_fs = move |_: &UiEvent| {
         let _: bool = open.set_if_changed(true);
     };
@@ -105,6 +120,12 @@ pub(crate) fn mount_game_fullscreen_enter_button(
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let is_open: bool = open.get();
+        let surface: SurfaceColors = live_p.interaction_colors(
+            InteractionRole::SolidPrimary,
+            false,
+            hovered_sig.get(),
+            pressed_sig.get(),
+        );
         style! {
             if is_open {
                 Display::None
@@ -120,8 +141,8 @@ pub(crate) fn mount_game_fullscreen_enter_button(
             JustifyContent::Center
             AlignItems::Center
             Radius(live_g.get_radius_md())
-            Background(live_p.get_primary())
-            Border::new(live_g.get_border_width(), live_p.get_primary())
+            Background(surface.get_bg())
+            Border::new(live_g.get_border_width(), surface.get_border())
             CursorIcon::Pointer
             PointerEvents::Auto
             StopEventPropagation(true)
@@ -130,20 +151,22 @@ pub(crate) fn mount_game_fullscreen_enter_button(
     };
     let text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
+        let surface: SurfaceColors = live.get_palette().surface(SurfaceRole::Primary);
         style! {
             FontSize(12.0)
             FontWeight::SemiBold
-            TextColor(live.get_palette().get_primary_foreground())
+            TextColor(surface.get_fg())
             TextOverflow::Clip
         }
     };
     let paint_enter_icon = move |bounds: Rect, display_list: &mut DisplayList| {
         let live: ThemeTokens = live_tokens_untracked(tokens);
+        let surface: SurfaceColors = live.get_palette().surface(SurfaceRole::Primary);
         draw_euv_icon(
             EuvIconName::Maximize,
             bounds,
             display_list,
-            live.get_palette().get_primary_foreground(),
+            surface.get_fg(),
         );
     };
     let icon_style: Style = style! {
@@ -155,6 +178,10 @@ pub(crate) fn mount_game_fullscreen_enter_button(
             bind_style: btn_style
             role: A11yRole::Button
             a11y_label: label_a11y
+            on_pointer_enter: on_enter
+            on_pointer_leave: on_leave
+            on_pointer_down: on_down
+            on_pointer_up: on_up
             on_click: on_open_fs
             canvas {
                 caching: CanvasCaching::RetainedStatic
@@ -216,11 +243,32 @@ pub(crate) fn mount_game_fullscreen_portal(
             dark_tok.get_palette().get_foreground(),
         );
     };
+    let exit_hov: Signal<bool> = Signal::new(false);
+    let exit_press: Signal<bool> = Signal::new(false);
+    let on_exit_enter = move |_: &UiEvent| {
+        let _: bool = exit_hov.set_if_changed(true);
+    };
+    let on_exit_leave = move |_: &UiEvent| {
+        let _: bool = exit_hov.set_if_changed(false);
+        let _: bool = exit_press.set_if_changed(false);
+    };
+    let on_exit_down = move |_: &UiEvent| {
+        let _: bool = exit_press.set_if_changed(true);
+    };
+    let on_exit_up = move |_: &UiEvent| {
+        let _: bool = exit_press.set_if_changed(false);
+    };
     let exit_btn_style = move || -> Style {
         let dark_tok: ThemeTokens =
             ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
         let dark_p: ThemePalette = dark_tok.get_palette();
         let dark_g: ThemeGeometry = dark_tok.get_geometry();
+        let surface: SurfaceColors = dark_p.interaction_colors(
+            InteractionRole::OutlineSurface,
+            false,
+            exit_hov.get(),
+            exit_press.get(),
+        );
         let fs_lay: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
@@ -233,8 +281,8 @@ pub(crate) fn mount_game_fullscreen_portal(
             JustifyContent::Center
             AlignItems::Center
             Radius(FS_PILL_RADIUS)
-            Background(dark_p.get_card().with_alpha(232))
-            Border::new(dark_g.get_border_width(), dark_p.get_border())
+            Background(surface.get_bg().with_alpha(232))
+            Border::new(dark_g.get_border_width(), surface.get_border())
             CursorIcon::Pointer
             PointerEvents::Auto
             StopEventPropagation(true)
@@ -271,6 +319,10 @@ pub(crate) fn mount_game_fullscreen_portal(
                 bind_style: exit_btn_style
                 role: A11yRole::Button
                 a11y_label: BTN_EXIT_FULLSCREEN.to_string()
+                on_pointer_enter: on_exit_enter
+                on_pointer_leave: on_exit_leave
+                on_pointer_down: on_exit_down
+                on_pointer_up: on_exit_up
                 on_click: on_exit
                 canvas {
                     caching: CanvasCaching::RetainedStatic
@@ -305,6 +357,11 @@ pub(crate) fn mount_game_fullscreen_portal(
             handle.with_write(
                 |tree: &mut SceneTree| {
                     tree.cancel_subtree_transitions(portal);
+                    if !is_open {
+                        tree.clear_subtree_hover(portal);
+                        let _: bool = exit_hov.set_if_changed(false);
+                        let _: bool = exit_press.set_if_changed(false);
+                    }
                     if let Some(item_count) = tree.get_node_mut(inline_viewport) {
                         let mut computed_style: Style = item_count.get_style();
                         computed_style.get_mut_layout().set_display(if is_open {

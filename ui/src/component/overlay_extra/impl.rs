@@ -2102,14 +2102,27 @@ impl EuvDropdown {
                     |tree: &mut SceneTree| {
                         if theme_changed {
                             if let Some(item_count) = tree.get_node_mut(trigger_node) {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_paint()
+                                let trig_hover_bg: Color = live_p
+                                    .interaction_colors(
+                                        InteractionRole::OutlineSurface,
+                                        false,
+                                        true,
+                                        false,
+                                    )
+                                    .get_bg();
+                                let paint: &mut PaintStyle =
+                                    item_count.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint
                                     .set_background(Some(live_bg.get_bg()))
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         live_bg.get_border(),
                                     ));
+                                let mut hover_paint: PaintStyle = *paint;
+                                let _: &mut PaintStyle =
+                                    hover_paint.set_background(Some(trig_hover_bg));
+                                let _: &mut SceneNode =
+                                    item_count.set_hover_style(Some(hover_paint));
                                 tree.mark_dirty(trigger_node, DIRTY_PAINT);
                             }
                             if let Some(node_entry) = tree.get_node_mut(trigger_label) {
@@ -2249,6 +2262,7 @@ impl EuvDropdown {
                                 })
                                 .unwrap_or((1.0, 0.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(menu);
+                            tree.clear_subtree_hover(menu);
                             if let Some(item_count_alt) = tree.get_node_mut(menu) {
                                 item_count_alt
                                     .get_mut_style()
@@ -2275,8 +2289,16 @@ impl EuvDropdown {
                 }
             })
         });
+        let init_trig_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+            .get_bg();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if let Some(trig_node) = tree.get_node_mut(trigger_node) {
+                    let mut hover_paint: PaintStyle = trig_node.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(init_trig_hover_bg));
+                    let _: &mut SceneNode = trig_node.set_hover_style(Some(hover_paint));
+                }
                 mark_theme_owned(tree, owned_item_nodes.as_slice());
                 if has_live_theme {
                     mark_theme_owned(tree, &[trigger_node, trigger_label, menu]);
@@ -3843,6 +3865,7 @@ impl EuvWebViewSheet {
                                         .get_mut_paint()
                                         .set_pointer_events(PointerEvents::None);
                                 }
+                                tree.clear_subtree_hover(scrim_node);
                                 tree.set_active_webview_node(None);
                                 return true;
                             }
@@ -3895,6 +3918,7 @@ impl EuvWebViewSheet {
                                         .set_opacity(0.0)
                                         .set_transform(Transform2D::default());
                                 }
+                                tree.clear_subtree_hover(scrim_node);
                                 tree.set_active_webview_node(None);
                                 let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(scrim_node, dirty_layout | DIRTY_PAINT);

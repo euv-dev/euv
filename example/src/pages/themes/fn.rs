@@ -298,6 +298,21 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         .iter()
         .copied()
         .map(|scheme: DesignScheme| {
+            let hovered_sig: Signal<bool> = Signal::new(false);
+            let pressed_sig: Signal<bool> = Signal::new(false);
+            let on_enter = move |_: &UiEvent| {
+                let _: bool = hovered_sig.set_if_changed(true);
+            };
+            let on_leave = move |_: &UiEvent| {
+                let _: bool = hovered_sig.set_if_changed(false);
+                let _: bool = pressed_sig.set_if_changed(false);
+            };
+            let on_down = move |_: &UiEvent| {
+                let _: bool = pressed_sig.set_if_changed(true);
+            };
+            let on_up = move |_: &UiEvent| {
+                let _: bool = pressed_sig.set_if_changed(false);
+            };
             let on_pick = move |_: &UiEvent| {
                 let _: bool = scheme_sig.set_if_changed(scheme);
             };
@@ -306,16 +321,13 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 let live_p: ThemePalette = live.get_palette();
                 let live_g: ThemeGeometry = live.get_geometry();
                 let active: bool = scheme_sig.get() == scheme;
-                let bg: Color = if active {
-                    live_p.get_primary()
+                let role: InteractionRole = if active {
+                    InteractionRole::SolidPrimary
                 } else {
-                    live_p.get_background()
+                    InteractionRole::OutlineSurface
                 };
-                let border: Color = if active {
-                    live_p.get_primary()
-                } else {
-                    live_p.get_border()
-                };
+                let surface: SurfaceColors =
+                    live_p.interaction_colors(role, active, hovered_sig.get(), pressed_sig.get());
                 style! {
                     FlexDirection::Row
                     Width(Length::Percent(100.0))
@@ -324,8 +336,8 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     AlignItems::Center
                     Gap(SPACE_SM)
                     Overflow::Hidden
-                    Background(bg)
-                    Border::new(live_g.get_border_width(), border)
+                    Background(surface.get_bg())
+                    Border::new(live_g.get_border_width(), surface.get_border())
                     Radius(live_g.get_radius_md())
                     CursorIcon::Pointer
                 }
@@ -333,13 +345,24 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let dot_style = move || -> Style {
                 let mode: ThemeMode = mode_sig.get();
                 let preview: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
-                let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+                let live_tok: ThemeTokens = use_live_tokens(tokens);
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let active: bool = scheme_sig.get() == scheme;
+                let border_c: Color = if active {
+                    live_p
+                        .surface(SurfaceRole::Primary)
+                        .get_fg()
+                        .with_alpha(180)
+                } else {
+                    live_p.get_border()
+                };
                 style! {
                     Width(Length::Px(10.0))
                     Height(Length::Px(10.0))
                     FlexShrink(0.0)
                     Background(preview.get_primary())
-                    Border::new(1.0, live_p.get_border())
+                    Border::new(live_g.get_border_width(), border_c)
                     Radius(THEMES_PILL_RADIUS)
                 }
             };
@@ -347,33 +370,40 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 let live: ThemeTokens = use_live_tokens(tokens);
                 let live_p: ThemePalette = live.get_palette();
                 let active: bool = scheme_sig.get() == scheme;
-                let fg: Color = if active {
-                    live_p.get_primary_foreground()
+                let role: InteractionRole = if active {
+                    InteractionRole::SolidPrimary
                 } else {
-                    live_p.get_foreground()
+                    InteractionRole::OutlineSurface
                 };
+                let surface: SurfaceColors = live_p.interaction_colors(role, active, false, false);
                 style! {
                     FlexGrow(1.0)
                     FlexShrink(1.0)
                     MinWidth(Length::Px(0.0))
                     FontSize(12.5)
                     FontWeight::Medium
-                    TextColor(fg)
+                    TextColor(surface.get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
             };
+            let scheme_label: String = scheme.as_str().to_string();
             view! {
                 row {
                     bind_style: btn_style
                     role: A11yRole::Button
+                    a11y_label: scheme_label.clone()
+                    on_pointer_enter: on_enter
+                    on_pointer_leave: on_leave
+                    on_pointer_down: on_down
+                    on_pointer_up: on_up
                     on_click: on_pick
                     view {
                         bind_style: dot_style
                     }
                     text {
                         bind_style: lbl_style
-                        { scheme.as_str().to_string() }
+                        { scheme_label }
                     }
                 }
             }

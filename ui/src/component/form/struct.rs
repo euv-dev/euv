@@ -37,6 +37,11 @@ pub struct EuvField {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) error: String,
+    /// Optional reactive validation error signal (`None` or empty hides the caption).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) error_signal: Option<Signal<Option<String>>>,
     /// Mounted input/select control node.
     #[get(type(copy))]
     pub(crate) control: NodeId,

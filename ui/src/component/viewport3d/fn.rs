@@ -1189,7 +1189,6 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
     let palette: ThemePalette = live.get_palette();
-    let geometry: ThemeGeometry = live.get_geometry();
     let meta_text = move || -> String {
         let Some(sig) = scene_summary else {
             return VIEWPORT3D_EMPTY_SCENE.to_string();
@@ -1266,16 +1265,24 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             }
             notify_frame_needed();
         };
+        let col_hovered: Signal<bool> = Signal::new(false);
+        let on_col_enter = move |_: &UiEvent| {
+            let _: bool = col_hovered.set_if_changed(true);
+        };
+        let on_col_leave = move |_: &UiEvent| {
+            let _: bool = col_hovered.set_if_changed(false);
+        };
         let col_row_style = move || -> Style {
             let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
             let is_vis: bool = vis_sig.get();
             let surface: SurfaceColors = cur_tok.get_palette().interaction_colors(
                 InteractionRole::SecondarySurface,
                 is_vis,
-                false,
+                col_hovered.get(),
                 false,
             );
             style! {
+                FlexDirection::Row
                 Width(Length::Percent(100.0))
                 Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                 Radius(cur_tok.get_geometry().get_radius_sm())
@@ -1311,6 +1318,8 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 bind_style: col_row_style
                 role: A11yRole::Button
                 a11y_label: col_name
+                on_pointer_enter: on_col_enter
+                on_pointer_leave: on_col_leave
                 on_click: on_toggle_col
                 text {
                     bind_style: col_label_style
@@ -1345,21 +1354,30 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 cb(node_index);
             }
         };
+        let row_hovered: Signal<bool> = Signal::new(false);
+        let on_row_enter = move |_: &UiEvent| {
+            let _: bool = row_hovered.set_if_changed(true);
+        };
+        let on_row_leave = move |_: &UiEvent| {
+            let _: bool = row_hovered.set_if_changed(false);
+        };
         let row_style = move || -> Style {
             let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
+            let cur_geo: ThemeGeometry = cur_tok.get_geometry();
             let is_selected: bool = selected_node.get() == Some(node_index);
             let surface: SurfaceColors = cur_tok.get_palette().interaction_colors(
                 InteractionRole::SecondarySurface,
                 is_selected,
-                false,
+                row_hovered.get(),
                 false,
             );
             style! {
+                FlexDirection::Row
                 Width(Length::Percent(100.0))
                 Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, indent_px))
-                Radius(geometry.get_radius_sm())
+                Radius(cur_geo.get_radius_sm())
                 Background(surface.get_bg())
-                Border::new(geometry.get_border_width(), surface.get_border())
+                Border::new(cur_geo.get_border_width(), surface.get_border())
                 CursorIcon::Pointer
                 Overflow::Hidden
             }
@@ -1385,6 +1403,8 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 bind_style: row_style
                 role: A11yRole::Button
                 a11y_label: label_text.clone()
+                on_pointer_enter: on_row_enter
+                on_pointer_leave: on_row_leave
                 on_click: on_pick
                 text {
                     bind_style: label_style

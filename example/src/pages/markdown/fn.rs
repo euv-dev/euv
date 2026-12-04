@@ -406,6 +406,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .map(|slot: usize| {
             let swatch_style = move || -> Style {
                 let live_eva: CodeThemePalette = CodeThemePalette::resolve(theme_mode_sig.get());
+                let live_g: ThemeGeometry = use_live_tokens(tokens).get_geometry();
                 let col: Color = match slot {
                     0 => live_eva.get_background(),
                     1 => live_eva.get_keyword(),
@@ -415,11 +416,11 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     _ => live_eva.get_property(),
                 };
                 style! {
-                    Width(Length::Px(22.0))
-                    Height(Length::Px(22.0))
-                    Radius(6.0)
+                    Width(Length::Px(24.0))
+                    Height(Length::Px(24.0))
+                    Radius(live_g.get_radius_sm())
                     Background(col)
-                    Border::new(1.0, live_eva.get_border())
+                    Border::new(live_g.get_border_width(), live_eva.get_border())
                 }
             };
             view! {
