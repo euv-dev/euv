@@ -1298,6 +1298,21 @@ pub(crate) fn macos_wait_next_event(
     windows: &HashMap<WindowId, MacOsWindowRecord>,
     out_events: &mut Vec<WindowEvent>,
 ) {
+    macos_wait_next_event_timeout(windows, out_events, None);
+}
+
+/// Blocks inside `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]` until an OS event arrives or `timeout_ms` elapses.
+///
+/// # Arguments
+///
+/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut Vec<WindowEvent>` - Output event queue receiving the waking event.
+/// - `Option<u32>` - Optional wait timeout in milliseconds (`None` blocks until `distantFuture`).
+pub(crate) fn macos_wait_next_event_timeout(
+    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+    timeout_ms: Option<u32>,
+) {
     if windows.is_empty() {
         return;
     }
@@ -1307,10 +1322,22 @@ pub(crate) fn macos_wait_next_event(
         return;
     }
     let date_cls: *mut c_void = objc_class(OBJC_CLS_NS_DATE);
-    let distant_future: *mut c_void = objc_send_ptr0(date_cls, objc_sel(OBJC_SEL_DISTANT_FUTURE));
+    let until_date: *mut c_void = match timeout_ms {
+        Some(ms) => {
+            let secs: f64 = f64::from(ms) * 0.001;
+            let date_sel: *mut c_void = objc_sel(OBJC_SEL_DATE_WITH_TIME_INTERVAL_SINCE_NOW);
+            // SAFETY: Invokes `+[NSDate dateWithTimeIntervalSinceNow:]` with finite `NSTimeInterval` (`f64`).
+            unsafe {
+                let date_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) -> *mut c_void =
+                    transmute(objc_msgSend as *const ());
+                date_fn(date_cls, date_sel, secs)
+            }
+        }
+        None => objc_send_ptr0(date_cls, objc_sel(OBJC_SEL_DISTANT_FUTURE)),
+    };
     let mode_ns: *mut c_void = macos_ns_string(NS_DEFAULT_RUN_LOOP_MODE);
     let next_sel: *mut c_void = objc_sel(OBJC_SEL_NEXT_EVENT);
-    // SAFETY: Invokes `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]` blocking on `[NSDate distantFuture]`.
+    // SAFETY: Invokes `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]` blocking up to `until_date`.
     let event: *mut c_void = unsafe {
         let next_fn: unsafe extern "C" fn(
             *mut c_void,
@@ -1320,7 +1347,7 @@ pub(crate) fn macos_wait_next_event(
             *mut c_void,
             i8,
         ) -> *mut c_void = transmute(objc_msgSend as *const ());
-        next_fn(app, next_sel, NS_EVENT_MASK_ANY, distant_future, mode_ns, 1)
+        next_fn(app, next_sel, NS_EVENT_MASK_ANY, until_date, mode_ns, 1)
     };
     if !event.is_null() {
         macos_dispatch_single_event(app, event, windows, out_events);

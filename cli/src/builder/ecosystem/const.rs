@@ -456,7 +456,11 @@ pub(crate) const QUICKAPP_ALLIANCE_PKG_ID: &str = "vip.ltpp.euv.quickapp";
 pub(crate) const QUICKAPP_HUAWEI_PKG_ID: &str = "vip.ltpp.euv.huawei.quickapp";
 /// QuickApp minimum platform version integer.
 pub(crate) const QUICKAPP_MIN_PLATFORM_VERSION: u32 = 1100;
-/// Standard 192px icon dimension used across HarmonyOS, MiniApp, QuickApp, and Watch shells.
+/// High-definition 512px icon dimension used for HarmonyOS/OHOS application bundles.
+pub(crate) const ECOSYSTEM_ICON_SIZE_512: u32 = 512;
+/// High-definition 256px icon dimension used for MiniApp and QuickApp packages.
+pub(crate) const ECOSYSTEM_ICON_SIZE_256: u32 = 256;
+/// Standard 192px icon dimension used across wearable Watch shells.
 pub(crate) const ECOSYSTEM_ICON_SIZE_192: u32 = 192;
 /// Standard 144px icon dimension used for OPPO Watch xxhdpi mipmap.
 pub(crate) const ECOSYSTEM_ICON_SIZE_144: u32 = 144;

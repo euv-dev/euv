@@ -177,6 +177,7 @@ impl Engine3dSignals {
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
+            engine3d_vehicle_idx: Signal::new(0),
         }
     }
 
@@ -521,6 +522,51 @@ impl GameScene for LazyWaterScene {
     }
 }
 
+/// Lazy constructor for `BlenderStudioSignals`.
+impl BlenderStudioSignals {
+    /// Materializes all `/blender` Studio & Massive-Asset Streaming Stress Lab reactive signals on first visit.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized `/blender` signal group.
+    #[must_use]
+    pub(crate) fn create() -> Self {
+        let mut stress_cam: EuvViewport3DCameraState = EuvViewport3DCameraState::default();
+        let _: &mut EuvViewport3DCameraState = stress_cam
+            .set_target(Vec3::new(0.0, 1.2, 0.0))
+            .set_distance(16.0)
+            .set_pitch_rad(-0.36);
+        Self {
+            active_tab: Signal::new(0),
+            preset_idx: Signal::new(0),
+            debug_view_idx: Signal::new(0),
+            debug_view: Signal::new(EuvViewport3DDebugView::LitPbr),
+            camera: Signal::new(EuvViewport3DCameraState::default()),
+            stress_camera: Signal::new(stress_cam),
+            active_camera: Signal::new(None),
+            fullscreen_open: Signal::new(false),
+            stress_fullscreen_open: Signal::new(false),
+            picked_hit: Signal::new(None),
+            selected_node: Signal::new(None),
+            scene_summary: Signal::new(EuvViewport3DSceneSummary::default()),
+            anim_state: Signal::new(EuvViewport3DAnimState::default()),
+            morph_weight: Signal::new(0.25),
+            skinning_dqs: Signal::new(false),
+            mat_metallic: Signal::new(0.88),
+            mat_roughness: Signal::new(0.24),
+            mat_clearcoat: Signal::new(0.35),
+            mat_emissive: Signal::new(0.0),
+            mat_tint_idx: Signal::new(0),
+            col_hero_visible: Signal::new(true),
+            col_props_visible: Signal::new(true),
+            fly_through: Signal::new(false),
+            vram_budget_idx: Signal::new(1),
+            telemetry: Signal::new(BlenderStudioTelemetry::default()),
+            status_line: Signal::new(BLENDER_DEFAULT_STATUS.to_string()),
+        }
+    }
+}
+
 /// Construction, lazy signal accessors, async preloaders, and lifecycle helpers for `ShowcaseState`.
 impl ShowcaseState {
     /// Initializes a minimal-boot `ShowcaseState` using a fresh `DynamicUpdateHub` and synchronous lazy route hydration.
@@ -567,6 +613,15 @@ impl ShowcaseState {
             LazyWaterScene::create_deferred(water_scene_cell.clone(), water_signals.clone());
         let water_host: GameEngineHost = GameEngineHost::new(lazy_water, 1.0 / 60.0);
         water_host.set_paused(true);
+        let blender_runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>> =
+            Rc::new(RefCell::new(None));
+        let blender_signals: Rc<Cell<Option<BlenderStudioSignals>>> = Rc::new(Cell::new(None));
+        let lazy_blender: LazyBlenderStudioScene = LazyBlenderStudioScene::create_deferred(
+            blender_runtime_cell.clone(),
+            blender_signals.clone(),
+        );
+        let blender_host: GameEngineHost = GameEngineHost::new(lazy_blender, 1.0 / 60.0);
+        blender_host.set_paused(true);
         let router: EuvRouter = EuvRouter::new(ROUTE_OVERVIEW)
             .with_default_retention(PageRetention::Freeze)
             .with_dynamic_hub(hub.clone());
@@ -591,6 +646,8 @@ impl ShowcaseState {
             game_host,
             game3d_host,
             water_host,
+            blender_host,
+            blender_runtime_cell,
             water_scene_cell,
             dynamic_hub: hub,
             wasm_registry,
@@ -625,6 +682,7 @@ impl ShowcaseState {
             bg_snap_game2d_running: Rc::new(Cell::new(false)),
             bg_snap_game3d_running: Rc::new(Cell::new(false)),
             bg_snap_water_running: Rc::new(Cell::new(false)),
+            bg_snap_blender_running: Rc::new(Cell::new(false)),
             bg_snap_gif_playing: Rc::new(Cell::new(false)),
             bg_snap_live_playing: Rc::new(Cell::new(false)),
             bg_snap_video_playing: Rc::new(Cell::new(false)),
@@ -648,6 +706,7 @@ impl ShowcaseState {
             stress_signals: Rc::new(Cell::new(None)),
             charts_signals: Rc::new(Cell::new(None)),
             water_signals,
+            blender_signals,
             game_fullscreen_open_cell,
         };
         state.wire_dynamic_hub_actions();
@@ -1270,6 +1329,238 @@ impl ShowcaseState {
             .get_stats()
             .set_if_changed(created.stats());
         created
+    }
+
+    /// Returns the lazily materialized `/blender` signal group, creating it inside `state_scope` on first access.
+    ///
+    /// # Returns
+    ///
+    /// - `BlenderStudioSignals` - Active `/blender` Studio & Stress Lab signal group.
+    #[must_use]
+    pub(crate) fn blender_group(&self) -> BlenderStudioSignals {
+        if let Some(existing) = self.get_blender_signals().get() {
+            return existing;
+        }
+        let created: BlenderStudioSignals =
+            self.get_state_scope().enter(BlenderStudioSignals::create);
+        self.get_blender_signals().set(Some(created));
+        created
+    }
+
+    /// Returns `true` when the `/blender` `BlenderStudioRuntime` has been lazily initialized.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the Blender Studio & Stress Lab runtime is materialized.
+    #[must_use]
+    pub fn has_blender_studio_initialized(&self) -> bool {
+        if let Ok(guard) = self.get_blender_runtime_cell().try_borrow() {
+            guard.is_some()
+        } else {
+            false
+        }
+    }
+
+    /// Lazily initializes `BlenderStudioRuntime` on first `/blender` visit and returns shared viewport handles for Tab 1 and Tab 2.
+    ///
+    /// # Returns
+    ///
+    /// - `BlenderViewportHandles` - Shared studio world, stress world, upload belt, and PBR stats tap.
+    #[must_use]
+    pub fn ensure_blender_studio_ready(&self) -> BlenderViewportHandles {
+        let mut init_sync: Option<(EuvViewport3DSceneSummary, String, BlenderStudioTelemetry)> =
+            None;
+        let handles: BlenderViewportHandles = {
+            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
+                if slot.is_none() {
+                    let created: BlenderStudioRuntime = BlenderStudioRuntime::create();
+                    let summary: EuvViewport3DSceneSummary =
+                        if let Ok(world_guard) = created.get_studio_world().try_borrow() {
+                            EuvViewport3DSceneSummary::from_world(&world_guard)
+                        } else {
+                            EuvViewport3DSceneSummary::default()
+                        };
+                    let prov: String = created.get_provenance_summary().clone();
+                    let tele: BlenderStudioTelemetry = created.get_telemetry();
+                    init_sync = Some((summary, prov, tele));
+                    *slot = Some(created);
+                }
+                if let Some(rt) = slot.as_ref() {
+                    BlenderViewportHandles {
+                        studio_world: Rc::clone(rt.get_studio_world()),
+                        stress_world: Rc::clone(rt.get_stress_world()),
+                        upload_belt: Rc::clone(rt.get_upload_belt()),
+                        last_pbr_stats: Rc::clone(rt.get_last_pbr_stats()),
+                    }
+                } else {
+                    BlenderViewportHandles {
+                        studio_world: Rc::new(RefCell::new(World3D::default())),
+                        stress_world: Rc::new(RefCell::new(World3D::default())),
+                        upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
+                        last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+                    }
+                }
+            } else {
+                BlenderViewportHandles {
+                    studio_world: Rc::new(RefCell::new(World3D::default())),
+                    stress_world: Rc::new(RefCell::new(World3D::default())),
+                    upload_belt: Rc::new(RefCell::new(GpuUploadBelt::default())),
+                    last_pbr_stats: Rc::new(Cell::new(GpuPbrCullStats::default())),
+                }
+            }
+        };
+        if let Some((summary, prov, tele)) = init_sync {
+            let group: BlenderStudioSignals = self.blender_group();
+            let _: bool = group.get_scene_summary().set(summary);
+            let _: bool = group.get_status_line().set_if_changed(prov);
+            let _: bool = group.get_telemetry().set_if_changed(tele);
+        }
+        handles
+    }
+
+    /// Switches Tab 1 (`Blender 3D Studio`) to `preset_idx` and refreshes reactive summary and status signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Target preset index (`0=RiggedMech, 1=PrincipledShowcase, 2=ArchitecturalMultiCam`).
+    pub fn switch_blender_preset(&self, preset_idx: usize) {
+        let _: BlenderViewportHandles = self.ensure_blender_studio_ready();
+        let updated: Option<(EuvViewport3DSceneSummary, String)> = {
+            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
+                slot.as_mut()
+                    .map(|rt: &mut BlenderStudioRuntime| rt.switch_preset(preset_idx))
+            } else {
+                None
+            }
+        };
+        if let Some((summary, provenance)) = updated {
+            let group: BlenderStudioSignals = self.blender_group();
+            let _: bool = group.get_scene_summary().set(summary);
+            let _: bool = group.get_status_line().set_if_changed(provenance);
+            let _: bool = group.get_picked_hit().set_if_changed(None);
+            let _: bool = group.get_selected_node().set_if_changed(None);
+        }
+    }
+
+    /// Updates Tab 2's VRAM budget mode (`0=64MB, 1=256MB, 2=512MB`) and immediately publishes refreshed telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Target VRAM budget mode index (`0..=2`).
+    pub fn set_blender_vram_budget_mode(&self, mode_idx: usize) {
+        let _: BlenderViewportHandles = self.ensure_blender_studio_ready();
+        let tele_opt: Option<BlenderStudioTelemetry> = {
+            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
+                slot.as_mut().map(|rt: &mut BlenderStudioRuntime| {
+                    rt.set_vram_budget_mode(mode_idx);
+                    rt.get_telemetry()
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(tele) = tele_opt {
+            let _: bool = self.blender_group().get_telemetry().set_if_changed(tele);
+        }
+    }
+
+    /// Triggers a full 1,024-texture + 256-mesh `.euvpak` live streaming burst and immediately updates the Telemetry HUD.
+    pub fn trigger_blender_streaming_burst(&self) {
+        let _: BlenderViewportHandles = self.ensure_blender_studio_ready();
+        let tele_opt: Option<BlenderStudioTelemetry> = {
+            if let Ok(mut slot) = self.get_blender_runtime_cell().try_borrow_mut() {
+                slot.as_mut().map(|rt: &mut BlenderStudioRuntime| {
+                    rt.trigger_massive_burst();
+                    rt.get_telemetry()
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(tele) = tele_opt {
+            let _: bool = self.blender_group().get_telemetry().set_if_changed(tele);
+        }
+        notify_frame_needed();
+    }
+
+    /// Returns the `/blender` active tab index signal (`0=Studio, 1=Streaming Stress Lab`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - Active tab index signal.
+    #[must_use]
+    pub fn get_blender_active_tab(&self) -> Signal<usize> {
+        self.blender_group().get_active_tab()
+    }
+
+    /// Returns the `/blender` live streaming & GPU telemetry HUD snapshot signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<BlenderStudioTelemetry>` - Live streaming telemetry snapshot signal.
+    #[must_use]
+    pub fn get_blender_telemetry(&self) -> Signal<BlenderStudioTelemetry> {
+        self.blender_group().get_telemetry()
+    }
+
+    /// Returns the `/blender` latest raycast picking result signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<Option<ScenePickHit3D>>` - Raycast pick hit signal.
+    #[must_use]
+    pub fn get_blender_picked_hit(&self) -> Signal<Option<ScenePickHit3D>> {
+        self.blender_group().get_picked_hit()
+    }
+
+    /// Returns the `/blender` active hardware PBR debug shading view signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<EuvViewport3DDebugView>` - Debug shading view signal.
+    #[must_use]
+    pub fn get_blender_debug_view(&self) -> Signal<EuvViewport3DDebugView> {
+        self.blender_group().get_debug_view()
+    }
+
+    /// Returns the `/blender` Tab 1 fullscreen toggle signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Fullscreen portal visibility signal.
+    #[must_use]
+    pub fn get_blender_fullscreen_open(&self) -> Signal<bool> {
+        self.blender_group().get_fullscreen_open()
+    }
+
+    /// Returns the `/blender` active Tab 1 scene preset selector signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - Scene preset index signal (`0..=2`).
+    #[must_use]
+    pub fn get_blender_preset_idx(&self) -> Signal<usize> {
+        self.blender_group().get_preset_idx()
+    }
+
+    /// Returns the `/blender` Tab 2 VRAM budget mode selector signal (`0=64MB, 1=256MB, 2=512MB`).
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - VRAM budget mode index signal.
+    #[must_use]
+    pub fn get_blender_vram_budget_idx(&self) -> Signal<usize> {
+        self.blender_group().get_vram_budget_idx()
+    }
+
+    /// Returns the `/blender` Tab 2 camera fly-through prefetcher toggle signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Camera fly-through toggle signal.
+    #[must_use]
+    pub fn get_blender_fly_through(&self) -> Signal<bool> {
+        self.blender_group().get_fly_through()
     }
 
     /// Returns the `/water` liquid fill percentage signal (`25.0..=80.0`).
@@ -2134,6 +2425,20 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_engine3d_fullscreen_open(&self) -> Signal<bool> {
         self.engine3d_group().get_engine3d_fullscreen_open()
+    }
+
+    /// Returns the `/game3d` hero supercar selection index signal (`0=Aventador V12, 1=Shelby Cobra`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - Active hero supercar selection index signal handle.
+    #[must_use]
+    pub fn get_engine3d_vehicle_idx(&self) -> Signal<usize> {
+        self.engine3d_group().get_engine3d_vehicle_idx()
     }
 
     /// Resumes `host` from a paused state while clearing any stale input edges latched while offscreen or frozen.
@@ -3947,6 +4252,9 @@ impl ShowcaseState {
         let water_running: bool = !self.get_water_host().is_paused();
         self.get_bg_snap_water_running().set(water_running);
         self.get_water_host().set_paused(true);
+        let blender_running: bool = !self.get_blender_host().is_paused();
+        self.get_bg_snap_blender_running().set(blender_running);
+        self.get_blender_host().set_paused(true);
         if self.get_media_loaded().get() {
             let gif_playing: bool = self.get_media_gif().get_untracked().get_playing();
             self.get_bg_snap_gif_playing().set(gif_playing);
@@ -4043,6 +4351,9 @@ impl ShowcaseState {
         }
         if self.get_bg_snap_water_running().replace(false) && active_route == ROUTE_WATER {
             Self::resume_game_host(self.get_water_host());
+        }
+        if self.get_bg_snap_blender_running().replace(false) && active_route == ROUTE_BLENDER {
+            Self::resume_game_host(self.get_blender_host());
         }
         if self.get_bg_snap_gif_playing().replace(false) {
             let _: bool = {
@@ -5383,6 +5694,7 @@ impl DemoOpenWorld3DScene {
             frame_fence: 0,
             last_camera_mode: 0,
             last_atmosphere_idx: 0,
+            last_vehicle_idx: 0,
             ticks: 0,
             cached_world_frame: None,
             cached_world_rev: u64::MAX,
@@ -5416,13 +5728,21 @@ impl DemoOpenWorld3DScene {
     ///
     /// - `&Self` - Mutable 3D scene.
     /// - `World3D` - Built Vice Boulevard open-world city.
-    fn install_world(&mut self, world: World3D) {
+    fn install_world(&mut self, mut world: World3D) {
+        let init_vehicle_idx: usize = self
+            .active_signals()
+            .get_engine3d_vehicle_idx()
+            .get_untracked();
+        if init_vehicle_idx == 1 {
+            let _: bool = world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra);
+        }
         let initial_snap: World3DSnapshot =
             World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
         let init_mode: u8 = world.get_camera_mode();
         self.set_world(world);
         self.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
         self.set_last_camera_mode(init_mode);
+        self.set_last_vehicle_idx(init_vehicle_idx);
         self.get_mut_gpu_target().mark_world_dirty();
         self.set_cached_world_frame(None);
         self.set_cached_world_rev(u64::MAX);
@@ -5514,6 +5834,7 @@ impl DemoOpenWorld3DScene {
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
+            engine3d_vehicle_idx: Signal::new(0),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let mut scene: Self = Self::create_lazy_city_deferred(
@@ -5609,6 +5930,23 @@ impl GameScene for DemoOpenWorld3DScene {
                 let next_open: bool = !fs_sig.get_untracked();
                 let _: bool = fs_sig.set_if_changed(next_open);
             }
+            if input.is_key_just_pressed(KeyCode::Character('v'))
+                || input.is_key_just_pressed(KeyCode::Character('V'))
+            {
+                let vehicle_sig: Signal<usize> = signals.get_engine3d_vehicle_idx();
+                let next_vehicle: usize = (vehicle_sig.get_untracked() + 1) % 2;
+                let _: bool = vehicle_sig.set_if_changed(next_vehicle);
+            }
+        }
+        let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
+        if vehicle_idx != self.get_last_vehicle_idx() {
+            let target_style: HeroVehicleStyle = if vehicle_idx == 1 {
+                HeroVehicleStyle::ShelbyCobra
+            } else {
+                HeroVehicleStyle::AventadorV12
+            };
+            let _: bool = self.get_mut_world().set_hero_vehicle_style(target_style);
+            self.set_last_vehicle_idx(vehicle_idx);
         }
         let cam_mode: u8 = signals.get_engine3d_camera_mode().get_untracked();
         let cam_cut: bool = cam_mode != self.get_last_camera_mode();
@@ -5782,7 +6120,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 gpu_mesh_buffer.is_none() || self.get_gpu_mesh_lib_len() != mesh_lib_len
             };
             if needs_mesh_rebuild {
-                let next_rev: u64 = self.get_gpu_mesh_rev().saturating_add(1);
+                let next_rev: u64 = World3D::allocate_gpu_mesh_revision();
                 let (built_buf, built_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
                     self.get_world().build_gpu_mesh_buffer(next_rev);
                 self.set_gpu_mesh_rev(next_rev);

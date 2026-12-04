@@ -1602,3 +1602,630 @@ pub fn build_local_mesh_bvh(mesh: &Mesh3D) -> Bvh3D {
     }
     Bvh3D::build(bvh_tris)
 }
+
+/// Converts a 32-bit IEEE-754 float to a 16-bit IEEE-754 half-precision (`f16`) bit pattern.
+///
+/// # Arguments
+///
+/// - `f32` - Source 32-bit floating-point scalar.
+///
+/// # Returns
+///
+/// - `u16` - Encoded IEEE-754 binary16 bit representation.
+#[must_use]
+pub fn f32_to_f16(val: f32) -> u16 {
+    let bits: u32 = val.to_bits();
+    let sign: u16 = ((bits >> 16) & 0x8000) as u16;
+    let exp: i32 = ((bits >> 23) & 0xff) as i32;
+    let mant: u32 = bits & 0x007f_ffff;
+    if exp == 255 {
+        if mant == 0 {
+            return sign | 0x7c00;
+        }
+        let nan_bits: u16 = sign | 0x7e00;
+        return nan_bits | ((mant >> 13) as u16);
+    }
+    let unbiased: i32 = exp - 127 + 15;
+    if unbiased >= 31 {
+        return sign | 0x7c00;
+    }
+    if unbiased <= 0 {
+        if unbiased < -10 {
+            return sign;
+        }
+        let full_mant: u32 = mant | 0x0080_0000;
+        let shift: u32 = (14 - unbiased) as u32;
+        let half_mant: u32 = (full_mant + (1u32 << (shift - 1))) >> shift;
+        return sign | (half_mant as u16);
+    }
+    let rounded: u32 = mant + 0x0000_1000;
+    if (rounded & 0x0080_0000) != 0 {
+        let next_exp: i32 = unbiased + 1;
+        if next_exp >= 31 {
+            return sign | 0x7c00;
+        }
+        return sign | ((next_exp as u16) << 10);
+    }
+    sign | ((unbiased as u16) << 10) | ((rounded >> 13) as u16)
+}
+
+/// Converts a 16-bit IEEE-754 half-precision (`f16`) bit pattern back to `f32`.
+///
+/// # Arguments
+///
+/// - `u16` - IEEE-754 binary16 bit pattern.
+///
+/// # Returns
+///
+/// - `f32` - Restored 32-bit floating-point scalar.
+#[must_use]
+pub fn f16_to_f32(bits: u16) -> f32 {
+    let sign: u32 = u32::from(bits & 0x8000) << 16;
+    let exp: u32 = u32::from((bits >> 10) & 0x1f);
+    let mant: u32 = u32::from(bits & 0x03ff);
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut m: u32 = mant;
+        let mut e: i32 = -14;
+        while (m & 0x0400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        m &= 0x03ff;
+        let f_exp: u32 = ((e + 127) as u32) << 23;
+        let combined: u32 = sign | f_exp;
+        return f32::from_bits(combined | (m << 13));
+    }
+    if exp == 31 {
+        let f_mant: u32 = if mant == 0 {
+            0
+        } else {
+            (mant << 13) | 0x0040_0000
+        };
+        let inf_bits: u32 = sign | 0x7f80_0000;
+        return f32::from_bits(inf_bits | f_mant);
+    }
+    let f_exp: u32 = (exp + 112) << 23;
+    let combined: u32 = sign | f_exp;
+    f32::from_bits(combined | (mant << 13))
+}
+
+/// Encodes a unit 3D direction vector using 16-bit signed octahedral mapping (`< 0.01 deg` angular error).
+///
+/// # Arguments
+///
+/// - `Vec3` - Unit direction vector (normalized defensively).
+///
+/// # Returns
+///
+/// - `[i16; 2]` - Signed 16-bit octahedral coordinates in `-32767..=32767`.
+#[must_use]
+pub fn encode_octahedral_i16(vec_val: Vec3) -> [i16; 2] {
+    let vx: f64 = f64::from(vec_val.get_x());
+    let vy: f64 = f64::from(vec_val.get_y());
+    let vz: f64 = f64::from(vec_val.get_z());
+    let len: f64 = (vx * vx + vy * vy + vz * vz).sqrt().max(1e-12);
+    let nx: f64 = vx / len;
+    let ny: f64 = vy / len;
+    let nz: f64 = vz / len;
+    let l1: f64 = (nx.abs() + ny.abs() + nz.abs()).max(1e-12);
+    let mut ox: f64 = nx / l1;
+    let mut oy: f64 = ny / l1;
+    if nz < 0.0 {
+        let old_x: f64 = ox;
+        let old_y: f64 = oy;
+        let sx: f64 = if old_x >= 0.0 { 1.0 } else { -1.0 };
+        let sy: f64 = if old_y >= 0.0 { 1.0 } else { -1.0 };
+        ox = (1.0 - old_y.abs()) * sx;
+        oy = (1.0 - old_x.abs()) * sy;
+    }
+    let qx: i16 = (ox.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+    let qy: i16 = (oy.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+    [qx, qy]
+}
+
+/// Decodes a 16-bit signed octahedral pair back into a unit `Vec3`.
+///
+/// # Arguments
+///
+/// - `[i16; 2]` - Signed 16-bit octahedral coordinates.
+///
+/// # Returns
+///
+/// - `Vec3` - Reconstructed unit 3D vector.
+#[must_use]
+pub fn decode_octahedral_i16(oct: [i16; 2]) -> Vec3 {
+    let ox: f64 = (f64::from(oct[0]) / 32_767.0).clamp(-1.0, 1.0);
+    let oy: f64 = (f64::from(oct[1]) / 32_767.0).clamp(-1.0, 1.0);
+    let nz: f64 = 1.0 - ox.abs() - oy.abs();
+    let t: f64 = (-nz).max(0.0);
+    let nx: f64 = ox + if ox >= 0.0 { -t } else { t };
+    let ny: f64 = oy + if oy >= 0.0 { -t } else { t };
+    let len: f64 = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-12);
+    Vec3::new((nx / len) as f32, (ny / len) as f32, (nz / len) as f32)
+}
+
+/// Quantizes a 64-byte `Vertex3D` into an exact 24-byte `QuantizedVertex3D` normalized against `[bounds_min, bounds_max]`.
+///
+/// # Arguments
+///
+/// - `&Vertex3D` - Full-precision source vertex.
+/// - `Vec3` - Owning mesh LOD bounding box minimum corner.
+/// - `Vec3` - Owning mesh LOD bounding box maximum corner.
+///
+/// # Returns
+///
+/// - `QuantizedVertex3D` - Exact 24-byte quantized vertex (`< 1e-4 * extent` position error, `< 0.01 deg` normal error).
+#[must_use]
+pub(crate) fn quantize_euv3d_vertex(
+    vertex: &Vertex3D,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+) -> QuantizedVertex3D {
+    let pos: Vec3 = vertex.get_position();
+    let ext_x: f32 = (bounds_max.get_x() - bounds_min.get_x()).max(1e-6);
+    let ext_y: f32 = (bounds_max.get_y() - bounds_min.get_y()).max(1e-6);
+    let ext_z: f32 = (bounds_max.get_z() - bounds_min.get_z()).max(1e-6);
+    let qx: u16 =
+        (((pos.get_x() - bounds_min.get_x()) / ext_x).clamp(0.0, 1.0) * 65_535.0).round() as u16;
+    let qy: u16 =
+        (((pos.get_y() - bounds_min.get_y()) / ext_y).clamp(0.0, 1.0) * 65_535.0).round() as u16;
+    let qz: u16 =
+        (((pos.get_z() - bounds_min.get_z()) / ext_z).clamp(0.0, 1.0) * 65_535.0).round() as u16;
+    let normal_oct: [i16; 2] = encode_octahedral_i16(vertex.get_normal());
+    let tan: [f32; 4] = vertex.get_tangent();
+    let tangent_oct_sign: [i16; 2] = encode_octahedral_i16(Vec3::new(tan[0], tan[1], tan[2]));
+    let mut pad_flags: u16 = (vertex.get_flags() & 0x00ff) as u16;
+    if tan[3] < 0.0 {
+        pad_flags |= QUANTIZED_FLAG_TANGENT_NEG_W;
+    }
+    let uv0: [f32; 2] = vertex.get_uv0();
+    let uv0_f16: [u16; 2] = [f32_to_f16(uv0[0]), f32_to_f16(uv0[1])];
+    QuantizedVertex3D::new(
+        [qx, qy, qz],
+        pad_flags,
+        normal_oct,
+        tangent_oct_sign,
+        uv0_f16,
+        vertex.get_color0(),
+    )
+}
+
+/// Dequantizes a 24-byte `QuantizedVertex3D` back into a 64-byte `Vertex3D` using `[bounds_min, bounds_max]`.
+///
+/// # Arguments
+///
+/// - `&QuantizedVertex3D` - Quantized 24-byte vertex.
+/// - `Vec3` - Owning mesh LOD bounding box minimum corner.
+/// - `Vec3` - Owning mesh LOD bounding box maximum corner.
+///
+/// # Returns
+///
+/// - `Vertex3D` - Reconstructed vertex.
+#[must_use]
+pub(crate) fn dequantize_euv3d_vertex(
+    qv: &QuantizedVertex3D,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+) -> Vertex3D {
+    let qpos: [u16; 3] = qv.get_pos_q16();
+    let ext_x: f32 = bounds_max.get_x() - bounds_min.get_x();
+    let ext_y: f32 = bounds_max.get_y() - bounds_min.get_y();
+    let ext_z: f32 = bounds_max.get_z() - bounds_min.get_z();
+    let px: f32 = bounds_min.get_x() + (f32::from(qpos[0]) / 65_535.0) * ext_x;
+    let py: f32 = bounds_min.get_y() + (f32::from(qpos[1]) / 65_535.0) * ext_y;
+    let pz: f32 = bounds_min.get_z() + (f32::from(qpos[2]) / 65_535.0) * ext_z;
+    let normal: Vec3 = decode_octahedral_i16(qv.get_normal_oct());
+    let tan_v: Vec3 = decode_octahedral_i16(qv.get_tangent_oct_sign());
+    let pad_flags: u16 = qv.get_pad_flags();
+    let handedness: f32 = if (pad_flags & QUANTIZED_FLAG_TANGENT_NEG_W) != 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let uv0_raw: [u16; 2] = qv.get_uv0_f16();
+    let uv0: [f32; 2] = [f16_to_f32(uv0_raw[0]), f16_to_f32(uv0_raw[1])];
+    Vertex3D {
+        position: Vec3::new(px, py, pz),
+        normal,
+        tangent: [tan_v.get_x(), tan_v.get_y(), tan_v.get_z(), handedness],
+        uv0,
+        uv1: [0.0, 0.0],
+        color0: qv.get_color0_rgba8(),
+        flags: u32::from(pad_flags & 0x00ff),
+    }
+}
+
+/// Quantizes a 48-byte `MeshSkinInfluence3D` into an exact 16-byte `QuantizedSkinVertex3D`.
+///
+/// # Arguments
+///
+/// - `&MeshSkinInfluence3D` - Full-precision skeletal skin weights.
+///
+/// # Returns
+///
+/// - `QuantizedSkinVertex3D` - Exact 16-byte quantized skinning vertex sidecar.
+#[must_use]
+pub(crate) fn quantize_euv3d_skin_vertex(skin: &MeshSkinInfluence3D) -> QuantizedSkinVertex3D {
+    let w_in: [f32; 4] = skin.get_weights_0();
+    let sum: f32 = w_in[0].max(0.0) + w_in[1].max(0.0) + w_in[2].max(0.0) + w_in[3].max(0.0);
+    let mut weights_u8: [u8; 4] = [0; 4];
+    if sum > 1e-6 {
+        let mut total_u16: u16 = 0;
+        let mut max_lane: usize = 0;
+        for lane in 0..4 {
+            let scaled: u8 = ((w_in[lane].max(0.0) / sum).clamp(0.0, 1.0) * 255.0).round() as u8;
+            weights_u8[lane] = scaled;
+            total_u16 += u16::from(scaled);
+            if weights_u8[lane] > weights_u8[max_lane] {
+                max_lane = lane;
+            }
+        }
+        if total_u16 != 255 {
+            let diff: i32 = 255 - i32::from(total_u16);
+            weights_u8[max_lane] = (i32::from(weights_u8[max_lane]) + diff).clamp(0, 255) as u8;
+        }
+    }
+    QuantizedSkinVertex3D::new(skin.get_joints_0(), weights_u8, 0)
+}
+
+/// Dequantizes a 16-byte `QuantizedSkinVertex3D` back into a `MeshSkinInfluence3D`.
+///
+/// # Arguments
+///
+/// - `&QuantizedSkinVertex3D` - Quantized 16-byte skinning vertex sidecar.
+///
+/// # Returns
+///
+/// - `MeshSkinInfluence3D` - Restored skeletal skin weights.
+#[must_use]
+pub(crate) fn dequantize_euv3d_skin_vertex(qs: &QuantizedSkinVertex3D) -> MeshSkinInfluence3D {
+    let w_u8: [u8; 4] = qs.get_weights_u8();
+    let weights_0: [f32; 4] = [
+        f32::from(w_u8[0]) / 255.0,
+        f32::from(w_u8[1]) / 255.0,
+        f32::from(w_u8[2]) / 255.0,
+        f32::from(w_u8[3]) / 255.0,
+    ];
+    MeshSkinInfluence3D::new(qs.get_joints(), weights_0, [0; 4], [0.0; 4])
+}
+
+/// Serializes one 24-byte `QuantizedVertex3D` in deterministic little-endian wire layout.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination quantized vertex buffer.
+/// - `&QuantizedVertex3D` - Quantized vertex to append.
+pub(crate) fn push_quantized_vertex_bytes(dst: &mut Vec<u8>, qv: &QuantizedVertex3D) {
+    let pos: [u16; 3] = qv.get_pos_q16();
+    dst.extend_from_slice(&pos[0].to_le_bytes());
+    dst.extend_from_slice(&pos[1].to_le_bytes());
+    dst.extend_from_slice(&pos[2].to_le_bytes());
+    dst.extend_from_slice(&qv.get_pad_flags().to_le_bytes());
+    let norm: [i16; 2] = qv.get_normal_oct();
+    dst.extend_from_slice(&norm[0].to_le_bytes());
+    dst.extend_from_slice(&norm[1].to_le_bytes());
+    let tan: [i16; 2] = qv.get_tangent_oct_sign();
+    dst.extend_from_slice(&tan[0].to_le_bytes());
+    dst.extend_from_slice(&tan[1].to_le_bytes());
+    let uv0: [u16; 2] = qv.get_uv0_f16();
+    dst.extend_from_slice(&uv0[0].to_le_bytes());
+    dst.extend_from_slice(&uv0[1].to_le_bytes());
+    dst.extend_from_slice(&qv.get_color0_rgba8());
+}
+
+/// Deserializes one 24-byte `QuantizedVertex3D` from `bytes` at `offset`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Quantized vertex section bytes.
+/// - `usize` - Starting byte offset.
+///
+/// # Returns
+///
+/// - `Result<QuantizedVertex3D, String>` - Decoded 24-byte vertex or truncation error.
+pub(crate) fn read_quantized_vertex_bytes(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<QuantizedVertex3D, String> {
+    if offset + EUV3D_V2_VERTEX_STRIDE_BYTES > bytes.len() {
+        return Err(ERR_EUV3D_TRUNCATED_BLOB.to_string());
+    }
+    let pos_q16: [u16; 3] = [
+        read_u16_le(bytes, offset)?,
+        read_u16_le(bytes, offset + 2)?,
+        read_u16_le(bytes, offset + 4)?,
+    ];
+    let pad_flags: u16 = read_u16_le(bytes, offset + 6)?;
+    let normal_oct: [i16; 2] = [
+        read_u16_le(bytes, offset + 8)? as i16,
+        read_u16_le(bytes, offset + 10)? as i16,
+    ];
+    let tangent_oct_sign: [i16; 2] = [
+        read_u16_le(bytes, offset + 12)? as i16,
+        read_u16_le(bytes, offset + 14)? as i16,
+    ];
+    let uv0_f16: [u16; 2] = [
+        read_u16_le(bytes, offset + 16)?,
+        read_u16_le(bytes, offset + 18)?,
+    ];
+    let color0_rgba8: [u8; 4] = [
+        bytes[offset + 20],
+        bytes[offset + 21],
+        bytes[offset + 22],
+        bytes[offset + 23],
+    ];
+    Ok(QuantizedVertex3D::new(
+        pos_q16,
+        pad_flags,
+        normal_oct,
+        tangent_oct_sign,
+        uv0_f16,
+        color0_rgba8,
+    ))
+}
+
+/// Serializes one 16-byte `QuantizedSkinVertex3D` in little-endian layout.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination quantized skin buffer.
+/// - `&QuantizedSkinVertex3D` - Quantized skin record to append.
+pub(crate) fn push_quantized_skin_bytes(dst: &mut Vec<u8>, qs: &QuantizedSkinVertex3D) {
+    for j in qs.get_joints() {
+        dst.extend_from_slice(&j.to_le_bytes());
+    }
+    dst.extend_from_slice(&qs.get_weights_u8());
+    dst.extend_from_slice(&qs.get_extra_offset().to_le_bytes());
+}
+
+/// Deserializes one 16-byte `QuantizedSkinVertex3D` from `bytes` at `offset`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Quantized skin section bytes.
+/// - `usize` - Starting byte offset.
+///
+/// # Returns
+///
+/// - `Result<QuantizedSkinVertex3D, String>` - Decoded 16-byte skin record or truncation error.
+pub(crate) fn read_quantized_skin_bytes(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<QuantizedSkinVertex3D, String> {
+    if offset + EUV3D_V2_SKIN_STRIDE_BYTES > bytes.len() {
+        return Err(ERR_EUV3D_TRUNCATED_BLOB.to_string());
+    }
+    let joints: [u16; 4] = [
+        read_u16_le(bytes, offset)?,
+        read_u16_le(bytes, offset + 2)?,
+        read_u16_le(bytes, offset + 4)?,
+        read_u16_le(bytes, offset + 6)?,
+    ];
+    let weights_u8: [u8; 4] = [
+        bytes[offset + 8],
+        bytes[offset + 9],
+        bytes[offset + 10],
+        bytes[offset + 11],
+    ];
+    let extra_offset: u32 = read_u32_le(bytes, offset + 12)?;
+    Ok(QuantizedSkinVertex3D::new(joints, weights_u8, extra_offset))
+}
+
+/// Serializes one 64-byte `QuantizedMeshlet3D` descriptor in little-endian layout.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination quantized meshlet buffer.
+/// - `&QuantizedMeshlet3D` - Cache-line meshlet descriptor to append.
+pub(crate) fn push_quantized_meshlet_bytes(dst: &mut Vec<u8>, qm: &QuantizedMeshlet3D) {
+    dst.extend_from_slice(&qm.get_first_tri().to_le_bytes());
+    dst.extend_from_slice(&qm.get_tri_count().to_le_bytes());
+    for v in qm.get_bounds_min() {
+        dst.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in qm.get_bounds_max() {
+        dst.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in qm.get_sphere_center() {
+        dst.extend_from_slice(&v.to_le_bytes());
+    }
+    dst.extend_from_slice(&qm.get_sphere_radius().to_le_bytes());
+    for v in qm.get_cone_apex() {
+        dst.extend_from_slice(&v.to_le_bytes());
+    }
+    for a in qm.get_cone_axis_s8() {
+        dst.push(a as u8);
+    }
+    dst.push(qm.get_cone_cutoff_s8() as u8);
+}
+
+/// Deserializes one 64-byte `QuantizedMeshlet3D` from `bytes` at `offset`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Quantized meshlet section slice.
+/// - `usize` - Starting byte offset.
+///
+/// # Returns
+///
+/// - `Result<QuantizedMeshlet3D, String>` - Decoded 64-byte meshlet descriptor or truncation error.
+pub(crate) fn read_quantized_meshlet_bytes(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<QuantizedMeshlet3D, String> {
+    if offset + EUV3D_V2_MESHLET_STRIDE_BYTES > bytes.len() {
+        return Err(ERR_EUV3D_TRUNCATED_BLOB.to_string());
+    }
+    let first_tri: u32 = read_u32_le(bytes, offset)?;
+    let tri_count: u32 = read_u32_le(bytes, offset + 4)?;
+    let bounds_min: [f32; 3] = [
+        read_f32_le(bytes, offset + 8)?,
+        read_f32_le(bytes, offset + 12)?,
+        read_f32_le(bytes, offset + 16)?,
+    ];
+    let bounds_max: [f32; 3] = [
+        read_f32_le(bytes, offset + 20)?,
+        read_f32_le(bytes, offset + 24)?,
+        read_f32_le(bytes, offset + 28)?,
+    ];
+    let sphere_center: [f32; 3] = [
+        read_f32_le(bytes, offset + 32)?,
+        read_f32_le(bytes, offset + 36)?,
+        read_f32_le(bytes, offset + 40)?,
+    ];
+    let sphere_radius: f32 = read_f32_le(bytes, offset + 44)?;
+    let cone_apex: [f32; 3] = [
+        read_f32_le(bytes, offset + 48)?,
+        read_f32_le(bytes, offset + 52)?,
+        read_f32_le(bytes, offset + 56)?,
+    ];
+    let cone_axis_s8: [i8; 3] = [
+        bytes[offset + 60] as i8,
+        bytes[offset + 61] as i8,
+        bytes[offset + 62] as i8,
+    ];
+    let cone_cutoff_s8: i8 = bytes[offset + 63] as i8;
+    Ok(QuantizedMeshlet3D {
+        first_tri,
+        tri_count,
+        bounds_min,
+        bounds_max,
+        sphere_center,
+        sphere_radius,
+        cone_apex,
+        cone_axis_s8,
+        cone_cutoff_s8,
+    })
+}
+
+/// Clusters triangles into cache-friendly 64-triangle meshlets with bounding spheres and quantized normal cones for `.euv3d` v2.
+///
+/// # Arguments
+///
+/// - `&[Vertex3D]` - Mesh vertex buffer.
+/// - `&[[u32; 3]]` - Source triangle index buffer.
+///
+/// # Returns
+///
+/// - `(Vec<[u32; 3]>, Vec<Meshlet3D>, Vec<QuantizedMeshlet3D>)` - Reordered indices, runtime `Meshlet3D`s, and 64-byte quantized descriptors.
+#[must_use]
+pub fn build_quantized_meshlets_v2(
+    vertices: &[Vertex3D],
+    indices: &[[u32; 3]],
+) -> (Vec<[u32; 3]>, Vec<Meshlet3D>, Vec<QuantizedMeshlet3D>) {
+    let tri_count: usize = indices.len();
+    if tri_count == 0 || vertices.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let (reordered, base_meshlets): (Vec<[u32; 3]>, Vec<Meshlet3D>) =
+        build_spatial_meshlets(vertices, indices);
+    let vert_count: usize = vertices.len();
+    let mut final_meshlets: Vec<Meshlet3D> =
+        Vec::with_capacity(tri_count.div_ceil(EUV3D_V2_MESHLET_MAX_TRIS));
+    let mut quantized_meshlets: Vec<QuantizedMeshlet3D> =
+        Vec::with_capacity(tri_count.div_ceil(EUV3D_V2_MESHLET_MAX_TRIS));
+    for mlet in base_meshlets.iter() {
+        let base_start: usize = mlet.get_first_tri() as usize;
+        let base_cnt: usize = mlet.get_tri_count() as usize;
+        let mut sub_offset: usize = 0;
+        while sub_offset < base_cnt {
+            let chunk_cnt: usize = (base_cnt - sub_offset).min(EUV3D_V2_MESHLET_MAX_TRIS);
+            let first_tri: usize = base_start + sub_offset;
+            let mut bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+            let mut normal_sum: Vec3 = Vec3::zero();
+            let mut face_normals: Vec<Vec3> = Vec::with_capacity(chunk_cnt);
+            for tri in reordered[first_tri..(first_tri + chunk_cnt)].iter() {
+                let p0: Vec3 = vertices[(tri[0] as usize).min(vert_count - 1)].get_position();
+                let p1: Vec3 = vertices[(tri[1] as usize).min(vert_count - 1)].get_position();
+                let p2: Vec3 = vertices[(tri[2] as usize).min(vert_count - 1)].get_position();
+                bounds.expand_point(p0);
+                bounds.expand_point(p1);
+                bounds.expand_point(p2);
+                let raw_n: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+                let unit_n: Vec3 = if raw_n.length_sq() > 1e-12 {
+                    raw_n.normalize()
+                } else {
+                    Vec3::new(0.0, 1.0, 0.0)
+                };
+                normal_sum = normal_sum.add(unit_n);
+                face_normals.push(unit_n);
+            }
+            let sphere_center: Vec3 = bounds.center();
+            let mut sphere_radius: f32 = 0.0;
+            for tri in reordered[first_tri..(first_tri + chunk_cnt)].iter() {
+                for &v_raw in tri.iter() {
+                    let p: Vec3 = vertices[(v_raw as usize).min(vert_count - 1)].get_position();
+                    let d: f32 = p.sub(sphere_center).length();
+                    if d > sphere_radius {
+                        sphere_radius = d;
+                    }
+                }
+            }
+            let cone_axis: Vec3 = if normal_sum.length_sq() > 1e-10 {
+                normal_sum.normalize()
+            } else {
+                Vec3::new(0.0, 1.0, 0.0)
+            };
+            let mut min_dot: f32 = 1.0;
+            for &fn_v in face_normals.iter() {
+                let d: f32 = fn_v.dot(cone_axis);
+                if d < min_dot {
+                    min_dot = d;
+                }
+            }
+            let sin_half_angle: f32 = (1.0 - min_dot * min_dot).max(0.0).sqrt();
+            let cutoff_val: f32 = if min_dot <= 0.1 {
+                1.0
+            } else {
+                sin_half_angle.clamp(-1.0, 1.0)
+            };
+            let cone_axis_s8: [i8; 3] = [
+                (cone_axis.get_x().clamp(-1.0, 1.0) * 127.0).round() as i8,
+                (cone_axis.get_y().clamp(-1.0, 1.0) * 127.0).round() as i8,
+                (cone_axis.get_z().clamp(-1.0, 1.0) * 127.0).round() as i8,
+            ];
+            let cone_cutoff_s8: i8 = (cutoff_val * 127.0).round().clamp(-127.0, 127.0) as i8;
+            let mut max_proj: f32 = f32::NEG_INFINITY;
+            for tri in reordered[first_tri..(first_tri + chunk_cnt)].iter() {
+                for &v_raw in tri.iter() {
+                    let p: Vec3 = vertices[(v_raw as usize).min(vert_count - 1)].get_position();
+                    let proj: f32 = sphere_center.sub(p).dot(cone_axis);
+                    if proj > max_proj {
+                        max_proj = proj;
+                    }
+                }
+            }
+            let apex_dist: f32 = if min_dot > 0.1 {
+                max_proj / min_dot
+            } else {
+                0.0
+            };
+            let cone_apex: Vec3 = sphere_center.sub(cone_axis.scale(apex_dist));
+            let screen_error: f32 = sphere_radius * 0.01;
+            final_meshlets.push(Meshlet3D::new(
+                first_tri as u32,
+                chunk_cnt as u32,
+                bounds,
+                cone_axis,
+                min_dot,
+                screen_error,
+            ));
+            quantized_meshlets.push(QuantizedMeshlet3D {
+                first_tri: first_tri as u32,
+                tri_count: chunk_cnt as u32,
+                bounds_min: bounds.get_min().to_array(),
+                bounds_max: bounds.get_max().to_array(),
+                sphere_center: sphere_center.to_array(),
+                sphere_radius,
+                cone_apex: cone_apex.to_array(),
+                cone_axis_s8,
+                cone_cutoff_s8,
+            });
+            sub_offset += chunk_cnt;
+        }
+    }
+    (reordered, final_meshlets, quantized_meshlets)
+}

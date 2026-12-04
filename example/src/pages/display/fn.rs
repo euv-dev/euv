@@ -377,12 +377,12 @@ pub(crate) fn mount_display_placeholder_card(tokens: ThemeTokens) -> NodeId {
         Gap(SPACE_SM)
     };
     let euv_skeleton_style: Style = style! {
-        Width(Length::Px(200.0))
-        Height(Length::Px(18.0))
+        Width(Length::Percent(72.0))
+        Height(Length::Px(16.0))
     };
     let euv_skeleton_secondary_style: Style = style! {
-        Width(Length::Px(150.0))
-        Height(Length::Px(14.0))
+        Width(Length::Percent(52.0))
+        Height(Length::Px(12.0))
     };
     view! {
         EuvCard {

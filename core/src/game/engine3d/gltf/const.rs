@@ -56,6 +56,12 @@ pub(crate) const GLTF_EXT_SHEEN: &str = "KHR_materials_sheen";
 pub(crate) const GLTF_EXT_UNLIT: &str = "KHR_materials_unlit";
 /// glTF extension name for `KHR_lights_punctual`.
 pub(crate) const GLTF_EXT_LIGHTS_PUNCTUAL: &str = "KHR_lights_punctual";
+/// glTF extension name for `EXT_meshopt_compression`.
+pub(crate) const GLTF_EXT_MESHOPT: &str = "EXT_meshopt_compression";
+/// glTF extension name for `KHR_materials_anisotropy`.
+pub(crate) const GLTF_EXT_ANISOTROPY: &str = "KHR_materials_anisotropy";
+/// glTF extension name for `KHR_materials_iridescence`.
+pub(crate) const GLTF_EXT_IRIDESCENCE: &str = "KHR_materials_iridescence";
 
 /// glTF JSON key for `asset`.
 pub(crate) const KEY_ASSET: &str = "asset";
@@ -366,3 +372,37 @@ pub(crate) const ERR_GLTF_URI_RESOLVE: &str = "failed to resolve gltf external u
 pub(crate) const ERR_GLTF_URI_TRAVERSAL: &str = "rejected unsafe relative gltf uri path";
 /// Error string for out-of-bounds buffer view or accessor slice.
 pub(crate) const ERR_GLTF_ACCESSOR_BOUNDS: &str = "gltf accessor or bufferView out of bounds";
+/// Error string for malformed `EXT_meshopt_compression` stream.
+pub(crate) const ERR_GLTF_MESHOPT: &str = "gltf EXT_meshopt_compression decode failed";
+/// glTF JSON key for `filter` inside `EXT_meshopt_compression`.
+pub(crate) const KEY_FILTER: &str = "filter";
+/// `EXT_meshopt_compression` mode `ATTRIBUTES`.
+pub(crate) const MESHOPT_MODE_ATTRIBUTES: &str = "ATTRIBUTES";
+/// `EXT_meshopt_compression` mode `TRIANGLES`.
+pub(crate) const MESHOPT_MODE_TRIANGLES: &str = "TRIANGLES";
+/// `EXT_meshopt_compression` mode `INDICES`.
+pub(crate) const MESHOPT_MODE_INDICES: &str = "INDICES";
+/// `EXT_meshopt_compression` filter `OCTAHEDRAL`.
+pub(crate) const MESHOPT_FILTER_OCTAHEDRAL: &str = "OCTAHEDRAL";
+/// `EXT_meshopt_compression` filter `QUATERNION`.
+pub(crate) const MESHOPT_FILTER_QUATERNION: &str = "QUATERNION";
+/// `EXT_meshopt_compression` filter `EXPONENTIAL`.
+pub(crate) const MESHOPT_FILTER_EXPONENTIAL: &str = "EXPONENTIAL";
+/// `KHR_materials_anisotropy` JSON key `anisotropyStrength`.
+pub(crate) const KEY_ANISOTROPY_STRENGTH: &str = "anisotropyStrength";
+/// `KHR_materials_anisotropy` JSON key `anisotropyRotation`.
+pub(crate) const KEY_ANISOTROPY_ROTATION: &str = "anisotropyRotation";
+/// `KHR_materials_anisotropy` JSON key `anisotropyTexture`.
+pub(crate) const KEY_ANISOTROPY_TEX: &str = "anisotropyTexture";
+/// `KHR_materials_iridescence` JSON key `iridescenceFactor`.
+pub(crate) const KEY_IRIDESCENCE_FACTOR: &str = "iridescenceFactor";
+/// `KHR_materials_iridescence` JSON key `iridescenceIor`.
+pub(crate) const KEY_IRIDESCENCE_IOR: &str = "iridescenceIor";
+/// `KHR_materials_iridescence` JSON key `iridescenceThicknessMinimum`.
+pub(crate) const KEY_IRIDESCENCE_THICK_MIN: &str = "iridescenceThicknessMinimum";
+/// `KHR_materials_iridescence` JSON key `iridescenceThicknessMaximum`.
+pub(crate) const KEY_IRIDESCENCE_THICK_MAX: &str = "iridescenceThicknessMaximum";
+/// `KHR_materials_iridescence` JSON key `iridescenceTexture`.
+pub(crate) const KEY_IRIDESCENCE_TEX: &str = "iridescenceTexture";
+/// `KHR_materials_iridescence` JSON key `iridescenceThicknessTexture`.
+pub(crate) const KEY_IRIDESCENCE_THICK_TEX: &str = "iridescenceThicknessTexture";

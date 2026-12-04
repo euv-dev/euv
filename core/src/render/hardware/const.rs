@@ -220,7 +220,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if (kind == 7u || kind == 8u) {
         let ext_dims = max(vec2<f32>(textureDimensions(external_tex)), vec2<f32>(1.0, 1.0));
         let half_px = vec2<f32>(0.5, 0.5) / ext_dims;
-        let safe_uv = clamp(in.uv, half_px, vec2<f32>(1.0, 1.0) - half_px);
+        let raw_uv = select(in.uv, in.pos.xy / max(u_layer.viewport, vec2<f32>(1.0, 1.0)), kind == 8u);
+        let safe_uv = clamp(raw_uv, half_px, vec2<f32>(1.0, 1.0) - half_px);
         let ext_texel = textureSample(external_tex, u_sampler, safe_uv);
         let ext_cov = select(1.0, cov_box, r > 0.001);
         return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
@@ -517,7 +518,8 @@ fragment float4 euv_ui_fragment(
     if (kind == 7u || kind == 8u) {
         float2 ext_dims = max(float2(float(external_tex.get_width()), float(external_tex.get_height())), float2(1.0f));
         float2 half_px = float2(0.5f) / ext_dims;
-        float2 safe_uv = clamp(in.uv, half_px, float2(1.0f) - half_px);
+        float2 raw_uv = (kind == 8u) ? (in.position.xy / ext_dims) : in.uv;
+        float2 safe_uv = clamp(raw_uv, half_px, float2(1.0f) - half_px);
         float4 ext_texel = external_tex.sample(linear_sampler, safe_uv);
         float ext_cov = (r > 0.001f) ? cov_box : 1.0f;
         return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
@@ -838,7 +840,10 @@ void main() {
     if (kind == 7u || kind == 8u) {
         vec2 ext_dims = max(vec2(textureSize(u_external_tex, 0)), vec2(1.0));
         vec2 half_px = vec2(0.5) / ext_dims;
-        vec2 safe_uv = clamp(vec2(v_uv.x, 1.0 - v_uv.y), half_px, vec2(1.0) - half_px);
+        vec2 raw_uv = (kind == 8u)
+            ? (gl_FragCoord.xy / max(u_viewport, vec2(1.0)))
+            : vec2(v_uv.x, 1.0 - v_uv.y);
+        vec2 safe_uv = clamp(raw_uv, half_px, vec2(1.0) - half_px);
         vec4 ext_texel = texture(u_external_tex, safe_uv);
         float ext_cov = (r > 0.001) ? cov_box : 1.0;
         frag_color = vec4(ext_texel.rgb * v_color.rgb, ext_texel.a * v_color.a * ext_cov * clip_cov);
@@ -1128,7 +1133,10 @@ float4 PSMain(PSInput input) : SV_TARGET {
         ExternalTex.GetDimensions(ext_w, ext_h);
         float2 ext_dims = max(float2((float)ext_w, (float)ext_h), float2(1.0, 1.0));
         float2 half_px = float2(0.5, 0.5) / ext_dims;
-        float2 safe_uv = clamp(input.uv, half_px, float2(1.0, 1.0) - half_px);
+        float2 raw_uv = (kind == 8u)
+            ? (input.pos.xy / max(viewport_size, float2(1.0, 1.0)))
+            : input.uv;
+        float2 safe_uv = clamp(raw_uv, half_px, float2(1.0, 1.0) - half_px);
         float4 ext_texel = ExternalTex.Sample(LinearSampler, safe_uv);
         float ext_cov = (r > 0.001) ? cov_box : 1.0;
         return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * ext_cov * clip_cov);

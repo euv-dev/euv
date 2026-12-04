@@ -675,7 +675,7 @@ pub fn generate_miniapp_project(
     write_icon_or_fallback(
         icon_writer,
         &assets_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_192,
+        ECOSYSTEM_ICON_SIZE_256,
     )?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
@@ -837,7 +837,7 @@ pub fn generate_quickapp_project(
     write_icon_or_fallback(
         icon_writer,
         &common_dir.join(FILE_LOGO_PNG),
-        ECOSYSTEM_ICON_SIZE_192,
+        ECOSYSTEM_ICON_SIZE_256,
     )?;
     if let Some(artifacts) = wasm_artifacts {
         let _: u64 = fs::copy(
@@ -1179,7 +1179,7 @@ pub const HOST_HARMONY_DEVICE: HarmonyDeviceType = {};\n",
     write_icon_or_fallback(
         icon_writer,
         &out_dir.join(REL_APPSCOPE_MEDIA).join(FILE_APP_ICON_PNG),
-        ECOSYSTEM_ICON_SIZE_192,
+        ECOSYSTEM_ICON_SIZE_512,
     )?;
     fs::write(out_dir.join(REL_HARMONY_MODULE_JSON5), module_json5)?;
     fs::write(

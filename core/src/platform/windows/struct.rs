@@ -733,6 +733,109 @@ pub(crate) struct Win32D3d11ScenePipeline {
     /// Element capacity of `mesh3d_inst_buf`.
     #[get(type(copy))]
     pub(crate) mesh3d_inst_cap: usize,
+    /// Lazily initialized HLSL SM 5.0 PBR + StructuredBuffer + progressive mip streaming resources (`DirectGpuScenePass::PbrScene`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pbr: Option<Win32D3d11PbrResources>,
+}
+
+/// Resident Windows D3D11 mipmapped texture slot supporting `UpdateSubresource` incremental mip uploads and `MostDetailedMip` LOD clamping.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32D3d11ResidentMipTexture {
+    /// Backing mipmapped `ID3D11Texture2D*` handle.
+    pub(crate) tex: usize,
+    /// Active `ID3D11ShaderResourceView*` clamped to `MostDetailedMip = min_lod_clamp`.
+    pub(crate) srv: usize,
+    /// Base `LOD0` width in texels.
+    pub(crate) base_width: u32,
+    /// Base `LOD0` height in texels.
+    pub(crate) base_height: u32,
+    /// Total allocated mipmap levels.
+    pub(crate) total_mips: u8,
+    /// Active minimum resident mip level (`0 = FullRes`, higher = mip-tail).
+    pub(crate) min_lod_clamp: u8,
+}
+
+/// Retained Windows D3D11 `DirectGpuScenePass::PbrScene` shaders (with DXBC disk cache), StructuredBuffers, sampler, and mipmap texture pool.
+#[derive(Debug, Default)]
+pub(crate) struct Win32D3d11PbrResources {
+    /// Compiled/cached `PbrSkyVS` `ID3D11VertexShader*`.
+    pub(crate) sky_vs: usize,
+    /// Compiled/cached `PbrSkyPS` `ID3D11PixelShader*`.
+    pub(crate) sky_ps: usize,
+    /// Compiled/cached `PbrSceneVS` `ID3D11VertexShader*`.
+    pub(crate) scene_vs: usize,
+    /// Compiled/cached `PbrScenePS` `ID3D11PixelShader*`.
+    pub(crate) scene_ps: usize,
+    /// 320-byte `PbrSceneUniformBlock` constant `ID3D11Buffer*`.
+    pub(crate) pbr_cb: usize,
+    /// Depth-test ON, depth-write OFF `ID3D11DepthStencilState*` for alpha-blended PBR batches.
+    pub(crate) depth_ro_state: usize,
+    /// Trilinear wrap `ID3D11SamplerState*` for PBR texture sampling.
+    pub(crate) pbr_sampler: usize,
+    /// Fallback 1x1 white `ID3D11Texture2D*`.
+    pub(crate) dummy_tex: usize,
+    /// Fallback 1x1 white `ID3D11ShaderResourceView*`.
+    pub(crate) dummy_srv: usize,
+    /// Static 24-byte `QuantizedVertex3D` structured buffer + SRV + element capacity.
+    pub(crate) vert_buf: usize,
+    /// SRV for `vert_buf`.
+    pub(crate) vert_srv: usize,
+    /// Element capacity of `vert_buf`.
+    pub(crate) vert_cap: usize,
+    /// Static `u32` index structured buffer + SRV + element capacity.
+    pub(crate) idx_buf: usize,
+    /// SRV for `idx_buf`.
+    pub(crate) idx_srv: usize,
+    /// Element capacity of `idx_buf`.
+    pub(crate) idx_cap: usize,
+    /// Static 16-byte `QuantizedSkinVertex3D` structured buffer + SRV + element capacity.
+    pub(crate) skin_buf: usize,
+    /// SRV for `skin_buf`.
+    pub(crate) skin_srv: usize,
+    /// Element capacity of `skin_buf`.
+    pub(crate) skin_cap: usize,
+    /// Static `[f32; 4]` morph delta structured buffer + SRV + element capacity.
+    pub(crate) morph_delta_buf: usize,
+    /// SRV for `morph_delta_buf`.
+    pub(crate) morph_delta_srv: usize,
+    /// Element capacity of `morph_delta_buf`.
+    pub(crate) morph_delta_cap: usize,
+    /// Uploaded `GpuPbrMeshBuffer::revision`.
+    pub(crate) mesh_rev: u64,
+    /// Dynamic 112-byte `GpuPbrInstance3D` structured buffer + SRV + element capacity.
+    pub(crate) inst_buf: usize,
+    /// SRV for `inst_buf`.
+    pub(crate) inst_srv: usize,
+    /// Element capacity of `inst_buf`.
+    pub(crate) inst_cap: usize,
+    /// Dynamic 160-byte `GpuMaterialData3D` structured buffer + SRV + element capacity.
+    pub(crate) mat_buf: usize,
+    /// SRV for `mat_buf`.
+    pub(crate) mat_srv: usize,
+    /// Element capacity of `mat_buf`.
+    pub(crate) mat_cap: usize,
+    /// Dynamic `[f32; 4]` skeletal bone matrix structured buffer + SRV + element capacity.
+    pub(crate) bone_buf: usize,
+    /// SRV for `bone_buf`.
+    pub(crate) bone_srv: usize,
+    /// Element capacity of `bone_buf`.
+    pub(crate) bone_cap: usize,
+    /// Dynamic `f32` morph weight structured buffer + SRV + element capacity.
+    pub(crate) morph_w_buf: usize,
+    /// SRV for `morph_w_buf`.
+    pub(crate) morph_w_srv: usize,
+    /// Element capacity of `morph_w_buf`.
+    pub(crate) morph_w_cap: usize,
+    /// Dynamic 64-byte `GpuPackedLocalLight` structured buffer + SRV + element capacity.
+    pub(crate) light_buf: usize,
+    /// SRV for `light_buf`.
+    pub(crate) light_srv: usize,
+    /// Element capacity of `light_buf`.
+    pub(crate) light_cap: usize,
+    /// Resident mipmapped PBR texture pool keyed by `texture_slot`.
+    pub(crate) textures: HashMap<u32, Win32D3d11ResidentMipTexture>,
 }
 
 /// Live dynamic-loaded D3D11 + DXGI 1.6 waitable swapchain and instanced uber-shader presenter.

@@ -1488,6 +1488,30 @@ impl PlatformBackend for LinuxPlatform {
         take(pending_events)
     }
 
+    /// Blocks on Wayland/X11 and wakeup pipe until an event arrives or `timeout_ms` elapses.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `u32` - Maximum wait duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Events received upon wake (empty on timeout).
+    fn wait_for_events_timeout(&mut self, timeout_ms: u32) -> Vec<WindowEvent> {
+        let wake_fd: i32 = self.get_wake_read_fd();
+        let Self {
+            windows,
+            pending_events,
+            ..
+        } = self;
+        if pending_events.is_empty() && !windows.is_empty() {
+            let clamped_ms: i32 = timeout_ms.min(i32::MAX as u32) as i32;
+            linux_x11_wait_events_timeout(windows, pending_events, wake_fd, clamped_ms);
+        }
+        take(pending_events)
+    }
+
     /// Updates Linux background frame-pump pause state.
     ///
     /// # Arguments

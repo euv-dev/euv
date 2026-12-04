@@ -2251,10 +2251,10 @@ fn game_engine3d_stationary_player_car_blocks_ai_traffic_without_clipping() {
 fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
     let world: World3D = World3D::create_open_world_city();
     let (min_x, max_x, min_z, max_z): (f32, f32, f32, f32) = world.ground_play_bounds().unwrap();
-    assert!((min_x - (-52.0)).abs() < 0.5);
-    assert!((max_x - 52.0).abs() < 0.5);
-    assert!((min_z - (-110.0)).abs() < 0.5);
-    assert!((max_z - 82.0).abs() < 0.5);
+    assert!((min_x - CITY_GROUND_X_MIN).abs() < 0.5);
+    assert!((max_x - CITY_GROUND_X_MAX).abs() < 0.5);
+    assert!((min_z - CITY_GROUND_Z_MIN).abs() < 0.5);
+    assert!((max_z - CITY_GROUND_Z_MAX).abs() < 0.5);
     let mut found_ocean: bool = false;
     let mut seawall_count: usize = 0;
     for scene_object in world.get_objects().iter() {
@@ -2266,19 +2266,19 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
             found_ocean = true;
             assert!(
                 bmin.get_x() < min_x - 100.0,
-                "ocean west boundary must extend past island west edge"
+                "ocean west boundary must extend past city ground west edge"
             );
             assert!(
                 bmax.get_x() > max_x + 100.0,
-                "ocean east boundary must extend past island east edge"
+                "ocean east boundary must extend past city ground east edge"
             );
             assert!(
                 bmin.get_z() < min_z - 100.0,
-                "ocean north boundary must extend past island north edge"
+                "ocean north boundary must extend past city ground north edge"
             );
             assert!(
                 bmax.get_z() > max_z + 100.0,
-                "ocean south boundary must extend past island south edge"
+                "ocean south boundary must extend past city ground south edge"
             );
             assert!(
                 bmax.get_y() < 0.0,
@@ -2289,15 +2289,35 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
         if object_name.starts_with("coastal_seawall_") {
             seawall_count += 1;
         }
+        if object_name.starts_with("tower_")
+            || object_name.starts_with("landmark_tower_")
+            || object_name.starts_with("rim_tower_")
+            || object_name.starts_with("skyline_silhouette_")
+        {
+            assert!(
+                bmax.get_x() <= CITY_EAST_OCEAN_MIN_X,
+                "building `{object_name}` must stay west of East Coastal Ocean Bay (max_x={})",
+                bmax.get_x()
+            );
+            for cx in [bmin.get_x(), bmax.get_x()] {
+                for cz in [bmin.get_z(), bmax.get_z()] {
+                    let (_, road_u): (f32, f32) = World3D::loop_lateral_offset(cx, cz);
+                    assert!(
+                        road_u.abs() >= CITY_LOOP_ROAD_HALF_WIDTH + 0.5,
+                        "building `{object_name}` corner ({cx}, {cz}) encroaches roadway (road_u={road_u})"
+                    );
+                }
+            }
+        }
         assert!(
             bmin.get_x() >= min_x - 1.2 && bmax.get_x() <= max_x + 1.2,
-            "object `{object_name}` X bounds [{}, {}] exceed island [{min_x}, {max_x}]",
+            "object `{object_name}` X bounds [{}, {}] exceed ground [{min_x}, {max_x}]",
             bmin.get_x(),
             bmax.get_x()
         );
         assert!(
             bmin.get_z() >= min_z - 1.2 && bmax.get_z() <= max_z + 1.2,
-            "object `{object_name}` Z bounds [{}, {}] exceed island [{min_z}, {max_z}]",
+            "object `{object_name}` Z bounds [{}, {}] exceed ground [{min_z}, {max_z}]",
             bmin.get_z(),
             bmax.get_z()
         );
@@ -2306,14 +2326,17 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
         found_ocean,
         "city island must include surrounding ocean water"
     );
-    assert_eq!(seawall_count, 4, "city island must have 4 coastal seawalls");
+    assert!(
+        seawall_count >= 21,
+        "closed-loop coastal circuit must have continuous East straight and curved coastal seawalls (got {seawall_count})"
+    );
 }
 
 #[test]
 fn game_engine3d_coastal_ocean_boundary_renders_and_animates() {
     let mut world: World3D = World3D::create_open_world_city();
     let bay_camera: Camera3D =
-        Camera3D::from_lens(Vec3::new(0.0, 22.0, -76.0), -1.570_796_4, -0.22, 28.0);
+        Camera3D::from_lens(Vec3::new(64.0, 26.0, -300.0), -1.570_796_4, -0.22, 28.0);
     world.set_camera(bay_camera);
     let mut renderer: Renderer3D = Renderer3D::default();
     let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
@@ -3192,4 +3215,431 @@ fn hardware_shaders_enforce_world_sky_coastal_day_and_pixel_snap_aa() {
     assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("bw_alpha"));
     assert!(HLSL_UI_SHADER.contains("snap_bounds"));
     assert!(HLSL_UI_SHADER.contains("bw_alpha"));
+}
+
+#[test]
+fn game3d_wet_asphalt_pbr_fresnel_and_coastal_bay_parity() {
+    assert!(MSL_GPU_SCENE_SHADER.contains("euv_loop_arc_s"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.02 + 0.98"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("1.15, 0.88, 0.72"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("curb_pool_guard"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("seawall_lip"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.005, 0.044, 0.118"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("0.018, 0.165, 0.205"));
+    let mut world: World3D = World3D::create_open_world_city();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let pass_t0: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        0.5,
+        (640, 360),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    world.set_world_time_secs(world.get_world_time_secs() + 4.25);
+    let pass_t1: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        0.5,
+        (640, 360),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    let tod_delta: f32 =
+        (pass_t1.get_sky_horizon_tod()[3] - pass_t0.get_sky_horizon_tod()[3]).abs();
+    assert!(
+        tod_delta > 4.0 && tod_delta < 4.5,
+        "gpu scene pass sky_horizon_tod[3] must advance with world_time_secs (delta={tod_delta:.3})"
+    );
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut chase_cam: Camera3D = world.get_camera();
+    chase_cam.set_position(Vec3::new(1.5, 2.35, 22.0));
+    chase_cam.set_yaw(-FRAC_PI_2);
+    chase_cam.set_pitch(-0.12);
+    world.set_camera(chase_cam);
+    let chase_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let mut steep_cam: Camera3D = world.get_camera();
+    steep_cam.set_position(Vec3::new(-3.6, 5.2, 12.0));
+    steep_cam.set_yaw(-FRAC_PI_2);
+    steep_cam.set_pitch(-1.08);
+    world.set_camera(steep_cam);
+    let steep_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let mut bay_cam: Camera3D = world.get_camera();
+    bay_cam.set_position(Vec3::new(138.0, 5.5, 0.0));
+    bay_cam.set_yaw(0.0);
+    bay_cam.set_pitch(-0.22);
+    world.set_camera(bay_cam);
+    let bay_frame: ImageBuffer = renderer.render_world(&mut world, 480, 270, &quality);
+    let measure_road_luma: fn(&ImageBuffer) -> (f64, f64) = |img: &ImageBuffer| -> (f64, f64) {
+        let width: usize = img.get_width() as usize;
+        let height: usize = img.get_height() as usize;
+        let pixels: &[u8] = img.get_pixels();
+        let row_start: usize = (height * 65) / 100;
+        let row_end: usize = (height * 94) / 100;
+        let col_start: usize = (width * 20) / 100;
+        let col_end: usize = (width * 80) / 100;
+        let mut sum: f64 = 0.0;
+        let mut sum_sq: f64 = 0.0;
+        let mut count: usize = 0;
+        for row_idx in row_start..row_end {
+            for col_idx in col_start..col_end {
+                let offset: usize = (row_idx * width + col_idx) * 4;
+                let luma: f64 = 0.2126 * (pixels[offset] as f64)
+                    + 0.7152 * (pixels[offset + 1] as f64)
+                    + 0.0722 * (pixels[offset + 2] as f64);
+                sum += luma;
+                sum_sq += luma * luma;
+                count += 1;
+            }
+        }
+        let denom: f64 = count.max(1) as f64;
+        let mean: f64 = sum / denom;
+        let variance: f64 = (sum_sq / denom - mean * mean).max(0.0);
+        (mean, variance.sqrt())
+    };
+    let (chase_mean, chase_std): (f64, f64) = measure_road_luma(&chase_frame);
+    let (steep_mean, steep_std): (f64, f64) = measure_road_luma(&steep_frame);
+    assert!(
+        chase_std > 6.0 && steep_std > 4.0,
+        "wet road must preserve aggregate, lane-paint, and puddle contrast (chase_std={chase_std:.2}, steep_std={steep_std:.2})"
+    );
+    assert!(
+        steep_mean < chase_mean + 35.0 && steep_mean < 165.0,
+        "steep downward view must not produce blown-out silver film glare (steep_mean={steep_mean:.2}, chase_mean={chase_mean:.2})"
+    );
+    let bay_width: usize = bay_frame.get_width() as usize;
+    let bay_height: usize = bay_frame.get_height() as usize;
+    let bay_pixels: &[u8] = bay_frame.get_pixels();
+    let mut bay_r: f64 = 0.0;
+    let mut bay_b: f64 = 0.0;
+    let mut bay_cnt: usize = 0;
+    for row_idx in ((bay_height * 60) / 100)..((bay_height * 90) / 100) {
+        for col_idx in ((bay_width * 20) / 100)..((bay_width * 80) / 100) {
+            let offset: usize = (row_idx * bay_width + col_idx) * 4;
+            bay_r += bay_pixels[offset] as f64;
+            bay_b += bay_pixels[offset + 2] as f64;
+            bay_cnt += 1;
+        }
+    }
+    let bay_denom: f64 = bay_cnt.max(1) as f64;
+    let mean_bay_r: f64 = bay_r / bay_denom;
+    let mean_bay_b: f64 = bay_b / bay_denom;
+    assert!(
+        mean_bay_b > mean_bay_r * 1.05,
+        "east coastal bay view must show marine blue-turquoise water (r={mean_bay_r:.1}, b={mean_bay_b:.1})"
+    );
+}
+
+#[test]
+fn game_engine3d_aventador_and_shelby_cobra_sculpted_meshes_and_live_switch() {
+    let aventador: Mesh3D = Mesh3D::aventador_svj(
+        "test_aventador",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let shelby: Mesh3D = Mesh3D::shelby_cobra(
+        "test_shelby",
+        World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra),
+    );
+    assert!(aventador.get_is_closed());
+    assert!(shelby.get_is_closed());
+    assert!(aventador.get_indices().len() >= 300);
+    assert!(shelby.get_indices().len() >= 300);
+    assert!(aventador.get_sub_materials().len() >= 9);
+    assert!(shelby.get_sub_materials().len() >= 9);
+    assert_ne!(aventador.get_indices().len(), shelby.get_indices().len());
+    let av_b: AxisAlignedBox3D = aventador.get_bounds();
+    let sh_b: AxisAlignedBox3D = shelby.get_bounds();
+    assert!((av_b.get_max().get_x() - sh_b.get_max().get_x()).abs() < 0.25);
+    assert!((av_b.get_max().get_z() - sh_b.get_max().get_z()).abs() < 0.25);
+    let mut world: World3D = World3D::create_open_world_city();
+    assert_eq!(
+        world.get_hero_vehicle_style(),
+        HeroVehicleStyle::AventadorV12
+    );
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let driven_tr: Transform3D =
+        Transform3D::new(Vec3::new(1.5, 0.0, -24.0), 0.35, Vec3::splat(1.1));
+    assert!(world.teleport_object(car_idx, driven_tr));
+    let before_mesh: usize = world.get_objects()[car_idx].get_mesh_id();
+    let before_spots: Vec<SpotLight3D> = world.get_spot_lights().clone();
+    let before_tail: PointLight3D = world.get_point_lights()[0];
+    let before_rev: u64 = world.get_world_revision();
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    assert_eq!(
+        world.get_hero_vehicle_style(),
+        HeroVehicleStyle::ShelbyCobra
+    );
+    let after_mesh: usize = world.get_objects()[car_idx].get_mesh_id();
+    assert_ne!(before_mesh, after_mesh);
+    assert!(world.get_world_revision() > before_rev);
+    assert_eq!(world.get_objects()[car_idx].get_transform(), driven_tr);
+    assert_eq!(world.get_spot_lights().as_slice(), before_spots.as_slice());
+    assert_eq!(world.get_point_lights()[0], before_tail);
+    let shelby_local: AxisAlignedBox3D = world.get_mesh_library()[after_mesh]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    assert!(
+        world
+            .mesh_oriented_box_collision(driven_tr.to_oriented_box(shelby_local), Some(car_idx))
+            .is_none()
+    );
+    assert!(!world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::AventadorV12));
+    assert_eq!(world.get_objects()[car_idx].get_mesh_id(), before_mesh);
+}
+
+#[test]
+fn game_engine3d_six_building_archetypes_sculpted_closed_and_unit_aligned() {
+    let base_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1D4E89), 0.78, 0.12, 0.76)
+        .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
+    let archetypes: [Mesh3D; 6] = [
+        Mesh3D::building_art_deco_tower("a1", base_mat),
+        Mesh3D::building_chamfered_glass_tower("a2", base_mat),
+        Mesh3D::building_twisted_spire_tower("a3", base_mat),
+        Mesh3D::building_cantilever_tech_tower("a4", base_mat),
+        Mesh3D::building_cylindrical_landmark("a5", base_mat),
+        Mesh3D::building_boutique_podium_block("a6", base_mat),
+    ];
+    for (idx, mesh) in archetypes.iter().enumerate() {
+        assert!(mesh.get_is_closed(), "archetype {idx} must be closed");
+        assert!(
+            mesh.get_indices().len() >= 48,
+            "archetype {idx} must have sculpted multi-part geometry"
+        );
+        assert!(
+            mesh.get_sub_materials().len() >= 4,
+            "archetype {idx} must define architectural accent sub-materials"
+        );
+        let b: AxisAlignedBox3D = mesh.get_bounds();
+        assert!(
+            b.get_min().get_x() >= -0.505 && b.get_max().get_x() <= 0.505,
+            "archetype {idx} X bounds [{}, {}] exceed [-0.5, 0.5]",
+            b.get_min().get_x(),
+            b.get_max().get_x()
+        );
+        assert!(
+            b.get_min().get_y() >= -0.005 && b.get_max().get_y() <= 1.005,
+            "archetype {idx} Y bounds [{}, {}] exceed [0.0, 1.0]",
+            b.get_min().get_y(),
+            b.get_max().get_y()
+        );
+        assert!(
+            b.get_min().get_z() >= -0.505 && b.get_max().get_z() <= 0.505,
+            "archetype {idx} Z bounds [{}, {}] exceed [-0.5, 0.5]",
+            b.get_min().get_z(),
+            b.get_max().get_z()
+        );
+    }
+    let world: World3D = World3D::create_open_world_city();
+    let mut distinct_building_meshes: Vec<usize> = Vec::new();
+    for obj in world.get_objects().iter() {
+        if obj.get_material().get_surface_detail() == SurfaceDetailMode::ArchitecturalFacade {
+            let mid: usize = obj.get_mesh_id();
+            if !distinct_building_meshes.contains(&mid) {
+                distinct_building_meshes.push(mid);
+            }
+        }
+    }
+    assert!(
+        distinct_building_meshes.len() >= 6,
+        "city skyline must instantiate all 6 sculpted building archetypes (found {})",
+        distinct_building_meshes.len()
+    );
+}
+
+#[test]
+fn game_engine3d_closed_loop_962m_circuit_continuous_full_lap_and_seawall_collision() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let spawn_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    assert!(spawn_pos.get_x().abs() < 0.01 && spawn_pos.get_z().abs() < 0.01);
+    let (d_spawn, u_spawn): (f32, f32) =
+        World3D::loop_lateral_offset(spawn_pos.get_x(), spawn_pos.get_z());
+    assert!((d_spawn - CITY_LOOP_RADIUS).abs() < 0.01);
+    assert!(u_spawn.abs() < 0.01);
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let mut sample_s: f32 = 0.0;
+    while sample_s < CITY_LOOP_TOTAL_LENGTH {
+        let (pt, yaw): (Vec3, f32) = World3D::loop_pose_at(sample_s, 0.0);
+        let (_, u_lat): (f32, f32) = World3D::loop_lateral_offset(pt.get_x(), pt.get_z());
+        assert!(
+            u_lat.abs() < 0.05,
+            "loop centerline at s={sample_s} drifted from radius (u={u_lat})"
+        );
+        let probe_tr: Transform3D = Transform3D::new(pt, yaw, Vec3::splat(1.1));
+        assert!(
+            world
+                .mesh_oriented_box_collision(probe_tr.to_oriented_box(car_local), Some(car_idx))
+                .is_none(),
+            "loop centerline obstructed at s={sample_s} pos=({}, {})",
+            pt.get_x(),
+            pt.get_z()
+        );
+        sample_s += 4.0;
+    }
+    let east_approach: Transform3D =
+        Transform3D::new(Vec3::new(132.0, 0.0, 12.0), -FRAC_PI_2, Vec3::splat(1.1));
+    assert!(world.teleport_object(car_idx, east_approach));
+    let actions: ActionMap = ActionMap::default();
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..24_usize {
+        world.step_simulation(0.08, &forward_input, &actions);
+        let live_tr: Transform3D = world.get_objects()[car_idx].get_transform();
+        assert!(
+            live_tr.get_position().get_x() < CITY_EAST_OCEAN_MIN_X,
+            "car drove past East Coastal Seawall into ocean bay (x={})",
+            live_tr.get_position().get_x()
+        );
+        assert!(
+            world
+                .mesh_oriented_box_collision(live_tr.to_oriented_box(car_local), Some(car_idx))
+                .is_none(),
+            "car penetrated East Coastal Seawall"
+        );
+    }
+    let idle_input: InputState = InputState::new();
+    let ai_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "ai_traffic_2")
+        .unwrap();
+    let mut max_step_jump: f32 = 0.0;
+    let mut total_dist: f32 = 0.0;
+    let mut prev_pos: Vec3 = world.get_objects()[ai_idx].get_transform().get_position();
+    for _ in 0..800_usize {
+        world.step_simulation(0.1, &idle_input, &actions);
+        let cur_pos: Vec3 = world.get_objects()[ai_idx].get_transform().get_position();
+        let step_d: f32 = cur_pos.sub(prev_pos).length();
+        max_step_jump = max_step_jump.max(step_d);
+        total_dist += step_d;
+        prev_pos = cur_pos;
+    }
+    assert_eq!(
+        world.get_objects()[ai_idx].get_teleport_epoch(),
+        0,
+        "closed-loop AI traffic must never teleport or respawn"
+    );
+    assert!(
+        max_step_jump < 2.5,
+        "closed-loop AI traffic jumped discontinuously ({max_step_jump}m)"
+    );
+    assert!(
+        total_dist > CITY_LOOP_TOTAL_LENGTH,
+        "closed-loop AI traffic must travel more than one full 962m lap continuously (traveled {total_dist}m)"
+    );
+}
+
+#[test]
+fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
+    reset_reactive_runtime();
+    let actions: ActionMap = ActionMap::default();
+    let run_drag: fn(f32, f32, &ActionMap) -> (f32, f32, f32) =
+        |dx_px: f32, dy_px: f32, act_map: &ActionMap| -> (f32, f32, f32) {
+            let mut world: World3D = World3D::create_open_world_city();
+            let vehicle_idx: usize = world.vehicle_index().expect("street racer vehicle");
+            let start_pos: Vec3 = world.get_objects()[vehicle_idx]
+                .get_transform()
+                .get_position();
+            let mut input: InputState = InputState::new();
+            input.set_virtual_stick(
+                (dx_px / 48.0).clamp(-1.0, 1.0),
+                (dy_px / 48.0).clamp(-1.0, 1.0),
+            );
+            for _ in 0..10usize {
+                world.step_simulation(1.0 / 60.0, &input, act_map);
+            }
+            let tr: Transform3D = world.get_objects()[vehicle_idx].get_transform();
+            let end_pos: Vec3 = tr.get_position();
+            (
+                end_pos.get_x() - start_pos.get_x(),
+                end_pos.get_z() - start_pos.get_z(),
+                tr.get_yaw_rad(),
+            )
+        };
+    let (fl_dx, fl_dz, fl_yaw): (f32, f32, f32) = run_drag(-48.0, -48.0, &actions);
+    assert!(fl_dx < -0.05 && fl_dz < -0.5 && fl_yaw > 0.05);
+    let (fr_dx, fr_dz, fr_yaw): (f32, f32, f32) = run_drag(48.0, -48.0, &actions);
+    assert!(fr_dx > 0.05 && fr_dz < -0.5 && fr_yaw < -0.05);
+    let (rl_dx, rl_dz, rl_yaw): (f32, f32, f32) = run_drag(-48.0, 48.0, &actions);
+    assert!(rl_dx < -0.05 && rl_dz > 0.5 && rl_yaw < -0.05);
+    let (rr_dx, rr_dz, rr_yaw): (f32, f32, f32) = run_drag(48.0, 48.0, &actions);
+    assert!(rr_dx > 0.05 && rr_dz > 0.5 && rr_yaw > 0.05);
+    let mut kb_world: World3D = World3D::create_open_world_city();
+    let kb_idx: usize = kb_world.vehicle_index().expect("street racer vehicle");
+    let kb_start: Vec3 = kb_world.get_objects()[kb_idx]
+        .get_transform()
+        .get_position();
+    let mut kb_input: InputState = InputState::new();
+    kb_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    kb_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    for _ in 0..10usize {
+        kb_world.step_simulation(1.0 / 60.0, &kb_input, &actions);
+    }
+    let kb_end: Vec3 = kb_world.get_objects()[kb_idx]
+        .get_transform()
+        .get_position();
+    assert!((kb_end.get_x() - kb_start.get_x()) < -0.05);
+    assert!((kb_end.get_z() - kb_start.get_z()) > 0.5);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(400, 300)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("headless 3d host app");
+    let host: GameEngineHost = GameEngineHost::new(
+        TestBounceScene {
+            x: 16.0,
+            vx: 60.0,
+            steps: 0,
+        },
+        1.0 / 60.0,
+    );
+    let host_mount: GameEngineHost = host.clone();
+    let _: NodeId = app.mount(move || {
+        let mut vp_style: Style = Style::default();
+        let _: &mut LayoutStyle = vp_style
+            .get_mut_layout()
+            .set_width(Length::Px(400.0))
+            .set_height(Length::Px(300.0));
+        host_mount.mount_viewport(vp_style)
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 200.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 152.0, 198.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("drag move frame");
+    let axis_active: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_active.get_x() < -0.5 && axis_active.get_y() > 0.5);
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 1));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("cancel frame");
+    let axis_cleared: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_cleared.get_x().abs() < 1e-4 && axis_cleared.get_y().abs() < 1e-4);
+    reset_reactive_runtime();
 }

@@ -4408,134 +4408,341 @@ impl Renderer3D {
         )
     }
 
-    /// Evaluates high-contrast wet boulevard asphalt with tarmac grain, tire tracks, organic mirror rain puddles, analytical Nyquist box-filtered double-yellow centerlines, dashed white lanes, crosswalk zebra bars, beveled curbs, and anti-aliased tiled sidewalks.
+    /// Evaluates continuous closed-loop stadium arc length for boulevard markings and streetlights.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - World X coordinate in meters.
+    /// - `f32` - World Z coordinate in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Continuous arc-length coordinate `road_s` along the 962.12m closed loop.
+    #[inline(always)]
+    #[must_use]
+    fn eval_loop_arc_s(wpx: f32, wpz: f32) -> f32 {
+        if wpz < -140.0 {
+            let ry: f32 = -(wpz + 140.0);
+            let rx: f32 = -(wpx - 64.0);
+            let rx_safe: f32 = if rx.abs() < 1.0e-5 && ry.abs() < 1.0e-5 {
+                1.0
+            } else {
+                rx
+            };
+            return 140.0 + 64.0 * ry.atan2(rx_safe);
+        }
+        if wpz > 140.0 {
+            let ry: f32 = wpz - 140.0;
+            let rx: f32 = wpx - 64.0;
+            let rx_safe: f32 = if rx.abs() < 1.0e-5 && ry.abs() < 1.0e-5 {
+                1.0
+            } else {
+                rx
+            };
+            return 621.06193 + 64.0 * ry.atan2(rx_safe);
+        }
+        if wpx <= 64.0 { -wpz } else { 481.06193 + wpz }
+    }
+
+    /// Evaluates physically-based closed-loop wet boulevard asphalt with a 3-zone wetness model (dry matte aggregate, capillary-darkened porous damp halo, and crisp meniscus standing water with Beer-Lambert depth tint, Snell refraction parallax, animated micro-ripples, and physical `F0 = 0.02` Schlick Fresnel), seamless stadium markings, tiled sidewalks, and the eastern sunlit coastal ocean bay.
     ///
     /// # Arguments
     ///
     /// - `(f32, f32, f32, f32)` - `(world_x, world_z, depth, inv_height)`.
-    /// - `(Vec3, f32)` - Base `(albedo, reflectivity)`.
+    /// - `(Vec3, f32, f32, f32)` - `(view_dir, fresnel_t, metallic, world_time_secs)`.
+    /// - `Vec3` - Base road material albedo.
     ///
     /// # Returns
     ///
-    /// - `(Vec3, f32)` - Updated `(albedo, reflectivity)`.
+    /// - `(Vec3, f32)` - Updated `(albedo, calibrated_reflectivity)`.
     #[inline(always)]
     #[must_use]
-    fn eval_road_detail(coords: (f32, f32, f32, f32), surf: (Vec3, f32)) -> (Vec3, f32) {
+    fn eval_road_detail(
+        coords: (f32, f32, f32, f32),
+        optics: (Vec3, f32, f32, f32),
+        base: Vec3,
+    ) -> (Vec3, f32) {
         let (wpx, wpz, depth, inv_height): (f32, f32, f32, f32) = coords;
-        let (base, base_refl): (Vec3, f32) = surf;
+        let (view_dir, fresnel_t, metallic, world_time): (Vec3, f32, f32, f32) = optics;
         let world_px_size: f32 = (depth * inv_height * 2.10).max(0.018);
         let fw_x: f32 = world_px_size * 1.15;
         let fw_z: f32 = world_px_size * 2.35;
-        let abs_x: f32 = wpx.abs();
-        let curb_w: f32 = Self::box_step(abs_x, 9.9, fw_x);
-        let walk_w: f32 = Self::box_step(abs_x, 10.6, fw_x);
-        let tm: f32 = ((depth - 14.0) * (1.0 / 32.0)).clamp(0.0, 1.0);
+        let fw_xz: f32 = fw_x.hypot(fw_z);
+        let spine_z: f32 = wpz.clamp(-140.0, 140.0);
+        let rel_x: f32 = wpx - 64.0;
+        let rel_z: f32 = wpz - spine_z;
+        let d_spine: f32 = rel_x.hypot(rel_z);
+        let road_u: f32 = d_spine - 64.0;
+        let abs_u: f32 = road_u.abs();
+        let (rad_x, rad_z): (f32, f32) = if d_spine > 1.0e-4 {
+            (rel_x / d_spine, rel_z / d_spine)
+        } else {
+            (-1.0, 0.0)
+        };
+        let tan_x: f32 = -rad_z;
+        let tan_z: f32 = rad_x;
+        let fw_u: f32 = (rad_x.abs() * fw_x + rad_z.abs() * fw_z).max(0.015);
+        let arc_scale: f32 = if wpz.abs() > 140.0 {
+            64.0 / d_spine.max(16.0)
+        } else {
+            1.0
+        };
+        let fw_s: f32 = ((tan_x.abs() * fw_x + tan_z.abs() * fw_z) * arc_scale).max(0.015);
+        let refl_fresnel: f32 = (0.18 + 0.82 * fresnel_t + metallic * 0.25).clamp(0.18, 0.95);
+        let inv_refl_f: f32 = 1.0 / refl_fresnel;
+        let f_water: f32 = 0.02 + 0.98 * fresnel_t;
+        let d_bay_t: f32 = ((d_spine - 77.8) * (1.0 / 0.6)).clamp(0.0, 1.0);
+        let bay_w: f32 =
+            Self::box_step(wpx, 144.0, fw_x) * (d_bay_t * d_bay_t * (3.0 - 2.0 * d_bay_t));
+        if bay_w >= 0.999 {
+            let shore_d: f32 = (wpx - 144.0).max(0.0);
+            let shallow_t: f32 = Self::fast_exp_neg_3d(shore_d * 0.055);
+            let deep_col: Vec3 = Vec3::new(0.005, 0.044, 0.118);
+            let shallow_col: Vec3 = Vec3::new(0.018, 0.165, 0.205);
+            let warp_a: f32 = Self::sky_value_noise(
+                wpx * 0.075 - world_time * 0.14,
+                wpz * 0.065 + world_time * 0.09,
+            ) * 2.4;
+            let wave_p: f32 =
+                (wpx * 0.23 + wpz * 0.11 + warp_a - world_time * 1.35).sin() * 0.5 + 0.5;
+            let cloud_var: f32 = 0.84
+                + 0.24
+                    * Self::sky_value_noise(
+                        wpx * 0.018 - world_time * 0.025,
+                        wpz * 0.018 + world_time * 0.015,
+                    );
+            let sw_t: f32 = (shore_d * (1.0 / 1.8)).clamp(0.0, 1.0);
+            let seawall_shadow: f32 = 0.46 + 0.54 * (sw_t * sw_t * (3.0 - 2.0 * sw_t));
+            let body_col: Vec3 = deep_col
+                .lerp(shallow_col, shallow_t)
+                .scale((0.92 + 0.16 * wave_p) * cloud_var * seawall_shadow);
+            let surf_n: f32 = Self::sky_value_noise(
+                wpx * 0.48 - world_time * 0.55,
+                wpz * 0.34 + world_time * 0.18,
+            );
+            let surf_n2: f32 =
+                Self::sky_value_noise(wpx * 1.35 + 3.1, wpz * 1.15 - world_time * 0.40);
+            let surf_wave: f32 =
+                (shore_d * 1.65 - world_time * 1.95 + surf_n * 3.4).sin() * 0.5 + 0.5;
+            let shore_band: f32 = Self::fast_exp_neg_3d(shore_d * 0.38);
+            let lace_t: f32 =
+                ((surf_n * 0.62 + surf_n2 * 0.38 + shore_band * 0.42 - 0.32) * 2.5).clamp(0.0, 1.0);
+            let lace: f32 = lace_t * lace_t * (3.0 - 2.0 * lace_t);
+            let foam_aa: f32 = 1.0 - ((fw_xz - 0.25) * 1.0).clamp(0.0, 1.0);
+            let foam_w: f32 = ((shore_band * (0.45 + 0.55 * surf_wave) * lace
+                + Self::fast_exp_neg_3d(shore_d * 2.2) * 0.65)
+                * foam_aa)
+                .clamp(0.0, 0.94);
+            let ocean_col: Vec3 = body_col.lerp(Vec3::new(0.84, 0.90, 0.94), foam_w);
+            let ocean_refl: f32 = ((f_water * (1.0 - foam_w)) * inv_refl_f).clamp(0.0, 1.0);
+            return (ocean_col, ocean_refl);
+        }
+        let tm: f32 = ((depth - 14.0) * (1.0 / 34.0)).clamp(0.0, 1.0);
         let micro_fade: f32 = (1.0 - tm * tm * (3.0 - 2.0 * tm))
-            * (1.0 - ((world_px_size - 0.05) * 6.0).clamp(0.0, 1.0));
-        let gx1: i32 = (wpx * 4.3).floor() as i32;
-        let gz1: i32 = (wpz * 4.3).floor() as i32;
-        let gx2: i32 = (wpx * 10.7).floor() as i32;
-        let gz2: i32 = (wpz * 10.7).floor() as i32;
-        let h_grain: u32 = ((gx1.wrapping_mul(374_761_393))
-            ^ (gz1.wrapping_mul(668_265_263))
-            ^ (gx2.wrapping_mul(127_412_617))
-            ^ (gz2.wrapping_mul(265_443_576))) as u32;
-        let grain_n: f32 = ((h_grain & 15) as f32) * (1.0 / 15.0) - 0.5;
+            * (1.0 - ((fw_xz - 0.05) * (1.0 / 0.17)).clamp(0.0, 1.0));
+        let agg_h: f32 = if micro_fade > 0.005 {
+            let a0: f32 = Self::sky_value_noise(wpx * 8.5, wpz * 8.5);
+            let a1: f32 = Self::sky_value_noise(wpx * 24.0 + 7.3, wpz * 24.0 - 4.1);
+            a0.mul_add(0.48, a1 * 0.52)
+        } else {
+            0.5
+        };
+        let grain_n: f32 = agg_h - 0.5;
         let seam_u: f32 = Self::box_pulse(wpx * 0.45, 0.0, 0.045, fw_x * 0.45);
         let seam_v: f32 = Self::box_pulse(wpz * 0.45, 0.0, 0.045, fw_z * 0.45);
         let seam_cov: f32 = (seam_u + seam_v - seam_u * seam_v).clamp(0.0, 1.0);
-        let tile_seam: f32 = 1.0 - 0.28 * seam_cov;
-        if walk_w >= 0.9999 {
-            let walk_col: Vec3 =
-                Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
-            let prom_dx: f32 = (abs_x - (CITY_ISLAND_HALF_X - 4.8)).max(0.0);
-            let prom_dz: f32 = ((CITY_ISLAND_Z_MIN + 5.4) - wpz)
-                .max(0.0)
-                .max((wpz - (CITY_ISLAND_Z_MAX - 5.4)).max(0.0));
-            if prom_dx == 0.0 && prom_dz == 0.0 {
-                return (walk_col, 0.10);
+        let tile_seam: f32 = 1.0 - 0.26 * seam_cov;
+        if abs_u > 14.2 {
+            let plaza_base: Vec3 = if d_spine < 64.0 {
+                Vec3::new(0.32, 0.34, 0.37)
+            } else {
+                Vec3::new(0.26, 0.28, 0.32)
+            };
+            let east_mask: f32 = d_bay_t * d_bay_t * (3.0 - 2.0 * d_bay_t);
+            let seawall_coping: f32 = Self::box_band(wpx, 142.4, 144.0, fw_x) * east_mask;
+            let seawall_lip: f32 = Self::box_band(wpx, 143.65, 144.0, fw_x) * east_mask;
+            let sea_spray: f32 = Self::fast_exp_neg_3d((144.0 - wpx).max(0.0) * 0.65) * east_mask;
+            let coping_col: Vec3 = Vec3::new(0.42, 0.44, 0.46)
+                .lerp(Vec3::new(0.22, 0.24, 0.27), seawall_lip)
+                .scale(1.0 - 0.28 * sea_spray);
+            let land_col: Vec3 = plaza_base
+                .scale(tile_seam)
+                .lerp(coping_col, seawall_coping)
+                .scale(1.0 + grain_n * 0.10 * micro_fade);
+            let land_refl: f32 = ((0.025 + 0.04 * fresnel_t) * inv_refl_f).clamp(0.0, 1.0);
+            if bay_w <= 1.0e-4 {
+                return (land_col, land_refl);
             }
-            let prom_t: f32 = (prom_dx.max(prom_dz) * 0.72).clamp(0.0, 1.0);
-            let prom_w: f32 = prom_t * prom_t * (3.0 - 2.0 * prom_t);
-            let prom_col: Vec3 =
-                Vec3::new(0.32, 0.35, 0.40).scale(tile_seam * (1.0 + grain_n * 0.08 * micro_fade));
+            let shallow_col: Vec3 = Vec3::new(0.018, 0.165, 0.205);
+            let ocean_refl: f32 = (f_water * inv_refl_f).clamp(0.0, 1.0);
             return (
-                walk_col.lerp(prom_col, prom_w),
-                0.10 * (1.0 - prom_w) + 0.14 * prom_w,
+                land_col.lerp(shallow_col, bay_w),
+                land_refl * (1.0 - bay_w) + ocean_refl * bay_w,
             );
         }
+        let road_s: f32 = Self::eval_loop_arc_s(wpx, wpz);
+        let curb_w: f32 = Self::box_step(abs_u, 10.2, fw_u);
+        let walk_w: f32 = Self::box_step(abs_u, 10.8, fw_u);
         let om_curb: f32 = 1.0 - curb_w;
-        let inner_lin: f32 = 1.0 - ((abs_x - 3.65).abs() * 0.85).clamp(0.0, 1.0);
-        let outer_lin: f32 = 1.0 - ((abs_x - 6.85).abs() * 0.95).clamp(0.0, 1.0);
-        let track_inner: f32 = inner_lin * inner_lin;
-        let track_outer: f32 = outer_lin * outer_lin;
-        let tire_wear: f32 = (track_inner + track_outer).clamp(0.0, 1.0) * om_curb;
-        let gutter_band: f32 = (1.0 - ((abs_x - 9.75).abs() * 2.8).clamp(0.0, 1.0)) * om_curb;
-        let tp_fade: f32 = ((depth - 48.0) * (1.0 / 72.0)).clamp(0.0, 1.0);
+        let inner_lin: f32 = 1.0 - ((abs_u - 3.65).abs() * 0.85).clamp(0.0, 1.0);
+        let outer_lin: f32 = 1.0 - ((abs_u - 6.85).abs() * 0.95).clamp(0.0, 1.0);
+        let tire_wear: f32 =
+            (inner_lin * inner_lin + outer_lin * outer_lin).clamp(0.0, 1.0) * om_curb;
+        let gutter_band: f32 = (1.0 - ((abs_u - 9.55).abs() * 2.2).clamp(0.0, 1.0)) * om_curb;
+        let cpg_t: f32 = ((10.18 - abs_u) * (1.0 / 0.46)).clamp(0.0, 1.0);
+        let curb_pool_guard: f32 = cpg_t * cpg_t * (3.0 - 2.0 * cpg_t);
+        let center_crown: f32 = (1.0 - (abs_u * 0.65).clamp(0.0, 1.0)) * om_curb;
+        let tp_fade: f32 = ((depth - 54.0) * (1.0 / 86.0)).clamp(0.0, 1.0);
         let puddle_fade: f32 = 1.0 - tp_fade * tp_fade * (3.0 - 2.0 * tp_fade);
-        let puddle: f32 = if puddle_fade > 1.0e-4 {
-            let p_coarse: f32 = Self::sky_value_noise(wpx * 0.14 + 3.1, wpz * 0.08 - 1.7);
-            let p_fine: f32 = Self::sky_value_noise(wpx * 0.38 - 5.4, wpz * 0.24 + 2.9);
-            let center_crown: f32 = (1.0 - (abs_x * 0.65).clamp(0.0, 1.0)) * om_curb;
-            let puddle_raw: f32 =
-                p_coarse.mul_add(0.66, p_fine * 0.34) + tire_wear * 0.14 + gutter_band * 0.16
-                    - center_crown * 0.24;
-            let tp: f32 = ((puddle_raw - 0.44) * 2.15).clamp(0.0, 1.0);
-            tp * tp * (3.0 - 2.0 * tp) * om_curb * puddle_fade
-        } else {
-            0.0
-        };
-        let dry_mask: f32 = 1.0 - puddle;
-        let tarmac_scale: f32 = (1.0 + grain_n * 0.24 * micro_fade * dry_mask)
+        let (wet_porosity, water_mask, water_depth): (f32, f32, f32) =
+            if puddle_fade > 1.0e-3 && om_curb > 1.0e-3 {
+                let n0: f32 = Self::sky_value_noise(wpx * 0.13 + 3.1, wpz * 0.075 - 1.7);
+                let n1: f32 = Self::sky_value_noise(wpx * 0.38 - 5.4, wpz * 0.22 + 2.9);
+                let n2: f32 = Self::sky_value_noise(wpx * 1.45 + 8.7, wpz * 1.05 - 4.3);
+                let wet_field: f32 =
+                    n0 * 0.56 + n1 * 0.28 + n2 * 0.16 + tire_wear * 0.13 + gutter_band * 0.17
+                        - center_crown * 0.22;
+                let wp_t: f32 = ((wet_field - 0.45) * (1.0 / 0.15)).clamp(0.0, 1.0);
+                let wp_val: f32 = wp_t * wp_t * (3.0 - 2.0 * wp_t) * om_curb * puddle_fade;
+                let shore_micro: f32 =
+                    grain_n * 0.058 * (0.28 + 0.72 * micro_fade) + (n2 - 0.5) * 0.045;
+                let puddle_h: f32 = wet_field + shore_micro;
+                let shore_w: f32 = (0.020 + fw_xz * 0.042).clamp(0.020, 0.095);
+                let wm_t: f32 = ((puddle_h - (0.60 - shore_w)) / (2.0 * shore_w)).clamp(0.0, 1.0);
+                let wm_val: f32 =
+                    wm_t * wm_t * (3.0 - 2.0 * wm_t) * om_curb * curb_pool_guard * puddle_fade;
+                let wd_val: f32 = ((wet_field - 0.58) * 3.8).clamp(0.0, 1.0) * wm_val;
+                (wp_val, wm_val, wd_val)
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+        let dry_base: Vec3 = Vec3::new(
+            base.get_x().mul_add(1.38, 0.036),
+            base.get_y().mul_add(1.38, 0.038),
+            base.get_z().mul_add(1.38, 0.042),
+        );
+        let dry_scale: f32 = (1.0 + grain_n * 0.34 * micro_fade)
             * (1.0 - 0.14 * tire_wear)
-            * (1.0 - 0.38 * puddle)
-            * (1.0 - 0.30 * gutter_band);
-        let mut road_col: Vec3 = base.scale(tarmac_scale);
-        let yellow_w: f32 = Self::box_band((abs_x - 0.22).abs(), 0.0, 0.085, fw_x) * om_curb;
-        if yellow_w > 0.01 {
-            let paint_vis: f32 = (1.0 - 0.14 * puddle) * (0.92 + grain_n * 0.14 * micro_fade);
+            * (1.0 - 0.22 * gutter_band);
+        let mut road_col: Vec3 = dry_base.scale(dry_scale);
+        let yellow_w: f32 = Self::box_band(abs_u, 0.135, 0.305, fw_u) * om_curb;
+        if yellow_w > 0.005 {
+            let paint_vis: f32 = 0.94 + grain_n * 0.16 * micro_fade;
             road_col = road_col.lerp(
-                Vec3::new(0.88, 0.62, 0.10).scale(paint_vis),
-                yellow_w * 0.94,
+                Vec3::new(0.92, 0.65, 0.10).scale(paint_vis),
+                yellow_w * 0.95,
             );
         }
-        let lane_dash_on: f32 = Self::box_pulse(wpz * 0.125, 0.0, 0.42, fw_z * 0.125);
-        let lane_w: f32 =
-            Self::box_band((abs_x - 4.65).abs(), 0.0, 0.085, fw_x) * lane_dash_on * om_curb;
-        let shoulder_w: f32 = Self::box_band((abs_x - 8.95).abs(), 0.0, 0.10, fw_x) * om_curb;
-        let cross_z_w: f32 = Self::box_pulse((wpz + 38.0) * 0.025, 0.455, 0.545, fw_z * 0.025);
-        let cross_x_w: f32 = Self::box_band(abs_x, 0.55, 8.40, fw_x);
-        let cross_bar: f32 = Self::box_pulse(wpx * 0.85, 0.0, 0.50, fw_x * 0.85);
-        let cross_w: f32 = cross_z_w * cross_x_w * cross_bar * 0.85 * om_curb;
+        let dash_on: f32 = Self::box_pulse(road_s * 0.12472407, 0.0, 0.42, fw_s * 0.12472407);
+        let lane_w: f32 = Self::box_band(abs_u, 4.565, 4.735, fw_u) * dash_on * om_curb;
+        let shoulder_w: f32 = Self::box_band(abs_u, 9.15, 9.35, fw_u) * om_curb;
+        let straight_t: f32 = ((134.0 - wpz.abs()) * 0.125).clamp(0.0, 1.0);
+        let straight_w: f32 = straight_t * straight_t * (3.0 - 2.0 * straight_t);
+        let cross_z_w: f32 = Self::box_pulse(
+            (road_s + 18.0) * 0.02494481,
+            0.455,
+            0.545,
+            fw_s * 0.02494481,
+        ) * straight_w;
+        let cross_x_w: f32 = Self::box_band(abs_u, 0.55, 8.65, fw_u);
+        let cross_bar: f32 = Self::box_pulse(road_u * 0.85, 0.0, 0.50, fw_u * 0.85);
+        let cross_w: f32 = cross_z_w * cross_x_w * cross_bar * 0.88 * om_curb;
         let white_w: f32 = shoulder_w.max(lane_w).max(cross_w);
-        if white_w > 0.01 {
-            let paint_vis: f32 = (1.0 - 0.16 * puddle) * (0.90 + grain_n * 0.12 * micro_fade);
-            road_col = road_col.lerp(Vec3::new(0.78, 0.81, 0.86).scale(paint_vis), white_w * 0.90);
+        if white_w > 0.005 {
+            let paint_vis: f32 = 0.92 + grain_n * 0.14 * micro_fade;
+            road_col = road_col.lerp(Vec3::new(0.82, 0.85, 0.90).scale(paint_vis), white_w * 0.92);
         }
-        let dry_refl: f32 = (base_refl * 0.22 + tire_wear * 0.08).clamp(0.10, 0.28);
-        let paint_damp: f32 = 1.0 - 0.35 * yellow_w.max(white_w * 0.6);
-        let road_refl: f32 = (dry_refl + (0.64 - dry_refl) * puddle) * paint_damp;
-        let prom_dx: f32 = (abs_x - (CITY_ISLAND_HALF_X - 4.8)).max(0.0);
-        let prom_dz: f32 = ((CITY_ISLAND_Z_MIN + 5.4) - wpz)
-            .max(0.0)
-            .max((wpz - (CITY_ISLAND_Z_MAX - 5.4)).max(0.0));
-        if curb_w <= 1.0e-4 && walk_w <= 1.0e-4 && prom_dx == 0.0 && prom_dz == 0.0 {
-            return (road_col, road_refl);
+        let damp_col: Vec3 = Vec3::new(
+            road_col.get_x().max(1.0e-4).powf(1.35) * 0.60,
+            road_col.get_y().max(1.0e-4).powf(1.35) * 0.60,
+            road_col.get_z().max(1.0e-4).powf(1.35) * 0.60,
+        );
+        let mut final_road_col: Vec3 = road_col.lerp(damp_col, wet_porosity);
+        let mut ripple_mod: f32 = 0.0;
+        if water_mask > 0.005 {
+            let rf_d: f32 = 1.0 - ((depth - 24.0) * (1.0 / 48.0)).clamp(0.0, 1.0);
+            let rf_w: f32 = ((water_depth - 0.03) * (1.0 / 0.23)).clamp(0.0, 1.0);
+            let ripple_fade: f32 = rf_d * rf_d * (3.0 - 2.0 * rf_d) * rf_w;
+            let (rx_rip, rz_rip): (f32, f32) = if ripple_fade > 0.005 {
+                let rw1: f32 = wpx * 2.4 + wpz * 1.5 - world_time * 1.85;
+                let rw2: f32 = -wpx * 1.8 + wpz * 3.1 - world_time * 2.35;
+                let gx: f32 = ((rw1.cos() * 2.4 - rw2.cos() * 1.8) * 0.0028 * ripple_fade)
+                    .clamp(-0.018, 0.018);
+                let gz: f32 = ((rw1.cos() * 1.5 + rw2.cos() * 3.1) * 0.0028 * ripple_fade)
+                    .clamp(-0.018, 0.018);
+                ripple_mod = (gx + gz) * 1.6;
+                (gx, gz)
+            } else {
+                (0.0, 0.0)
+            };
+            let inv_vy: f32 = 1.0 / (view_dir.get_y() + 0.35).max(0.35);
+            let sh_x: f32 =
+                -view_dir.get_x() * inv_vy * (water_depth * 0.032) + rx_rip * (water_depth * 1.65);
+            let sh_z: f32 =
+                -view_dir.get_z() * inv_vy * (water_depth * 0.032) + rz_rip * (water_depth * 1.65);
+            let sub_u: f32 = road_u + sh_x * rad_x + sh_z * rad_z;
+            let sub_abs_u: f32 = sub_u.abs();
+            let sub_s: f32 = road_s + sh_x * tan_x + sh_z * tan_z;
+            let mut sub_base: Vec3 = dry_base.scale(dry_scale);
+            let sy_w: f32 = Self::box_band(sub_abs_u, 0.135, 0.305, fw_u) * om_curb;
+            if sy_w > 0.005 {
+                sub_base = sub_base.lerp(
+                    Vec3::new(0.92, 0.65, 0.10).scale(0.92 + grain_n * 0.14 * micro_fade),
+                    sy_w * 0.95,
+                );
+            }
+            let sd_on: f32 = Self::box_pulse(sub_s * 0.12472407, 0.0, 0.42, fw_s * 0.12472407);
+            let sl_w: f32 = Self::box_band(sub_abs_u, 4.565, 4.735, fw_u) * sd_on * om_curb;
+            let ss_w: f32 = Self::box_band(sub_abs_u, 9.15, 9.35, fw_u) * om_curb;
+            let sc_z: f32 =
+                Self::box_pulse((sub_s + 18.0) * 0.02494481, 0.455, 0.545, fw_s * 0.02494481)
+                    * straight_w;
+            let sc_w: f32 = sc_z
+                * Self::box_band(sub_abs_u, 0.55, 8.65, fw_u)
+                * Self::box_pulse(sub_u * 0.85, 0.0, 0.50, fw_u * 0.85)
+                * 0.88
+                * om_curb;
+            let sw_w: f32 = ss_w.max(sl_w).max(sc_w);
+            if sw_w > 0.005 {
+                sub_base = sub_base.lerp(
+                    Vec3::new(0.82, 0.85, 0.90).scale(0.90 + grain_n * 0.12 * micro_fade),
+                    sw_w * 0.92,
+                );
+            }
+            let meniscus_t: f32 = (water_depth * (1.0 / 0.22)).clamp(0.0, 1.0);
+            let meniscus_rim: f32 =
+                1.0 - 0.18 * (1.0 - meniscus_t * meniscus_t * (3.0 - 2.0 * meniscus_t));
+            let sub_col: Vec3 = Vec3::new(
+                sub_base.get_x().max(1.0e-4).powf(1.35)
+                    * 0.58
+                    * Self::fast_exp_neg_3d(water_depth * 1.15)
+                    * meniscus_rim,
+                sub_base.get_y().max(1.0e-4).powf(1.35)
+                    * 0.58
+                    * Self::fast_exp_neg_3d(water_depth * 0.88)
+                    * meniscus_rim,
+                sub_base.get_z().max(1.0e-4).powf(1.35)
+                    * 0.58
+                    * Self::fast_exp_neg_3d(water_depth * 0.72)
+                    * meniscus_rim,
+            );
+            final_road_col = final_road_col.lerp(sub_col, water_mask);
         }
-        let curb_col: Vec3 = Vec3::new(0.46, 0.48, 0.52).scale(1.0 + grain_n * 0.10 * micro_fade);
+        let dry_target: f32 = 0.015 + 0.03 * fresnel_t + tire_wear * 0.015;
+        let damp_target: f32 = 0.04 + 0.22 * fresnel_t;
+        let water_target: f32 = (f_water + ripple_mod).clamp(0.02, 0.82);
+        let surf_target: f32 = dry_target * (1.0 - wet_porosity) + damp_target * wet_porosity;
+        let road_target_blend: f32 = surf_target * (1.0 - water_mask) + water_target * water_mask;
+        let road_refl: f32 = (road_target_blend * inv_refl_f).clamp(0.0, 1.0);
+        if curb_w <= 1.0e-4 && walk_w <= 1.0e-4 {
+            return (final_road_col, road_refl);
+        }
+        let curb_col: Vec3 = Vec3::new(0.38, 0.40, 0.44).scale(1.0 + grain_n * 0.10 * micro_fade);
         let walk_col: Vec3 =
-            Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
-        let prom_t: f32 = (prom_dx.max(prom_dz) * 0.72).clamp(0.0, 1.0);
-        let prom_w: f32 = prom_t * prom_t * (3.0 - 2.0 * prom_t);
-        let prom_col: Vec3 =
-            Vec3::new(0.32, 0.35, 0.40).scale(tile_seam * (1.0 + grain_n * 0.08 * micro_fade));
-        let final_col: Vec3 = road_col
-            .lerp(curb_col, curb_w)
-            .lerp(walk_col, walk_w)
-            .lerp(prom_col, prom_w);
-        let base_final_refl: f32 =
-            road_refl * om_curb + 0.14 * curb_w * (1.0 - walk_w) + 0.10 * walk_w;
-        let final_refl: f32 = base_final_refl * (1.0 - prom_w) + 0.14 * prom_w;
+            Vec3::new(0.25, 0.27, 0.31).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
+        let final_col: Vec3 = final_road_col.lerp(curb_col, curb_w).lerp(walk_col, walk_w);
+        let walk_refl: f32 = ((0.025 + 0.04 * fresnel_t) * inv_refl_f).clamp(0.0, 1.0);
+        let final_refl: f32 = road_refl * om_curb + walk_refl * curb_w;
         (final_col, final_refl)
     }
 
@@ -4696,10 +4903,17 @@ impl Renderer3D {
         let sss_term: f32 = crest_elev * crest_elev * (0.42 + 0.58 * sss_back) * near_sss;
         let caustic: f32 = if depth < 76.0 {
             let cf: f32 = Self::fast_exp_neg_3d(depth * 0.036) * (1.0 - fresnel);
-            let ca: f32 = Self::fast_sin_cos_3d(wx_orig * 0.72 + wz_orig * 0.58 + sim_t * 1.15).0;
-            let cb: f32 = Self::fast_sin_cos_3d(-wx_orig * 0.64 + wz_orig * 0.86 - sim_t * 0.92).1;
-            let cn: f32 = (ca * cb).abs();
-            cn * cn * cf * 0.20
+            let c_warp: f32 =
+                Self::sky_value_noise(wx_orig * 0.24 + sim_t * 0.18, wz_orig * 0.24 - sim_t * 0.14)
+                    * 2.8;
+            let ca: f32 =
+                Self::fast_sin_cos_3d(wx_orig * 0.62 + wz_orig * 0.44 + c_warp + sim_t * 1.15).0;
+            let cb: f32 = Self::fast_sin_cos_3d(
+                -wx_orig * 0.48 + wz_orig * 0.78 - c_warp * 0.7 - sim_t * 0.92,
+            )
+            .1;
+            let cn: f32 = (ca * 0.55 + cb * 0.45).abs();
+            cn * cn * cf * 0.16
         } else {
             0.0
         };
@@ -5080,10 +5294,18 @@ impl Renderer3D {
                         let mut x_a: [f32; 4] = [0.0; 4];
                         let mut z_a: [f32; 4] = [0.0; 4];
                         let mut d_a: [f32; 4] = [0.0; 4];
+                        let mut rx_a: [f32; 4] = [0.0; 4];
+                        let mut ry_a: [f32; 4] = [0.0; 4];
+                        let mut rz_a: [f32; 4] = [0.0; 4];
+                        let mut ft_a: [f32; 4] = [0.0; 4];
                         let mut m_a: [u32; 4] = [0; 4];
                         core::arch::aarch64::vst1q_f32(x_a.as_mut_ptr(), wpx_v);
                         core::arch::aarch64::vst1q_f32(z_a.as_mut_ptr(), wpz_v);
                         core::arch::aarch64::vst1q_f32(d_a.as_mut_ptr(), d_v);
+                        core::arch::aarch64::vst1q_f32(rx_a.as_mut_ptr(), rx);
+                        core::arch::aarch64::vst1q_f32(ry_a.as_mut_ptr(), ry);
+                        core::arch::aarch64::vst1q_f32(rz_a.as_mut_ptr(), rz);
+                        core::arch::aarch64::vst1q_f32(ft_a.as_mut_ptr(), fresnel_t);
                         core::arch::aarch64::vst1q_u32(m_a.as_mut_ptr(), m_r);
                         let mut nr_a: [f32; 4] = [tri.mat_base.get_x(); 4];
                         let mut ng_a: [f32; 4] = [tri.mat_base.get_y(); 4];
@@ -5093,7 +5315,13 @@ impl Renderer3D {
                             if m_a[lane] != 0 {
                                 let (sb, rf): (Vec3, f32) = Self::eval_road_detail(
                                     (x_a[lane], z_a[lane], d_a[lane], frame_context.inv_height),
-                                    (tri.mat_base, tri.mat_refl),
+                                    (
+                                        Vec3::new(-rx_a[lane], -ry_a[lane], -rz_a[lane]),
+                                        ft_a[lane],
+                                        tri.metallic,
+                                        frame_context.world_time_secs,
+                                    ),
+                                    tri.mat_base,
                                 );
                                 nr_a[lane] = sb.get_x();
                                 ng_a[lane] = sb.get_y();
@@ -5542,9 +5770,17 @@ impl Renderer3D {
                         let mut x_a: [f32; 4] = [0.0; 4];
                         let mut z_a: [f32; 4] = [0.0; 4];
                         let mut d_a: [f32; 4] = [0.0; 4];
+                        let mut rx_a: [f32; 4] = [0.0; 4];
+                        let mut ry_a: [f32; 4] = [0.0; 4];
+                        let mut rz_a: [f32; 4] = [0.0; 4];
+                        let mut ft_a: [f32; 4] = [0.0; 4];
                         core::arch::x86_64::_mm_storeu_ps(x_a.as_mut_ptr(), wpx_v);
                         core::arch::x86_64::_mm_storeu_ps(z_a.as_mut_ptr(), wpz_v);
                         core::arch::x86_64::_mm_storeu_ps(d_a.as_mut_ptr(), d_v);
+                        core::arch::x86_64::_mm_storeu_ps(rx_a.as_mut_ptr(), rx);
+                        core::arch::x86_64::_mm_storeu_ps(ry_a.as_mut_ptr(), ry);
+                        core::arch::x86_64::_mm_storeu_ps(rz_a.as_mut_ptr(), rz);
+                        core::arch::x86_64::_mm_storeu_ps(ft_a.as_mut_ptr(), fresnel_t);
                         let mut nr_a: [f32; 4] = [tri.mat_base.get_x(); 4];
                         let mut ng_a: [f32; 4] = [tri.mat_base.get_y(); 4];
                         let mut nb_a: [f32; 4] = [tri.mat_base.get_z(); 4];
@@ -5553,7 +5789,13 @@ impl Renderer3D {
                             if (m_mask & (1 << lane)) != 0 {
                                 let (sb, rf): (Vec3, f32) = Self::eval_road_detail(
                                     (x_a[lane], z_a[lane], d_a[lane], frame_context.inv_height),
-                                    (tri.mat_base, tri.mat_refl),
+                                    (
+                                        Vec3::new(-rx_a[lane], -ry_a[lane], -rz_a[lane]),
+                                        ft_a[lane],
+                                        tri.metallic,
+                                        frame_context.world_time_secs,
+                                    ),
+                                    tri.mat_base,
                                 );
                                 nr_a[lane] = sb.get_x();
                                 ng_a[lane] = sb.get_y();
@@ -6028,9 +6270,17 @@ impl Renderer3D {
                         let mut x_a: [f32; 4] = [0.0; 4];
                         let mut z_a: [f32; 4] = [0.0; 4];
                         let mut d_a: [f32; 4] = [0.0; 4];
+                        let mut rx_a: [f32; 4] = [0.0; 4];
+                        let mut ry_a: [f32; 4] = [0.0; 4];
+                        let mut rz_a: [f32; 4] = [0.0; 4];
+                        let mut ft_a: [f32; 4] = [0.0; 4];
                         core::arch::wasm32::v128_store(x_a.as_mut_ptr().cast(), wpx_v);
                         core::arch::wasm32::v128_store(z_a.as_mut_ptr().cast(), wpz_v);
                         core::arch::wasm32::v128_store(d_a.as_mut_ptr().cast(), d_v);
+                        core::arch::wasm32::v128_store(rx_a.as_mut_ptr().cast(), rx);
+                        core::arch::wasm32::v128_store(ry_a.as_mut_ptr().cast(), ry);
+                        core::arch::wasm32::v128_store(rz_a.as_mut_ptr().cast(), rz);
+                        core::arch::wasm32::v128_store(ft_a.as_mut_ptr().cast(), fresnel_t);
                         let mut nr_a: [f32; 4] = [tri.mat_base.get_x(); 4];
                         let mut ng_a: [f32; 4] = [tri.mat_base.get_y(); 4];
                         let mut nb_a: [f32; 4] = [tri.mat_base.get_z(); 4];
@@ -6039,7 +6289,13 @@ impl Renderer3D {
                             if (m_mask & (1_u32 << lane)) != 0 {
                                 let (sb, rf): (Vec3, f32) = Self::eval_road_detail(
                                     (x_a[lane], z_a[lane], d_a[lane], frame_context.inv_height),
-                                    (tri.mat_base, tri.mat_refl),
+                                    (
+                                        Vec3::new(-rx_a[lane], -ry_a[lane], -rz_a[lane]),
+                                        ft_a[lane],
+                                        tri.metallic,
+                                        frame_context.world_time_secs,
+                                    ),
+                                    tri.mat_base,
                                 );
                                 nr_a[lane] = sb.get_x();
                                 ng_a[lane] = sb.get_y();
@@ -6341,7 +6597,13 @@ impl Renderer3D {
                 } else if DETAIL == 1 && wpy.abs() < 0.15 {
                     let (nb, nr): (Vec3, f32) = Self::eval_road_detail(
                         (wpx, wpz, depth, frame_context.inv_height),
-                        (surf_base, surf_refl),
+                        (
+                            Vec3::new(vtx, vty, vtz),
+                            fresnel_t,
+                            tri.metallic,
+                            frame_context.world_time_secs,
+                        ),
+                        surf_base,
                     );
                     surf_base = nb;
                     surf_refl = nr;
@@ -6510,7 +6772,72 @@ impl Renderer3D {
         run: &RunScratch32,
         out: &mut RunRowOut<'_>,
     ) -> bool {
-        Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out)
+        let (px_start, count, start_raw_ray, ray_dx): (usize, usize, Vec3, Vec3) = span;
+        if count == 0 {
+            return false;
+        }
+        let cam: Vec3 = frame_context.camera_position;
+        let last_off: usize = count.saturating_sub(1);
+        let p0: Vec3 = cam.add(start_raw_ray.scale(run.depths[0]));
+        let p1: Vec3 = cam.add(
+            start_raw_ray
+                .add(ray_dx.scale(last_off as f32))
+                .scale(run.depths[last_off]),
+        );
+        if p0.get_x() <= 143.5 && p1.get_x() <= 143.5 {
+            return Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
+        }
+        let d0: f32 = (p0.get_x() - 64.0).hypot(p0.get_z() - p0.get_z().clamp(-140.0, 140.0));
+        let d1: f32 = (p1.get_x() - 64.0).hypot(p1.get_z() - p1.get_z().clamp(-140.0, 140.0));
+        if p0.get_x() > 144.2 && p1.get_x() > 144.2 && d0 > 78.5 && d1 > 78.5 {
+            return Self::shade_run_ocean_32(frame_context, tri, span, run, out);
+        }
+        let mut any_bloom: bool = Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
+        let mut raw_ray: Vec3 = start_raw_ray;
+        let sky_lut: &[[f32; 3]] = out.sky_lut;
+        let aces_lut: &[u8] = out.aces_lut;
+        for off in 0..count {
+            let depth: f32 = run.depths[off];
+            let world_p: Vec3 = cam.add(raw_ray.scale(depth));
+            let wpx: f32 = world_p.get_x();
+            if wpx > 144.0 {
+                let wpz: f32 = world_p.get_z();
+                let d_spine: f32 = (wpx - 64.0).hypot(wpz - wpz.clamp(-140.0, 140.0));
+                if d_spine > 78.2 {
+                    let px: usize = px_start + off;
+                    let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
+                    let rt_refl: Vec3 =
+                        Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
+                    let radiance: Vec3 = Self::eval_ocean_water_radiance(
+                        frame_context,
+                        sky_lut,
+                        (world_p, view_dir, depth),
+                        (run.shadow[off], rt_refl),
+                    );
+                    let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
+                    let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
+                    let cidx: usize = px * 4;
+                    out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
+                    out.luma[px] =
+                        (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29)
+                            >> 8) as u8;
+                    if out.write_bloom && (px & 3) == 0 {
+                        let bidx: usize = out.bloom_off + (px >> 2);
+                        if bidx < out.bloom_band.len() {
+                            let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                            let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                            let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                            out.bloom_band[bidx] = [er, eg, eb, 0.0];
+                            if er + eg + eb > 0.0 {
+                                any_bloom = true;
+                            }
+                        }
+                    }
+                }
+            }
+            raw_ray = raw_ray.add(ray_dx);
+        }
+        any_bloom
     }
 
     /// Outlined zero-spill leaf kernel for animated photorealistic ocean water triangles (`DETAIL = 3`).
@@ -7428,15 +7755,32 @@ impl Renderer3D {
                                     depth,
                                     frame_context.inv_height,
                                 ),
-                                (surf_base, surf_refl),
+                                (
+                                    view_to_cam,
+                                    fresnel_t,
+                                    tri.metallic,
+                                    frame_context.world_time_secs,
+                                ),
+                                surf_base,
                             );
                             surf_base = nb;
                             surf_refl = nr;
                         }
                         _ => {}
                     }
-                    let radiance: Vec3 = if tri.surface_detail == SurfaceDetailMode::OceanWater
-                        && tri.shade_n.get_y() > 0.90
+                    let is_east_coastal_bay: bool = tri.surface_detail
+                        == SurfaceDetailMode::RoadSurface
+                        && tri.shade_n.get_y() > 0.92
+                        && world_p_px.get_y().abs() < 0.15
+                        && world_p_px.get_x() > 144.0
+                        && {
+                            let bay_spine_z: f32 = world_p_px.get_z().clamp(-140.0, 140.0);
+                            (world_p_px.get_x() - 64.0).hypot(world_p_px.get_z() - bay_spine_z)
+                                > 78.2
+                        };
+                    let radiance: Vec3 = if (tri.surface_detail == SurfaceDetailMode::OceanWater
+                        && tri.shade_n.get_y() > 0.90)
+                        || is_east_coastal_bay
                     {
                         Self::eval_ocean_water_radiance(
                             frame_context,

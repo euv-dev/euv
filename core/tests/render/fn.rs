@@ -5432,3 +5432,170 @@ fn shader_precompilation_async_and_route_prewarmer_pipeline_warmup_work() {
     assert!(cached.is_all_ready());
     let _: bool = is_shader_precompile_in_flight();
 }
+
+#[test]
+fn backdrop_blur_increments_layer_id_clamps_clip_and_isolates_software_sampling() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 240.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(20, 30, 40)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 320.0, 56.0),
+        color: Color::rgb(255, 0, 0),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 56.0, 320.0, 184.0)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 56.0, 320.0, 184.0),
+        color: Color::rgb(0, 0, 255),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(40.0, 20.0, 160.0, 100.0),
+        radius: CornerRadius::all(12.0),
+        blur_radius: 16.0,
+    });
+    dl.push(DrawCommand::PopClip);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 320.0, 56.0),
+        color: Color::rgb(255, 0, 0),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        320,
+        240,
+        RenderConfig::hardware(),
+        false,
+    );
+    let _: (usize, usize) = hw
+        .render(&dl, DamageRegion::full())
+        .expect("hw blur render");
+    assert_eq!(hw.get_blur_passes().len(), 1);
+    let pass: GpuBackdropBlurPass = hw.get_blur_passes()[0];
+    assert_eq!(pass.get_layer_id(), 0);
+    assert!(pass.get_input_bounds().get_y() >= 56.0);
+    assert!(pass.get_clip_rect().get_y() >= 56.0);
+    let active_len: usize = hw.get_active_batches();
+    let blur_idx: usize = hw
+        .get_batches()
+        .iter()
+        .take(active_len)
+        .position(|batch: &GpuBatch| {
+            batch
+                .get_primitives()
+                .iter()
+                .any(|prim: &GpuPrimitiveInstance| prim.prim_kind() == PrimKind::BackdropBlur)
+        })
+        .expect("blur batch present");
+    assert_eq!(hw.get_batches()[blur_idx].get_primitives().len(), 1);
+    let after_blur_max_layer: u8 = hw
+        .get_batches()
+        .iter()
+        .take(active_len)
+        .skip(blur_idx + 1)
+        .map(GpuBatch::get_layer_id)
+        .max()
+        .unwrap_or(0);
+    assert!(after_blur_max_layer >= 1);
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(320, 240, RenderConfig::software());
+    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    let fb: &Framebuffer = sw.get_framebuffer();
+    let nav_px: Color = fb.get_pixel(80, 30).unwrap();
+    assert_eq!(nav_px.get_red(), 255);
+    assert_eq!(nav_px.get_blue(), 0);
+    let blur_top_px: Color = fb.get_pixel(80, 58).unwrap();
+    assert_eq!(blur_top_px.get_red(), 0);
+    assert_eq!(blur_top_px.get_blue(), 255);
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("gl_FragCoord.xy / max(u_viewport, vec2(1.0))"));
+    assert!(MSL_UI_SHADER.contains("in.position.xy / ext_dims"));
+}
+
+#[test]
+fn hardware_renderer_mid_frame_glyph_and_image_atlas_growth_preserves_exact_uvs() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(800.0, 600.0), 3.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    let mut text_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = text_style.set_font_size(28.0).set_color(COLOR_BLACK);
+    let alphabet: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}|;:',.<>?/~`";
+    for row in 0..14usize {
+        let mut sized_style: TextStyle = text_style;
+        let _: &mut TextStyle = sized_style.set_font_size(24.0 + (row as f32) * 4.0);
+        dl.push(DrawCommand::TextRun {
+            rect: Rect::new(8.0, 8.0 + (row as f32) * 36.0, 780.0, 36.0),
+            text: alphabet.to_string(),
+            style: sized_style,
+        });
+    }
+    let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+    let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+    let mut hw: HardwareRenderer =
+        HardwareRenderer::with_backend(GraphicsBackend::WebGl2, 2400, 1800, hw_cfg, false);
+    let init_glyph_h: u32 = hw.get_gpu_glyph_atlas().get_height();
+    let _: (usize, usize) = hw
+        .render(&dl, DamageRegion::full())
+        .expect("mid-frame glyph atlas growth render");
+    let final_glyph_h: u32 = hw.get_gpu_glyph_atlas().get_height();
+    assert!(final_glyph_h > init_glyph_h);
+    let active_len: usize = hw.get_active_batches();
+    let mut glyph_v_max: u16 = 0;
+    let mut glyph_count: usize = 0;
+    for batch in hw.get_batches().iter().take(active_len) {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() == PrimKind::GlyphAlpha8 {
+                let uv: [u16; 4] = prim.get_uv_rect();
+                assert!(uv[2] > uv[0]);
+                assert!(uv[3] > uv[1]);
+                glyph_v_max = glyph_v_max.max(uv[3]);
+                glyph_count += 1;
+            }
+        }
+    }
+    assert!(glyph_count > 100);
+    assert!(glyph_v_max > 33_000);
+    let mut img_dl: DisplayList = DisplayList::default();
+    img_dl.reset(Size::new(800.0, 600.0), 1.0);
+    img_dl.push(DrawCommand::Clear(COLOR_WHITE));
+    for idx in 0..8u8 {
+        let mut pixels: Vec<u8> = vec![0u8; 320 * 240 * 4];
+        for px in pixels.as_chunks_mut::<4>().0 {
+            px[0] = idx.wrapping_mul(37).wrapping_add(11);
+            px[1] = 128;
+            px[2] = 220;
+            px[3] = 255;
+        }
+        img_dl.push(DrawCommand::SharedImage {
+            rect: Rect::new(10.0 + f32::from(idx) * 20.0, 10.0, 120.0, 90.0),
+            width: 320,
+            height: 240,
+            pixels: Arc::from(pixels),
+            radius: CornerRadius::default(),
+        });
+    }
+    let init_img_h: u32 = hw.get_gpu_image_atlas().get_height();
+    let _: (usize, usize) = hw
+        .render(&img_dl, DamageRegion::full())
+        .expect("mid-frame image atlas growth render");
+    let final_img_h: u32 = hw.get_gpu_image_atlas().get_height();
+    assert!(final_img_h > init_img_h);
+    let img_batches: usize = hw.get_active_batches();
+    let mut img_v_max: u16 = 0;
+    let mut img_count: usize = 0;
+    for batch in hw.get_batches().iter().take(img_batches) {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() == PrimKind::ImageTexture {
+                let uv: [u16; 4] = prim.get_uv_rect();
+                assert!(uv[2] > uv[0]);
+                assert!(uv[3] > uv[1]);
+                img_v_max = img_v_max.max(uv[3]);
+                img_count += 1;
+            }
+        }
+    }
+    assert_eq!(img_count, 8);
+    assert!(img_v_max > 33_000);
+}

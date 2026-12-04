@@ -600,19 +600,24 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
     };
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_p: ThemePalette = live_tok.get_palette();
+    let live_g: ThemeGeometry = live_tok.get_geometry();
+    let media_bg: Color = live_p.get_media_surface();
+    let media_fg: Color = live_p.readable_foreground_on(media_bg);
     let column_tertiary_style: Style = style! {
         Width(Length::Percent(100.0))
         Padding(Edges::all(SPACE_MD))
         Gap(SPACE_XS)
-        Background(Color::hex(0x09090B))
-        Radius(20.0)
+        Background(media_bg)
+        Radius(live_g.get_radius_xl())
         Overflow::Hidden
     };
     let text_tertiary_style: Style = style! {
         Width(Length::Percent(100.0))
         FontSize(12.0)
         FontWeight::SemiBold
-        TextColor(Color::hex(0xF8FAFC))
+        TextColor(media_fg)
     };
     view! {
         EuvCard {

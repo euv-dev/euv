@@ -1103,24 +1103,75 @@ fn interaction_roles_unify_hover_press_active_across_all_34_themes_without_borde
             let pager_idle: (Color, Color, Color, Color) = EuvDocPager::card_colors(palette, false);
             let pager_hover: (Color, Color, Color, Color) = EuvDocPager::card_colors(palette, true);
             assert_eq!(pager_idle.1, pager_hover.1);
+            assert_eq!(pager_idle.2, pager_hover.2);
+            assert_eq!(pager_idle.3, pager_hover.3);
             let nav_idle: SurfaceColors =
                 palette.interaction_colors(InteractionRole::NavItem, false, false, false);
             let nav_hover: SurfaceColors =
                 palette.interaction_colors(InteractionRole::NavItem, false, true, false);
             assert_ne!(nav_idle.get_bg(), nav_hover.get_bg());
-            assert_ne!(nav_idle.get_fg(), nav_hover.get_fg());
+            assert_eq!(nav_idle.get_fg(), nav_hover.get_fg());
+            assert_eq!(nav_idle.get_border(), nav_hover.get_border());
             let pill_idle: SurfaceColors =
                 palette.interaction_colors(InteractionRole::SegmentedPill, false, false, false);
             let pill_hover: SurfaceColors =
                 palette.interaction_colors(InteractionRole::SegmentedPill, false, true, false);
             assert_ne!(pill_idle.get_bg(), pill_hover.get_bg());
-            assert_ne!(pill_idle.get_fg(), pill_hover.get_fg());
+            assert_eq!(pill_idle.get_fg(), pill_hover.get_fg());
+            assert_eq!(pill_idle.get_border(), pill_hover.get_border());
+            for variant in [
+                EuvButtonVariant::Primary,
+                EuvButtonVariant::Secondary,
+                EuvButtonVariant::Destructive,
+                EuvButtonVariant::Outline,
+                EuvButtonVariant::Ghost,
+                EuvButtonVariant::Link,
+            ] {
+                let btn_idle: (Option<Color>, Color, Option<Color>) =
+                    EuvButton::state_colors(variant, palette, false, false);
+                let btn_hover: (Option<Color>, Color, Option<Color>) =
+                    EuvButton::state_colors(variant, palette, true, false);
+                let btn_press: (Option<Color>, Color, Option<Color>) =
+                    EuvButton::state_colors(variant, palette, true, true);
+                assert_eq!(
+                    btn_idle.1, btn_hover.1,
+                    "button hover must not change fg for {variant:?} in {scheme:?}/{mode:?}"
+                );
+                assert_eq!(
+                    btn_idle.1, btn_press.1,
+                    "button press must not change fg for {variant:?} in {scheme:?}/{mode:?}"
+                );
+                assert_eq!(
+                    btn_idle.2, btn_hover.2,
+                    "button hover must not change border for {variant:?} in {scheme:?}/{mode:?}"
+                );
+                assert_eq!(
+                    btn_idle.2, btn_press.2,
+                    "button press must not change border for {variant:?} in {scheme:?}/{mode:?}"
+                );
+                assert_ne!(
+                    btn_idle.0, btn_hover.0,
+                    "button hover must visibly tint bg for {variant:?} in {scheme:?}/{mode:?}"
+                );
+            }
             for role in roles {
                 for active in [false, true] {
+                    let idle: SurfaceColors =
+                        palette.interaction_colors(role, active, false, false);
                     for hovered in [false, true] {
                         for pressed in [false, true] {
                             let resolved: SurfaceColors =
                                 palette.interaction_colors(role, active, hovered, pressed);
+                            assert_eq!(
+                                idle.get_fg(),
+                                resolved.get_fg(),
+                                "hover/press must not mutate fg for {role:?} active={active} hov={hovered} press={pressed} in {scheme:?}/{mode:?}"
+                            );
+                            assert_eq!(
+                                idle.get_border(),
+                                resolved.get_border(),
+                                "hover/press must not mutate border for {role:?} active={active} hov={hovered} press={pressed} in {scheme:?}/{mode:?}"
+                            );
                             let effective_bg: Color = if resolved.get_bg().get_alpha() == 0 {
                                 match role {
                                     InteractionRole::SegmentedPill => palette.get_muted(),
@@ -1130,7 +1181,14 @@ fn interaction_roles_unify_hover_press_active_across_all_34_themes_without_borde
                                     _ => palette.get_background(),
                                 }
                             } else {
-                                blend_over(resolved.get_bg(), palette.get_card())
+                                let parent_bg: Color = match role {
+                                    InteractionRole::SegmentedPill => palette.get_muted(),
+                                    InteractionRole::NavItem | InteractionRole::OptionItem => {
+                                        palette.get_card()
+                                    }
+                                    _ => palette.get_background(),
+                                };
+                                blend_over(resolved.get_bg(), parent_bg)
                             };
                             let ratio: f32 = contrast_ratio(resolved.get_fg(), effective_bg);
                             assert!(

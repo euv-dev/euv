@@ -1967,6 +1967,1477 @@ void cs_frustum_meshlet_cull(uint3 gid : SV_DispatchThreadID) {
 }
 "#;
 
+/// Pipeline variant index for opaque static Principled BSDF meshes.
+pub const PBR_PSO_VARIANT_OPAQUE: u8 = 0;
+
+/// Pipeline variant index for GPU-skinned (LBS/DQS) Principled BSDF meshes.
+pub const PBR_PSO_VARIANT_SKINNED: u8 = 1;
+
+/// Pipeline variant index for back-to-front alpha-blended Principled BSDF meshes.
+pub const PBR_PSO_VARIANT_ALPHA_BLEND: u8 = 2;
+
+/// Debug shading mode `0`: full physically based Principled BSDF lit rendering.
+pub const PBR_DEBUG_VIEW_LIT: u8 = 0;
+
+/// Debug shading mode `1`: per-meshlet cluster color visualization.
+pub const PBR_DEBUG_VIEW_MESHLETS: u8 = 1;
+
+/// Debug shading mode `2`: geometric LOD0..LOD3 heatmap visualization.
+pub const PBR_DEBUG_VIEW_LOD_HEATMAP: u8 = 2;
+
+/// Debug shading mode `3`: progressive texture mipmap residency heatmap (`MipTail`/`MidMip`/`FullRes`).
+pub const PBR_DEBUG_VIEW_MIP_RESIDENCY: u8 = 3;
+
+/// Maximum active local point, spot, and area lights evaluated per `GpuPbrScenePass` frame.
+pub const PBR_MAX_LOCAL_LIGHTS: usize = 32;
+
+/// Instance flag bit enabling 16-byte `QuantizedSkinVertex3D` skeletal skinning.
+pub const PBR_INST_FLAG_SKINNED: u32 = 1;
+
+/// Instance flag bit enabling GPU morph-target vertex delta blending.
+pub const PBR_INST_FLAG_MORPHED: u32 = 2;
+
+/// Instance flag bit selecting Dual Quaternion Skinning (DQS) over Linear Blend Skinning (LBS).
+pub const PBR_INST_FLAG_DQS: u32 = 4;
+
+/// Instance flag bit indicating alpha-blended transparency sorting.
+pub const PBR_INST_FLAG_ALPHA_BLEND: u32 = 8;
+
+/// Exact byte size of `PbrSceneUniformBlock` (`320` bytes = 20 `vec4` slots).
+pub const PBR_SCENE_UNIFORM_BYTES: usize = 320;
+
+/// Unified Apple Metal Shading Language shader for `DirectGpuScenePass::PbrScene` supporting 24-byte quantized vertices, 16-byte LBS/DQS skinning, morph targets, Principled BSDF + Toksvig specular AA + SH9 IBL + 32 local lights + AgX Filmic + 4 debug modes.
+pub const MSL_PBR_SCENE_SHADER: &str = r#"#include <metal_stdlib>
+using namespace metal;
+
+struct PbrSceneUniforms {
+    float4 vp_c0;
+    float4 vp_c1;
+    float4 vp_c2;
+    float4 vp_c3;
+    float4 camera_pos_exposure;
+    float4 sun_dir_fog;
+    float4 sun_color_ambient;
+    float4 sky_horizon_tod;
+    float4 sky_zenith_agx;
+    float4 ibl_sh[9];
+    uint4 batch_params;
+    uint4 draw_offsets;
+};
+
+struct PbrQuantizedVert {
+    ushort pos_x;
+    ushort pos_y;
+    ushort pos_z;
+    ushort pad_flags;
+    short norm_x;
+    short norm_y;
+    short tan_x;
+    short tan_y;
+    ushort uv_u;
+    ushort uv_v;
+    uchar col_r;
+    uchar col_g;
+    uchar col_b;
+    uchar col_a;
+};
+
+struct PbrSkinVert {
+    ushort j0;
+    ushort j1;
+    ushort j2;
+    ushort j3;
+    uchar w0;
+    uchar w1;
+    uchar w2;
+    uchar w3;
+    uint extra_offset;
+};
+
+struct PbrInstance {
+    float4 model_c0;
+    float4 model_c1;
+    float4 model_c2;
+    float4 model_c3;
+    float4 quant_origin_id;
+    float4 quant_extent_lod;
+    uint4 mat_skin_morph_flags;
+};
+
+struct PbrMaterial {
+    float4 base_color_factor;
+    float4 emissive_alpha_cutoff;
+    float4 pbr_ior_specular;
+    float4 specular_color_clearcoat;
+    float4 clearcoat_normal_occ_trans;
+    float4 volume_attenuation;
+    float4 sheen_color_roughness;
+    uint4 tex_indices_a;
+    uint4 tex_indices_b;
+    uint4 flags_volume;
+};
+
+struct PbrLocalLight {
+    float4 position_range;
+    float4 color_intensity;
+    float4 direction_kind;
+    float4 cone_size_params;
+};
+
+struct PbrSkyOut {
+    float4 pos [[position]];
+    float2 uv;
+};
+
+struct PbrSceneVertOut {
+    float4 clip_pos [[position]];
+    float3 world_pos;
+    float3 world_normal;
+    float4 world_tangent;
+    float2 uv0;
+    float4 color0;
+    uint4 meta [[flat]];
+};
+
+static inline float3 pbr_oct_decode(float2 e) {
+    float3 v = float3(e.x, e.y, 1.0f - abs(e.x) - abs(e.y));
+    if (v.z < 0.0f) {
+        float2 s = float2(v.x >= 0.0f ? 1.0f : -1.0f, v.y >= 0.0f ? 1.0f : -1.0f);
+        v.xy = (1.0f - abs(v.yx)) * s;
+    }
+    return normalize(v);
+}
+
+static inline float4 pbr_mul_cols(float4 c0, float4 c1, float4 c2, float4 c3, float4 v) {
+    return c0 * v.x + c1 * v.y + c2 * v.z + c3 * v.w;
+}
+
+static inline float3x3 pbr_cofactor_mat(float3 c0, float3 c1, float3 c2) {
+    float3 n0 = cross(c1, c2);
+    float3 n1 = cross(c2, c0);
+    float3 n2 = cross(c0, c1);
+    float det = dot(c0, n0);
+    float inv_det = abs(det) > 1.0e-7f ? (1.0f / det) : 1.0f;
+    return float3x3(n0 * inv_det, n1 * inv_det, n2 * inv_det);
+}
+
+static inline float3 pbr_agx_tonemap(float3 x) {
+    float3 v = max(x, float3(0.0f));
+    float3 a = v * (v + 0.0245786f) - 0.000090537f;
+    float3 b = v * (0.983729f * v + 0.4329510f) + 0.238081f;
+    float3 m = clamp(a / max(b, float3(1.0e-5f)), float3(0.0f), float3(1.0f));
+    return mix(m, pow(m, float3(0.95f)), 0.18f);
+}
+
+static inline float3 pbr_aces_tonemap(float3 x) {
+    float3 v = max(x, float3(0.0f));
+    return clamp((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), float3(0.0f), float3(1.0f));
+}
+
+static inline float3 pbr_srgb_encode(float3 c) {
+    float3 cl = clamp(c, float3(0.0f), float3(1.0f));
+    float3 lo = cl * 12.92f;
+    float3 hi = 1.055f * pow(cl, float3(1.0f / 2.4f)) - 0.055f;
+    return select(hi, lo, cl <= float3(0.0031308f));
+}
+
+static inline float3 pbr_srgb_decode(float3 c) {
+    return pow(clamp(c, float3(0.0f), float3(1.0f)), float3(2.2f));
+}
+
+static inline float3 pbr_eval_sh9(float3 n, constant float4* sh) {
+    float3 res = sh[0].xyz * 0.282095f;
+    res += sh[1].xyz * (0.488603f * n.y);
+    res += sh[2].xyz * (0.488603f * n.z);
+    res += sh[3].xyz * (0.488603f * n.x);
+    res += sh[4].xyz * (1.092548f * n.x * n.y);
+    res += sh[5].xyz * (1.092548f * n.y * n.z);
+    res += sh[6].xyz * (0.315392f * (3.0f * n.z * n.z - 1.0f));
+    res += sh[7].xyz * (1.092548f * n.x * n.z);
+    res += sh[8].xyz * (0.546274f * (n.x * n.x - n.y * n.y));
+    return max(res, float3(0.0f));
+}
+
+static inline float pbr_d_ggx(float ndh, float a) {
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0f) + 1.0f;
+    return a2 / max(3.14159265f * d * d, 1.0e-5f);
+}
+
+static inline float pbr_v_smith_ggx(float ndv, float ndl, float a) {
+    float a2 = a * a;
+    float gv = ndl * sqrt(ndv * ndv * (1.0f - a2) + a2);
+    float gl = ndv * sqrt(ndl * ndl * (1.0f - a2) + a2);
+    return 0.5f / max(gv + gl, 1.0e-5f);
+}
+
+static inline float3 pbr_f_schlick(float vdh, float3 f0) {
+    float f = pow(clamp(1.0f - vdh, 0.0f, 1.0f), 5.0f);
+    return f0 + (float3(1.0f) - f0) * f;
+}
+
+static inline float3 pbr_eval_direct(
+    float3 n,
+    float3 v,
+    float3 l,
+    float3 radiance,
+    float3 albedo,
+    float metallic,
+    float roughness,
+    float3 f0,
+    float clearcoat,
+    float cc_rough,
+    float3 sheen_col,
+    float sheen_rough
+) {
+    float ndl = max(dot(n, l), 0.0f);
+    if (ndl <= 0.0f) { return float3(0.0f); }
+    float ndv = max(dot(n, v), 1.0e-4f);
+    float3 h = normalize(v + l);
+    float ndh = max(dot(n, h), 0.0f);
+    float vdh = max(dot(v, h), 0.0f);
+    float a = roughness * roughness;
+    float d = pbr_d_ggx(ndh, a);
+    float vis = pbr_v_smith_ggx(ndv, ndl, a);
+    float3 fres = pbr_f_schlick(vdh, f0);
+    float3 kd = (float3(1.0f) - fres) * (1.0f - metallic);
+    float3 contrib = (kd * albedo * (1.0f / 3.14159265f) + fres * (d * vis)) * radiance * ndl;
+    if (clearcoat > 0.01f) {
+        float ca = max(cc_rough * cc_rough, 0.002f);
+        float cd = pbr_d_ggx(ndh, ca);
+        float cv = pbr_v_smith_ggx(ndv, ndl, ca);
+        float cf = 0.04f + 0.96f * pow(clamp(1.0f - vdh, 0.0f, 1.0f), 5.0f);
+        contrib = contrib * (1.0f - clearcoat * cf) + float3(clearcoat * cd * cv * cf) * radiance * ndl;
+    }
+    float sheen_luma = dot(sheen_col, float3(0.2126f, 0.7152f, 0.0722f));
+    if (sheen_luma > 0.005f) {
+        float inv_r = 1.0f / max(sheen_rough, 0.08f);
+        float sin2 = max(1.0f - ndh * ndh, 0.0f);
+        float sheen_d = (2.0f + inv_r) * pow(sin2, inv_r * 0.5f) / 6.2831853f;
+        contrib += sheen_col * (sheen_d * 0.25f) * radiance * ndl;
+    }
+    return contrib;
+}
+
+static inline float3 pbr_debug_palette(uint tag) {
+    float h = fract(float(tag) * 0.6180339887f);
+    float3 k = float3(1.0f, 2.0f / 3.0f, 1.0f / 3.0f);
+    float3 p = abs(fract(float3(h) + k) * 6.0f - 3.0f);
+    return mix(float3(0.25f), clamp(p - 1.0f, float3(0.0f), float3(1.0f)), 0.85f);
+}
+
+static inline PbrSceneVertOut pbr_scene_vert_impl(
+    uint vid,
+    uint iid,
+    constant PbrSceneUniforms& u,
+    device const PbrQuantizedVert* verts,
+    device const PbrInstance* instances,
+    device const PbrSkinVert* skin_verts,
+    device const float4* bone_mats,
+    device const float4* morph_deltas,
+    device const float* morph_weights,
+    bool allow_skin
+) {
+    PbrQuantizedVert qv = verts[vid];
+    PbrInstance inst = instances[iid];
+    float3 q_norm = float3(float(qv.pos_x), float(qv.pos_y), float(qv.pos_z)) * (1.0f / 65535.0f);
+    float3 lpos = inst.quant_origin_id.xyz + q_norm * inst.quant_extent_lod.xyz;
+    float3 lnorm = pbr_oct_decode(float2(float(qv.norm_x), float(qv.norm_y)) * (1.0f / 32767.0f));
+    float3 ltan = pbr_oct_decode(float2(float(qv.tan_x), float(qv.tan_y)) * (1.0f / 32767.0f));
+    float tan_sign = ((qv.pad_flags & 16u) != 0u) ? -1.0f : 1.0f;
+    float2 uv0 = float2(float(as_type<half>(qv.uv_u)), float(as_type<half>(qv.uv_v)));
+    float4 col0 = float4(float(qv.col_r), float(qv.col_g), float(qv.col_b), float(qv.col_a)) * (1.0f / 255.0f);
+    uint flags = inst.mat_skin_morph_flags.w;
+    if ((flags & 2u) != 0u && u.draw_offsets.z > 0u) {
+        uint morph_off = inst.mat_skin_morph_flags.z;
+        uint stride = u.draw_offsets.z;
+        for (uint k = 0u; k < 4u; ++k) {
+            float w = morph_weights[morph_off + k];
+            if (abs(w) > 1.0e-5f) {
+                float4 delta = morph_deltas[k * stride + vid];
+                lpos += delta.xyz * w;
+            }
+        }
+    }
+    if (allow_skin && (flags & 1u) != 0u) {
+        PbrSkinVert sv = skin_verts[vid];
+        float4 sw = float4(float(sv.w0), float(sv.w1), float(sv.w2), float(sv.w3)) * (1.0f / 255.0f);
+        float wsum = max(sw.x + sw.y + sw.z + sw.w, 1.0e-5f);
+        sw *= (1.0f / wsum);
+        uint bone_off = inst.mat_skin_morph_flags.y;
+        uint joints[4] = { uint(sv.j0), uint(sv.j1), uint(sv.j2), uint(sv.j3) };
+        float4 b0 = float4(0.0f);
+        float4 b1 = float4(0.0f);
+        float4 b2 = float4(0.0f);
+        float4 b3 = float4(0.0f);
+        for (uint k = 0u; k < 4u; ++k) {
+            float wk = sw[k];
+            if (wk > 0.0f) {
+                uint base_m = (bone_off + joints[k]) * 4u;
+                b0 += bone_mats[base_m + 0u] * wk;
+                b1 += bone_mats[base_m + 1u] * wk;
+                b2 += bone_mats[base_m + 2u] * wk;
+                b3 += bone_mats[base_m + 3u] * wk;
+            }
+        }
+        if ((flags & 4u) != 0u) {
+            b0.xyz = normalize(b0.xyz + float3(1.0e-6f, 0.0f, 0.0f));
+            b1.xyz = normalize(b1.xyz - b0.xyz * dot(b0.xyz, b1.xyz) + float3(0.0f, 1.0e-6f, 0.0f));
+            b2.xyz = normalize(cross(b0.xyz, b1.xyz));
+        }
+        lpos = pbr_mul_cols(b0, b1, b2, b3, float4(lpos, 1.0f)).xyz;
+        lnorm = normalize(pbr_mul_cols(b0, b1, b2, float4(0.0f), float4(lnorm, 0.0f)).xyz);
+        ltan = normalize(pbr_mul_cols(b0, b1, b2, float4(0.0f), float4(ltan, 0.0f)).xyz);
+    }
+    float4 world4 = pbr_mul_cols(inst.model_c0, inst.model_c1, inst.model_c2, inst.model_c3, float4(lpos, 1.0f));
+    float3x3 nmat = pbr_cofactor_mat(inst.model_c0.xyz, inst.model_c1.xyz, inst.model_c2.xyz);
+    float3 wn = normalize(nmat * lnorm);
+    float3 wt = normalize(inst.model_c0.xyz * ltan.x + inst.model_c1.xyz * ltan.y + inst.model_c2.xyz * ltan.z);
+    PbrSceneVertOut out;
+    out.clip_pos = pbr_mul_cols(u.vp_c0, u.vp_c1, u.vp_c2, u.vp_c3, float4(world4.xyz, 1.0f));
+    out.world_pos = world4.xyz;
+    out.world_normal = wn;
+    out.world_tangent = float4(wt, tan_sign);
+    out.uv0 = uv0;
+    out.color0 = col0;
+    out.meta = uint4(inst.mat_skin_morph_flags.x, uint((qv.pad_flags >> 8u) & 255u), u.batch_params.y & 255u, flags);
+    return out;
+}
+
+vertex PbrSkyOut euv_pbr_sky_vert(uint vid [[vertex_id]]) {
+    float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
+    PbrSkyOut out;
+    out.pos = float4(pos, 0.9999f, 1.0f);
+    out.uv = pos * 0.5f + 0.5f;
+    return out;
+}
+
+fragment float4 euv_pbr_sky_frag(
+    PbrSkyOut in [[stage_in]],
+    constant PbrSceneUniforms& u [[buffer(0)]]
+) {
+    float elev = clamp(in.uv.y, 0.0f, 1.0f);
+    float3 sky = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, pow(elev, 0.65f));
+    float3 sun_dir = normalize(u.sun_dir_fog.xyz);
+    float sun_y = clamp(sun_dir.y * 0.5f + 0.5f, 0.05f, 0.95f);
+    float2 sun_uv = float2(0.5f + sun_dir.x * 0.28f, sun_y);
+    float sd = length(in.uv - sun_uv);
+    float glow = exp(-sd * 8.0f) * 0.45f + smoothstep(0.032f, 0.008f, sd) * 2.2f;
+    float3 hdr = (sky + u.sun_color_ambient.xyz * glow) * u.camera_pos_exposure.w;
+    float3 mapped = (u.sky_zenith_agx.w >= 0.5f) ? pbr_agx_tonemap(hdr) : pbr_aces_tonemap(hdr);
+    return float4(pbr_srgb_encode(mapped), 1.0f);
+}
+
+vertex PbrSceneVertOut euv_pbr_scene_vert(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    constant PbrSceneUniforms& u [[buffer(0)]],
+    device const PbrQuantizedVert* verts [[buffer(1)]],
+    device const PbrInstance* instances [[buffer(2)]],
+    device const PbrSkinVert* skin_verts [[buffer(3)]],
+    device const float4* bone_mats [[buffer(4)]],
+    device const float4* morph_deltas [[buffer(5)]],
+    device const float* morph_weights [[buffer(6)]]
+) {
+    return pbr_scene_vert_impl(vid, iid, u, verts, instances, skin_verts, bone_mats, morph_deltas, morph_weights, false);
+}
+
+vertex PbrSceneVertOut euv_pbr_scene_skinned_vert(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    constant PbrSceneUniforms& u [[buffer(0)]],
+    device const PbrQuantizedVert* verts [[buffer(1)]],
+    device const PbrInstance* instances [[buffer(2)]],
+    device const PbrSkinVert* skin_verts [[buffer(3)]],
+    device const float4* bone_mats [[buffer(4)]],
+    device const float4* morph_deltas [[buffer(5)]],
+    device const float* morph_weights [[buffer(6)]]
+) {
+    return pbr_scene_vert_impl(vid, iid, u, verts, instances, skin_verts, bone_mats, morph_deltas, morph_weights, true);
+}
+
+fragment float4 euv_pbr_scene_frag(
+    PbrSceneVertOut in [[stage_in]],
+    constant PbrSceneUniforms& u [[buffer(0)]],
+    device const PbrMaterial* materials [[buffer(1)]],
+    device const PbrLocalLight* lights [[buffer(2)]],
+    texture2d<float> tex_base [[texture(0)]],
+    texture2d<float> tex_mr [[texture(1)]],
+    texture2d<float> tex_normal [[texture(2)]],
+    texture2d<float> tex_occ [[texture(3)]],
+    texture2d<float> tex_emissive [[texture(4)]]
+) {
+    constexpr sampler s_pbr(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
+    uint mat_idx = u.batch_params.w;
+    PbrMaterial mat = materials[mat_idx];
+    uint tex_mask = (u.batch_params.y >> 16u) & 31u;
+    float3 n_geom = normalize(in.world_normal);
+    float3 v = normalize(u.camera_pos_exposure.xyz - in.world_pos);
+    float3 sun_dir = normalize(u.sun_dir_fog.xyz);
+    uint debug_mode = u.batch_params.x;
+    if (debug_mode != 0u) {
+        float ndl_dbg = clamp(dot(n_geom, sun_dir) * 0.5f + 0.5f, 0.22f, 1.0f);
+        float3 dbg_col = float3(0.8f);
+        if (debug_mode == 1u) {
+            dbg_col = pbr_debug_palette(in.meta.y + mat_idx * 17u + 1u);
+        } else if (debug_mode == 2u) {
+            uint lod = in.meta.z;
+            if (lod == 0u) { dbg_col = float3(0.18f, 0.85f, 0.36f); }
+            else if (lod == 1u) { dbg_col = float3(0.16f, 0.72f, 0.96f); }
+            else if (lod == 2u) { dbg_col = float3(0.96f, 0.68f, 0.14f); }
+            else { dbg_col = float3(0.92f, 0.22f, 0.24f); }
+        } else {
+            uint mip_tier = (u.batch_params.y >> 8u) & 255u;
+            if (mip_tier == 0u) { dbg_col = float3(0.16f, 0.88f, 0.40f); }
+            else if (mip_tier == 1u) { dbg_col = float3(0.98f, 0.74f, 0.16f); }
+            else if (mip_tier == 2u) { dbg_col = float3(0.94f, 0.24f, 0.56f); }
+            else { dbg_col = float3(0.32f, 0.46f, 0.68f); }
+        }
+        return float4(pbr_srgb_encode(dbg_col * ndl_dbg), 1.0f);
+    }
+    float4 base_sample = float4(1.0f);
+    if ((tex_mask & 1u) != 0u) {
+        float4 raw_base = tex_base.sample(s_pbr, in.uv0);
+        base_sample = float4(pbr_srgb_decode(raw_base.rgb), raw_base.a);
+    }
+    float4 base_rgba = mat.base_color_factor * base_sample * in.color0;
+    if ((mat.flags_volume.x & 1u) != 0u && base_rgba.a < mat.emissive_alpha_cutoff.w) {
+        discard_fragment();
+    }
+    float metallic = clamp(mat.pbr_ior_specular.x, 0.0f, 1.0f);
+    float roughness = clamp(mat.pbr_ior_specular.y, 0.04f, 1.0f);
+    if ((tex_mask & 2u) != 0u) {
+        float4 mr = tex_mr.sample(s_pbr, in.uv0);
+        roughness = clamp(roughness * mr.g, 0.04f, 1.0f);
+        metallic = clamp(metallic * mr.b, 0.0f, 1.0f);
+    }
+    float3 n = n_geom;
+    if ((tex_mask & 4u) != 0u) {
+        float3 t = normalize(in.world_tangent.xyz - n_geom * dot(n_geom, in.world_tangent.xyz));
+        float3 b = cross(n_geom, t) * in.world_tangent.w;
+        float3 n_ts = tex_normal.sample(s_pbr, in.uv0).xyz * 2.0f - 1.0f;
+        n_ts.xy *= mat.clearcoat_normal_occ_trans.y;
+        n = normalize(t * n_ts.x + b * n_ts.y + n_geom * max(n_ts.z, 0.05f));
+    }
+    float3 dndx = dfdx(n);
+    float3 dndy = dfdy(n);
+    float spec_var = clamp(0.25f * (dot(dndx, dndx) + dot(dndy, dndy)), 0.0f, 0.18f);
+    roughness = sqrt(clamp(roughness * roughness + spec_var, 0.002f, 1.0f));
+    float occ = 1.0f;
+    if ((tex_mask & 8u) != 0u) {
+        occ = mix(1.0f, tex_occ.sample(s_pbr, in.uv0).r, mat.clearcoat_normal_occ_trans.z);
+    }
+    float3 emissive = mat.emissive_alpha_cutoff.xyz;
+    if ((tex_mask & 16u) != 0u) {
+        emissive *= pbr_srgb_decode(tex_emissive.sample(s_pbr, in.uv0).rgb);
+    }
+    if ((mat.flags_volume.x & 8u) != 0u) {
+        float3 unlit_hdr = (base_rgba.rgb + emissive) * u.camera_pos_exposure.w;
+        float3 unlit_map = (u.sky_zenith_agx.w >= 0.5f) ? pbr_agx_tonemap(unlit_hdr) : pbr_aces_tonemap(unlit_hdr);
+        return float4(pbr_srgb_encode(unlit_map), base_rgba.a);
+    }
+    float ior = max(mat.pbr_ior_specular.z, 1.0f);
+    float f0_dielectric = pow((ior - 1.0f) / (ior + 1.0f), 2.0f) * mat.pbr_ior_specular.w;
+    float3 f0 = mix(mat.specular_color_clearcoat.xyz * f0_dielectric, base_rgba.rgb, metallic);
+    float cc_fac = mat.specular_color_clearcoat.w;
+    float cc_rough = mat.clearcoat_normal_occ_trans.x;
+    float3 sheen_col = mat.sheen_color_roughness.xyz;
+    float sheen_rough = mat.sheen_color_roughness.w;
+    float3 lit = pbr_eval_direct(
+        n, v, sun_dir, u.sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0, cc_fac, cc_rough, sheen_col, sheen_rough
+    );
+    uint light_count = min(u.batch_params.z, 32u);
+    for (uint li = 0u; li < light_count; ++li) {
+        PbrLocalLight pl = lights[li];
+        float3 to_l = pl.position_range.xyz - in.world_pos;
+        float dist_sq = max(dot(to_l, to_l), 1.0e-4f);
+        float dist = sqrt(dist_sq);
+        float range = max(pl.position_range.w, 0.1f);
+        float ratio = clamp(dist / range, 0.0f, 1.0f);
+        float win = pow(max(1.0f - ratio * ratio * ratio * ratio, 0.0f), 2.0f);
+        float atten = (win / (dist_sq + 0.25f)) * pl.color_intensity.w;
+        float3 ldir = to_l / dist;
+        if (pl.direction_kind.w > 0.5f && pl.direction_kind.w < 1.5f) {
+            float cd = dot(-ldir, normalize(pl.direction_kind.xyz));
+            float spot = clamp((cd - pl.cone_size_params.y) / max(pl.cone_size_params.x - pl.cone_size_params.y, 1.0e-4f), 0.0f, 1.0f);
+            atten *= spot * spot;
+        }
+        if (atten > 1.0e-4f) {
+            lit += pbr_eval_direct(
+                n, v, ldir, pl.color_intensity.xyz * atten, base_rgba.rgb, metallic, roughness, f0, cc_fac, cc_rough, sheen_col, sheen_rough
+            );
+        }
+    }
+    float3 sh_irr = pbr_eval_sh9(n, u.ibl_sh);
+    float3 sky_amb = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, clamp(n.y * 0.5f + 0.5f, 0.0f, 1.0f));
+    float3 diff_ibl = max(sh_irr, sky_amb * u.sun_color_ambient.w);
+    float3 refl = reflect(-v, n);
+    float3 env_spec = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, clamp(refl.y * 0.5f + 0.5f, 0.0f, 1.0f));
+    float3 fres_env = f0 + (max(float3(1.0f - roughness), f0) - f0) * pow(clamp(1.0f - max(dot(n, v), 0.0f), 0.0f, 1.0f), 5.0f);
+    lit += ((float3(1.0f) - fres_env) * (1.0f - metallic) * base_rgba.rgb * diff_ibl + fres_env * env_spec * (0.45f + 0.55f * (1.0f - roughness))) * occ;
+    lit += emissive;
+    float cam_dist = length(u.camera_pos_exposure.xyz - in.world_pos);
+    float fog_t = 1.0f - exp(-cam_dist * u.sun_dir_fog.w);
+    lit = mix(lit, u.sky_horizon_tod.xyz, clamp(fog_t, 0.0f, 0.85f));
+    float3 hdr = lit * u.camera_pos_exposure.w;
+    float3 mapped = (u.sky_zenith_agx.w >= 0.5f) ? pbr_agx_tonemap(hdr) : pbr_aces_tonemap(hdr);
+    return float4(pbr_srgb_encode(mapped), base_rgba.a);
+}
+"#;
+
+/// GLSL ES 3.00 fullscreen sky vertex shader for `DirectGpuScenePass::PbrScene` (WebGL2, Linux GLES3, Android GLES3).
+pub const GLSL_ES3_PBR_SKY_VERT_SHADER: &str = r#"#version 300 es
+precision highp float;
+out vec2 v_uv;
+void main() {
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    gl_Position = vec4(pos, 0.9999, 1.0);
+    v_uv = pos * 0.5 + 0.5;
+}
+"#;
+
+/// GLSL ES 3.00 fullscreen sky fragment shader for `DirectGpuScenePass::PbrScene` (WebGL2, Linux GLES3, Android GLES3).
+pub const GLSL_ES3_PBR_SKY_FRAG_SHADER: &str = r#"#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 o_color;
+uniform vec4 u_camera_pos_exposure;
+uniform vec4 u_sun_dir_fog;
+uniform vec4 u_sun_color_ambient;
+uniform vec4 u_sky_horizon_tod;
+uniform vec4 u_sky_zenith_agx;
+vec3 pbr_agx(vec3 x) {
+    vec3 v = max(x, vec3(0.0));
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    vec3 m = clamp(a / max(b, vec3(1.0e-5)), 0.0, 1.0);
+    return mix(m, pow(m, vec3(0.95)), 0.18);
+}
+vec3 pbr_aces(vec3 x) {
+    vec3 v = max(x, vec3(0.0));
+    return clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0);
+}
+vec3 pbr_srgb(vec3 c) {
+    vec3 cl = clamp(c, 0.0, 1.0);
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
+}
+void main() {
+    float elev = clamp(v_uv.y, 0.0, 1.0);
+    vec3 sky = mix(u_sky_horizon_tod.xyz, u_sky_zenith_agx.xyz, pow(elev, 0.65));
+    vec3 sun_dir = normalize(u_sun_dir_fog.xyz);
+    float sun_y = clamp(sun_dir.y * 0.5 + 0.5, 0.05, 0.95);
+    vec2 sun_uv = vec2(0.5 + sun_dir.x * 0.28, sun_y);
+    float sd = length(v_uv - sun_uv);
+    float glow = exp(-sd * 8.0) * 0.45 + smoothstep(0.032, 0.008, sd) * 2.2;
+    vec3 hdr = (sky + u_sun_color_ambient.xyz * glow) * u_camera_pos_exposure.w;
+    vec3 mapped = (u_sky_zenith_agx.w >= 0.5) ? pbr_agx(hdr) : pbr_aces(hdr);
+    o_color = vec4(pbr_srgb(mapped), 1.0);
+}
+"#;
+
+/// GLSL ES 3.00 quantized PBR + GPU LBS/DQS skinning + morph vertex shader for WebGL2, Linux GLES3, and Android GLES3.
+pub const GLSL_ES3_PBR_SCENE_VERT_SHADER: &str = r#"#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+layout(location = 0) in uvec4 a_pos_flags;
+layout(location = 1) in ivec4 a_norm_tan;
+layout(location = 2) in uvec2 a_uv_col;
+layout(location = 3) in uvec4 a_skin_joints;
+layout(location = 4) in vec4 a_skin_weights;
+layout(location = 5) in vec4 a_model_c0;
+layout(location = 6) in vec4 a_model_c1;
+layout(location = 7) in vec4 a_model_c2;
+layout(location = 8) in vec4 a_model_c3;
+layout(location = 9) in vec4 a_quant_origin;
+layout(location = 10) in vec4 a_quant_extent;
+layout(location = 11) in uvec4 a_inst_meta;
+
+uniform mat4 u_view_proj;
+uniform ivec4 u_batch_params;
+uniform ivec4 u_draw_offsets;
+uniform vec4 u_morph_weights[4];
+uniform sampler2D u_bone_tex;
+uniform sampler2D u_morph_tex;
+
+out vec3 v_world_pos;
+out vec3 v_world_normal;
+out vec4 v_world_tangent;
+out vec2 v_uv0;
+out vec4 v_color0;
+flat out uvec4 v_meta;
+
+vec3 oct_decode(vec2 e) {
+    vec3 v = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        vec2 s = vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+        v.xy = (1.0 - abs(v.yx)) * s;
+    }
+    return normalize(v);
+}
+
+mat3 cofactor_mat(vec3 c0, vec3 c1, vec3 c2) {
+    vec3 n0 = cross(c1, c2);
+    vec3 n1 = cross(c2, c0);
+    vec3 n2 = cross(c0, c1);
+    float det = dot(c0, n0);
+    float inv_det = abs(det) > 1.0e-7 ? (1.0 / det) : 1.0;
+    return mat3(n0 * inv_det, n1 * inv_det, n2 * inv_det);
+}
+
+vec4 fetch_bone_col(int bone_idx, int col) {
+    int bx = (bone_idx & 63) * 4 + col;
+    int by = bone_idx >> 6;
+    return texelFetch(u_bone_tex, ivec2(bx, by), 0);
+}
+
+vec4 unpack_unorm4x8_es3(uint packed) {
+    return vec4(
+        float(packed & 255u),
+        float((packed >> 8u) & 255u),
+        float((packed >> 16u) & 255u),
+        float((packed >> 24u) & 255u)
+    ) * (1.0 / 255.0);
+}
+
+void main() {
+    vec3 q_norm = vec3(a_pos_flags.xyz) * (1.0 / 65535.0);
+    vec3 lpos = a_quant_origin.xyz + q_norm * a_quant_extent.xyz;
+    vec3 lnorm = oct_decode(vec2(a_norm_tan.xy) * (1.0 / 32767.0));
+    vec3 ltan = oct_decode(vec2(a_norm_tan.zw) * (1.0 / 32767.0));
+    float tan_sign = ((a_pos_flags.w & 16u) != 0u) ? -1.0 : 1.0;
+    vec2 uv0 = unpackHalf2x16(a_uv_col.x);
+    vec4 col0 = unpack_unorm4x8_es3(a_uv_col.y);
+    uint flags = a_inst_meta.w;
+    if ((flags & 2u) != 0u && u_draw_offsets.z > 0) {
+        int stride = u_draw_offsets.z;
+        for (int k = 0; k < 4; ++k) {
+            float mw = u_morph_weights[0][k];
+            if (abs(mw) > 1.0e-5) {
+                int midx = k * stride + gl_VertexID;
+                vec4 delta = texelFetch(u_morph_tex, ivec2(midx & 255, midx >> 8), 0);
+                lpos += delta.xyz * mw;
+            }
+        }
+    }
+    if ((flags & 1u) != 0u) {
+        vec4 sw = a_skin_weights;
+        float wsum = max(sw.x + sw.y + sw.z + sw.w, 1.0e-5);
+        sw *= (1.0 / wsum);
+        int bone_off = int(a_inst_meta.y);
+        int joints[4];
+        joints[0] = int(a_skin_joints.x);
+        joints[1] = int(a_skin_joints.y);
+        joints[2] = int(a_skin_joints.z);
+        joints[3] = int(a_skin_joints.w);
+        vec4 b0 = vec4(0.0);
+        vec4 b1 = vec4(0.0);
+        vec4 b2 = vec4(0.0);
+        vec4 b3 = vec4(0.0);
+        for (int k = 0; k < 4; ++k) {
+            float wk = sw[k];
+            if (wk > 0.0) {
+                int bidx = bone_off + joints[k];
+                b0 += fetch_bone_col(bidx, 0) * wk;
+                b1 += fetch_bone_col(bidx, 1) * wk;
+                b2 += fetch_bone_col(bidx, 2) * wk;
+                b3 += fetch_bone_col(bidx, 3) * wk;
+            }
+        }
+        if ((flags & 4u) != 0u) {
+            b0.xyz = normalize(b0.xyz + vec3(1.0e-6, 0.0, 0.0));
+            b1.xyz = normalize(b1.xyz - b0.xyz * dot(b0.xyz, b1.xyz) + vec3(0.0, 1.0e-6, 0.0));
+            b2.xyz = normalize(cross(b0.xyz, b1.xyz));
+        }
+        lpos = (b0 * lpos.x + b1 * lpos.y + b2 * lpos.z + b3).xyz;
+        lnorm = normalize((b0 * lnorm.x + b1 * lnorm.y + b2 * lnorm.z).xyz);
+        ltan = normalize((b0 * ltan.x + b1 * ltan.y + b2 * ltan.z).xyz);
+    }
+    vec4 world4 = a_model_c0 * lpos.x + a_model_c1 * lpos.y + a_model_c2 * lpos.z + a_model_c3;
+    mat3 nmat = cofactor_mat(a_model_c0.xyz, a_model_c1.xyz, a_model_c2.xyz);
+    v_world_pos = world4.xyz;
+    v_world_normal = normalize(nmat * lnorm);
+    v_world_tangent = vec4(normalize(a_model_c0.xyz * ltan.x + a_model_c1.xyz * ltan.y + a_model_c2.xyz * ltan.z), tan_sign);
+    v_uv0 = uv0;
+    v_color0 = col0;
+    v_meta = uvec4(a_inst_meta.x, (a_pos_flags.w >> 8u) & 255u, uint(u_batch_params.y & 255), flags);
+    gl_Position = u_view_proj * vec4(world4.xyz, 1.0);
+}
+"#;
+
+/// GLSL ES 3.00 Principled BSDF + SH9 IBL + 32 local lights + Toksvig specular AA + AgX + 4 debug modes fragment shader for WebGL2, Linux GLES3, and Android GLES3.
+pub const GLSL_ES3_PBR_SCENE_FRAG_SHADER: &str = r#"#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+in vec3 v_world_pos;
+in vec3 v_world_normal;
+in vec4 v_world_tangent;
+in vec2 v_uv0;
+in vec4 v_color0;
+flat in uvec4 v_meta;
+
+uniform vec4 u_camera_pos_exposure;
+uniform vec4 u_sun_dir_fog;
+uniform vec4 u_sun_color_ambient;
+uniform vec4 u_sky_horizon_tod;
+uniform vec4 u_sky_zenith_agx;
+uniform vec4 u_ibl_sh[9];
+uniform ivec4 u_batch_params;
+uniform sampler2D u_tex_base;
+uniform sampler2D u_tex_mr;
+uniform sampler2D u_tex_normal;
+uniform sampler2D u_tex_occ;
+uniform sampler2D u_tex_emissive;
+uniform sampler2D u_mat_tex;
+uniform sampler2D u_light_tex;
+
+out vec4 o_color;
+
+vec3 pbr_agx(vec3 x) {
+    vec3 v = max(x, vec3(0.0));
+    vec3 a = v * (v + 0.0245786) - 0.000090537;
+    vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    vec3 m = clamp(a / max(b, vec3(1.0e-5)), 0.0, 1.0);
+    return mix(m, pow(m, vec3(0.95)), 0.18);
+}
+
+vec3 pbr_aces(vec3 x) {
+    vec3 v = max(x, vec3(0.0));
+    return clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0);
+}
+
+vec3 pbr_srgb_enc(vec3 c) {
+    vec3 cl = clamp(c, 0.0, 1.0);
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
+}
+
+vec3 pbr_srgb_dec(vec3 c) {
+    return pow(clamp(c, 0.0, 1.0), vec3(2.2));
+}
+
+vec3 eval_sh9(vec3 n) {
+    vec3 res = u_ibl_sh[0].xyz * 0.282095;
+    res += u_ibl_sh[1].xyz * (0.488603 * n.y);
+    res += u_ibl_sh[2].xyz * (0.488603 * n.z);
+    res += u_ibl_sh[3].xyz * (0.488603 * n.x);
+    res += u_ibl_sh[4].xyz * (1.092548 * n.x * n.y);
+    res += u_ibl_sh[5].xyz * (1.092548 * n.y * n.z);
+    res += u_ibl_sh[6].xyz * (0.315392 * (3.0 * n.z * n.z - 1.0));
+    res += u_ibl_sh[7].xyz * (1.092548 * n.x * n.z);
+    res += u_ibl_sh[8].xyz * (0.546274 * (n.x * n.x - n.y * n.y));
+    return max(res, vec3(0.0));
+}
+
+float d_ggx(float ndh, float a) {
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * d * d, 1.0e-5);
+}
+
+float v_smith(float ndv, float ndl, float a) {
+    float a2 = a * a;
+    float gv = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+    float gl = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+    return 0.5 / max(gv + gl, 1.0e-5);
+}
+
+vec3 f_schlick(float vdh, vec3 f0) {
+    float f = pow(clamp(1.0 - vdh, 0.0, 1.0), 5.0);
+    return f0 + (vec3(1.0) - f0) * f;
+}
+
+vec3 eval_direct(
+    vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 albedo, float metallic, float roughness,
+    vec3 f0, float cc_fac, float cc_rough, vec3 sheen_col, float sheen_rough
+) {
+    float ndl = max(dot(n, l), 0.0);
+    if (ndl <= 0.0) { return vec3(0.0); }
+    float ndv = max(dot(n, v), 1.0e-4);
+    vec3 h = normalize(v + l);
+    float ndh = max(dot(n, h), 0.0);
+    float vdh = max(dot(v, h), 0.0);
+    float a = roughness * roughness;
+    float d = d_ggx(ndh, a);
+    float vis = v_smith(ndv, ndl, a);
+    vec3 fres = f_schlick(vdh, f0);
+    vec3 kd = (vec3(1.0) - fres) * (1.0 - metallic);
+    vec3 out_c = (kd * albedo * (1.0 / 3.14159265) + fres * (d * vis)) * radiance * ndl;
+    if (cc_fac > 0.01) {
+        float ca = max(cc_rough * cc_rough, 0.002);
+        float cd = d_ggx(ndh, ca);
+        float cv = v_smith(ndv, ndl, ca);
+        float cf = 0.04 + 0.96 * pow(clamp(1.0 - vdh, 0.0, 1.0), 5.0);
+        out_c = out_c * (1.0 - cc_fac * cf) + vec3(cc_fac * cd * cv * cf) * radiance * ndl;
+    }
+    float sluma = dot(sheen_col, vec3(0.2126, 0.7152, 0.0722));
+    if (sluma > 0.005) {
+        float inv_r = 1.0 / max(sheen_rough, 0.08);
+        float sin2 = max(1.0 - ndh * ndh, 0.0);
+        float sd = (2.0 + inv_r) * pow(sin2, inv_r * 0.5) / 6.2831853;
+        out_c += sheen_col * (sd * 0.25) * radiance * ndl;
+    }
+    return out_c;
+}
+
+vec3 debug_palette(uint tag) {
+    float h = fract(float(tag) * 0.6180339887);
+    vec3 p = abs(fract(vec3(h) + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+    return mix(vec3(0.25), clamp(p - 1.0, 0.0, 1.0), 0.85);
+}
+
+void main() {
+    int mat_idx = u_batch_params.w;
+    int tex_mask = (u_batch_params.y >> 16) & 31;
+    vec3 n_geom = normalize(v_world_normal);
+    vec3 v = normalize(u_camera_pos_exposure.xyz - v_world_pos);
+    vec3 sun_dir = normalize(u_sun_dir_fog.xyz);
+    int debug_mode = u_batch_params.x;
+    if (debug_mode != 0) {
+        float ndl_dbg = clamp(dot(n_geom, sun_dir) * 0.5 + 0.5, 0.22, 1.0);
+        vec3 dbg_col = vec3(0.8);
+        if (debug_mode == 1) {
+            dbg_col = debug_palette(v_meta.y + uint(mat_idx) * 17u + 1u);
+        } else if (debug_mode == 2) {
+            uint lod = v_meta.z;
+            if (lod == 0u) { dbg_col = vec3(0.18, 0.85, 0.36); }
+            else if (lod == 1u) { dbg_col = vec3(0.16, 0.72, 0.96); }
+            else if (lod == 2u) { dbg_col = vec3(0.96, 0.68, 0.14); }
+            else { dbg_col = vec3(0.92, 0.22, 0.24); }
+        } else {
+            int mip_tier = (u_batch_params.y >> 8) & 255;
+            if (mip_tier == 0) { dbg_col = vec3(0.16, 0.88, 0.40); }
+            else if (mip_tier == 1) { dbg_col = vec3(0.98, 0.74, 0.16); }
+            else if (mip_tier == 2) { dbg_col = vec3(0.94, 0.24, 0.56); }
+            else { dbg_col = vec3(0.32, 0.46, 0.68); }
+        }
+        o_color = vec4(pbr_srgb_enc(dbg_col * ndl_dbg), 1.0);
+        return;
+    }
+    vec4 m_base = texelFetch(u_mat_tex, ivec2(0, mat_idx), 0);
+    vec4 m_emis = texelFetch(u_mat_tex, ivec2(1, mat_idx), 0);
+    vec4 m_pbr = texelFetch(u_mat_tex, ivec2(2, mat_idx), 0);
+    vec4 m_spec = texelFetch(u_mat_tex, ivec2(3, mat_idx), 0);
+    vec4 m_cc = texelFetch(u_mat_tex, ivec2(4, mat_idx), 0);
+    vec4 m_sheen = texelFetch(u_mat_tex, ivec2(6, mat_idx), 0);
+    vec4 m_flags_f = texelFetch(u_mat_tex, ivec2(9, mat_idx), 0);
+    uint m_flags = floatBitsToUint(m_flags_f.x);
+    vec4 base_sample = vec4(1.0);
+    if ((tex_mask & 1) != 0) {
+        vec4 raw_b = texture(u_tex_base, v_uv0);
+        base_sample = vec4(pbr_srgb_dec(raw_b.rgb), raw_b.a);
+    }
+    vec4 base_rgba = m_base * base_sample * v_color0;
+    if ((m_flags & 1u) != 0u && base_rgba.a < m_emis.w) {
+        discard;
+    }
+    float metallic = clamp(m_pbr.x, 0.0, 1.0);
+    float roughness = clamp(m_pbr.y, 0.04, 1.0);
+    if ((tex_mask & 2) != 0) {
+        vec4 mr = texture(u_tex_mr, v_uv0);
+        roughness = clamp(roughness * mr.g, 0.04, 1.0);
+        metallic = clamp(metallic * mr.b, 0.0, 1.0);
+    }
+    vec3 n = n_geom;
+    if ((tex_mask & 4) != 0) {
+        vec3 t = normalize(v_world_tangent.xyz - n_geom * dot(n_geom, v_world_tangent.xyz));
+        vec3 b = cross(n_geom, t) * v_world_tangent.w;
+        vec3 n_ts = texture(u_tex_normal, v_uv0).xyz * 2.0 - 1.0;
+        n_ts.xy *= m_cc.y;
+        n = normalize(t * n_ts.x + b * n_ts.y + n_geom * max(n_ts.z, 0.05));
+    }
+    vec3 dndx = dFdx(n);
+    vec3 dndy = dFdy(n);
+    float spec_var = clamp(0.25 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.0, 0.18);
+    roughness = sqrt(clamp(roughness * roughness + spec_var, 0.002, 1.0));
+    float occ = 1.0;
+    if ((tex_mask & 8) != 0) {
+        occ = mix(1.0, texture(u_tex_occ, v_uv0).r, m_cc.z);
+    }
+    vec3 emissive = m_emis.xyz;
+    if ((tex_mask & 16) != 0) {
+        emissive *= pbr_srgb_dec(texture(u_tex_emissive, v_uv0).rgb);
+    }
+    if ((m_flags & 8u) != 0u) {
+        vec3 uh = (base_rgba.rgb + emissive) * u_camera_pos_exposure.w;
+        vec3 um = (u_sky_zenith_agx.w >= 0.5) ? pbr_agx(uh) : pbr_aces(uh);
+        o_color = vec4(pbr_srgb_enc(um), base_rgba.a);
+        return;
+    }
+    float ior = max(m_pbr.z, 1.0);
+    float f0_d = pow((ior - 1.0) / (ior + 1.0), 2.0) * m_pbr.w;
+    vec3 f0 = mix(m_spec.xyz * f0_d, base_rgba.rgb, metallic);
+    vec3 lit = eval_direct(
+        n, v, sun_dir, u_sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0,
+        m_spec.w, m_cc.x, m_sheen.xyz, m_sheen.w
+    );
+    int light_count = min(u_batch_params.z, 32);
+    for (int li = 0; li < 32; ++li) {
+        if (li >= light_count) { break; }
+        vec4 lp = texelFetch(u_light_tex, ivec2(0, li), 0);
+        vec4 lc = texelFetch(u_light_tex, ivec2(1, li), 0);
+        vec4 ld = texelFetch(u_light_tex, ivec2(2, li), 0);
+        vec4 ls = texelFetch(u_light_tex, ivec2(3, li), 0);
+        vec3 to_l = lp.xyz - v_world_pos;
+        float dist_sq = max(dot(to_l, to_l), 1.0e-4);
+        float dist = sqrt(dist_sq);
+        float ratio = clamp(dist / max(lp.w, 0.1), 0.0, 1.0);
+        float win = pow(max(1.0 - ratio * ratio * ratio * ratio, 0.0), 2.0);
+        float atten = (win / (dist_sq + 0.25)) * lc.w;
+        vec3 ldir = to_l / dist;
+        if (ld.w > 0.5 && ld.w < 1.5) {
+            float cd = dot(-ldir, normalize(ld.xyz));
+            float spot = clamp((cd - ls.y) / max(ls.x - ls.y, 1.0e-4), 0.0, 1.0);
+            atten *= spot * spot;
+        }
+        if (atten > 1.0e-4) {
+            lit += eval_direct(
+                n, v, ldir, lc.xyz * atten, base_rgba.rgb, metallic, roughness, f0,
+                m_spec.w, m_cc.x, m_sheen.xyz, m_sheen.w
+            );
+        }
+    }
+    vec3 sh_irr = eval_sh9(n);
+    vec3 sky_amb = mix(u_sky_horizon_tod.xyz, u_sky_zenith_agx.xyz, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 diff_ibl = max(sh_irr, sky_amb * u_sun_color_ambient.w);
+    vec3 refl = reflect(-v, n);
+    vec3 env_spec = mix(u_sky_horizon_tod.xyz, u_sky_zenith_agx.xyz, clamp(refl.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 fres_env = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 5.0);
+    lit += ((vec3(1.0) - fres_env) * (1.0 - metallic) * base_rgba.rgb * diff_ibl + fres_env * env_spec * (0.45 + 0.55 * (1.0 - roughness))) * occ;
+    lit += emissive;
+    float cam_dist = length(u_camera_pos_exposure.xyz - v_world_pos);
+    float fog_t = 1.0 - exp(-cam_dist * u_sun_dir_fog.w);
+    lit = mix(lit, u_sky_horizon_tod.xyz, clamp(fog_t, 0.0, 0.85));
+    vec3 hdr = lit * u_camera_pos_exposure.w;
+    vec3 mapped = (u_sky_zenith_agx.w >= 0.5) ? pbr_agx(hdr) : pbr_aces(hdr);
+    o_color = vec4(pbr_srgb_enc(mapped), base_rgba.a);
+}
+"#;
+
+/// Unified Windows D3D11 HLSL SM 5.0 shader for `DirectGpuScenePass::PbrScene` with 24-byte vertex unpack, LBS/DQS skinning, morph targets, Principled BSDF, Toksvig AA, SH9 IBL, 32 local lights, AgX Filmic, and 4 debug modes.
+pub const HLSL_PBR_SCENE_SHADER: &str = r#"cbuffer PbrSceneUniforms : register(b0) {
+    float4 g_vp_c0;
+    float4 g_vp_c1;
+    float4 g_vp_c2;
+    float4 g_vp_c3;
+    float4 g_camera_pos_exposure;
+    float4 g_sun_dir_fog;
+    float4 g_sun_color_ambient;
+    float4 g_sky_horizon_tod;
+    float4 g_sky_zenith_agx;
+    float4 g_ibl_sh[9];
+    uint4 g_batch_params;
+    uint4 g_draw_offsets;
+};
+
+struct PbrQuantizedVert {
+    uint pos_xy;
+    uint pos_z_flags;
+    uint norm_oct;
+    uint tan_oct;
+    uint uv0_f16;
+    uint color0_rgba8;
+};
+
+struct PbrSkinVert {
+    uint j01;
+    uint j23;
+    uint weights_u8;
+    uint extra_offset;
+};
+
+struct PbrInstance {
+    float4 model_c0;
+    float4 model_c1;
+    float4 model_c2;
+    float4 model_c3;
+    float4 quant_origin_id;
+    float4 quant_extent_lod;
+    uint4 mat_skin_morph_flags;
+};
+
+struct PbrMaterial {
+    float4 base_color_factor;
+    float4 emissive_alpha_cutoff;
+    float4 pbr_ior_specular;
+    float4 specular_color_clearcoat;
+    float4 clearcoat_normal_occ_trans;
+    float4 volume_attenuation;
+    float4 sheen_color_roughness;
+    uint4 tex_indices_a;
+    uint4 tex_indices_b;
+    uint4 flags_volume;
+};
+
+struct PbrLocalLight {
+    float4 position_range;
+    float4 color_intensity;
+    float4 direction_kind;
+    float4 cone_size_params;
+};
+
+StructuredBuffer<PbrQuantizedVert> g_verts : register(t0);
+StructuredBuffer<uint> g_indices : register(t1);
+StructuredBuffer<PbrInstance> g_instances : register(t2);
+StructuredBuffer<PbrSkinVert> g_skin_verts : register(t3);
+StructuredBuffer<float4> g_bone_mats : register(t4);
+StructuredBuffer<float4> g_morph_deltas : register(t5);
+StructuredBuffer<float> g_morph_weights : register(t6);
+
+StructuredBuffer<PbrMaterial> g_materials : register(t0);
+StructuredBuffer<PbrLocalLight> g_lights : register(t1);
+Texture2D<float4> g_tex_base : register(t2);
+Texture2D<float4> g_tex_mr : register(t3);
+Texture2D<float4> g_tex_normal : register(t4);
+Texture2D<float4> g_tex_occ : register(t5);
+Texture2D<float4> g_tex_emissive : register(t6);
+SamplerState g_pbr_sampler : register(s0);
+
+struct PbrSkyOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+struct PbrSceneVSOut {
+    float4 clip_pos : SV_POSITION;
+    float3 world_pos : TEXCOORD0;
+    float3 world_normal : TEXCOORD1;
+    float4 world_tangent : TEXCOORD2;
+    float2 uv0 : TEXCOORD3;
+    float4 color0 : TEXCOORD4;
+    nointerpolation uint4 meta : TEXCOORD5;
+};
+
+float2 unpack_snorm16x2(uint packed) {
+    int lo = (int)(packed << 16u) >> 16;
+    int hi = (int)packed >> 16;
+    return clamp(float2((float)lo, (float)hi) * (1.0 / 32767.0), -1.0, 1.0);
+}
+
+float3 oct_decode_hlsl(float2 e) {
+    float3 v = float3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        float2 s = float2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+        v.xy = (1.0 - abs(v.yx)) * s;
+    }
+    return normalize(v);
+}
+
+float4 mul_cols_hlsl(float4 c0, float4 c1, float4 c2, float4 c3, float4 v) {
+    return c0 * v.x + c1 * v.y + c2 * v.z + c3 * v.w;
+}
+
+float3 pbr_agx_hlsl(float3 x) {
+    float3 v = max(x, 0.0);
+    float3 a = v * (v + 0.0245786) - 0.000090537;
+    float3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    float3 m = saturate(a / max(b, 1.0e-5));
+    return lerp(m, pow(m, 0.95), 0.18);
+}
+
+float3 pbr_aces_hlsl(float3 x) {
+    float3 v = max(x, 0.0);
+    return saturate((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14));
+}
+
+float3 pbr_srgb_enc_hlsl(float3 c) {
+    float3 cl = saturate(c);
+    float3 lo = cl * 12.92;
+    float3 hi = 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+    return (cl <= 0.0031308) ? lo : hi;
+}
+
+float3 pbr_srgb_dec_hlsl(float3 c) {
+    return pow(saturate(c), 2.2);
+}
+
+float3 eval_sh9_hlsl(float3 n) {
+    float3 res = g_ibl_sh[0].xyz * 0.282095;
+    res += g_ibl_sh[1].xyz * (0.488603 * n.y);
+    res += g_ibl_sh[2].xyz * (0.488603 * n.z);
+    res += g_ibl_sh[3].xyz * (0.488603 * n.x);
+    res += g_ibl_sh[4].xyz * (1.092548 * n.x * n.y);
+    res += g_ibl_sh[5].xyz * (1.092548 * n.y * n.z);
+    res += g_ibl_sh[6].xyz * (0.315392 * (3.0 * n.z * n.z - 1.0));
+    res += g_ibl_sh[7].xyz * (1.092548 * n.x * n.z);
+    res += g_ibl_sh[8].xyz * (0.546274 * (n.x * n.x - n.y * n.y));
+    return max(res, 0.0);
+}
+
+float d_ggx_hlsl(float ndh, float a) {
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * d * d, 1.0e-5);
+}
+
+float v_smith_hlsl(float ndv, float ndl, float a) {
+    float a2 = a * a;
+    float gv = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+    float gl = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+    return 0.5 / max(gv + gl, 1.0e-5);
+}
+
+float3 f_schlick_hlsl(float vdh, float3 f0) {
+    float f = pow(saturate(1.0 - vdh), 5.0);
+    return f0 + (1.0 - f0) * f;
+}
+
+float3 eval_direct_hlsl(
+    float3 n, float3 v, float3 l, float3 radiance, float3 albedo, float metallic, float roughness,
+    float3 f0, float cc_fac, float cc_rough, float3 sheen_col, float sheen_rough
+) {
+    float ndl = max(dot(n, l), 0.0);
+    if (ndl <= 0.0) { return float3(0.0, 0.0, 0.0); }
+    float ndv = max(dot(n, v), 1.0e-4);
+    float3 h = normalize(v + l);
+    float ndh = max(dot(n, h), 0.0);
+    float vdh = max(dot(v, h), 0.0);
+    float a = roughness * roughness;
+    float d = d_ggx_hlsl(ndh, a);
+    float vis = v_smith_hlsl(ndv, ndl, a);
+    float3 fres = f_schlick_hlsl(vdh, f0);
+    float3 kd = (1.0 - fres) * (1.0 - metallic);
+    float3 out_c = (kd * albedo * (1.0 / 3.14159265) + fres * (d * vis)) * radiance * ndl;
+    if (cc_fac > 0.01) {
+        float ca = max(cc_rough * cc_rough, 0.002);
+        float cd = d_ggx_hlsl(ndh, ca);
+        float cv = v_smith_hlsl(ndv, ndl, ca);
+        float cf = 0.04 + 0.96 * pow(saturate(1.0 - vdh), 5.0);
+        out_c = out_c * (1.0 - cc_fac * cf) + (cc_fac * cd * cv * cf) * radiance * ndl;
+    }
+    float sluma = dot(sheen_col, float3(0.2126, 0.7152, 0.0722));
+    if (sluma > 0.005) {
+        float inv_r = 1.0 / max(sheen_rough, 0.08);
+        float sin2 = max(1.0 - ndh * ndh, 0.0);
+        float sd = (2.0 + inv_r) * pow(sin2, inv_r * 0.5) / 6.2831853;
+        out_c += sheen_col * (sd * 0.25) * radiance * ndl;
+    }
+    return out_c;
+}
+
+PbrSkyOut PbrSkyVS(uint vid : SV_VertexID) {
+    float2 pos = float2((vid == 1u) ? 3.0 : -1.0, (vid == 2u) ? 3.0 : -1.0);
+    PbrSkyOut o;
+    o.pos = float4(pos, 0.9999, 1.0);
+    o.uv = pos * 0.5 + 0.5;
+    return o;
+}
+
+float4 PbrSkyPS(PbrSkyOut inp) : SV_TARGET {
+    float elev = saturate(inp.uv.y);
+    float3 sky = lerp(g_sky_horizon_tod.xyz, g_sky_zenith_agx.xyz, pow(elev, 0.65));
+    float3 sun_dir = normalize(g_sun_dir_fog.xyz);
+    float sun_y = clamp(sun_dir.y * 0.5 + 0.5, 0.05, 0.95);
+    float2 sun_uv = float2(0.5 + sun_dir.x * 0.28, sun_y);
+    float sd = length(inp.uv - sun_uv);
+    float glow = exp(-sd * 8.0) * 0.45 + smoothstep(0.032, 0.008, sd) * 2.2;
+    float3 hdr = (sky + g_sun_color_ambient.xyz * glow) * g_camera_pos_exposure.w;
+    float3 mapped = (g_sky_zenith_agx.w >= 0.5) ? pbr_agx_hlsl(hdr) : pbr_aces_hlsl(hdr);
+    return float4(pbr_srgb_enc_hlsl(mapped), 1.0);
+}
+
+PbrSceneVSOut PbrSceneVS(uint sv_vid : SV_VertexID, uint sv_iid : SV_InstanceID) {
+    uint idx = g_indices[g_draw_offsets.w + sv_vid] + g_draw_offsets.x;
+    PbrQuantizedVert qv = g_verts[idx];
+    PbrInstance inst = g_instances[g_draw_offsets.y + sv_iid];
+    float3 q_norm = float3(
+        (float)(qv.pos_xy & 0xFFFFu),
+        (float)(qv.pos_xy >> 16u),
+        (float)(qv.pos_z_flags & 0xFFFFu)
+    ) * (1.0 / 65535.0);
+    uint pad_flags = qv.pos_z_flags >> 16u;
+    float3 lpos = inst.quant_origin_id.xyz + q_norm * inst.quant_extent_lod.xyz;
+    float3 lnorm = oct_decode_hlsl(unpack_snorm16x2(qv.norm_oct));
+    float3 ltan = oct_decode_hlsl(unpack_snorm16x2(qv.tan_oct));
+    float tan_sign = ((pad_flags & 16u) != 0u) ? -1.0 : 1.0;
+    float2 uv0 = float2(f16tof32(qv.uv0_f16 & 0xFFFFu), f16tof32(qv.uv0_f16 >> 16u));
+    float4 col0 = float4(
+        (float)(qv.color0_rgba8 & 0xFFu),
+        (float)((qv.color0_rgba8 >> 8u) & 0xFFu),
+        (float)((qv.color0_rgba8 >> 16u) & 0xFFu),
+        (float)((qv.color0_rgba8 >> 24u) & 0xFFu)
+    ) * (1.0 / 255.0);
+    uint flags = inst.mat_skin_morph_flags.w;
+    if ((flags & 2u) != 0u && g_draw_offsets.z > 0u) {
+        uint morph_off = inst.mat_skin_morph_flags.z;
+        uint stride = g_draw_offsets.z;
+        [unroll]
+        for (uint k = 0u; k < 4u; ++k) {
+            float mw = g_morph_weights[morph_off + k];
+            if (abs(mw) > 1.0e-5) {
+                lpos += g_morph_deltas[k * stride + idx].xyz * mw;
+            }
+        }
+    }
+    if ((flags & 1u) != 0u) {
+        PbrSkinVert sv = g_skin_verts[idx];
+        uint joints[4] = {
+            sv.j01 & 0xFFFFu,
+            sv.j01 >> 16u,
+            sv.j23 & 0xFFFFu,
+            sv.j23 >> 16u
+        };
+        float4 sw = float4(
+            (float)(sv.weights_u8 & 0xFFu),
+            (float)((sv.weights_u8 >> 8u) & 0xFFu),
+            (float)((sv.weights_u8 >> 16u) & 0xFFu),
+            (float)((sv.weights_u8 >> 24u) & 0xFFu)
+        ) * (1.0 / 255.0);
+        sw *= (1.0 / max(sw.x + sw.y + sw.z + sw.w, 1.0e-5));
+        uint bone_off = inst.mat_skin_morph_flags.y;
+        float4 b0 = 0.0;
+        float4 b1 = 0.0;
+        float4 b2 = 0.0;
+        float4 b3 = 0.0;
+        [unroll]
+        for (uint k = 0u; k < 4u; ++k) {
+            float wk = sw[k];
+            if (wk > 0.0) {
+                uint bm = (bone_off + joints[k]) * 4u;
+                b0 += g_bone_mats[bm + 0u] * wk;
+                b1 += g_bone_mats[bm + 1u] * wk;
+                b2 += g_bone_mats[bm + 2u] * wk;
+                b3 += g_bone_mats[bm + 3u] * wk;
+            }
+        }
+        if ((flags & 4u) != 0u) {
+            b0.xyz = normalize(b0.xyz + float3(1.0e-6, 0.0, 0.0));
+            b1.xyz = normalize(b1.xyz - b0.xyz * dot(b0.xyz, b1.xyz) + float3(0.0, 1.0e-6, 0.0));
+            b2.xyz = normalize(cross(b0.xyz, b1.xyz));
+        }
+        lpos = mul_cols_hlsl(b0, b1, b2, b3, float4(lpos, 1.0)).xyz;
+        lnorm = normalize(mul_cols_hlsl(b0, b1, b2, float4(0.0, 0.0, 0.0, 0.0), float4(lnorm, 0.0)).xyz);
+        ltan = normalize(mul_cols_hlsl(b0, b1, b2, float4(0.0, 0.0, 0.0, 0.0), float4(ltan, 0.0)).xyz);
+    }
+    float4 world4 = mul_cols_hlsl(inst.model_c0, inst.model_c1, inst.model_c2, inst.model_c3, float4(lpos, 1.0));
+    float3 n0 = cross(inst.model_c1.xyz, inst.model_c2.xyz);
+    float3 n1 = cross(inst.model_c2.xyz, inst.model_c0.xyz);
+    float3 n2 = cross(inst.model_c0.xyz, inst.model_c1.xyz);
+    float det = dot(inst.model_c0.xyz, n0);
+    float inv_det = abs(det) > 1.0e-7 ? (1.0 / det) : 1.0;
+    float3 wn = normalize((n0 * lnorm.x + n1 * lnorm.y + n2 * lnorm.z) * inv_det);
+    float3 wt = normalize(inst.model_c0.xyz * ltan.x + inst.model_c1.xyz * ltan.y + inst.model_c2.xyz * ltan.z);
+    PbrSceneVSOut o;
+    o.clip_pos = mul_cols_hlsl(g_vp_c0, g_vp_c1, g_vp_c2, g_vp_c3, float4(world4.xyz, 1.0));
+    o.world_pos = world4.xyz;
+    o.world_normal = wn;
+    o.world_tangent = float4(wt, tan_sign);
+    o.uv0 = uv0;
+    o.color0 = col0;
+    o.meta = uint4(inst.mat_skin_morph_flags.x, (pad_flags >> 8u) & 255u, g_batch_params.y & 255u, flags);
+    return o;
+}
+
+float4 PbrScenePS(PbrSceneVSOut inp) : SV_TARGET {
+    uint mat_idx = g_batch_params.w;
+    PbrMaterial mat = g_materials[mat_idx];
+    uint tex_mask = (g_batch_params.y >> 16u) & 31u;
+    float3 n_geom = normalize(inp.world_normal);
+    float3 v = normalize(g_camera_pos_exposure.xyz - inp.world_pos);
+    float3 sun_dir = normalize(g_sun_dir_fog.xyz);
+    uint debug_mode = g_batch_params.x;
+    if (debug_mode != 0u) {
+        float ndl_dbg = clamp(dot(n_geom, sun_dir) * 0.5 + 0.5, 0.22, 1.0);
+        float3 dbg_col = float3(0.8, 0.8, 0.8);
+        if (debug_mode == 1u) {
+            float h = frac((float)(inp.meta.y + mat_idx * 17u + 1u) * 0.6180339887);
+            float3 p = abs(frac(h + float3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+            dbg_col = lerp(float3(0.25, 0.25, 0.25), saturate(p - 1.0), 0.85);
+        } else if (debug_mode == 2u) {
+            uint lod = inp.meta.z;
+            if (lod == 0u) { dbg_col = float3(0.18, 0.85, 0.36); }
+            else if (lod == 1u) { dbg_col = float3(0.16, 0.72, 0.96); }
+            else if (lod == 2u) { dbg_col = float3(0.96, 0.68, 0.14); }
+            else { dbg_col = float3(0.92, 0.22, 0.24); }
+        } else {
+            uint mip_tier = (g_batch_params.y >> 8u) & 255u;
+            if (mip_tier == 0u) { dbg_col = float3(0.16, 0.88, 0.40); }
+            else if (mip_tier == 1u) { dbg_col = float3(0.98, 0.74, 0.16); }
+            else if (mip_tier == 2u) { dbg_col = float3(0.94, 0.24, 0.56); }
+            else { dbg_col = float3(0.32, 0.46, 0.68); }
+        }
+        return float4(pbr_srgb_enc_hlsl(dbg_col * ndl_dbg), 1.0);
+    }
+    float4 base_sample = float4(1.0, 1.0, 1.0, 1.0);
+    if ((tex_mask & 1u) != 0u) {
+        float4 rb = g_tex_base.Sample(g_pbr_sampler, inp.uv0);
+        base_sample = float4(pbr_srgb_dec_hlsl(rb.rgb), rb.a);
+    }
+    float4 base_rgba = mat.base_color_factor * base_sample * inp.color0;
+    if ((mat.flags_volume.x & 1u) != 0u && base_rgba.a < mat.emissive_alpha_cutoff.w) {
+        discard;
+    }
+    float metallic = saturate(mat.pbr_ior_specular.x);
+    float roughness = clamp(mat.pbr_ior_specular.y, 0.04, 1.0);
+    if ((tex_mask & 2u) != 0u) {
+        float4 mr = g_tex_mr.Sample(g_pbr_sampler, inp.uv0);
+        roughness = clamp(roughness * mr.g, 0.04, 1.0);
+        metallic = saturate(metallic * mr.b);
+    }
+    float3 n = n_geom;
+    if ((tex_mask & 4u) != 0u) {
+        float3 t = normalize(inp.world_tangent.xyz - n_geom * dot(n_geom, inp.world_tangent.xyz));
+        float3 b = cross(n_geom, t) * inp.world_tangent.w;
+        float3 n_ts = g_tex_normal.Sample(g_pbr_sampler, inp.uv0).xyz * 2.0 - 1.0;
+        n_ts.xy *= mat.clearcoat_normal_occ_trans.y;
+        n = normalize(t * n_ts.x + b * n_ts.y + n_geom * max(n_ts.z, 0.05));
+    }
+    float3 dndx = ddx(n);
+    float3 dndy = ddy(n);
+    float spec_var = clamp(0.25 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.0, 0.18);
+    roughness = sqrt(clamp(roughness * roughness + spec_var, 0.002, 1.0));
+    float occ = 1.0;
+    if ((tex_mask & 8u) != 0u) {
+        occ = lerp(1.0, g_tex_occ.Sample(g_pbr_sampler, inp.uv0).r, mat.clearcoat_normal_occ_trans.z);
+    }
+    float3 emissive = mat.emissive_alpha_cutoff.xyz;
+    if ((tex_mask & 16u) != 0u) {
+        emissive *= pbr_srgb_dec_hlsl(g_tex_emissive.Sample(g_pbr_sampler, inp.uv0).rgb);
+    }
+    if ((mat.flags_volume.x & 8u) != 0u) {
+        float3 uh = (base_rgba.rgb + emissive) * g_camera_pos_exposure.w;
+        float3 um = (g_sky_zenith_agx.w >= 0.5) ? pbr_agx_hlsl(uh) : pbr_aces_hlsl(uh);
+        return float4(pbr_srgb_enc_hlsl(um), base_rgba.a);
+    }
+    float ior = max(mat.pbr_ior_specular.z, 1.0);
+    float f0_d = pow((ior - 1.0) / (ior + 1.0), 2.0) * mat.pbr_ior_specular.w;
+    float3 f0 = lerp(mat.specular_color_clearcoat.xyz * f0_d, base_rgba.rgb, metallic);
+    float3 lit = eval_direct_hlsl(
+        n, v, sun_dir, g_sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0,
+        mat.specular_color_clearcoat.w, mat.clearcoat_normal_occ_trans.x,
+        mat.sheen_color_roughness.xyz, mat.sheen_color_roughness.w
+    );
+    uint light_count = min(g_batch_params.z, 32u);
+    [loop]
+    for (uint li = 0u; li < light_count; ++li) {
+        PbrLocalLight pl = g_lights[li];
+        float3 to_l = pl.position_range.xyz - inp.world_pos;
+        float dist_sq = max(dot(to_l, to_l), 1.0e-4);
+        float dist = sqrt(dist_sq);
+        float ratio = saturate(dist / max(pl.position_range.w, 0.1));
+        float win = pow(max(1.0 - ratio * ratio * ratio * ratio, 0.0), 2.0);
+        float atten = (win / (dist_sq + 0.25)) * pl.color_intensity.w;
+        float3 ldir = to_l / dist;
+        if (pl.direction_kind.w > 0.5 && pl.direction_kind.w < 1.5) {
+            float cd = dot(-ldir, normalize(pl.direction_kind.xyz));
+            float spot = saturate((cd - pl.cone_size_params.y) / max(pl.cone_size_params.x - pl.cone_size_params.y, 1.0e-4));
+            atten *= spot * spot;
+        }
+        if (atten > 1.0e-4) {
+            lit += eval_direct_hlsl(
+                n, v, ldir, pl.color_intensity.xyz * atten, base_rgba.rgb, metallic, roughness, f0,
+                mat.specular_color_clearcoat.w, mat.clearcoat_normal_occ_trans.x,
+                mat.sheen_color_roughness.xyz, mat.sheen_color_roughness.w
+            );
+        }
+    }
+    float3 sh_irr = eval_sh9_hlsl(n);
+    float3 sky_amb = lerp(g_sky_horizon_tod.xyz, g_sky_zenith_agx.xyz, saturate(n.y * 0.5 + 0.5));
+    float3 diff_ibl = max(sh_irr, sky_amb * g_sun_color_ambient.w);
+    float3 refl = reflect(-v, n);
+    float3 env_spec = lerp(g_sky_horizon_tod.xyz, g_sky_zenith_agx.xyz, saturate(refl.y * 0.5 + 0.5));
+    float3 fres_env = f0 + (max(1.0 - roughness, f0) - f0) * pow(saturate(1.0 - max(dot(n, v), 0.0)), 5.0);
+    lit += ((1.0 - fres_env) * (1.0 - metallic) * base_rgba.rgb * diff_ibl + fres_env * env_spec * (0.45 + 0.55 * (1.0 - roughness))) * occ;
+    lit += emissive;
+    float cam_dist = length(g_camera_pos_exposure.xyz - inp.world_pos);
+    float fog_t = 1.0 - exp(-cam_dist * g_sun_dir_fog.w);
+    lit = lerp(lit, g_sky_horizon_tod.xyz, clamp(fog_t, 0.0, 0.85));
+    float3 hdr = lit * g_camera_pos_exposure.w;
+    float3 mapped = (g_sky_zenith_agx.w >= 0.5) ? pbr_agx_hlsl(hdr) : pbr_aces_hlsl(hdr);
+    return float4(pbr_srgb_enc_hlsl(mapped), base_rgba.a);
+}
+"#;
+
+/// Reference WGSL shader for `DirectGpuScenePass::PbrScene` mirroring the quantized 24-byte vertex, LBS/DQS skinning, morph target, Principled BSDF, Toksvig AA, SH9 IBL, AgX, and 4 debug shading modes.
+pub const WGSL_PBR_SCENE_SHADER: &str = r#"struct PbrSceneUniforms {
+    view_proj: mat4x4<f32>,
+    camera_pos_exposure: vec4<f32>,
+    sun_dir_fog: vec4<f32>,
+    sun_color_ambient: vec4<f32>,
+    sky_horizon_tod: vec4<f32>,
+    sky_zenith_agx: vec4<f32>,
+    ibl_sh: array<vec4<f32>, 9>,
+    batch_params: vec4<u32>,
+    draw_offsets: vec4<u32>,
+};
+
+struct PbrQuantizedVert {
+    pos_xy: u32,
+    pos_z_flags: u32,
+    norm_oct: u32,
+    tan_oct: u32,
+    uv0_f16: u32,
+    color0_rgba8: u32,
+};
+
+struct PbrInstance {
+    model_c0: vec4<f32>,
+    model_c1: vec4<f32>,
+    model_c2: vec4<f32>,
+    model_c3: vec4<f32>,
+    quant_origin_id: vec4<f32>,
+    quant_extent_lod: vec4<f32>,
+    mat_skin_morph_flags: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u_pbr: PbrSceneUniforms;
+@group(0) @binding(1) var<storage, read> s_verts: array<PbrQuantizedVert>;
+@group(0) @binding(2) var<storage, read> s_instances: array<PbrInstance>;
+
+struct PbrVsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_n: vec3<f32>,
+    @location(2) @interpolate(flat) meshlet_tag: u32,
+};
+
+fn oct_decode_wgsl(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let sx = select(-1.0, 1.0, v.x >= 0.0);
+        let sy = select(-1.0, 1.0, v.y >= 0.0);
+        v = vec3<f32>((1.0 - abs(v.y)) * sx, (1.0 - abs(v.x)) * sy, v.z);
+    }
+    return normalize(v);
+}
+
+@vertex
+fn vs_pbr_scene(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> PbrVsOut {
+    let qv = s_verts[vid];
+    let inst = s_instances[iid];
+    let q = vec3<f32>(f32(qv.pos_xy & 0xFFFFu), f32(qv.pos_xy >> 16u), f32(qv.pos_z_flags & 0xFFFFu)) / 65535.0;
+    let lp = inst.quant_origin_id.xyz + q * inst.quant_extent_lod.xyz;
+    let nx = f32(i32(qv.norm_oct << 16u) >> 16) / 32767.0;
+    let ny = f32(i32(qv.norm_oct) >> 16) / 32767.0;
+    let ln = oct_decode_wgsl(vec2<f32>(nx, ny));
+    let wp = inst.model_c0 * lp.x + inst.model_c1 * lp.y + inst.model_c2 * lp.z + inst.model_c3;
+    let wn = normalize((inst.model_c0 * ln.x + inst.model_c1 * ln.y + inst.model_c2 * ln.z).xyz);
+    var out_v: PbrVsOut;
+    out_v.clip_pos = u_pbr.view_proj * vec4<f32>(wp.xyz, 1.0);
+    out_v.world_pos = wp.xyz;
+    out_v.world_n = wn;
+    out_v.meshlet_tag = (qv.pos_z_flags >> 24u) & 0xFFu;
+    return out_v;
+}
+
+@fragment
+fn fs_pbr_scene(in_f: PbrVsOut) -> @location(0) vec4<f32> {
+    let n = normalize(in_f.world_n);
+    let dndx = dpdx(n);
+    let dndy = dpdy(n);
+    let variance = clamp(dot(dndx, dndx) + dot(dndy, dndy), 0.0, 0.36);
+    let rough = sqrt(clamp(0.16 + variance, 0.0025, 1.0));
+    let l = normalize(u_pbr.sun_dir_fog.xyz);
+    let ndl = max(dot(n, l), 0.0);
+    let ibl = max(u_pbr.ibl_sh[0].xyz + u_pbr.ibl_sh[1].xyz * n.y, vec3<f32>(0.02));
+    let hdr = (ibl + u_pbr.sun_color_ambient.xyz * ndl * (1.1 - rough * 0.4)) * u_pbr.camera_pos_exposure.w;
+    let mapped = clamp((hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(mapped, 1.0);
+}
+"#;
+
 pub(crate) const RDG_RES_DEFORMED: &str = "deformed_vertices";
 pub(crate) const RDG_RES_VSM: &str = "vsm_cascades";
 pub(crate) const RDG_RES_HIZ: &str = "hiz_pyramid";

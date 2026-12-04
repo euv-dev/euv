@@ -20,6 +20,22 @@ pub(crate) fn mount_overview_route_tile(
     let badge_txt: String = spec.get_tag().to_string();
     let title_txt: String = spec.get_label().to_string();
     let desc_txt: String = spec.get_summary().to_string();
+    let tile_a11y: String = format!("{title_txt} — {desc_txt}");
+    let hovered_sig: Signal<bool> = Signal::new(false);
+    let pressed_sig: Signal<bool> = Signal::new(false);
+    let on_tile_enter = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(true);
+    };
+    let on_tile_leave = move |_: &UiEvent| {
+        let _: bool = hovered_sig.set_if_changed(false);
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
+    let on_tile_down = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(true);
+    };
+    let on_tile_up = move |_: &UiEvent| {
+        let _: bool = pressed_sig.set_if_changed(false);
+    };
     let on_dir_click = move |_: &UiEvent| {
         let _: bool = route_sig.set_if_changed(target.clone());
     };
@@ -27,6 +43,15 @@ pub(crate) fn mount_overview_route_tile(
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
+        let is_hov: bool = hovered_sig.get();
+        let is_press: bool = pressed_sig.get();
+        let surface: SurfaceColors =
+            live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
+        let tile_bg: Color = if is_hov || is_press {
+            surface.get_bg()
+        } else {
+            live_p.get_background()
+        };
         style! {
             FlexDirection::Row
             Width(Length::Percent(100.0))
@@ -36,8 +61,8 @@ pub(crate) fn mount_overview_route_tile(
             Gap(SPACE_SM)
             Overflow::Hidden
             Radius(live_g.get_radius_md())
-            Background(live_p.get_background())
-            Border::new(live_g.get_border_width(), live_p.get_border())
+            Background(tile_bg)
+            Border::new(live_g.get_border_width(), surface.get_border())
             CursorIcon::Pointer
         }
     };
@@ -119,6 +144,12 @@ pub(crate) fn mount_overview_route_tile(
     view! {
         row {
             bind_style: tile_style
+            role: A11yRole::Link
+            a11y_label: tile_a11y
+            on_pointer_enter: on_tile_enter
+            on_pointer_leave: on_tile_leave
+            on_pointer_down: on_tile_down
+            on_pointer_up: on_tile_up
             on_click: on_dir_click
             row {
                 style: row_tertiary_style
@@ -321,32 +352,6 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             FlexShrink(0.0)
         }
     };
-    let targets_badge_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let live_g: ThemeGeometry = live.get_geometry();
-        style! {
-            FlexDirection::Row
-            Height(Length::Px(24.0))
-            JustifyContent::Center
-            AlignItems::Center
-            Padding(Edges::symmetric(0.0, 10.0))
-            Overflow::Hidden
-            Background(live_p.get_secondary())
-            Border::new(live_g.get_border_width().max(1.0), live_p.get_border())
-            Radius(OVERVIEW_PILL_RADIUS)
-        }
-    };
-    let targets_badge_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            FontSize(11.0)
-            FontWeight::SemiBold
-            TextColor(live.get_palette().get_secondary_foreground())
-            TextAlign::Center
-            TextOverflow::Ellipsis
-        }
-    };
     let hero_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
@@ -547,12 +552,10 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                                 tone: EuvTone::Success
                                 tokens: tokens
                             }
-                            view {
-                                bind_style: targets_badge_style
-                                text {
-                                    bind_style: targets_badge_text_style
-                                    { HERO_BADGE_TARGETS }
-                                }
+                            EuvBadge {
+                                label: HERO_BADGE_TARGETS.to_string()
+                                tone: EuvTone::Neutral
+                                tokens: tokens
                             }
                             EuvBadge {
                                 label: HERO_BADGE_FREEZE.to_string()

@@ -1441,9 +1441,11 @@ impl GameEngineHost {
         let drag_origin: Rc<RefCell<Option<Point>>> = Rc::new(RefCell::new(None));
         let origin_down: Rc<RefCell<Option<Point>>> = drag_origin.clone();
         let origin_move: Rc<RefCell<Option<Point>>> = drag_origin.clone();
-        let origin_up: Rc<RefCell<Option<Point>>> = drag_origin;
+        let origin_up: Rc<RefCell<Option<Point>>> = drag_origin.clone();
+        let origin_cancel: Rc<RefCell<Option<Point>>> = drag_origin;
         let host_move: Self = self.clone();
         let host_up: Self = self.clone();
+        let host_cancel: Self = self.clone();
         ctx.on_pointer_down(node, move |ui_event: &UiEvent| {
             if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind()
                 && let Ok(mut guard) = origin_down.try_borrow_mut()
@@ -1466,6 +1468,12 @@ impl GameEngineHost {
                 *guard = None;
             }
             host_up.set_virtual_stick(0.0, 0.0);
+        });
+        ctx.on_pointer_cancel(node, move |_: &UiEvent| {
+            if let Ok(mut guard) = origin_cancel.try_borrow_mut() {
+                *guard = None;
+            }
+            host_cancel.set_virtual_stick(0.0, 0.0);
         });
         node
     }

@@ -1,5 +1,72 @@
 use super::*;
 
+/// Conversion and labeling helpers for `EuvViewport3DDebugView`.
+impl EuvViewport3DDebugView {
+    /// Returns the numeric GPU shader mode value (`0=LitPBR, 1=Meshlets, 2=LodHeatmap, 3=MipResidency`).
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Hardware shader debug visualization mode index.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Converts a zero-based UI index (`0..=3`) into the matching `EuvViewport3DDebugView` variant.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based mode index.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resolved debug visualization mode (defaults to `LitPbr` out of range).
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Meshlets,
+            2 => Self::LodHeatmap,
+            3 => Self::MipResidency,
+            _ => Self::LitPbr,
+        }
+    }
+
+    /// Returns the human-readable UI label for this debug shading visualization mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Display label for the mode.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::LitPbr => VIEWPORT3D_DEBUG_LIT,
+            Self::Meshlets => VIEWPORT3D_DEBUG_MESHLETS,
+            Self::LodHeatmap => VIEWPORT3D_DEBUG_LOD,
+            Self::MipResidency => VIEWPORT3D_DEBUG_MIP,
+        }
+    }
+}
+
+/// Default animation, skinning, and morph control state for `EuvViewport3DAnimState`.
+impl Default for EuvViewport3DAnimState {
+    /// Returns a playing LBS animation state with a single default clip and zeroed timeline.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `EuvViewport3DAnimState`.
+    fn default() -> Self {
+        Self {
+            playing: true,
+            clip_index: 0,
+            clip_names: vec![VIEWPORT3D_DEFAULT_CLIP_NAME.to_string()],
+            timeline_secs: 0.0,
+            duration_secs: 4.0,
+            skinning_mode: SkinningMode::LinearBlend,
+            morph_weight: 0.0,
+        }
+    }
+}
+
 /// Default three-quarter studio orbit camera for `EuvViewport3DCameraState`.
 impl Default for EuvViewport3DCameraState {
     /// Returns the canonical three-quarter studio camera looking at the world origin.
@@ -75,7 +142,7 @@ impl EuvViewport3DCameraState {
         self.get_target() - self.forward().scale(self.get_distance())
     }
 
-    /// Converts this orbit camera state into a core `Camera3D` for `Renderer3D` and projection math.
+    /// Converts this orbit camera state into a core `Camera3D` for `Renderer3D`, GPU PBR, and projection math.
     ///
     /// # Returns
     ///
@@ -289,10 +356,27 @@ impl EuvViewport3DSceneSummary {
             .iter()
             .map(|entry: &CollectionEntry3D| entry.get_name().clone())
             .collect();
+        let collection_states: Vec<EuvViewport3DCollectionItem> = scene
+            .get_scene_graph()
+            .get_collections()
+            .get_entries()
+            .iter()
+            .map(|entry: &CollectionEntry3D| {
+                EuvViewport3DCollectionItem::new(
+                    entry.get_name().clone(),
+                    entry.get_visible_viewport(),
+                )
+            })
+            .collect();
         let cameras: Vec<String> = scene
             .get_cameras()
             .iter()
             .map(|cam: &ImportedCamera3D| cam.get_name().clone())
+            .collect();
+        let animation_names: Vec<String> = scene
+            .get_animations()
+            .iter()
+            .map(|clip: &ImportedAnimationClip3D| clip.get_name().clone())
             .collect();
         let mut total_vertices: usize = 0;
         let mut total_triangles: usize = 0;
@@ -306,14 +390,16 @@ impl EuvViewport3DSceneSummary {
             nodes,
             materials,
             collections,
+            collection_states,
             cameras,
+            animation_names,
             total_vertices,
             total_triangles,
             animation_count: scene.get_animations().len(),
         }
     }
 
-    /// Builds a Studio inspector summary from a live `World3D` open-world scene.
+    /// Builds a Studio inspector summary from a live `World3D` scene including collections, cameras, and Principled materials.
     ///
     /// # Arguments
     ///
@@ -321,7 +407,7 @@ impl EuvViewport3DSceneSummary {
     ///
     /// # Returns
     ///
-    /// - `Self` - Populated inspector summary listing scene objects and materials.
+    /// - `Self` - Populated inspector summary listing scene objects, collections, cameras, and materials.
     #[must_use]
     pub fn from_world(world: &World3D) -> Self {
         let nodes: Vec<EuvViewport3DNodeItem> = world
@@ -333,33 +419,86 @@ impl EuvViewport3DSceneSummary {
                     idx as u32,
                     obj.get_name().clone(),
                     0,
-                    true,
+                    world.is_object_visible(idx),
                     true,
                     false,
                     false,
                 )
             })
             .collect();
-        let materials: Vec<EuvViewport3DMaterialItem> = world
-            .get_objects()
+        let materials: Vec<EuvViewport3DMaterialItem> =
+            if world.get_principled_materials().is_empty() {
+                world
+                    .get_objects()
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, obj): (usize, &SceneObject3D)| {
+                        let pbr: PbrMaterial = obj.get_material();
+                        let albedo: Vec3 = pbr.get_base_color();
+                        EuvViewport3DMaterialItem {
+                            index: idx,
+                            name: obj.get_name().clone(),
+                            base_color: [albedo.get_x(), albedo.get_y(), albedo.get_z(), 1.0],
+                            metallic: pbr.get_metallic(),
+                            roughness: pbr.get_roughness(),
+                            ior: 1.5,
+                            clearcoat: 0.0,
+                            transmission: 0.0,
+                            emissive_strength: pbr.get_emissive().length(),
+                        }
+                    })
+                    .collect()
+            } else {
+                world
+                    .get_principled_materials()
+                    .iter()
+                    .enumerate()
+                    .map(
+                        |(idx, mat): (usize, &PrincipledMaterial3D)| EuvViewport3DMaterialItem {
+                            index: idx,
+                            name: mat.get_name().clone(),
+                            base_color: mat.get_base_color_factor(),
+                            metallic: mat.get_metallic_factor(),
+                            roughness: mat.get_roughness_factor(),
+                            ior: mat.get_ior(),
+                            clearcoat: mat.get_clearcoat_factor(),
+                            transmission: mat.get_transmission_factor(),
+                            emissive_strength: mat.get_emissive_strength(),
+                        },
+                    )
+                    .collect()
+            };
+        let collections: Vec<String> = world
+            .get_scene_graph()
+            .get_collections()
+            .get_entries()
             .iter()
-            .enumerate()
-            .map(|(idx, obj): (usize, &SceneObject3D)| {
-                let pbr: PbrMaterial = obj.get_material();
-                let albedo: Vec3 = pbr.get_base_color();
-                EuvViewport3DMaterialItem {
-                    index: idx,
-                    name: obj.get_name().clone(),
-                    base_color: [albedo.get_x(), albedo.get_y(), albedo.get_z(), 1.0],
-                    metallic: pbr.get_metallic(),
-                    roughness: pbr.get_roughness(),
-                    ior: 1.5,
-                    clearcoat: 0.0,
-                    transmission: 0.0,
-                    emissive_strength: pbr.get_emissive().length(),
-                }
+            .map(|entry: &CollectionEntry3D| entry.get_name().clone())
+            .collect();
+        let collection_states: Vec<EuvViewport3DCollectionItem> = world
+            .get_scene_graph()
+            .get_collections()
+            .get_entries()
+            .iter()
+            .map(|entry: &CollectionEntry3D| {
+                EuvViewport3DCollectionItem::new(
+                    entry.get_name().clone(),
+                    entry.get_visible_viewport(),
+                )
             })
             .collect();
+        let cameras: Vec<String> = world
+            .get_scene_cameras()
+            .iter()
+            .map(|cam: &SceneCamera3D| cam.get_name().clone())
+            .collect();
+        let animation_names: Vec<String> = world
+            .get_animation_mixer()
+            .get_clips()
+            .iter()
+            .map(|clip: &ImportedAnimationClip3D| clip.get_name().clone())
+            .collect();
+        let animation_count: usize = animation_names.len();
         let mut total_vertices: usize = 0;
         let mut total_triangles: usize = 0;
         for chain in world.get_mesh_library().iter() {
@@ -373,11 +512,13 @@ impl EuvViewport3DSceneSummary {
             generator: String::new(),
             nodes,
             materials,
-            collections: Vec::new(),
-            cameras: Vec::new(),
+            collections,
+            collection_states,
+            cameras,
+            animation_names,
             total_vertices,
             total_triangles,
-            animation_count: 0,
+            animation_count,
         }
     }
 }
@@ -422,17 +563,29 @@ impl EuvViewport3D {
             show_inspector: false,
             inspector_open: Signal::new(false),
             active_tab: Signal::new(EuvViewport3DInspectorTab::Scene),
+            debug_view: Signal::new(EuvViewport3DDebugView::LitPbr),
+            active_camera: Signal::new(None),
+            animation_state: Signal::new(EuvViewport3DAnimState::default()),
             selected_node: Signal::new(None),
+            picked_hit: Signal::new(None),
             selected_material: Signal::new(None),
             scene_summary: None,
             live_link: None,
             world: None,
+            upload_belt: None,
+            last_pbr_stats: None,
             quality: None,
             painter: None,
             on_key_input: None,
+            on_pick: None,
             on_select_node: None,
+            on_camera_switch: None,
+            on_collection_toggle: None,
+            on_animation_change: None,
+            on_debug_view_change: None,
             on_material_change: None,
             on_live_link_toggle: None,
+            on_live_link_reload: None,
             tokens,
             style: None,
         }
@@ -466,7 +619,7 @@ impl EuvViewport3D {
         self
     }
 
-    /// Switches to `Studio` mode enabling the optional collapsible Scene/Materials/Camera/Live-Link inspector rail.
+    /// Switches to `Studio` mode enabling the optional collapsible Scene/Animation/Materials/Camera/Live-Link inspector rail.
     ///
     /// # Returns
     ///
@@ -494,7 +647,7 @@ impl EuvViewport3D {
         self
     }
 
-    /// Attaches a custom 3D canvas painter replacing the default studio grid / `Renderer3D` pass.
+    /// Attaches a custom 3D canvas painter replacing the default studio grid / hardware PBR pass.
     ///
     /// # Arguments
     ///
@@ -530,6 +683,24 @@ impl EuvViewport3D {
         self
     }
 
+    /// Attaches a raycast pick callback invoked whenever clicking or tapping the 3D viewport canvas.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Raycast pick callback receiving `Option<ScenePickHit3D>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_pick<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(Option<ScenePickHit3D>) + 'static,
+    {
+        let _: &mut Self = self.set_on_pick(Some(Rc::new(callback)));
+        self
+    }
+
     /// Attaches a callback invoked when a scene node is selected inside the Studio Scene inspector.
     ///
     /// # Arguments
@@ -545,6 +716,78 @@ impl EuvViewport3D {
         CallbackFn: Fn(u32) + 'static,
     {
         let _: &mut Self = self.set_on_select_node(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Attaches a callback invoked when the active scene camera changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Camera switch callback receiving `Option<usize>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_camera_switch<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(Option<usize>) + 'static,
+    {
+        let _: &mut Self = self.set_on_camera_switch(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Attaches a callback invoked when a Blender Collection's visibility is toggled.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Collection visibility callback receiving `(String, bool)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_collection_toggle<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(String, bool) + 'static,
+    {
+        let _: &mut Self = self.set_on_collection_toggle(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Attaches a callback invoked when NLA playback, timeline, LBS/DQS skinning, or Shape Key weight changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Animation state callback receiving `EuvViewport3DAnimState`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_animation_change<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(EuvViewport3DAnimState) + 'static,
+    {
+        let _: &mut Self = self.set_on_animation_change(Some(Rc::new(callback)));
+        self
+    }
+
+    /// Attaches a callback invoked when switching the hardware PBR debug shading mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Debug view callback receiving `EuvViewport3DDebugView`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_debug_view_change<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(EuvViewport3DDebugView) + 'static,
+    {
+        let _: &mut Self = self.set_on_debug_view_change(Some(Rc::new(callback)));
         self
     }
 
@@ -583,12 +826,30 @@ impl EuvViewport3D {
         let _: &mut Self = self.set_on_live_link_toggle(Some(Rc::new(callback)));
         self
     }
+
+    /// Attaches a callback invoked when the user clicks Trigger SSE Reload in the Studio Live-Link inspector.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Live-Link reload callback closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated viewport descriptor.
+    #[must_use]
+    pub fn on_live_link_reload<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn() + 'static,
+    {
+        let _: &mut Self = self.set_on_live_link_reload(Some(Rc::new(callback)));
+        self
+    }
 }
 
 /// Declarative `#[component]` rendering implementation for `EuvViewport3D`.
 #[component]
 impl EuvViewport3D {
-    /// Renders `EuvViewport3D` with direct pointer/keyboard controls, edge-to-edge fullscreen portal, and optional Studio inspector rail.
+    /// Renders `EuvViewport3D` with native hardware `DirectGpuScenePass::PbrScene` (automatic CPU fallback), raycast picking, direct pointer/keyboard controls, edge-to-edge fullscreen portal, and optional Studio inspector rail.
     ///
     /// # Returns
     ///
@@ -609,8 +870,18 @@ impl EuvViewport3D {
             resolve_or_alloc_signal(self.get_inspector_open(), inspector_enabled);
         let active_tab: Signal<EuvViewport3DInspectorTab> =
             resolve_or_alloc_signal(self.get_active_tab(), EuvViewport3DInspectorTab::Scene);
+        let debug_view_sig: Signal<EuvViewport3DDebugView> =
+            resolve_or_alloc_signal(self.get_debug_view(), EuvViewport3DDebugView::LitPbr);
+        let active_camera_sig: Signal<Option<usize>> =
+            resolve_or_alloc_signal(self.get_active_camera(), None);
+        let anim_sig: Signal<EuvViewport3DAnimState> = resolve_or_alloc_signal(
+            self.get_animation_state(),
+            EuvViewport3DAnimState::default(),
+        );
         let selected_node: Signal<Option<u32>> =
             resolve_or_alloc_signal(self.get_selected_node(), None);
+        let picked_hit_sig: Signal<Option<ScenePickHit3D>> =
+            resolve_or_alloc_signal(self.get_picked_hit(), None);
         let selected_material: Signal<Option<usize>> =
             resolve_or_alloc_signal(self.get_selected_material(), None);
         let Self {
@@ -618,12 +889,20 @@ impl EuvViewport3D {
             scene_summary,
             live_link,
             world,
+            upload_belt,
+            last_pbr_stats,
             quality,
             painter,
             on_key_input,
+            on_pick,
             on_select_node,
+            on_camera_switch,
+            on_collection_toggle,
+            on_animation_change,
+            on_debug_view_change,
             on_material_change,
             on_live_link_toggle,
+            on_live_link_reload,
             style,
             ..
         } = self;
@@ -633,14 +912,24 @@ impl EuvViewport3D {
             title.clone()
         };
         let shared_renderer: Rc<RefCell<Option<Box<Renderer3D>>>> = Rc::new(RefCell::new(None));
+        let shared_belt: Rc<RefCell<GpuUploadBelt>> = upload_belt
+            .clone()
+            .unwrap_or_else(|| Rc::new(RefCell::new(GpuUploadBelt::default())));
         let inline_canvas: NodeId = mount_viewport3d_canvas_surface(Viewport3DCanvasSpec {
             camera: camera_sig,
             fullscreen: fs_sig,
+            debug_view: debug_view_sig,
+            active_camera: active_camera_sig,
+            selected_node,
+            picked_hit: picked_hit_sig,
             world: world.clone(),
             renderer: Rc::clone(&shared_renderer),
+            upload_belt: Rc::clone(&shared_belt),
+            last_pbr_stats: last_pbr_stats.clone(),
             quality: *quality,
             painter: painter.clone(),
             on_key_input: on_key_input.clone(),
+            on_pick: on_pick.clone(),
             title: title_label.clone(),
             tokens: base_tokens,
         });
@@ -683,13 +972,23 @@ impl EuvViewport3D {
                 inspector_open,
                 active_tab,
                 camera: camera_sig,
+                debug_view: debug_view_sig,
+                active_camera: active_camera_sig,
+                animation_state: anim_sig,
                 selected_node,
+                picked_hit: picked_hit_sig,
                 selected_material,
+                world: world.clone(),
                 scene_summary: *scene_summary,
                 live_link: *live_link,
                 on_select_node: on_select_node.clone(),
+                on_camera_switch: on_camera_switch.clone(),
+                on_collection_toggle: on_collection_toggle.clone(),
+                on_animation_change: on_animation_change.clone(),
+                on_debug_view_change: on_debug_view_change.clone(),
                 on_material_change: on_material_change.clone(),
                 on_live_link_toggle: on_live_link_toggle.clone(),
+                on_live_link_reload: on_live_link_reload.clone(),
                 tokens: base_tokens,
             }))
         } else {
@@ -761,9 +1060,12 @@ impl EuvViewport3D {
             }
         };
         let world_fs: Option<Rc<RefCell<World3D>>> = world.clone();
+        let belt_fs: Rc<RefCell<GpuUploadBelt>> = Rc::clone(&shared_belt);
+        let stats_fs: Option<Rc<Cell<GpuPbrCullStats>>> = last_pbr_stats.clone();
         let quality_fs: Option<Signal<RenderQualityConfig>> = *quality;
         let painter_fs: Option<Viewport3DPainter> = painter.clone();
         let key_fs: Option<Viewport3DKeyCallback> = on_key_input.clone();
+        let pick_fs: Option<Viewport3DPickCallback> = on_pick.clone();
         let title_fs: String = title_label;
         let ctx_fs: Context = ctx.clone();
         let build_fs_panel = move || -> NodeId {
@@ -774,11 +1076,18 @@ impl EuvViewport3D {
             let fs_canvas: NodeId = mount_viewport3d_canvas_surface(Viewport3DCanvasSpec {
                 camera: camera_sig,
                 fullscreen: fs_sig,
+                debug_view: debug_view_sig,
+                active_camera: active_camera_sig,
+                selected_node,
+                picked_hit: picked_hit_sig,
                 world: world_fs.clone(),
                 renderer: Rc::clone(&shared_renderer),
+                upload_belt: Rc::clone(&belt_fs),
+                last_pbr_stats: stats_fs.clone(),
                 quality: quality_fs,
                 painter: painter_fs.clone(),
                 on_key_input: key_fs.clone(),
+                on_pick: pick_fs.clone(),
                 title: title_fs.clone(),
                 tokens: base_tokens,
             });

@@ -1132,7 +1132,7 @@ fn win32_pack_bgra_subrect(
         let row_start: usize = ((row as usize) * fb_w + (x0 as usize)) * 4;
         let row_end: usize = row_start + (width as usize) * 4;
         if row_end <= src.len() {
-            for px in src[row_start..row_end].chunks_exact(4) {
+            for px in src[row_start..row_end].as_chunks::<4>().0 {
                 bgra.push(px[2]);
                 bgra.push(px[1]);
                 bgra.push(px[0]);
@@ -1450,17 +1450,6 @@ unsafe fn win32_com_query_interface(obj: *mut c_void, iid: &[u8; 16]) -> Option<
     }
 }
 
-/// Compiles an HLSL entry point from `HLSL_UI_SHADER` via dynamic `D3DCompile` and returns the raw bytecode buffer.
-///
-/// # Arguments
-///
-/// - `usize` - Resolved `D3DCompile` function pointer.
-/// - `&str` - Null-terminated HLSL entry-point symbol (`VSMain\0` or `PSMain\0`).
-/// - `&str` - Null-terminated shader profile (`vs_5_0\0` or `ps_5_0\0`).
-///
-/// # Returns
-///
-/// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
 /// Compiles an arbitrary HLSL SM 5.0 shader `source` (`entry` and `target`) via `d3dcompiler_47.dll!D3DCompile`.
 ///
 /// # Arguments
@@ -2287,6 +2276,15 @@ pub(crate) fn win32_d3d11_present_batch(
                     continue;
                 }
                 let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let range_start: usize = base as usize;
+                let range_end: usize = range_start.saturating_add(draw_count as usize);
+                if let Some(range_prims) = batch.get_primitives().get(range_start..range_end)
+                    && range_prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                        prim_item.prim_kind() == PrimKind::BackdropBlur
+                    })
+                {
+                    continue;
+                }
                 let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
                     viewport_size: [vw as f32, vh as f32],
                     scroll_offset: [range.get_scroll_x(), range.get_scroll_y()],
@@ -2351,6 +2349,9 @@ pub(crate) fn win32_d3d11_present_batch(
 ///
 /// - `&Win32D3d11ScenePipeline` - Scene pipeline to release.
 pub(crate) fn win32_d3d11_release_scene_pipeline(scene: &Win32D3d11ScenePipeline) {
+    if let Some(pbr_res) = scene.pbr.as_ref() {
+        win32_d3d11_release_pbr_resources(pbr_res);
+    }
     win32_com_release(scene.get_mesh3d_inst_srv());
     win32_com_release(scene.get_mesh3d_inst_buf());
     win32_com_release(scene.get_mesh3d_vert_srv());
@@ -2375,6 +2376,474 @@ pub(crate) fn win32_d3d11_release_scene_pipeline(scene: &Win32D3d11ScenePipeline
     win32_com_release(scene.get_boat_vs());
     win32_com_release(scene.get_ocean_ps());
     win32_com_release(scene.get_fs_vs());
+}
+
+/// Releases every D3D11 COM interface held by `pbr_res`.
+///
+/// # Arguments
+///
+/// - `&Win32D3d11PbrResources` - Resident PBR resource bundle to release.
+fn win32_d3d11_release_pbr_resources(pbr_res: &Win32D3d11PbrResources) {
+    for tex in pbr_res.textures.values() {
+        win32_com_release(tex.srv);
+        win32_com_release(tex.tex);
+    }
+    win32_com_release(pbr_res.light_srv);
+    win32_com_release(pbr_res.light_buf);
+    win32_com_release(pbr_res.morph_w_srv);
+    win32_com_release(pbr_res.morph_w_buf);
+    win32_com_release(pbr_res.bone_srv);
+    win32_com_release(pbr_res.bone_buf);
+    win32_com_release(pbr_res.mat_srv);
+    win32_com_release(pbr_res.mat_buf);
+    win32_com_release(pbr_res.inst_srv);
+    win32_com_release(pbr_res.inst_buf);
+    win32_com_release(pbr_res.morph_delta_srv);
+    win32_com_release(pbr_res.morph_delta_buf);
+    win32_com_release(pbr_res.skin_srv);
+    win32_com_release(pbr_res.skin_buf);
+    win32_com_release(pbr_res.idx_srv);
+    win32_com_release(pbr_res.idx_buf);
+    win32_com_release(pbr_res.vert_srv);
+    win32_com_release(pbr_res.vert_buf);
+    win32_com_release(pbr_res.dummy_srv);
+    win32_com_release(pbr_res.dummy_tex);
+    win32_com_release(pbr_res.pbr_sampler);
+    win32_com_release(pbr_res.depth_ro_state);
+    win32_com_release(pbr_res.pbr_cb);
+    win32_com_release(pbr_res.scene_ps);
+    win32_com_release(pbr_res.scene_vs);
+    win32_com_release(pbr_res.sky_ps);
+    win32_com_release(pbr_res.sky_vs);
+}
+
+/// Compiles HLSL SM 5.0 bytecode with persistent DXBC disk caching keyed by FNV-1a-64 hash of `(source, entry, target)`.
+///
+/// # Arguments
+///
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&str` - HLSL source text.
+/// - `&str` - Null-terminated entry-point name.
+/// - `&str` - Null-terminated shader profile (`vs_5_0` or `ps_5_0`).
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Validated DXBC bytecode loaded from disk cache or freshly compiled.
+unsafe fn win32_compile_hlsl_source_cached(
+    d3d_compile: usize,
+    source: &str,
+    entry: &str,
+    target: &str,
+) -> Option<Vec<u8>> {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325u64;
+    for chunk in [source.as_bytes(), entry.as_bytes(), target.as_bytes()] {
+        for &byte in chunk {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3u64);
+        }
+    }
+    let cache_path: PathBuf = env::temp_dir().join(format!(
+        "{WIN32_DXBC_CACHE_PREFIX}{hash:016x}{WIN32_DXBC_CACHE_SUFFIX}"
+    ));
+    if let Ok(cached) = fs::read(&cache_path)
+        && cached.len() >= 16
+        && cached[0..4] == WIN32_DXBC_MAGIC
+    {
+        return Some(cached);
+    }
+    // SAFETY: Delegates to `D3DCompile` with validated entry/target strings.
+    let compiled: Vec<u8> =
+        unsafe { win32_compile_hlsl_source(d3d_compile, source, entry, target) }?;
+    if compiled.len() >= 16 && compiled[0..4] == WIN32_DXBC_MAGIC {
+        let _: io::Result<()> = fs::write(&cache_path, &compiled);
+    }
+    Some(compiled)
+}
+
+/// Ensures a dynamic D3D11 `StructuredBuffer` + SRV holds at least `needed` elements of `stride` bytes and uploads `raw_bytes`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `(&mut usize, &mut usize, &mut usize)` - Mutable `(buf, srv, cap)` slots.
+/// - `(usize, usize, *const u8)` - Tuple `(element_count, stride_bytes, data_ptr)`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the structured buffer SRV is valid and updated.
+unsafe fn win32_d3d11_sync_structured_buffer(
+    device: *mut c_void,
+    context: *mut c_void,
+    slots: (&mut usize, &mut usize, &mut usize),
+    payload: (usize, usize, *const u8),
+) -> bool {
+    let (buf_slot, srv_slot, cap_slot): (&mut usize, &mut usize, &mut usize) = slots;
+    let (count, stride, ptr): (usize, usize, *const u8) = payload;
+    if count == 0 || stride == 0 || ptr.is_null() {
+        return false;
+    }
+    // SAFETY: Creates or updates dynamic D3D11 structured buffer through validated COM device/context pointers.
+    unsafe {
+        if count > *cap_slot || *buf_slot == 0 || *srv_slot == 0 {
+            let cap: usize = count.max(16).next_power_of_two();
+            let Some((buf, srv)) = win32_d3d11_create_structured_buffer(device, cap, stride) else {
+                return false;
+            };
+            win32_com_release(*srv_slot);
+            win32_com_release(*buf_slot);
+            *buf_slot = buf;
+            *srv_slot = srv;
+            *cap_slot = cap;
+        }
+        let byte_len: usize = count.saturating_mul(stride);
+        win32_d3d11_upload_dynamic_bytes(context, *buf_slot, ptr, byte_len)
+    }
+}
+
+/// Lazily initializes Windows D3D11 HLSL SM 5.0 PBR shaders (DXBC disk-cached), constant buffer, sampler, read-only depth state, and fallback 1x1 white texture.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&mut Option<Win32D3d11PbrResources>` - Lazy PBR resource slot on `Win32D3d11ScenePipeline`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when PBR D3D11 resources are ready for drawing.
+unsafe fn win32_d3d11_ensure_pbr_resources(
+    device: *mut c_void,
+    d3d_compile: usize,
+    slot: &mut Option<Win32D3d11PbrResources>,
+) -> bool {
+    if slot.is_some() {
+        return true;
+    }
+    // SAFETY: Compiles/loads DXBC shaders and initializes D3D11 COM state objects on the live device.
+    unsafe {
+        let mut res: Win32D3d11PbrResources = Win32D3d11PbrResources::default();
+        let create_vs: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 12));
+        let create_ps: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 15));
+        let create_buf: Win32D3d11CreateBufferVtableFn =
+            transmute(win32_com_vtable_slot(device, 3));
+        let create_tex: Win32D3d11CreateTexture2dVtableFn =
+            transmute(win32_com_vtable_slot(device, 5));
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        let create_ds: Win32D3d11CreateDepthStencilStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 21));
+        let create_sampler: Win32D3d11CreateSamplerStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 23));
+        let Some(sky_vs_bc) = win32_compile_hlsl_source_cached(
+            d3d_compile,
+            HLSL_PBR_SCENE_SHADER,
+            WIN32_HLSL_ENTRY_PBR_SKY_VS,
+            WIN32_HLSL_TARGET_VS,
+        ) else {
+            return false;
+        };
+        let Some(sky_ps_bc) = win32_compile_hlsl_source_cached(
+            d3d_compile,
+            HLSL_PBR_SCENE_SHADER,
+            WIN32_HLSL_ENTRY_PBR_SKY_PS,
+            WIN32_HLSL_TARGET_PS,
+        ) else {
+            return false;
+        };
+        let Some(scene_vs_bc) = win32_compile_hlsl_source_cached(
+            d3d_compile,
+            HLSL_PBR_SCENE_SHADER,
+            WIN32_HLSL_ENTRY_PBR_SCENE_VS,
+            WIN32_HLSL_TARGET_VS,
+        ) else {
+            return false;
+        };
+        let Some(scene_ps_bc) = win32_compile_hlsl_source_cached(
+            d3d_compile,
+            HLSL_PBR_SCENE_SHADER,
+            WIN32_HLSL_ENTRY_PBR_SCENE_PS,
+            WIN32_HLSL_TARGET_PS,
+        ) else {
+            return false;
+        };
+        let mut obj: *mut c_void = null_mut();
+        if create_vs(
+            device,
+            sky_vs_bc.as_ptr().cast::<c_void>(),
+            sky_vs_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_pbr_resources(&res);
+            return false;
+        }
+        res.sky_vs = obj as usize;
+        obj = null_mut();
+        if create_ps(
+            device,
+            sky_ps_bc.as_ptr().cast::<c_void>(),
+            sky_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_pbr_resources(&res);
+            return false;
+        }
+        res.sky_ps = obj as usize;
+        obj = null_mut();
+        if create_vs(
+            device,
+            scene_vs_bc.as_ptr().cast::<c_void>(),
+            scene_vs_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_pbr_resources(&res);
+            return false;
+        }
+        res.scene_vs = obj as usize;
+        obj = null_mut();
+        if create_ps(
+            device,
+            scene_ps_bc.as_ptr().cast::<c_void>(),
+            scene_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_pbr_resources(&res);
+            return false;
+        }
+        res.scene_ps = obj as usize;
+        let cb_desc: D3d11BufferDesc = D3d11BufferDesc {
+            byte_width: size_of::<PbrSceneUniformBlock>() as u32,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+            structure_byte_stride: 0,
+        };
+        obj = null_mut();
+        if create_buf(device, &cb_desc, null(), &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_pbr_resources(&res);
+            return false;
+        }
+        res.pbr_cb = obj as usize;
+        let op: D3d11DepthStencilOpDesc = D3d11DepthStencilOpDesc {
+            stencil_fail_op: 1,
+            stencil_depth_fail_op: 1,
+            stencil_pass_op: 1,
+            stencil_func: D3D11_COMPARISON_ALWAYS,
+        };
+        let ds_ro_desc: D3d11DepthStencilDesc = D3d11DepthStencilDesc {
+            depth_enable: 1,
+            depth_write_mask: D3D11_DEPTH_WRITE_MASK_ZERO,
+            depth_func: D3D11_COMPARISON_LESS,
+            stencil_enable: 0,
+            stencil_read_mask: 0xFF,
+            stencil_write_mask: 0xFF,
+            front_face: op,
+            back_face: op,
+        };
+        obj = null_mut();
+        if create_ds(device, &ds_ro_desc, &mut obj) == 0 && !obj.is_null() {
+            res.depth_ro_state = obj as usize;
+        }
+        let samp_desc: D3d11SamplerDesc = D3d11SamplerDesc {
+            filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+            address_u: D3D11_TEXTURE_ADDRESS_WRAP,
+            address_v: D3D11_TEXTURE_ADDRESS_WRAP,
+            address_w: D3D11_TEXTURE_ADDRESS_WRAP,
+            mip_lod_bias: 0.0,
+            max_anisotropy: 1,
+            comparison_func: D3D11_COMPARISON_NEVER,
+            border_color: [0.0; 4],
+            min_lod: 0.0,
+            max_lod: f32::MAX,
+        };
+        obj = null_mut();
+        if create_sampler(device, &samp_desc, &mut obj) == 0 && !obj.is_null() {
+            res.pbr_sampler = obj as usize;
+        }
+        let white_px: [u8; 4] = [255, 255, 255, 255];
+        let tex_desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+            width: 1,
+            height: 1,
+            mip_levels: 1,
+            array_size: 1,
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_SHADER_RESOURCE,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let init_data: D3d11SubresourceData = D3d11SubresourceData {
+            sys_mem: white_px.as_ptr().cast::<c_void>(),
+            sys_mem_pitch: 4,
+            sys_mem_slice_pitch: 4,
+        };
+        obj = null_mut();
+        if create_tex(device, &tex_desc, &init_data, &mut obj) == 0 && !obj.is_null() {
+            res.dummy_tex = obj as usize;
+            let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+                union_first: 0,
+                union_second: 1,
+                union_pad: [0, 0],
+            };
+            let mut srv_ptr: *mut c_void = null_mut();
+            if create_srv(device, obj, &srv_desc, &mut srv_ptr) == 0 && !srv_ptr.is_null() {
+                res.dummy_srv = srv_ptr as usize;
+            }
+        }
+        *slot = Some(res);
+        true
+    }
+}
+
+/// Applies incremental `GpuTextureMipUpload` records to the Windows D3D11 mipmapped texture pool via `UpdateSubresource` and `MostDetailedMip` `min_lod_clamp` SRVs.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `&mut Win32D3d11PbrResources` - Resident PBR texture pool.
+/// - `&[GpuTextureMipUpload]` - Budget-capped incremental mipmap uploads.
+unsafe fn win32_d3d11_apply_pbr_mip_uploads(
+    device: *mut c_void,
+    context: *mut c_void,
+    res: &mut Win32D3d11PbrResources,
+    uploads: &[GpuTextureMipUpload],
+) {
+    if uploads.is_empty() {
+        return;
+    }
+    // SAFETY: Creates mipmapped D3D11 Texture2D/SRV resources and updates single mip subresources on live COM device/context.
+    unsafe {
+        let create_tex: Win32D3d11CreateTexture2dVtableFn =
+            transmute(win32_com_vtable_slot(device, 5));
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        for up in uploads.iter() {
+            let mip: u8 = up.get_mip_level();
+            let shift: u32 = u32::from(mip.min(13));
+            let base_w: u32 = up
+                .get_width()
+                .max(1)
+                .checked_shl(shift)
+                .unwrap_or(4096)
+                .clamp(1, 4096);
+            let base_h: u32 = up
+                .get_height()
+                .max(1)
+                .checked_shl(shift)
+                .unwrap_or(4096)
+                .clamp(1, 4096);
+            let slot: u32 = up.get_texture_slot();
+            let needs_alloc: bool = match res.textures.get(&slot) {
+                Some(ex) => ex.tex == 0 || ex.base_width != base_w || ex.base_height != base_h,
+                None => true,
+            };
+            if needs_alloc {
+                if let Some(old) = res.textures.remove(&slot) {
+                    win32_com_release(old.srv);
+                    win32_com_release(old.tex);
+                }
+                let max_dim: u32 = base_w.max(base_h);
+                let total_mips: u8 =
+                    (32u32.saturating_sub(max_dim.leading_zeros())).clamp(1, 13) as u8;
+                let desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+                    width: base_w,
+                    height: base_h,
+                    mip_levels: u32::from(total_mips),
+                    array_size: 1,
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    sample_desc: DxgiSampleDesc {
+                        count: 1,
+                        quality: 0,
+                    },
+                    usage: D3D11_USAGE_DEFAULT,
+                    bind_flags: D3D11_BIND_SHADER_RESOURCE,
+                    cpu_access_flags: 0,
+                    misc_flags: 0,
+                };
+                let mut tex_ptr: *mut c_void = null_mut();
+                if create_tex(device, &desc, null(), &mut tex_ptr) < 0 || tex_ptr.is_null() {
+                    continue;
+                }
+                let _: Option<Win32D3d11ResidentMipTexture> = res.textures.insert(
+                    slot,
+                    Win32D3d11ResidentMipTexture {
+                        tex: tex_ptr as usize,
+                        srv: 0,
+                        base_width: base_w,
+                        base_height: base_h,
+                        total_mips,
+                        min_lod_clamp: total_mips.saturating_sub(1),
+                    },
+                );
+            }
+            let Some(entry) = res.textures.get_mut(&slot) else {
+                continue;
+            };
+            if mip >= entry.total_mips {
+                continue;
+            }
+            let mip_w: u32 = (entry.base_width >> shift).max(1);
+            let mip_h: u32 = (entry.base_height >> shift).max(1);
+            let row_pitch: u32 = mip_w.saturating_mul(4);
+            let need_bytes: usize = (row_pitch as usize).saturating_mul(mip_h as usize);
+            let rgba8: &[u8] = up.get_rgba8().as_slice();
+            if rgba8.len() < need_bytes {
+                continue;
+            }
+            update_subresource(
+                context,
+                entry.tex as *mut c_void,
+                u32::from(mip),
+                null(),
+                rgba8.as_ptr().cast::<c_void>(),
+                row_pitch,
+                0,
+            );
+            let next_clamp: u8 = up
+                .get_min_lod_clamp()
+                .min(mip)
+                .min(entry.total_mips.saturating_sub(1));
+            if entry.srv == 0 || entry.min_lod_clamp != next_clamp {
+                let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+                    union_first: u32::from(next_clamp),
+                    union_second: u32::from(entry.total_mips.saturating_sub(next_clamp)).max(1),
+                    union_pad: [0, 0],
+                };
+                let mut srv_ptr: *mut c_void = null_mut();
+                if create_srv(device, entry.tex as *mut c_void, &srv_desc, &mut srv_ptr) == 0
+                    && !srv_ptr.is_null()
+                {
+                    win32_com_release(entry.srv);
+                    entry.srv = srv_ptr as usize;
+                    entry.min_lod_clamp = next_clamp;
+                }
+            }
+        }
+    }
 }
 
 /// Creates a dynamic `StructuredBuffer` and matching SRV of `cap` elements each `stride` bytes wide.
@@ -2890,6 +3359,10 @@ unsafe fn win32_d3d11_execute_scene_pass(
                 world.get_target_width().clamp(64, 4096),
                 world.get_target_height().clamp(64, 4096),
             ),
+            DirectGpuScenePass::PbrScene(pbr) => (
+                pbr.get_target_width().clamp(64, 4096),
+                pbr.get_target_height().clamp(64, 4096),
+            ),
         };
         let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
             transmute(win32_com_vtable_slot(context, 8));
@@ -3071,12 +3544,16 @@ unsafe fn win32_d3d11_execute_scene_pass(
                             byte_len,
                         )
                     {
-                        om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                        om_set_rt(context, 1, rtvs.as_ptr(), dsv_ptr);
+                        clear_dsv(context, dsv_ptr, D3D11_CLEAR_DEPTH, 1.0, 0);
+                        om_set_ds(context, pipe.get_depth_on_state() as *mut c_void, 0);
+                        om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
                         let boat_srvs: [*mut c_void; 1] = [pipe.get_boat_srv() as *mut c_void];
                         vs_set_srvs(context, 0, 1, boat_srvs.as_ptr());
                         vs_set_shader(context, pipe.get_boat_vs() as *mut c_void, null(), 0);
                         ps_set_shader(context, pipe.get_boat_ps() as *mut c_void, null(), 0);
                         draw_fn(context, needed as u32, 0);
+                        om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
                     }
                 }
             }
@@ -3200,6 +3677,329 @@ unsafe fn win32_d3d11_execute_scene_pass(
                                 0,
                                 0,
                             );
+                        }
+                    }
+                }
+            }
+            DirectGpuScenePass::PbrScene(pbr) => {
+                om_set_rt(context, 1, rtvs.as_ptr(), dsv_ptr);
+                let clear_col: [f32; 4] = [0.04, 0.05, 0.09, 1.0];
+                clear_rtv(context, rtv_ptr, &clear_col);
+                clear_dsv(context, dsv_ptr, D3D11_CLEAR_DEPTH, 1.0, 0);
+                let depth_off_ptr: *mut c_void = pipe.get_depth_off_state() as *mut c_void;
+                let depth_on_ptr: *mut c_void = pipe.get_depth_on_state() as *mut c_void;
+                if win32_d3d11_ensure_pbr_resources(device, d3d_compile, &mut pipe.pbr)
+                    && let Some(res) = pipe.pbr.as_mut()
+                {
+                    win32_d3d11_apply_pbr_mip_uploads(
+                        device,
+                        context,
+                        res,
+                        pbr.get_texture_uploads().as_slice(),
+                    );
+                    let base_u: PbrSceneUniformBlock =
+                        build_pbr_scene_uniform_block(pbr, 0, 0, [0, 0, 0, 0]);
+                    update_subresource(
+                        context,
+                        res.pbr_cb as *mut c_void,
+                        0,
+                        null(),
+                        (&base_u as *const PbrSceneUniformBlock).cast::<c_void>(),
+                        0,
+                        0,
+                    );
+                    let cbs: [*mut c_void; 1] = [res.pbr_cb as *mut c_void];
+                    vs_set_cb(context, 0, 1, cbs.as_ptr());
+                    ps_set_cb(context, 0, 1, cbs.as_ptr());
+                    om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                    om_set_ds(context, depth_off_ptr, 0);
+                    vs_set_shader(context, res.sky_vs as *mut c_void, null(), 0);
+                    ps_set_shader(context, res.sky_ps as *mut c_void, null(), 0);
+                    draw_fn(context, 3, 0);
+                    let mesh_buf: &GpuPbrMeshBuffer = pbr.get_mesh_buffer();
+                    let q_verts: &[QuantizedVertex3D] = mesh_buf.get_vertices().as_slice();
+                    let q_indices: &[u32] = mesh_buf.get_indices().as_slice();
+                    let insts: &[GpuPbrInstance3D] = pbr.get_instances().as_slice();
+                    let batches: &[GpuPbrDrawBatch] = pbr.get_draw_batches().as_slice();
+                    if !q_verts.is_empty()
+                        && !q_indices.is_empty()
+                        && !insts.is_empty()
+                        && !batches.is_empty()
+                    {
+                        let rev: u64 = mesh_buf.get_revision();
+                        if res.mesh_rev != rev || res.vert_srv == 0 || res.idx_srv == 0 {
+                            let v_ok: bool = win32_d3d11_sync_structured_buffer(
+                                device,
+                                context,
+                                (&mut res.vert_buf, &mut res.vert_srv, &mut res.vert_cap),
+                                (
+                                    q_verts.len(),
+                                    size_of::<QuantizedVertex3D>(),
+                                    q_verts.as_ptr().cast::<u8>(),
+                                ),
+                            );
+                            let i_ok: bool = win32_d3d11_sync_structured_buffer(
+                                device,
+                                context,
+                                (&mut res.idx_buf, &mut res.idx_srv, &mut res.idx_cap),
+                                (
+                                    q_indices.len(),
+                                    size_of::<u32>(),
+                                    q_indices.as_ptr().cast::<u8>(),
+                                ),
+                            );
+                            let default_skin: [QuantizedSkinVertex3D; 1] =
+                                [QuantizedSkinVertex3D::default()];
+                            let skin_slice: &[QuantizedSkinVertex3D] =
+                                if mesh_buf.get_skin_vertices().is_empty() {
+                                    &default_skin
+                                } else {
+                                    mesh_buf.get_skin_vertices().as_slice()
+                                };
+                            let _: bool = win32_d3d11_sync_structured_buffer(
+                                device,
+                                context,
+                                (&mut res.skin_buf, &mut res.skin_srv, &mut res.skin_cap),
+                                (
+                                    skin_slice.len(),
+                                    size_of::<QuantizedSkinVertex3D>(),
+                                    skin_slice.as_ptr().cast::<u8>(),
+                                ),
+                            );
+                            let default_md: [[f32; 4]; 1] = [[0.0; 4]];
+                            let md_slice: &[[f32; 4]] = if mesh_buf.get_morph_deltas().is_empty() {
+                                &default_md
+                            } else {
+                                mesh_buf.get_morph_deltas().as_slice()
+                            };
+                            let _: bool = win32_d3d11_sync_structured_buffer(
+                                device,
+                                context,
+                                (
+                                    &mut res.morph_delta_buf,
+                                    &mut res.morph_delta_srv,
+                                    &mut res.morph_delta_cap,
+                                ),
+                                (
+                                    md_slice.len(),
+                                    size_of::<[f32; 4]>(),
+                                    md_slice.as_ptr().cast::<u8>(),
+                                ),
+                            );
+                            if v_ok && i_ok {
+                                res.mesh_rev = rev;
+                            }
+                        }
+                        let inst_ok: bool = win32_d3d11_sync_structured_buffer(
+                            device,
+                            context,
+                            (&mut res.inst_buf, &mut res.inst_srv, &mut res.inst_cap),
+                            (
+                                insts.len(),
+                                size_of::<GpuPbrInstance3D>(),
+                                insts.as_ptr().cast::<u8>(),
+                            ),
+                        );
+                        let default_mat: [GpuMaterialData3D; 1] = [GpuMaterialData3D::default()];
+                        let mats_slice: &[GpuMaterialData3D] = if pbr.get_materials().is_empty() {
+                            &default_mat
+                        } else {
+                            pbr.get_materials().as_slice()
+                        };
+                        let mat_ok: bool = win32_d3d11_sync_structured_buffer(
+                            device,
+                            context,
+                            (&mut res.mat_buf, &mut res.mat_srv, &mut res.mat_cap),
+                            (
+                                mats_slice.len(),
+                                size_of::<GpuMaterialData3D>(),
+                                mats_slice.as_ptr().cast::<u8>(),
+                            ),
+                        );
+                        let default_bone: [[f32; 16]; 1] = [Mat4::identity().get_elements()];
+                        let bones_slice: &[[f32; 16]] = if pbr.get_bone_matrices().is_empty() {
+                            &default_bone
+                        } else {
+                            pbr.get_bone_matrices().as_slice()
+                        };
+                        let _: bool = win32_d3d11_sync_structured_buffer(
+                            device,
+                            context,
+                            (&mut res.bone_buf, &mut res.bone_srv, &mut res.bone_cap),
+                            (
+                                bones_slice.len().saturating_mul(4),
+                                size_of::<[f32; 4]>(),
+                                bones_slice.as_ptr().cast::<u8>(),
+                            ),
+                        );
+                        let default_mw: [f32; 4] = [0.0; 4];
+                        let mw_slice: &[f32] = if pbr.get_morph_weights().is_empty() {
+                            &default_mw
+                        } else {
+                            pbr.get_morph_weights().as_slice()
+                        };
+                        let _: bool = win32_d3d11_sync_structured_buffer(
+                            device,
+                            context,
+                            (
+                                &mut res.morph_w_buf,
+                                &mut res.morph_w_srv,
+                                &mut res.morph_w_cap,
+                            ),
+                            (
+                                mw_slice.len(),
+                                size_of::<f32>(),
+                                mw_slice.as_ptr().cast::<u8>(),
+                            ),
+                        );
+                        let default_light: [GpuPackedLocalLight; 1] =
+                            [GpuPackedLocalLight::default()];
+                        let lights_slice: &[GpuPackedLocalLight] =
+                            if pbr.get_local_lights().is_empty() {
+                                &default_light
+                            } else {
+                                pbr.get_local_lights().as_slice()
+                            };
+                        let _: bool = win32_d3d11_sync_structured_buffer(
+                            device,
+                            context,
+                            (&mut res.light_buf, &mut res.light_srv, &mut res.light_cap),
+                            (
+                                lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS),
+                                size_of::<GpuPackedLocalLight>(),
+                                lights_slice.as_ptr().cast::<u8>(),
+                            ),
+                        );
+                        if inst_ok && mat_ok && res.vert_srv != 0 && res.idx_srv != 0 {
+                            let active_sampler: *mut c_void = if res.pbr_sampler != 0 {
+                                res.pbr_sampler as *mut c_void
+                            } else {
+                                sampler_state
+                            };
+                            let samps: [*mut c_void; 1] = [active_sampler];
+                            ps_set_samplers(context, 0, 1, samps.as_ptr());
+                            vs_set_shader(context, res.scene_vs as *mut c_void, null(), 0);
+                            ps_set_shader(context, res.scene_ps as *mut c_void, null(), 0);
+                            let vs_srvs: [*mut c_void; 7] = [
+                                res.vert_srv as *mut c_void,
+                                res.idx_srv as *mut c_void,
+                                res.inst_srv as *mut c_void,
+                                res.skin_srv as *mut c_void,
+                                res.bone_srv as *mut c_void,
+                                res.morph_delta_srv as *mut c_void,
+                                res.morph_w_srv as *mut c_void,
+                            ];
+                            vs_set_srvs(context, 0, 7, vs_srvs.as_ptr());
+                            let morph_stride: u32 = if !mesh_buf.get_morph_deltas().is_empty() {
+                                q_verts.len() as u32
+                            } else {
+                                0
+                            };
+                            let mut alpha_active: bool = false;
+                            om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                            om_set_ds(context, depth_on_ptr, 0);
+                            for batch in batches.iter() {
+                                if batch.get_index_count() == 0 || batch.get_instance_count() == 0 {
+                                    continue;
+                                }
+                                let want_alpha: bool =
+                                    batch.get_pso_variant() == PBR_PSO_VARIANT_ALPHA_BLEND;
+                                if want_alpha != alpha_active {
+                                    if want_alpha {
+                                        om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                                        if res.depth_ro_state != 0 {
+                                            om_set_ds(
+                                                context,
+                                                res.depth_ro_state as *mut c_void,
+                                                0,
+                                            );
+                                        }
+                                    } else {
+                                        om_set_blend(
+                                            context,
+                                            opaque_blend,
+                                            &blend_factor,
+                                            u32::MAX,
+                                        );
+                                        om_set_ds(context, depth_on_ptr, 0);
+                                    }
+                                    alpha_active = want_alpha;
+                                }
+                                let mat_idx: u32 = batch
+                                    .get_material_index()
+                                    .min(mats_slice.len().saturating_sub(1) as u32);
+                                let mat_ref: &GpuMaterialData3D = &mats_slice[mat_idx as usize];
+                                let tex_slots: [u32; 5] = [
+                                    mat_ref.get_tex_indices_a()[0],
+                                    mat_ref.get_tex_indices_a()[1],
+                                    mat_ref.get_tex_indices_a()[2],
+                                    mat_ref.get_tex_indices_a()[3],
+                                    mat_ref.get_tex_indices_b()[0],
+                                ];
+                                let mut tex_mask: u32 = 0;
+                                let mut mip_tier: u32 = 3;
+                                let mut ps_srvs: [*mut c_void; 7] = [
+                                    res.mat_srv as *mut c_void,
+                                    res.light_srv as *mut c_void,
+                                    res.dummy_srv as *mut c_void,
+                                    res.dummy_srv as *mut c_void,
+                                    res.dummy_srv as *mut c_void,
+                                    res.dummy_srv as *mut c_void,
+                                    res.dummy_srv as *mut c_void,
+                                ];
+                                for (unit, &slot_id) in tex_slots.iter().enumerate() {
+                                    if slot_id != GPU_MATERIAL_NO_TEXTURE
+                                        && let Some(res_tex) = res.textures.get(&slot_id)
+                                        && res_tex.srv != 0
+                                    {
+                                        tex_mask |= 1u32 << unit;
+                                        if unit == 0 {
+                                            mip_tier = if res_tex.min_lod_clamp == 0 {
+                                                0
+                                            } else if res_tex.min_lod_clamp <= 2 {
+                                                1
+                                            } else {
+                                                2
+                                            };
+                                        }
+                                        ps_srvs[2 + unit] = res_tex.srv as *mut c_void;
+                                    }
+                                }
+                                ps_set_srvs(context, 0, 7, ps_srvs.as_ptr());
+                                let lod_mip_mask: u32 = u32::from(batch.get_lod_level() & 3)
+                                    | ((mip_tier & 255) << 8)
+                                    | ((tex_mask & 31) << 16);
+                                let uniform: PbrSceneUniformBlock = build_pbr_scene_uniform_block(
+                                    pbr,
+                                    lod_mip_mask,
+                                    mat_idx,
+                                    [
+                                        batch.get_base_vertex(),
+                                        batch.get_instance_start(),
+                                        morph_stride,
+                                        batch.get_index_start(),
+                                    ],
+                                );
+                                update_subresource(
+                                    context,
+                                    res.pbr_cb as *mut c_void,
+                                    0,
+                                    null(),
+                                    (&uniform as *const PbrSceneUniformBlock).cast::<c_void>(),
+                                    0,
+                                    0,
+                                );
+                                draw_instanced(
+                                    context,
+                                    batch.get_index_count(),
+                                    batch.get_instance_count(),
+                                    0,
+                                    0,
+                                );
+                            }
+                            let null_srvs: [*mut c_void; 7] = [null_mut(); 7];
+                            vs_set_srvs(context, 0, 7, null_srvs.as_ptr());
+                            ps_set_srvs(context, 0, 7, null_srvs.as_ptr());
                         }
                     }
                 }
@@ -3428,7 +4228,10 @@ pub(crate) fn win32_d3d11_present_submission(
             scratch_ranges.clear();
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
+                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                if prims.is_empty() || only_blur {
                     continue;
                 }
                 let base: u32 = scratch_prims.len() as u32;

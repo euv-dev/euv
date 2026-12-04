@@ -423,7 +423,11 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
         let tab1_center: Point = node_center(&app, tab_cols[1]);
         hover_at(&mut app, tab1_center);
         let palette: ThemePalette = tokens.get_palette();
-        let expected_hov: SurfaceColors = palette.surface(SurfaceRole::Accent);
+        let expected_idle: SurfaceColors =
+            palette.interaction_colors(InteractionRole::NavItem, false, false, false);
+        let expected_hov: SurfaceColors =
+            palette.interaction_colors(InteractionRole::NavItem, false, true, false);
+        assert_eq!(expected_hov.get_fg(), expected_idle.get_fg());
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 let col1_bg: Option<Color> = tree
@@ -440,7 +444,7 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
                     .style_ref()
                     .get_text()
                     .get_color();
-                assert_eq!(lbl1_fg, expected_hov.get_fg());
+                assert_eq!(lbl1_fg, expected_idle.get_fg());
                 assert!(contrast_ratio(lbl1_fg, expected_hov.get_bg()) >= CONTRAST_MIN_TEXT);
                 let col0_bg: Option<Color> = tree
                     .get_node(tab_cols[0])

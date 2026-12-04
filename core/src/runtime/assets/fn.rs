@@ -1,26 +1,36 @@
 use super::*;
 
-/// Selects the deterministic least-recently-used unpinned `Ready` slot contributing to the requested budget domains.
+/// Selects an unpinned `Ready` victim slot in O(1) amortized time using a persistent second-chance Clock-LRU hand.
 ///
 /// # Arguments
 ///
-/// - `&[Option<AssetSlotEntry>]` - Active asset slot table.
+/// - `&mut [Option<AssetSlotEntry>]` - Mutable active asset slot table.
+/// - `&mut usize` - Persistent circular Clock-LRU hand cursor updated in place.
 /// - `bool` - Whether candidate must release CPU RAM bytes.
 /// - `bool` - Whether candidate must release GPU VRAM bytes.
 ///
 /// # Returns
 ///
-/// - `Option<usize>` - Slot index with minimum `(last_access_tick, slot_id)`, or `None` if no unpinned match exists.
+/// - `Option<usize>` - Selected victim slot index, or `None` if no unpinned matching slot exists.
 #[must_use]
-pub(crate) fn select_lru_eviction_slot(
-    entries: &[Option<AssetSlotEntry>],
+pub(crate) fn select_clock_lru_eviction_slot(
+    entries: &mut [Option<AssetSlotEntry>],
+    clock_hand: &mut usize,
     need_ram: bool,
     need_vram: bool,
 ) -> Option<usize> {
-    let mut best_slot: Option<usize> = None;
-    let mut best_tick: u64 = u64::MAX;
-    for (slot_index, slot_opt) in entries.iter().enumerate() {
-        let Some(entry) = slot_opt else {
+    let len: usize = entries.len();
+    if len == 0 {
+        return None;
+    }
+    if *clock_hand >= len {
+        *clock_hand = 0;
+    }
+    let max_steps: usize = len.saturating_mul(2);
+    for _ in 0..max_steps {
+        let slot_index: usize = *clock_hand;
+        *clock_hand = (slot_index + 1) % len;
+        let Some(entry) = entries[slot_index].as_mut() else {
             continue;
         };
         if entry.get_state() != AssetLoadState::Ready || entry.get_pinned() {
@@ -31,13 +41,12 @@ pub(crate) fn select_lru_eviction_slot(
         if !frees_ram && !frees_vram {
             continue;
         }
-        let tick: u64 = entry.get_last_access_tick();
-        if best_slot.is_none() || tick < best_tick {
-            best_tick = tick;
-            best_slot = Some(slot_index);
+        if !entry.get_clock_referenced() {
+            return Some(slot_index);
         }
+        entry.set_clock_referenced(false);
     }
-    best_slot
+    None
 }
 
 /// Releases all `ResourceAccountant` records associated with `entry`, optionally deferring GPU VRAM handles to a fence.

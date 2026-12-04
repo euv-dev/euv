@@ -24,6 +24,16 @@ pub enum Euv3dSectionKind {
     BvhTriangles = 10,
     /// Packed `f32` keyframe timestamp and value streams for all animations.
     AnimationsBlob = 11,
-    /// Packed RGBA8 texture mip-level pixel payloads.
+    /// Packed RGBA8 texture mip-level pixel payloads (`.euv3d` v1).
     TexturesBlob = 12,
+    /// Packed 24-byte `QuantizedVertex3D` binary array (`.euv3d` v2).
+    QuantizedVertices = 13,
+    /// Packed 16-byte `QuantizedSkinVertex3D` binary array (`.euv3d` v2).
+    QuantizedSkinInfluences = 14,
+    /// Packed 64-byte cache-line `QuantizedMeshlet3D` descriptors with bounding spheres and normal cones (`.euv3d` v2).
+    QuantizedMeshlets = 15,
+    /// Contiguous mip-tail-first superblock storing all `32x32..1x1` texture mip levels upfront (`.euv3d` v2).
+    TextureMipTails = 16,
+    /// Streamable higher-resolution (`> 32x32`) texture mip levels addressed by per-mip offsets (`.euv3d` v2).
+    TextureMipHigh = 17,
 }

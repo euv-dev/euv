@@ -210,6 +210,24 @@ impl EuvField {
         self.set_error(error.into());
         self
     }
+
+    /// Binds a reactive validation error signal rendered beneath the field control.
+    ///
+    /// When the signal holds `None` or an empty string the error caption collapses cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source field.
+    /// - `Signal<Option<String>>` - Reactive optional validation error signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated field.
+    #[must_use]
+    pub fn error_signal(mut self, error_signal: Signal<Option<String>>) -> Self {
+        self.set_error_signal(Some(error_signal));
+        self
+    }
 }
 
 /// Declarative `#[component]` implementation for `EuvField`.
@@ -226,8 +244,10 @@ impl EuvField {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     fn render(&self) -> NodeId {
-        let theme_palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let theme_palette: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
         let control: NodeId = self.get_control();
+        let error_signal_opt: Option<Signal<Option<String>>> = self.get_error_signal();
         let Self { label, error, .. } = self;
         let column_style: Style = style! {
             Width(Length::Percent(100.0))
@@ -238,9 +258,49 @@ impl EuvField {
             FontWeight::Medium
             TextColor(theme_palette.get_foreground())
         };
+        if let Some(error_sig) = error_signal_opt {
+            let err_style = move || -> Style {
+                let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+                let visible: bool = error_sig
+                    .get()
+                    .is_some_and(|message: String| !message.trim().is_empty());
+                let err_fg: Color = live_palette.readable_foreground_with(
+                    live_palette.get_destructive(),
+                    live_palette.get_card(),
+                );
+                style! {
+                    if visible {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    }
+                    Width(Length::Percent(100.0))
+                    FontSize(12.0)
+                    TextColor(err_fg)
+                }
+            };
+            let err_text = move || -> String { error_sig.get().unwrap_or_default() };
+            return view! {
+                column {
+                    style: column_style
+                    text {
+                        style: text_quaternary_style
+                        { label.clone() }
+                    }
+                    { control }
+                    text {
+                        bind_style: err_style
+                        { err_text }
+                    }
+                }
+            };
+        }
         let text_fifth_style: Style = style! {
             FontSize(12.0)
-            TextColor(theme_palette.get_destructive())
+            TextColor(theme_palette.readable_foreground_with(
+                theme_palette.get_destructive(),
+                theme_palette.get_card(),
+            ))
         };
         view! {
             column {
@@ -322,7 +382,9 @@ impl EuvSwitch {
         };
         let text_tertiary_style: Style = style! {
             FlexGrow(1.0)
-            FontSize(13.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.5)
             FontWeight::Medium
             TextColor(theme_palette.get_foreground())
         };
@@ -398,6 +460,19 @@ impl EuvSwitch {
                         tree.mark_dirty(label_node, DIRTY_PAINT);
                     }
                     if let Some(total_len) = tree.get_node_mut(row) {
+                        if theme_changed {
+                            let hover_bg: Color = live_p
+                                .interaction_colors(
+                                    InteractionRole::GhostSurface,
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .get_bg();
+                            let mut hover_paint: PaintStyle = total_len.style_ref().get_paint();
+                            let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+                            let _: &mut SceneNode = total_len.set_hover_style(Some(hover_paint));
+                        }
                         if let Some(a11y) = total_len.get_mut_a11y().as_mut() {
                             a11y.set_checked(Some(is_on));
                         } else {
@@ -410,13 +485,19 @@ impl EuvSwitch {
                 });
             })
         });
+        let init_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
             if let Some(item_count_primary) = tree.get_node_mut(row) {
                 let mut a11y: A11yProps = A11yProps::new(A11yRole::Switch, a11y_label);
                 a11y.set_checked(Some(init_on));
                 item_count_primary.set_a11y(Some(a11y));
+                let mut hover_paint: PaintStyle = item_count_primary.style_ref().get_paint();
+                let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                let _: &mut SceneNode = item_count_primary.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[track, thumb, label_node]);
+            mark_theme_owned(tree, &[row, track, thumb, label_node]);
             tree.attach_scope(track, scope);
         });
         row
@@ -529,7 +610,10 @@ impl EuvCheckbox {
         };
         let text_secondary_style: Style = style! {
             FlexGrow(1.0)
-            FontSize(14.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(13.5)
+            FontWeight::Medium
             TextColor(theme_palette.get_foreground())
         };
         let row: NodeId = view! {
@@ -590,6 +674,19 @@ impl EuvCheckbox {
                         tree.mark_dirty(label_node, DIRTY_PAINT);
                     }
                     if let Some(normal_vec) = tree.get_node_mut(row) {
+                        if theme_changed {
+                            let hover_bg: Color = live_p
+                                .interaction_colors(
+                                    InteractionRole::GhostSurface,
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .get_bg();
+                            let mut hover_paint: PaintStyle = normal_vec.style_ref().get_paint();
+                            let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+                            let _: &mut SceneNode = normal_vec.set_hover_style(Some(hover_paint));
+                        }
                         if let Some(a11y) = normal_vec.get_mut_a11y().as_mut() {
                             a11y.set_checked(Some(is_on));
                         } else {
@@ -602,13 +699,19 @@ impl EuvCheckbox {
                 });
             })
         });
+        let init_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
             if let Some(total_len) = tree.get_node_mut(row) {
                 let mut a11y: A11yProps = A11yProps::new(A11yRole::Checkbox, a11y_label);
                 a11y.set_checked(Some(init_on));
                 total_len.set_a11y(Some(a11y));
+                let mut hover_paint: PaintStyle = total_len.style_ref().get_paint();
+                let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                let _: &mut SceneNode = total_len.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[indicator, mark, label_node]);
+            mark_theme_owned(tree, &[row, indicator, mark, label_node]);
             tree.attach_scope(indicator, scope);
         });
         row

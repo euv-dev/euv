@@ -774,6 +774,14 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             push_input_log(format!("PointerUp @ ({coords})"));
         }
     };
+    let on_pad_leave = move |_: &UiEvent| {
+        let _: bool = pointer_down.set_if_changed(false);
+        let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
+    };
+    let on_pad_cancel = move |_: &UiEvent| {
+        let _: bool = pointer_down.set_if_changed(false);
+        let _: bool = pointer_state.set_if_changed(SYSTEM_PAD_IDLE.to_string());
+    };
     let on_pad_key = move |dispatched_event: &UiEvent| {
         if let UiEventKind::KeyDown(code, mods) = dispatched_event.get_kind() {
             let desc: String = format!("{code:?} (mods={mods:?})");
@@ -818,7 +826,8 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         FontWeight::SemiBold
         TextColor(palette.get_primary())
     };
-    view! {
+    let mut pad_node: NodeId = NodeId::default();
+    let card_node: NodeId = view! {
         EuvCard {
             title: SYSTEM_INPUT_CARD_TITLE.to_string()
             tokens: tokens
@@ -830,10 +839,13 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                     { summary_line }
                 }
                 view {
+                    node_ref: pad_node
                     bind_style: pad_style
+                    focusable: true
                     on_pointer_down: on_pad_down
                     on_pointer_move: on_pad_move
                     on_pointer_up: on_pad_up
+                    on_pointer_leave: on_pad_leave
                     on_key: on_pad_key
                     text {
                         bind_style: pad_text_style
@@ -861,7 +873,10 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                 { input_log_box }
             }
         }
-    }
+    };
+    let mut sys_ctx: Context = current_context();
+    sys_ctx.on_pointer_cancel(pad_node, on_pad_cancel);
+    card_node
 }
 
 /// Mounts the dedicated System Events, Lifecycle & Input Diagnostics page.

@@ -15,6 +15,10 @@ thread_local! {
     pub(crate) static WEB_RAF_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
     /// Active browser `requestAnimationFrame` handle (`None` while idle or background-frozen so 0 frames fire).
     pub(crate) static WEB_RAF_ID: Cell<Option<i32>> = const { Cell::new(None) };
+    /// Retained one-shot browser `setTimeout` callback transitioning the FPS pill to `Idle` once the scene settles.
+    pub(crate) static WEB_IDLE_SETTLE_CALLBACK: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
+    /// Active one-shot browser `setTimeout` handle (`None` once settled or while actively animating).
+    pub(crate) static WEB_IDLE_SETTLE_TIMER_ID: Cell<Option<i32>> = const { Cell::new(None) };
     /// Last browser rAF timestamp in milliseconds (`0.0` on boot or foreground resume to prevent dt spikes).
     pub(crate) static WEB_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
     /// Accumulated seconds for host display refresh-rate detection in the browser rAF loop.

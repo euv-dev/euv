@@ -465,12 +465,13 @@ pub fn render_android_manifest_xml(
         android:label=\"{app_label}\"\n\
         android:usesCleartextTraffic=\"true\"\n\
         android:icon=\"@mipmap/ic_launcher\"\n\
-        android:roundIcon=\"@mipmap/ic_launcher\"\n\
+        android:roundIcon=\"@mipmap/ic_launcher_round\"\n\
         android:theme=\"@style/EuvLaunchTheme\"\n\
         android:hardwareAccelerated=\"true\">\n\
 {wearos_meta}\
         <activity\n\
             android:name=\".EuvActivity\"\n\
+            android:launchMode=\"singleTop\"\n\
             android:exported=\"true\"\n\
             android:windowSoftInputMode=\"adjustResize|stateHidden\"\n\
             android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|uiMode|locale|keyboard|keyboardHidden|navigation\">\n\
@@ -992,9 +993,35 @@ fn write_android_resources(
         fs::create_dir_all(&style_dir)?;
         fs::write(style_dir.join(FILE_STYLES_XML), xml_body)?;
     }
+    fs::write(
+        res_dir.join(DIR_VALUES).join(FILE_IC_LAUNCHER_BG_XML),
+        ANDROID_IC_LAUNCHER_BG_XML,
+    )?;
+    let anydpi_dir: PathBuf = res_dir.join(DIR_MIPMAP_ANYDPI_V26);
+    fs::create_dir_all(&anydpi_dir)?;
+    fs::write(
+        anydpi_dir.join(FILE_IC_LAUNCHER_XML),
+        ANDROID_ADAPTIVE_LAUNCHER_XML,
+    )?;
+    fs::write(
+        anydpi_dir.join(FILE_IC_LAUNCHER_ROUND_XML),
+        ANDROID_ADAPTIVE_LAUNCHER_XML,
+    )?;
     for (density_dir, size_px) in ANDROID_MIPMAP_DENSITIES.iter().copied() {
         let icon_path: PathBuf = res_dir.join(density_dir).join(ANDROID_LAUNCHER_ICON_FILE);
         write_icon_or_fallback(icon_writer, &icon_path, size_px)?;
+        let round_path: PathBuf = res_dir
+            .join(density_dir)
+            .join(ANDROID_LAUNCHER_ROUND_ICON_FILE);
+        write_icon_or_fallback(icon_writer, &round_path, size_px)?;
+        convert_png_file_to_android_round_icon(&round_path, size_px)?;
+    }
+    for (density_dir, layer_px) in ANDROID_MIPMAP_ADAPTIVE_DENSITIES.iter().copied() {
+        let fg_path: PathBuf = res_dir
+            .join(density_dir)
+            .join(ANDROID_LAUNCHER_FOREGROUND_FILE);
+        write_icon_or_fallback(icon_writer, &fg_path, layer_px)?;
+        convert_png_file_to_android_adaptive_foreground(&fg_path, layer_px)?;
     }
     Ok(())
 }

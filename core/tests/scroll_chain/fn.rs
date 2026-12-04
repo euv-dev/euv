@@ -1174,3 +1174,100 @@ fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibl
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(390, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("keyboard clearance app");
+    let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroll_out: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
+    let input_a_out: Rc<Cell<NodeId>> = Rc::clone(&input_a_cell);
+    let input_b_out: Rc<Cell<NodeId>> = Rc::clone(&input_b_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let mut scroll_st: Style = Style::default();
+        let _: &mut LayoutStyle = scroll_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Px(390.0))
+            .set_height(Length::Px(800.0))
+            .set_overflow(Overflow::Scroll);
+        let scroll_id: NodeId = ctx.scroll_view(scroll_st);
+        let mut spacer_st: Style = Style::default();
+        let _: &mut LayoutStyle = spacer_st
+            .get_mut_layout()
+            .set_width(Length::Px(390.0))
+            .set_height(Length::Px(1040.0))
+            .set_flex_shrink(0.0);
+        let spacer_id: NodeId = ctx.view(spacer_st);
+        let mut input_st: Style = Style::default();
+        let _: &mut LayoutStyle = input_st
+            .get_mut_layout()
+            .set_width(Length::Px(350.0))
+            .set_height(Length::Px(44.0))
+            .set_flex_shrink(0.0);
+        let input_a: NodeId = ctx.input(InputNodeState::default(), input_st);
+        let input_b: NodeId = ctx.input(InputNodeState::default(), input_st);
+        ctx.append(scroll_id, spacer_id);
+        ctx.append(scroll_id, input_a);
+        ctx.append(scroll_id, input_b);
+        scroll_out.set(scroll_id);
+        input_a_out.set(input_a);
+        input_b_out.set(input_b);
+        scroll_id
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial layout");
+    let scroll_id: NodeId = scroll_cell.get();
+    let input_a: NodeId = input_a_cell.get();
+    let input_b: NodeId = input_b_cell.get();
+    let base_max_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let lb: LayoutBox = tree.get_node(scroll_id).unwrap().get_layout_box();
+            (lb.get_content_size().get_height() - lb.get_content_bounds().get_height()).max(0.0)
+        },
+        0.0,
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, base_max_y));
+            tree.get_mut_focus().set_focused(Some(input_a));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("focus input a");
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 320.0,
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("keyboard open");
+    let max_allowed_bottom: f32 = 800.0 - 320.0 - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP;
+    let rect_a: Rect = app.get_scene().node_screen_bounds(input_a).unwrap();
+    assert!(rect_a.bottom() <= max_allowed_bottom + 0.5);
+    assert!(rect_a.get_y() >= KEYBOARD_INPUT_TOP_CLEARANCE_DP - 0.5);
+    assert!(read_scroll_offset(&app, scroll_id).get_y() > base_max_y);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.get_mut_focus().set_focused(Some(input_b));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("focus input b");
+    let rect_b: Rect = app.get_scene().node_screen_bounds(input_b).unwrap();
+    assert!(rect_b.bottom() <= max_allowed_bottom + 0.5);
+    assert!(rect_b.get_y() >= KEYBOARD_INPUT_TOP_CLEARANCE_DP - 0.5);
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("keyboard hide");
+    assert!((read_scroll_offset(&app, scroll_id).get_y() - base_max_y).abs() <= 0.5);
+    reset_reactive_runtime();
+}

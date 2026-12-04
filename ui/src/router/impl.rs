@@ -1393,15 +1393,13 @@ impl EuvRouterOutlet {
                     } else {
                         Vec::new()
                     };
-                    if prev_drag_opt.is_some()
-                        || rel_drag_opt.is_some()
-                        || !extra_wrappers.is_empty()
-                    {
+                    let had_drag: bool = prev_drag_opt.is_some() || rel_drag_opt.is_some();
+                    if had_drag || !extra_wrappers.is_empty() {
                         scene_drag.with_write(
                             |tree: &mut SceneTree| {
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                if let Some(aw) = active_w {
-                                    tree.cancel_subtree_transitions(aw);
+                                if had_drag && let Some(aw) = active_w {
+                                    tree.cancel_node_transitions(aw);
                                     if let Some(normal_vec) = tree.get_node_mut(aw) {
                                         let element_style: &mut Style = normal_vec.get_mut_style();
                                         element_style

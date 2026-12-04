@@ -331,6 +331,7 @@ impl EuvCollapsible {
             }
         };
         let div_h: f32 = geometry.get_border_width().max(1.0);
+        let mut header_row: NodeId = NodeId::default();
         let mut divider: NodeId = NodeId::default();
         let mut body: NodeId = NodeId::default();
         let column_eighth_style: Style = style! {
@@ -383,6 +384,7 @@ impl EuvCollapsible {
             column {
                 style: column_eighth_style
                 row {
+                    node_ref: header_row
                     style: row_tenth_style
                     on_click: toggle_click
                     text {
@@ -440,8 +442,16 @@ impl EuvCollapsible {
                 );
             })
         });
+        let init_hdr_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if let Some(hdr_node) = tree.get_node_mut(header_row) {
+                    let mut hover_paint: PaintStyle = hdr_node.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(init_hdr_hover_bg));
+                    let _: &mut SceneNode = hdr_node.set_hover_style(Some(hover_paint));
+                }
                 tree.attach_scope(root, scope);
             },
             (),
@@ -927,6 +937,9 @@ impl EuvCommand {
                     TextColor(row_fg)
                     TextOverflow::Ellipsis
                 };
+                let row_hover_bg: Color = live_p
+                    .interaction_colors(InteractionRole::OptionItem, is_sel, true, false)
+                    .get_bg();
                 let row: NodeId = view! {
                     row {
                         style: row_seventh_style
@@ -937,6 +950,16 @@ impl EuvCommand {
                         }
                     }
                 };
+                current_context().get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node_mut) = tree.get_node_mut(row) {
+                            let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                            let _: &mut PaintStyle = hover_paint.set_background(Some(row_hover_bg));
+                            let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                        }
+                    },
+                    (),
+                );
                 nodes.push(row);
             }
             if nodes.is_empty() {
@@ -991,7 +1014,6 @@ impl EuvCommand {
             MinHeight(Length::Px(0.0))
             MaxHeight(Length::Px(COMMAND_LIST_MAX_HEIGHT))
             Gap(CONTROL_INSET)
-            StopScrollPropagation(true)
         };
         view! {
             column {
@@ -1156,6 +1178,7 @@ impl EuvHoverCard {
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = EuvOverlayStack::bind_signal(open, "EuvHoverCard", Z_INDEX_FLOATING);
             Effect::new(move || {
                 let is_open: bool = open.get();
                 if prev_open.replace(is_open) == is_open {
@@ -1216,6 +1239,7 @@ impl EuvHoverCard {
                                 })
                                 .unwrap_or((1.0, 0.0));
                             tree.cancel_subtree_transitions(popup);
+                            tree.clear_subtree_hover(popup);
                             if let Some(node_entry) = tree.get_node_mut(popup) {
                                 node_entry
                                     .get_mut_style()

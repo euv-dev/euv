@@ -18,6 +18,8 @@ pub const ROUTE_DATA: &str = "/data";
 pub const ROUTE_GAME: &str = "/game";
 /// Route path for the AAA 3D open-world PBR & ray-tracing engine showcase page.
 pub const ROUTE_GAME_3D: &str = "/game3d";
+/// Route path for the Blender 3D Studio & Massive-Asset Streaming Stress Lab page.
+pub const ROUTE_BLENDER: &str = "/blender";
 /// Route path for the real-time gyroscope liquid water physics studio page.
 pub const ROUTE_WATER: &str = "/water";
 /// Route path for the full cross-platform media studio (Image, SVG, GIF, LIVE, Video, Audio, PDF, HTML).
@@ -114,6 +116,7 @@ pub(crate) const NAV_LABEL_DYNAMIC: &str = "Dynamic OTA";
 pub(crate) const NAV_LABEL_AUTOMATION: &str = "AI & Automation";
 pub(crate) const NAV_LABEL_GAME: &str = "2D Game Engine";
 pub(crate) const NAV_LABEL_GAME_3D: &str = "3D Engine (RT)";
+pub(crate) const NAV_LABEL_BLENDER: &str = "Blender 3D Studio";
 pub(crate) const NAV_LABEL_WATER: &str = "Gyro Liquid Water";
 pub(crate) const NAV_TITLE_HOME: &str = "Home";
 pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
@@ -136,6 +139,7 @@ pub(crate) const NAV_TITLE_DYNAMIC: &str = "Dynamic";
 pub(crate) const NAV_TITLE_AUTOMATION: &str = "Automation";
 pub(crate) const NAV_TITLE_GAME: &str = "Game";
 pub(crate) const NAV_TITLE_GAME_3D: &str = "3D RT";
+pub(crate) const NAV_TITLE_BLENDER: &str = "Blender";
 pub(crate) const NAV_TITLE_WATER: &str = "Water";
 pub(crate) const NAV_TITLE_STRESS: &str = "Stress";
 pub(crate) const WATER_PERM_DESKTOP_STATUS: &str =
@@ -153,7 +157,7 @@ pub(crate) const DEFAULT_TAG_WASM: &str = "WASM";
 pub(crate) const GAME_HUD_CONTROLS_HINT: &str =
     "WASD / Arrows / Drag: Move · Space / Click: Fire · E: Dash · R: Wave · F: Fullscreen";
 pub(crate) const GAME3D_CONTROLS_HINT: &str =
-    "WASD / Arrows / Drag: Drive & Steer · C: Camera · F: Fullscreen · Esc: Exit";
+    "WASD / Arrows / Drag: Drive & Steer · V: Switch Car · C: Camera · F: Fullscreen · Esc: Exit";
 pub(crate) const MEDIA_GIF_TITLE: &str = "Neon Pulse Loop";
 pub(crate) const MEDIA_VIDEO_TITLE: &str = "euv Engine HDR Showcase Reel";
 pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [

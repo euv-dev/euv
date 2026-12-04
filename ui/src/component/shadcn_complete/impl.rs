@@ -322,7 +322,10 @@ impl EuvCombobox {
                         TextColor(row_fg)
                         TextOverflow::Ellipsis
                     };
-                    view! {
+                    let item_hover_bg: Color = live_p
+                        .interaction_colors(InteractionRole::OptionItem, is_sel, true, false)
+                        .get_bg();
+                    let row_id: NodeId = view! {
                         row {
                             style: row_twentieth_style
                             on_click: on_pick
@@ -331,7 +334,19 @@ impl EuvCombobox {
                                 { row_label }
                             }
                         }
-                    }
+                    };
+                    current_context().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node_mut) = tree.get_node_mut(row_id) {
+                                let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                                let _: &mut PaintStyle =
+                                    hover_paint.set_background(Some(item_hover_bg));
+                                let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                            }
+                        },
+                        (),
+                    );
+                    row_id
                 });
             }
             nodes
@@ -381,10 +396,12 @@ impl EuvCombobox {
             Width(Length::Percent(100.0))
             Gap(CONTROL_INSET)
         };
+        let mut combo_trigger: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
                 style: column_nineteenth_style
                 row {
+                    node_ref: combo_trigger
                     style: row_nineteenth_style
                     on_click: on_toggle
                     text {
@@ -411,11 +428,24 @@ impl EuvCombobox {
                 }
             }
         };
+        let combo_hover_bg: Color = palette
+            .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+            .get_bg();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node_mut) = tree.get_node_mut(combo_trigger) {
+                    let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(combo_hover_bg));
+                    let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                }
+            },
+            (),
+        );
         let handle_panel: SceneHandle = ctx.get_scene().clone();
         let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
-                EuvOverlayStack::bind_signal(open, COMBOBOX_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
+                EuvOverlayStack::bind_signal(open, COMBOBOX_OVERLAY_NAME, Z_INDEX_FLOATING);
             Effect::new(move || {
                 let is_open: bool = open.get();
                 if prev_open.replace(is_open) == is_open {
@@ -1145,10 +1175,12 @@ impl EuvDatePicker {
             if init_open { Display::Flex } else { Display::None }
             Width(Length::Percent(100.0))
         };
+        let mut date_trigger: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
                 style: column_fifteenth_style
                 row {
+                    node_ref: date_trigger
                     style: row_seventeenth_style
                     role: A11yRole::Button
                     a11y_label: DATEPICKER_TRIGGER_LABEL.to_string()
@@ -1174,11 +1206,24 @@ impl EuvDatePicker {
                 }
             }
         };
+        let date_hover_bg: Color = palette
+            .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+            .get_bg();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node_mut) = tree.get_node_mut(date_trigger) {
+                    let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(date_hover_bg));
+                    let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                }
+            },
+            (),
+        );
         let handle_cal: SceneHandle = ctx.get_scene().clone();
         let prev_open: Cell<bool> = Cell::new(init_open);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
-                EuvOverlayStack::bind_signal(open, DATEPICKER_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
+                EuvOverlayStack::bind_signal(open, DATEPICKER_OVERLAY_NAME, Z_INDEX_FLOATING);
             Effect::new(move || {
                 let is_open: bool = open.get();
                 if prev_open.replace(is_open) == is_open {
@@ -1625,6 +1670,19 @@ impl EuvItem {
             }
         };
         if let Some(callback_fn) = on_click {
+            let item_hover_bg: Color = palette
+                .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+                .get_bg();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node_mut) = tree.get_node_mut(row) {
+                        let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(item_hover_bg));
+                        let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                    }
+                },
+                (),
+            );
             ctx.on_click(row, move |ui_event: &UiEvent| {
                 if let Ok(mut factor_val) = callback_fn.try_borrow_mut() {
                     factor_val(ui_event);
@@ -1733,7 +1791,7 @@ impl EuvNativeSelect {
             Height(Length::Px(14.0))
             FlexShrink(0.0)
         };
-        view! {
+        let native_row: NodeId = view! {
             row {
                 style: row_twelfth_style
                 role: A11yRole::Button
@@ -1748,7 +1806,21 @@ impl EuvNativeSelect {
                     painter: paint_chevrons
                 }
             }
-        }
+        };
+        let native_hover_bg: Color = palette
+            .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+            .get_bg();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node_mut) = tree.get_node_mut(native_row) {
+                    let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(native_hover_bg));
+                    let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                }
+            },
+            (),
+        );
+        native_row
     }
 }
 

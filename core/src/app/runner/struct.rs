@@ -314,6 +314,10 @@ pub struct App {
     /// True when the only pending paint was triggered by transitioning the HUD into idle state (prevents `Idle <-> FPS` wakeup ping-pong).
     #[get(type(copy))]
     pub(crate) idle_badge_paint_pending: bool,
+    /// Monotonic wall-clock timestamp of the most recent active (non-idle-badge) frame presentation.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[get(type(copy))]
+    pub(crate) last_active_present_at: Option<Instant>,
     /// Toggle enabling surgical pre/post-layout conservative bounds diffing instead of full-screen layout fallback (default `true`).
     #[get(type(copy))]
     #[set(skip)]

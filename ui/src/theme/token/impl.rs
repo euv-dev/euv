@@ -410,7 +410,7 @@ impl ThemeTokens {
                 secondary: dark_muted,
                 secondary_foreground: Color::hex(0xFAFAFA),
                 muted: dark_muted,
-                muted_foreground: Color::hex(0xA1A1AA),
+                muted_foreground: Color::hex(0xB4B4BD),
                 accent: mix_rgb_const(dark_muted, dark_border, 176),
                 destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFAFAFA),
@@ -436,7 +436,7 @@ impl ThemeTokens {
                 secondary: light_muted,
                 secondary_foreground: Color::hex(0x18181B),
                 muted: light_muted,
-                muted_foreground: Color::hex(0x71717A),
+                muted_foreground: Color::hex(0x52525B),
                 accent: mix_rgb_const(light_muted, light_border, 152),
                 destructive: Color::hex(0xDC2626),
                 destructive_foreground: Color::hex(0xFFFFFF),
@@ -775,11 +775,111 @@ impl ThemePalette {
         )
     }
 
+    /// Computes a visibly distinct solid hover or pressed fill from `idle_bg` that preserves `>= CONTRAST_MIN_TEXT` against `fixed_fg`.
+    ///
+    /// Prefers shifting luminance away from `fixed_fg` so colored primary and destructive buttons deepen or brighten
+    /// without reducing text contrast; falls back to shifting toward `fixed_fg` only on near-black or near-white fills
+    /// where moving away would produce an imperceptible change.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Resting opaque fill color.
+    /// - `Color` - Strictly invariant foreground text color.
+    /// - `u8` - Target blend opacity (`0..=255`).
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Contrast-safe hover or pressed fill color.
+    #[must_use]
+    fn solid_interaction_bg(idle_bg: Color, fixed_fg: Color, alpha: u8) -> Color {
+        let away_pole: Color = if relative_luminance(fixed_fg) >= relative_luminance(idle_bg) {
+            COLOR_BLACK
+        } else {
+            COLOR_WHITE
+        };
+        let away_bg: Color = blend_over(away_pole.with_alpha(alpha), idle_bg);
+        let idle_bytes: [u8; 4] = idle_bg.to_rgba_bytes();
+        let away_bytes: [u8; 4] = away_bg.to_rgba_bytes();
+        let max_channel_delta: u8 = idle_bytes[0]
+            .abs_diff(away_bytes[0])
+            .max(idle_bytes[1].abs_diff(away_bytes[1]))
+            .max(idle_bytes[2].abs_diff(away_bytes[2]));
+        if max_channel_delta >= 8 && contrast_ratio(fixed_fg, away_bg) >= CONTRAST_MIN_TEXT {
+            return away_bg;
+        }
+        for step_alpha in [
+            alpha,
+            (alpha as u16 * 3 / 4) as u8,
+            alpha / 2,
+            (alpha / 4).max(12),
+        ] {
+            let toward_bg: Color = blend_over(fixed_fg.with_alpha(step_alpha), idle_bg);
+            if toward_bg != idle_bg && contrast_ratio(fixed_fg, toward_bg) >= CONTRAST_MIN_TEXT {
+                return toward_bg;
+            }
+        }
+        if contrast_ratio(fixed_fg, away_bg) >= CONTRAST_MIN_TEXT {
+            away_bg
+        } else {
+            idle_bg
+        }
+    }
+
+    /// Computes a hover or pressed background tint for neutral, ghost, link, segmented, navigation, and option surfaces without mutating `fixed_fg`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active theme palette.
+    /// - `Color` - Resting surface background (`COLOR_TRANSPARENT` when unfilled at rest).
+    /// - `Color` - Opaque parent backdrop color used for contrast compositing.
+    /// - `Color` - Strictly invariant resting foreground color.
+    /// - `bool` - Whether the control is actively pressed rather than hovered.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Contrast-safe hover or pressed background fill.
+    #[must_use]
+    fn surface_interaction_bg(
+        &self,
+        idle_bg: Color,
+        parent_bg: Color,
+        fixed_fg: Color,
+        pressed: bool,
+    ) -> Color {
+        let accent_bg: Color = self.get_accent();
+        let effective_idle: Color = blend_over(idle_bg, parent_bg);
+        let hover_bg: Color = if idle_bg != accent_bg
+            && contrast_ratio(fixed_fg, blend_over(accent_bg, parent_bg)) >= CONTRAST_MIN_TEXT
+        {
+            accent_bg
+        } else if idle_bg.get_alpha() == 0 {
+            let mut chosen: Color = Self::solid_interaction_bg(effective_idle, fixed_fg, 18);
+            for step_alpha in [184_u8, 140_u8, 104_u8, 72_u8, 44_u8] {
+                let candidate: Color = accent_bg.with_alpha(step_alpha);
+                let composited: Color = blend_over(candidate, parent_bg);
+                if composited != effective_idle
+                    && contrast_ratio(fixed_fg, composited) >= CONTRAST_MIN_TEXT
+                {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            chosen
+        } else {
+            Self::solid_interaction_bg(effective_idle, fixed_fg, 20)
+        };
+        if !pressed {
+            return hover_bg;
+        }
+        let effective_hover: Color = blend_over(hover_bg, parent_bg);
+        Self::solid_interaction_bg(effective_hover, fixed_fg, 24)
+    }
+
     /// Resolves unified contrast-safe `(bg, fg, border)` colors for any interactive component state across all 34 themes.
     ///
-    /// Guarantees identical state-transition semantics in Light and Dark modes:
-    /// - Hovering never mutates structural border colors.
-    /// - Every role transitions background and foreground together deterministically.
+    /// Guarantees strict hover-invariant text and structural geometry in both Light and Dark modes:
+    /// - Hovering or pressing NEVER mutates foreground text color (`fg`) or border color (`border`).
+    /// - Only background fill transitions on hover/press, while guaranteeing `>= 4.5:1` WCAG AA contrast.
     ///
     /// # Arguments
     ///
@@ -791,7 +891,7 @@ impl ThemePalette {
     ///
     /// # Returns
     ///
-    /// - `SurfaceColors` - Paired `(bg, fg, border)` colors with `>= 4.5:1` contrast.
+    /// - `SurfaceColors` - Paired `(bg, fg, border)` colors with `>= 4.5:1` contrast and hover-invariant `fg` & `border`.
     #[must_use]
     pub fn interaction_colors(
         &self,
@@ -800,44 +900,12 @@ impl ThemePalette {
         hovered: bool,
         pressed: bool,
     ) -> SurfaceColors {
-        match role {
-            InteractionRole::SolidPrimary => {
-                let base_surface: SurfaceColors = self.surface(SurfaceRole::Primary);
-                let bg_color: Color = if pressed {
-                    blend_over(base_surface.get_fg().with_alpha(52), base_surface.get_bg())
-                } else if hovered {
-                    blend_over(base_surface.get_fg().with_alpha(26), base_surface.get_bg())
-                } else {
-                    base_surface.get_bg()
-                };
-                let fg_color: Color =
-                    self.readable_foreground_with(base_surface.get_fg(), bg_color);
-                SurfaceColors::new(bg_color, fg_color, bg_color)
-            }
-            InteractionRole::SolidDestructive => {
-                let base_surface: SurfaceColors = self.surface(SurfaceRole::Destructive);
-                let bg_color: Color = if pressed {
-                    blend_over(base_surface.get_fg().with_alpha(52), base_surface.get_bg())
-                } else if hovered {
-                    blend_over(base_surface.get_fg().with_alpha(26), base_surface.get_bg())
-                } else {
-                    base_surface.get_bg()
-                };
-                let fg_color: Color =
-                    self.readable_foreground_with(base_surface.get_fg(), bg_color);
-                SurfaceColors::new(bg_color, fg_color, bg_color)
-            }
+        let idle_surface: SurfaceColors = match role {
+            InteractionRole::SolidPrimary => self.surface(SurfaceRole::Primary),
+            InteractionRole::SolidDestructive => self.surface(SurfaceRole::Destructive),
             InteractionRole::SecondarySurface => {
-                let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                if pressed {
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, self.get_border())
-                } else if hovered || active {
+                if active {
+                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
                     SurfaceColors::new(
                         accent_surface.get_bg(),
                         accent_surface.get_fg(),
@@ -848,17 +916,9 @@ impl ThemePalette {
                 }
             }
             InteractionRole::OutlineSurface => {
-                let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
                 let card_surface: SurfaceColors = self.surface(SurfaceRole::Card);
-                if pressed {
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, card_surface.get_border())
-                } else if hovered || active {
+                if active {
+                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
                     SurfaceColors::new(
                         accent_surface.get_bg(),
                         accent_surface.get_fg(),
@@ -869,16 +929,8 @@ impl ThemePalette {
                 }
             }
             InteractionRole::GhostSurface => {
-                let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                if pressed {
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, COLOR_TRANSPARENT)
-                } else if hovered || active {
+                if active {
+                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
                     SurfaceColors::new(
                         accent_surface.get_bg(),
                         accent_surface.get_fg(),
@@ -891,15 +943,7 @@ impl ThemePalette {
             }
             InteractionRole::LinkSurface => {
                 let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                if pressed {
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(self.get_primary(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, COLOR_TRANSPARENT)
-                } else if hovered || active {
+                if active {
                     let fg_color: Color =
                         self.readable_foreground_with(self.get_primary(), accent_surface.get_bg());
                     SurfaceColors::new(accent_surface.get_bg(), fg_color, COLOR_TRANSPARENT)
@@ -911,31 +955,7 @@ impl ThemePalette {
             }
             InteractionRole::SegmentedPill => {
                 if active {
-                    let card_surface: SurfaceColors = self.surface(SurfaceRole::Card);
-                    let bg_color: Color = if pressed {
-                        blend_over(card_surface.get_fg().with_alpha(18), card_surface.get_bg())
-                    } else {
-                        card_surface.get_bg()
-                    };
-                    let fg_color: Color =
-                        self.readable_foreground_with(card_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, card_surface.get_border())
-                } else if pressed {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(24),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, COLOR_TRANSPARENT)
-                } else if hovered {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    SurfaceColors::new(
-                        accent_surface.get_bg(),
-                        accent_surface.get_fg(),
-                        COLOR_TRANSPARENT,
-                    )
+                    self.surface(SurfaceRole::Card)
                 } else {
                     let muted_bg: Color = self.surface(SurfaceRole::Muted).get_bg();
                     let idle_fg: Color = self.readable_muted_foreground(muted_bg);
@@ -944,34 +964,11 @@ impl ThemePalette {
             }
             InteractionRole::NavItem => {
                 if active {
-                    let tint_alpha: u8 = if pressed {
-                        44
-                    } else if hovered {
-                        34
-                    } else {
-                        24
-                    };
-                    let row_bg: Color = self.get_primary().with_alpha(tint_alpha);
+                    let row_bg: Color = self.get_primary().with_alpha(24);
                     let opaque_bg: Color = blend_over(row_bg, self.get_card());
                     let fg_color: Color =
                         self.readable_foreground_with(self.get_foreground(), opaque_bg);
                     SurfaceColors::new(row_bg, fg_color, self.get_primary())
-                } else if pressed {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, COLOR_TRANSPARENT)
-                } else if hovered {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    SurfaceColors::new(
-                        accent_surface.get_bg(),
-                        accent_surface.get_fg(),
-                        COLOR_TRANSPARENT,
-                    )
                 } else {
                     let card_bg: Color = self.surface(SurfaceRole::Card).get_bg();
                     let idle_fg: Color = self.readable_muted_foreground(card_bg);
@@ -980,44 +977,66 @@ impl ThemePalette {
             }
             InteractionRole::OptionItem => {
                 if active {
-                    let primary_surface: SurfaceColors = self.surface(SurfaceRole::Primary);
-                    let bg_color: Color = if pressed {
-                        blend_over(
-                            primary_surface.get_fg().with_alpha(44),
-                            primary_surface.get_bg(),
-                        )
-                    } else if hovered {
-                        blend_over(
-                            primary_surface.get_fg().with_alpha(22),
-                            primary_surface.get_bg(),
-                        )
-                    } else {
-                        primary_surface.get_bg()
-                    };
-                    let fg_color: Color =
-                        self.readable_foreground_with(primary_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, primary_surface.get_border())
-                } else if pressed {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    let bg_color: Color = blend_over(
-                        accent_surface.get_fg().with_alpha(28),
-                        accent_surface.get_bg(),
-                    );
-                    let fg_color: Color =
-                        self.readable_foreground_with(accent_surface.get_fg(), bg_color);
-                    SurfaceColors::new(bg_color, fg_color, COLOR_TRANSPARENT)
-                } else if hovered {
-                    let accent_surface: SurfaceColors = self.surface(SurfaceRole::Accent);
-                    SurfaceColors::new(
-                        accent_surface.get_bg(),
-                        accent_surface.get_fg(),
-                        COLOR_TRANSPARENT,
-                    )
+                    self.surface(SurfaceRole::Primary)
                 } else {
                     let card_surface: SurfaceColors = self.surface(SurfaceRole::Card);
                     SurfaceColors::new(COLOR_TRANSPARENT, card_surface.get_fg(), COLOR_TRANSPARENT)
                 }
             }
+        };
+        if !hovered && !pressed {
+            return idle_surface;
         }
+        let fixed_fg: Color = idle_surface.get_fg();
+        let fixed_border: Color = idle_surface.get_border();
+        let next_bg: Color = match role {
+            InteractionRole::SolidPrimary | InteractionRole::SolidDestructive => {
+                let alpha: u8 = if pressed { 52 } else { 26 };
+                Self::solid_interaction_bg(idle_surface.get_bg(), fixed_fg, alpha)
+            }
+            InteractionRole::OptionItem if active => {
+                let alpha: u8 = if pressed { 44 } else { 22 };
+                Self::solid_interaction_bg(idle_surface.get_bg(), fixed_fg, alpha)
+            }
+            InteractionRole::NavItem if active => {
+                let tint_alpha: u8 = if pressed { 44 } else { 34 };
+                let candidate_bg: Color = self.get_primary().with_alpha(tint_alpha);
+                let composited_bg: Color = blend_over(candidate_bg, self.get_card());
+                if contrast_ratio(fixed_fg, composited_bg) >= CONTRAST_MIN_TEXT {
+                    candidate_bg
+                } else {
+                    idle_surface.get_bg()
+                }
+            }
+            InteractionRole::SegmentedPill if active => {
+                if pressed {
+                    Self::solid_interaction_bg(idle_surface.get_bg(), fixed_fg, 18)
+                } else {
+                    idle_surface.get_bg()
+                }
+            }
+            InteractionRole::SegmentedPill => self.surface_interaction_bg(
+                idle_surface.get_bg(),
+                self.get_muted(),
+                fixed_fg,
+                pressed,
+            ),
+            InteractionRole::NavItem | InteractionRole::OptionItem => self.surface_interaction_bg(
+                idle_surface.get_bg(),
+                self.get_card(),
+                fixed_fg,
+                pressed,
+            ),
+            InteractionRole::SecondarySurface
+            | InteractionRole::OutlineSurface
+            | InteractionRole::GhostSurface
+            | InteractionRole::LinkSurface => self.surface_interaction_bg(
+                idle_surface.get_bg(),
+                self.get_background(),
+                fixed_fg,
+                pressed,
+            ),
+        };
+        SurfaceColors::new(next_bg, fixed_fg, fixed_border)
     }
 }

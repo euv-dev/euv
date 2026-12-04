@@ -385,6 +385,36 @@ pub(crate) struct LinuxEglGlesSyms {
     /// `glClearDepthf` address.
     #[get(type(copy))]
     pub(crate) gl_clear_depthf: usize,
+    /// `glDrawElementsInstanced` address.
+    #[get(type(copy))]
+    pub(crate) gl_draw_elements_instanced: usize,
+    /// `glUniform4i` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform4i: usize,
+    /// `glUniform4fv` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform4fv: usize,
+    /// `glDisableVertexAttribArray` address.
+    #[get(type(copy))]
+    pub(crate) gl_disable_vertex_attrib_array: usize,
+    /// `glVertexAttribI4ui` address.
+    #[get(type(copy))]
+    pub(crate) gl_vertex_attrib_i4ui: usize,
+    /// `glVertexAttrib4f` address.
+    #[get(type(copy))]
+    pub(crate) gl_vertex_attrib_4f: usize,
+    /// `glProgramParameteri` address.
+    #[get(type(copy))]
+    pub(crate) gl_program_parameteri: usize,
+    /// `glGetProgramBinary` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_program_binary: usize,
+    /// `glProgramBinary` address.
+    #[get(type(copy))]
+    pub(crate) gl_program_binary: usize,
+    /// `glGetString` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_string: usize,
 }
 
 /// Retained Linux GLES 3.0 offscreen GPU scene pipeline executing `DirectGpuScenePass` (`OceanFluid` + `World3d`).
@@ -498,6 +528,99 @@ pub(crate) struct LinuxEglScenePipeline {
     /// Cached 3D mesh uniform `u_sky_zenith_aspect`.
     #[get(type(copy))]
     pub(crate) mesh3d_zen_loc: i32,
+    /// Lazily initialized quantized PBR + GPU skinning + mipmap streaming pipeline (`DirectGpuScenePass::PbrScene`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) pbr: Option<LinuxEglPbrResources>,
+}
+
+/// Resident Linux GLES3 mipmapped texture slot supporting incremental `glTexSubImage2D` and `GL_TEXTURE_BASE_LEVEL` streaming.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinuxResidentMipTexture {
+    /// GLES3 texture handle.
+    pub(crate) tex_id: u32,
+    /// Base `LOD0` width in texels.
+    pub(crate) base_width: u32,
+    /// Base `LOD0` height in texels.
+    pub(crate) base_height: u32,
+    /// Total allocated mipmap levels.
+    pub(crate) total_mips: u8,
+    /// Active `GL_TEXTURE_BASE_LEVEL` clamp (`0 = FullRes`, higher = mip-tail).
+    pub(crate) min_lod_clamp: u8,
+}
+
+/// Retained Linux EGL/GLES3 `DirectGpuScenePass::PbrScene` programs (backed by persistent `glProgramBinary` disk cache), VAO/VBO/EBO, RGBA32F data textures, and mipmap pool.
+#[derive(Debug, Default)]
+pub(crate) struct LinuxEglPbrResources {
+    /// Compiled/cached sky backdrop GLES3 program ID.
+    pub(crate) sky_program: u32,
+    /// Compiled/cached unified quantized PBR + skinning + morph GLES3 program ID.
+    pub(crate) scene_program: u32,
+    /// `u_camera_pos_exposure` location on `sky_program`.
+    pub(crate) sky_cam_loc: i32,
+    /// `u_sun_dir_fog` location on `sky_program`.
+    pub(crate) sky_sun_fog_loc: i32,
+    /// `u_sun_color_ambient` location on `sky_program`.
+    pub(crate) sky_sun_col_loc: i32,
+    /// `u_sky_horizon_tod` location on `sky_program`.
+    pub(crate) sky_hor_loc: i32,
+    /// `u_sky_zenith_agx` location on `sky_program`.
+    pub(crate) sky_zen_agx_loc: i32,
+    /// `u_view_proj` location on `scene_program`.
+    pub(crate) vp_loc: i32,
+    /// `u_camera_pos_exposure` location on `scene_program`.
+    pub(crate) cam_exp_loc: i32,
+    /// `u_sun_dir_fog` location on `scene_program`.
+    pub(crate) sun_fog_loc: i32,
+    /// `u_sun_color_ambient` location on `scene_program`.
+    pub(crate) sun_col_loc: i32,
+    /// `u_sky_horizon_tod` location on `scene_program`.
+    pub(crate) hor_loc: i32,
+    /// `u_sky_zenith_agx` location on `scene_program`.
+    pub(crate) zen_agx_loc: i32,
+    /// `u_ibl_sh[0]` location on `scene_program`.
+    pub(crate) ibl_sh_loc: i32,
+    /// `u_batch_params` location on `scene_program`.
+    pub(crate) batch_params_loc: i32,
+    /// `u_draw_offsets` location on `scene_program`.
+    pub(crate) draw_offsets_loc: i32,
+    /// `u_morph_weights[0]` location on `scene_program`.
+    pub(crate) morph_weights_loc: i32,
+    /// VAO binding quantized 24B verts, 16B skin verts, `u32` EBO, and 112B instanced transforms.
+    pub(crate) vao: u32,
+    /// Static 24-byte `QuantizedVertex3D` VBO.
+    pub(crate) vert_vbo: u32,
+    /// Allocated byte capacity of `vert_vbo`.
+    pub(crate) vert_cap: usize,
+    /// Static `u32` index EBO.
+    pub(crate) idx_ebo: u32,
+    /// Allocated byte capacity of `idx_ebo`.
+    pub(crate) idx_cap: usize,
+    /// Static 16-byte `QuantizedSkinVertex3D` VBO.
+    pub(crate) skin_vbo: u32,
+    /// Allocated byte capacity of `skin_vbo`.
+    pub(crate) skin_cap: usize,
+    /// Uploaded `GpuPbrMeshBuffer::revision`.
+    pub(crate) mesh_rev: u64,
+    /// Dynamic 112-byte `GpuPbrInstance3D` VBO.
+    pub(crate) inst_vbo: u32,
+    /// Allocated byte capacity of `inst_vbo`.
+    pub(crate) inst_cap: usize,
+    /// `RGBA32F` skeletal bone palette texture (`GL_TEXTURE5`).
+    pub(crate) bone_tex: u32,
+    /// `RGBA32F` Principled BSDF material data texture (`GL_TEXTURE6`).
+    pub(crate) mat_tex: u32,
+    /// `RGBA32F` packed local light data texture (`GL_TEXTURE7`).
+    pub(crate) light_tex: u32,
+    /// `RGBA32F` morph target delta data texture (`GL_TEXTURE8`).
+    pub(crate) morph_tex: u32,
+    /// 1x1 fallback white RGBA8 texture for unbound material texture slots.
+    pub(crate) dummy_white_tex: u32,
+    /// Resident mipmapped PBR texture pool keyed by `texture_slot`.
+    pub(crate) textures: HashMap<u32, LinuxResidentMipTexture>,
+    /// Reusable flat `f32` packing buffer for `RGBA32F` data texture uploads.
+    pub(crate) data_tex_scratch: Vec<f32>,
 }
 
 /// Live dynamic EGL + GLES3 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).

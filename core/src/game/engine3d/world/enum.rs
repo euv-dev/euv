@@ -16,6 +16,16 @@ pub enum CameraMode3D {
     CinematicDolly,
 }
 
+/// Selectable sculpted hero supercar bodywork and livery archetype for `World3D`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum HeroVehicleStyle {
+    /// Lamborghini Aventador SVJ V12 stealth-fighter angular wedge supercar.
+    #[default]
+    AventadorV12,
+    /// Ford Mustang Shelby GT500 Cobra fastback muscle supercar with twin Le Mans stripes.
+    ShelbyCobra,
+}
+
 /// Real-time incremental scene mutation received from Blender Live-Link without resetting camera or rebuilding unrelated meshes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlenderLiveDelta3D {

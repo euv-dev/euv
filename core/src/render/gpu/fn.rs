@@ -49,6 +49,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
+            scene_pbr_pipelines: [0; 5],
         };
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -78,6 +79,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
                 scene_depth_stencil_handle: 0,
                 dummy_r8_tex: 0,
                 dummy_rgba8_tex: 0,
+                scene_pbr_pipelines: [0; 5],
             }
         }
     }
@@ -106,6 +108,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
+            scene_pbr_pipelines: [0; 5],
         }
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -133,6 +136,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
+            scene_pbr_pipelines: [0; 5],
         }
     }
     #[cfg(target_arch = "wasm32")]
@@ -154,6 +158,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
+            scene_pbr_pipelines: [0; 5],
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
@@ -176,6 +181,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
+            scene_pbr_pipelines: [0; 5],
         }
     }
 }
@@ -878,6 +884,7 @@ fn metal_pipeline_cache_hash(device_name: &str) -> u64 {
         MSL_ENGINE3D_PBR_SHADER.as_bytes(),
         MSL_FLUID_OCEAN_SHADER.as_bytes(),
         MSL_GPU_SCENE_SHADER.as_bytes(),
+        MSL_PBR_SCENE_SHADER.as_bytes(),
     ]
     .iter()
     {
@@ -1316,6 +1323,242 @@ fn metal_create_depth_stencil_state(device: *mut c_void) -> usize {
     state as usize
 }
 
+/// Builds a `MTLDepthStencilState` (`Less`, depth writes disabled) for back-to-front alpha-blended PBR geometry.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+///
+/// # Returns
+///
+/// - `usize` - Retained `id<MTLDepthStencilState>` pointer, or `0` on failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_create_read_only_depth_stencil_state(device: *mut c_void) -> usize {
+    if device.is_null() {
+        return 0;
+    }
+    let cls: *mut c_void = mtl_cls_cstr(MTL_CLS_DEPTH_STENCIL_DESC);
+    if cls.is_null() {
+        return 0;
+    }
+    let alloc: *mut c_void = mtl_send_ptr0(cls, mtl_sel_cstr(MTL_SEL_ALLOC));
+    let desc: *mut c_void = mtl_send_ptr0(alloc, mtl_sel_cstr(MTL_SEL_INIT));
+    if desc.is_null() {
+        return 0;
+    }
+    mtl_send_void_usize(
+        desc,
+        mtl_sel_cstr(MTL_SEL_SET_DEPTH_COMPARE_FN),
+        MTL_COMPARE_FUNC_LESS,
+    );
+    mtl_send_void_bool(desc, mtl_sel_cstr(MTL_SEL_SET_DEPTH_WRITE_ENABLED), false);
+    let state: *mut c_void =
+        mtl_send_ptr1(device, mtl_sel_cstr(MTL_SEL_NEW_DEPTH_STENCIL_STATE), desc);
+    mtl_send_void0(desc, mtl_sel_cstr(MTL_SEL_RELEASE));
+    state as usize
+}
+
+/// Allocates a mipmapped `RGBA8Unorm` shader-read `MTLTexture` sized `(base_width, base_height)` for progressive mipmap streaming.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `u32` - Base `LOD0` width in texels.
+/// - `u32` - Base `LOD0` height in texels.
+///
+/// # Returns
+///
+/// - `(usize, u8)` - Tuple `(retained_mtl_texture_handle, allocated_mip_level_count)`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_create_mipmapped_rgba8_texture(
+    device: *mut c_void,
+    base_width: u32,
+    base_height: u32,
+) -> (usize, u8) {
+    if device.is_null() {
+        return (0, 0);
+    }
+    let cls_desc: *mut c_void = mtl_cls_cstr(MTL_CLS_TEX_DESC);
+    if cls_desc.is_null() {
+        return (0, 0);
+    }
+    let w: u32 = base_width.clamp(1, 8192);
+    let h: u32 = base_height.clamp(1, 8192);
+    let max_dim: u32 = w.max(h);
+    let mip_count: u8 = (32u32.saturating_sub(max_dim.leading_zeros())).min(14) as u8;
+    unsafe {
+        let send_desc: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            i8,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        let desc: *mut c_void = send_desc(
+            cls_desc,
+            mtl_sel_cstr(MTL_SEL_TEX_2D_DESC),
+            MTL_PIXEL_FORMAT_RGBA8_UNORM,
+            w as usize,
+            h as usize,
+            1,
+        );
+        if desc.is_null() {
+            return (0, 0);
+        }
+        mtl_send_void_usize(desc, mtl_sel_cstr(MTL_SEL_SET_USAGE), 1);
+        let tex: *mut c_void = mtl_send_ptr1(device, mtl_sel_cstr(MTL_SEL_NEW_TEXTURE), desc);
+        (tex as usize, mip_count.max(1))
+    }
+}
+
+/// Applies incremental `GpuTextureMipUpload` records onto resident mipmapped Metal textures via `replaceRegion` and updates zero-copy `minLodClamp` texture views.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `&mut MetalPbrSceneResources` - Resident PBR texture pool receiving mip uploads.
+/// - `&[GpuTextureMipUpload]` - Frame-budgeted incremental mipmap upload records.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_apply_pbr_mip_uploads(
+    device: *mut c_void,
+    pbr_res: &mut MetalPbrSceneResources,
+    uploads: &[GpuTextureMipUpload],
+) {
+    if device.is_null() || uploads.is_empty() {
+        return;
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    for up in uploads.iter() {
+        let mip: u8 = up.get_mip_level();
+        let shift: u32 = u32::from(mip.min(13));
+        let base_w: u32 = up
+            .get_width()
+            .max(1)
+            .checked_shl(shift)
+            .unwrap_or(8192)
+            .clamp(1, 8192);
+        let base_h: u32 = up
+            .get_height()
+            .max(1)
+            .checked_shl(shift)
+            .unwrap_or(8192)
+            .clamp(1, 8192);
+        let slot: u32 = up.get_texture_slot();
+        let needs_alloc: bool = match pbr_res.textures.get(&slot) {
+            Some(existing) => {
+                existing.tex_handle == 0
+                    || existing.base_width != base_w
+                    || existing.base_height != base_h
+            }
+            None => true,
+        };
+        if needs_alloc {
+            if let Some(old) = pbr_res.textures.remove(&slot) {
+                release_native_gpu_object(old.view_handle);
+                release_native_gpu_object(old.tex_handle);
+            }
+            let (tex_h, total_mips): (usize, u8) =
+                metal_create_mipmapped_rgba8_texture(device, base_w, base_h);
+            if tex_h == 0 {
+                continue;
+            }
+            let _: Option<MetalResidentMipTexture> = pbr_res.textures.insert(
+                slot,
+                MetalResidentMipTexture {
+                    tex_handle: tex_h,
+                    view_handle: 0,
+                    base_width: base_w,
+                    base_height: base_h,
+                    total_mips,
+                    min_lod_clamp: total_mips.saturating_sub(1),
+                },
+            );
+        }
+        let Some(entry) = pbr_res.textures.get_mut(&slot) else {
+            continue;
+        };
+        if mip >= entry.total_mips {
+            continue;
+        }
+        let mip_w: u32 = (entry.base_width >> shift).max(1);
+        let mip_h: u32 = (entry.base_height >> shift).max(1);
+        let expected_bytes: usize = (mip_w as usize)
+            .saturating_mul(mip_h as usize)
+            .saturating_mul(4);
+        let rgba8: &[u8] = up.get_rgba8().as_slice();
+        if rgba8.len() < expected_bytes {
+            continue;
+        }
+        let region: MtlRegion = MtlRegion {
+            origin: MtlOrigin { x: 0, y: 0, z: 0 },
+            size: MtlSize {
+                width: mip_w as usize,
+                height: mip_h as usize,
+                depth: 1,
+            },
+        };
+        unsafe {
+            let send_rep: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                MtlRegion,
+                usize,
+                *const c_void,
+                usize,
+            ) = transmute(objc_msgSend as *const c_void);
+            send_rep(
+                entry.tex_handle as *mut c_void,
+                sel.replace_region as *mut c_void,
+                region,
+                mip as usize,
+                rgba8.as_ptr().cast::<c_void>(),
+                (mip_w as usize).saturating_mul(4),
+            );
+        }
+        let next_clamp: u8 = up
+            .get_min_lod_clamp()
+            .min(mip)
+            .min(entry.total_mips.saturating_sub(1));
+        if entry.min_lod_clamp != next_clamp || (next_clamp > 0 && entry.view_handle == 0) {
+            release_native_gpu_object(entry.view_handle);
+            entry.view_handle = 0;
+            entry.min_lod_clamp = next_clamp;
+            if next_clamp > 0 {
+                let len_levels: usize =
+                    usize::from(entry.total_mips.saturating_sub(next_clamp)).max(1);
+                let level_range: MtlNsRange = MtlNsRange {
+                    location: next_clamp as usize,
+                    length: len_levels,
+                };
+                let slice_range: MtlNsRange = MtlNsRange {
+                    location: 0,
+                    length: 1,
+                };
+                let view_ptr: *mut c_void = unsafe {
+                    let send_view: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        MtlNsRange,
+                        MtlNsRange,
+                    ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+                    send_view(
+                        entry.tex_handle as *mut c_void,
+                        sel.new_texture_view as *mut c_void,
+                        MTL_PIXEL_FORMAT_RGBA8_UNORM,
+                        MTL_TEXTURE_TYPE_2D,
+                        level_range,
+                        slice_range,
+                    )
+                };
+                entry.view_handle = view_ptr as usize;
+            }
+        }
+    }
+}
+
 /// Allocates a private `Depth32Float` render-target `MTLTexture` sized `(width, height)`.
 ///
 /// # Arguments
@@ -1553,6 +1796,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_3d_sky_pipeline: 0,
                     scene_3d_mesh_pipeline: 0,
                     scene_depth_stencil: 0,
+                    scene_pbr_pipelines: [0; 5],
                     binary_archive_enabled: false,
                     binary_archive_hit: false,
                     ui_compile_us: 0,
@@ -1682,7 +1926,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_OCEAN_FRAG,
                         archive,
                         false,
-                        0,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
                     );
                 let (scene_boat_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1691,8 +1935,8 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_BOAT_VERT,
                         MTL_FN_SCENE_BOAT_FRAG,
                         archive,
-                        true,
-                        0,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
                     );
                 let (scene_3d_sky_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1717,7 +1961,66 @@ pub(crate) fn init_apple_metal_shared_cache(
                 if !scene_lib.is_null() {
                     mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
+                let mut pbr_scene_err: *mut c_void = null_mut();
+                let pbr_scene_lib: *mut c_void = send_lib(
+                    device,
+                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                    mtl_ns_string(MSL_PBR_SCENE_SHADER),
+                    null_mut(),
+                    &mut pbr_scene_err,
+                );
+                let (scene_pbr_sky_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                    device,
+                    pbr_scene_lib,
+                    MTL_FN_SCENE_PBR_SKY_VERT,
+                    MTL_FN_SCENE_PBR_SKY_FRAG,
+                    archive,
+                    false,
+                    MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                );
+                let (scene_pbr_opaque_pso, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        pbr_scene_lib,
+                        MTL_FN_SCENE_PBR_VERT,
+                        MTL_FN_SCENE_PBR_FRAG,
+                        archive,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                let (scene_pbr_skinned_pso, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        pbr_scene_lib,
+                        MTL_FN_SCENE_PBR_SKINNED_VERT,
+                        MTL_FN_SCENE_PBR_FRAG,
+                        archive,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                let (scene_pbr_alpha_pso, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        pbr_scene_lib,
+                        MTL_FN_SCENE_PBR_VERT,
+                        MTL_FN_SCENE_PBR_FRAG,
+                        archive,
+                        true,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                if !pbr_scene_lib.is_null() {
+                    mtl_send_void0(pbr_scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+                }
                 let scene_depth_stencil: usize = metal_create_depth_stencil_state(device);
+                let scene_depth_ro_stencil: usize =
+                    metal_create_read_only_depth_stencil_state(device);
+                let scene_pbr_pipelines: [usize; 5] = [
+                    scene_pbr_sky_pso,
+                    scene_pbr_opaque_pso,
+                    scene_pbr_skinned_pso,
+                    scene_pbr_alpha_pso,
+                    scene_depth_ro_stencil,
+                ];
                 if !archive.is_null() {
                     if !archive_existed
                         && !archive_url.is_null()
@@ -1767,6 +2070,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_3d_sky_pipeline,
                     scene_3d_mesh_pipeline,
                     scene_depth_stencil,
+                    scene_pbr_pipelines,
                     binary_archive_enabled: archive_enabled,
                     binary_archive_hit: archive_enabled && archive_existed,
                     ui_compile_us,
@@ -1813,6 +2117,13 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         scene_depth_stencil_handle: mtl_retain_handle(cached.scene_depth_stencil),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
         dummy_rgba8_tex: mtl_retain_handle(cached.dummy_rgba8_tex),
+        scene_pbr_pipelines: [
+            mtl_retain_handle(cached.scene_pbr_pipelines[0]),
+            mtl_retain_handle(cached.scene_pbr_pipelines[1]),
+            mtl_retain_handle(cached.scene_pbr_pipelines[2]),
+            mtl_retain_handle(cached.scene_pbr_pipelines[3]),
+            mtl_retain_handle(cached.scene_pbr_pipelines[4]),
+        ],
     }
 }
 
@@ -1867,6 +2178,9 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         set_clear_depth: mtl_sel_cstr(MTL_SEL_SET_CLEAR_DEPTH) as usize,
         set_depth_stencil_state: mtl_sel_cstr(MTL_SEL_SET_DEPTH_STENCIL_STATE) as usize,
         replace_region: mtl_sel_cstr(MTL_SEL_REPLACE_REGION) as usize,
+        set_fragment_buffer: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_BUFFER) as usize,
+        draw_indexed_instanced: mtl_sel_cstr(MTL_SEL_DRAW_INDEXED_INSTANCED) as usize,
+        new_texture_view: mtl_sel_cstr(MTL_SEL_NEW_TEXTURE_VIEW) as usize,
         commit: mtl_sel_cstr(MTL_SEL_COMMIT) as usize,
         release: mtl_sel_cstr(MTL_SEL_RELEASE) as usize,
     })
@@ -2133,6 +2447,7 @@ fn metal_submit_ring_frame(
         scene_boat_buffer_handles,
         scene_boat_capacities,
         pending_gpu_scene_pass,
+        pbr_scene_resources,
         ..
     } = driver;
     let frame_scene_pass: Option<DirectGpuScenePass> = pending_gpu_scene_pass.take();
@@ -2348,9 +2663,7 @@ fn metal_submit_ring_frame(
                             scene_boat_capacities[slot_idx],
                         ];
                         let maybe_scene_tex: Option<*mut c_void> = metal_encode_gpu_scene_pass(
-                            cmd_buf,
-                            pass_cls,
-                            device,
+                            [cmd_buf, pass_cls, device],
                             scene_pipelines,
                             (
                                 scene_color_texture_handle,
@@ -2359,6 +2672,7 @@ fn metal_submit_ring_frame(
                                 scene_texture_dims,
                             ),
                             (&mut scene_buf_handles, scene_3d_vertex_revision),
+                            (pbr_scene_resources, slot_idx, tex_rgba8),
                             scene_pass,
                         );
                         *scene_wake_texture_handle = scene_wake_texture_handles[slot_idx];
@@ -2817,31 +3131,30 @@ fn metal_encode_fullscreen_blur_pass(
     true
 }
 
-/// Encodes a hardware Metal offscreen `OceanFluid` or `World3d` scene pass into `scene_color_tex` on the active command buffer with zero CPU pixel rasterization.
+/// Encodes an inline offscreen hardware GPU `DirectGpuScenePass` (`OceanFluid`, `World3d`, or `PbrScene`) before UI compositing.
 ///
 /// # Arguments
 ///
-/// - `*mut c_void` - Active `id<MTLCommandBuffer>`.
-/// - `*mut c_void` - `MTLRenderPassDescriptor` class pointer.
-/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
-/// - `[*mut c_void; 5]` - Pipeline and depth handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil]`.
-/// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Resident texture handles `(color_tex, depth_tex, wake_tex, dims)`.
-/// - `(&mut [usize; 6], &mut u64)` - Resident vertex/instance/boat buffer handles, capacities, and mesh revision.
-/// - `&DirectGpuScenePass` - Hardware scene pass descriptor for this frame.
+/// - `[*mut c_void; 3]` - Active Metal handles `[cmd_buf, pass_cls, device]`.
+/// - `[*mut c_void; 5]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil]`.
+/// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Offscreen color, depth, wake textures, and dimensions.
+/// - `(&mut [usize; 6], &mut u64)` - Legacy `World3d`/boat vertex and instance buffers plus mesh revision.
+/// - `(&mut MetalPbrSceneResources, usize, *mut c_void)` - Resident `PbrScene` pipelines/buffers/mip pool, ring slot index, and fallback 1x1 RGBA8 texture.
+/// - `&DirectGpuScenePass` - Hardware scene pass payload to encode.
 ///
 /// # Returns
 ///
-/// - `Option<*mut c_void>` - Rendered `id<MTLTexture>` pointer ready to bind at UI slot `3`, or `None` on setup failure.
+/// - `Option<*mut c_void>` - Offscreen rendered color `MTLTexture` bound into UI compositor slot `3`, or `None` on setup failure.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn metal_encode_gpu_scene_pass(
-    cmd_buf: *mut c_void,
-    pass_cls: *mut c_void,
-    device: *mut c_void,
+    mtl_handles: [*mut c_void; 3],
     pipelines: [*mut c_void; 5],
     textures: (&mut usize, &mut usize, &mut usize, &mut (u32, u32)),
     buffers: (&mut [usize; 6], &mut u64),
+    pbr_ctx: (&mut MetalPbrSceneResources, usize, *mut c_void),
     scene_pass: &DirectGpuScenePass,
 ) -> Option<*mut c_void> {
+    let [cmd_buf, pass_cls, device]: [*mut c_void; 3] = mtl_handles;
     let (color_tex_h, depth_tex_h, wake_tex_h, tex_dims): (
         &mut usize,
         &mut usize,
@@ -2855,11 +3168,16 @@ fn metal_encode_gpu_scene_pass(
         DirectGpuScenePass::OceanFluid(ocean) => (
             ocean.get_target_width().clamp(64, 16384),
             ocean.get_target_height().clamp(64, 16384),
-            false,
+            true,
         ),
         DirectGpuScenePass::World3d(world) => (
             world.get_target_width().clamp(64, 16384),
             world.get_target_height().clamp(64, 16384),
+            true,
+        ),
+        DirectGpuScenePass::PbrScene(pbr) => (
+            pbr.get_target_width().clamp(64, 16384),
+            pbr.get_target_height().clamp(64, 16384),
             true,
         ),
     };
@@ -3058,6 +3376,7 @@ fn metal_encode_gpu_scene_pass(
                 }
             }
             let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+            let depth_state: *mut c_void = pipelines[4];
             if !boat_pso.is_null() && !boat_verts.is_empty() {
                 let boat_bytes: &[u8] = unsafe {
                     from_raw_parts(boat_verts.as_ptr().cast::<u8>(), size_of_val(boat_verts))
@@ -3066,6 +3385,13 @@ fn metal_encode_gpu_scene_pass(
                     metal_ensure_and_upload_shared_buffer(device, boat_buf_h, boat_cap, boat_bytes);
                 if !boat_buf.is_null() {
                     mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, boat_pso);
+                    if !depth_state.is_null() {
+                        mtl_send_void_ptr1(
+                            encoder,
+                            sel.set_depth_stencil_state as *mut c_void,
+                            depth_state,
+                        );
+                    }
                     unsafe {
                         let send_vbuf: unsafe extern "C" fn(
                             *mut c_void,
@@ -3241,6 +3567,432 @@ fn metal_encode_gpu_scene_pass(
                                 batch.get_vertex_start() as usize,
                                 batch.get_vertex_count() as usize,
                                 batch.get_instance_count() as usize,
+                                batch.get_instance_start() as usize,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        DirectGpuScenePass::PbrScene(pbr) => {
+            let (pbr_res, ring_slot, fallback_tex): (
+                &mut MetalPbrSceneResources,
+                usize,
+                *mut c_void,
+            ) = pbr_ctx;
+            let ring_idx: usize = ring_slot % GPU_DRIVER_RING_SLOTS;
+            metal_apply_pbr_mip_uploads(device, pbr_res, pbr.get_texture_uploads().as_slice());
+            let sky_pso: *mut c_void = pbr_res.pipelines[0] as *mut c_void;
+            let opaque_pso: *mut c_void = pbr_res.pipelines[1] as *mut c_void;
+            let skinned_pso: *mut c_void = pbr_res.pipelines[2] as *mut c_void;
+            let alpha_pso: *mut c_void = pbr_res.pipelines[3] as *mut c_void;
+            let depth_write_state: *mut c_void = pipelines[4];
+            let depth_ro_state: *mut c_void = pbr_res.pipelines[4] as *mut c_void;
+            let base_uniform: PbrSceneUniformBlock =
+                build_pbr_scene_uniform_block(pbr, 0, 0, [0, 0, 0, 0]);
+            if !sky_pso.is_null() {
+                mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, sky_pso);
+                if !depth_ro_state.is_null() {
+                    mtl_send_void_ptr1(
+                        encoder,
+                        sel.set_depth_stencil_state as *mut c_void,
+                        depth_ro_state,
+                    );
+                }
+                unsafe {
+                    let send_fbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_draw: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_fbytes(
+                        encoder,
+                        sel.set_fragment_bytes as *mut c_void,
+                        (&base_uniform as *const PbrSceneUniformBlock).cast::<c_void>(),
+                        size_of::<PbrSceneUniformBlock>(),
+                        0,
+                    );
+                    send_draw(
+                        encoder,
+                        sel.draw_primitives_instanced as *mut c_void,
+                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                        0,
+                        3,
+                        1,
+                        0,
+                    );
+                }
+            }
+            let mesh_buf: &GpuPbrMeshBuffer = pbr.get_mesh_buffer();
+            let q_verts: &[QuantizedVertex3D] = mesh_buf.get_vertices().as_slice();
+            let q_indices: &[u32] = mesh_buf.get_indices().as_slice();
+            let insts: &[GpuPbrInstance3D] = pbr.get_instances().as_slice();
+            let batches: &[GpuPbrDrawBatch] = pbr.get_draw_batches().as_slice();
+            if !opaque_pso.is_null()
+                && !q_verts.is_empty()
+                && !q_indices.is_empty()
+                && !insts.is_empty()
+                && !batches.is_empty()
+            {
+                let rev: u64 = mesh_buf.get_revision();
+                if pbr_res.vert_buf == 0 || pbr_res.idx_buf == 0 || pbr_res.mesh_rev != rev {
+                    let vbytes: &[u8] = unsafe {
+                        from_raw_parts(q_verts.as_ptr().cast::<u8>(), size_of_val(q_verts))
+                    };
+                    let ibytes: &[u8] = unsafe {
+                        from_raw_parts(q_indices.as_ptr().cast::<u8>(), size_of_val(q_indices))
+                    };
+                    let vb_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                        device,
+                        &mut pbr_res.vert_buf,
+                        &mut pbr_res.vert_cap,
+                        vbytes,
+                    );
+                    let ib_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                        device,
+                        &mut pbr_res.idx_buf,
+                        &mut pbr_res.idx_cap,
+                        ibytes,
+                    );
+                    let skin_slice: &[QuantizedSkinVertex3D] =
+                        mesh_buf.get_skin_vertices().as_slice();
+                    if !skin_slice.is_empty() {
+                        let sbytes: &[u8] = unsafe {
+                            from_raw_parts(
+                                skin_slice.as_ptr().cast::<u8>(),
+                                size_of_val(skin_slice),
+                            )
+                        };
+                        let _: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                            device,
+                            &mut pbr_res.skin_buf,
+                            &mut pbr_res.skin_cap,
+                            sbytes,
+                        );
+                    }
+                    let morph_slice: &[[f32; 4]] = mesh_buf.get_morph_deltas().as_slice();
+                    if !morph_slice.is_empty() {
+                        let mbytes: &[u8] = unsafe {
+                            from_raw_parts(
+                                morph_slice.as_ptr().cast::<u8>(),
+                                size_of_val(morph_slice),
+                            )
+                        };
+                        let _: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                            device,
+                            &mut pbr_res.morph_delta_buf,
+                            &mut pbr_res.morph_delta_cap,
+                            mbytes,
+                        );
+                    }
+                    if !vb_ptr.is_null() && !ib_ptr.is_null() {
+                        pbr_res.mesh_rev = rev;
+                    }
+                }
+                let inst_bytes: &[u8] =
+                    unsafe { from_raw_parts(insts.as_ptr().cast::<u8>(), size_of_val(insts)) };
+                let inst_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                    device,
+                    &mut pbr_res.inst_bufs[ring_idx],
+                    &mut pbr_res.inst_caps[ring_idx],
+                    inst_bytes,
+                );
+                let default_mat: [GpuMaterialData3D; 1] = [GpuMaterialData3D::default()];
+                let mats_slice: &[GpuMaterialData3D] = if pbr.get_materials().is_empty() {
+                    &default_mat
+                } else {
+                    pbr.get_materials().as_slice()
+                };
+                let mat_bytes: &[u8] = unsafe {
+                    from_raw_parts(mats_slice.as_ptr().cast::<u8>(), size_of_val(mats_slice))
+                };
+                let mat_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                    device,
+                    &mut pbr_res.mat_bufs[ring_idx],
+                    &mut pbr_res.mat_caps[ring_idx],
+                    mat_bytes,
+                );
+                let default_bone: [[f32; 16]; 1] = [Mat4::identity().get_elements()];
+                let bones_slice: &[[f32; 16]] = if pbr.get_bone_matrices().is_empty() {
+                    &default_bone
+                } else {
+                    pbr.get_bone_matrices().as_slice()
+                };
+                let bone_bytes: &[u8] = unsafe {
+                    from_raw_parts(bones_slice.as_ptr().cast::<u8>(), size_of_val(bones_slice))
+                };
+                let bone_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                    device,
+                    &mut pbr_res.bone_bufs[ring_idx],
+                    &mut pbr_res.bone_caps[ring_idx],
+                    bone_bytes,
+                );
+                let default_mw: [f32; 4] = [0.0; 4];
+                let mw_slice: &[f32] = if pbr.get_morph_weights().is_empty() {
+                    &default_mw
+                } else {
+                    pbr.get_morph_weights().as_slice()
+                };
+                let mw_bytes: &[u8] = unsafe {
+                    from_raw_parts(mw_slice.as_ptr().cast::<u8>(), size_of_val(mw_slice))
+                };
+                let mw_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                    device,
+                    &mut pbr_res.morph_w_bufs[ring_idx],
+                    &mut pbr_res.morph_w_caps[ring_idx],
+                    mw_bytes,
+                );
+                let default_light: [GpuPackedLocalLight; 1] = [GpuPackedLocalLight::default()];
+                let lights_slice: &[GpuPackedLocalLight] = if pbr.get_local_lights().is_empty() {
+                    &default_light
+                } else {
+                    pbr.get_local_lights().as_slice()
+                };
+                let light_bytes: &[u8] = unsafe {
+                    from_raw_parts(
+                        lights_slice.as_ptr().cast::<u8>(),
+                        size_of_val(lights_slice),
+                    )
+                };
+                let light_ptr: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                    device,
+                    &mut pbr_res.light_bufs[ring_idx],
+                    &mut pbr_res.light_caps[ring_idx],
+                    light_bytes,
+                );
+                let vbuf: *mut c_void = pbr_res.vert_buf as *mut c_void;
+                let ibuf: *mut c_void = pbr_res.idx_buf as *mut c_void;
+                let sbuf: *mut c_void = if pbr_res.skin_buf != 0 {
+                    pbr_res.skin_buf as *mut c_void
+                } else {
+                    inst_ptr
+                };
+                let mdbuf: *mut c_void = if pbr_res.morph_delta_buf != 0 {
+                    pbr_res.morph_delta_buf as *mut c_void
+                } else {
+                    bone_ptr
+                };
+                if !vbuf.is_null()
+                    && !ibuf.is_null()
+                    && !inst_ptr.is_null()
+                    && !mat_ptr.is_null()
+                    && !bone_ptr.is_null()
+                    && !mw_ptr.is_null()
+                    && !light_ptr.is_null()
+                {
+                    let morph_stride: u32 = if !mesh_buf.get_morph_deltas().is_empty() {
+                        q_verts.len() as u32
+                    } else {
+                        0
+                    };
+                    let mut bound_pso: *mut c_void = null_mut();
+                    let mut bound_depth: *mut c_void = null_mut();
+                    unsafe {
+                        let send_vbytes: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *const c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_fbytes: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *const c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_vbuf: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_fbuf: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_ftex: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_draw_idx: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                            usize,
+                            *mut c_void,
+                            usize,
+                            usize,
+                            isize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, vbuf, 0, 1);
+                        send_vbuf(
+                            encoder,
+                            sel.set_vertex_buffer as *mut c_void,
+                            inst_ptr,
+                            0,
+                            2,
+                        );
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, sbuf, 0, 3);
+                        send_vbuf(
+                            encoder,
+                            sel.set_vertex_buffer as *mut c_void,
+                            bone_ptr,
+                            0,
+                            4,
+                        );
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, mdbuf, 0, 5);
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, mw_ptr, 0, 6);
+                        send_fbuf(
+                            encoder,
+                            sel.set_fragment_buffer as *mut c_void,
+                            mat_ptr,
+                            0,
+                            1,
+                        );
+                        send_fbuf(
+                            encoder,
+                            sel.set_fragment_buffer as *mut c_void,
+                            light_ptr,
+                            0,
+                            2,
+                        );
+                        for batch in batches.iter() {
+                            if batch.get_index_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            let target_pso: *mut c_void = match batch.get_pso_variant() {
+                                PBR_PSO_VARIANT_SKINNED if !skinned_pso.is_null() => skinned_pso,
+                                PBR_PSO_VARIANT_ALPHA_BLEND if !alpha_pso.is_null() => alpha_pso,
+                                _ => opaque_pso,
+                            };
+                            if target_pso != bound_pso {
+                                mtl_send_void_ptr1(
+                                    encoder,
+                                    sel.set_pipeline_state as *mut c_void,
+                                    target_pso,
+                                );
+                                bound_pso = target_pso;
+                            }
+                            let target_depth: *mut c_void = if batch.get_pso_variant()
+                                == PBR_PSO_VARIANT_ALPHA_BLEND
+                                && !depth_ro_state.is_null()
+                            {
+                                depth_ro_state
+                            } else {
+                                depth_write_state
+                            };
+                            if !target_depth.is_null() && target_depth != bound_depth {
+                                mtl_send_void_ptr1(
+                                    encoder,
+                                    sel.set_depth_stencil_state as *mut c_void,
+                                    target_depth,
+                                );
+                                bound_depth = target_depth;
+                            }
+                            let mat_idx: u32 = batch
+                                .get_material_index()
+                                .min(mats_slice.len().saturating_sub(1) as u32);
+                            let mat_ref: &GpuMaterialData3D = &mats_slice[mat_idx as usize];
+                            let tex_slots: [u32; 5] = [
+                                mat_ref.get_tex_indices_a()[0],
+                                mat_ref.get_tex_indices_a()[1],
+                                mat_ref.get_tex_indices_a()[2],
+                                mat_ref.get_tex_indices_a()[3],
+                                mat_ref.get_tex_indices_b()[0],
+                            ];
+                            let mut tex_mask: u32 = 0;
+                            let mut mip_tier: u32 = 3;
+                            for (unit, &slot_id) in tex_slots.iter().enumerate() {
+                                let bound_tex: *mut c_void = if slot_id != GPU_MATERIAL_NO_TEXTURE
+                                    && let Some(res_tex) = pbr_res.textures.get(&slot_id)
+                                    && res_tex.tex_handle != 0
+                                {
+                                    tex_mask |= 1u32 << unit;
+                                    if unit == 0 {
+                                        mip_tier = if res_tex.min_lod_clamp == 0 {
+                                            0
+                                        } else if res_tex.min_lod_clamp <= 2 {
+                                            1
+                                        } else {
+                                            2
+                                        };
+                                    }
+                                    if res_tex.view_handle != 0 {
+                                        res_tex.view_handle as *mut c_void
+                                    } else {
+                                        res_tex.tex_handle as *mut c_void
+                                    }
+                                } else {
+                                    fallback_tex
+                                };
+                                send_ftex(
+                                    encoder,
+                                    sel.set_fragment_texture as *mut c_void,
+                                    bound_tex,
+                                    unit,
+                                );
+                            }
+                            let lod_mip_mask: u32 = u32::from(batch.get_lod_level() & 3)
+                                | ((mip_tier & 255) << 8)
+                                | ((tex_mask & 31) << 16);
+                            let uniform: PbrSceneUniformBlock = build_pbr_scene_uniform_block(
+                                pbr,
+                                lod_mip_mask,
+                                mat_idx,
+                                [
+                                    batch.get_base_vertex(),
+                                    batch.get_instance_start(),
+                                    morph_stride,
+                                    batch.get_index_start(),
+                                ],
+                            );
+                            send_vbytes(
+                                encoder,
+                                sel.set_vertex_bytes as *mut c_void,
+                                (&uniform as *const PbrSceneUniformBlock).cast::<c_void>(),
+                                size_of::<PbrSceneUniformBlock>(),
+                                0,
+                            );
+                            send_fbytes(
+                                encoder,
+                                sel.set_fragment_bytes as *mut c_void,
+                                (&uniform as *const PbrSceneUniformBlock).cast::<c_void>(),
+                                size_of::<PbrSceneUniformBlock>(),
+                                0,
+                            );
+                            let idx_byte_offset: usize =
+                                (batch.get_index_start() as usize).saturating_mul(size_of::<u32>());
+                            send_draw_idx(
+                                encoder,
+                                sel.draw_indexed_instanced as *mut c_void,
+                                MTL_PRIMITIVE_TYPE_TRIANGLE,
+                                batch.get_index_count() as usize,
+                                MTL_INDEX_TYPE_UINT32,
+                                ibuf,
+                                idx_byte_offset,
+                                batch.get_instance_count() as usize,
+                                batch.get_base_vertex() as isize,
                                 batch.get_instance_start() as usize,
                             );
                         }
@@ -5233,6 +5985,9 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
     let hardware_gpu: bool = probed.adapter.get_hardware_verified();
     let hw_shader_ok: bool = probed.adapter.get_shader_compiled();
     let has_compiled_pso: bool = probed.device_handle != 0 && probed.pipeline_handle != 0;
+    for handle in probed.scene_pbr_pipelines.iter() {
+        release_native_gpu_object(*handle);
+    }
     release_native_gpu_object(probed.dummy_r8_tex);
     release_native_gpu_object(probed.dummy_rgba8_tex);
     release_native_gpu_object(probed.ocean_pipeline_handle);

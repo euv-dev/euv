@@ -67,11 +67,14 @@ pub(crate) const ROUTE_TAG_GAME: &str = "2D";
 pub(crate) const ROUTE_SUMMARY_GAME: &str = "2D physics arena & sprites";
 pub(crate) const ROUTE_TAG_GAME_3D: &str = "3D";
 pub(crate) const ROUTE_SUMMARY_GAME_3D: &str = "BVH path-traced open world";
+pub(crate) const ROUTE_TAG_BLENDER: &str = "BL";
+pub(crate) const ROUTE_SUMMARY_BLENDER: &str =
+    "Pure-Rust .blend/.glb PBR & 1,024-tex .euvpak streaming";
 pub(crate) const ROUTE_TAG_WATER: &str = "H2";
 pub(crate) const ROUTE_SUMMARY_WATER: &str = "SI PBF liquid water, 6-DOF gyro & fullscreen";
 pub(crate) const ROUTE_TAG_STRESS: &str = "ST";
 pub(crate) const ROUTE_SUMMARY_STRESS: &str = "240/360/480Hz stress benchmarks";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 23] = [
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 24] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -260,6 +263,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 23] = [
         tag: ROUTE_TAG_GAME_3D,
         summary: ROUTE_SUMMARY_GAME_3D,
         mount: mount_game3d_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_BLENDER,
+        label: NAV_LABEL_BLENDER,
+        title: NAV_TITLE_BLENDER,
+        section: NAV_SEC_ENGINES,
+        tag: ROUTE_TAG_BLENDER,
+        summary: ROUTE_SUMMARY_BLENDER,
+        mount: mount_blender_studio_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_WATER,

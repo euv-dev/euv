@@ -11,7 +11,6 @@ use super::*;
 ///
 /// - `NodeId` - Mounted appearance card node.
 pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let palette: ThemePalette = tokens.get_palette();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let initial_mode_idx: usize = match mode_sig.get_untracked() {
@@ -20,6 +19,21 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
     };
     let mode_sel_sig: Signal<usize> = Signal::new(initial_mode_idx);
     let (mode_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let live_mode: ThemeMode = mode_sig.get();
+            let cur_sel: usize = mode_sel_sig.get_untracked();
+            if cur_sel == 2 {
+                let sys_mode: ThemeMode = use_system_theme().get_untracked();
+                if live_mode == sys_mode {
+                    return;
+                }
+            }
+            let target_sel: usize = match live_mode {
+                ThemeMode::Light => 0,
+                ThemeMode::Dark => 1,
+            };
+            let _: bool = mode_sel_sig.set_if_changed(target_sel);
+        });
         Effect::new(move || {
             let sel: usize = mode_sel_sig.get();
             if sel == 0 {
@@ -46,6 +60,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
     };
     let scheme_open_sig: Signal<bool> = Signal::new(false);
     let scheme_hov_sig: Signal<Option<usize>> = Signal::new(None);
+    let trigger_hov_sig: Signal<bool> = Signal::new(false);
+    let trigger_press_sig: Signal<bool> = Signal::new(false);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let init_g: ThemeGeometry = init_tok.get_geometry();
@@ -54,11 +70,32 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
     let on_toggle_scheme_select = move |_: &UiEvent| {
         let _: bool = scheme_open_sig.set(!scheme_open_sig.get_untracked());
     };
+    let on_trigger_enter = move |_: &UiEvent| {
+        let _: bool = trigger_hov_sig.set_if_changed(true);
+    };
+    let on_trigger_leave = move |_: &UiEvent| {
+        let _: bool = trigger_hov_sig.set_if_changed(false);
+        let _: bool = trigger_press_sig.set_if_changed(false);
+    };
+    let on_trigger_down = move |_: &UiEvent| {
+        let _: bool = trigger_press_sig.set_if_changed(true);
+    };
+    let on_trigger_up = move |_: &UiEvent| {
+        let _: bool = trigger_press_sig.set_if_changed(false);
+    };
     let trigger_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
-        let bg_s: SurfaceColors = live_p.surface(SurfaceRole::Background);
+        let is_hov: bool = trigger_hov_sig.get();
+        let is_press: bool = trigger_press_sig.get();
+        let surface: SurfaceColors =
+            live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
+        let trig_bg: Color = if is_hov || is_press {
+            surface.get_bg()
+        } else {
+            live_p.get_background()
+        };
         style! {
             FlexDirection::Row
             Width(Length::Percent(100.0))
@@ -67,8 +104,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             JustifyContent::SpaceBetween
             AlignItems::Center
             Gap(SPACE_SM)
-            Background(bg_s.get_bg())
-            Border::new(live_g.get_border_width(), bg_s.get_border())
+            Background(trig_bg)
+            Border::new(live_g.get_border_width(), surface.get_border())
             Radius(live_g.get_radius_md())
             Overflow::Hidden
             CursorIcon::Pointer
@@ -147,13 +184,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 let live_p: ThemePalette = live.get_palette();
                 let active: bool = scheme_sig.get() == scheme;
                 let hovered: bool = scheme_hov_sig.get() == Some(idx);
-                let bg: Color = if active {
-                    live_p.surface(SurfaceRole::Primary).get_bg()
-                } else if hovered {
-                    live_p.surface(SurfaceRole::Accent).get_bg()
-                } else {
-                    COLOR_TRANSPARENT
-                };
+                let opt_surface: SurfaceColors =
+                    live_p.interaction_colors(InteractionRole::OptionItem, active, hovered, false);
                 style! {
                     FlexDirection::Row
                     Width(Length::Percent(100.0))
@@ -162,7 +194,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     AlignItems::Center
                     Gap(SPACE_SM)
                     Overflow::Hidden
-                    Background(bg)
+                    Background(opt_surface.get_bg())
                     Radius(item_r)
                     CursorIcon::Pointer
                 }
@@ -192,14 +224,8 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             let lbl_style = move || -> Style {
                 let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
                 let active: bool = scheme_sig.get() == scheme;
-                let hovered: bool = scheme_hov_sig.get() == Some(idx);
-                let fg: Color = if active {
-                    live_p.surface(SurfaceRole::Primary).get_fg()
-                } else if hovered {
-                    live_p.surface(SurfaceRole::Accent).get_fg()
-                } else {
-                    live_p.surface(SurfaceRole::Card).get_fg()
-                };
+                let opt_surface: SurfaceColors =
+                    live_p.interaction_colors(InteractionRole::OptionItem, active, false, false);
                 style! {
                     FlexGrow(1.0)
                     FlexShrink(1.0)
@@ -210,7 +236,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     } else {
                         FontWeight::Normal
                     }
-                    TextColor(fg)
+                    TextColor(opt_surface.get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
@@ -283,6 +309,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         }
     };
     let mut scheme_select_trigger: NodeId = NodeId::default();
+    let mut select_chevron_canvas: NodeId = NodeId::default();
     let column_ninth_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_XS)
@@ -315,6 +342,10 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                 bind_style: trigger_style
                 role: A11yRole::Button
                 a11y_label: SETTINGS_SCHEME_SELECT_A11Y.to_string()
+                on_pointer_enter: on_trigger_enter
+                on_pointer_leave: on_trigger_leave
+                on_pointer_down: on_trigger_down
+                on_pointer_up: on_trigger_up
                 on_click: on_toggle_scheme_select
                 row {
                     style: row_secondary_style
@@ -327,6 +358,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
                     }
                 }
                 canvas {
+                    node_ref: select_chevron_canvas
                     style: canvas_style
                     caching: CanvasCaching::RetainedStatic
                     painter: paint_select_chevron
@@ -353,9 +385,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         );
         Effect::new(move || {
             let _: DesignScheme = scheme_sig.get();
+            let _: ThemeMode = mode_sig.get();
             let _: ThemeTokens = use_live_tokens(tokens);
             sc_chk.with_write(
                 |tree: &mut SceneTree| {
+                    tree.mark_dirty(select_chevron_canvas, DIRTY_PAINT);
                     for &cid in scheme_check_canvases.iter() {
                         tree.mark_dirty(cid, DIRTY_PAINT);
                     }
@@ -417,16 +451,22 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
     };
-    let text_fourteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.5)
-        FontWeight::SemiBold
-        TextColor(palette.get_foreground())
+    let section_heading_style = move || -> Style {
+        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(13.5)
+            FontWeight::SemiBold
+            TextColor(live_p.surface(SurfaceRole::Card).get_fg())
+        }
     };
-    let text_fifteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        TextColor(palette.get_muted_foreground())
+    let section_sub_style = move || -> Style {
+        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        style! {
+            Width(Length::Percent(100.0))
+            FontSize(12.0)
+            TextColor(live_p.get_muted_foreground())
+        }
     };
     let row_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -441,11 +481,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
-                    style: text_fourteenth_style
+                    bind_style: section_heading_style
                     { SETTINGS_MODE_HEADING }
                 }
                 text {
-                    style: text_fifteenth_style
+                    bind_style: section_sub_style
                     { SETTINGS_MODE_SUB }
                 }
                 { mode_segmented_node }
@@ -453,11 +493,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
-                    style: text_fourteenth_style
+                    bind_style: section_heading_style
                     { SETTINGS_SCHEME_HEADING }
                 }
                 text {
-                    style: text_fifteenth_style
+                    bind_style: section_sub_style
                     { SETTINGS_SCHEME_SUB }
                 }
                 { scheme_dropdown_node }
@@ -465,11 +505,11 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             column {
                 style: column_eighth_style
                 text {
-                    style: text_fourteenth_style
+                    bind_style: section_heading_style
                     { SETTINGS_CONTRAST_TITLE }
                 }
                 text {
-                    style: text_fifteenth_style
+                    bind_style: section_sub_style
                     { SETTINGS_CONTRAST_SUB }
                 }
                 view {

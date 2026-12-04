@@ -478,6 +478,11 @@ fn section_kind_label(kind: Euv3dSectionKind) -> &'static str {
         Euv3dSectionKind::BvhTriangles => SECTION_LABEL_BVH_TRIANGLES,
         Euv3dSectionKind::AnimationsBlob => SECTION_LABEL_ANIMATIONS,
         Euv3dSectionKind::TexturesBlob => SECTION_LABEL_TEXTURES,
+        Euv3dSectionKind::QuantizedVertices => SECTION_LABEL_QUANTIZED_VERTICES,
+        Euv3dSectionKind::QuantizedSkinInfluences => SECTION_LABEL_QUANTIZED_SKINS,
+        Euv3dSectionKind::QuantizedMeshlets => SECTION_LABEL_QUANTIZED_MESHLETS,
+        Euv3dSectionKind::TextureMipTails => SECTION_LABEL_TEXTURE_MIP_TAILS,
+        Euv3dSectionKind::TextureMipHigh => SECTION_LABEL_TEXTURE_MIP_HIGH,
     }
 }
 
@@ -589,12 +594,15 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
         BlenderAssetFormat::Blend => {
             let native: BlendInspectionReport = inspect_blend_bytes(&bytes)
                 .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+            let scene_summary: Option<BlenderSceneSummary> = parse_blend_bytes(&bytes)
+                .ok()
+                .map(|parsed: ImportedScene3D| BlenderSceneSummary::from_imported_scene(&parsed));
             Ok(BlenderInspectReport {
                 path: path.display().to_string(),
                 format,
                 file_bytes,
                 blend: Some(BlenderNativeBlendSummary::from_blend_report(&native)),
-                scene: None,
+                scene: scene_summary,
                 euv3d: None,
             })
         }
@@ -618,7 +626,7 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
         BlenderAssetFormat::Euv3d => {
             let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&bytes)
                 .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-            let decoded: BakedAssetBundle3D = Euv3dPackage::decode_bytes(&bytes)
+            let decoded: BakedAssetBundle3D = Euv3dPackage::decode_any_bytes(&bytes)
                 .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
             let header: Euv3dHeader = view.get_header();
             let sections: Vec<BlenderEuv3dSectionSummary> = view
@@ -637,7 +645,10 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
                 })
                 .collect();
             let has_bvh4: bool = view.section_entry(Euv3dSectionKind::Bvh4Nodes).is_some();
-            let has_meshlets: bool = view.section_entry(Euv3dSectionKind::Meshlets).is_some();
+            let has_meshlets: bool = view.section_entry(Euv3dSectionKind::Meshlets).is_some()
+                || view
+                    .section_entry(Euv3dSectionKind::QuantizedMeshlets)
+                    .is_some();
             let max_lod_levels: usize = decoded
                 .get_lod_chains()
                 .iter()
@@ -834,13 +845,15 @@ pub fn export_blend_file_to_glb(
 /// # Arguments
 ///
 /// - `&Path` - Source 3D asset path.
-/// - `Option<&Path>` - Optional explicit Blender binary override for `.blend` files.
+/// - `bool` - Whether to invoke headless Blender CLI instead of the default pure-Rust `.blend` parser.
+/// - `Option<&Path>` - Optional explicit Blender binary override when `use_blender_cli` is `true`.
 ///
 /// # Returns
 ///
-/// - `io::Result<(BlenderAssetFormat, ImportedScene3D, Vec<String>, u64)>` - Format, imported scene, optional Blender argv, and input size in bytes.
+/// - `io::Result<(BlenderAssetFormat, ImportedScene3D, Vec<String>, u64)>` - Format, imported scene, execution command metadata, and input size in bytes.
 fn load_scene_for_pipeline(
     input: &Path,
+    use_blender_cli: bool,
     explicit_blender_bin: Option<&Path>,
 ) -> io::Result<(BlenderAssetFormat, ImportedScene3D, Vec<String>, u64)> {
     if !input.is_file() {
@@ -854,18 +867,28 @@ fn load_scene_for_pipeline(
     let format: BlenderAssetFormat = detect_blender_asset_format(input, &raw_bytes)?;
     match format {
         BlenderAssetFormat::Blend => {
-            let seq: u64 = BLENDER_TMP_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_glb: PathBuf = env::temp_dir().join(format!(
-                "euv_blender_stage_{}_{seq}.{BLENDER_EXT_GLB}",
-                process::id()
-            ));
-            let argv: Vec<String> =
-                export_blend_file_to_glb(input, &tmp_glb, explicit_blender_bin)?;
-            let glb_bytes: Vec<u8> = fs::read(&tmp_glb)?;
-            let _: io::Result<()> = fs::remove_file(&tmp_glb);
-            let scene: ImportedScene3D = parse_gltf_or_glb_bytes(&glb_bytes, None)
-                .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-            Ok((format, scene, argv, input_bytes))
+            if use_blender_cli {
+                let seq: u64 = BLENDER_TMP_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp_glb: PathBuf = env::temp_dir().join(format!(
+                    "euv_blender_stage_{}_{seq}.{BLENDER_EXT_GLB}",
+                    process::id()
+                ));
+                let argv: Vec<String> =
+                    export_blend_file_to_glb(input, &tmp_glb, explicit_blender_bin)?;
+                let glb_bytes: Vec<u8> = fs::read(&tmp_glb)?;
+                let _: io::Result<()> = fs::remove_file(&tmp_glb);
+                let scene: ImportedScene3D = parse_gltf_or_glb_bytes(&glb_bytes, None)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                Ok((format, scene, argv, input_bytes))
+            } else {
+                let scene: ImportedScene3D = parse_blend_bytes(&raw_bytes)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                let native_cmd: Vec<String> = vec![
+                    BLENDER_NATIVE_PLAN_CMD.to_string(),
+                    input.display().to_string(),
+                ];
+                Ok((format, scene, native_cmd, input_bytes))
+            }
         }
         BlenderAssetFormat::Glb | BlenderAssetFormat::Gltf => {
             let base_dir: PathBuf = input
@@ -882,7 +905,7 @@ fn load_scene_for_pipeline(
             Ok((format, scene, Vec::new(), input_bytes))
         }
         BlenderAssetFormat::Euv3d => {
-            let decoded: BakedAssetBundle3D = Euv3dPackage::decode_bytes(&raw_bytes)
+            let decoded: BakedAssetBundle3D = Euv3dPackage::decode_any_bytes(&raw_bytes)
                 .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
             Ok((format, decoded.get_scene().clone(), Vec::new(), input_bytes))
         }
@@ -902,11 +925,48 @@ fn sanitize_scene_for_euv3d_bake(scene: &mut ImportedScene3D) {
     }
 }
 
+/// Builds a planned execution command vector for a `.blend` input respecting `--use-blender-cli`.
+///
+/// # Arguments
+///
+/// - `&Path` - Source `.blend` path.
+/// - `&Path` - Planned `.glb` destination path when headless CLI fallback is enabled.
+/// - `bool` - Whether `--use-blender-cli` is enabled.
+/// - `Option<&Path>` - Optional explicit Blender binary path.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Native pure-Rust plan vector or headless Blender CLI argv.
+#[must_use]
+fn planned_blend_command(
+    input: &Path,
+    planned_glb: &Path,
+    use_blender_cli: bool,
+    explicit_blender_bin: Option<&Path>,
+) -> Vec<String> {
+    if use_blender_cli {
+        let bin_ref: PathBuf = resolve_blender_binary(explicit_blender_bin)
+            .0
+            .unwrap_or_else(|| PathBuf::from(BLENDER_BIN_UNIX));
+        build_headless_blend_export_argv(
+            &bin_ref,
+            input,
+            Path::new(BLENDER_EXPORT_SCRIPT_PREFIX),
+            planned_glb,
+        )
+    } else {
+        vec![
+            BLENDER_NATIVE_PLAN_CMD.to_string(),
+            input.display().to_string(),
+        ]
+    }
+}
+
 /// Imports a `.blend`, `.glb`, `.gltf`, or `.obj` asset into `--out <dir>`, generating `asset-manifest.json` and optional `.euv3d`.
 ///
 /// # Arguments
 ///
-/// - `&BlenderImportConfig` - Input path, output directory, optional Blender binary, and bake flags.
+/// - `&BlenderImportConfig` - Input path, output directory, optional Blender CLI flag/binary, and bake flags.
 ///
 /// # Returns
 ///
@@ -933,16 +993,18 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
     };
     let input_format: BlenderAssetFormat = detect_blender_asset_format(input, &preview_bytes)?;
     if config.get_plan() {
-        let planned_glb: PathBuf = out_dir.join(format!("{stem}.{BLENDER_EXT_GLB}"));
+        let planned_asset: PathBuf =
+            if input_format == BlenderAssetFormat::Blend && !config.get_use_blender_cli() {
+                out_dir.join(format!("{stem}.{BLENDER_EXT_BLEND}"))
+            } else {
+                out_dir.join(format!("{stem}.{BLENDER_EXT_GLB}"))
+            };
         let planned_cmd: Vec<String> = if input_format == BlenderAssetFormat::Blend {
-            let bin_ref: PathBuf = resolve_blender_binary(config.try_get_blender_bin().as_deref())
-                .0
-                .unwrap_or_else(|| PathBuf::from(BLENDER_BIN_UNIX));
-            build_headless_blend_export_argv(
-                &bin_ref,
+            planned_blend_command(
                 input,
-                Path::new(BLENDER_EXPORT_SCRIPT_PREFIX),
-                &planned_glb,
+                &planned_asset,
+                config.get_use_blender_cli(),
+                config.try_get_blender_bin().as_deref(),
             )
         } else {
             Vec::new()
@@ -961,7 +1023,7 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
             input_path: input.display().to_string(),
             input_format,
             out_dir: out_dir.display().to_string(),
-            asset_output_path: Some(planned_glb.display().to_string()),
+            asset_output_path: Some(planned_asset.display().to_string()),
             baked_euv3d_path: baked_path,
             manifest_path: Some(
                 out_dir
@@ -976,7 +1038,7 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
     }
     fs::create_dir_all(out_dir)?;
     let (asset_output_path, mut scene, planned_command): (PathBuf, ImportedScene3D, Vec<String>) =
-        if input_format == BlenderAssetFormat::Blend {
+        if input_format == BlenderAssetFormat::Blend && config.get_use_blender_cli() {
             let glb_out: PathBuf = out_dir.join(format!("{stem}.{BLENDER_EXT_GLB}"));
             let argv: Vec<String> =
                 export_blend_file_to_glb(input, &glb_out, config.try_get_blender_bin().as_deref())?;
@@ -990,7 +1052,11 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
                 ImportedScene3D,
                 Vec<String>,
                 u64,
-            ) = load_scene_for_pipeline(input, config.try_get_blender_bin().as_deref())?;
+            ) = load_scene_for_pipeline(
+                input,
+                config.get_use_blender_cli(),
+                config.try_get_blender_bin().as_deref(),
+            )?;
             let copied_path: PathBuf = out_dir.join(format!("{stem}.{}", input_format.as_str()));
             atomic_write_synced(&copied_path, &preview_bytes)?;
             (copied_path, parsed_scene, argv)
@@ -1052,14 +1118,11 @@ pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeR
         };
         let input_format: BlenderAssetFormat = detect_blender_asset_format(input, &preview)?;
         let planned_command: Vec<String> = if input_format == BlenderAssetFormat::Blend {
-            let bin_ref: PathBuf = resolve_blender_binary(config.try_get_blender_bin().as_deref())
-                .0
-                .unwrap_or_else(|| PathBuf::from(BLENDER_BIN_UNIX));
-            build_headless_blend_export_argv(
-                &bin_ref,
+            planned_blend_command(
                 input,
-                Path::new(BLENDER_EXPORT_SCRIPT_PREFIX),
                 &out_file.with_extension(BLENDER_EXT_GLB),
+                config.get_use_blender_cli(),
+                config.try_get_blender_bin().as_deref(),
             )
         } else {
             Vec::new()
@@ -1086,7 +1149,11 @@ pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeR
         ImportedScene3D,
         Vec<String>,
         u64,
-    ) = load_scene_for_pipeline(input, config.try_get_blender_bin().as_deref())?;
+    ) = load_scene_for_pipeline(
+        input,
+        config.get_use_blender_cli(),
+        config.try_get_blender_bin().as_deref(),
+    )?;
     sanitize_scene_for_euv3d_bake(&mut scene);
     let mut bake_cfg: Euv3dBakeConfig = Euv3dBakeConfig::default();
     let _: &mut Euv3dBakeConfig = bake_cfg
@@ -1113,6 +1180,233 @@ pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeR
         section_count: view.get_sections().len(),
         scene: Some(BlenderSceneSummary::from_imported_scene(&scene)),
         planned_command,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Cooks a `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` source into a quantized `.euv3d` v2 archive with 24B vertices, 64-triangle meshlets with normal cones, QEM LODs, BVH4, and mip-tail-first textures.
+///
+/// # Arguments
+///
+/// - `&BlenderCookConfig` - Input path, output `.euv3d` file, LOD depth, meshlet/BVH4 flags, and optional `--plan`.
+///
+/// # Returns
+///
+/// - `io::Result<BlenderCookReport>` - Verified v2 archive metrics, mip-tail byte count, and checksum report.
+pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookReport> {
+    let started: Instant = Instant::now();
+    let input: &Path = config.get_input();
+    let out_file: &Path = config.get_out_file();
+    let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
+    if config.get_plan() {
+        let preview: Vec<u8> = if input.is_file() {
+            fs::read(input)?
+        } else {
+            Vec::new()
+        };
+        let input_format: BlenderAssetFormat = detect_blender_asset_format(input, &preview)?;
+        let planned_command: Vec<String> = if input_format == BlenderAssetFormat::Blend {
+            planned_blend_command(
+                input,
+                &out_file.with_extension(BLENDER_EXT_GLB),
+                config.get_use_blender_cli(),
+                config.try_get_blender_bin().as_deref(),
+            )
+        } else {
+            Vec::new()
+        };
+        return Ok(BlenderCookReport {
+            input_path: input.display().to_string(),
+            input_format,
+            out_file: out_file.display().to_string(),
+            format_version: EUV3D_FORMAT_VERSION_V2,
+            input_bytes: preview.len() as u64,
+            output_bytes: 0,
+            lod_levels: lods,
+            meshlets_enabled: config.get_build_meshlets(),
+            bvh4_enabled: config.get_bake_bvh4(),
+            mip_tail_bytes: 0,
+            content_crc32: 0,
+            digest_fnv1a: 0,
+            section_count: 0,
+            scene: None,
+            planned_command,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+    let (input_format, mut scene, planned_command, input_bytes): (
+        BlenderAssetFormat,
+        ImportedScene3D,
+        Vec<String>,
+        u64,
+    ) = load_scene_for_pipeline(
+        input,
+        config.get_use_blender_cli(),
+        config.try_get_blender_bin().as_deref(),
+    )?;
+    sanitize_scene_for_euv3d_bake(&mut scene);
+    let mut bake_cfg: Euv3dBakeConfig = Euv3dBakeConfig::default();
+    let _: &mut Euv3dBakeConfig = bake_cfg
+        .set_lod_levels(lods)
+        .set_build_meshlets(config.get_build_meshlets())
+        .set_bake_bvh4(config.get_bake_bvh4());
+    let euv3d_bytes: Vec<u8> = Euv3dPackage::bake_v2_from_scene(&scene, &bake_cfg)
+        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+    let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&euv3d_bytes)
+        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+    let mip_tail_bytes: u64 = view.mip_tail_bytes().unwrap_or(&[]).len() as u64;
+    atomic_write_synced(out_file, &euv3d_bytes)?;
+    let header: Euv3dHeader = view.get_header();
+    Ok(BlenderCookReport {
+        input_path: input.display().to_string(),
+        input_format,
+        out_file: out_file.display().to_string(),
+        format_version: header.get_version(),
+        input_bytes,
+        output_bytes: euv3d_bytes.len() as u64,
+        lod_levels: lods,
+        meshlets_enabled: config.get_build_meshlets(),
+        bvh4_enabled: config.get_bake_bvh4(),
+        mip_tail_bytes,
+        content_crc32: header.get_content_crc32(),
+        digest_fnv1a: header.get_digest_fnv1a(),
+        section_count: view.get_sections().len(),
+        scene: Some(BlenderSceneSummary::from_imported_scene(&scene)),
+        planned_command,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Packs one or more 3D assets (`.blend`, `.glb`, `.gltf`, `.obj`, `.euv3d`) or raw binary files into a 64-byte-aligned `.euvpak` virtual filesystem bundle with contiguous mip-tail superblock promotion.
+///
+/// # Arguments
+///
+/// - `&BlenderPackConfig` - Input asset paths, output `.euvpak` path, LOD depth, and compression toggle.
+///
+/// # Returns
+///
+/// - `io::Result<BlenderPackReport>` - Verified `.euvpak` bundle metrics and entry index report.
+pub fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPackReport> {
+    let started: Instant = Instant::now();
+    let inputs: &[PathBuf] = config.get_inputs();
+    if inputs.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_BLENDER_PACK_NO_INPUTS,
+        ));
+    }
+    let lods: usize = config.get_lods().clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
+    let mut writer: EuvPakWriter = EuvPakWriter::new();
+    let mut used_paths: BTreeSet<String> = BTreeSet::new();
+    let mut entry_reports: Vec<BlenderPackEntryReport> = Vec::with_capacity(inputs.len());
+    for (idx, input_path) in inputs.iter().enumerate() {
+        if !input_path.is_file() {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("{ERR_BLENDER_INPUT_MISSING}: {}", input_path.display()),
+            ));
+        }
+        let raw_bytes: Vec<u8> = fs::read(input_path)?;
+        let stem: String = input_path
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .filter(|name: &&str| !name.is_empty())
+            .unwrap_or(BLENDER_DEFAULT_ASSET_STEM)
+            .to_string();
+        let detected: Option<BlenderAssetFormat> =
+            detect_blender_asset_format(input_path, &raw_bytes).ok();
+        let (base_virtual_path, payload, kind, mip_tail_payload): (
+            String,
+            Vec<u8>,
+            EuvPakEntryKind,
+            Vec<u8>,
+        ) = match detected {
+            Some(BlenderAssetFormat::Euv3d) => {
+                let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&raw_bytes)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                let mip_tail: Vec<u8> = view.mip_tail_bytes().unwrap_or(&[]).to_vec();
+                (
+                    format!("{stem}.{BLENDER_EXT_EUV3D}"),
+                    raw_bytes,
+                    EuvPakEntryKind::MeshEuv3d,
+                    mip_tail,
+                )
+            }
+            Some(
+                BlenderAssetFormat::Blend
+                | BlenderAssetFormat::Glb
+                | BlenderAssetFormat::Gltf
+                | BlenderAssetFormat::Obj,
+            ) => {
+                let (_, mut scene, _, _): (BlenderAssetFormat, ImportedScene3D, Vec<String>, u64) =
+                    load_scene_for_pipeline(
+                        input_path,
+                        config.get_use_blender_cli(),
+                        config.try_get_blender_bin().as_deref(),
+                    )?;
+                sanitize_scene_for_euv3d_bake(&mut scene);
+                let mut bake_cfg: Euv3dBakeConfig = Euv3dBakeConfig::default();
+                let _: &mut Euv3dBakeConfig = bake_cfg
+                    .set_lod_levels(lods)
+                    .set_build_meshlets(true)
+                    .set_bake_bvh4(true);
+                let cooked_v2: Vec<u8> = Euv3dPackage::bake_v2_from_scene(&scene, &bake_cfg)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                let view: Euv3dPackageView<'_> = Euv3dPackageView::from_bytes(&cooked_v2)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                let mip_tail: Vec<u8> = view.mip_tail_bytes().unwrap_or(&[]).to_vec();
+                (
+                    format!("{stem}.{BLENDER_EXT_EUV3D}"),
+                    cooked_v2,
+                    EuvPakEntryKind::MeshEuv3d,
+                    mip_tail,
+                )
+            }
+            None => {
+                let file_name: String = input_path
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .unwrap_or(BLENDER_DEFAULT_ASSET_STEM)
+                    .to_string();
+                (file_name, raw_bytes, EuvPakEntryKind::RawBytes, Vec::new())
+            }
+        };
+        let virtual_path: String = if used_paths.insert(base_virtual_path.clone()) {
+            base_virtual_path
+        } else {
+            let unique: String = format!("{idx}_{base_virtual_path}");
+            let _: bool = used_paths.insert(unique.clone());
+            unique
+        };
+        let mip_tail_bytes: u64 = mip_tail_payload.len() as u64;
+        if !mip_tail_payload.is_empty() {
+            let mip_vpath: String = format!("{virtual_path}{BLENDER_PACK_MIP_TAIL_SUFFIX}");
+            let _: u64 = writer.add_mip_tail(&mip_vpath, &mip_tail_payload);
+        }
+        let payload_len: u64 = payload.len() as u64;
+        let path_hash: u64 = writer.add_entry(&virtual_path, &payload, kind, config.get_compress());
+        entry_reports.push(BlenderPackEntryReport::new(
+            virtual_path,
+            input_path.display().to_string(),
+            path_hash,
+            payload_len,
+            mip_tail_bytes,
+        ));
+    }
+    let pak_bytes: Vec<u8> = writer
+        .finish_bytes()
+        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+    let verified: EuvPakArchive = EuvPakArchive::from_bytes(Arc::new(pak_bytes.clone()))
+        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+    let mip_tail_superblock_bytes: u64 = verified.mip_tail_superblock().len() as u64;
+    let entry_count: usize = verified.entry_count();
+    atomic_write_synced(config.get_out_file(), &pak_bytes)?;
+    Ok(BlenderPackReport {
+        out_file: config.get_out_file().display().to_string(),
+        output_bytes: pak_bytes.len() as u64,
+        entry_count,
+        mip_tail_superblock_bytes,
+        entries: entry_reports,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -1186,7 +1480,7 @@ pub(crate) fn validate_live_asset_payload(
     bytes: &[u8],
 ) -> io::Result<(BlenderAssetFormat, usize, usize)> {
     if bytes.len() >= 8 && bytes[0..8] == EUV3D_MAGIC {
-        let decoded: BakedAssetBundle3D = Euv3dPackage::decode_bytes(bytes)
+        let decoded: BakedAssetBundle3D = Euv3dPackage::decode_any_bytes(bytes)
             .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
         let summary: BlenderSceneSummary =
             BlenderSceneSummary::from_imported_scene(decoded.get_scene());
@@ -1435,6 +1729,7 @@ pub fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchR
         let _: &mut BlenderBakeConfig = bake_cfg
             .set_input(src.clone())
             .set_out_file(out_euv3d.clone())
+            .set_use_blender_cli(config.get_use_blender_cli())
             .set_blender_bin(config.try_get_blender_bin().clone())
             .set_lods(config.get_lods());
         let report: BlenderBakeReport = bake_blender_asset(&bake_cfg)?;
@@ -1504,6 +1799,7 @@ pub fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchR
             let _: &mut BlenderBakeConfig = bake_cfg
                 .set_input(src.clone())
                 .set_out_file(out_euv3d.clone())
+                .set_use_blender_cli(config.get_use_blender_cli())
                 .set_blender_bin(config.try_get_blender_bin().clone())
                 .set_lods(config.get_lods());
             if let Ok(baked_rep) = bake_blender_asset(&bake_cfg) {

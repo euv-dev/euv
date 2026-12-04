@@ -1,5 +1,24 @@
 use super::*;
 
+/// Deferred child scene node descriptor emitted when splitting multi-primitive glTF meshes.
+#[derive(Clone, Debug)]
+pub(crate) struct GltfExtraPrimChild {
+    /// Owning parent scene node index.
+    pub(crate) parent_id: u32,
+    /// Generated primitive child node name.
+    pub(crate) child_name: String,
+    /// Assigned mesh primitive index inside `ImportedScene3D::meshes`.
+    pub(crate) prim_mesh_id: u32,
+    /// Optional inherited skeletal skin index.
+    pub(crate) skin_id: Option<u32>,
+    /// Inherited Blender collection bitmask.
+    pub(crate) collection_mask: u64,
+    /// Inherited Blender extras tags.
+    pub(crate) extras: BlenderExtrasTags3D,
+    /// Inherited initial morph target weights.
+    pub(crate) morph_weights: Vec<f32>,
+}
+
 /// In-memory URI resolver for `.gltf` buffers and images (ideal for WASM and deterministic tests).
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct MemoryGltfResolver {
@@ -122,4 +141,38 @@ pub struct ImportedScene3D {
     pub(crate) cameras: Vec<ImportedCamera3D>,
     /// Imported punctual and area lights referenced by `SceneNode3D::light_id`.
     pub(crate) lights: Vec<ImportedLight3D>,
+}
+
+/// Extracted `KHR_materials_anisotropy` and `KHR_materials_iridescence` PBR extension parameters for a glTF 2.0 material.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct GltfMaterialExtensionData {
+    /// Owning material name.
+    pub(crate) name: String,
+    /// `KHR_materials_anisotropy` strength in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) anisotropy_strength: f32,
+    /// `KHR_materials_anisotropy` tangent rotation in radians.
+    #[get(type(copy))]
+    pub(crate) anisotropy_rotation: f32,
+    /// Optional `KHR_materials_anisotropy` tangent/strength texture slot.
+    #[get(type(copy))]
+    pub(crate) anisotropy_texture: Option<TextureSlot3D>,
+    /// `KHR_materials_iridescence` thin-film interference factor in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) iridescence_factor: f32,
+    /// `KHR_materials_iridescence` thin-film index of refraction (default `1.3`).
+    #[get(type(copy))]
+    pub(crate) iridescence_ior: f32,
+    /// `KHR_materials_iridescence` minimum thin-film thickness in nanometers (default `100.0`).
+    #[get(type(copy))]
+    pub(crate) iridescence_thickness_min: f32,
+    /// `KHR_materials_iridescence` maximum thin-film thickness in nanometers (default `400.0`).
+    #[get(type(copy))]
+    pub(crate) iridescence_thickness_max: f32,
+    /// Optional `KHR_materials_iridescence` factor texture slot.
+    #[get(type(copy))]
+    pub(crate) iridescence_texture: Option<TextureSlot3D>,
+    /// Optional `KHR_materials_iridescence` thickness texture slot.
+    #[get(type(copy))]
+    pub(crate) iridescence_thickness_texture: Option<TextureSlot3D>,
 }

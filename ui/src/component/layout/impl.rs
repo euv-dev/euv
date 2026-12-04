@@ -1244,6 +1244,7 @@ impl EuvAppShell {
         let refresh_sig: Signal<f32> = ctx.get_display_refresh_rate();
         let idle_sig: Signal<bool> = ctx.get_is_idle();
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
+        let keyboard_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
         let fs_active_sig: Signal<bool> = use_fullscreen_active();
         let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
         let overlay_count_sig: Signal<usize> = EuvOverlayStack::active_count_signal();
@@ -1763,6 +1764,7 @@ impl EuvAppShell {
             Height(Length::Percent(100.0))
             FlexShrink(0.0)
             Background(palette.get_border())
+            ZIndex(Z_INDEX_CHROME)
         };
         let column_quaternary_style: Style = style! {
             FlexGrow(1.0)
@@ -1785,6 +1787,7 @@ impl EuvAppShell {
             Width(Length::Percent(100.0))
             FlexShrink(0.0)
             Overflow::Hidden
+            ZIndex(Z_INDEX_CHROME - 1)
         };
         let top_chrome_portal_style: Style = style! {
             FlexDirection::Column
@@ -2562,6 +2565,7 @@ impl EuvAppShell {
                 let breakpoint_tier: Breakpoint = bp_sig.get();
                 let box_size: Size = vp_sig.get();
                 let safe: SafeAreaInsets = safe_sig.get();
+                let is_keyboard_visible: bool = keyboard_vis_sig.get();
                 let is_fullscreen: bool = fs_active_sig.get() || ctx_fs_sig.get();
                 let was_fullscreen: bool = prev_fullscreen.replace(is_fullscreen);
                 let exited_fullscreen: bool = was_fullscreen && !is_fullscreen;
@@ -2612,7 +2616,7 @@ impl EuvAppShell {
                     breakpoint_tier.is_compact(),
                 );
                 let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
-                let show_bottom_nav: bool = chrome.get_show_dock();
+                let show_bottom_nav: bool = chrome.get_show_dock() && !is_keyboard_visible;
                 let dock_frameless: bool = chrome.get_dock_frameless();
                 dock_frameless_layout.set(dock_frameless);
                 let overlay_top_bar: bool =

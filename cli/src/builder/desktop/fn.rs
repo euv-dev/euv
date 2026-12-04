@@ -54,10 +54,12 @@ pub fn stage_desktop_artifacts(
             Some(icon_dest)
         }
         DesktopTargetKind::Linux => {
-            let icon_dest: PathBuf = out_dir.join(DESKTOP_ICON_LINUX);
-            write_icon_png(&icon_dest, DESKTOP_ICON_LINUX_SIZE, custom_icon)?;
-            staged_files.push(icon_dest.clone());
-            Some(icon_dest)
+            let linux_icons: Vec<PathBuf> = write_linux_desktop_icons(out_dir, custom_icon)?;
+            staged_files.extend(linux_icons);
+            let desktop_entry: PathBuf = out_dir.join(DESKTOP_LINUX_ENTRY_FILE);
+            fs::write(&desktop_entry, DESKTOP_LINUX_ENTRY_BODY)?;
+            staged_files.push(desktop_entry);
+            Some(out_dir.join(DESKTOP_ICON_LINUX))
         }
         DesktopTargetKind::Tui | DesktopTargetKind::Cli => None,
     };

@@ -797,3 +797,166 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
         "moon crescent contour must close exactly, got {close_gap}"
     );
 }
+
+#[test]
+fn all_24_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
+    reset_reactive_runtime();
+    let nav_routes: Vec<String> = ShowcaseState::nav_items()
+        .into_iter()
+        .map(|item: EuvNavItem| item.get_path().clone())
+        .collect();
+    assert_eq!(nav_routes.len(), 24);
+    let viewports: [(u32, u32); 4] = [(360, 740), (390, 844), (768, 1024), (1280, 800)];
+    let animated_routes: [&str; 4] = [ROUTE_GAME, ROUTE_GAME_3D, ROUTE_WATER, ROUTE_BLENDER];
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
+            .expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let mut total_errors: usize = 0;
+    let mut total_contrast_warnings: usize = 0;
+    let mut error_details: Vec<String> = Vec::new();
+    let mut idle_leaks: Vec<String> = Vec::new();
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+        for &(vp_w, vp_h) in viewports.iter() {
+            app.queue_window_command(WindowCommand::SetSize(wid, vp_w, vp_h));
+            app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+            for route in nav_routes.iter() {
+                let _: bool = state.get_route().set_if_changed(route.clone());
+                let _: FrameStats = settle_route_frames(&mut app);
+                let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+                let err_cnt: usize = report.get_error_count();
+                if err_cnt > 0 {
+                    total_errors += err_cnt;
+                    for finding in report.get_findings().iter() {
+                        if finding.get_severity() == UiAnomalySeverity::Error {
+                            error_details.push(format!(
+                                "{route}@{vp_w}x{vp_h}/{mode:?} {:?}: {}",
+                                finding.get_rule(),
+                                finding.get_message()
+                            ));
+                        }
+                    }
+                }
+                for finding in report.get_findings().iter() {
+                    if finding.get_severity() == UiAnomalySeverity::Warning {
+                        total_contrast_warnings += 1;
+                    }
+                }
+                if !animated_routes.contains(&route.as_str()) {
+                    for _ in 0..4usize {
+                        let _: FrameStats = app.step_frame().expect("settle static idle");
+                    }
+                    if !app.is_idle() {
+                        idle_leaks.push(format!("{route}@{vp_w}x{vp_h}/{mode:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        total_errors,
+        0,
+        "expected 0 anomaly errors across 24 pages x 4 viewports x 2 modes:\n{}",
+        error_details.join("\n")
+    );
+    assert!(
+        idle_leaks.is_empty(),
+        "static routes must not spin idle rAF: {idle_leaks:?}"
+    );
+    assert!(
+        total_contrast_warnings < 400,
+        "unexpectedly high WCAG AA contrast warnings across 192 renders: {total_contrast_warnings}"
+    );
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    let err_visible_before: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if tree.is_node_visible(nid)
+                        && let NodeKind::Text(txt) = node.get_kind()
+                        && txt == FORMS_EMAIL_ERROR
+                    {
+                        return true;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(err_visible_before);
+    let _: FrameStats = scroll_and_click_label(&mut app, FORMS_BTN_FIX_EMAIL);
+    let _: FrameStats = settle_route_frames(&mut app);
+    let err_visible_after: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if tree.is_node_visible(nid)
+                        && let NodeKind::Text(txt) = node.get_kind()
+                        && txt == FORMS_EMAIL_ERROR
+                    {
+                        return true;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            false
+        },
+        true,
+    );
+    assert!(!err_visible_after);
+    let _: bool = state.get_route().set_if_changed(ROUTE_SYSTEM.to_string());
+    let _: FrameStats = settle_route_frames(&mut app);
+    let pad_focusable: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<(NodeId, Option<NodeId>)> = vec![(tree.get_root(), None)];
+            while let Some((nid, parent_opt)) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt == SYSTEM_PAD_HINT
+                        && let Some(parent_id) = parent_opt
+                        && let Some(parent_node) = tree.get_node(parent_id)
+                    {
+                        return parent_node.get_interaction().get_focusable();
+                    }
+                    for child_id in tree.children_iter(nid) {
+                        stack.push((child_id, Some(nid)));
+                    }
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(pad_focusable);
+    for scheme in [
+        DesignScheme::Shadcn,
+        DesignScheme::Cupertino,
+        DesignScheme::Stripe,
+        DesignScheme::Material,
+        DesignScheme::Supabase,
+        DesignScheme::Monochrome,
+    ] {
+        state.get_theme().select_scheme(scheme);
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let _: bool = state.get_theme().get_mode().set_if_changed(mode);
+            let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+            let _: FrameStats = settle_route_frames(&mut app);
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "multi-scheme overview anomaly errors for {scheme:?}/{mode:?}"
+            );
+        }
+    }
+    reset_reactive_runtime();
+}

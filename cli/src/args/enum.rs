@@ -610,7 +610,10 @@ pub enum BlenderAction {
         /// Output directory receiving the imported asset, manifest, and optional `.euv3d` archive.
         #[arg(long)]
         out: PathBuf,
-        /// Optional explicit path to a Blender executable for `.blend` files.
+        /// Use headless Blender CLI export instead of the default pure-Rust `.blend` parser.
+        #[arg(long, default_value_t = false)]
+        use_blender_cli: bool,
+        /// Optional explicit path to a Blender executable when `--use-blender-cli` is enabled.
         #[arg(long)]
         blender_bin: Option<PathBuf>,
         /// Also compile a 64-byte-aligned `.euv3d` package alongside the imported asset.
@@ -645,7 +648,10 @@ pub enum BlenderAction {
         /// Destination `.euv3d` output file path.
         #[arg(long)]
         out: PathBuf,
-        /// Optional explicit path to a Blender executable for `.blend` files.
+        /// Use headless Blender CLI export instead of the default pure-Rust `.blend` parser.
+        #[arg(long, default_value_t = false)]
+        use_blender_cli: bool,
+        /// Optional explicit path to a Blender executable when `--use-blender-cli` is enabled.
         #[arg(long)]
         blender_bin: Option<PathBuf>,
         /// Number of Garland-Heckbert QEM LOD levels to bake (`1..=4`).
@@ -670,6 +676,65 @@ pub enum BlenderAction {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Cooks a `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` asset into a quantized `.euv3d` v2 archive with 24B vertices, 64-triangle meshlets with normal cones, QEM LODs, BVH4, and mip-tail-first textures.
+    Cook {
+        /// Source `.blend`, `.glb`, `.gltf`, `.obj`, or `.euv3d` file path.
+        input: PathBuf,
+        /// Destination `.euv3d` v2 output file path.
+        #[arg(long, alias = "out")]
+        output: PathBuf,
+        /// Use headless Blender CLI export instead of the default pure-Rust `.blend` parser.
+        #[arg(long, default_value_t = false)]
+        use_blender_cli: bool,
+        /// Optional explicit path to a Blender executable when `--use-blender-cli` is enabled.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Number of Garland-Heckbert QEM LOD levels to cook (`1..=4`).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_BAKE_LODS)]
+        lods: usize,
+        /// Explicitly enable quantized 64-triangle meshlets (enabled by default unless `--no-meshlets` is set).
+        #[arg(long, default_value_t = false)]
+        meshlets: bool,
+        /// Disable quantized meshlets.
+        #[arg(long, default_value_t = false)]
+        no_meshlets: bool,
+        /// Explicitly enable pre-baked SIMD BVH4 trees (enabled by default unless `--no-bvh4` is set).
+        #[arg(long, default_value_t = false)]
+        bvh4: bool,
+        /// Disable pre-baked SIMD BVH4 trees.
+        #[arg(long, default_value_t = false)]
+        no_bvh4: bool,
+        /// Print the planned cook steps as JSON without executing.
+        #[arg(long, default_value_t = false)]
+        plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Packs one or more 3D assets (`.blend`, `.glb`, `.gltf`, `.obj`, `.euv3d`) or raw files into a 64-byte-aligned `.euvpak` bundle with contiguous mip-tail superblock promotion.
+    Pack {
+        /// One or more source asset file paths to bundle into `.euvpak`.
+        #[arg(required = true, num_args = 1..)]
+        inputs: Vec<PathBuf>,
+        /// Destination `.euvpak` bundle output file path.
+        #[arg(long, alias = "out")]
+        output: PathBuf,
+        /// Use headless Blender CLI export instead of the default pure-Rust `.blend` parser.
+        #[arg(long, default_value_t = false)]
+        use_blender_cli: bool,
+        /// Optional explicit path to a Blender executable when `--use-blender-cli` is enabled.
+        #[arg(long)]
+        blender_bin: Option<PathBuf>,
+        /// Number of Garland-Heckbert QEM LOD levels when cooking 3D scenes (`1..=4`).
+        #[arg(long, default_value_t = DEFAULT_BLENDER_BAKE_LODS)]
+        lods: usize,
+        /// Request payload compression inside `.euvpak` archive entries.
+        #[arg(long, default_value_t = false)]
+        compress: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Watches a 3D source file or directory, auto-baking `.euv3d` updates and streaming Live-Link SSE events.
     Watch {
         /// Source `.blend`, `.glb`, `.gltf`, `.obj` file or directory to watch.
@@ -683,7 +748,10 @@ pub enum BlenderAction {
         /// TCP port for the embedded Live-Link HTTP/SSE server (`0` selects an ephemeral port).
         #[arg(long, default_value_t = DEFAULT_BLENDER_SYNC_PORT)]
         port: u16,
-        /// Optional explicit path to a Blender executable for `.blend` sources.
+        /// Use headless Blender CLI export instead of the default pure-Rust `.blend` parser.
+        #[arg(long, default_value_t = false)]
+        use_blender_cli: bool,
+        /// Optional explicit path to a Blender executable when `--use-blender-cli` is enabled.
         #[arg(long)]
         blender_bin: Option<PathBuf>,
         /// Watcher polling interval in milliseconds.

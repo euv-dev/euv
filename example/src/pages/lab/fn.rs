@@ -169,6 +169,8 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                 Background(live_p.get_muted())
                 Border::new(live_g.get_border_width(), live_p.get_border())
                 Radius(live_g.get_radius_md())
+                Overflow::Hidden
+                CursorIcon::Pointer
             };
             let scroll_style: Style = style! {
                 Width(Length::Percent(100.0))

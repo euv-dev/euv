@@ -925,6 +925,7 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     });
     let build_toggle_bar = move || -> Vec<NodeId> {
         let cur: usize = active_idx.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let on_force = move |_: &UiEvent| {
             let _: bool = active_idx.set_if_changed(0);
             let _: bool = opt_sig.set(build_graph_option(EuvChartGraphLayout::Force));
@@ -950,14 +951,14 @@ fn build_graph_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                 EuvButton {
                     label: BTN_GRAPH_FORCE.to_string()
                     variant: v_force
-                    tokens: tokens
+                    tokens: live_tok
                     small()
                     on_click: on_force
                 }
                 EuvButton {
                     label: BTN_GRAPH_CIRCULAR.to_string()
                     variant: v_circ
-                    tokens: tokens
+                    tokens: live_tok
                     small()
                     on_click: on_circular
                 }
@@ -1016,6 +1017,7 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
     });
     let build_toggle_bar = move || -> Vec<NodeId> {
         let cur: usize = active_idx.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let on_ortho = move |_: &UiEvent| {
             let _: bool = active_idx.set_if_changed(0);
             let _: bool = opt_sig.set(build_tree_option(EuvChartTreeLayout::OrthogonalLeftRight));
@@ -1041,14 +1043,14 @@ fn build_tree_card(tokens: ThemeTokens, event_log: Signal<String>) -> NodeId {
                 EuvButton {
                     label: BTN_TREE_ORTHO.to_string()
                     variant: v_ortho
-                    tokens: tokens
+                    tokens: live_tok
                     small()
                     on_click: on_ortho
                 }
                 EuvButton {
                     label: BTN_TREE_RADIAL.to_string()
                     variant: v_radial
-                    tokens: tokens
+                    tokens: live_tok
                     small()
                     on_click: on_radial
                 }

@@ -412,6 +412,20 @@ pub(crate) fn linux_egl_gles_syms() -> &'static LinuxEglGlesSyms {
                 gl_depth_mask: linux_dlsym(gles, SYM_GL_DEPTH_MASK) as usize,
                 gl_depth_func: linux_dlsym(gles, SYM_GL_DEPTH_FUNC) as usize,
                 gl_clear_depthf: linux_dlsym(gles, SYM_GL_CLEAR_DEPTHF) as usize,
+                gl_draw_elements_instanced: linux_dlsym(gles, SYM_GL_DRAW_ELEMENTS_INSTANCED)
+                    as usize,
+                gl_uniform4i: linux_dlsym(gles, SYM_GL_UNIFORM4I) as usize,
+                gl_uniform4fv: linux_dlsym(gles, SYM_GL_UNIFORM4FV) as usize,
+                gl_disable_vertex_attrib_array: linux_dlsym(
+                    gles,
+                    SYM_GL_DISABLE_VERTEX_ATTRIB_ARRAY,
+                ) as usize,
+                gl_vertex_attrib_i4ui: linux_dlsym(gles, SYM_GL_VERTEX_ATTRIB_I4UI) as usize,
+                gl_vertex_attrib_4f: linux_dlsym(gles, SYM_GL_VERTEX_ATTRIB_4F) as usize,
+                gl_program_parameteri: linux_dlsym(gles, SYM_GL_PROGRAM_PARAMETERI) as usize,
+                gl_get_program_binary: linux_dlsym(gles, SYM_GL_GET_PROGRAM_BINARY) as usize,
+                gl_program_binary: linux_dlsym(gles, SYM_GL_PROGRAM_BINARY) as usize,
+                gl_get_string: linux_dlsym(gles, SYM_GL_GET_STRING) as usize,
             };
             let core_ok: bool = syms.get_egl_get_display() != 0
                 && syms.get_egl_initialize() != 0
@@ -1778,7 +1792,579 @@ unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<Linu
             mesh3d_sun_col_loc,
             mesh3d_hor_loc,
             mesh3d_zen_loc,
+            pbr: None,
         })
+    }
+}
+
+/// Computes a deterministic 64-bit FNV-1a cache key combining the active GLES3 renderer/version strings and shader sources.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved GLES3 symbol table.
+/// - `&str` - GLSL ES 3.00 vertex shader source.
+/// - `&str` - GLSL ES 3.00 fragment shader source.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic cache key for `glProgramBinary` disk persistence.
+unsafe fn linux_gles_program_cache_hash(
+    syms: &LinuxEglGlesSyms,
+    vert_src: &str,
+    frag_src: &str,
+) -> u64 {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325u64;
+    if syms.get_gl_get_string() != 0 {
+        // SAFETY: `glGetString` returns a valid static NUL-terminated GL string on a bound context.
+        unsafe {
+            let get_str: unsafe extern "C" fn(u32) -> *const c_char =
+                transmute(syms.get_gl_get_string() as *const c_void);
+            for query in [LINUX_GL_RENDERER, LINUX_GL_VERSION] {
+                let ptr: *const c_char = get_str(query);
+                if !ptr.is_null() {
+                    for &byte in CStr::from_ptr(ptr).to_bytes() {
+                        hash ^= u64::from(byte);
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01B3u64);
+                    }
+                }
+            }
+        }
+    }
+    for src in [vert_src.as_bytes(), frag_src.as_bytes()] {
+        for &byte in src {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3u64);
+        }
+    }
+    hash
+}
+
+/// Links a GLES 3.0 shader program using persistent `glGetProgramBinary`/`glProgramBinary` disk caching to eliminate warm-start shader compilation stalls.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved GLES3 symbol table.
+/// - `&str` - GLSL ES 3.00 vertex shader source.
+/// - `&str` - GLSL ES 3.00 fragment shader source.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Ready GLES3 program handle loaded from disk cache or freshly linked.
+unsafe fn linux_gles_link_program_cached(
+    syms: &LinuxEglGlesSyms,
+    vert_src: &str,
+    frag_src: &str,
+) -> Option<u32> {
+    let can_cache: bool = syms.get_gl_program_binary() != 0
+        && syms.get_gl_get_program_binary() != 0
+        && syms.get_gl_program_parameteri() != 0
+        && syms.get_gl_get_programiv() != 0
+        && syms.get_gl_create_program() != 0
+        && syms.get_gl_delete_program() != 0;
+    // SAFETY: Queries GLES3 driver binary cache APIs through validated symbol pointers on the bound context.
+    unsafe {
+        let hash: u64 = linux_gles_program_cache_hash(syms, vert_src, frag_src);
+        let cache_path: PathBuf = env::temp_dir().join(format!(
+            "{LINUX_GL_PROG_CACHE_PREFIX}{hash:016x}{LINUX_GL_PROG_CACHE_SUFFIX}"
+        ));
+        if can_cache
+            && let Ok(blob) = fs::read(&cache_path)
+            && blob.len() > 4
+        {
+            let bin_fmt: u32 = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]);
+            let create_prog: unsafe extern "C" fn() -> u32 =
+                transmute(syms.get_gl_create_program() as *const c_void);
+            let prog_bin: unsafe extern "C" fn(u32, u32, *const c_void, i32) =
+                transmute(syms.get_gl_program_binary() as *const c_void);
+            let get_piv: unsafe extern "C" fn(u32, u32, *mut i32) =
+                transmute(syms.get_gl_get_programiv() as *const c_void);
+            let del_prog: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_delete_program() as *const c_void);
+            let prog: u32 = create_prog();
+            if prog != 0 {
+                let payload: &[u8] = &blob[4..];
+                prog_bin(
+                    prog,
+                    bin_fmt,
+                    payload.as_ptr().cast::<c_void>(),
+                    payload.len() as i32,
+                );
+                let mut linked: i32 = 0;
+                get_piv(prog, LINUX_GL_LINK_STATUS, &mut linked);
+                if linked != 0 {
+                    return Some(prog);
+                }
+                del_prog(prog);
+            }
+        }
+        let prog: u32 = linux_gles_link_program(syms, vert_src, frag_src)?;
+        if can_cache {
+            let prog_param: unsafe extern "C" fn(u32, u32, i32) =
+                transmute(syms.get_gl_program_parameteri() as *const c_void);
+            let get_piv: unsafe extern "C" fn(u32, u32, *mut i32) =
+                transmute(syms.get_gl_get_programiv() as *const c_void);
+            let get_bin: unsafe extern "C" fn(u32, i32, *mut i32, *mut u32, *mut c_void) =
+                transmute(syms.get_gl_get_program_binary() as *const c_void);
+            prog_param(prog, LINUX_GL_PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
+            let mut bin_len: i32 = 0;
+            get_piv(prog, LINUX_GL_PROGRAM_BINARY_LENGTH, &mut bin_len);
+            if bin_len > 0 && bin_len <= 16 * 1024 * 1024 {
+                let mut out_buf: Vec<u8> = vec![0; 4 + (bin_len as usize)];
+                let mut written: i32 = 0;
+                let mut bin_fmt: u32 = 0;
+                get_bin(
+                    prog,
+                    bin_len,
+                    &mut written,
+                    &mut bin_fmt,
+                    out_buf[4..].as_mut_ptr().cast::<c_void>(),
+                );
+                if written > 0 && (written as usize) <= bin_len as usize {
+                    out_buf[0..4].copy_from_slice(&bin_fmt.to_le_bytes());
+                    out_buf.truncate(4 + (written as usize));
+                    let _: io::Result<()> = fs::write(&cache_path, &out_buf);
+                }
+            }
+        }
+        Some(prog)
+    }
+}
+
+/// Lazily initializes Linux GLES 3.0 `DirectGpuScenePass::PbrScene` disk-cached programs, VAO/VBO/EBO, `RGBA32F` data textures, and fallback texture.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved GLES3 symbol table.
+/// - `&mut Option<LinuxEglPbrResources>` - Lazy PBR pipeline slot on `LinuxEglScenePipeline`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when PBR GPU resources are ready for drawing.
+unsafe fn linux_gles_ensure_pbr_resources(
+    syms: &LinuxEglGlesSyms,
+    slot: &mut Option<LinuxEglPbrResources>,
+) -> bool {
+    if slot.is_some() {
+        return true;
+    }
+    if syms.get_gl_draw_elements_instanced() == 0
+        || syms.get_gl_uniform4i() == 0
+        || syms.get_gl_uniform4fv() == 0
+        || syms.get_gl_vertex_attrib_ipointer() == 0
+        || syms.get_gl_tex_storage_2d() == 0
+        || syms.get_gl_disable_vertex_attrib_array() == 0
+    {
+        return false;
+    }
+    // SAFETY: Allocates and configures GLES 3.0 PBR programs, buffers, VAO, and textures on the bound context.
+    unsafe {
+        let del_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_delete_program() as *const c_void);
+        let Some(sky_program) = linux_gles_link_program_cached(
+            syms,
+            GLSL_ES3_PBR_SKY_VERT_SHADER,
+            GLSL_ES3_PBR_SKY_FRAG_SHADER,
+        ) else {
+            return false;
+        };
+        let Some(scene_program) = linux_gles_link_program_cached(
+            syms,
+            GLSL_ES3_PBR_SCENE_VERT_SHADER,
+            GLSL_ES3_PBR_SCENE_FRAG_SHADER,
+        ) else {
+            del_prog(sky_program);
+            return false;
+        };
+        let get_uni: unsafe extern "C" fn(u32, *const c_char) -> i32 =
+            transmute(syms.get_gl_get_uniform_location() as *const c_void);
+        let use_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let uni1i: unsafe extern "C" fn(i32, i32) =
+            transmute(syms.get_gl_uniform1i() as *const c_void);
+        let gen_vaos: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_vertex_arrays() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let gen_bufs: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_buffers() as *const c_void);
+        let bind_buf: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_buffer() as *const c_void);
+        let enable_attr: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_enable_vertex_attrib_array() as *const c_void);
+        let disable_attr: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable_vertex_attrib_array() as *const c_void);
+        let attrib_ptr: unsafe extern "C" fn(u32, i32, u32, u8, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_pointer() as *const c_void);
+        let attrib_iptr: unsafe extern "C" fn(u32, i32, u32, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_ipointer() as *const c_void);
+        let attrib_div: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_vertex_attrib_divisor() as *const c_void);
+        let gen_texs: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_textures() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let tex_param: unsafe extern "C" fn(u32, u32, i32) =
+            transmute(syms.get_gl_tex_parameteri() as *const c_void);
+        let tex_img: unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void) =
+            transmute(syms.get_gl_tex_image_2d() as *const c_void);
+        let mut vao: u32 = 0;
+        gen_vaos(1, &mut vao);
+        let mut bufs: [u32; 4] = [0; 4];
+        gen_bufs(4, bufs.as_mut_ptr());
+        let mut texs: [u32; 5] = [0; 5];
+        gen_texs(5, texs.as_mut_ptr());
+        bind_vao(vao);
+        bind_buf(LINUX_GL_ELEMENT_ARRAY_BUFFER, bufs[1]);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[0]);
+        enable_attr(0);
+        attrib_iptr(0, 4, LINUX_GL_UNSIGNED_SHORT, 24, null());
+        attrib_div(0, 0);
+        enable_attr(1);
+        attrib_iptr(1, 4, LINUX_GL_SHORT, 24, 8 as *const c_void);
+        attrib_div(1, 0);
+        enable_attr(2);
+        attrib_iptr(2, 2, LINUX_GL_UNSIGNED_INT, 24, 16 as *const c_void);
+        attrib_div(2, 0);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[2]);
+        disable_attr(3);
+        disable_attr(4);
+        if syms.get_gl_vertex_attrib_i4ui() != 0 {
+            let attr_i4ui: unsafe extern "C" fn(u32, u32, u32, u32, u32) =
+                transmute(syms.get_gl_vertex_attrib_i4ui() as *const c_void);
+            attr_i4ui(3, 0, 0, 0, 0);
+        }
+        if syms.get_gl_vertex_attrib_4f() != 0 {
+            let attr_4f: unsafe extern "C" fn(u32, f32, f32, f32, f32) =
+                transmute(syms.get_gl_vertex_attrib_4f() as *const c_void);
+            attr_4f(4, 1.0, 0.0, 0.0, 0.0);
+        }
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[3]);
+        for attr in 0u32..6u32 {
+            let loc: u32 = 5 + attr;
+            enable_attr(loc);
+            attrib_ptr(
+                loc,
+                4,
+                LINUX_GL_FLOAT,
+                0,
+                112,
+                ((attr as usize) * 16) as *const c_void,
+            );
+            attrib_div(loc, 1);
+        }
+        enable_attr(11);
+        attrib_iptr(11, 4, LINUX_GL_UNSIGNED_INT, 112, 96 as *const c_void);
+        attrib_div(11, 1);
+        bind_vao(0);
+        let zero_f4: [f32; 4] = [0.0; 4];
+        for &dt in texs.iter().take(4) {
+            bind_tex(LINUX_GL_TEXTURE_2D, dt);
+            tex_param(
+                LINUX_GL_TEXTURE_2D,
+                LINUX_GL_TEXTURE_MIN_FILTER,
+                LINUX_GL_NEAREST,
+            );
+            tex_param(
+                LINUX_GL_TEXTURE_2D,
+                LINUX_GL_TEXTURE_MAG_FILTER,
+                LINUX_GL_NEAREST,
+            );
+            tex_param(
+                LINUX_GL_TEXTURE_2D,
+                LINUX_GL_TEXTURE_WRAP_S,
+                LINUX_GL_CLAMP_TO_EDGE,
+            );
+            tex_param(
+                LINUX_GL_TEXTURE_2D,
+                LINUX_GL_TEXTURE_WRAP_T,
+                LINUX_GL_CLAMP_TO_EDGE,
+            );
+            tex_img(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                LINUX_GL_RGBA32F as i32,
+                1,
+                1,
+                0,
+                LINUX_GL_RGBA,
+                LINUX_GL_FLOAT,
+                zero_f4.as_ptr().cast::<c_void>(),
+            );
+        }
+        let white_px: [u8; 4] = [255, 255, 255, 255];
+        bind_tex(LINUX_GL_TEXTURE_2D, texs[4]);
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MIN_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MAG_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_img(
+            LINUX_GL_TEXTURE_2D,
+            0,
+            LINUX_GL_RGBA8 as i32,
+            1,
+            1,
+            0,
+            LINUX_GL_RGBA,
+            LINUX_GL_UNSIGNED_BYTE,
+            white_px.as_ptr().cast::<c_void>(),
+        );
+        use_prog(scene_program);
+        let samplers: [(&str, i32); 9] = [
+            (LINUX_GL_PBR_UNIFORM_TEX_BASE, 0),
+            (LINUX_GL_PBR_UNIFORM_TEX_MR, 1),
+            (LINUX_GL_PBR_UNIFORM_TEX_NORMAL, 2),
+            (LINUX_GL_PBR_UNIFORM_TEX_OCC, 3),
+            (LINUX_GL_PBR_UNIFORM_TEX_EMISSIVE, 4),
+            (LINUX_GL_PBR_UNIFORM_BONE_TEX, 5),
+            (LINUX_GL_PBR_UNIFORM_MAT_TEX, 6),
+            (LINUX_GL_PBR_UNIFORM_LIGHT_TEX, 7),
+            (LINUX_GL_PBR_UNIFORM_MORPH_TEX, 8),
+        ];
+        for &(name, unit) in samplers.iter() {
+            let loc: i32 = get_uni(scene_program, name.as_ptr().cast::<c_char>());
+            if loc >= 0 {
+                uni1i(loc, unit);
+            }
+        }
+        *slot = Some(LinuxEglPbrResources {
+            sky_program,
+            scene_program,
+            sky_cam_loc: get_uni(
+                sky_program,
+                LINUX_GL_PBR_UNIFORM_CAM_EXP.as_ptr().cast::<c_char>(),
+            ),
+            sky_sun_fog_loc: get_uni(
+                sky_program,
+                LINUX_GL_UNIFORM_SUN_FOG.as_ptr().cast::<c_char>(),
+            ),
+            sky_sun_col_loc: get_uni(
+                sky_program,
+                LINUX_GL_UNIFORM_SUN_COL.as_ptr().cast::<c_char>(),
+            ),
+            sky_hor_loc: get_uni(
+                sky_program,
+                LINUX_GL_UNIFORM_SKY_HOR.as_ptr().cast::<c_char>(),
+            ),
+            sky_zen_agx_loc: get_uni(
+                sky_program,
+                LINUX_GL_PBR_UNIFORM_SKY_ZEN_AGX.as_ptr().cast::<c_char>(),
+            ),
+            vp_loc: get_uni(
+                scene_program,
+                LINUX_GL_UNIFORM_VIEW_PROJ.as_ptr().cast::<c_char>(),
+            ),
+            cam_exp_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_CAM_EXP.as_ptr().cast::<c_char>(),
+            ),
+            sun_fog_loc: get_uni(
+                scene_program,
+                LINUX_GL_UNIFORM_SUN_FOG.as_ptr().cast::<c_char>(),
+            ),
+            sun_col_loc: get_uni(
+                scene_program,
+                LINUX_GL_UNIFORM_SUN_COL.as_ptr().cast::<c_char>(),
+            ),
+            hor_loc: get_uni(
+                scene_program,
+                LINUX_GL_UNIFORM_SKY_HOR.as_ptr().cast::<c_char>(),
+            ),
+            zen_agx_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_SKY_ZEN_AGX.as_ptr().cast::<c_char>(),
+            ),
+            ibl_sh_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_IBL_SH.as_ptr().cast::<c_char>(),
+            ),
+            batch_params_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_BATCH_PARAMS.as_ptr().cast::<c_char>(),
+            ),
+            draw_offsets_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_DRAW_OFFSETS.as_ptr().cast::<c_char>(),
+            ),
+            morph_weights_loc: get_uni(
+                scene_program,
+                LINUX_GL_PBR_UNIFORM_MORPH_WEIGHTS.as_ptr().cast::<c_char>(),
+            ),
+            vao,
+            vert_vbo: bufs[0],
+            vert_cap: 0,
+            idx_ebo: bufs[1],
+            idx_cap: 0,
+            skin_vbo: bufs[2],
+            skin_cap: 0,
+            mesh_rev: 0,
+            inst_vbo: bufs[3],
+            inst_cap: 0,
+            bone_tex: texs[0],
+            mat_tex: texs[1],
+            light_tex: texs[2],
+            morph_tex: texs[3],
+            dummy_white_tex: texs[4],
+            textures: HashMap::new(),
+            data_tex_scratch: Vec::new(),
+        });
+        true
+    }
+}
+
+/// Applies frame-budgeted incremental `GpuTextureMipUpload` records to the Linux GLES 3.0 texture pool via `glTexSubImage2D` and `GL_TEXTURE_BASE_LEVEL` clamping.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved GLES3 symbol table.
+/// - `&mut LinuxEglPbrResources` - Resident PBR texture pool.
+/// - `&[GpuTextureMipUpload]` - Incremental mipmap uploads for this frame.
+unsafe fn linux_gles_apply_pbr_mip_uploads(
+    syms: &LinuxEglGlesSyms,
+    res: &mut LinuxEglPbrResources,
+    uploads: &[GpuTextureMipUpload],
+) {
+    if uploads.is_empty() {
+        return;
+    }
+    // SAFETY: Invokes validated GLES 3.0 texture storage and mipmap upload entry points on the active context.
+    unsafe {
+        let gen_texs: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_textures() as *const c_void);
+        let del_texs: unsafe extern "C" fn(i32, *const u32) =
+            transmute(syms.get_gl_delete_textures() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let tex_storage: unsafe extern "C" fn(u32, i32, u32, i32, i32) =
+            transmute(syms.get_gl_tex_storage_2d() as *const c_void);
+        let tex_sub: unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void) =
+            transmute(syms.get_gl_tex_sub_image_2d() as *const c_void);
+        let tex_param: unsafe extern "C" fn(u32, u32, i32) =
+            transmute(syms.get_gl_tex_parameteri() as *const c_void);
+        let pixel_store: unsafe extern "C" fn(u32, i32) =
+            transmute(syms.get_gl_pixel_storei() as *const c_void);
+        pixel_store(LINUX_GL_UNPACK_ALIGNMENT, 1);
+        for up in uploads.iter() {
+            let mip: u8 = up.get_mip_level();
+            let shift: u32 = u32::from(mip.min(13));
+            let base_w: u32 = up
+                .get_width()
+                .max(1)
+                .checked_shl(shift)
+                .unwrap_or(4096)
+                .clamp(1, 4096);
+            let base_h: u32 = up
+                .get_height()
+                .max(1)
+                .checked_shl(shift)
+                .unwrap_or(4096)
+                .clamp(1, 4096);
+            let slot: u32 = up.get_texture_slot();
+            let needs_alloc: bool = match res.textures.get(&slot) {
+                Some(ex) => ex.tex_id == 0 || ex.base_width != base_w || ex.base_height != base_h,
+                None => true,
+            };
+            if needs_alloc {
+                if let Some(old) = res.textures.remove(&slot)
+                    && old.tex_id != 0
+                {
+                    del_texs(1, &old.tex_id);
+                }
+                let mut tex_id: u32 = 0;
+                gen_texs(1, &mut tex_id);
+                if tex_id == 0 {
+                    continue;
+                }
+                let max_dim: u32 = base_w.max(base_h);
+                let total_mips: u8 =
+                    (32u32.saturating_sub(max_dim.leading_zeros())).clamp(1, 13) as u8;
+                bind_tex(LINUX_GL_TEXTURE_2D, tex_id);
+                tex_storage(
+                    LINUX_GL_TEXTURE_2D,
+                    i32::from(total_mips),
+                    LINUX_GL_RGBA8,
+                    base_w as i32,
+                    base_h as i32,
+                );
+                tex_param(
+                    LINUX_GL_TEXTURE_2D,
+                    LINUX_GL_TEXTURE_MIN_FILTER,
+                    LINUX_GL_LINEAR_MIPMAP_LINEAR,
+                );
+                tex_param(
+                    LINUX_GL_TEXTURE_2D,
+                    LINUX_GL_TEXTURE_MAG_FILTER,
+                    LINUX_GL_LINEAR,
+                );
+                tex_param(
+                    LINUX_GL_TEXTURE_2D,
+                    LINUX_GL_TEXTURE_WRAP_S,
+                    LINUX_GL_REPEAT,
+                );
+                tex_param(
+                    LINUX_GL_TEXTURE_2D,
+                    LINUX_GL_TEXTURE_WRAP_T,
+                    LINUX_GL_REPEAT,
+                );
+                tex_param(
+                    LINUX_GL_TEXTURE_2D,
+                    LINUX_GL_TEXTURE_MAX_LEVEL,
+                    i32::from(total_mips.saturating_sub(1)),
+                );
+                let _: Option<LinuxResidentMipTexture> = res.textures.insert(
+                    slot,
+                    LinuxResidentMipTexture {
+                        tex_id,
+                        base_width: base_w,
+                        base_height: base_h,
+                        total_mips,
+                        min_lod_clamp: total_mips.saturating_sub(1),
+                    },
+                );
+            }
+            let Some(entry) = res.textures.get_mut(&slot) else {
+                continue;
+            };
+            if mip >= entry.total_mips {
+                continue;
+            }
+            let mip_w: u32 = (entry.base_width >> shift).max(1);
+            let mip_h: u32 = (entry.base_height >> shift).max(1);
+            let need_bytes: usize = (mip_w as usize)
+                .saturating_mul(mip_h as usize)
+                .saturating_mul(4);
+            let rgba8: &[u8] = up.get_rgba8().as_slice();
+            if rgba8.len() < need_bytes {
+                continue;
+            }
+            bind_tex(LINUX_GL_TEXTURE_2D, entry.tex_id);
+            tex_sub(
+                LINUX_GL_TEXTURE_2D,
+                i32::from(mip),
+                0,
+                0,
+                mip_w as i32,
+                mip_h as i32,
+                LINUX_GL_RGBA,
+                LINUX_GL_UNSIGNED_BYTE,
+                rgba8.as_ptr().cast::<c_void>(),
+            );
+            let next_clamp: u8 = up
+                .get_min_lod_clamp()
+                .min(mip)
+                .min(entry.total_mips.saturating_sub(1));
+            entry.min_lod_clamp = next_clamp;
+            tex_param(
+                LINUX_GL_TEXTURE_2D,
+                LINUX_GL_TEXTURE_BASE_LEVEL,
+                i32::from(next_clamp),
+            );
+        }
     }
 }
 
@@ -1818,6 +2404,10 @@ unsafe fn linux_gles_execute_scene_pass(
             DirectGpuScenePass::World3d(world) => (
                 world.get_target_width().clamp(64, max_dim),
                 world.get_target_height().clamp(64, max_dim),
+            ),
+            DirectGpuScenePass::PbrScene(pbr) => (
+                pbr.get_target_width().clamp(64, max_dim),
+                pbr.get_target_height().clamp(64, max_dim),
             ),
         };
         let active_tex: unsafe extern "C" fn(u32) =
@@ -2014,15 +2604,12 @@ unsafe fn linux_gles_execute_scene_pass(
                     let byte_len: usize = boat_verts
                         .len()
                         .saturating_mul(size_of::<GpuOceanBoatVertex>());
-                    let blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
-                        transmute(syms.get_gl_blend_func_separate() as *const c_void);
-                    gl_enable(LINUX_GL_BLEND);
-                    blend_sep(
-                        LINUX_GL_SRC_ALPHA,
-                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
-                        LINUX_GL_ONE,
-                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
-                    );
+                    gl_disable(LINUX_GL_BLEND);
+                    depth_mask(1);
+                    clear_depthf(1.0);
+                    gl_clear(LINUX_GL_DEPTH_BUFFER_BIT);
+                    gl_enable(LINUX_GL_DEPTH_TEST);
+                    depth_func(LINUX_GL_LESS);
                     use_prog(sc.get_boat_program());
                     bind_vao(sc.get_boat_vao());
                     bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_boat_vbo());
@@ -2044,7 +2631,8 @@ unsafe fn linux_gles_execute_scene_pass(
                     );
                     draw_arrays(LINUX_GL_TRIANGLES, 0, boat_verts.len() as i32);
                     bind_vao(0);
-                    gl_disable(LINUX_GL_BLEND);
+                    gl_disable(LINUX_GL_DEPTH_TEST);
+                    depth_mask(0);
                 }
             }
             DirectGpuScenePass::World3d(world) => {
@@ -2226,6 +2814,472 @@ unsafe fn linux_gles_execute_scene_pass(
                     depth_mask(0);
                 }
             }
+            DirectGpuScenePass::PbrScene(pbr) => {
+                gl_disable(LINUX_GL_BLEND);
+                depth_mask(1);
+                clear_depthf(1.0);
+                clear_color(0.04, 0.05, 0.09, 1.0);
+                gl_clear(LINUX_GL_COLOR_BUFFER_BIT | LINUX_GL_DEPTH_BUFFER_BIT);
+                if linux_gles_ensure_pbr_resources(syms, &mut sc.pbr)
+                    && let Some(res) = sc.pbr.as_mut()
+                {
+                    linux_gles_apply_pbr_mip_uploads(
+                        syms,
+                        res,
+                        pbr.get_texture_uploads().as_slice(),
+                    );
+                    let tex_img: unsafe extern "C" fn(
+                        u32,
+                        i32,
+                        i32,
+                        i32,
+                        i32,
+                        i32,
+                        u32,
+                        u32,
+                        *const c_void,
+                    ) = transmute(syms.get_gl_tex_image_2d() as *const c_void);
+                    let uni4i: unsafe extern "C" fn(i32, i32, i32, i32, i32) =
+                        transmute(syms.get_gl_uniform4i() as *const c_void);
+                    let uni4fv: unsafe extern "C" fn(i32, i32, *const f32) =
+                        transmute(syms.get_gl_uniform4fv() as *const c_void);
+                    let draw_elem_inst: unsafe extern "C" fn(u32, i32, u32, *const c_void, i32) =
+                        transmute(syms.get_gl_draw_elements_instanced() as *const c_void);
+                    let attrib_iptr: unsafe extern "C" fn(u32, i32, u32, i32, *const c_void) =
+                        transmute(syms.get_gl_vertex_attrib_ipointer() as *const c_void);
+                    let enable_attr: unsafe extern "C" fn(u32) =
+                        transmute(syms.get_gl_enable_vertex_attrib_array() as *const c_void);
+                    let disable_attr: unsafe extern "C" fn(u32) =
+                        transmute(syms.get_gl_disable_vertex_attrib_array() as *const c_void);
+                    let gl_enable_blend: unsafe extern "C" fn(u32, u32, u32, u32) =
+                        transmute(syms.get_gl_blend_func_separate() as *const c_void);
+                    let cam_exp: [f32; 4] = pbr.get_camera_pos_exposure();
+                    let sun_fog: [f32; 4] = pbr.get_sun_dir_fog();
+                    let sun_col: [f32; 4] = pbr.get_sun_color_ambient();
+                    let sky_hor: [f32; 4] = pbr.get_sky_horizon_tod();
+                    let sky_zen: [f32; 4] = pbr.get_sky_zenith_agx();
+                    gl_disable(LINUX_GL_DEPTH_TEST);
+                    depth_mask(0);
+                    use_prog(res.sky_program);
+                    if res.sky_cam_loc >= 0 {
+                        uni4f(
+                            res.sky_cam_loc,
+                            cam_exp[0],
+                            cam_exp[1],
+                            cam_exp[2],
+                            cam_exp[3],
+                        );
+                    }
+                    if res.sky_sun_fog_loc >= 0 {
+                        uni4f(
+                            res.sky_sun_fog_loc,
+                            sun_fog[0],
+                            sun_fog[1],
+                            sun_fog[2],
+                            sun_fog[3],
+                        );
+                    }
+                    if res.sky_sun_col_loc >= 0 {
+                        uni4f(
+                            res.sky_sun_col_loc,
+                            sun_col[0],
+                            sun_col[1],
+                            sun_col[2],
+                            sun_col[3],
+                        );
+                    }
+                    if res.sky_hor_loc >= 0 {
+                        uni4f(
+                            res.sky_hor_loc,
+                            sky_hor[0],
+                            sky_hor[1],
+                            sky_hor[2],
+                            sky_hor[3],
+                        );
+                    }
+                    if res.sky_zen_agx_loc >= 0 {
+                        uni4f(
+                            res.sky_zen_agx_loc,
+                            sky_zen[0],
+                            sky_zen[1],
+                            sky_zen[2],
+                            sky_zen[3],
+                        );
+                    }
+                    bind_vao(ui_vao);
+                    draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+                    let mesh_buf: &GpuPbrMeshBuffer = pbr.get_mesh_buffer();
+                    let verts: &[QuantizedVertex3D] = mesh_buf.get_vertices().as_slice();
+                    let indices: &[u32] = mesh_buf.get_indices().as_slice();
+                    let insts: &[GpuPbrInstance3D] = pbr.get_instances().as_slice();
+                    let batches: &[GpuPbrDrawBatch] = pbr.get_draw_batches().as_slice();
+                    if !verts.is_empty()
+                        && !indices.is_empty()
+                        && !insts.is_empty()
+                        && !batches.is_empty()
+                    {
+                        bind_vao(res.vao);
+                        let rev: u64 = mesh_buf.get_revision();
+                        if res.mesh_rev != rev || res.vert_cap == 0 || res.idx_cap == 0 {
+                            let vbytes: usize =
+                                verts.len().saturating_mul(size_of::<QuantizedVertex3D>());
+                            bind_buf(LINUX_GL_ARRAY_BUFFER, res.vert_vbo);
+                            if vbytes > res.vert_cap {
+                                let cap: usize = vbytes.max(4096).next_power_of_two();
+                                buf_data(
+                                    LINUX_GL_ARRAY_BUFFER,
+                                    cap as isize,
+                                    null(),
+                                    LINUX_GL_STATIC_DRAW,
+                                );
+                                res.vert_cap = cap;
+                            }
+                            buf_sub(
+                                LINUX_GL_ARRAY_BUFFER,
+                                0,
+                                vbytes as isize,
+                                verts.as_ptr().cast::<c_void>(),
+                            );
+                            let ibytes: usize = indices.len().saturating_mul(size_of::<u32>());
+                            bind_buf(LINUX_GL_ELEMENT_ARRAY_BUFFER, res.idx_ebo);
+                            if ibytes > res.idx_cap {
+                                let cap: usize = ibytes.max(4096).next_power_of_two();
+                                buf_data(
+                                    LINUX_GL_ELEMENT_ARRAY_BUFFER,
+                                    cap as isize,
+                                    null(),
+                                    LINUX_GL_STATIC_DRAW,
+                                );
+                                res.idx_cap = cap;
+                            }
+                            buf_sub(
+                                LINUX_GL_ELEMENT_ARRAY_BUFFER,
+                                0,
+                                ibytes as isize,
+                                indices.as_ptr().cast::<c_void>(),
+                            );
+                            let skin_verts: &[QuantizedSkinVertex3D] =
+                                mesh_buf.get_skin_vertices().as_slice();
+                            if !skin_verts.is_empty() {
+                                let sbytes: usize = skin_verts
+                                    .len()
+                                    .saturating_mul(size_of::<QuantizedSkinVertex3D>());
+                                bind_buf(LINUX_GL_ARRAY_BUFFER, res.skin_vbo);
+                                if sbytes > res.skin_cap {
+                                    let cap: usize = sbytes.max(4096).next_power_of_two();
+                                    buf_data(
+                                        LINUX_GL_ARRAY_BUFFER,
+                                        cap as isize,
+                                        null(),
+                                        LINUX_GL_STATIC_DRAW,
+                                    );
+                                    res.skin_cap = cap;
+                                }
+                                buf_sub(
+                                    LINUX_GL_ARRAY_BUFFER,
+                                    0,
+                                    sbytes as isize,
+                                    skin_verts.as_ptr().cast::<c_void>(),
+                                );
+                                enable_attr(3);
+                                attrib_iptr(3, 4, LINUX_GL_UNSIGNED_SHORT, 16, null());
+                                enable_attr(4);
+                                attrib_ptr(4, 4, LINUX_GL_UNSIGNED_BYTE, 1, 16, 8 as *const c_void);
+                            } else {
+                                disable_attr(3);
+                                disable_attr(4);
+                            }
+                            let morph_deltas: &[[f32; 4]] = mesh_buf.get_morph_deltas().as_slice();
+                            if !morph_deltas.is_empty() {
+                                let rows: usize = morph_deltas.len().div_ceil(256).max(1);
+                                res.data_tex_scratch.clear();
+                                res.data_tex_scratch.resize(rows * 256 * 4, 0.0);
+                                for (mi, delta) in morph_deltas.iter().enumerate() {
+                                    let dst: usize = mi * 4;
+                                    res.data_tex_scratch[dst..dst + 4].copy_from_slice(delta);
+                                }
+                                bind_tex(LINUX_GL_TEXTURE_2D, res.morph_tex);
+                                tex_img(
+                                    LINUX_GL_TEXTURE_2D,
+                                    0,
+                                    LINUX_GL_RGBA32F as i32,
+                                    256,
+                                    rows as i32,
+                                    0,
+                                    LINUX_GL_RGBA,
+                                    LINUX_GL_FLOAT,
+                                    res.data_tex_scratch.as_ptr().cast::<c_void>(),
+                                );
+                            }
+                            res.mesh_rev = rev;
+                        }
+                        let inst_bytes: usize =
+                            insts.len().saturating_mul(size_of::<GpuPbrInstance3D>());
+                        bind_buf(LINUX_GL_ARRAY_BUFFER, res.inst_vbo);
+                        if inst_bytes > res.inst_cap {
+                            let cap: usize = inst_bytes.max(4096).next_power_of_two();
+                            buf_data(
+                                LINUX_GL_ARRAY_BUFFER,
+                                cap as isize,
+                                null(),
+                                LINUX_GL_STREAM_DRAW,
+                            );
+                            res.inst_cap = cap;
+                        }
+                        buf_sub(
+                            LINUX_GL_ARRAY_BUFFER,
+                            0,
+                            inst_bytes as isize,
+                            insts.as_ptr().cast::<c_void>(),
+                        );
+                        let default_mat: [GpuMaterialData3D; 1] = [GpuMaterialData3D::default()];
+                        let mats_slice: &[GpuMaterialData3D] = if pbr.get_materials().is_empty() {
+                            &default_mat
+                        } else {
+                            pbr.get_materials().as_slice()
+                        };
+                        bind_tex(LINUX_GL_TEXTURE_2D, res.mat_tex);
+                        tex_img(
+                            LINUX_GL_TEXTURE_2D,
+                            0,
+                            LINUX_GL_RGBA32F as i32,
+                            10,
+                            mats_slice.len() as i32,
+                            0,
+                            LINUX_GL_RGBA,
+                            LINUX_GL_FLOAT,
+                            mats_slice.as_ptr().cast::<c_void>(),
+                        );
+                        let bones_slice: &[[f32; 16]] = pbr.get_bone_matrices().as_slice();
+                        if !bones_slice.is_empty() {
+                            let bone_rows: usize = bones_slice.len().div_ceil(64).max(1);
+                            res.data_tex_scratch.clear();
+                            res.data_tex_scratch.resize(bone_rows * 256 * 4, 0.0);
+                            for (bi, bm) in bones_slice.iter().enumerate() {
+                                let dst: usize = bi * 16;
+                                res.data_tex_scratch[dst..dst + 16].copy_from_slice(bm);
+                            }
+                            bind_tex(LINUX_GL_TEXTURE_2D, res.bone_tex);
+                            tex_img(
+                                LINUX_GL_TEXTURE_2D,
+                                0,
+                                LINUX_GL_RGBA32F as i32,
+                                256,
+                                bone_rows as i32,
+                                0,
+                                LINUX_GL_RGBA,
+                                LINUX_GL_FLOAT,
+                                res.data_tex_scratch.as_ptr().cast::<c_void>(),
+                            );
+                        }
+                        let lights_slice: &[GpuPackedLocalLight] =
+                            pbr.get_local_lights().as_slice();
+                        if !lights_slice.is_empty() {
+                            let lcount: usize = lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS);
+                            bind_tex(LINUX_GL_TEXTURE_2D, res.light_tex);
+                            tex_img(
+                                LINUX_GL_TEXTURE_2D,
+                                0,
+                                LINUX_GL_RGBA32F as i32,
+                                4,
+                                lcount as i32,
+                                0,
+                                LINUX_GL_RGBA,
+                                LINUX_GL_FLOAT,
+                                lights_slice.as_ptr().cast::<c_void>(),
+                            );
+                        }
+                        active_tex(LINUX_GL_TEXTURE0 + 5);
+                        bind_tex(LINUX_GL_TEXTURE_2D, res.bone_tex);
+                        active_tex(LINUX_GL_TEXTURE0 + 6);
+                        bind_tex(LINUX_GL_TEXTURE_2D, res.mat_tex);
+                        active_tex(LINUX_GL_TEXTURE0 + 7);
+                        bind_tex(LINUX_GL_TEXTURE_2D, res.light_tex);
+                        active_tex(LINUX_GL_TEXTURE0 + 8);
+                        bind_tex(LINUX_GL_TEXTURE_2D, res.morph_tex);
+                        gl_enable(LINUX_GL_DEPTH_TEST);
+                        depth_func(LINUX_GL_LESS);
+                        depth_mask(1);
+                        use_prog(res.scene_program);
+                        let vp: [f32; 16] = pbr.get_view_proj();
+                        if res.vp_loc >= 0 {
+                            uni_mat4(res.vp_loc, 1, 0, vp.as_ptr());
+                        }
+                        if res.cam_exp_loc >= 0 {
+                            uni4f(
+                                res.cam_exp_loc,
+                                cam_exp[0],
+                                cam_exp[1],
+                                cam_exp[2],
+                                cam_exp[3],
+                            );
+                        }
+                        if res.sun_fog_loc >= 0 {
+                            uni4f(
+                                res.sun_fog_loc,
+                                sun_fog[0],
+                                sun_fog[1],
+                                sun_fog[2],
+                                sun_fog[3],
+                            );
+                        }
+                        if res.sun_col_loc >= 0 {
+                            uni4f(
+                                res.sun_col_loc,
+                                sun_col[0],
+                                sun_col[1],
+                                sun_col[2],
+                                sun_col[3],
+                            );
+                        }
+                        if res.hor_loc >= 0 {
+                            uni4f(res.hor_loc, sky_hor[0], sky_hor[1], sky_hor[2], sky_hor[3]);
+                        }
+                        if res.zen_agx_loc >= 0 {
+                            uni4f(
+                                res.zen_agx_loc,
+                                sky_zen[0],
+                                sky_zen[1],
+                                sky_zen[2],
+                                sky_zen[3],
+                            );
+                        }
+                        if res.ibl_sh_loc >= 0 {
+                            let sh_arr: [[f32; 4]; 9] = pbr.get_ibl_sh();
+                            uni4fv(res.ibl_sh_loc, 9, sh_arr.as_ptr().cast::<f32>());
+                        }
+                        if res.morph_weights_loc >= 0 {
+                            let mut flat_mw: [f32; 16] = [0.0; 16];
+                            let mw_src: &[f32] = pbr.get_morph_weights().as_slice();
+                            let copy_len: usize = mw_src.len().min(16);
+                            flat_mw[..copy_len].copy_from_slice(&mw_src[..copy_len]);
+                            uni4fv(res.morph_weights_loc, 4, flat_mw.as_ptr());
+                        }
+                        let morph_stride: i32 = if !mesh_buf.get_morph_deltas().is_empty() {
+                            verts.len() as i32
+                        } else {
+                            0
+                        };
+                        let light_count: i32 = lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS) as i32;
+                        let mut alpha_active: bool = false;
+                        bind_buf(LINUX_GL_ARRAY_BUFFER, res.inst_vbo);
+                        for batch in batches.iter() {
+                            if batch.get_index_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            let want_alpha: bool =
+                                batch.get_pso_variant() == PBR_PSO_VARIANT_ALPHA_BLEND;
+                            if want_alpha != alpha_active {
+                                if want_alpha {
+                                    gl_enable(LINUX_GL_BLEND);
+                                    gl_enable_blend(
+                                        LINUX_GL_SRC_ALPHA,
+                                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                                        LINUX_GL_ONE,
+                                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                                    );
+                                    depth_mask(0);
+                                } else {
+                                    gl_disable(LINUX_GL_BLEND);
+                                    depth_mask(1);
+                                }
+                                alpha_active = want_alpha;
+                            }
+                            let base_byte_off: usize =
+                                (batch.get_instance_start() as usize).saturating_mul(112);
+                            for attr in 0u32..6u32 {
+                                attrib_ptr(
+                                    5 + attr,
+                                    4,
+                                    LINUX_GL_FLOAT,
+                                    0,
+                                    112,
+                                    (base_byte_off + (attr as usize) * 16) as *const c_void,
+                                );
+                            }
+                            attrib_iptr(
+                                11,
+                                4,
+                                LINUX_GL_UNSIGNED_INT,
+                                112,
+                                (base_byte_off + 96) as *const c_void,
+                            );
+                            let mat_idx: u32 = batch
+                                .get_material_index()
+                                .min(mats_slice.len().saturating_sub(1) as u32);
+                            let mat_ref: &GpuMaterialData3D = &mats_slice[mat_idx as usize];
+                            let tex_slots: [u32; 5] = [
+                                mat_ref.get_tex_indices_a()[0],
+                                mat_ref.get_tex_indices_a()[1],
+                                mat_ref.get_tex_indices_a()[2],
+                                mat_ref.get_tex_indices_a()[3],
+                                mat_ref.get_tex_indices_b()[0],
+                            ];
+                            let mut tex_mask: i32 = 0;
+                            let mut mip_tier: i32 = 3;
+                            for (unit, &slot_id) in tex_slots.iter().enumerate() {
+                                active_tex(LINUX_GL_TEXTURE0 + (unit as u32));
+                                if slot_id != GPU_MATERIAL_NO_TEXTURE
+                                    && let Some(res_tex) = res.textures.get(&slot_id)
+                                    && res_tex.tex_id != 0
+                                {
+                                    tex_mask |= 1i32 << unit;
+                                    if unit == 0 {
+                                        mip_tier = if res_tex.min_lod_clamp == 0 {
+                                            0
+                                        } else if res_tex.min_lod_clamp <= 2 {
+                                            1
+                                        } else {
+                                            2
+                                        };
+                                    }
+                                    bind_tex(LINUX_GL_TEXTURE_2D, res_tex.tex_id);
+                                } else {
+                                    bind_tex(LINUX_GL_TEXTURE_2D, res.dummy_white_tex);
+                                }
+                            }
+                            let lod_mip_mask: i32 = i32::from(batch.get_lod_level() & 3)
+                                | ((mip_tier & 255) << 8)
+                                | ((tex_mask & 31) << 16);
+                            if res.batch_params_loc >= 0 {
+                                uni4i(
+                                    res.batch_params_loc,
+                                    i32::from(pbr.get_debug_view_mode()),
+                                    lod_mip_mask,
+                                    light_count,
+                                    mat_idx as i32,
+                                );
+                            }
+                            if res.draw_offsets_loc >= 0 {
+                                uni4i(
+                                    res.draw_offsets_loc,
+                                    batch.get_base_vertex() as i32,
+                                    batch.get_instance_start() as i32,
+                                    morph_stride,
+                                    batch.get_index_start() as i32,
+                                );
+                            }
+                            let idx_off: usize =
+                                (batch.get_index_start() as usize).saturating_mul(4);
+                            draw_elem_inst(
+                                LINUX_GL_TRIANGLES,
+                                batch.get_index_count() as i32,
+                                LINUX_GL_UNSIGNED_INT,
+                                idx_off as *const c_void,
+                                batch.get_instance_count() as i32,
+                            );
+                        }
+                        if alpha_active {
+                            gl_disable(LINUX_GL_BLEND);
+                            depth_mask(1);
+                        }
+                        active_tex(LINUX_GL_TEXTURE0);
+                        bind_vao(0);
+                        gl_disable(LINUX_GL_DEPTH_TEST);
+                        depth_mask(0);
+                    }
+                }
+            }
         }
         bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
         sc.get_scene_color_tex()
@@ -2289,6 +3343,50 @@ unsafe fn linux_gles_destroy_scene_pipeline(
             ] {
                 if prog != 0 {
                     del_prog(prog);
+                }
+            }
+        }
+        if let Some(pbr_res) = scene.pbr.as_ref() {
+            if syms.get_gl_delete_textures() != 0 {
+                let del_tex: unsafe extern "C" fn(i32, *const u32) =
+                    transmute(syms.get_gl_delete_textures() as *const c_void);
+                let data_texs: [u32; 5] = [
+                    pbr_res.bone_tex,
+                    pbr_res.mat_tex,
+                    pbr_res.light_tex,
+                    pbr_res.morph_tex,
+                    pbr_res.dummy_white_tex,
+                ];
+                del_tex(5, data_texs.as_ptr());
+                for entry in pbr_res.textures.values() {
+                    if entry.tex_id != 0 {
+                        del_tex(1, &entry.tex_id);
+                    }
+                }
+            }
+            if syms.get_gl_delete_buffers() != 0 {
+                let del_buf: unsafe extern "C" fn(i32, *const u32) =
+                    transmute(syms.get_gl_delete_buffers() as *const c_void);
+                let pbr_bufs: [u32; 4] = [
+                    pbr_res.vert_vbo,
+                    pbr_res.idx_ebo,
+                    pbr_res.skin_vbo,
+                    pbr_res.inst_vbo,
+                ];
+                del_buf(4, pbr_bufs.as_ptr());
+            }
+            if syms.get_gl_delete_vertex_arrays() != 0 && pbr_res.vao != 0 {
+                let del_vao: unsafe extern "C" fn(i32, *const u32) =
+                    transmute(syms.get_gl_delete_vertex_arrays() as *const c_void);
+                del_vao(1, &pbr_res.vao);
+            }
+            if syms.get_gl_delete_program() != 0 {
+                let del_prog: unsafe extern "C" fn(u32) =
+                    transmute(syms.get_gl_delete_program() as *const c_void);
+                for prog in [pbr_res.sky_program, pbr_res.scene_program] {
+                    if prog != 0 {
+                        del_prog(prog);
+                    }
                 }
             }
         }
@@ -2554,7 +3652,10 @@ pub(crate) fn linux_egl_present_submission(
             scratch_ranges.clear();
             for batch in submission.get_batches().iter() {
                 let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
-                if prims.is_empty() {
+                let only_blur: bool = prims.iter().all(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                });
+                if prims.is_empty() || only_blur {
                     continue;
                 }
                 let base_inst: usize = scratch_prims.len();
@@ -4148,6 +5249,23 @@ pub(crate) fn linux_x11_wait_events(
     out_events: &mut Vec<WindowEvent>,
     wake_read_fd: i32,
 ) {
+    linux_x11_wait_events_timeout(windows, out_events, wake_read_fd, -1);
+}
+
+/// Blocks on Wayland/X11 socket and wakeup pipe until an event arrives or `timeout_ms` elapses (`-1` blocks indefinitely).
+///
+/// # Arguments
+///
+/// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
+/// - `i32` - Optional non-blocking wakeup pipe read descriptor (`-1` when unavailable).
+/// - `i32` - Maximum wait duration in milliseconds (`-1` for infinite wait).
+pub(crate) fn linux_x11_wait_events_timeout(
+    windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+    wake_read_fd: i32,
+    timeout_ms: i32,
+) {
     if windows.is_empty() {
         return;
     }
@@ -4198,7 +5316,7 @@ pub(crate) fn linux_x11_wait_events(
                     },
                 ];
                 let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
-                let ready: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                let ready: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, timeout_ms);
                 if ready > 0 && (fds[0].revents & LINUX_POLLIN) != 0 {
                     let _: i32 = read_events(dpy_ptr);
                     let _: i32 = dispatch_pending(dpy_ptr);
@@ -4258,7 +5376,7 @@ pub(crate) fn linux_x11_wait_events(
                     },
                 ];
                 let nfds: usize = if wake_read_fd >= 0 { 2 } else { 1 };
-                let _: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, -1);
+                let _: i32 = poll(fds.as_mut_ptr().cast::<c_void>(), nfds, timeout_ms);
                 if nfds == 2 && (fds[1].revents & LINUX_POLLIN) != 0 {
                     linux_drain_wake_pipe(wake_read_fd);
                 }

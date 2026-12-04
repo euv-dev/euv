@@ -98,6 +98,8 @@ pub(crate) fn mount_dynamic_native_banner(
     hub_click: DynamicUpdateHub,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let success_surface: SurfaceColors = live_tok.get_palette().surface(SurfaceRole::Success);
     let banner_title: String = format!("Native Hot-Swapped Banner v{next_v} (Zero Restart)");
     let on_claim = move |_: &UiEvent| {
         hub_click.dispatch_action(DynamicActionEvent::new(
@@ -112,8 +114,8 @@ pub(crate) fn mount_dynamic_native_banner(
         Padding(Edges::all(SPACE_MD))
         Gap(SPACE_MD)
         AlignItems::Center
-        Background(Color::hex(0x064E3B))
-        Radius(8.0)
+        Background(success_surface.get_bg())
+        Radius(live_tok.get_geometry().get_radius_md())
         Overflow::Hidden
     };
     let text_twelfth_style: Style = style! {
@@ -122,7 +124,7 @@ pub(crate) fn mount_dynamic_native_banner(
         MinWidth(Length::Px(0.0))
         FontSize(14.0)
         FontWeight::Bold
-        TextColor(Color::hex(0xECFDF5))
+        TextColor(success_surface.get_fg())
     };
     view! {
         row {
@@ -133,7 +135,7 @@ pub(crate) fn mount_dynamic_native_banner(
             }
             EuvButton {
                 label: BTN_CLAIM_OFFER.to_string()
-                tokens: tokens
+                tokens: live_tok
                 on_click: on_claim
             }
         }
@@ -1765,10 +1767,11 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         let btn_fill: Style = style! {
             Width(Length::Percent(100.0))
         };
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let node_id: NodeId = view! {
             EuvButton {
                 label: label
-                tokens: tokens
+                tokens: live_tok
                 style: btn_fill
                 on_click: on_toggle_click
             }

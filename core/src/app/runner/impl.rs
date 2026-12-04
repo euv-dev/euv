@@ -334,6 +334,8 @@ impl App {
             idle_secs_since_present: 0.0,
             is_idle_frame: true,
             idle_badge_paint_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_active_present_at: None,
             partial_layout_damage: true,
             mount_scope: None,
             background_frozen: false,
@@ -1585,6 +1587,69 @@ impl App {
             || is_frame_needed()
             || !self.get_active_pointers().is_empty()
             || self.has_active_game_viewport()
+            || self.get_idle_badge_paint_pending()
+    }
+
+    /// Returns the remaining milliseconds before a static scene should paint the `Idle` badge and park permanently, or `None` when active or already idle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Delay in milliseconds (`1..=350`) for a single low-power settle timer, or `None`.
+    #[must_use]
+    pub fn idle_settle_delay_ms(&self) -> Option<u64> {
+        if !self.get_running()
+            || self.get_background_frozen()
+            || self.get_is_idle_frame()
+            || self.has_pending_work()
+        {
+            return None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed_ms: u64 = self
+            .get_last_active_present_at()
+            .map(|stamp: Instant| stamp.elapsed().as_millis() as u64)
+            .unwrap_or_else(|| (self.get_idle_secs_since_present() * 1000.0).round() as u64);
+        #[cfg(target_arch = "wasm32")]
+        let elapsed_ms: u64 = (self.get_idle_secs_since_present() * 1000.0).round() as u64;
+        Some(IDLE_SETTLE_MS.saturating_sub(elapsed_ms).max(1))
+    }
+
+    /// Transitions a static scene from active FPS telemetry into `Idle` and flushes reactive badges so the host can paint one clean `Idle` frame before parking at zero CPU.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when reactive idle/FPS signals dirtied the scene and require one final `Idle` badge paint frame.
+    pub fn transition_to_idle_if_settled(&mut self) -> bool {
+        if !self.get_running()
+            || self.get_background_frozen()
+            || self.get_is_idle_frame()
+            || self.has_pending_work()
+        {
+            return false;
+        }
+        self.set_idle_secs_since_present(IDLE_SETTLE_SECS);
+        self.set_is_idle_frame(true);
+        self.set_fps_accum_secs(0.0);
+        self.set_fps_accum_frames(0);
+        self.set_active_present_fps(0.0);
+        let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
+        let fps_changed: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+        flush_effects();
+        let state_changed: bool = idle_changed || fps_changed;
+        if state_changed || self.has_dirty_scene() {
+            self.set_idle_badge_paint_pending(true);
+            true
+        } else {
+            false
+        }
     }
 
     /// Returns whether the underlying platform backend's frame pump is currently paused for background freeze.
@@ -1963,16 +2028,36 @@ impl App {
                     let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
                 }
                 SystemEvent::KeyboardVisibilityChanged { visible, height } => {
+                    let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
+                        *height
+                    } else {
+                        0.0
+                    };
+                    let effective_visible: bool = *visible && safe_height > 0.0;
                     let _: bool = self
                         .get_context()
                         .get_keyboard_visible()
-                        .set_if_changed(*visible);
+                        .set_if_changed(effective_visible);
                     let _: bool = self
                         .get_context()
                         .get_keyboard_height()
-                        .set_if_changed(*height);
-                    if !*visible {
+                        .set_if_changed(safe_height);
+                    if !effective_visible {
                         self.set_last_ime_active(false);
+                    }
+                    let vp_h: f32 = self.get_window_state().get_logical_height();
+                    let safe_top: f32 = self.get_window_state().get_safe_area().get_top();
+                    let scene: SceneHandle = self.get_scene().clone();
+                    let adjusted: bool = scene.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_keyboard_inset(effective_visible, safe_height, vp_h, safe_top)
+                        },
+                        false,
+                    );
+                    if adjusted {
+                        self.set_pending_damage(DamageRegion::full());
+                        self.set_pending_full_redraw_reason(FullRedrawReason::Forced);
+                        notify_frame_needed();
                     }
                 }
                 SystemEvent::LowPowerModeChanged(enabled) => {
@@ -2274,6 +2359,28 @@ impl App {
         }
         self.set_last_ime_active(true);
         self.set_last_ime_node(active_node);
+        if self.get_context().get_keyboard_visible().get_untracked() {
+            let kb_h: f32 = self.get_context().get_keyboard_height().get_untracked();
+            let vp_h: f32 = self.get_window_state().get_logical_height();
+            let safe_top: f32 = self.get_window_state().get_safe_area().get_top();
+            let scene: SceneHandle = self.get_scene().clone();
+            let lifted: bool = scene.with_write(
+                |tree: &mut SceneTree| {
+                    if tree.get_keyboard_inset_height() <= 0.0 && kb_h > 0.0 {
+                        tree.set_keyboard_inset(true, kb_h, vp_h, safe_top)
+                    } else {
+                        tree.request_keyboard_avoidance();
+                        tree.ensure_focused_input_visible_above_keyboard()
+                    }
+                },
+                false,
+            );
+            if lifted {
+                self.set_pending_damage(DamageRegion::full());
+                self.set_pending_full_redraw_reason(FullRedrawReason::Forced);
+                notify_frame_needed();
+            }
+        }
         let wid: WindowId = self.get_window_state().get_id();
         let cmd: WindowCommand = WindowCommand::SetIme(wid, true, input_rect);
         let Self { platform, .. } = self;
@@ -3464,6 +3571,28 @@ impl App {
                             full_reason = FullRedrawReason::Forced;
                         }
                     }
+                    if tree.get_keyboard_inset_height() > 0.0 {
+                        let cur_vp_h: f32 = viewport.get_height();
+                        let cur_safe_top: f32 = ws_now.get_safe_area().get_top();
+                        let vp_changed: bool =
+                            (tree.get_keyboard_viewport_height() - cur_vp_h).abs() > 0.5
+                                || (tree.get_keyboard_safe_top() - cur_safe_top).abs() > 0.5;
+                        if vp_changed {
+                            let _: &mut SceneTree = tree
+                                .set_keyboard_viewport_height(cur_vp_h)
+                                .set_keyboard_safe_top(cur_safe_top)
+                                .set_keyboard_avoidance_pending(true);
+                        }
+                        if (tree.get_keyboard_avoidance_pending()
+                            || l_stats.get_nodes_computed() > 0)
+                            && tree.ensure_focused_input_visible_above_keyboard()
+                        {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = FullRedrawReason::Forced;
+                            }
+                        }
+                    }
                     let l_us: u64 = Self::phase_lap_us(&mut phase_mark);
                     let mut clipped_scroll_contained: bool = false;
                     if l_stats.get_nodes_computed() > 0 && !damage.get_full_damage() {
@@ -3516,7 +3645,7 @@ impl App {
                         || (clipped_scroll_update && comp_only)
                         || (any_clipped_scroll_dirty && !layout_pending);
                     if let Some(webview_node) = tree.active_webview_node() {
-                        if !tree.is_node_visible(webview_node) {
+                        if !tree.is_node_structurally_visible(webview_node) {
                             tree.set_active_webview_node(None);
                             webview_sync_close = true;
                         } else if let Some(webview_bounds) = tree.node_screen_bounds(webview_node) {
@@ -3559,19 +3688,30 @@ impl App {
                 self.set_pending_damage(DamageRegion::default());
                 self.set_pending_full_redraw_reason(FullRedrawReason::None);
             }
-            let idle_secs: f32 = self.get_idle_secs_since_present() + anim_dt;
+            #[cfg(not(target_arch = "wasm32"))]
+            let wall_elapsed_secs: f32 = self
+                .get_last_active_present_at()
+                .map(|stamp: Instant| stamp.elapsed().as_secs_f32())
+                .unwrap_or(0.0);
+            #[cfg(target_arch = "wasm32")]
+            let wall_elapsed_secs: f32 = 0.0;
+            let idle_secs: f32 =
+                (self.get_idle_secs_since_present() + anim_dt).max(wall_elapsed_secs);
             self.set_idle_secs_since_present(idle_secs);
             self.set_is_idle_frame(true);
             let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
             let mut fps_changed: bool = false;
-            if idle_secs >= 0.35 || self.get_fps_accum_frames() == 0 {
+            if idle_secs >= IDLE_SETTLE_SECS || self.get_fps_accum_frames() == 0 {
                 self.set_fps_accum_secs(0.0);
                 self.set_fps_accum_frames(0);
                 self.set_active_present_fps(0.0);
                 fps_changed = self.get_context().get_present_fps().set_if_changed(0.0);
             }
             if idle_changed || fps_changed {
-                self.set_idle_badge_paint_pending(true);
+                flush_effects();
+                if self.has_dirty_scene() {
+                    self.set_idle_badge_paint_pending(true);
+                }
             }
             if prev_rev > 0
                 && !self.get_was_animating()
@@ -3871,6 +4011,8 @@ impl App {
             self.set_is_idle_frame(true);
         } else {
             self.set_idle_secs_since_present(0.0);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.set_last_active_present_at(Some(Instant::now()));
             self.set_is_idle_frame(false);
             let _: bool = self.get_context().get_is_idle().set_if_changed(false);
             let next_fps_secs: f32 = self.get_fps_accum_secs() + raw_wall_dt;
@@ -4076,6 +4218,35 @@ impl App {
         Ok(received)
     }
 
+    /// Blocks on OS events up to `timeout_ms` while waiting to settle into `Idle`, dispatching any waking events immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `u32` - Maximum wait duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when one or more OS events arrived before timeout.
+    pub fn wait_idle_events_timeout(&mut self, timeout_ms: u32) -> Result<bool, PlatformError> {
+        if !self.get_command_queue().is_empty() {
+            let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
+            for cmd in commands.into_iter() {
+                let Self { platform, .. } = self;
+                platform.apply_command(cmd)?;
+            }
+        }
+        let events: Vec<WindowEvent> = {
+            let Self { platform, .. } = self;
+            platform.wait_for_events_timeout(timeout_ms)
+        };
+        let received: bool = !events.is_empty();
+        if received {
+            self.dispatch_coalesced_events(events);
+        }
+        Ok(received)
+    }
+
     /// Runs the interactive frame loop until `max_frames` is reached or the window closes.
     ///
     /// Parks cleanly on kernel OS events (`wait_for_events`) with zero wakeups per second whenever the foreground
@@ -4175,9 +4346,19 @@ impl App {
                     macos_set_vsync_runloop_source_active(false);
                     live_timer_paused = true;
                 }
-                let idle_res: Result<bool, PlatformError> = self.wait_idle_events();
+                let settle_delay: Option<u64> = self.idle_settle_delay_ms();
+                let idle_res: Result<bool, PlatformError> = match settle_delay {
+                    Some(delay_ms) => {
+                        self.wait_idle_events_timeout(delay_ms.min(u32::MAX as u64) as u32)
+                    }
+                    None => self.wait_idle_events(),
+                };
                 match idle_res {
-                    Ok(_) => {}
+                    Ok(received) => {
+                        if settle_delay.is_some() && !received && !self.has_pending_work() {
+                            let _: bool = self.transition_to_idle_if_settled();
+                        }
+                    }
                     Err(err) => {
                         loop_err = Some(err);
                         break;
@@ -7285,7 +7466,8 @@ impl App {
                             if !tree.is_node_visible(cand_id) {
                                 continue;
                             }
-                            let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+                            let metrics: ScrollAxisMetrics =
+                                node_scroll_metrics_in_tree(tree, cand_id);
                             if metrics.get_is_scroll_box()
                                 && axis_can_scroll(
                                     metrics.get_cur_y(),
@@ -7315,7 +7497,8 @@ impl App {
                                 let parent_id: Option<NodeId> = node.parent_id();
                                 let has_parent: bool = parent_id.is_some();
                                 let next_pid: NodeId = parent_id.unwrap_or_default();
-                                let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+                                let metrics: ScrollAxisMetrics =
+                                    node_scroll_metrics_in_tree(tree, id);
                                 let is_overlay_barrier: bool = is_overlay_scroll_barrier(node);
                                 let stop_prop: bool =
                                     node.style_ref().paint_ref().get_stop_scroll_propagation();

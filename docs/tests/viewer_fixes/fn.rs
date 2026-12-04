@@ -1651,3 +1651,64 @@ fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
     );
     set_reduced_motion(false);
 }
+
+#[test]
+fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
+    assert!(
+        !HTML_STYLES_AND_HEAD_END
+            .contains(".nav-link:hover{background:var(--muted);color:var(--fg)")
+    );
+    assert!(!HTML_STYLES_AND_HEAD_END.contains(".pager-card:hover{border-color:"));
+    assert!(!HTML_STYLES_AND_HEAD_END.contains(".toc a:hover{color:var(--fg)"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(".nav-link:hover{background:var(--muted);"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(".pager-card:hover{background:var(--muted);"));
+    assert!(HTML_STYLES_AND_HEAD_END.contains(".toc a:hover{background:var(--muted);"));
+    reset_reactive_runtime();
+    let tmp_dir: PathBuf = env::temp_dir().join("euv_docs_hover_toc_consistency_test");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("index.md"),
+        "---\ntitle: Guide\nsite:\n  title: Euv Docs\n---\n\n## Overview\n\nBody paragraph.\n\n## Very Long Heading Title That Wraps Across Two Lines Inside Narrow Right TOC\n\nMore details.\n",
+    );
+    let site: DocSite = load_doc_site(&tmp_dir).expect("load docs consistency site");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1280, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("docs viewer app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let toc_scroll_traps: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut trapped: bool = false;
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_x() > 900.0
+                        && node.style_ref().paint_ref().get_stop_scroll_propagation()
+                    {
+                        trapped = true;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            trapped
+        },
+        true,
+    );
+    assert!(!toc_scroll_traps);
+    reset_reactive_runtime();
+}

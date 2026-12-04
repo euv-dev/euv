@@ -73,7 +73,9 @@ impl AssetManager {
             ram_used_bytes: 0,
             vram_used_bytes: 0,
             access_clock: 0,
+            clock_hand: 0,
             hits: 0,
+            coalesced_hits: 0,
             misses: 0,
             evictions: 0,
             cancellations: 0,
@@ -161,8 +163,24 @@ impl AssetManager {
         KeyType: Into<String>,
     {
         let key_string: String = key.into();
-        if let Some(existing_handle) = self.get_key_index().get(&key_string).copied() {
-            let _: bool = self.release(existing_handle, accountant);
+        if let Some(existing_handle) = self.get_key_index().get(&key_string).copied()
+            && self.is_handle_valid(existing_handle)
+        {
+            let existing_slot: usize = existing_handle.get_slot_id() as usize;
+            let tick: u64 = self.next_access_tick();
+            let mut is_ready_hit: bool = false;
+            if let Some(Some(existing_entry)) = self.get_mut_entries().get_mut(existing_slot) {
+                existing_entry.set_last_access_tick(tick);
+                existing_entry.set_clock_referenced(true);
+                is_ready_hit = existing_entry.get_state() == AssetLoadState::Ready;
+            }
+            let next_coalesced: u64 = self.get_coalesced_hits().saturating_add(1);
+            self.set_coalesced_hits(next_coalesced);
+            if is_ready_hit {
+                let next_hits: u64 = self.get_hits().saturating_add(1);
+                self.set_hits(next_hits);
+            }
+            return existing_handle;
         }
         let slot_index: usize = if let Some(reused) = self.get_mut_free_slots().pop() {
             reused as usize
@@ -190,6 +208,7 @@ impl AssetManager {
             ram_bytes: 0,
             vram_bytes: 0,
             last_access_tick: tick,
+            clock_referenced: false,
             pinned: false,
             payload: Vec::new(),
             task_account_handle: task_handle,
@@ -265,6 +284,14 @@ impl AssetManager {
             };
             if entry.get_handle() != handle {
                 return Err(AssetError::InvalidHandle);
+            }
+            if entry.get_state() == AssetLoadState::Ready {
+                let tick: u64 = self.next_access_tick();
+                if let Some(Some(live_entry)) = self.get_mut_entries().get_mut(slot_index) {
+                    live_entry.set_last_access_tick(tick);
+                    live_entry.set_clock_referenced(true);
+                }
+                return Ok(());
             }
             if entry.get_state() != AssetLoadState::Pending {
                 return Err(AssetError::Canceled);
@@ -344,6 +371,7 @@ impl AssetManager {
             entry.set_ram_bytes(ram_bytes);
             entry.set_vram_bytes(effective_vram);
             entry.set_last_access_tick(tick);
+            entry.set_clock_referenced(false);
             entry.set_payload(stored_payload);
             entry.set_task_account_handle(0);
             entry.set_ram_account_handle(ram_account_handle);
@@ -415,6 +443,7 @@ impl AssetManager {
         self.set_hits(next_hits);
         if let Some(Some(entry)) = self.get_mut_entries().get_mut(slot_index) {
             entry.set_last_access_tick(tick);
+            entry.set_clock_referenced(true);
             Some(entry.get_payload().as_slice())
         } else {
             None
@@ -508,9 +537,15 @@ impl AssetManager {
             if !need_ram && !need_vram {
                 break;
             }
-            let Some(victim_slot) =
-                select_lru_eviction_slot(self.get_entries(), need_ram, need_vram)
-            else {
+            let mut hand: usize = self.get_clock_hand();
+            let victim_opt: Option<usize> = select_clock_lru_eviction_slot(
+                self.get_mut_entries().as_mut_slice(),
+                &mut hand,
+                need_ram,
+                need_vram,
+            );
+            self.set_clock_hand(hand);
+            let Some(victim_slot) = victim_opt else {
                 break;
             };
             if let Some(victim) = self.take_slot(victim_slot) {

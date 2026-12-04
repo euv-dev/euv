@@ -187,6 +187,18 @@ pub(crate) const WEB_FAVICON_PNG: &str = "favicon.png";
 /// Required Apple touch icon PNG filename verified in `euv-release.json`.
 pub(crate) const WEB_APPLE_TOUCH_PNG: &str = "apple-touch-icon.png";
 
+/// Required 192px PWA icon PNG filename verified in `euv-release.json`.
+pub(crate) const WEB_ICON_192_PNG: &str = "icon-192.png";
+
+/// Required 512px PWA icon PNG filename verified in `euv-release.json`.
+pub(crate) const WEB_ICON_512_PNG: &str = "icon-512.png";
+
+/// PWA Web App Manifest filename emitted alongside zero-JS Web bundles.
+pub(crate) const WEB_MANIFEST_JSON: &str = "manifest.webmanifest";
+
+/// Obsidian theme and background color written into `manifest.webmanifest`.
+pub(crate) const WEB_MANIFEST_BG_COLOR: &str = "#09090b";
+
 /// File extension identifying raw or bindgen WebAssembly binaries.
 pub(crate) const WEB_EXT_WASM: &str = ".wasm";
 
@@ -251,15 +263,18 @@ pub(crate) const WEB_SHELL_PRELOAD_OPEN: &str = "<link rel=\"preload\" href=\"";
 pub(crate) const WEB_SHELL_PRELOAD_CLOSE: &str =
     "\" as=\"fetch\" type=\"application/wasm\" crossorigin/>\n";
 
-/// HTML icon link opening before the embedded PNG data URI.
+/// HTML icon link opening before the embedded 192x192 PNG data URI.
 pub(crate) const WEB_SHELL_FAVICON_OPEN: &str =
-    "<link rel=\"icon\" type=\"image/png\" sizes=\"96x96\" href=\"";
+    "<link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"";
 
 /// HTML Apple touch icon link between favicon and touch icon URIs.
 pub(crate) const WEB_SHELL_APPLE_ICON_MID: &str =
     "\"/>\n<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"";
 
-/// HTML title tag opening after icon links.
+/// HTML PWA manifest link opening after icon links.
+pub(crate) const WEB_SHELL_MANIFEST_OPEN: &str = "\"/>\n<link rel=\"manifest\" href=\"";
+
+/// HTML title tag opening after the PWA manifest link.
 pub(crate) const WEB_SHELL_TITLE_OPEN: &str = "\"/>\n<title>";
 
 /// Inline stylesheet and splash loader markup opening (preserves tap-highlight and focus-outline resets).

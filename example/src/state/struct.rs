@@ -232,6 +232,9 @@ pub struct Engine3dSignals {
     /// Fullscreen portal visibility flag for the 3D open-world viewport.
     #[get(type(copy))]
     pub(crate) engine3d_fullscreen_open: Signal<bool>,
+    /// Active hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
+    #[get(type(copy))]
+    pub(crate) engine3d_vehicle_idx: Signal<usize>,
 }
 
 /// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
@@ -417,6 +420,89 @@ pub struct ChartsSignals {
     pub(crate) charts_event_log: Signal<String>,
 }
 
+/// Lazily initialized signals powering the `/blender` Blender 3D Studio & Massive-Asset Streaming Stress Lab page.
+#[derive(Clone, Copy, Debug, Getter)]
+pub struct BlenderStudioSignals {
+    /// Active top-level tab index (`0 = Blender 3D Studio`, `1 = Streaming Stress Lab`).
+    #[get(type(copy))]
+    pub(crate) active_tab: Signal<usize>,
+    /// Active Tab 1 scene preset index (`0 = Rigged Mech`, `1 = PBR Materials`, `2 = Arch Multi-Cam`).
+    #[get(type(copy))]
+    pub(crate) preset_idx: Signal<usize>,
+    /// Segmented control index for hardware PBR debug shading (`0..=3`).
+    #[get(type(copy))]
+    pub(crate) debug_view_idx: Signal<usize>,
+    /// Active hardware PBR debug shading view passed directly to `EuvViewport3D`.
+    #[get(type(copy))]
+    pub(crate) debug_view: Signal<EuvViewport3DDebugView>,
+    /// Interactive Tab 1 studio orbit/pan/zoom camera state.
+    #[get(type(copy))]
+    pub(crate) camera: Signal<EuvViewport3DCameraState>,
+    /// Interactive Tab 2 stress lab orbit/fly-through camera state.
+    #[get(type(copy))]
+    pub(crate) stress_camera: Signal<EuvViewport3DCameraState>,
+    /// Active imported scene camera selector (`None` = free Studio Orbit).
+    #[get(type(copy))]
+    pub(crate) active_camera: Signal<Option<usize>>,
+    /// Controlled fullscreen portal toggle for Tab 1 `EuvViewport3D`.
+    #[get(type(copy))]
+    pub(crate) fullscreen_open: Signal<bool>,
+    /// Controlled fullscreen portal toggle for Tab 2 `EuvViewport3D`.
+    #[get(type(copy))]
+    pub(crate) stress_fullscreen_open: Signal<bool>,
+    /// Latest raycast picking hit returned by `World3D::pick_object_ray`.
+    #[get(type(copy))]
+    pub(crate) picked_hit: Signal<Option<ScenePickHit3D>>,
+    /// Selected scene object/node index highlighted in `EuvViewport3D`.
+    #[get(type(copy))]
+    pub(crate) selected_node: Signal<Option<u32>>,
+    /// Lightweight scene inventory synchronized with the loaded Studio preset.
+    #[get(type(copy))]
+    pub(crate) scene_summary: Signal<EuvViewport3DSceneSummary>,
+    /// NLA playback, clip selector, timeline, skinning, and morph state.
+    #[get(type(copy))]
+    pub(crate) anim_state: Signal<EuvViewport3DAnimState>,
+    /// Primary Shape Key weight slider signal (`0.0..=1.0`).
+    #[get(type(copy))]
+    pub(crate) morph_weight: Signal<f32>,
+    /// Dual Quaternion Skinning (`true`) vs Linear Blend Skinning (`false`) toggle.
+    #[get(type(copy))]
+    pub(crate) skinning_dqs: Signal<bool>,
+    /// Live Principled BSDF Metallic slider (`0.0..=1.0`).
+    #[get(type(copy))]
+    pub(crate) mat_metallic: Signal<f32>,
+    /// Live Principled BSDF Roughness slider (`0.04..=1.0`).
+    #[get(type(copy))]
+    pub(crate) mat_roughness: Signal<f32>,
+    /// Live Principled BSDF Clearcoat slider (`0.0..=1.0`).
+    #[get(type(copy))]
+    pub(crate) mat_clearcoat: Signal<f32>,
+    /// Live Principled BSDF Emissive strength slider (`0.0..=3.0`).
+    #[get(type(copy))]
+    pub(crate) mat_emissive: Signal<f32>,
+    /// Active Base Color tint swatch index (`0..5`).
+    #[get(type(copy))]
+    pub(crate) mat_tint_idx: Signal<usize>,
+    /// Visibility switch for Blender Collection `HeroRig`.
+    #[get(type(copy))]
+    pub(crate) col_hero_visible: Signal<bool>,
+    /// Visibility switch for Blender Collection `StudioProps`.
+    #[get(type(copy))]
+    pub(crate) col_props_visible: Signal<bool>,
+    /// Camera fly-through toggle driving velocity-predicted spatial prefetch in Tab 2.
+    #[get(type(copy))]
+    pub(crate) fly_through: Signal<bool>,
+    /// VRAM budget ceiling mode index (`0 = 64 MB`, `1 = 256 MB`, `2 = 512 MB`).
+    #[get(type(copy))]
+    pub(crate) vram_budget_idx: Signal<usize>,
+    /// Live streaming, upload belt, mip residency, and meshlet/LOD telemetry HUD snapshot.
+    #[get(type(copy))]
+    pub(crate) telemetry: Signal<BlenderStudioTelemetry>,
+    /// Human-readable asset import and format provenance status line.
+    #[get(type(copy))]
+    pub(crate) status_line: Signal<String>,
+}
+
 /// Lazily initialized signals powering the `/water` gyroscope liquid physics studio page.
 #[derive(Clone, Copy, Debug, Getter)]
 pub struct WaterSignals {
@@ -468,6 +554,10 @@ pub struct ShowcaseState {
     pub(crate) game3d_host: GameEngineHost,
     /// Embedded real-time SI PBF gyroscope liquid water host (zero allocation at boot until `/water` is visited).
     pub(crate) water_host: GameEngineHost,
+    /// Embedded Blender 3D Studio & Massive-Asset Streaming Stress Lab host (zero allocation at boot until `/blender` is visited).
+    pub(crate) blender_host: GameEngineHost,
+    /// Lazily materialized `BlenderStudioRuntime` handle shared between `blender_host` and `/blender` UI controls.
+    pub(crate) blender_runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>>,
     /// Lazily materialized `GyroLiquidGameScene` handle shared between `water_host` and `/water` UI controls.
     pub(crate) water_scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
     /// Shared hub managing live component-level and page-level dynamic OTA updates.
@@ -561,6 +651,8 @@ pub struct ShowcaseState {
     pub(crate) bg_snap_game3d_running: Rc<Cell<bool>>,
     /// Snapshot of whether the gyroscope liquid water host was running immediately before entering background.
     pub(crate) bg_snap_water_running: Rc<Cell<bool>>,
+    /// Snapshot of whether the Blender 3D Studio host was running immediately before entering background.
+    pub(crate) bg_snap_blender_running: Rc<Cell<bool>>,
     /// Snapshot of whether Media Studio animated GIF playback was playing before background.
     pub(crate) bg_snap_gif_playing: Rc<Cell<bool>>,
     /// Snapshot of whether Media Studio LIVE Photo motion burst was playing before background.
@@ -607,6 +699,8 @@ pub struct ShowcaseState {
     pub(crate) charts_signals: Rc<Cell<Option<ChartsSignals>>>,
     /// Lazily materialized `/water` signals (`None` at boot).
     pub(crate) water_signals: Rc<Cell<Option<WaterSignals>>>,
+    /// Lazily materialized `/blender` Studio & Streaming Stress Lab signals (`None` at boot).
+    pub(crate) blender_signals: Rc<Cell<Option<BlenderStudioSignals>>>,
     /// Lazily materialized `/game` 2D fullscreen portal visibility signal shared with `DemoPhysicsScene`.
     pub(crate) game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
 }
@@ -737,6 +831,9 @@ pub struct DemoOpenWorld3DScene {
     /// Last applied 3D atmosphere preset index so manual time-of-day slider drags are preserved.
     #[get(type(copy))]
     pub(crate) last_atmosphere_idx: usize,
+    /// Last applied hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
+    #[get(type(copy))]
+    pub(crate) last_vehicle_idx: usize,
     /// Monotonic fixed simulation tick counter for 3D snapshot commits.
     #[get(type(copy))]
     pub(crate) ticks: u64,

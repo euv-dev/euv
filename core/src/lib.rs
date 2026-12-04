@@ -53,10 +53,10 @@ use std::ffi::CStr;
 use std::ffi::CString;
 #[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::c_char;
-#[cfg(any(unix, windows))]
-use std::ffi::c_void;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
@@ -83,22 +83,28 @@ use std::{
     rc::Rc,
     slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, from_utf8},
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
     hint::spin_loop,
-    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
+    io::{
+        self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write, stderr,
+        stdout,
+    },
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     str::Lines,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     thread::{Builder, JoinHandle, available_parallelism, current, sleep},
     time::{Duration, Instant},
 };
+#[cfg(any(unix, windows))]
+use std::{ffi::c_void, ptr::NonNull};
 #[cfg(unix)]
-use std::{mem::zeroed, sync::atomic::AtomicI32};
+use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{net::TcpListener, thread::spawn};
 

@@ -988,6 +988,8 @@ impl Default for World3D {
             dynamic_tris_scratch: Vec::new(),
             chunk_size: 64.0,
             player_vehicle_index: None,
+            hero_vehicle_style: HeroVehicleStyle::AventadorV12,
+            hero_vehicle_meshes: [None, None],
             imported_model_count: 0,
             camera_mode: 0,
             camera_orbit_rad: 0.4,
@@ -1011,6 +1013,7 @@ impl Default for World3D {
             deformed_meshes: Vec::new(),
             use_agx_tonemap: false,
             gpu_pass_scratch: World3dGpuPassScratch::default(),
+            pbr_pass_scratch: World3dPbrPassScratch::default(),
         }
     }
 }
@@ -2117,30 +2120,248 @@ impl World3D {
         *player_vehicle_index
     }
 
-    /// Builds a GTA-inspired open-world neon downtown city with reflective wet asphalt, glass towers, and a drivable sports car.
+    /// Evaluates the closed-loop coastal circuit spine distance `d_spine` and signed lateral offset `road_u = d_spine - CITY_LOOP_RADIUS` for any horizontal world coordinate `(world_x, world_z)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - World-space X coordinate in meters.
+    /// - `f32` - World-space Z coordinate in meters.
     ///
     /// # Returns
     ///
-    /// - `Self` - Populated open-world 3D city ready for real-time PBR + Ray Tracing.
+    /// - `(f32, f32)` - `(d_spine, road_u)` in meters matching the GPU road/puddle/coastal-bay shader contract.
+    #[must_use]
+    pub fn loop_lateral_offset(world_x: f32, world_z: f32) -> (f32, f32) {
+        let spine_z: f32 = world_z.clamp(-CITY_LOOP_STRAIGHT_HALF_Z, CITY_LOOP_STRAIGHT_HALF_Z);
+        let dx: f32 = world_x - CITY_LOOP_CENTER_X;
+        let dz: f32 = world_z - spine_z;
+        let d_spine: f32 = dx.hypot(dz);
+        (d_spine, d_spine - CITY_LOOP_RADIUS)
+    }
+
+    /// Evaluates the world-space position and clockwise tangent yaw in radians along the 962m closed-loop stadium circuit at continuous arc-length `arc_s` and signed lateral lane offset `lateral_u`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Continuous arc-length along the loop centerline in meters (wrapped modulo `CITY_LOOP_TOTAL_LENGTH`).
+    /// - `f32` - Signed lateral offset from centerline in meters (`+` outward, `-` inward toward Inner Landmark Island).
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, f32)` - `(world_position, clockwise_yaw_rad)` where car forward is `(-sin(yaw), 0, -cos(yaw))`.
+    #[must_use]
+    pub fn loop_pose_at(arc_s: f32, lateral_u: f32) -> (Vec3, f32) {
+        let straight_len: f32 = 2.0 * CITY_LOOP_STRAIGHT_HALF_Z;
+        let arc_len: f32 = PI * CITY_LOOP_RADIUS;
+        let s: f32 = arc_s.rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+        if s < straight_len {
+            let world_x: f32 = -lateral_u;
+            let world_z: f32 = CITY_LOOP_STRAIGHT_HALF_Z - s;
+            (Vec3::new(world_x, 0.0, world_z), 0.0)
+        } else if s < straight_len + arc_len {
+            let alpha: f32 = (s - straight_len) / CITY_LOOP_RADIUS;
+            let radius: f32 = CITY_LOOP_RADIUS + lateral_u;
+            let (sin_a, cos_a): (f32, f32) = alpha.sin_cos();
+            let world_x: f32 = CITY_LOOP_CENTER_X - radius * cos_a;
+            let world_z: f32 = -CITY_LOOP_STRAIGHT_HALF_Z - radius * sin_a;
+            (Vec3::new(world_x, 0.0, world_z), -alpha)
+        } else if s < 2.0 * straight_len + arc_len {
+            let east_s: f32 = s - (straight_len + arc_len);
+            let world_x: f32 = CITY_LOOP_CENTER_X * 2.0 + lateral_u;
+            let world_z: f32 = -CITY_LOOP_STRAIGHT_HALF_Z + east_s;
+            (Vec3::new(world_x, 0.0, world_z), PI)
+        } else {
+            let beta: f32 = (s - (2.0 * straight_len + arc_len)) / CITY_LOOP_RADIUS;
+            let radius: f32 = CITY_LOOP_RADIUS + lateral_u;
+            let (sin_b, cos_b): (f32, f32) = beta.sin_cos();
+            let world_x: f32 = CITY_LOOP_CENTER_X + radius * cos_b;
+            let world_z: f32 = CITY_LOOP_STRAIGHT_HALF_Z + radius * sin_b;
+            (Vec3::new(world_x, 0.0, world_z), PI - beta)
+        }
+    }
+
+    /// Returns the curated six-palette architectural facade PBR material library used across the metropolitan skyline.
+    ///
+    /// # Returns
+    ///
+    /// - `[PbrMaterial; 6]` - Six distinct architectural facade palettes with `SurfaceDetailMode::ArchitecturalFacade`.
+    #[must_use]
+    fn curated_skyline_palettes() -> [PbrMaterial; 6] {
+        [
+            PbrMaterial::pbr(Color::hex(0x9E8C73), 0.24, 0.36, 0.38)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x163C6B), 0.78, 0.12, 0.76)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x141D2D), 0.86, 0.10, 0.82)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x7B4232), 0.20, 0.42, 0.32)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x0E4B47), 0.74, 0.14, 0.72)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x64748B), 0.82, 0.18, 0.70)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+        ]
+    }
+
+    /// Registers all six distinct sculpted architectural building archetype meshes in `World3D::mesh_library`.
+    ///
+    /// # Returns
+    ///
+    /// - `[usize; 6]` - Registered mesh indices `[art_deco, chamfered, twisted, cantilever, cylinder, boutique]`.
+    fn register_building_archetypes(&mut self) -> [usize; 6] {
+        let base_mat: PbrMaterial = PbrMaterial::default();
+        let art_deco: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_art_deco_tower(CITY_MESH_ART_DECO, base_mat),
+        ));
+        let chamfered: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_chamfered_glass_tower(CITY_MESH_CHAMFERED, base_mat),
+        ));
+        let twisted: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_twisted_spire_tower(CITY_MESH_TWISTED, base_mat),
+        ));
+        let cantilever: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_cantilever_tech_tower(CITY_MESH_CANTILEVER, base_mat),
+        ));
+        let cylinder: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_cylindrical_landmark(CITY_MESH_CYLINDER, base_mat),
+        ));
+        let boutique: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_boutique_podium_block(CITY_MESH_BOUTIQUE, base_mat),
+        ));
+        [art_deco, chamfered, twisted, cantilever, cylinder, boutique]
+    }
+
+    /// Returns the signature metallic clearcoat paint material for a given `HeroVehicleStyle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `HeroVehicleStyle` - Target hero supercar bodywork style.
+    ///
+    /// # Returns
+    ///
+    /// - `PbrMaterial` - Signature body clearcoat PBR material.
+    #[must_use]
+    pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
+        match style {
+            HeroVehicleStyle::AventadorV12 => {
+                PbrMaterial::pbr(Color::hex(0xFF4500), 0.30, 0.12, 0.42)
+            }
+            HeroVehicleStyle::ShelbyCobra => {
+                PbrMaterial::pbr(Color::hex(0x0A3EC2), 0.30, 0.12, 0.40)
+            }
+        }
+    }
+
+    /// Switches the active hero supercar live between `HeroVehicleStyle::AventadorV12` and `HeroVehicleStyle::ShelbyCobra`, seamlessly preserving live position, yaw, headlights, taillights, and solid collision OBB without reallocating or rebuilding static geometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `HeroVehicleStyle` - Target hero vehicle bodywork archetype.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active hero vehicle mesh was updated.
+    pub fn set_hero_vehicle_style(&mut self, style: HeroVehicleStyle) -> bool {
+        let Some(car_idx) = self.vehicle_index() else {
+            self.set_hero_vehicle_style_raw(style);
+            return false;
+        };
+        let slot_idx: usize = match style {
+            HeroVehicleStyle::AventadorV12 => 0,
+            HeroVehicleStyle::ShelbyCobra => 1,
+        };
+        let cached_entry: Option<(usize, PbrMaterial)> = {
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = self;
+            hero_vehicle_meshes[slot_idx]
+        };
+        let (target_mesh_id, target_mat): (usize, PbrMaterial) = if let Some(pair) = cached_entry {
+            pair
+        } else {
+            let sig_mat: PbrMaterial = Self::hero_vehicle_material(style);
+            let built_mesh: Mesh3D = match style {
+                HeroVehicleStyle::AventadorV12 => {
+                    Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, sig_mat)
+                }
+                HeroVehicleStyle::ShelbyCobra => Mesh3D::shelby_cobra(CITY_MESH_SHELBY, sig_mat),
+            };
+            let new_mesh_id: usize = self.register_mesh(MeshLodChain::single_level(built_mesh));
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = self;
+            hero_vehicle_meshes[slot_idx] = Some((new_mesh_id, sig_mat));
+            (new_mesh_id, sig_mat)
+        };
+        let already_active: bool = self.get_hero_vehicle_style() == style
+            && self
+                .get_objects()
+                .get(car_idx)
+                .is_some_and(|obj: &SceneObject3D| obj.get_mesh_id() == target_mesh_id);
+        if already_active {
+            return false;
+        }
+        let new_local_bounds: AxisAlignedBox3D = self
+            .get_mesh_library()
+            .get(target_mesh_id)
+            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.2), Vec3::splat(1.2)));
+        if let Some(car_obj) = self.get_mut_objects().get_mut(car_idx) {
+            let live_tr: Transform3D = car_obj.get_transform();
+            car_obj.set_mesh_id(target_mesh_id);
+            car_obj.set_material(target_mat);
+            car_obj.set_world_bounds(live_tr.transform_bounds(new_local_bounds));
+        }
+        self.set_hero_vehicle_style_raw(style);
+        self.set_dynamic_topology_dirty(true);
+        self.set_dynamic_bvh_dirty(true);
+        self.sync_dynamic_ray_instances();
+        self.bump_world_revision();
+        true
+    }
+
+    /// Updates the stored `hero_vehicle_style` enum tag cleanly via Lombok setter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `HeroVehicleStyle` - New active hero vehicle style.
+    fn set_hero_vehicle_style_raw(&mut self, style: HeroVehicleStyle) {
+        let Self {
+            hero_vehicle_style, ..
+        } = self;
+        *hero_vehicle_style = style;
+    }
+
+    /// Builds a coastal closed-loop 962m metropolitan open-world circuit featuring six sculpted architectural building archetypes, an inner landmark skyline island, an open sunlit eastern ocean waterfront promenade, continuous zero-teleport AI traffic, and selectable Aventador SVJ / Shelby GT500 Cobra hero supercars.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated open-world 3D coastal city ready for real-time PBR + Ray Tracing.
     #[must_use]
     pub fn create_open_world_city() -> Self {
         let mut world: Self = Self::default();
-        let island_w: f32 = CITY_ISLAND_HALF_X * 2.0;
-        let island_d: f32 = CITY_ISLAND_Z_MAX - CITY_ISLAND_Z_MIN;
-        let island_z_center: f32 = (CITY_ISLAND_Z_MIN + CITY_ISLAND_Z_MAX) * 0.5;
+        let ground_w: f32 = CITY_GROUND_X_MAX - CITY_GROUND_X_MIN;
+        let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
+        let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
+        let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
         let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
-            "wet_asphalt_boulevard",
-            island_w,
-            island_d,
+            CITY_GROUND_MESH_NAME,
+            ground_w,
+            ground_d,
             24,
             asphalt_mat,
         )));
         let _: usize = world.spawn_object(
-            "city_ground",
+            CITY_GROUND_OBJ_NAME,
             road_mesh,
-            Transform3D::new(Vec3::new(0.0, 0.0, island_z_center), 0.0, Vec3::splat(1.0)),
+            Transform3D::new(Vec3::new(ground_cx, 0.0, ground_cz), 0.0, Vec3::splat(1.0)),
             asphalt_mat,
             false,
         );
@@ -2150,8 +2371,8 @@ impl World3D {
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
                 CITY_OCEAN_MESH_NAME,
                 CITY_OCEAN_SPAN_M,
-                CITY_ISLAND_HALF_X,
-                island_d * 0.5,
+                ground_w * 0.5,
+                ground_d * 0.5,
                 24,
                 ocean_mat,
             )));
@@ -2159,7 +2380,7 @@ impl World3D {
             CITY_OCEAN_MESH_NAME,
             ocean_mesh,
             Transform3D::new(
-                Vec3::new(0.0, CITY_OCEAN_SURFACE_Y, island_z_center),
+                Vec3::new(ground_cx, CITY_OCEAN_SURFACE_Y, ground_cz),
                 0.0,
                 Vec3::splat(1.0),
             ),
@@ -2168,7 +2389,7 @@ impl World3D {
         );
         let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFBBF24), 0.90);
         let stud_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "lane_stripe",
+            CITY_LANE_STUD_MESH_NAME,
             0.10,
             0.018,
             0.16,
@@ -2180,7 +2401,7 @@ impl World3D {
                 &format!("stripe_{iz}"),
                 stud_mesh,
                 Transform3D::new(
-                    Vec3::new(0.0, 0.008, (iz as f32) * 12.0),
+                    Vec3::new(0.0, 0.008, (iz as f32) * 14.0),
                     0.0,
                     Vec3::splat(1.0),
                 ),
@@ -2188,8 +2409,8 @@ impl World3D {
                 false,
             );
         }
-        let tower_unit: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "city_skyscraper",
+        let unit_box: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+            CITY_UNIT_BOX_MESH_NAME,
             1.0,
             1.0,
             1.0,
@@ -2197,127 +2418,181 @@ impl World3D {
             PbrMaterial::default(),
         )));
         let neon_unit: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "neon_sign",
+            CITY_NEON_SIGN_MESH_NAME,
             1.0,
             1.0,
             1.0,
             true,
             PbrMaterial::neon(Color::hex(0x38BDF8), 1.8),
         )));
-        let tower_palettes: [PbrMaterial; 4] = [
-            PbrMaterial::pbr(Color::hex(0x1E293B), 0.72, 0.16, 0.65)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x334155), 0.55, 0.24, 0.45)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x0F172A), 0.85, 0.10, 0.78)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x475569), 0.40, 0.35, 0.35)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        ];
+        let archetypes: [usize; 6] = world.register_building_archetypes();
+        let palettes: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_colors: [Color; 4] = [
             Color::hex(0x38BDF8),
             Color::hex(0xF43F5E),
             Color::hex(0xA855F7),
             Color::hex(0x34D399),
         ];
+        let west_pattern: [(usize, f32, f32, f32); 9] = [
+            (0, 46.0, 11.2, 12.0),
+            (5, 20.0, 11.6, 12.4),
+            (1, 38.0, 11.0, 11.8),
+            (3, 34.0, 10.6, 11.8),
+            (4, 48.0, 11.4, 11.4),
+            (5, 22.0, 11.4, 12.2),
+            (2, 54.0, 11.2, 11.2),
+            (1, 40.0, 10.8, 12.0),
+            (0, 44.0, 11.0, 11.6),
+        ];
         let mut idx_counter: usize = 0;
         for side in [-1.0_f32, 1.0_f32] {
-            for row in -4..=4 {
-                let pos_z: f32 = (row as f32) * 20.0 - 12.0;
-                let pos_x: f32 = side * (19.0 + ((idx_counter % 3) as f32) * 3.0);
-                let height_val: f32 = 16.0 + ((idx_counter * 7) % 5) as f32 * 8.5;
-                let width_val: f32 = 9.0 + ((idx_counter % 2) as f32) * 3.0;
-                let mat: PbrMaterial = tower_palettes[idx_counter % tower_palettes.len()];
+            for (row_i, row_z_idx) in (-4..=4_i32).enumerate() {
+                let (base_arch, base_h, width_val, depth_val): (usize, f32, f32, f32) =
+                    west_pattern[(row_i + if side > 0.0 { 2 } else { 0 }) % west_pattern.len()];
+                let pos_z: f32 = (row_z_idx as f32) * 28.0 - 4.0;
+                let pos_x: f32 = side * (22.0 + ((idx_counter % 3) as f32) * 1.1);
+                let height_val: f32 = if side > 0.0 && base_arch != 5 {
+                    base_h + 4.0
+                } else {
+                    base_h
+                };
+                let mat: PbrMaterial = palettes[(idx_counter * 5 + row_i) % palettes.len()];
                 let _: usize = world.spawn_object(
                     &format!("tower_{idx_counter}"),
-                    tower_unit,
+                    archetypes[base_arch],
                     Transform3D::new(
                         Vec3::new(pos_x, 0.0, pos_z),
                         0.0,
-                        Vec3::new(width_val, height_val, 11.0),
+                        Vec3::new(width_val, height_val, depth_val),
                     ),
                     mat,
                     true,
                 );
-                let neon_mat: PbrMaterial =
-                    PbrMaterial::neon(neon_colors[idx_counter % neon_colors.len()], 1.9);
-                let _: usize = world.spawn_object(
-                    &format!("crown_{idx_counter}"),
-                    neon_unit,
-                    Transform3D::new(
-                        Vec3::new(
-                            pos_x - side * (width_val * 0.5 + 0.28),
-                            height_val * 0.72,
-                            pos_z,
-                        ),
-                        0.0,
-                        Vec3::new(0.36, 1.4, 8.2),
-                    ),
-                    neon_mat,
-                    true,
-                );
-                if idx_counter.is_multiple_of(2) {
-                    let awning_mat: PbrMaterial =
-                        PbrMaterial::pbr(Color::hex(0x111827), 0.72, 0.22, 0.45);
-                    let _: usize = world.spawn_object(
-                        &format!("awning_{idx_counter}"),
-                        tower_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.68), 3.45, pos_z),
-                            0.0,
-                            Vec3::new(1.35, 0.28, 9.6),
-                        ),
-                        awning_mat,
-                        true,
-                    );
-                    let sign_mat: PbrMaterial =
-                        PbrMaterial::neon(neon_colors[(idx_counter + 1) % neon_colors.len()], 2.4);
-                    let _: usize = world.spawn_object(
-                        &format!("blade_sign_{idx_counter}"),
-                        neon_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.72), 7.2, pos_z + 2.4),
-                            0.0,
-                            Vec3::new(0.24, 5.2, 1.35),
-                        ),
-                        sign_mat,
-                        true,
-                    );
-                }
-                if height_val >= 28.0 {
-                    let spire_mat: PbrMaterial =
-                        PbrMaterial::pbr(Color::hex(0x1E293B), 0.85, 0.14, 0.75);
-                    let _: usize = world.spawn_object(
-                        &format!("penthouse_{idx_counter}"),
-                        tower_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x, height_val, pos_z),
-                            0.0,
-                            Vec3::new(width_val * 0.52, 4.2, 5.8),
-                        ),
-                        spire_mat,
-                        true,
-                    );
-                    let _: usize = world.spawn_object(
-                        &format!("spire_{idx_counter}"),
-                        neon_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x, height_val + 4.2, pos_z),
-                            0.0,
-                            Vec3::new(0.45, 7.5, 0.45),
-                        ),
-                        neon_mat,
-                        true,
-                    );
-                }
                 idx_counter += 1;
             }
         }
-        let palm_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::palm_tree(
+        let inner_spine_specs: [(f32, f32, f32, f32, f32, usize, usize); 19] = [
+            (64.0, -158.0, 14.0, 56.0, 14.0, 4, 1),
+            (64.0, -116.0, 14.5, 68.0, 14.5, 0, 0),
+            (54.0, -76.0, 13.0, 62.0, 13.0, 2, 2),
+            (76.0, -76.0, 13.0, 52.0, 13.0, 1, 4),
+            (64.0, -34.0, 15.0, 74.0, 15.0, 2, 5),
+            (52.0, 10.0, 13.5, 58.0, 13.5, 3, 3),
+            (78.0, 12.0, 13.5, 64.0, 13.5, 4, 1),
+            (64.0, 56.0, 14.5, 70.0, 14.5, 0, 0),
+            (54.0, 98.0, 13.0, 54.0, 13.0, 1, 2),
+            (76.0, 100.0, 13.0, 48.0, 13.0, 3, 4),
+            (64.0, 156.0, 14.0, 58.0, 14.0, 4, 5),
+            (103.5, -112.0, 11.4, 34.0, 12.4, 5, 0),
+            (103.5, -78.0, 11.6, 48.0, 11.6, 4, 4),
+            (103.5, -44.0, 11.4, 24.0, 12.2, 5, 3),
+            (103.5, -10.0, 11.8, 44.0, 12.0, 1, 1),
+            (103.5, 24.0, 11.4, 38.0, 12.0, 3, 5),
+            (103.5, 58.0, 11.6, 22.0, 12.2, 5, 0),
+            (103.5, 92.0, 11.8, 46.0, 11.8, 0, 2),
+            (103.5, 124.0, 11.4, 40.0, 11.4, 2, 4),
+        ];
+        for (l_idx, &(lx, lz, lw, lh, ld, l_arch, l_pal)) in inner_spine_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("landmark_tower_{l_idx}"),
+                archetypes[l_arch],
+                Transform3D::new(Vec3::new(lx, 0.0, lz), 0.0, Vec3::new(lw, lh, ld)),
+                palettes[l_pal],
+                true,
+            );
+        }
+        let skyline_specs: [(f32, f32, f32, f32, usize, usize); 6] = [
+            (-46.0, -96.0, 13.0, 56.0, 0, 2),
+            (-46.0, -64.0, 12.5, 66.0, 2, 1),
+            (-46.0, -32.0, 13.0, 52.0, 4, 4),
+            (-46.0, 4.0, 12.5, 62.0, 1, 5),
+            (-46.0, 40.0, 12.5, 50.0, 3, 3),
+            (-46.0, 76.0, 13.0, 58.0, 0, 0),
+        ];
+        for (sky_idx, &(sx, sz, sw, sh, s_arch, s_pal)) in skyline_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
+                archetypes[s_arch],
+                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 13.0)),
+                palettes[s_pal],
+                true,
+            );
+        }
+        let mut rim_serial: usize = 0;
+        let rim_angles_deg: [f32; 7] = [44.0, 64.0, 84.0, 104.0, 124.0, 144.0, 164.0];
+        for (turn_idx, &turn_sign_z) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let center_z: f32 = turn_sign_z * CITY_LOOP_STRAIGHT_HALF_Z;
+            for (ang_i, &deg) in rim_angles_deg.iter().enumerate() {
+                let rad: f32 = deg.to_radians();
+                let (sin_a, cos_a): (f32, f32) = rad.sin_cos();
+                let ring_r: f32 = 94.0 + ((ang_i % 2) as f32) * 3.5;
+                let rx: f32 = CITY_LOOP_CENTER_X + ring_r * cos_a;
+                let rz: f32 = center_z + turn_sign_z * ring_r * sin_a;
+                let yaw_rim: f32 = if turn_sign_z < 0.0 {
+                    rad - FRAC_PI_2
+                } else {
+                    FRAC_PI_2 - rad
+                };
+                let arch_i: usize = (rim_serial + turn_idx * 2) % archetypes.len();
+                let height_m: f32 = if arch_i == 5 {
+                    24.0
+                } else {
+                    36.0 + ((rim_serial * 7) % 4) as f32 * 8.0
+                };
+                let _: usize = world.spawn_object(
+                    &format!("rim_tower_{rim_serial}"),
+                    archetypes[arch_i],
+                    Transform3D::new(
+                        Vec3::new(rx, 0.0, rz),
+                        yaw_rim,
+                        Vec3::new(11.5, height_m, 11.5),
+                    ),
+                    palettes[(rim_serial + 1) % palettes.len()],
+                    true,
+                );
+                rim_serial += 1;
+            }
+        }
+        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x475569), 0.14, 0.56, 0.22);
+        let mut wall_serial: usize = 0;
+        let _: usize = world.spawn_object(
+            &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
+            unit_box,
+            Transform3D::new(
+                Vec3::new(142.8, 0.0, 0.0),
+                0.0,
+                Vec3::new(2.4, 1.15, CITY_LOOP_STRAIGHT_HALF_Z * 2.0 + 4.0),
+            ),
+            seawall_mat,
+            true,
+        );
+        wall_serial += 1;
+        for &turn_sign_z in [-1.0_f32, 1.0_f32].iter() {
+            let center_z: f32 = turn_sign_z * CITY_LOOP_STRAIGHT_HALF_Z;
+            let seg_count: usize = 10;
+            for seg_i in 0..seg_count {
+                let deg: f32 = 3.0 + (seg_i as f32) * 6.0;
+                let rad: f32 = deg.to_radians();
+                let (sin_a, cos_a): (f32, f32) = rad.sin_cos();
+                let wall_r: f32 = 79.0;
+                let wx: f32 = CITY_LOOP_CENTER_X + wall_r * cos_a;
+                let wz: f32 = center_z + turn_sign_z * wall_r * sin_a;
+                let wall_yaw: f32 = if turn_sign_z < 0.0 { rad } else { -rad };
+                let _: usize = world.spawn_object(
+                    &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
+                    unit_box,
+                    Transform3D::new(Vec3::new(wx, 0.0, wz), wall_yaw, Vec3::new(2.2, 1.15, 10.6)),
+                    seawall_mat,
+                    true,
+                );
+                wall_serial += 1;
+            }
+        }
+        let palm_mesh: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::palm_tree(
             CITY_PALM_MESH_NAME,
         )));
         let palm_bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
-        let palm_z_positions: [f32; 6] = [1.0, -15.0, -31.0, -47.0, -63.0, -79.0];
+        let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
             for side_idx in 0..2usize {
                 let side_sign: f32 = if side_idx == 0 { -1.0 } else { 1.0 };
@@ -2329,7 +2604,7 @@ impl World3D {
                     &format!("palm_{palm_row}_{side_idx}"),
                     palm_mesh,
                     Transform3D::new(
-                        Vec3::new(side_sign * 11.6, 0.0, palm_z + (side_idx as f32) * 2.5),
+                        Vec3::new(side_sign * 12.0, 0.0, palm_z),
                         yaw_palm,
                         Vec3::splat(scale_palm),
                     ),
@@ -2338,52 +2613,29 @@ impl World3D {
                 );
             }
         }
-        let skyline_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0B1120), 0.65, 0.22, 0.48)
-            .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
-        let skyline_specs: [(f32, f32, f32, f32); 6] = [
-            (-40.0, -96.0, 12.0, 52.0),
-            (-40.0, -72.0, 12.0, 62.0),
-            (40.0, -72.0, 12.0, 60.0),
-            (40.0, -96.0, 12.0, 54.0),
-            (-40.0, -46.0, 12.0, 48.0),
-            (40.0, -46.0, 12.0, 50.0),
-        ];
-        for (sky_idx, &(sx, sz, sw, sh)) in skyline_specs.iter().enumerate() {
+        for coast_i in 0..10usize {
+            let cz: f32 = -124.0 + (coast_i as f32) * 27.5;
+            let yaw_p: f32 = (coast_i as f32) * 0.72 + 1.2;
+            let scale_p: f32 = 0.96 + (coast_i % 3) as f32 * 0.07;
             let _: usize = world.spawn_object(
-                &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
-                tower_unit,
-                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 12.0)),
-                skyline_mat,
-                true,
-            );
-        }
-        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x334155), 0.14, 0.62, 0.18);
-        let seawall_specs: [(f32, f32, f32, f32); 4] = [
-            (0.0, CITY_ISLAND_Z_MIN + 0.75, island_w, 1.5),
-            (0.0, CITY_ISLAND_Z_MAX - 0.75, island_w, 1.5),
-            (-CITY_ISLAND_HALF_X + 0.75, island_z_center, 1.5, island_d),
-            (CITY_ISLAND_HALF_X - 0.75, island_z_center, 1.5, island_d),
-        ];
-        for (wall_idx, &(wx, wz, ww, wd)) in seawall_specs.iter().enumerate() {
-            let _: usize = world.spawn_object(
-                &format!("{CITY_SEAWALL_MESH_NAME}_{wall_idx}"),
-                tower_unit,
-                Transform3D::new(Vec3::new(wx, -1.25, wz), 0.0, Vec3::new(ww, 1.51, wd)),
-                seawall_mat,
+                &format!("waterfront_palm_{coast_i}"),
+                palm_mesh,
+                Transform3D::new(Vec3::new(139.8, 0.0, cz), yaw_p, Vec3::splat(scale_p)),
+                palm_bark_mat,
                 true,
             );
         }
         let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
-        for (arch_idx, &arch_z) in [-22.0_f32, -58.0_f32, -92.0_f32].iter().enumerate() {
+        for (arch_idx, &arch_z) in [-36.0_f32, -80.0_f32, 48.0_f32].iter().enumerate() {
             let arch_neon: PbrMaterial =
                 PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
             let _: usize = world.spawn_object(
                 &format!("arch_beam_{arch_idx}"),
-                tower_unit,
+                unit_box,
                 Transform3D::new(
                     Vec3::new(0.0, 13.4, arch_z),
                     0.0,
-                    Vec3::new(22.4, 0.58, 0.72),
+                    Vec3::new(23.0, 0.58, 0.72),
                 ),
                 arch_frame_mat,
                 true,
@@ -2394,7 +2646,7 @@ impl World3D {
                 Transform3D::new(
                     Vec3::new(0.0, 13.08, arch_z),
                     0.0,
-                    Vec3::new(20.6, 0.24, 0.34),
+                    Vec3::new(21.2, 0.24, 0.34),
                 ),
                 arch_neon,
                 true,
@@ -2402,9 +2654,9 @@ impl World3D {
             for side in [-1.0_f32, 1.0_f32] {
                 let _: usize = world.spawn_object(
                     &format!("arch_pillar_{arch_idx}_{}", if side < 0.0 { 0 } else { 1 }),
-                    tower_unit,
+                    unit_box,
                     Transform3D::new(
-                        Vec3::new(side * 10.9, 0.0, arch_z),
+                        Vec3::new(side * 11.2, 0.0, arch_z),
                         0.0,
                         Vec3::new(0.58, 13.4, 0.68),
                     ),
@@ -2413,37 +2665,58 @@ impl World3D {
                 );
             }
         }
-        let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xDC143C), 0.86, 0.11, 0.76);
-        let car_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::sports_car(
-            "hero_gt", car_mat,
-        )));
+        let aventador_mat: PbrMaterial =
+            Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
+        let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
+        let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, aventador_mat),
+        ));
+        let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            Mesh3D::shelby_cobra(CITY_MESH_SHELBY, shelby_mat),
+        ));
+        {
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = &mut world;
+            hero_vehicle_meshes[0] = Some((aventador_mesh, aventador_mat));
+            hero_vehicle_meshes[1] = Some((shelby_mesh, shelby_mat));
+        }
         let car_idx: usize = world.spawn_object(
-            "player_gt_car",
-            car_mesh,
-            Transform3D::new(Vec3::new(0.0, 0.0, 6.0), 0.0, Vec3::splat(1.1)),
-            car_mat,
+            CITY_OBJ_PLAYER_CAR,
+            aventador_mesh,
+            Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.1)),
+            aventador_mat,
             true,
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
         let _: usize = world.add_point_light(PointLight3D::new(
-            Vec3::new(0.0, 0.95, 9.2),
+            Vec3::new(0.0, 0.95, 2.9),
             Color::hex(0xFF1744),
             1.85,
             8.5,
         ));
-        let traffic_specs: [(f32, f32, f32, f32, Color); 4] = [
-            (-5.6, -16.0, PI, 11.5, Color::hex(0x38BDF8)),
-            (-5.6, -56.0, PI, 10.0, Color::hex(0xA855F7)),
-            (5.6, -24.0, 0.0, -13.0, Color::hex(0x34D399)),
-            (5.6, -68.0, 0.0, -11.0, Color::hex(0xF59E0B)),
+        let traffic_specs: [(f32, f32, f32, usize, Color); 4] = [
+            (156.0, 5.6, -11.5, shelby_mesh, Color::hex(0x38BDF8)),
+            (620.0, 5.6, -11.5, aventador_mesh, Color::hex(0xA855F7)),
+            (164.0, -5.6, 13.0, aventador_mesh, Color::hex(0x22C55E)),
+            (645.0, -5.6, 13.0, shelby_mesh, Color::hex(0xF59E0B)),
         ];
-        for (t_idx, &(tx, tz, tyaw, tvel, tcol)) in traffic_specs.iter().enumerate() {
-            let tmat: PbrMaterial = PbrMaterial::pbr(tcol, 0.86, 0.14, 0.74);
+        for (t_idx, &(start_s, lane_u, speed_mps, t_mesh, t_col)) in
+            traffic_specs.iter().enumerate()
+        {
+            let (t_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(start_s, lane_u);
+            let face_yaw: f32 = if speed_mps >= 0.0 {
+                base_yaw
+            } else {
+                base_yaw + PI
+            };
+            let tmat: PbrMaterial = PbrMaterial::pbr(t_col, 0.84, 0.13, 0.76);
             let obj_id: usize = world.spawn_object(
                 &format!("ai_traffic_{t_idx}"),
-                car_mesh,
-                Transform3D::new(Vec3::new(tx, 0.0, tz), tyaw, Vec3::splat(1.04)),
+                t_mesh,
+                Transform3D::new(t_pos, face_yaw, Vec3::splat(1.04)),
                 tmat,
                 true,
             );
@@ -2451,7 +2724,7 @@ impl World3D {
             let Self {
                 traffic_vehicles, ..
             } = &mut world;
-            traffic_vehicles.push((obj_id, tvel, -94.0, 68.0));
+            traffic_vehicles.push((obj_id, start_s, lane_u, speed_mps));
         }
         let lamp_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
@@ -2459,15 +2732,16 @@ impl World3D {
             Color::hex(0xA855F7),
             Color::hex(0x34D399),
         ];
+        let lamp_z_rows: [f32; 4] = [-62.0, -26.0, 18.0, 66.0];
         for lamp_idx in 0..8usize {
             let side: f32 = if lamp_idx % 2 == 0 { -1.0 } else { 1.0 };
-            let z_pos: f32 = -42.0 + ((lamp_idx / 2) as f32) * 24.0;
+            let z_pos: f32 = lamp_z_rows[lamp_idx / 2];
             let lamp_color: Color = lamp_palette[lamp_idx % lamp_palette.len()];
             let _: usize = world.spawn_object(
                 &format!("lamp_pole_{lamp_idx}"),
-                tower_unit,
+                unit_box,
                 Transform3D::new(
-                    Vec3::new(side * 10.35, 0.0, z_pos),
+                    Vec3::new(side * 10.65, 0.0, z_pos),
                     0.0,
                     Vec3::new(0.20, 6.2, 0.20),
                 ),
@@ -2478,7 +2752,7 @@ impl World3D {
                 &format!("lamp_head_{lamp_idx}"),
                 neon_unit,
                 Transform3D::new(
-                    Vec3::new(side * 9.85, 6.2, z_pos),
+                    Vec3::new(side * 10.15, 6.2, z_pos),
                     0.0,
                     Vec3::new(1.1, 0.18, 0.28),
                 ),
@@ -2486,14 +2760,14 @@ impl World3D {
                 true,
             );
             let _: usize = world.add_point_light(PointLight3D::new(
-                Vec3::new(side * 9.5, 6.2, z_pos),
+                Vec3::new(side * 9.8, 6.2, z_pos),
                 lamp_color,
                 2.35,
                 16.5,
             ));
         }
         let _: usize = world.add_spot_light(SpotLight3D::new(
-            Vec3::new(-0.85, 0.95, 3.8),
+            Vec3::new(-0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
             Color::hex(0xFEF3C7),
             2.8,
@@ -2501,7 +2775,7 @@ impl World3D {
             (14.0, 26.0),
         ));
         let _: usize = world.add_spot_light(SpotLight3D::new(
-            Vec3::new(0.85, 0.95, 3.8),
+            Vec3::new(0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
             Color::hex(0xFEF3C7),
             2.8,
@@ -2509,12 +2783,12 @@ impl World3D {
             (14.0, 26.0),
         ));
         world.set_camera(Camera3D {
-            position: Vec3::new(0.0, 4.25, 15.8),
+            position: Vec3::new(0.0, 4.15, 9.2),
             yaw: -FRAC_PI_2,
-            pitch: -0.068,
+            pitch: -0.145,
             fov_deg: 60.0,
             near: 0.3,
-            far: 480.0,
+            far: 560.0,
         });
         world.ensure_bvh();
         world
@@ -2659,7 +2933,7 @@ impl World3D {
     pub fn create_dense_open_world_city(blocks_radius: i32) -> Self {
         let radius: i32 = blocks_radius.clamp(1, 5);
         let mut world: Self = Self::create_open_world_city();
-        let tower_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        let dense_occluder: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
             DENSE_TOWER_MESH_NAME,
             1.0,
             1.0,
@@ -2667,16 +2941,8 @@ impl World3D {
             true,
             PbrMaterial::default(),
         )));
-        let facades: [PbrMaterial; 4] = [
-            PbrMaterial::pbr(Color::hex(0x1E293B), 0.72, 0.16, 0.65)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x334155), 0.55, 0.24, 0.45)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x0F172A), 0.85, 0.10, 0.78)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x475569), 0.40, 0.35, 0.35)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        ];
+        let archetypes: [usize; 6] = world.register_building_archetypes();
+        let facades: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
             Color::hex(0xF43F5E),
@@ -2694,16 +2960,27 @@ impl World3D {
                 for sub in 0..4usize {
                     let off_x: f32 = if (sub & 1) == 0 { -5.5 } else { 5.5 };
                     let off_z: f32 = if (sub & 2) == 0 { -5.5 } else { 5.5 };
-                    let height_m: f32 = 14.0 + (((serial * 11 + sub * 7) % 6) as f32) * 7.5;
-                    let width_m: f32 = 7.5 + ((serial % 3) as f32) * 1.4;
+                    let px: f32 = center_x + off_x;
+                    let pz: f32 = center_z + off_z;
+                    let (d_spine, _): (f32, f32) = Self::loop_lateral_offset(px, pz);
+                    if (49.0..=79.0).contains(&d_spine) || px > 134.0 {
+                        continue;
+                    }
+                    let height_m: f32 = 16.0 + (((serial * 11 + sub * 7) % 6) as f32) * 8.0;
+                    let width_m: f32 = 8.0 + ((serial % 3) as f32) * 1.4;
                     let mat: PbrMaterial = facades[serial % facades.len()];
+                    let mesh_id: usize = if sub % 2 == 0 {
+                        dense_occluder
+                    } else {
+                        archetypes[(serial + sub) % archetypes.len()]
+                    };
                     let _: usize = world.spawn_object(
                         &format!("dense_bldg_{serial}"),
-                        tower_mesh,
+                        mesh_id,
                         Transform3D::new(
-                            Vec3::new(center_x + off_x, 0.0, center_z + off_z),
+                            Vec3::new(px, 0.0, pz),
                             0.0,
-                            Vec3::new(width_m, height_m, 8.5),
+                            Vec3::new(width_m, height_m, 9.0),
                         ),
                         mat,
                         true,
@@ -3519,7 +3796,8 @@ impl World3D {
                 car_moved = true;
             }
             if steer.abs() > 0.05 {
-                let total_yaw: f32 = -steer * 1.85 * dt;
+                let steer_direction: f32 = if throttle < -0.05 { -1.0 } else { 1.0 };
+                let total_yaw: f32 = -steer * steer_direction * 1.85 * dt;
                 let rot_steps: usize = ((total_yaw.abs() / COLLISION_ROT_MAX_STEP_RAD).ceil()
                     as usize)
                     .clamp(1, COLLISION_ROT_MAX_SUBSTEPS);
@@ -3791,7 +4069,7 @@ impl World3D {
         let traffic_count: usize = self.traffic_vehicle_count();
         let bumper_clearance_m: f32 = 0.75;
         for slot_idx in 0..traffic_count {
-            let (traffic_idx, vel_z, z_min, z_max): (usize, f32, f32, f32) = {
+            let (traffic_idx, mut cur_s, lane_u, speed_mps): (usize, f32, f32, f32) = {
                 let Self {
                     traffic_vehicles, ..
                 } = self;
@@ -3824,63 +4102,56 @@ impl World3D {
                 ground_limits,
                 traffic_margin,
             );
-            let total_dz: f32 = vel_z * dt;
-            if total_dz.abs() <= 1e-6 && !moved_traffic {
+            let total_ds: f32 = speed_mps * dt;
+            if total_ds.abs() <= 1e-6 && !moved_traffic {
                 continue;
             }
-            let dir_z: f32 = if vel_z >= 0.0 { 1.0 } else { -1.0 };
-            let start_z: f32 = tr.get_position().get_z();
-            let target_z: f32 = start_z + total_dz;
-            let mut wrapped: bool = false;
-            if total_dz.abs() > 1e-6 && (target_z < z_min || target_z > z_max) {
-                let wrap_z: f32 = if target_z < z_min { z_max } else { z_min };
-                let mut wrap_tr: Transform3D = tr;
-                let mut wrap_pos: Vec3 = wrap_tr.get_position();
-                wrap_pos.set_z(wrap_z);
-                wrap_tr.set_position(wrap_pos);
-                let mut probe_tr: Transform3D = wrap_tr;
-                let mut probe_pos: Vec3 = wrap_pos;
-                probe_pos.set_z(wrap_z + dir_z * bumper_clearance_m);
-                probe_tr.set_position(probe_pos);
-                if !self.traffic_pose_blocked(wrap_tr, local_bounds, traffic_idx)
-                    && !self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx)
-                {
-                    tr = wrap_tr;
-                    moved_traffic = true;
-                    wrapped = true;
-                }
-            } else if total_dz.abs() > 1e-6 {
-                let substeps: usize = ((total_dz.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
+            let dir_sign: f32 = if speed_mps >= 0.0 { 1.0 } else { -1.0 };
+            if total_ds.abs() > 1e-6 {
+                let substeps: usize = ((total_ds.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
                     .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
-                let step_dz: f32 = total_dz / (substeps as f32);
+                let step_ds: f32 = total_ds / (substeps as f32);
+                let scale_vec: Vec3 = tr.get_scale();
                 for _ in 0..substeps {
-                    let cur_pos: Vec3 = tr.get_position();
-                    let next_z: f32 = cur_pos.get_z() + step_dz;
-                    let mut cand_tr: Transform3D = tr;
-                    let mut cand_pos: Vec3 = cur_pos;
-                    cand_pos.set_z(next_z);
-                    cand_tr.set_position(cand_pos);
-                    let mut probe_tr: Transform3D = cand_tr;
-                    let mut probe_pos: Vec3 = cand_pos;
-                    probe_pos.set_z(next_z + dir_z * bumper_clearance_m);
-                    probe_tr.set_position(probe_pos);
+                    let next_s: f32 = (cur_s + step_ds).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                    let (cand_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(next_s, lane_u);
+                    let face_yaw: f32 = if speed_mps >= 0.0 {
+                        base_yaw
+                    } else {
+                        base_yaw + PI
+                    };
+                    let cand_tr: Transform3D = Transform3D::new(cand_pos, face_yaw, scale_vec);
+                    let probe_s: f32 =
+                        (next_s + dir_sign * bumper_clearance_m).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                    let (probe_pos, probe_base_yaw): (Vec3, f32) =
+                        Self::loop_pose_at(probe_s, lane_u);
+                    let probe_yaw: f32 = if speed_mps >= 0.0 {
+                        probe_base_yaw
+                    } else {
+                        probe_base_yaw + PI
+                    };
+                    let probe_tr: Transform3D = Transform3D::new(probe_pos, probe_yaw, scale_vec);
                     let blocked: bool =
                         self.traffic_pose_blocked(cand_tr, local_bounds, traffic_idx)
                             || self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx);
                     if blocked {
                         break;
                     }
+                    cur_s = next_s;
                     tr = cand_tr;
                     moved_traffic = true;
                 }
             }
             if moved_traffic {
+                {
+                    let Self {
+                        traffic_vehicles, ..
+                    } = self;
+                    traffic_vehicles[slot_idx].1 = cur_s;
+                }
                 let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
                 if let Some(obj) = self.get_mut_objects().get_mut(traffic_idx) {
                     obj.set_transform(tr);
-                    if wrapped {
-                        obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
-                    }
                     obj.set_world_bounds(world_b);
                 }
                 if is_dynamic {
@@ -4403,6 +4674,376 @@ impl World3D {
     pub fn load_glb_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
         let imported: ImportedScene3D = parse_gltf_or_glb_bytes(bytes, None)?;
         Ok(self.load_imported_scene(&imported))
+    }
+
+    /// Parses pure-Rust Blender 3.x/4.x/5.x `.blend` bytes directly and loads the resulting scene into this `World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.blend` binary buffer (uncompressed, gzip, or Zstd).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<usize>, String>` - Spawned object indices or structured `.blend` import error.
+    pub fn load_blend_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
+        let imported: ImportedScene3D = parse_blend_bytes(bytes)?;
+        Ok(self.load_imported_scene(&imported))
+    }
+
+    /// Decodes a baked `.euv3d` (v1 or v2) binary package and loads its scene hierarchy, meshes, and materials into this `World3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.euv3d` binary buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<usize>, String>` - Spawned object indices or structured `.euv3d` decode error.
+    pub fn load_euv3d_bytes(&mut self, bytes: &[u8]) -> Result<Vec<usize>, String> {
+        let bundle: BakedAssetBundle3D = Euv3dPackage::decode_any_bytes(bytes)?;
+        Ok(self.load_imported_scene(bundle.get_scene()))
+    }
+
+    /// Tests a single local-space ray against `mesh` using meshlet AABB pruning and exact Möller–Trumbore triangle intersection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Mesh3D` - Candidate triangle mesh in local object space.
+    /// - `Vec3` - Ray origin in mesh local space.
+    /// - `Vec3` - Ray direction in mesh local space (unnormalized so parametric `t` matches world distance).
+    /// - `Vec3` - Reciprocal local ray direction for AABB slab pruning.
+    /// - `f32` - Minimum valid hit distance `t_min`.
+    /// - `f32` - Current closest hit distance ceiling `best_t`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, Vec3)>` - Nearest `(hit_t, local_unit_normal)` strictly closer than `best_t`, or `None`.
+    #[must_use]
+    fn intersect_mesh_triangles_local(
+        mesh: &Mesh3D,
+        local_origin: Vec3,
+        local_dir: Vec3,
+        local_inv_dir: Vec3,
+        t_min: f32,
+        best_t: f32,
+    ) -> Option<(f32, Vec3)> {
+        let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+        let tris: &[[u32; 3]] = mesh.get_indices().as_slice();
+        if verts.is_empty() || tris.is_empty() {
+            return None;
+        }
+        let mut closest_t: f32 = best_t;
+        let mut closest_normal: Vec3 = Vec3::zero();
+        let mut hit_any: bool = false;
+        let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
+        if !meshlets.is_empty() {
+            for meshlet in meshlets.iter() {
+                let mbox: AxisAlignedBox3D = meshlet.get_bounds();
+                let box_t: f32 =
+                    mbox.intersect_ray_near(local_origin, local_inv_dir, t_min, closest_t);
+                if box_t >= closest_t {
+                    continue;
+                }
+                let start: usize = meshlet.get_first_tri() as usize;
+                let end: usize = start
+                    .saturating_add(meshlet.get_tri_count() as usize)
+                    .min(tris.len());
+                for tri in &tris[start..end] {
+                    let (i0, i1, i2): (usize, usize, usize) =
+                        (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                    if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                        continue;
+                    }
+                    let v0: Vec3 = verts[i0].get_position();
+                    let e1: Vec3 = verts[i1].get_position().sub(v0);
+                    let e2: Vec3 = verts[i2].get_position().sub(v0);
+                    let h: Vec3 = local_dir.cross(e2);
+                    let a: f32 = e1.dot(h);
+                    if a.abs() < 1e-7 {
+                        continue;
+                    }
+                    let inv_a: f32 = 1.0 / a;
+                    let s: Vec3 = local_origin.sub(v0);
+                    let u: f32 = inv_a * s.dot(h);
+                    if !(0.0..=1.0).contains(&u) {
+                        continue;
+                    }
+                    let q: Vec3 = s.cross(e1);
+                    let v: f32 = inv_a * local_dir.dot(q);
+                    if v < 0.0 || (u + v) > 1.0 {
+                        continue;
+                    }
+                    let t: f32 = inv_a * e2.dot(q);
+                    if t >= t_min && t < closest_t {
+                        closest_t = t;
+                        closest_normal = e1.cross(e2).normalize();
+                        hit_any = true;
+                    }
+                }
+            }
+        } else {
+            for tri in tris.iter() {
+                let (i0, i1, i2): (usize, usize, usize) =
+                    (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                    continue;
+                }
+                let v0: Vec3 = verts[i0].get_position();
+                let e1: Vec3 = verts[i1].get_position().sub(v0);
+                let e2: Vec3 = verts[i2].get_position().sub(v0);
+                let h: Vec3 = local_dir.cross(e2);
+                let a: f32 = e1.dot(h);
+                if a.abs() < 1e-7 {
+                    continue;
+                }
+                let inv_a: f32 = 1.0 / a;
+                let s: Vec3 = local_origin.sub(v0);
+                let u: f32 = inv_a * s.dot(h);
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let q: Vec3 = s.cross(e1);
+                let v: f32 = inv_a * local_dir.dot(q);
+                if v < 0.0 || (u + v) > 1.0 {
+                    continue;
+                }
+                let t: f32 = inv_a * e2.dot(q);
+                if t >= t_min && t < closest_t {
+                    closest_t = t;
+                    closest_normal = e1.cross(e2).normalize();
+                    hit_any = true;
+                }
+            }
+        }
+        if hit_any {
+            Some((closest_t, closest_normal))
+        } else {
+            None
+        }
+    }
+
+    /// Casts a picking ray through normalized screen coordinates `(screen_u, screen_v)` in `[0.0, 1.0]` using AABB/meshlet broadphase and exact Möller–Trumbore triangle intersection.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Normalized horizontal screen coordinate in `[0.0, 1.0]` (left to right).
+    /// - `f32` - Normalized vertical screen coordinate in `[0.0, 1.0]` (top to bottom).
+    /// - `f32` - Viewport aspect ratio `width / height`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ScenePickHit3D>` - Nearest visible object triangle hit or `None` when no object is intersected.
+    #[must_use]
+    pub fn pick_object_ray(
+        &self,
+        screen_u: f32,
+        screen_v: f32,
+        aspect: f32,
+    ) -> Option<ScenePickHit3D> {
+        let safe_aspect: f32 = if aspect.is_finite() && aspect > 0.05 {
+            aspect
+        } else {
+            1.0
+        };
+        let ndc_x: f32 = screen_u.clamp(0.0, 1.0) * 2.0 - 1.0;
+        let ndc_y: f32 = 1.0 - screen_v.clamp(0.0, 1.0) * 2.0;
+        let (origin, ray_dir, t_min, mut best_t): (Vec3, Vec3, f32, f32) = if let Some(cam_idx) =
+            self.active_scene_camera_index()
+            && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+        {
+            let fwd: Vec3 = scene_cam.forward();
+            let right: Vec3 = scene_cam.right();
+            let up: Vec3 = scene_cam.up();
+            match scene_cam.get_projection() {
+                GltfCameraProjection::Orthographic {
+                    xmag,
+                    ymag,
+                    znear,
+                    zfar,
+                } => {
+                    let o: Vec3 = scene_cam
+                        .get_position()
+                        .add(right.scale(ndc_x * xmag))
+                        .add(up.scale(ndc_y * ymag));
+                    (o, fwd, znear.max(0.01), zfar.max(znear + 1.0))
+                }
+                GltfCameraProjection::Perspective {
+                    yfov_rad,
+                    aspect_ratio,
+                    znear,
+                    zfar,
+                } => {
+                    let cam_aspect: f32 = aspect_ratio.unwrap_or(safe_aspect).max(0.05);
+                    let half_tan_y: f32 = (yfov_rad.clamp(0.15, 2.6) * 0.5).tan();
+                    let dir: Vec3 = fwd
+                        .add(right.scale(ndc_x * half_tan_y * cam_aspect))
+                        .add(up.scale(ndc_y * half_tan_y))
+                        .normalize();
+                    (
+                        scene_cam.get_position(),
+                        dir,
+                        znear.max(0.01),
+                        zfar.unwrap_or(480.0).max(znear + 1.0),
+                    )
+                }
+            }
+        } else {
+            let cam: Camera3D = self.get_camera();
+            let half_tan_y: f32 = (cam.get_fov_deg().clamp(12.0, 120.0).to_radians() * 0.5).tan();
+            let half_tan_x: f32 = half_tan_y * safe_aspect;
+            let forward: Vec3 = cam.forward();
+            let right: Vec3 = cam.right();
+            let up: Vec3 = right.cross(forward).normalize();
+            let dir: Vec3 = forward
+                .add(right.scale(ndc_x * half_tan_x))
+                .add(up.scale(ndc_y * half_tan_y))
+                .normalize();
+            let near_v: f32 = cam.get_near().max(0.01);
+            (
+                cam.get_position(),
+                dir,
+                near_v,
+                cam.get_far().max(near_v + 1.0),
+            )
+        };
+        let inv_dir: Vec3 = Vec3::new(
+            if ray_dir.get_x().abs() > 1e-6 {
+                1.0 / ray_dir.get_x()
+            } else {
+                f32::INFINITY
+            },
+            if ray_dir.get_y().abs() > 1e-6 {
+                1.0 / ray_dir.get_y()
+            } else {
+                f32::INFINITY
+            },
+            if ray_dir.get_z().abs() > 1e-6 {
+                1.0 / ray_dir.get_z()
+            } else {
+                f32::INFINITY
+            },
+        );
+        let Self {
+            objects,
+            mesh_library,
+            deformed_meshes,
+            ..
+        } = self;
+        let mut best_hit: Option<ScenePickHit3D> = None;
+        for (obj_idx, obj) in objects.iter().enumerate() {
+            if !self.is_object_visible(obj_idx) {
+                continue;
+            }
+            let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            let aabb_t: f32 = bounds.intersect_ray_near(origin, inv_dir, t_min, best_t);
+            if aabb_t >= best_t {
+                continue;
+            }
+            let mesh_ref: Option<&Mesh3D> = deformed_meshes
+                .get(obj_idx)
+                .and_then(|slot: &Option<Mesh3D>| slot.as_ref())
+                .or_else(|| {
+                    mesh_library
+                        .get(obj.get_mesh_id())
+                        .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                });
+            let Some(mesh) = mesh_ref else {
+                best_t = aabb_t;
+                let world_pos: Vec3 = origin.add(ray_dir.scale(aabb_t));
+                best_hit = Some(ScenePickHit3D::new(
+                    obj_idx,
+                    obj.get_mesh_id(),
+                    aabb_t,
+                    world_pos,
+                    ray_dir.scale(-1.0),
+                ));
+                continue;
+            };
+            if mesh.get_indices().is_empty() {
+                best_t = aabb_t;
+                let world_pos: Vec3 = origin.add(ray_dir.scale(aabb_t));
+                best_hit = Some(ScenePickHit3D::new(
+                    obj_idx,
+                    obj.get_mesh_id(),
+                    aabb_t,
+                    world_pos,
+                    ray_dir.scale(-1.0),
+                ));
+                continue;
+            }
+            let xform: Transform3D = obj.get_transform();
+            let inv_elems: [f32; 16] = xform.to_inv_mat4().get_elements();
+            let local_origin: Vec3 = Vec3::new(
+                inv_elems[0] * origin.get_x()
+                    + inv_elems[4] * origin.get_y()
+                    + inv_elems[8] * origin.get_z()
+                    + inv_elems[12],
+                inv_elems[1] * origin.get_x()
+                    + inv_elems[5] * origin.get_y()
+                    + inv_elems[9] * origin.get_z()
+                    + inv_elems[13],
+                inv_elems[2] * origin.get_x()
+                    + inv_elems[6] * origin.get_y()
+                    + inv_elems[10] * origin.get_z()
+                    + inv_elems[14],
+            );
+            let local_dir: Vec3 = Vec3::new(
+                inv_elems[0] * ray_dir.get_x()
+                    + inv_elems[4] * ray_dir.get_y()
+                    + inv_elems[8] * ray_dir.get_z(),
+                inv_elems[1] * ray_dir.get_x()
+                    + inv_elems[5] * ray_dir.get_y()
+                    + inv_elems[9] * ray_dir.get_z(),
+                inv_elems[2] * ray_dir.get_x()
+                    + inv_elems[6] * ray_dir.get_y()
+                    + inv_elems[10] * ray_dir.get_z(),
+            );
+            let local_inv_dir: Vec3 = Vec3::new(
+                if local_dir.get_x().abs() > 1e-6 {
+                    1.0 / local_dir.get_x()
+                } else {
+                    f32::INFINITY
+                },
+                if local_dir.get_y().abs() > 1e-6 {
+                    1.0 / local_dir.get_y()
+                } else {
+                    f32::INFINITY
+                },
+                if local_dir.get_z().abs() > 1e-6 {
+                    1.0 / local_dir.get_z()
+                } else {
+                    f32::INFINITY
+                },
+            );
+            if let Some((hit_t, local_n)) = Self::intersect_mesh_triangles_local(
+                mesh,
+                local_origin,
+                local_dir,
+                local_inv_dir,
+                t_min,
+                best_t,
+            ) {
+                best_t = hit_t;
+                let nmat: [Vec3; 3] = xform.normal_mat3();
+                let mut world_n: Vec3 = nmat[0]
+                    .scale(local_n.get_x())
+                    .add(nmat[1].scale(local_n.get_y()))
+                    .add(nmat[2].scale(local_n.get_z()))
+                    .normalize();
+                if world_n.dot(ray_dir) > 0.0 {
+                    world_n = world_n.scale(-1.0);
+                }
+                let world_pos: Vec3 = origin.add(ray_dir.scale(hit_t));
+                best_hit = Some(ScenePickHit3D::new(
+                    obj_idx,
+                    obj.get_mesh_id(),
+                    hit_t,
+                    world_pos,
+                    world_n,
+                ));
+            }
+        }
+        best_hit
     }
 
     /// Advances active glTF/NLA animations by `dt_secs`, propagates dirty scene-graph transforms, synchronizes object/camera transforms, and evaluates Shape Keys + Armature Skinning with zero steady-state heap allocations.
@@ -5057,6 +5698,18 @@ impl World3D {
         ])
     }
 
+    /// Allocates a globally unique non-zero revision tag for `GpuWorld3dMeshBuffer` VRAM caching across distinct `World3D` instances.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonically increasing non-zero mesh revision tag.
+    #[must_use]
+    pub fn allocate_gpu_mesh_revision() -> u64 {
+        NEXT_GPU_WORLD3D_MESH_REVISION
+            .fetch_add(1, Ordering::Relaxed)
+            .max(1)
+    }
+
     /// Flattens every registered `LOD0` prototype mesh in `mesh_library` into one resident GPU vertex buffer and per-mesh `(vertex_start, vertex_count)` table.
     ///
     /// # Arguments
@@ -5351,12 +6004,9 @@ impl World3D {
             fog_density,
         ];
         out.sun_color_ambient = [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34];
-        out.sky_horizon_tod = [
-            sky_hor.get_x(),
-            sky_hor.get_y(),
-            sky_hor.get_z(),
-            sun.get_time_of_day(),
-        ];
+        let anim_time: f32 =
+            (sun.get_time_of_day() + self.get_world_time_secs()).rem_euclid(3600.0);
+        out.sky_horizon_tod = [sky_hor.get_x(), sky_hor.get_y(), sky_hor.get_z(), anim_time];
         out.sky_zenith_aspect = [sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), aspect];
         out.mesh_buffer = Arc::clone(mesh_buffer);
     }
@@ -5399,6 +6049,672 @@ impl World3D {
             gpu_pass_scratch, ..
         } = self;
         *gpu_pass_scratch = scratch;
+    }
+
+    /// Rebuilds the cached quantized 24-byte `GpuPbrMeshBuffer` and per-LOD index ranges only when `mesh_library` geometry changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[MeshLodChain]` - Active scene mesh library.
+    /// - `&mut World3dPbrPassScratch` - Persistent PBR scratch cache storing the quantized `Arc<GpuPbrMeshBuffer>`.
+    fn sync_pbr_quantized_mesh_cache(
+        mesh_library: &[MeshLodChain],
+        scratch: &mut World3dPbrPassScratch,
+    ) {
+        let mut total_verts: usize = 0;
+        let mut total_indices: usize = 0;
+        let mut any_skinned: bool = false;
+        let mut any_morphed: bool = false;
+        for chain in mesh_library.iter() {
+            for mesh in chain.get_levels().iter().take(4) {
+                total_verts = total_verts.saturating_add(mesh.get_vertices().len());
+                total_indices =
+                    total_indices.saturating_add(mesh.get_indices().len().saturating_mul(3));
+                if !mesh.get_skin_influences().is_empty() {
+                    any_skinned = true;
+                }
+                if !mesh.get_morph_targets().is_empty() {
+                    any_morphed = true;
+                }
+            }
+        }
+        let signature: (usize, usize, usize) = (mesh_library.len(), total_verts, total_indices);
+        if scratch.cached_signature == signature && scratch.cached_mesh_buffer.get_revision() > 0 {
+            return;
+        }
+        let next_rev: u64 = NEXT_GPU_PBR_MESH_REVISION
+            .fetch_add(1, Ordering::Relaxed)
+            .max(1);
+        let mut vertices: Vec<QuantizedVertex3D> = Vec::with_capacity(total_verts);
+        let mut indices: Vec<u32> = Vec::with_capacity(total_indices);
+        let mut skin_vertices: Vec<QuantizedSkinVertex3D> = if any_skinned {
+            Vec::with_capacity(total_verts)
+        } else {
+            Vec::new()
+        };
+        let mut uv1_f16: Vec<[u16; 2]> = Vec::with_capacity(total_verts);
+        let mut mesh_bounds_min: Vec<[f32; 4]> = Vec::with_capacity(mesh_library.len());
+        let mut mesh_bounds_extent: Vec<[f32; 4]> = Vec::with_capacity(mesh_library.len());
+        let mut morph_deltas: Vec<[f32; 4]> = if any_morphed && total_verts > 0 {
+            vec![[0.0; 4]; total_verts.saturating_mul(4)]
+        } else {
+            Vec::new()
+        };
+        scratch.cached_lod_ranges.clear();
+        scratch.cached_lod_ranges.reserve(mesh_library.len());
+        let mut vert_tags: Vec<u8> = Vec::new();
+        for chain in mesh_library.iter() {
+            let levels: &[Mesh3D] = chain.get_levels().as_slice();
+            let mut lod_ranges: [CachedPbrLodRange; 4] = [CachedPbrLodRange::default(); 4];
+            let mut base_min: [f32; 4] = [0.0; 4];
+            let mut base_ext: [f32; 4] = [1.0, 1.0, 1.0, 0.0];
+            for (lod_idx, mesh) in levels.iter().take(4).enumerate() {
+                let m_verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+                let m_tris: &[[u32; 3]] = mesh.get_indices().as_slice();
+                let mb: AxisAlignedBox3D = mesh.get_bounds();
+                let bmin: Vec3 = mb.get_min();
+                let bext_raw: Vec3 = mb.get_max().sub(bmin);
+                let bext: Vec3 = Vec3::new(
+                    bext_raw.get_x().max(1e-4),
+                    bext_raw.get_y().max(1e-4),
+                    bext_raw.get_z().max(1e-4),
+                );
+                let min_arr: [f32; 4] = [bmin.get_x(), bmin.get_y(), bmin.get_z(), 0.0];
+                let ext_arr: [f32; 4] = [bext.get_x(), bext.get_y(), bext.get_z(), 0.0];
+                if lod_idx == 0 {
+                    base_min = min_arr;
+                    base_ext = ext_arr;
+                }
+                vert_tags.clear();
+                vert_tags.resize(m_verts.len(), 0);
+                for (cluster_idx, meshlet) in mesh.get_meshlets().iter().enumerate() {
+                    let tag: u8 = ((cluster_idx % 255) + 1) as u8;
+                    let t_start: usize = meshlet.get_first_tri() as usize;
+                    let t_end: usize = t_start
+                        .saturating_add(meshlet.get_tri_count() as usize)
+                        .min(m_tris.len());
+                    for tri in &m_tris[t_start..t_end] {
+                        for &vi in tri.iter() {
+                            if let Some(slot) = vert_tags.get_mut(vi as usize) {
+                                *slot = tag;
+                            }
+                        }
+                    }
+                }
+                let base_vertex: u32 = vertices.len() as u32;
+                let index_start: u32 = indices.len() as u32;
+                let skins: &[MeshSkinInfluence3D] = mesh.get_skin_influences().as_slice();
+                for (vi, vert) in m_verts.iter().enumerate() {
+                    let tag: u8 = vert_tags.get(vi).copied().unwrap_or(0);
+                    vertices.push(quantize_vertex_3d(vert, bmin, bext, tag));
+                    let uv1: [f32; 2] = vert.get_uv1();
+                    uv1_f16.push([encode_f32_to_f16(uv1[0]), encode_f32_to_f16(uv1[1])]);
+                    if any_skinned {
+                        let qskin: QuantizedSkinVertex3D = skins
+                            .get(vi)
+                            .map_or_else(QuantizedSkinVertex3D::default, quantize_skin_vertex_3d);
+                        skin_vertices.push(qskin);
+                    }
+                }
+                let has_morphs: bool = !mesh.get_morph_targets().is_empty();
+                if any_morphed && has_morphs && total_verts > 0 {
+                    for (t_idx, target) in mesh.get_morph_targets().iter().take(4).enumerate() {
+                        let dpos: &[[f32; 3]] = target.get_delta_positions().as_slice();
+                        let target_base: usize = t_idx
+                            .saturating_mul(total_verts)
+                            .saturating_add(base_vertex as usize);
+                        for (vi, delta) in dpos.iter().take(m_verts.len()).enumerate() {
+                            if let Some(dst) = morph_deltas.get_mut(target_base + vi) {
+                                *dst = [delta[0], delta[1], delta[2], 0.0];
+                            }
+                        }
+                    }
+                }
+                for tri in m_tris.iter() {
+                    indices.push(base_vertex.saturating_add(tri[0]));
+                    indices.push(base_vertex.saturating_add(tri[1]));
+                    indices.push(base_vertex.saturating_add(tri[2]));
+                }
+                let index_count: u32 = (indices.len() as u32).saturating_sub(index_start);
+                lod_ranges[lod_idx] = CachedPbrLodRange {
+                    index_start,
+                    index_count,
+                    bounds_min: min_arr,
+                    bounds_extent: ext_arr,
+                    has_morphs,
+                };
+            }
+            let avail: usize = levels.len().min(4);
+            if avail > 0 && avail < 4 {
+                let fallback_lod: CachedPbrLodRange = lod_ranges[avail - 1];
+                for fill_slot in lod_ranges.iter_mut().skip(avail) {
+                    *fill_slot = fallback_lod;
+                }
+            }
+            mesh_bounds_min.push(base_min);
+            mesh_bounds_extent.push(base_ext);
+            scratch.cached_lod_ranges.push(lod_ranges);
+        }
+        scratch.cached_signature = signature;
+        scratch.cached_mesh_buffer = Arc::new(GpuPbrMeshBuffer {
+            revision: next_rev,
+            vertices,
+            indices,
+            skin_vertices,
+            morph_deltas,
+            uv1_f16,
+            mesh_bounds_min,
+            mesh_bounds_extent,
+        });
+    }
+
+    /// Converts a legacy `PbrMaterial` into a std140 `GpuMaterialData3D` and deduplicates against `materials[fallback_base..]` to maximize instancing coalescing.
+    ///
+    /// # Arguments
+    ///
+    /// - `PbrMaterial` - Legacy per-object PBR material.
+    /// - `usize` - Starting index of deduplicated fallback materials inside `materials`.
+    /// - `&mut Vec<GpuMaterialData3D>` - Destination frame material table.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Resolved material table slot index.
+    fn resolve_fallback_gpu_material(
+        mat: PbrMaterial,
+        fallback_base: usize,
+        materials: &mut Vec<GpuMaterialData3D>,
+    ) -> u32 {
+        let albedo: Vec3 = mat.get_base_color();
+        let emissive: Vec3 = mat.get_emissive();
+        let candidate: GpuMaterialData3D = GpuMaterialData3D {
+            base_color_factor: [albedo.get_x(), albedo.get_y(), albedo.get_z(), 1.0],
+            emissive_alpha_cutoff: [emissive.get_x(), emissive.get_y(), emissive.get_z(), 0.5],
+            pbr_ior_specular: [
+                mat.get_metallic().clamp(0.0, 1.0),
+                mat.get_roughness().clamp(0.04, 1.0),
+                PRINCIPLED_DEFAULT_IOR,
+                1.0,
+            ],
+            specular_color_clearcoat: [1.0, 1.0, 1.0, 0.0],
+            clearcoat_normal_occ_trans: [0.1, 1.0, 1.0, 0.0],
+            volume_attenuation: [1.0, 1.0, 1.0, 0.0],
+            sheen_color_roughness: [0.0, 0.0, 0.0, 0.5],
+            tex_indices_a: [GPU_MATERIAL_NO_TEXTURE; 4],
+            tex_indices_b: [GPU_MATERIAL_NO_TEXTURE; 4],
+            flags_volume: [
+                0,
+                f32::INFINITY.to_bits(),
+                GPU_MATERIAL_NO_TEXTURE,
+                GPU_MATERIAL_NO_TEXTURE,
+            ],
+        };
+        if let Some(rel_idx) = materials[fallback_base..]
+            .iter()
+            .position(|existing: &GpuMaterialData3D| *existing == candidate)
+        {
+            return (fallback_base + rel_idx) as u32;
+        }
+        let slot: u32 = materials.len() as u32;
+        materials.push(candidate);
+        slot
+    }
+
+    /// Populates a recycled `GpuPbrScenePass` using borrowed `pbr_pass_scratch` and `skin_scratch` arenas with zero steady-state heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, LOD bias, and fog.
+    /// - `&mut GpuUploadBelt` - Frame-budgeted GPU staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` ceilings.
+    /// - `&mut World3dPbrPassScratch` - Persistent PBR geometry cache and batcher scratch arena.
+    /// - `&mut SkinPaletteScratch3D` - Reusable bone matrix evaluation workspace.
+    /// - `&mut GpuPbrScenePass` - Destination hardware PBR scene pass overwritten in-place.
+    fn populate_gpu_pbr_scene_pass_with_scratch(
+        &self,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        belt: &mut GpuUploadBelt,
+        scratch: &mut World3dPbrPassScratch,
+        skin_scratch: &mut SkinPaletteScratch3D,
+        out: &mut GpuPbrScenePass,
+    ) {
+        belt.begin_frame();
+        let prev_vp: [f32; 16] = out.get_view_proj();
+        out.clear_frame_payloads();
+        let (target_width, target_height): (u32, u32) = viewport;
+        let aspect: f32 = (target_width.max(1) as f32) / (target_height.max(1) as f32);
+        let (view_proj_mat, cam_pos, cam_fov_deg, cam_far): (Mat4, Vec3, f32, f32) =
+            if let Some(cam_idx) = self.active_scene_camera_index()
+                && let Some(scene_cam) = self.get_scene_cameras().get(cam_idx)
+            {
+                let proj_cam: Camera3D = scene_cam.to_camera3d();
+                (
+                    scene_cam.view_projection(aspect),
+                    scene_cam.get_position(),
+                    proj_cam.get_fov_deg(),
+                    proj_cam.get_far(),
+                )
+            } else {
+                let cam: Camera3D = self.get_camera();
+                (
+                    cam.view_projection(aspect),
+                    cam.get_position(),
+                    cam.get_fov_deg(),
+                    cam.get_far(),
+                )
+            };
+        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
+        Self::sync_pbr_quantized_mesh_cache(mesh_lib, scratch);
+        let src_mats: &[PrincipledMaterial3D] = self.get_principled_materials().as_slice();
+        let dst_mats: &mut Vec<GpuMaterialData3D> = out.get_mut_materials();
+        if dst_mats.capacity() < src_mats.len() {
+            dst_mats.reserve(src_mats.len() - dst_mats.len());
+        }
+        for mat_ref in src_mats.iter() {
+            dst_mats.push(mat_ref.to_gpu_data());
+        }
+        let fallback_mat_base: usize = dst_mats.len();
+        let dst_lights: &mut Vec<GpuPackedLocalLight> = out.get_mut_local_lights();
+        for pl in self.get_point_lights().iter() {
+            if dst_lights.len() >= PBR_MAX_LOCAL_LIGHTS {
+                break;
+            }
+            let p: Vec3 = pl.get_position();
+            let c: Vec3 = pl.get_color();
+            dst_lights.push(GpuPackedLocalLight::new(
+                [p.get_x(), p.get_y(), p.get_z(), pl.get_radius().max(0.1)],
+                [c.get_x(), c.get_y(), c.get_z(), pl.get_intensity().max(0.0)],
+                [0.0, -1.0, 0.0, 0.0],
+                [-1.0, -1.0, 0.0, 0.0],
+            ));
+        }
+        for sl in self.get_spot_lights().iter() {
+            if dst_lights.len() >= PBR_MAX_LOCAL_LIGHTS {
+                break;
+            }
+            let p: Vec3 = sl.get_position();
+            let c: Vec3 = sl.get_color();
+            let d: Vec3 = sl.get_direction().normalize();
+            dst_lights.push(GpuPackedLocalLight::new(
+                [p.get_x(), p.get_y(), p.get_z(), sl.get_range().max(0.1)],
+                [c.get_x(), c.get_y(), c.get_z(), sl.get_intensity().max(0.0)],
+                [d.get_x(), d.get_y(), d.get_z(), 1.0],
+                [sl.get_inner_cos(), sl.get_outer_cos(), 0.0, 0.0],
+            ));
+        }
+        for al in self.get_area_lights().iter() {
+            if dst_lights.len() >= PBR_MAX_LOCAL_LIGHTS {
+                break;
+            }
+            let p: Vec3 = al.get_position();
+            let c: Vec3 = al.get_color();
+            let d: Vec3 = al.get_direction().normalize();
+            dst_lights.push(GpuPackedLocalLight::new(
+                [p.get_x(), p.get_y(), p.get_z(), al.get_range().max(0.1)],
+                [c.get_x(), c.get_y(), c.get_z(), al.get_intensity().max(0.0)],
+                [d.get_x(), d.get_y(), d.get_z(), 2.0],
+                [0.0, -1.0, al.get_width(), al.get_height()],
+            ));
+        }
+        let sun: DirectionalLight3D = self.get_sun();
+        let sun_dir: Vec3 = sun.get_direction().normalize();
+        let sun_col: Vec3 = sun.get_color();
+        let sky_hor: Vec3 = sun.get_sky_horizon();
+        let sky_zen: Vec3 = sun.get_sky_zenith();
+        let ibl_sh: [[f32; 4]; 9] = if let Some(env) = self.environment_ibl() {
+            let raw: [[f32; 3]; 9] = env.get_sh_irradiance();
+            let mut packed: [[f32; 4]; 9] = [[0.0; 4]; 9];
+            for (dst, src) in packed.iter_mut().zip(raw.iter()) {
+                *dst = [src[0], src[1], src[2], 0.0];
+            }
+            packed
+        } else {
+            let mut packed: [[f32; 4]; 9] = [[0.0; 4]; 9];
+            let avg_r: f32 = (sky_hor.get_x() + sky_zen.get_x()) * 0.5;
+            let avg_g: f32 = (sky_hor.get_y() + sky_zen.get_y()) * 0.5;
+            let avg_b: f32 = (sky_hor.get_z() + sky_zen.get_z()) * 0.5;
+            packed[0] = [avg_r * 1.35, avg_g * 1.35, avg_b * 1.35, 0.0];
+            packed[1] = [
+                (sky_zen.get_x() - sky_hor.get_x()) * 0.35,
+                (sky_zen.get_y() - sky_hor.get_y()) * 0.35,
+                (sky_zen.get_z() - sky_hor.get_z()) * 0.35,
+                0.0,
+            ];
+            packed
+        };
+        let frustum: Frustum3D = Frustum3D::from_view_proj(&view_proj_mat);
+        let frustum_planes: [[f32; 4]; 6] = frustum.get_planes();
+        let half_h: f32 = (cam_fov_deg.clamp(12.0, 120.0).to_radians() * 0.5)
+            .tan()
+            .max(0.05);
+        let focal_px: f32 = (target_height.max(1) as f32) * 0.5 / half_h;
+        let draw_dist: f32 = quality.get_draw_distance().max(1.0);
+        let draw_dist_sq: f32 = draw_dist * draw_dist;
+        let frustum_on: bool = quality.get_frustum_culling();
+        let chunk_on: bool = quality.get_chunk_streaming();
+        let lod_bias: f32 = quality.get_lod_bias();
+        let inv_far: f32 = 1.0 / cam_far.max(draw_dist).max(1.0);
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let scene_graph: &SceneGraph3D = self.get_scene_graph();
+        let skins: &[Skin3D] = self.get_skins().as_slice();
+        let total_objs: usize = objects.len();
+        scratch.batcher.get_mut_entries().clear();
+        if scratch.batcher.get_entries().capacity() < total_objs {
+            let need: usize = total_objs - scratch.batcher.get_entries().len();
+            scratch.batcher.get_mut_entries().reserve(need);
+        }
+        let mut meshlets_tested: u32 = 0;
+        let mut meshlets_culled: u32 = 0;
+        let mut lod_counts: [u32; 4] = [0; 4];
+        let mut base_idx: usize = 0;
+        while base_idx < total_objs {
+            let chunk: usize = (total_objs - base_idx).min(4);
+            let mut min_x: [f32; 4] = [0.0; 4];
+            let mut min_y: [f32; 4] = [0.0; 4];
+            let mut min_z: [f32; 4] = [0.0; 4];
+            let mut max_x: [f32; 4] = [0.0; 4];
+            let mut max_y: [f32; 4] = [0.0; 4];
+            let mut max_z: [f32; 4] = [0.0; 4];
+            let mut vis_flags: u8 = 0;
+            for lane in 0..chunk {
+                let obj_idx: usize = base_idx + lane;
+                if !self.is_object_visible(obj_idx) {
+                    continue;
+                }
+                let wb: AxisAlignedBox3D = objects[obj_idx].get_world_bounds();
+                let dist_sq: f32 = wb.center().sub(cam_pos).length_sq();
+                if chunk_on && dist_sq > draw_dist_sq {
+                    continue;
+                }
+                let bmin: Vec3 = wb.get_min();
+                let bmax: Vec3 = wb.get_max();
+                min_x[lane] = bmin.get_x();
+                min_y[lane] = bmin.get_y();
+                min_z[lane] = bmin.get_z();
+                max_x[lane] = bmax.get_x();
+                max_y[lane] = bmax.get_y();
+                max_z[lane] = bmax.get_z();
+                vis_flags |= 1u8 << lane;
+            }
+            let frustum_mask: u8 = if frustum_on && vis_flags != 0 {
+                let aabb4: SimdAabbBatch4 =
+                    SimdAabbBatch4::new(min_x, min_y, min_z, max_x, max_y, max_z);
+                cull_aabb_batch4_simd(&frustum_planes, &aabb4)
+            } else {
+                0x0F
+            };
+            let active_mask: u8 = vis_flags & frustum_mask;
+            for lane in 0..chunk {
+                let obj_idx: usize = base_idx + lane;
+                let obj: &SceneObject3D = &objects[obj_idx];
+                let mesh_id: usize = obj.get_mesh_id();
+                let Some(chain) = mesh_lib.get(mesh_id) else {
+                    continue;
+                };
+                if ((active_mask >> lane) & 1) == 0 {
+                    if self.is_object_visible(obj_idx)
+                        && let Some(base_mesh) = chain.get_levels().first()
+                    {
+                        let mcount: u32 = base_mesh.get_meshlets().len().max(1) as u32;
+                        meshlets_tested = meshlets_tested.saturating_add(mcount);
+                        meshlets_culled = meshlets_culled.saturating_add(mcount);
+                    }
+                    continue;
+                }
+                let wb: AxisAlignedBox3D = obj.get_world_bounds();
+                let dist: f32 = wb.center().sub(cam_pos).length();
+                let (selected_mesh, raw_lod): (&Mesh3D, usize) =
+                    chain.select_screen_error(dist, wb.radius(), focal_px, lod_bias);
+                let lod_idx: usize = raw_lod.min(3);
+                let Some(lod_arr) = scratch.cached_lod_ranges.get(mesh_id) else {
+                    continue;
+                };
+                let lod_range: CachedPbrLodRange = lod_arr[lod_idx];
+                if lod_range.index_count == 0 {
+                    continue;
+                }
+                let model_mat: Mat4 = obj.get_transform().to_mat4();
+                let (m_tested, m_culled): (u32, u32) = if !selected_mesh.get_meshlets().is_empty() {
+                    cull_meshlets_simd(
+                        selected_mesh.get_meshlets().as_slice(),
+                        &model_mat,
+                        &frustum,
+                        cam_pos,
+                        selected_mesh.get_is_closed(),
+                    )
+                } else {
+                    (1, 0)
+                };
+                meshlets_tested = meshlets_tested.saturating_add(m_tested);
+                meshlets_culled = meshlets_culled.saturating_add(m_culled);
+                if selected_mesh.get_is_closed() && m_tested > 0 && m_culled >= m_tested {
+                    continue;
+                }
+                lod_counts[lod_idx] = lod_counts[lod_idx].saturating_add(1);
+                let mat_slot: u32 = if let Some(pid) = obj.try_get_principled_material_id()
+                    && (pid as usize) < fallback_mat_base
+                {
+                    pid
+                } else {
+                    Self::resolve_fallback_gpu_material(
+                        obj.get_material(),
+                        fallback_mat_base,
+                        out.get_mut_materials(),
+                    )
+                };
+                let mat_flags: u32 = out
+                    .get_materials()
+                    .get(mat_slot as usize)
+                    .map_or(0, |m: &GpuMaterialData3D| m.get_flags_volume()[0]);
+                let is_alpha_blend: bool = (mat_flags & GPU_MATERIAL_FLAG_ALPHA_BLEND) != 0;
+                let mut inst_flags: u32 = 0;
+                let mut bone_off: u32 = 0;
+                let mut pso_variant: u8 = PBR_PSO_VARIANT_OPAQUE;
+                if let Some(skin_id) = obj.try_get_skin_id()
+                    && let Some(skin_ref) = skins.get(skin_id as usize)
+                {
+                    bone_off = out.get_bone_matrices().len() as u32;
+                    skin_ref.compute_skin_matrices_into(model_mat, scene_graph, skin_scratch);
+                    let palette: &[Mat4] = skin_scratch.get_skin_matrices().as_slice();
+                    let dst_bones: &mut Vec<[f32; 16]> = out.get_mut_bone_matrices();
+                    if dst_bones.capacity() < dst_bones.len() + palette.len() {
+                        dst_bones.reserve(palette.len());
+                    }
+                    for bm in palette.iter() {
+                        dst_bones.push(bm.get_elements());
+                    }
+                    inst_flags |= PBR_INST_FLAG_SKINNED;
+                    if skin_ref.get_skinning_mode() == SkinningMode::DualQuaternion {
+                        inst_flags |= PBR_INST_FLAG_DQS;
+                    }
+                    pso_variant = PBR_PSO_VARIANT_SKINNED;
+                }
+                let mut morph_off: u32 = 0;
+                if lod_range.has_morphs
+                    && let Some(node_id) = obj.try_get_node_id()
+                {
+                    let mweights: &[f32] = scene_graph.morph_weights_for_node(node_id);
+                    if !mweights.is_empty() {
+                        morph_off = out.get_morph_weights().len() as u32;
+                        let dst_mw: &mut Vec<f32> = out.get_mut_morph_weights();
+                        for k in 0..4 {
+                            dst_mw.push(mweights.get(k).copied().unwrap_or(0.0));
+                        }
+                        inst_flags |= PBR_INST_FLAG_MORPHED;
+                    }
+                }
+                let alpha_pass: u8 = if is_alpha_blend {
+                    pso_variant = PBR_PSO_VARIANT_ALPHA_BLEND;
+                    inst_flags |= PBR_INST_FLAG_ALPHA_BLEND;
+                    1
+                } else {
+                    0
+                };
+                let depth_q16: u16 = ((dist * inv_far).clamp(0.0, 1.0) * 65_535.0).round() as u16;
+                let sort_key: u64 = pack_pbr_sort_key(
+                    alpha_pass,
+                    pso_variant,
+                    mat_slot,
+                    mesh_id as u32,
+                    lod_idx as u8,
+                    depth_q16,
+                );
+                let mut q_origin: [f32; 4] = lod_range.bounds_min;
+                q_origin[3] = f32::from_bits(obj_idx as u32);
+                let mut q_extent: [f32; 4] = lod_range.bounds_extent;
+                q_extent[3] = lod_idx as f32;
+                let instance: GpuPbrInstance3D = GpuPbrInstance3D::new(
+                    model_mat.get_elements(),
+                    q_origin,
+                    q_extent,
+                    [mat_slot, bone_off, morph_off, inst_flags],
+                );
+                scratch.batcher.get_mut_entries().push(PbrSortEntry3D {
+                    sort_key,
+                    index_start: lod_range.index_start,
+                    index_count: lod_range.index_count,
+                    base_vertex: 0,
+                    material_index: mat_slot,
+                    pso_variant,
+                    lod_level: lod_idx as u8,
+                    instance,
+                });
+            }
+            base_idx += 4;
+        }
+        let draw_call_count: u32 = {
+            let GpuPbrScenePass {
+                instances,
+                draw_batches,
+                ..
+            } = out;
+            coalesce_pbr_batches_into(&mut scratch.batcher, instances, draw_batches)
+        };
+        let textures: &[Texture2D3D] = self.get_textures().as_slice();
+        if scratch.uploaded_texture_min_mip.len() < textures.len() {
+            scratch
+                .uploaded_texture_min_mip
+                .resize(textures.len(), u8::MAX);
+        }
+        for (slot_idx, tex) in textures.iter().enumerate() {
+            let mips: &[TextureMipLevel3D] = tex.get_mips().as_slice();
+            if mips.is_empty() {
+                continue;
+            }
+            let current_min: u8 = scratch.uploaded_texture_min_mip[slot_idx];
+            if current_min == 0 {
+                continue;
+            }
+            let total_mips: u8 = mips.len().min(16) as u8;
+            let (target_mip, priority): (u8, StreamPriority) = if current_min == u8::MAX {
+                (total_mips.saturating_sub(1), StreamPriority::Critical)
+            } else {
+                let next_mip: u8 = current_min.saturating_sub(1);
+                let prio: StreamPriority = if next_mip > 0 {
+                    StreamPriority::VisibleHigh
+                } else {
+                    StreamPriority::PrefetchMedium
+                };
+                (next_mip, prio)
+            };
+            if let Some(mip_data) = mips.get(target_mip as usize) {
+                let upload: GpuTextureMipUpload = GpuTextureMipUpload {
+                    texture_slot: slot_idx as u32,
+                    mip_level: target_mip,
+                    total_mip_levels: total_mips,
+                    is_srgb: tex.get_color_space() == TextureColorSpace::Srgb,
+                    min_lod_clamp: target_mip,
+                    width: mip_data.get_width(),
+                    height: mip_data.get_height(),
+                    rgba8: mip_data.get_pixels().clone(),
+                };
+                let _: GpuUploadTicket = belt.enqueue_mip_upload(priority, upload);
+            }
+        }
+        let _: usize = belt.drain_mip_uploads_into(out.get_mut_texture_uploads());
+        for uploaded in out.get_texture_uploads().iter() {
+            let slot_idx: usize = uploaded.get_texture_slot() as usize;
+            if let Some(watermark) = scratch.uploaded_texture_min_mip.get_mut(slot_idx) {
+                *watermark = (*watermark).min(uploaded.get_mip_level());
+            }
+        }
+        let fog_density: f32 = if quality.get_volumetric_fog() {
+            0.0028
+        } else {
+            0.0008
+        };
+        let agx_flag: f32 = if self.get_use_agx_tonemap() { 1.0 } else { 0.0 };
+        out.set_target_width(target_width);
+        out.set_target_height(target_height);
+        out.set_prev_view_proj(prev_vp);
+        out.set_view_proj(view_proj_mat.get_elements());
+        out.set_camera_pos_exposure([cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15]);
+        out.set_sun_dir_fog([
+            sun_dir.get_x(),
+            sun_dir.get_y(),
+            sun_dir.get_z(),
+            fog_density,
+        ]);
+        out.set_sun_color_ambient([sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34]);
+        out.set_sky_horizon_tod([
+            sky_hor.get_x(),
+            sky_hor.get_y(),
+            sky_hor.get_z(),
+            sun.get_time_of_day(),
+        ]);
+        out.set_sky_zenith_agx([sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), agx_flag]);
+        out.set_ibl_sh(ibl_sh);
+        out.set_mesh_buffer(Arc::clone(&scratch.cached_mesh_buffer));
+        let stats: GpuPbrCullStats = GpuPbrCullStats::new(
+            meshlets_tested,
+            meshlets_culled,
+            lod_counts,
+            draw_call_count,
+            belt.get_frame_bytes_used(),
+            belt.get_frame_time_us_used(),
+        );
+        out.set_stats(stats);
+    }
+
+    /// Populates a recycled `GpuPbrScenePass` in-place with quantized 24-byte PBR geometry, SIMD frustum and meshlet normal-cone culling, 64-bit instanced sorting, LBS/DQS skinning, morph weights, local lights, SH9 IBL, and budget-capped incremental mip uploads with zero steady-state heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, LOD bias, and fog.
+    /// - `&mut GpuUploadBelt` - Frame-budgeted GPU staging belt enforcing `<= 4 MiB` and `<= 1.5 ms` ceilings.
+    /// - `&mut GpuPbrScenePass` - Recycled PBR scene pass destination populated in-place.
+    pub fn build_gpu_pbr_scene_pass_into(
+        &mut self,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        belt: &mut GpuUploadBelt,
+        out: &mut GpuPbrScenePass,
+    ) {
+        let (mut pbr_work, mut skin_work): (World3dPbrPassScratch, SkinPaletteScratch3D) = {
+            let Self {
+                pbr_pass_scratch,
+                skin_scratch,
+                ..
+            } = self;
+            (take(pbr_pass_scratch), take(skin_scratch))
+        };
+        self.populate_gpu_pbr_scene_pass_with_scratch(
+            viewport,
+            quality,
+            belt,
+            &mut pbr_work,
+            &mut skin_work,
+            out,
+        );
+        let Self {
+            pbr_pass_scratch,
+            skin_scratch,
+            ..
+        } = self;
+        *pbr_pass_scratch = pbr_work;
+        *skin_scratch = skin_work;
     }
 
     /// Builds a hardware GPU 3D scene pass by frustum-culling visible objects and grouping instanced transforms by `mesh_id` with zero `Vec<Vec<_>>` allocations and O(1) dynamic pose lookup.

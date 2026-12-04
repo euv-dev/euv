@@ -135,7 +135,7 @@ impl EuvDocToc {
             let row_eighth_style: Style = style! {
                 Width(Length::Percent(100.0))
                 Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent))
-                AlignItems::Center
+                AlignItems::Stretch
                 Gap(SPACE_SM)
                 Radius(row_radius)
                 Background(init_row_bg)
@@ -144,7 +144,8 @@ impl EuvDocToc {
             };
             let view_fifth_style: Style = style! {
                 Width(Length::Px(2.5))
-                Height(Length::Px(14.0))
+                MinHeight(Length::Px(14.0))
+                AlignSelf::Stretch
                 FlexShrink(0.0)
                 Radius(RADIUS_PILL)
                 Background(init_bar_bg)
@@ -375,10 +376,11 @@ impl EuvDocPager {
     /// - `(Color, Color, Color, Color)` - Paired card background, border color, readable title color, and muted caption color.
     #[must_use]
     pub fn card_colors(palette: ThemePalette, hovered: bool) -> (Color, Color, Color, Color) {
+        let idle_card_bg: Color = palette.surface(SurfaceRole::Card).get_bg();
         let surface: SurfaceColors =
             palette.interaction_colors(InteractionRole::OutlineSurface, false, hovered, false);
         let meta_fg: Color =
-            palette.readable_foreground_with(palette.get_muted_foreground(), surface.get_bg());
+            palette.readable_foreground_with(palette.get_muted_foreground(), idle_card_bg);
         (
             surface.get_bg(),
             surface.get_border(),

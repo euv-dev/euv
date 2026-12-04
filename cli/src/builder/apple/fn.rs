@@ -25,6 +25,8 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
     <array>\n\
         <string>AppIcon60x60@2x.png</string>\n\
         <string>AppIcon60x60@3x.png</string>\n\
+        <string>AppIcon76x76@2x.png</string>\n\
+        <string>AppIcon83.5x83.5@2x.png</string>\n\
         <string>AppIcon.png</string>\n\
     </array>\n\
     <key>CFBundleIcons</key>\n\
@@ -33,6 +35,18 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
         <dict>\n\
             <key>CFBundleIconFiles</key>\n\
             <array>\n\
+                <string>AppIcon60x60</string>\n\
+            </array>\n\
+        </dict>\n\
+    </dict>\n\
+    <key>CFBundleIcons~ipad</key>\n\
+    <dict>\n\
+        <key>CFBundlePrimaryIcon</key>\n\
+        <dict>\n\
+            <key>CFBundleIconFiles</key>\n\
+            <array>\n\
+                <string>AppIcon76x76</string>\n\
+                <string>AppIcon83.5x83.5</string>\n\
                 <string>AppIcon60x60</string>\n\
             </array>\n\
         </dict>\n\
@@ -348,6 +362,7 @@ panic = \"abort\"\n"
     for (icon_name, size_px) in APPLE_IOS_ICON_FILES.iter().copied() {
         let icon_path: PathBuf = app_bundle.join(icon_name);
         write_icon_or_fallback(icon_writer, &icon_path, size_px)?;
+        flatten_png_file_to_opaque_rgb(&icon_path, ICON_OBSIDIAN_BG_RGB)?;
     }
     Ok(())
 }
@@ -418,11 +433,9 @@ panic = \"abort\"\n"
         iconset_dir.join(APPLE_CONTENTS_JSON_FILE),
         APPLE_WATCHOS_ICONSET_JSON,
     )?;
-    write_icon_or_fallback(
-        icon_writer,
-        &iconset_dir.join(APPLE_APP_ICON_PNG_FILE),
-        APPLE_WATCHOS_ICON_SIZE,
-    )
+    let watch_icon_path: PathBuf = iconset_dir.join(APPLE_APP_ICON_PNG_FILE);
+    write_icon_or_fallback(icon_writer, &watch_icon_path, APPLE_WATCHOS_ICON_SIZE)?;
+    flatten_png_file_to_opaque_rgb(&watch_icon_path, ICON_OBSIDIAN_BG_RGB)
 }
 
 /// Compiles the iOS Rust staticlib, links Objective-C `main.m` with all 10 frameworks, strips, and signs.

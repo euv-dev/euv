@@ -2526,10 +2526,14 @@ impl SoftwareRenderer {
             return 0;
         }
         let rad: u32 = (phys_blur * 0.5).round().clamp(1.0, 24.0) as u32;
-        let sx0: u32 = x0.saturating_sub(rad);
-        let sx1: u32 = x1.saturating_add(rad).min(fb_w);
-        let sy0: u32 = y0.saturating_sub(rad);
-        let sy1: u32 = y1.saturating_add(rad).min(fb_h);
+        let clip_x0: u32 = (clip.get_x().floor().max(0.0) as u32).min(fb_w);
+        let clip_x1: u32 = (clip.right().ceil().max(0.0) as u32).clamp(clip_x0, fb_w);
+        let clip_y0: u32 = (clip.get_y().floor().max(0.0) as u32).min(fb_h);
+        let clip_y1: u32 = (clip.bottom().ceil().max(0.0) as u32).clamp(clip_y0, fb_h);
+        let sx0: u32 = x0.saturating_sub(rad).max(clip_x0);
+        let sx1: u32 = x1.saturating_add(rad).min(clip_x1);
+        let sy0: u32 = y0.saturating_sub(rad).max(clip_y0);
+        let sy1: u32 = y1.saturating_add(rad).min(clip_y1);
         let stroke_width: u32 = sx1.saturating_sub(sx0);
         let sh: u32 = sy1.saturating_sub(sy0);
         let needed: usize = (stroke_width as usize).saturating_mul(sh as usize);
@@ -4178,10 +4182,14 @@ impl SoftwareRenderer {
             return 0;
         }
         let rad: u32 = (blur_radius * 0.5).round().clamp(1.0, 24.0) as u32;
-        let sx0: u32 = x0.saturating_sub(rad);
-        let sx1: u32 = x1.saturating_add(rad).min(border_width);
-        let sy0: u32 = y0.saturating_sub(rad).max(band_y0);
-        let sy1: u32 = y1.saturating_add(rad).min(band_y1);
+        let clip_x0: u32 = (clip.get_x().floor().max(0.0) as u32).min(border_width);
+        let clip_x1: u32 = (clip.right().ceil().max(0.0) as u32).clamp(clip_x0, border_width);
+        let clip_y0: u32 = (clip.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
+        let clip_y1: u32 = (clip.bottom().ceil().max(0.0) as u32).clamp(clip_y0, band_y1);
+        let sx0: u32 = x0.saturating_sub(rad).max(clip_x0);
+        let sx1: u32 = x1.saturating_add(rad).min(clip_x1);
+        let sy0: u32 = y0.saturating_sub(rad).max(clip_y0);
+        let sy1: u32 = y1.saturating_add(rad).min(clip_y1);
         let stroke_width: u32 = sx1.saturating_sub(sx0);
         let sh: u32 = sy1.saturating_sub(sy0);
         let needed: usize = (stroke_width as usize).saturating_mul(sh as usize);

@@ -710,6 +710,30 @@ impl PlatformBackend for WindowsPlatform {
         self.poll_events()
     }
 
+    /// Blocks via Win32 `MsgWaitForMultipleObjects` until an OS message/wakeup arrives or `timeout_ms` elapses.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `u32` - Maximum wait duration in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Events received upon wake (empty on timeout).
+    fn wait_for_events_timeout(&mut self, timeout_ms: u32) -> Vec<WindowEvent> {
+        if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
+            let mut wait_handles: [isize; 1] = [0; 1];
+            let mut handle_count: usize = 0;
+            let wake_handle: isize = self.get_wake_event();
+            if wake_handle != 0 {
+                wait_handles[0] = wake_handle;
+                handle_count = 1;
+            }
+            let _: u32 = win32_wait_for_events(&wait_handles[..handle_count], timeout_ms);
+        }
+        self.poll_events()
+    }
+
     /// Updates Win32 background frame-pump pause state.
     ///
     /// # Arguments

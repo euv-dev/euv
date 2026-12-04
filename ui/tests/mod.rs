@@ -1,3 +1,4 @@
+mod brand;
 mod chart;
 mod chrome_policy;
 mod components;
@@ -18,6 +19,7 @@ use std::{
     ffi::OsStr,
     fs::{self, write},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 

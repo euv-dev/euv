@@ -8345,6 +8345,9 @@ fn bottom_nav_fresh_mount_on_vertical_rail_viewport_preserves_column_direction()
 
 #[test]
 fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
+    let _bridge_guard: MutexGuard<'_, ()> = WEBVIEW_BRIDGE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|err: PoisonError<MutexGuard<'_, ()>>| err.into_inner());
     reset_reactive_runtime();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
@@ -8634,4 +8637,677 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     );
     assert!(op_now > 0.0 && op_now < 0.95);
     let _: bool = close_webview_sheet_bridge();
+}
+
+#[test]
+fn app_shell_chrome_z_index_paints_above_scrolled_content_backdrop_blur() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("shell zindex app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_out: Rc<Cell<NodeId>> = Rc::clone(&root_cell);
+    let _: NodeId = app.mount(move || {
+        let sidebar_node: NodeId = view! {
+            text {
+                "Home"
+            }
+        };
+        let body_node: NodeId = view! {
+            text {
+                "Page Content"
+            }
+        };
+        let shell_node: NodeId = view! {
+            EuvAppShell {
+                brand: "Euv".to_string()
+                sidebar: sidebar_node
+                main_content: body_node
+                tokens: tokens
+                route_signal: Some(route_sig)
+            }
+        };
+        root_out.set(shell_node);
+        shell_node
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("shell frame");
+    let root_id: NodeId = root_cell.get();
+    let (top_slot_z, body_row_z, top_bar_z, drawer_portal_z): (i32, i32, i32, i32) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(root_id);
+                let first_id: NodeId = kids[0];
+                let first_z: i32 = tree
+                    .get_node(first_id)
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_z_index())
+                    .unwrap_or(0);
+                let body_z: i32 = kids
+                    .get(1)
+                    .and_then(|id: &NodeId| tree.get_node(*id))
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_z_index())
+                    .unwrap_or(0);
+                let bar_z: i32 = tree
+                    .children_vec(first_id)
+                    .iter()
+                    .filter_map(|id: &NodeId| tree.get_node(*id))
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_z_index())
+                    .max()
+                    .unwrap_or(0);
+                let max_portal_z: i32 = kids
+                    .iter()
+                    .filter_map(|id: &NodeId| tree.get_node(*id))
+                    .filter(|node: &&SceneNode| matches!(node.get_kind(), NodeKind::Portal))
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_z_index())
+                    .max()
+                    .unwrap_or(0);
+                (first_z, body_z, bar_z, max_portal_z)
+            },
+            (0, 0, 0, 0),
+        );
+    assert!(top_slot_z > body_row_z);
+    assert!(top_bar_z >= Z_INDEX_CHROME);
+    assert!(drawer_portal_z >= Z_INDEX_DRAWER);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn webview_sheet_zero_dt_open_survives_and_header_is_single_aligned_row_without_protocol_badge() {
+    let _bridge_guard: MutexGuard<'_, ()> = WEBVIEW_BRIDGE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|err: PoisonError<MutexGuard<'_, ()>>| err.into_inner());
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    clear_link_action_history();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(430, 844)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("webview sheet app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let open_sig: Signal<bool> = Signal::new(false);
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
+    let scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scrim_out: Rc<Cell<NodeId>> = Rc::clone(&scrim_cell);
+    let _: NodeId = app.mount(move || {
+        let sheet_node: NodeId = view! {
+            EuvWebViewSheet {
+                open: open_sig
+                url: url_sig
+                title: "Showcase Docs".to_string()
+                tokens: tokens
+            }
+        };
+        scrim_out.set(sheet_node);
+        sheet_node
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("closed frame");
+    let _: bool = open_sig.set(true);
+    let _: FrameStats = app.step_game_frame(0.0).expect("zero-dt open frame");
+    let scrim_id: NodeId = scrim_cell.get();
+    let (has_active_node, scrim_op): (bool, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let op: f32 = tree
+                .get_node(scrim_id)
+                .map(|node: &SceneNode| node.style_ref().get_paint().get_opacity())
+                .unwrap_or(0.0);
+            (tree.active_webview_node().is_some(), op)
+        },
+        (false, 0.0),
+    );
+    assert!(has_active_node);
+    assert!(scrim_op >= 0.02);
+    assert!(active_webview_sheet_target().is_some());
+    let _: bool = open_sig.set(false);
+    let _: FrameStats = app.step_game_frame(0.02).expect("mid-close frame");
+    let _: bool = open_sig.set(true);
+    let _: FrameStats = app.step_game_frame(0.0).expect("rapid reopen frame");
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| tree.active_webview_node().is_some(),
+        false
+    ));
+    for _ in 0..24usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("settle frame");
+    }
+    let (addr_rect, btn_rects, has_protocol_badge): (Option<Rect>, Vec<Rect>, bool) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let panel_id: NodeId = tree.children_vec(scrim_id)[0];
+                let header_id: NodeId = tree.children_vec(panel_id)[1];
+                let header_kids: Vec<NodeId> = tree.children_vec(header_id);
+                assert_eq!(header_kids.len(), 2);
+                let pill_id: NodeId = header_kids[0];
+                let controls_id: NodeId = header_kids[1];
+                let mut found_badge: bool = false;
+                for kid in tree.children_vec(pill_id).into_iter() {
+                    if let Some(node) = tree.get_node(kid)
+                        && let NodeKind::Text(txt) = node.get_kind()
+                        && (txt == "HTTPS" || txt == "HTTP" || txt == "WEB")
+                    {
+                        found_badge = true;
+                    }
+                }
+                let buttons: Vec<Rect> = tree
+                    .children_vec(controls_id)
+                    .into_iter()
+                    .filter_map(|id: NodeId| tree.node_screen_bounds(id))
+                    .collect();
+                (tree.node_screen_bounds(pill_id), buttons, found_badge)
+            },
+            (None, Vec::new(), true),
+        );
+    assert!(!has_protocol_badge);
+    let pill_bounds: Rect = addr_rect.expect("address pill bounds");
+    let pill_cy: f32 = pill_bounds.get_y() + pill_bounds.get_height() * 0.5;
+    assert_eq!(btn_rects.len(), 3);
+    for btn in btn_rects.iter() {
+        let btn_cy: f32 = btn.get_y() + btn.get_height() * 0.5;
+        assert!((pill_cy - btn_cy).abs() <= 1.0);
+        assert!(btn.get_x() >= pill_bounds.right() - 0.5);
+    }
+    let _: bool = close_webview_sheet_bridge();
+    reset_reactive_runtime();
+}
+
+#[test]
+fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(240, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("header timeline app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let hdr_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let md_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tl_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let hdr_out: Rc<Cell<NodeId>> = Rc::clone(&hdr_cell);
+    let md_out: Rc<Cell<NodeId>> = Rc::clone(&md_cell);
+    let tl_out: Rc<Cell<NodeId>> = Rc::clone(&tl_cell);
+    let _: NodeId = app.mount(move || {
+        let hdr_node: NodeId = view! {
+            EuvHeader {
+                title: "Multi-Line Wrapped Showcase Architecture Title Heading".to_string()
+                tokens: tokens
+            }
+        };
+        let md_node: NodeId = view! {
+            EuvMarkdown {
+                source: "# Multi-Line Wrapped Markdown Heading Level One Title".to_string()
+                tokens: tokens
+            }
+        };
+        let tl_items: Vec<EuvTimelineItem> = vec![
+            EuvTimelineItem::new(
+                "v0.54.0 Release".to_string(),
+                "2026-12-05".to_string(),
+                "Aligned dot and title row".to_string(),
+            ),
+            EuvTimelineItem::new(
+                "v0.53.0 Release".to_string(),
+                "2026-11-20".to_string(),
+                "Second timeline milestone".to_string(),
+            ),
+        ];
+        let tl_node: NodeId = view! {
+            EuvTimeline {
+                items: tl_items
+                tokens: tokens
+            }
+        };
+        hdr_out.set(hdr_node);
+        md_out.set(md_node);
+        tl_out.set(tl_node);
+        let root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(220.0))
+            Gap(SPACE_MD)
+        };
+        view! {
+            column {
+                style: root_st
+                { hdr_node }
+                { md_node }
+                { tl_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("layout frame");
+    let hdr_id: NodeId = hdr_cell.get();
+    let (accent_h, title_h): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let row_id: NodeId = tree.children_vec(hdr_id)[0];
+            let kids: Vec<NodeId> = tree.children_vec(row_id);
+            let bar_r: Rect = tree.node_screen_bounds(kids[0]).unwrap();
+            let txt_r: Rect = tree.node_screen_bounds(kids[1]).unwrap();
+            (bar_r.get_height(), txt_r.get_height())
+        },
+        (0.0, 0.0),
+    );
+    assert!(title_h > 40.0);
+    assert!(accent_h >= title_h - 2.0);
+    let md_id: NodeId = md_cell.get();
+    let (md_bar_h, md_txt_h): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let h1_root: NodeId = tree.children_vec(md_id)[0];
+            let h1_row: NodeId = tree.children_vec(h1_root)[0];
+            let kids: Vec<NodeId> = tree.children_vec(h1_row);
+            let bar_r: Rect = tree.node_screen_bounds(kids[0]).unwrap();
+            let txt_r: Rect = tree.node_screen_bounds(kids[1]).unwrap();
+            (bar_r.get_height(), txt_r.get_height())
+        },
+        (0.0, 0.0),
+    );
+    assert!(md_txt_h > 40.0);
+    assert!(md_bar_h >= md_txt_h - 2.0);
+    let tl_id: NodeId = tl_cell.get();
+    let tl_checks: Vec<(f32, f32, f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_vec(tl_id)
+                .into_iter()
+                .map(|row_id: NodeId| {
+                    let row_kids: Vec<NodeId> = tree.children_vec(row_id);
+                    let dot_r: Rect = tree.node_screen_bounds(row_kids[0]).unwrap();
+                    let col_r: Rect = tree.node_screen_bounds(row_kids[1]).unwrap();
+                    let title_id: NodeId = tree.children_vec(row_kids[1])[0];
+                    let title_r: Rect = tree.node_screen_bounds(title_id).unwrap();
+                    let dot_cy: f32 = dot_r.get_y() + dot_r.get_height() * 0.5;
+                    let first_line_cy: f32 = title_r.get_y() + 14.0 * 1.4 * 0.5;
+                    (dot_r.get_x(), col_r.get_x(), dot_cy, first_line_cy)
+                })
+                .collect()
+        },
+        Vec::new(),
+    );
+    assert_eq!(tl_checks.len(), 2);
+    for (dot_x, col_x, dot_cy, first_line_cy) in tl_checks.into_iter() {
+        assert!(dot_x < col_x);
+        assert!((dot_cy - first_line_cy).abs() <= 2.0);
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_toc_stretch() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let err_sig: Signal<Option<String>> = Signal::new(Some("Invalid address".to_string()));
+    let val_sig: Signal<String> = Signal::new("bad".to_string());
+    let hover_open: Signal<bool> = Signal::new(false);
+    let sw_sig: Signal<bool> = Signal::new(false);
+    let chk_sig: Signal<bool> = Signal::new(false);
+    let rad_sig: Signal<usize> = Signal::new(0);
+    let col_open: Signal<bool> = Signal::new(false);
+    let cmd_q: Signal<String> = Signal::new(String::new());
+    let cmd_sel: Signal<Option<usize>> = Signal::new(None);
+    let toc_slug: Signal<String> = Signal::new("wrap-heading".to_string());
+    let field_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cmd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let toc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sw_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chk_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let field_out: Rc<Cell<NodeId>> = Rc::clone(&field_cell);
+    let cmd_out: Rc<Cell<NodeId>> = Rc::clone(&cmd_cell);
+    let toc_out: Rc<Cell<NodeId>> = Rc::clone(&toc_cell);
+    let sw_out: Rc<Cell<NodeId>> = Rc::clone(&sw_cell);
+    let chk_out: Rc<Cell<NodeId>> = Rc::clone(&chk_cell);
+    let _: NodeId = app.mount(move || {
+        let input_node: NodeId = view! {
+            EuvInput {
+                value: val_sig
+                placeholder: "email".to_string()
+                tokens: tokens
+            }
+        };
+        let field_node: NodeId = view! {
+            EuvField {
+                label: "Email".to_string()
+                control: input_node
+                error_signal: err_sig
+                tokens: tokens
+            }
+        };
+        let sw_node: NodeId = view! {
+            EuvSwitch {
+                checked: sw_sig
+                label: "Switch".to_string()
+                tokens: tokens
+            }
+        };
+        let chk_node: NodeId = view! {
+            EuvCheckbox {
+                checked: chk_sig
+                label: "Checkbox".to_string()
+                tokens: tokens
+            }
+        };
+        let rad_node: NodeId = view! {
+            EuvRadioGroup {
+                options: vec!["Alpha".to_string(), "Beta".to_string()]
+                selected: rad_sig
+                tokens: tokens
+            }
+        };
+        let col_body: NodeId = view! {
+            text {
+                { "Body" }
+            }
+        };
+        let col_node: NodeId = view! {
+            EuvCollapsible {
+                open: col_open
+                title: "Details".to_string()
+                content: col_body
+                tokens: tokens
+            }
+        };
+        let hover_card_node: NodeId = view! {
+            EuvHoverCard {
+                trigger_label: "@euv".to_string()
+                title: "Euv".to_string()
+                open: hover_open
+                description: "Native UI".to_string()
+                tokens: tokens
+            }
+        };
+        let cmd_node: NodeId = view! {
+            EuvCommand {
+                query: cmd_q
+                items: vec!["One".to_string(), "Two".to_string()]
+                selected: cmd_sel
+                tokens: tokens
+            }
+        };
+        let toc_node: NodeId = view! {
+            EuvDocToc {
+                items: vec![EuvDocTocItem::new(
+                    2,
+                    "wrap-heading".to_string(),
+                    "Extremely Long Wrapped Documentation Heading Title For Rail Stretch Verification"
+                    .to_string(),
+                )]
+                active_slug: toc_slug
+                tokens: tokens
+            }
+        };
+        field_out.set(field_node);
+        cmd_out.set(cmd_node);
+        toc_out.set(toc_node);
+        sw_out.set(sw_node);
+        chk_out.set(chk_node);
+        let root_st: Style = style! {
+            FlexDirection::Column
+            Width(Length::Px(220.0))
+            Gap(SPACE_SM)
+        };
+        view! {
+            column {
+                style: root_st
+                { field_node }
+                { sw_node }
+                { chk_node }
+                { rad_node }
+                { col_node }
+                { hover_card_node }
+                { cmd_node }
+                { toc_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("frame 1");
+    let field_id: NodeId = field_cell.get();
+    let initial_err_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(field_id);
+            tree.get_node(kids[2])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::None,
+    );
+    assert_eq!(initial_err_disp, Display::Flex);
+    let _: bool = err_sig.set(None);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("frame 2");
+    let cleared_err_disp: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(field_id);
+            tree.get_node(kids[2])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_display()
+        },
+        Display::Flex,
+    );
+    assert_eq!(cleared_err_disp, Display::None);
+    let _: bool = hover_open.set(true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hover open");
+    assert!(EuvOverlayStack::dismiss_top());
+    assert!(!hover_open.get_untracked());
+    let cmd_id: NodeId = cmd_cell.get();
+    let cmd_stops_scroll: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_stop: bool = false;
+            let mut stack: Vec<NodeId> = vec![cmd_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if node.style_ref().paint_ref().get_stop_scroll_propagation() {
+                        found_stop = true;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            found_stop
+        },
+        true,
+    );
+    assert!(!cmd_stops_scroll);
+    let toc_id: NodeId = toc_cell.get();
+    let (bar_h, lbl_h, row_align, bar_align): (f32, f32, AlignItems, AlignSelf) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let kids: Vec<NodeId> = tree.children_vec(toc_id);
+                let first_row: NodeId = kids[1];
+                let row_kids: Vec<NodeId> = tree.children_vec(first_row);
+                let bar_r: Rect = tree.node_screen_bounds(row_kids[0]).unwrap();
+                let txt_r: Rect = tree.node_screen_bounds(row_kids[1]).unwrap();
+                let row_a: AlignItems = tree
+                    .get_node(first_row)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_align_items();
+                let bar_a: AlignSelf = tree
+                    .get_node(row_kids[0])
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_align_self();
+                (bar_r.get_height(), txt_r.get_height(), row_a, bar_a)
+            },
+            (0.0, 0.0, AlignItems::Center, AlignSelf::Auto),
+        );
+    assert_eq!(row_align, AlignItems::Stretch);
+    assert_eq!(bar_align, AlignSelf::Stretch);
+    assert!(bar_h >= 14.0);
+    assert!(bar_h >= lbl_h - 2.0);
+    let sw_id: NodeId = sw_cell.get();
+    let chk_id: NodeId = chk_cell.get();
+    let (sw_hov, chk_hov): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.get_node(sw_id).unwrap().hover_paint().is_some(),
+                tree.get_node(chk_id).unwrap().hover_paint().is_some(),
+            )
+        },
+        (false, false),
+    );
+    assert!(sw_hov);
+    assert!(chk_hov);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn fill_button_inside_column_never_collapses_below_control_height() {
+    reset_reactive_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(390, 844)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("column fill button app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let expected_min_h: f32 = tokens.get_geometry().get_control_md();
+    let btn_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_capture: Rc<Cell<NodeId>> = Rc::clone(&btn_slot);
+    let _: NodeId = app.mount(move || {
+        let col_style: Style = style! {
+            FlexDirection::Column
+            Width(Length::Percent(100.0))
+            Gap(SPACE_SM)
+            Padding(Edges::all(SPACE_MD))
+        };
+        let fill_btn: NodeId = view! {
+            EuvButton {
+                label: "Column Fill Action".to_string()
+                tokens: tokens
+                fill: true
+            }
+        };
+        btn_capture.set(fill_btn);
+        view! {
+            column {
+                style: col_style
+                { fill_btn }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("column fill layout frame");
+    let btn_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(btn_slot.get()).unwrap_or_default(),
+        Rect::default(),
+    );
+    assert!(
+        btn_bounds.get_height() >= expected_min_h - 0.5,
+        "EuvButton(fill=true) inside Column must never collapse vertically: {btn_bounds:?}"
+    );
+    assert!(
+        btn_bounds.get_width() >= 72.0,
+        "EuvButton(fill=true) inside Column must keep readable width: {btn_bounds:?}"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
+    let router_mount: EuvRouter = router.clone();
+    let theme_mount: UiThemeState = theme.clone();
+    let order: Vec<String> = vec!["/".to_string(), "/sheet".to_string()];
+    let open_sig: Signal<bool> = Signal::new(false);
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
+    let scrim_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scrim_capture: Rc<Cell<NodeId>> = Rc::clone(&scrim_slot);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("inactive router webview app");
+    let _: NodeId = app.mount(move || {
+        router_mount
+            .outlet(move |route_match: &EuvRouteMatch| {
+                let page_style: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Percent(100.0))
+                };
+                if route_match.get_path() == "/sheet" {
+                    let sheet_node: NodeId = view! {
+                        EuvWebViewSheet {
+                            open: open_sig
+                            url: url_sig
+                            title: "Inactive State Sheet".to_string()
+                            tokens: tokens
+                        }
+                    };
+                    scrim_capture.set(sheet_node);
+                    view! {
+                        column {
+                            style: page_style
+                            text { "Sheet Route" }
+                            { sheet_node }
+                        }
+                    }
+                } else {
+                    view! {
+                        column {
+                            style: page_style
+                            text { "Home Route" }
+                        }
+                    }
+                }
+            })
+            .with_theme(theme_mount)
+            .with_route_order(order)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("home initial frame");
+    router.push("/sheet");
+    for _ in 0..16usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("navigate frame");
+    }
+    app.dispatch_system_event(SystemEvent::Inactive);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("inactive frame");
+    let _: bool = open_sig.set(true);
+    for _ in 0..40usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("sheet enter frame");
+    }
+    let scrim_id: NodeId = scrim_slot.get();
+    let (scrim_disp, scrim_op, panel_bounds): (Display, f32, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_node: &SceneNode = tree.get_node(scrim_id).expect("scrim node");
+            let disp: Display = scrim_node.style_ref().get_layout().get_display();
+            let op: f32 = scrim_node.style_ref().get_paint().get_opacity();
+            let panel_id: NodeId = tree.children_vec(scrim_id)[0];
+            let p_rect: Rect = tree.node_screen_bounds(panel_id).unwrap_or_default();
+            (disp, op, p_rect)
+        },
+        (Display::None, 0.0, Rect::default()),
+    );
+    assert_eq!(scrim_disp, Display::Flex);
+    assert!(
+        scrim_op >= 0.99,
+        "EuvWebViewSheet enter transition must settle to full opacity when AppState::Inactive, got {scrim_op}"
+    );
+    assert!(
+        panel_bounds.get_y() < 600.0 && panel_bounds.get_height() >= 200.0,
+        "EuvWebViewSheet panel must settle on-screen instead of off-screen, got {panel_bounds:?}"
+    );
+    let _: bool = open_sig.set(false);
+    reset_reactive_runtime();
 }

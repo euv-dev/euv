@@ -36,6 +36,24 @@ pub fn take_recycled_world3d_scene_pass() -> Box<GpuWorld3dScenePass> {
         .unwrap_or_default()
 }
 
+/// Pops a recycled `Box<GpuPbrScenePass>` (preserving its vector capacities) or allocates a fresh default pass on first frame.
+///
+/// # Returns
+///
+/// - `Box<GpuPbrScenePass>` - Ready PBR 3D scene pass container for zero-allocation population.
+#[must_use]
+pub fn take_recycled_pbr_scene_pass() -> Box<GpuPbrScenePass> {
+    RECYCLED_PBR_SCENE_PASS
+        .try_with(|slot: &RefCell<Option<Box<GpuPbrScenePass>>>| {
+            slot.try_borrow_mut()
+                .ok()
+                .and_then(|mut guard: RefMut<'_, Option<Box<GpuPbrScenePass>>>| guard.take())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
 /// Stores a completed `DirectGpuScenePass` allocation in the per-thread recycle slot so the next frame reuses its heap capacity with zero allocations.
 ///
 /// # Arguments
@@ -57,6 +75,15 @@ pub(crate) fn recycle_gpu_scene_pass(pass: Option<DirectGpuScenePass>) {
                 .try_with(|slot: &RefCell<Option<Box<GpuWorld3dScenePass>>>| {
                     if let Ok(mut guard) = slot.try_borrow_mut() {
                         *guard = Some(world3d);
+                    }
+                })
+                .ok();
+        }
+        Some(DirectGpuScenePass::PbrScene(pbr)) => {
+            let _: Option<()> = RECYCLED_PBR_SCENE_PASS
+                .try_with(|slot: &RefCell<Option<Box<GpuPbrScenePass>>>| {
+                    if let Ok(mut guard) = slot.try_borrow_mut() {
+                        *guard = Some(pbr);
                     }
                 })
                 .ok();

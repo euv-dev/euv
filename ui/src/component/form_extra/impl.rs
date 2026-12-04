@@ -480,11 +480,16 @@ impl EuvRadioGroup {
         if !row_nodes.is_empty() {
             ctx.append_many(root, row_nodes.as_slice());
         }
-        let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(ring_nodes.len() + dot_nodes.len());
+        let mut owned_nodes: Vec<NodeId> =
+            Vec::with_capacity(row_nodes.len() + ring_nodes.len() + dot_nodes.len());
+        owned_nodes.extend(row_nodes.iter().copied());
         owned_nodes.extend(ring_nodes.iter().copied());
         owned_nodes.extend(dot_nodes.iter().copied());
         let init_rows: Vec<NodeId> = row_nodes.clone();
         let init_labels: Vec<String> = option_labels.clone();
+        let init_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_state: Cell<(usize, ThemeKey)> = Cell::new((init_sel, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -497,6 +502,10 @@ impl EuvRadioGroup {
                     return;
                 }
                 let live_p: ThemePalette = tok.get_palette();
+                let theme_changed: bool = old_key != tok.key();
+                let live_hover_bg: Color = live_p
+                    .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                    .get_bg();
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         for (idx, (&ring_id, &dot_id)) in
@@ -523,6 +532,14 @@ impl EuvRadioGroup {
                             if let Some(&row_id) = row_nodes.get(idx)
                                 && let Some(normal_vec) = tree.get_node_mut(row_id)
                             {
+                                if theme_changed {
+                                    let mut hover_paint: PaintStyle =
+                                        normal_vec.style_ref().get_paint();
+                                    let _: &mut PaintStyle =
+                                        hover_paint.set_background(Some(live_hover_bg));
+                                    let _: &mut SceneNode =
+                                        normal_vec.set_hover_style(Some(hover_paint));
+                                }
                                 if let Some(a11y) = normal_vec.get_mut_a11y().as_mut() {
                                     let _: &mut A11yProps = a11y.set_checked(Some(is_active));
                                 } else if let Some(label_text) = option_labels.get(idx) {
@@ -541,13 +558,16 @@ impl EuvRadioGroup {
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for (idx, &row_id) in init_rows.iter().enumerate() {
-                    if let Some(total_len) = tree.get_node_mut(row_id)
-                        && let Some(caption_label) = init_labels.get(idx)
-                    {
-                        let mut a11y: A11yProps =
-                            A11yProps::new(A11yRole::Checkbox, caption_label.clone());
-                        let _: &mut A11yProps = a11y.set_checked(Some(idx == init_sel));
-                        let _: &mut SceneNode = total_len.set_a11y(Some(a11y));
+                    if let Some(total_len) = tree.get_node_mut(row_id) {
+                        let mut hover_paint: PaintStyle = total_len.style_ref().get_paint();
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                        let _: &mut SceneNode = total_len.set_hover_style(Some(hover_paint));
+                        if let Some(caption_label) = init_labels.get(idx) {
+                            let mut a11y: A11yProps =
+                                A11yProps::new(A11yRole::Checkbox, caption_label.clone());
+                            let _: &mut A11yProps = a11y.set_checked(Some(idx == init_sel));
+                            let _: &mut SceneNode = total_len.set_a11y(Some(a11y));
+                        }
                     }
                 }
                 mark_theme_owned(tree, owned_nodes.as_slice());
@@ -681,14 +701,14 @@ impl EuvSlider {
         let value_text = move || -> String { format!("{:.1}", value.get()) };
         let row_thirteenth_style: Style = style! {
             Width(Length::Percent(100.0))
-            Height(Length::Px(42.0))
+            Height(Length::Px(40.0))
             AlignItems::Center
             Gap(SPACE_SM)
             StopEventPropagation(true)
         };
         let canvas_tertiary_style: Style = style! {
             FlexGrow(1.0)
-            Height(Length::Px(42.0))
+            Height(Length::Px(40.0))
             StopEventPropagation(true)
             CursorIcon::Pointer
         };
@@ -1001,10 +1021,12 @@ impl EuvSelect {
             Overflow::Hidden
             ZIndex(Z_INDEX_FLOATING)
         };
+        let mut trigger_row: NodeId = NodeId::default();
         let wrapper: NodeId = view! {
             column {
                 style: column_fifth_style
                 row {
+                    node_ref: trigger_row
                     style: row_eleventh_style
                     on_click: on_toggle
                     text {
@@ -1025,10 +1047,11 @@ impl EuvSelect {
             }
         };
         let mut owned_nodes: Vec<NodeId> =
-            Vec::with_capacity(option_rows.len() + option_texts.len() + 1);
+            Vec::with_capacity(option_rows.len() + option_texts.len() + 2);
         owned_nodes.push(chevron);
         owned_nodes.extend(option_rows.iter().copied());
         owned_nodes.extend(option_texts.iter().copied());
+        owned_nodes.push(trigger_row);
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_paint: SceneHandle = ctx.get_scene().clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
@@ -1036,7 +1059,7 @@ impl EuvSelect {
             Cell::new((init_sel, None, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
-                EuvOverlayStack::bind_signal(open, SELECT_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
+                EuvOverlayStack::bind_signal(open, SELECT_OVERLAY_NAME, Z_INDEX_FLOATING);
             let _: Effect = Effect::new(move || {
                 let cur_sel: usize = selected.get();
                 let cur_hov: Option<usize> = hovered_idx.get();
@@ -1083,6 +1106,30 @@ impl EuvSelect {
                             }
                         }
                         if old_key != tok.key() {
+                            if let Some(trig_node) = tree.get_node_mut(trigger_row) {
+                                let live_bg: SurfaceColors =
+                                    live_p.surface(SurfaceRole::Background);
+                                let trig_hover: SurfaceColors = live_p.interaction_colors(
+                                    InteractionRole::OutlineSurface,
+                                    false,
+                                    true,
+                                    false,
+                                );
+                                let paint: &mut PaintStyle =
+                                    trig_node.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint
+                                    .set_background(Some(live_bg.get_bg()))
+                                    .set_border(Border::new(
+                                        tok.get_geometry().get_border_width(),
+                                        live_bg.get_border(),
+                                    ));
+                                let mut hover_paint: PaintStyle = *paint;
+                                let _: &mut PaintStyle =
+                                    hover_paint.set_background(Some(trig_hover.get_bg()));
+                                let _: &mut SceneNode =
+                                    trig_node.set_hover_style(Some(hover_paint));
+                                tree.mark_dirty(trigger_row, DIRTY_PAINT);
+                            }
                             tree.mark_dirty(chevron, DIRTY_PAINT);
                         }
                     },
@@ -1099,6 +1146,7 @@ impl EuvSelect {
                     handle_open.with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(menu);
+                            tree.clear_subtree_hover(menu);
                             let (from_opacity, from_tx, from_ty, from_scale): (f32, f32, f32, f32) =
                                 tree.get_node(menu)
                                     .map(|scene_node: &SceneNode| {
@@ -1158,6 +1206,7 @@ impl EuvSelect {
                     handle_open.with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(menu);
+                            tree.clear_subtree_hover(menu);
                             let (cur_opacity, cur_tx, cur_ty, cur_scale): (f32, f32, f32, f32) =
                                 tree.get_node(menu)
                                     .map(|target_node: &SceneNode| {
@@ -1197,8 +1246,16 @@ impl EuvSelect {
                 }
             })
         });
+        let init_trig_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+            .get_bg();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if let Some(trig_node) = tree.get_node_mut(trigger_row) {
+                    let mut hover_paint: PaintStyle = trig_node.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(init_trig_hover_bg));
+                    let _: &mut SceneNode = trig_node.set_hover_style(Some(hover_paint));
+                }
                 for (idx, &row_id) in owned_nodes.iter().skip(1).take(options.len()).enumerate() {
                     let (hov_bg, _): (Color, Color) =
                         Self::option_colors(theme_palette, idx == init_sel, true);
@@ -1426,8 +1483,8 @@ impl EuvColorPicker {
                     let _: bool = sig.set_if_changed(swatch_color);
                 };
                 let view_secondary_style: Style = style! {
-                    Width(Length::Px(26.0))
-                    Height(Length::Px(26.0))
+                    Width(Length::Px(28.0))
+                    Height(Length::Px(28.0))
                     Radius(geometry.get_radius_sm())
                     Overflow::Hidden
                     Background(swatch_color)
@@ -1836,7 +1893,7 @@ impl EuvTagInput {
                         JustifyContent::Center
                         AlignItems::Center
                         Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                        Gap(6.0)
+                        Gap(SPACE_XS)
                         Background(chip_surface.get_bg())
                         Border::new(live_g.get_border_width(), chip_surface.get_border())
                         Radius(RADIUS_PILL)
@@ -1849,16 +1906,33 @@ impl EuvTagInput {
                         TextColor(chip_surface.get_fg())
                         TextAlign::Center
                     };
-                    view! {
+                    let chip_hover_bg: Color = live_p
+                        .interaction_colors(InteractionRole::SecondarySurface, false, true, false)
+                        .get_bg();
+                    let chip_node: NodeId = view! {
                         row {
                             style: row_tertiary_style
+                            role: A11yRole::Button
+                            a11y_label: format!("Remove {tag}")
                             on_click: on_remove
                             text {
                                 style: text_style
                                 { format!("{tag}  x") }
                             }
                         }
-                    }
+                    };
+                    current_context().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node_mut) = tree.get_node_mut(chip_node) {
+                                let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                                let _: &mut PaintStyle =
+                                    hover_paint.set_background(Some(chip_hover_bg));
+                                let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                            }
+                        },
+                        (),
+                    );
+                    chip_node
                 })
                 .collect()
         };

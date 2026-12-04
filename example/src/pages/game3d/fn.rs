@@ -19,6 +19,54 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_sig: Signal<String> = state.get_engine3d_import_status();
     let tsr_idx: Signal<usize> = state.get_engine3d_tsr_idx();
     let fs_3d_open: Signal<bool> = state.get_engine3d_fullscreen_open();
+    let vehicle_idx: Signal<usize> = state.get_engine3d_vehicle_idx();
+    let vehicle_options: Vec<String> = vec![
+        GAME3D_VEHICLE_AVENTADOR.to_string(),
+        GAME3D_VEHICLE_SHELBY.to_string(),
+    ];
+    let vehicle_pill: NodeId = view! {
+        EuvSegmented {
+            options: vehicle_options
+            selected: vehicle_idx
+            tokens: tokens
+        }
+    };
+    let vehicle_bar_style: Style = style! {
+        FlexDirection::Row
+        Width(Length::Percent(100.0))
+        JustifyContent::SpaceBetween
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let vehicle_label_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            FlexShrink(0.0)
+            FontSize(12.5)
+            FontWeight::Medium
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let vehicle_pill_slot_style: Style = style! {
+        FlexDirection::Column
+        FlexGrow(1.0)
+        FlexShrink(1.0)
+        MinWidth(Length::Px(0.0))
+        MaxWidth(Length::Px(320.0))
+    };
+    let vehicle_action_bar: NodeId = view! {
+        row {
+            style: vehicle_bar_style
+            text {
+                bind_style: vehicle_label_style
+                { GAME3D_VEHICLE_LABEL }
+            }
+            column {
+                style: vehicle_pill_slot_style
+                { vehicle_pill }
+            }
+        }
+    };
     let viewport: NodeId = host.mount_viewport(style! {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
@@ -111,6 +159,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 node_ref: sync_host_id
                 style: column_style
                 { viewport_frame }
+                { vehicle_action_bar }
                 text {
                     bind_style: hint_style
                     { GAME3D_CONTROLS_HINT }

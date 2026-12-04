@@ -58,6 +58,8 @@ impl ShowcasePage {
                 ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
                 ShowcaseState::resume_game_host(node_style.get_water_host());
+            } else if route == ROUTE_BLENDER {
+                ShowcaseState::resume_game_host(node_style.get_blender_host());
             }
         }
     }
@@ -78,6 +80,8 @@ impl ShowcasePage {
                 ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
                 ShowcaseState::resume_game_host(node_style.get_water_host());
+            } else if route == ROUTE_BLENDER {
+                ShowcaseState::resume_game_host(node_style.get_blender_host());
             }
         }
     }
@@ -113,6 +117,8 @@ impl ShowcasePage {
             node_style.get_game3d_host().set_paused(true);
         } else if route == ROUTE_WATER {
             node_style.get_water_host().set_paused(true);
+        } else if route == ROUTE_BLENDER {
+            node_style.get_blender_host().set_paused(true);
         }
     }
 
@@ -148,6 +154,8 @@ impl ShowcasePage {
                 ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
                 ShowcaseState::resume_game_host(node_style.get_water_host());
+            } else if route == ROUTE_BLENDER {
+                ShowcaseState::resume_game_host(node_style.get_blender_host());
             }
         }
     }
@@ -179,6 +187,8 @@ impl ShowcasePage {
             node_style.get_game3d_host().set_paused(true);
         } else if route == ROUTE_WATER {
             node_style.get_water_host().set_paused(true);
+        } else if route == ROUTE_BLENDER {
+            node_style.get_blender_host().set_paused(true);
         }
     }
 

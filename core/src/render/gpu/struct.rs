@@ -197,8 +197,78 @@ pub struct NativeGpuDriver {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
     pub(crate) scratch_primitives: Vec<GpuPrimitiveInstance>,
+    /// Retained Metal GPU buffers, triple-buffered dynamic rings, PSOs, and mipmapped texture pool for `DirectGpuScenePass::PbrScene`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) pbr_scene_resources: MetalPbrSceneResources,
     /// Fallback command recorder active on headless hosts.
     pub(crate) fallback: RecordingGpuDriver,
+}
+
+/// Resident mipmapped `MTLTexture` entry with zero-copy `minLodClamp` view tracking for progressive texture streaming.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MetalResidentMipTexture {
+    /// Retained base mipmapped `id<MTLTexture>` handle.
+    pub(crate) tex_handle: usize,
+    /// Retained zero-copy `id<MTLTexture>` view clamped to `[min_lod_clamp .. total_mips)` (`0` when using full base texture).
+    pub(crate) view_handle: usize,
+    /// Base `LOD0` width in texels.
+    pub(crate) base_width: u32,
+    /// Base `LOD0` height in texels.
+    pub(crate) base_height: u32,
+    /// Total allocated mipmap levels.
+    pub(crate) total_mips: u8,
+    /// Active minimum resident mip clamp (`0 = FullRes`, higher = coarser mip-tail).
+    pub(crate) min_lod_clamp: u8,
+}
+
+/// Retained native Metal pipelines, cached geometry VBO/IBO, triple-buffered per-frame buffers, and mipmapped texture pool for `DirectGpuScenePass::PbrScene`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MetalPbrSceneResources {
+    /// Precompiled PBR pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.
+    pub(crate) pipelines: [usize; 5],
+    /// Resident 24-byte `QuantizedVertex3D` static vertex buffer handle.
+    pub(crate) vert_buf: usize,
+    /// Byte capacity of `vert_buf`.
+    pub(crate) vert_cap: usize,
+    /// Resident `u32` triangle index buffer handle.
+    pub(crate) idx_buf: usize,
+    /// Byte capacity of `idx_buf`.
+    pub(crate) idx_cap: usize,
+    /// Resident 16-byte `QuantizedSkinVertex3D` sidecar buffer handle.
+    pub(crate) skin_buf: usize,
+    /// Byte capacity of `skin_buf`.
+    pub(crate) skin_cap: usize,
+    /// Resident morph target delta `[f32; 4]` buffer handle.
+    pub(crate) morph_delta_buf: usize,
+    /// Byte capacity of `morph_delta_buf`.
+    pub(crate) morph_delta_cap: usize,
+    /// Uploaded `GpuPbrMeshBuffer::revision` matching static geometry buffers.
+    pub(crate) mesh_rev: u64,
+    /// Triple-buffered per-frame `GpuPbrInstance3D` handles.
+    pub(crate) inst_bufs: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Byte capacities matching `inst_bufs`.
+    pub(crate) inst_caps: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered per-frame `GpuMaterialData3D` storage handles.
+    pub(crate) mat_bufs: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Byte capacities matching `mat_bufs`.
+    pub(crate) mat_caps: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered per-frame skeletal bone matrix handles.
+    pub(crate) bone_bufs: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Byte capacities matching `bone_bufs`.
+    pub(crate) bone_caps: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered per-frame morph target weight handles.
+    pub(crate) morph_w_bufs: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Byte capacities matching `morph_w_bufs`.
+    pub(crate) morph_w_caps: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered per-frame local light buffer handles.
+    pub(crate) light_bufs: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Byte capacities matching `light_bufs`.
+    pub(crate) light_caps: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Resident mipmapped texture pool indexed by `texture_slot`.
+    pub(crate) textures: HashMap<u32, MetalResidentMipTexture>,
 }
 
 /// Retained native GPU device, queue, library, compiled pipelines, and dummy texture handles returned by `probe_native_gpu_full`.
@@ -236,6 +306,8 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) dummy_r8_tex: usize,
     /// Retained 1x1 fallback RGBA8Unorm texture handle (`0` when headless).
     pub(crate) dummy_rgba8_tex: usize,
+    /// Retained PBR scene pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.
+    pub(crate) scene_pbr_pipelines: [usize; 5],
 }
 
 /// Process-wide cached Objective-C selector pointers for Apple Metal hot-path submission and encoding.
@@ -326,10 +398,27 @@ pub(crate) struct MetalSelectors {
     pub(crate) set_depth_stencil_state: usize,
     /// Cached `replaceRegion:mipmapLevel:withBytes:bytesPerRow:` selector address.
     pub(crate) replace_region: usize,
+    /// Cached `setFragmentBuffer:offset:atIndex:` selector address.
+    pub(crate) set_fragment_buffer: usize,
+    /// Cached `drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:` selector address.
+    pub(crate) draw_indexed_instanced: usize,
+    /// Cached `newTextureViewWithPixelFormat:textureType:levels:slices:` selector address.
+    pub(crate) new_texture_view: usize,
     /// Cached `commit` selector address.
     pub(crate) commit: usize,
     /// Cached `release` selector address.
     pub(crate) release: usize,
+}
+
+/// Objective-C `NSRange` ABI struct passed to Metal texture view level/slice range selectors.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MtlNsRange {
+    /// Starting index of the range.
+    pub(crate) location: usize,
+    /// Element length of the range.
+    pub(crate) length: usize,
 }
 
 /// Process-wide cached Apple Metal runtime pipeline state eliminating redundant 40-180ms shader compiles.
@@ -364,6 +453,8 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) scene_3d_mesh_pipeline: usize,
     /// Retained `id<MTLDepthStencilState>` handle (`Less`, depth writes enabled) for 3D rendering.
     pub(crate) scene_depth_stencil: usize,
+    /// Retained PBR scene pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.
+    pub(crate) scene_pbr_pipelines: [usize; 5],
     /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
     pub(crate) binary_archive_enabled: bool,
     /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.

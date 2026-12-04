@@ -73,6 +73,104 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) wake_tex: WebGlTexture,
     /// Allocated `(width, height)` of `wake_tex`.
     pub(crate) wake_dims: (u32, u32),
+    /// Lazily initialized quantized PBR + GPU skinning + mipmap streaming pipeline (`DirectGpuScenePass::PbrScene`).
+    pub(crate) pbr: Option<WebGl2PbrResources>,
+}
+
+/// Resident WebGL2 mipmapped texture slot supporting incremental `texSubImage2D` and `TEXTURE_BASE_LEVEL` streaming.
+#[derive(Clone)]
+pub(crate) struct WebGl2ResidentMipTexture {
+    /// Backing immutable-storage mipmapped `WebGlTexture`.
+    pub(crate) tex: WebGlTexture,
+    /// Base `LOD0` width in texels.
+    pub(crate) base_width: u32,
+    /// Base `LOD0` height in texels.
+    pub(crate) base_height: u32,
+    /// Total allocated mipmap levels.
+    pub(crate) total_mips: u8,
+    /// Active `TEXTURE_BASE_LEVEL` clamp (`0 = FullRes`, higher = mip-tail).
+    pub(crate) min_lod_clamp: u8,
+}
+
+/// Resident WebGL2 `DirectGpuScenePass::PbrScene` shaders (with `KHR_parallel_shader_compile`), VAO/VBO/EBO, RGBA32F data textures, and mipmap pool.
+#[derive(Clone)]
+pub(crate) struct WebGl2PbrResources {
+    /// Compiled sky backdrop program for `PbrScene`.
+    pub(crate) sky_program: WebGlProgram,
+    /// Compiled unified quantized PBR + skinning + morph program.
+    pub(crate) scene_program: WebGlProgram,
+    /// True once both programs have finished async `KHR_parallel_shader_compile` linking and uniform lookup.
+    pub(crate) programs_ready: bool,
+    /// True when the active WebGL2 context exposes `KHR_parallel_shader_compile`.
+    pub(crate) parallel_compile: bool,
+    /// Pending shaders attached during async compile so they can be detached once linked.
+    pub(crate) sky_cam_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_dir_fog` location on `sky_program`.
+    pub(crate) sky_sun_fog_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_color_ambient` location on `sky_program`.
+    pub(crate) sky_sun_col_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_horizon_tod` location on `sky_program`.
+    pub(crate) sky_hor_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_zenith_agx` location on `sky_program`.
+    pub(crate) sky_zen_agx_loc: Option<WebGlUniformLocation>,
+    /// `u_view_proj` location on `scene_program`.
+    pub(crate) vp_loc: Option<WebGlUniformLocation>,
+    /// `u_camera_pos_exposure` location on `scene_program`.
+    pub(crate) cam_exp_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_dir_fog` location on `scene_program`.
+    pub(crate) sun_fog_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_color_ambient` location on `scene_program`.
+    pub(crate) sun_col_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_horizon_tod` location on `scene_program`.
+    pub(crate) hor_loc: Option<WebGlUniformLocation>,
+    /// `u_sky_zenith_agx` location on `scene_program`.
+    pub(crate) zen_agx_loc: Option<WebGlUniformLocation>,
+    /// `u_ibl_sh[0]` location on `scene_program`.
+    pub(crate) ibl_sh_loc: Option<WebGlUniformLocation>,
+    /// `u_batch_params` location on `scene_program`.
+    pub(crate) batch_params_loc: Option<WebGlUniformLocation>,
+    /// `u_draw_offsets` location on `scene_program`.
+    pub(crate) draw_offsets_loc: Option<WebGlUniformLocation>,
+    /// `u_morph_weights[0]` location on `scene_program`.
+    pub(crate) morph_weights_loc: Option<WebGlUniformLocation>,
+    /// VAO binding 24-byte `QuantizedVertex3D`, 16-byte `QuantizedSkinVertex3D`, `u32` EBO, and 112-byte instanced `GpuPbrInstance3D`.
+    pub(crate) vao: WebGlVertexArrayObject,
+    /// Static 24-byte `QuantizedVertex3D` VBO uploaded once per mesh revision.
+    pub(crate) vert_vbo: WebGlBuffer,
+    /// Allocated byte capacity of `vert_vbo`.
+    pub(crate) vert_cap: usize,
+    /// Static `u32` triangle index EBO uploaded once per mesh revision.
+    pub(crate) idx_ebo: WebGlBuffer,
+    /// Allocated byte capacity of `idx_ebo`.
+    pub(crate) idx_cap: usize,
+    /// Static 16-byte `QuantizedSkinVertex3D` VBO uploaded once per mesh revision.
+    pub(crate) skin_vbo: WebGlBuffer,
+    /// Allocated byte capacity of `skin_vbo`.
+    pub(crate) skin_cap: usize,
+    /// Uploaded `GpuPbrMeshBuffer::revision`.
+    pub(crate) mesh_rev: u64,
+    /// Dynamic 112-byte `GpuPbrInstance3D` VBO.
+    pub(crate) inst_vbo: WebGlBuffer,
+    /// Allocated byte capacity of `inst_vbo`.
+    pub(crate) inst_cap: usize,
+    /// Cached instanced attribute byte offset on `vao`.
+    pub(crate) inst_base_off: i32,
+    /// Scratch `PIXEL_UNPACK_BUFFER` uploading raw `f32` bytes into `RGBA32F` data textures with zero JS `Float32Array` conversion.
+    pub(crate) pbo: WebGlBuffer,
+    /// `RGBA32F` skeletal bone palette texture (`TEXTURE5`).
+    pub(crate) bone_tex: WebGlTexture,
+    /// `RGBA32F` Principled BSDF material data texture (`TEXTURE6`).
+    pub(crate) mat_tex: WebGlTexture,
+    /// `RGBA32F` packed local light data texture (`TEXTURE7`).
+    pub(crate) light_tex: WebGlTexture,
+    /// `RGBA32F` morph target delta data texture (`TEXTURE8`).
+    pub(crate) morph_tex: WebGlTexture,
+    /// 1x1 fallback white RGBA8 texture for unbound PBR material texture slots.
+    pub(crate) dummy_white_tex: WebGlTexture,
+    /// Resident mipmapped PBR texture pool keyed by `texture_slot`.
+    pub(crate) textures: HashMap<u32, WebGl2ResidentMipTexture>,
+    /// Reusable flat `f32` packing buffer for `RGBA32F` data texture uploads (zero steady-state allocation).
+    pub(crate) data_tex_scratch: Vec<f32>,
 }
 
 /// One sibling tiled WebGL2 `<canvas>` slice rendering a disjoint physical sub-rect of an oversized viewport (`> GL_MAX_TEXTURE_SIZE`).

@@ -77,21 +77,27 @@ pub(crate) const OCEAN_SUN_RAW_Z: f32 = 1.62;
 
 /// Eight multi-scale irrational-angle isotropic Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for crisscrossing glassy emerald swells and organic broken sun-glitter ripples.
 pub(crate) const OCEAN_WAVE_SPECTRUM: [[f32; 5]; 8] = [
-    [0.2419, 0.9703, 0.56, 0.205, 0.84],
-    [-0.5592, 0.8290, 0.94, 0.145, 1.12],
-    [0.7986, 0.6018, 1.58, 0.092, 1.48],
-    [-0.9455, 0.3256, 2.63, 0.056, 1.92],
-    [0.5299, 0.8480, 4.38, 0.034, 2.46],
-    [-0.7880, -0.6157, 7.21, 0.021, 3.08],
-    [0.7314, -0.6820, 11.85, 0.013, 3.82],
-    [-0.3746, 0.9272, 19.30, 0.0078, 4.68],
+    [0.2419, 0.9703, 0.56, 0.245, 0.84],
+    [-0.5592, 0.8290, 0.94, 0.172, 1.12],
+    [0.7986, 0.6018, 1.58, 0.114, 1.48],
+    [-0.9455, 0.3256, 2.63, 0.072, 1.92],
+    [0.5299, 0.8480, 4.38, 0.045, 2.46],
+    [-0.7880, -0.6157, 7.21, 0.028, 3.08],
+    [0.7314, -0.6820, 11.85, 0.018, 3.82],
+    [-0.3746, 0.9272, 19.30, 0.0105, 4.68],
 ];
 
-/// Total number of 3D origami paper boat triangles projected per frame.
-pub(crate) const BOAT_TRI_COUNT: usize = 16;
+/// Total number of watertight 3D origami paper boat triangles projected per frame.
+pub(crate) const BOAT_TRI_COUNT: usize = 20;
 
 /// Number of 3D vertices defining the symmetric watertight folded origami paper boat mesh.
 pub(crate) const BOAT_VERT_COUNT: usize = 15;
+
+/// Perspective near-plane depth in meters used for hardware depth-buffer encoding of maritime 3D geometry.
+pub(crate) const BOAT_DEPTH_NEAR_M: f32 = 1.0;
+
+/// Perspective far-plane depth in meters used for hardware depth-buffer encoding of maritime 3D geometry.
+pub(crate) const BOAT_DEPTH_FAR_M: f32 = 64.0;
 
 /// Local 3D origami paper boat vertices `[x_length, y_up, z_camera]` in meters (`-z` faces the camera).
 pub(crate) const BOAT_LOCAL_VERTS: [[f32; 3]; BOAT_VERT_COUNT] = [
@@ -112,15 +118,19 @@ pub(crate) const BOAT_LOCAL_VERTS: [[f32; 3]; BOAT_VERT_COUNT] = [
     [0.00, 0.24, 0.26],
 ];
 
-/// Origami paper boat triangle index list `(i0, i1, i2, facet_kind)` where `facet_kind`: `0=outer_left`, `1=center_flap_left`, `2=sail_left`, `3=inner_cavity`, `4=outer_right`, `5=sail_right`, `6=center_flap_right`.
+/// Watertight origami paper boat triangle index list `(i0, i1, i2, facet_kind)` where `facet_kind`: `0=outer_left`, `1=center_flap_left`, `2=sail_left`, `3=inner_cavity`, `4=outer_right`, `5=sail_right`, `6=center_flap_right`.
 pub(crate) const BOAT_TRIANGLES: [(usize, usize, usize, u8); BOAT_TRI_COUNT] = [
     (11, 13, 10, 2),
     (13, 12, 10, 5),
     (14, 11, 10, 2),
     (12, 14, 10, 5),
     (0, 5, 11, 3),
+    (5, 13, 11, 3),
+    (5, 12, 13, 3),
     (5, 1, 12, 3),
     (0, 11, 9, 3),
+    (9, 11, 14, 3),
+    (9, 14, 12, 3),
     (12, 1, 9, 3),
     (0, 2, 5, 0),
     (2, 3, 5, 1),
@@ -130,6 +140,77 @@ pub(crate) const BOAT_TRIANGLES: [(usize, usize, usize, u8); BOAT_TRI_COUNT] = [
     (7, 6, 9, 1),
     (8, 7, 9, 6),
     (1, 8, 9, 4),
+];
+
+/// Total number of 3D coastal channel marker buoy triangles projected per frame.
+pub(crate) const BUOY_TRI_COUNT: usize = 36;
+
+/// Number of 3D vertices defining the watertight coastal navigation marker buoy mesh.
+pub(crate) const BUOY_VERT_COUNT: usize = 21;
+
+/// Local 3D coastal navigation marker buoy vertices `[x, y_up, z]` in meters (watertight 4-sided maritime float, white collar band, steel mast, and glowing amber lantern cap).
+pub(crate) const BUOY_LOCAL_VERTS: [[f32; 3]; BUOY_VERT_COUNT] = [
+    [-0.42, -0.18, -0.42],
+    [0.42, -0.18, -0.42],
+    [0.42, -0.18, 0.42],
+    [-0.42, -0.18, 0.42],
+    [-0.38, 0.24, -0.38],
+    [0.38, 0.24, -0.38],
+    [0.38, 0.24, 0.38],
+    [-0.38, 0.24, 0.38],
+    [-0.28, 0.54, -0.28],
+    [0.28, 0.54, -0.28],
+    [0.28, 0.54, 0.28],
+    [-0.28, 0.54, 0.28],
+    [-0.09, 0.72, -0.09],
+    [0.09, 0.72, -0.09],
+    [0.09, 0.72, 0.09],
+    [-0.09, 0.72, 0.09],
+    [-0.07, 1.24, -0.07],
+    [0.07, 1.24, -0.07],
+    [0.07, 1.24, 0.07],
+    [-0.07, 1.24, 0.07],
+    [0.00, 1.52, 0.00],
+];
+
+/// Coastal navigation marker buoy triangle index list `(i0, i1, i2, part_kind)` where `part_kind`: `10=red_float`, `11=white_band`, `12=dark_mast`, `13=amber_beacon`.
+pub(crate) const BUOY_TRIANGLES: [(usize, usize, usize, u8); BUOY_TRI_COUNT] = [
+    (0, 1, 5, 10),
+    (0, 5, 4, 10),
+    (1, 2, 6, 10),
+    (1, 6, 5, 10),
+    (2, 3, 7, 10),
+    (2, 7, 6, 10),
+    (3, 0, 4, 10),
+    (3, 4, 7, 10),
+    (4, 5, 9, 11),
+    (4, 9, 8, 11),
+    (5, 6, 10, 11),
+    (5, 10, 9, 11),
+    (6, 7, 11, 11),
+    (6, 11, 10, 11),
+    (7, 4, 8, 11),
+    (7, 8, 11, 11),
+    (8, 9, 13, 10),
+    (8, 13, 12, 10),
+    (9, 10, 14, 10),
+    (9, 14, 13, 10),
+    (10, 11, 15, 10),
+    (10, 15, 14, 10),
+    (11, 8, 12, 10),
+    (11, 12, 15, 10),
+    (12, 13, 17, 12),
+    (12, 17, 16, 12),
+    (13, 14, 18, 12),
+    (13, 18, 17, 12),
+    (14, 15, 19, 12),
+    (14, 19, 18, 12),
+    (15, 12, 16, 12),
+    (15, 16, 19, 12),
+    (16, 17, 20, 13),
+    (17, 18, 20, 13),
+    (18, 19, 20, 13),
+    (19, 16, 20, 13),
 ];
 
 /// Luminance threshold above which HDR sun and wave glitter radiance enters the quarter-res optical bloom buffer.

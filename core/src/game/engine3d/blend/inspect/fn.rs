@@ -13,7 +13,14 @@ use super::*;
 pub fn detect_blend_compression(bytes: &[u8]) -> BlendCompression {
     if bytes.len() >= 2 && bytes[0..2] == BLEND_GZIP_MAGIC {
         BlendCompression::Gzip
-    } else if bytes.len() >= 4 && bytes[0..4] == BLEND_ZSTD_MAGIC {
+    } else if bytes.len() >= 4
+        && (bytes[0..4] == BLEND_ZSTD_MAGIC
+            || (bytes[0] >= 0x50
+                && bytes[0] <= 0x5f
+                && bytes[1] == 0x2a
+                && bytes[2] == 0x4d
+                && bytes[3] == 0x18))
+    {
         BlendCompression::Zstd
     } else {
         BlendCompression::None

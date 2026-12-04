@@ -1,3 +1,9 @@
+/// Required vertical clearance in logical pixels between a focused text input's bottom edge and the soft keyboard top edge (`16dp` 4px-grid `SPACE_LG`).
+pub const KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP: f32 = 16.0;
+
+/// Minimum vertical clearance in logical pixels between a focused text input's top edge and the top safe-area or scroll viewport edge (`12dp` 4px-grid `SPACE_MD`).
+pub const KEYBOARD_INPUT_TOP_CLEARANCE_DP: f32 = 12.0;
+
 /// Minimum non-zero logical scroll delta magnitude processed during scroll chaining.
 pub(crate) const SCROLL_DELTA_EPS: f32 = 0.01;
 

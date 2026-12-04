@@ -183,24 +183,42 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
         CONTROLS_ALIGN_CENTER,
         CONTROLS_ALIGN_RIGHT,
     ];
-    let group_buttons: Vec<NodeId> = align_labels
-        .iter()
-        .enumerate()
-        .map(|(idx, label_text): (usize, &&str)| {
-            let on_align = move |_: &UiEvent| {
-                let _: bool = align_idx.set_if_changed(idx);
-            };
-            view! {
-                EuvButton {
-                    label: (*label_text).to_string()
-                    tokens: tokens
-                    outline()
-                    small()
-                    on_click: on_align
+    let build_align_group = move || -> Vec<NodeId> {
+        let active_align: usize = align_idx.get();
+        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let group_buttons: Vec<NodeId> = align_labels
+            .iter()
+            .enumerate()
+            .map(|(idx, label_text): (usize, &&str)| {
+                let on_align = move |_: &UiEvent| {
+                    let _: bool = align_idx.set_if_changed(idx);
+                };
+                let btn_variant: EuvButtonVariant = if idx == active_align {
+                    EuvButtonVariant::Primary
+                } else {
+                    EuvButtonVariant::Outline
+                };
+                view! {
+                    EuvButton {
+                        label: (*label_text).to_string()
+                        variant: btn_variant
+                        tokens: live_tok
+                        small()
+                        on_click: on_align
+                    }
                 }
+            })
+            .collect();
+        vec![view! {
+            EuvButtonGroup {
+                children: group_buttons
+                tokens: live_tok
             }
-        })
-        .collect();
+        }]
+    };
+    let align_slot_style: Style = style! {
+        Width(Length::Percent(100.0))
+    };
     let toggle_options: Vec<String> = vec![
         CONTROLS_FMT_BOLD.to_string(),
         CONTROLS_FMT_ITALIC.to_string(),
@@ -234,9 +252,9 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
             subtitle: CONTROLS_GROUPS_SUB
             column {
                 style: column_fifth_style
-                EuvButtonGroup {
-                    children: group_buttons
-                    tokens: tokens
+                column {
+                    style: align_slot_style
+                    bind_children: build_align_group
                 }
                 EuvToggleGroup {
                     options: toggle_options

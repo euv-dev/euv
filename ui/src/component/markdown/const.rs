@@ -6,8 +6,8 @@ pub const EVA_LIGHT_HEADER_BG: u32 = 0xE1E4EB;
 pub const EVA_LIGHT_BORDER: u32 = 0xCED1D7;
 /// Exact VS Code `Eva Light Bold` foreground text (`#5D5D5F`).
 pub const EVA_LIGHT_FG: u32 = 0x5D5D5F;
-/// WCAG-compliant VS Code `Eva Light Bold` line number color (`#6B6D73`).
-pub const EVA_LIGHT_LINE_NUM: u32 = 0x6B6D73;
+/// WCAG-compliant VS Code `Eva Light Bold` line number color (`#63656B`).
+pub const EVA_LIGHT_LINE_NUM: u32 = 0x63656B;
 /// Exact VS Code `Eva Light Bold` active / highlighted line background (`#E3E6ED`).
 pub const EVA_LIGHT_LINE_HL: u32 = 0xE3E6ED;
 /// WCAG-compliant VS Code `Eva Light Bold` comment foreground (`#68686C`, italic).
@@ -16,38 +16,38 @@ pub const EVA_LIGHT_COMMENT: u32 = 0x68686C;
 pub const EVA_LIGHT_KEYWORD: u32 = 0x7C4DFF;
 /// Exact VS Code `Eva Light Bold` control-flow keyword foreground (`#C838C6`, bold).
 pub const EVA_LIGHT_CONTROL: u32 = 0xC838C6;
-/// WCAG-compliant VS Code `Eva Light Bold` operator foreground (`#007C82`).
-pub const EVA_LIGHT_OPERATOR: u32 = 0x007C82;
-/// WCAG-compliant VS Code `Eva Light Bold` string literal foreground (`#2E7D32`).
-pub const EVA_LIGHT_STRING: u32 = 0x2E7D32;
-/// WCAG-compliant VS Code `Eva Light Bold` numeric constant foreground (`#C2410C`).
-pub const EVA_LIGHT_NUMBER: u32 = 0xC2410C;
+/// WCAG-compliant VS Code `Eva Light Bold` operator foreground (`#007177`).
+pub const EVA_LIGHT_OPERATOR: u32 = 0x007177;
+/// WCAG-compliant VS Code `Eva Light Bold` string literal foreground (`#246B28`).
+pub const EVA_LIGHT_STRING: u32 = 0x246B28;
+/// WCAG-compliant VS Code `Eva Light Bold` numeric constant foreground (`#B33B0A`).
+pub const EVA_LIGHT_NUMBER: u32 = 0xB33B0A;
 /// Exact VS Code `Eva Light Bold` language constant / boolean foreground (`#C838C6`, bold).
 pub const EVA_LIGHT_CONSTANT: u32 = 0xC838C6;
 /// Exact VS Code `Eva Light Bold` function / macro / attribute foreground (`#437AED`, bold).
 pub const EVA_LIGHT_FUNCTION: u32 = 0x437AED;
-/// WCAG-compliant VS Code `Eva Light Bold` user type / struct / trait foreground (`#007C82`).
-pub const EVA_LIGHT_TYPE: u32 = 0x007C82;
+/// WCAG-compliant VS Code `Eva Light Bold` user type / struct / trait foreground (`#007177`).
+pub const EVA_LIGHT_TYPE: u32 = 0x007177;
 /// WCAG-compliant VS Code `Eva Light Bold` primitive / numeric type foreground (`#B83280`).
 pub const EVA_LIGHT_PRIMITIVE: u32 = 0xB83280;
-/// WCAG-compliant VS Code `Eva Light Bold` parameter / bold markup foreground (`#9A6700`).
-pub const EVA_LIGHT_PARAM: u32 = 0x9A6700;
+/// WCAG-compliant VS Code `Eva Light Bold` parameter / bold markup foreground (`#8A5B00`).
+pub const EVA_LIGHT_PARAM: u32 = 0x8A5B00;
 /// Exact VS Code `Eva Light Bold` property / Result / heading foreground (`#CD6069`).
 pub const EVA_LIGHT_PROPERTY: u32 = 0xCD6069;
 /// WCAG-compliant VS Code `Eva Light Bold` punctuation foreground (`#5E6068`).
 pub const EVA_LIGHT_PUNCT: u32 = 0x5E6068;
 /// Exact VS Code `Eva Light Bold` inline code background (`#E5E8EF`).
 pub const EVA_LIGHT_INLINE_CODE_BG: u32 = 0xE5E8EF;
-/// WCAG-compliant VS Code `Eva Light Bold` inline code foreground (`#2E7D32`).
-pub const EVA_LIGHT_INLINE_CODE_FG: u32 = 0x2E7D32;
+/// WCAG-compliant VS Code `Eva Light Bold` inline code foreground (`#246B28`).
+pub const EVA_LIGHT_INLINE_CODE_FG: u32 = 0x246B28;
 /// Exact VS Code `Eva Light Bold` blockquote background (`#E0E3E9`).
 pub const EVA_LIGHT_QUOTE_BG: u32 = 0xE0E3E9;
 /// Exact VS Code `Eva Light Bold` blockquote border (`#598DEF`).
 pub const EVA_LIGHT_QUOTE_BORDER: u32 = 0x598DEF;
-/// WCAG-compliant VS Code `Eva Light Bold` hyperlink foreground (`#2563EB`).
-pub const EVA_LIGHT_LINK: u32 = 0x2563EB;
-/// WCAG-compliant VS Code `Eva Light Bold` diff inserted line foreground (`#2E7D32`).
-pub const EVA_LIGHT_DIFF_ADD: u32 = 0x2E7D32;
+/// WCAG-compliant VS Code `Eva Light Bold` hyperlink foreground (`#1D55D6`).
+pub const EVA_LIGHT_LINK: u32 = 0x1D55D6;
+/// WCAG-compliant VS Code `Eva Light Bold` diff inserted line foreground (`#246B28`).
+pub const EVA_LIGHT_DIFF_ADD: u32 = 0x246B28;
 /// WCAG-compliant VS Code `Eva Light Bold` diff deleted line foreground (`#C92A2A`).
 pub const EVA_LIGHT_DIFF_DEL: u32 = 0xC92A2A;
 /// Exact VS Code `Eva Dark Bold` editor background (`#282C34`).
@@ -58,12 +58,12 @@ pub const EVA_DARK_HEADER_BG: u32 = 0x21252B;
 pub const EVA_DARK_BORDER: u32 = 0x343A46;
 /// Exact VS Code `Eva Dark Bold` foreground text (`#B0B7C3`).
 pub const EVA_DARK_FG: u32 = 0xB0B7C3;
-/// WCAG-compliant VS Code `Eva Dark Bold` line number color (`#848BA8`).
-pub const EVA_DARK_LINE_NUM: u32 = 0x848BA8;
+/// WCAG-compliant VS Code `Eva Dark Bold` line number color (`#8E95B3`).
+pub const EVA_DARK_LINE_NUM: u32 = 0x8E95B3;
 /// Exact VS Code `Eva Dark Bold` active / highlighted line background (`#2F323C`).
 pub const EVA_DARK_LINE_HL: u32 = 0x2F323C;
-/// WCAG-compliant VS Code `Eva Dark Bold` comment foreground (`#7D86B0`, italic).
-pub const EVA_DARK_COMMENT: u32 = 0x7D86B0;
+/// WCAG-compliant VS Code `Eva Dark Bold` comment foreground (`#8D96C0`, italic).
+pub const EVA_DARK_COMMENT: u32 = 0x8D96C0;
 /// Exact VS Code `Eva Dark Bold` storage keyword foreground (`#A78CFA`, bold).
 pub const EVA_DARK_KEYWORD: u32 = 0xA78CFA;
 /// Exact VS Code `Eva Dark Bold` control-flow keyword foreground (`#CF68E1`, bold).
@@ -86,8 +86,8 @@ pub const EVA_DARK_PRIMITIVE: u32 = 0xFF6AB3;
 pub const EVA_DARK_PARAM: u32 = 0xE4BF7F;
 /// Exact VS Code `Eva Dark Bold` property / Result / heading foreground (`#E06C75`).
 pub const EVA_DARK_PROPERTY: u32 = 0xE06C75;
-/// Exact VS Code `Eva Dark Bold` punctuation foreground (`#79859D`).
-pub const EVA_DARK_PUNCT: u32 = 0x79859D;
+/// WCAG-compliant VS Code `Eva Dark Bold` punctuation foreground (`#8B97B0`).
+pub const EVA_DARK_PUNCT: u32 = 0x8B97B0;
 /// Exact VS Code `Eva Dark Bold` inline code background (`#181A1F`).
 pub const EVA_DARK_INLINE_CODE_BG: u32 = 0x181A1F;
 /// Exact VS Code `Eva Dark Bold` inline code foreground (`#98C379`).
@@ -96,8 +96,8 @@ pub const EVA_DARK_INLINE_CODE_FG: u32 = 0x98C379;
 pub const EVA_DARK_QUOTE_BG: u32 = 0x31353C;
 /// Exact VS Code `Eva Dark Bold` blockquote border (`#4283F5`).
 pub const EVA_DARK_QUOTE_BORDER: u32 = 0x4283F5;
-/// Exact VS Code `Eva Dark Bold` hyperlink foreground (`#4283F5`).
-pub const EVA_DARK_LINK: u32 = 0x4283F5;
+/// WCAG-compliant VS Code `Eva Dark Bold` hyperlink foreground (`#60A5FA`).
+pub const EVA_DARK_LINK: u32 = 0x60A5FA;
 /// Exact VS Code `Eva Dark Bold` diff inserted line foreground (`#4EC150`).
 pub const EVA_DARK_DIFF_ADD: u32 = 0x4EC150;
 /// Exact VS Code `Eva Dark Bold` diff deleted line foreground (`#F14C4C`).

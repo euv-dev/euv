@@ -155,3 +155,126 @@ pub struct GpuFramePacket3D {
     #[get(type(copy))]
     pub(crate) total_triangles: usize,
 }
+
+/// 4-wide Structure-of-Arrays AABB batch packet for SIMD frustum culling across NEON, SSE2, and WASM `simd128`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct SimdAabbBatch4 {
+    /// Minimum X coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) min_x: [f32; 4],
+    /// Minimum Y coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) min_y: [f32; 4],
+    /// Minimum Z coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) min_z: [f32; 4],
+    /// Maximum X coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) max_x: [f32; 4],
+    /// Maximum Y coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) max_y: [f32; 4],
+    /// Maximum Z coordinates for four bounding boxes.
+    #[get(type(copy))]
+    pub(crate) max_z: [f32; 4],
+}
+
+/// 4-wide Structure-of-Arrays meshlet normal-cone packet for SIMD backface culling across NEON, SSE2, and WASM `simd128`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct SimdMeshletConeBatch4 {
+    /// Local-space bounding-box center X coordinates for four meshlets.
+    #[get(type(copy))]
+    pub(crate) center_x: [f32; 4],
+    /// Local-space bounding-box center Y coordinates for four meshlets.
+    #[get(type(copy))]
+    pub(crate) center_y: [f32; 4],
+    /// Local-space bounding-box center Z coordinates for four meshlets.
+    #[get(type(copy))]
+    pub(crate) center_z: [f32; 4],
+    /// Normalized outward cone axis X components for four meshlets.
+    #[get(type(copy))]
+    pub(crate) axis_x: [f32; 4],
+    /// Normalized outward cone axis Y components for four meshlets.
+    #[get(type(copy))]
+    pub(crate) axis_y: [f32; 4],
+    /// Normalized outward cone axis Z components for four meshlets.
+    #[get(type(copy))]
+    pub(crate) axis_z: [f32; 4],
+    /// Squared sine of each normal-cone half-angle (`> 1.0` disables backface rejection).
+    #[get(type(copy))]
+    pub(crate) sin_alpha_sq: [f32; 4],
+    /// Conservative cluster bounding extent margin along the cone axis plus radial sine term.
+    #[get(type(copy))]
+    pub(crate) extent_margin: [f32; 4],
+}
+
+/// Single sortable PBR instance record consumed by `coalesce_pbr_batches_into` for 64-bit state sorting and automatic instancing.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct PbrSortEntry3D {
+    /// 64-bit deterministic state sort key `(alpha | pso | material | mesh | lod | depth)`.
+    #[get(type(copy))]
+    pub(crate) sort_key: u64,
+    /// Starting index offset inside `GpuPbrMeshBuffer::indices`.
+    #[get(type(copy))]
+    pub(crate) index_start: u32,
+    /// Triangle index count drawn per instance.
+    #[get(type(copy))]
+    pub(crate) index_count: u32,
+    /// Base vertex offset added to indices.
+    #[get(type(copy))]
+    pub(crate) base_vertex: u32,
+    /// Material slot index inside `GpuPbrScenePass::materials`.
+    #[get(type(copy))]
+    pub(crate) material_index: u32,
+    /// Pipeline variant (`0=OpaquePbr, 1=SkinnedPbr, 2=AlphaBlendPbr`).
+    #[get(type(copy))]
+    pub(crate) pso_variant: u8,
+    /// Selected geometric LOD tier (`0..=3`).
+    #[get(type(copy))]
+    pub(crate) lod_level: u8,
+    /// Packed GPU instance payload written into `GpuPbrScenePass::instances`.
+    #[get(type(copy))]
+    pub(crate) instance: GpuPbrInstance3D,
+}
+
+/// Reusable scratch arena enabling zero-allocation 64-bit sorting and automatic hardware instancing coalescing.
+#[derive(Clone, Data, Debug, Default)]
+pub struct GpuPbrBatcherScratch3D {
+    /// Reusable flat buffer holding sortable PBR draw entries before coalescing.
+    pub(crate) entries: Vec<PbrSortEntry3D>,
+}
+
+/// 320-byte `#[repr(C)]` constant buffer shared by Metal, D3D11, and GLES3/WebGL2 `DirectGpuScenePass::PbrScene` shaders.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub struct PbrSceneUniformBlock {
+    /// Column-major combined `projection * view` matrix.
+    #[get(type(copy))]
+    pub(crate) view_proj: [f32; 16],
+    /// Camera world position and exposure `[cx, cy, cz, exposure]`.
+    #[get(type(copy))]
+    pub(crate) camera_pos_exposure: [f32; 4],
+    /// Normalized sun direction and fog density `[sx, sy, sz, fog_density]`.
+    #[get(type(copy))]
+    pub(crate) sun_dir_fog: [f32; 4],
+    /// Linear HDR sun color and ambient strength `[sr, sg, sb, ambient]`.
+    #[get(type(copy))]
+    pub(crate) sun_color_ambient: [f32; 4],
+    /// Atmospheric horizon RGB and time-of-day `[hr, hg, hb, tod]`.
+    #[get(type(copy))]
+    pub(crate) sky_horizon_tod: [f32; 4],
+    /// Atmospheric zenith RGB and AgX tonemap toggle `[zr, zg, zb, use_agx]`.
+    #[get(type(copy))]
+    pub(crate) sky_zenith_agx: [f32; 4],
+    /// L2 9-band Spherical Harmonics diffuse IBL irradiance coefficients.
+    #[get(type(copy))]
+    pub(crate) ibl_sh: [[f32; 4]; 9],
+    /// Packed per-batch state `[debug_mode, lod_mip_texmask, local_light_count, material_index]`.
+    #[get(type(copy))]
+    pub(crate) batch_params: [u32; 4],
+    /// Packed per-draw offsets `[base_vertex, instance_start, morph_delta_stride, index_start]`.
+    #[get(type(copy))]
+    pub(crate) draw_offsets: [u32; 4],
+}

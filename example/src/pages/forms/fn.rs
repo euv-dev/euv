@@ -63,6 +63,27 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
     let on_fix_email = move |_: &UiEvent| {
         let _: bool = email_val.set_if_changed(FORMS_EMAIL_PLACEHOLDER.to_string());
     };
+    let email_error_sig: Signal<Option<String>> = {
+        let init_email: String = email_val.get_untracked();
+        let init_valid: bool = init_email.contains('@') && init_email.contains('.');
+        Signal::new(if init_valid {
+            None
+        } else {
+            Some(FORMS_EMAIL_ERROR.to_string())
+        })
+    };
+    let (email_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let cur: String = email_val.get();
+            let valid: bool = cur.contains('@') && cur.contains('.');
+            let next_err: Option<String> = if valid {
+                None
+            } else {
+                Some(FORMS_EMAIL_ERROR.to_string())
+            };
+            let _: bool = email_error_sig.set_if_changed(next_err);
+        })
+    });
     let validation_status = move || -> String {
         let cur: String = email_val.get();
         let valid: bool = cur.contains('@') && cur.contains('.');
@@ -83,14 +104,14 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
         Gap(SPACE_MD)
     };
     let euv_textarea_style: Style = style! {
-        Height(Length::Px(54.0))
+        Height(Length::Px(72.0))
     };
     let text_fifth_style: Style = style! {
         Width(Length::Percent(100.0))
         FontSize(12.0)
         TextColor(palette.get_muted_foreground())
     };
-    view! {
+    let card_node: NodeId = view! {
         EuvCard {
             title: FORMS_TEXT_TITLE.to_string()
             tokens: tokens
@@ -116,7 +137,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                 EuvField {
                     label: FORMS_FIELD_EMAIL.to_string()
                     control: email_input
-                    error: FORMS_EMAIL_ERROR
+                    error_signal: email_error_sig
                     tokens: tokens
                 }
                 EuvField {
@@ -150,7 +171,14 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                 }
             }
         }
-    }
+    };
+    current_context().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(card_node, email_scope);
+        },
+        (),
+    );
+    card_node
 }
 
 /// Mounts the Sliders, Switches & Choices card containing `EuvSlider`, `EuvToggle`, `EuvSwitch`, `EuvCheckbox`, `EuvRadioGroup`, and `EuvSegmented`.

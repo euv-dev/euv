@@ -1,87 +1,59 @@
 ---
 name: euv-design-restoration
-description: 'Use when restoring UI design mockups, static screenshots/images, or animated videos/recordings into native Rust euv and euv-ui apps with pixel, motion, and latency QA. Excludes headless AI bridge and E2E replay.'
+description: 'Use when restoring images, screenshots, design mockups, videos, recordings, or descriptions into 1:1 native Rust euv and euv-ui code with pixel and motion QA. Excludes headless AI automation and legacy WASM-DOM CSS.'
 license: MIT
-metadata:
-  hermes:
-    related_skills:
-      [
-        euv,
-        euv-ui-design-system,
-        euv-ui-standards,
-        euv-ai-automation,
-        euv-e2e-replay,
-        rust-standards,
-      ]
 ---
 
-# Euv UI Design, Image, and Video Restoration
+# Euv UI 1:1 Multimodal Design Restoration
 
-## Part 1: Static Design & Image Restoration (Figma, Sketch, Wireframes, Screenshots)
+## Index
 
-1. **Direct Visual & Token Decomposition**:
+§1 Mandatory Rules · §2 Project Architecture & Standards · §3 Verification & Delivery
 
-- Inspect every reference mockup or screenshot directly (`read_file` on image assets) before writing layout code.
-- Map colors to `ThemePalette` semantic roles (`background`, `card`, `foreground`, `muted`, `primary`, `border`, `overlay`) rather than ad-hoc hex literals so Light and Dark modes stay coherent across all 17 schemes.
-- Derive disciplined radii, heights, shadows, and typography from `ThemeGeometry` (`radius_sm`/`md`/`lg`/`xl`, `control_sm`/`md`/`lg`, `font_body`/`heading`/`title`, `shadow_xs`/`sm`/`md`/`lg`).
-- Enforce compact icon-driven chrome: prefer crisp native vector `EuvIcon` icon buttons (each carrying explicit `a11y_label` and `test_id:` hint) over verbose toolbar text, and keep per-page navbar titles to 1–2 concise words with single-line `TextOverflow::Ellipsis`.
+## 1. Mandatory Rules
 
-2. **Authoritative `euv-ui` Component Mapping**:
+1. **Skill Interlocks & Global Mirror**: Synchronized with `~/.agents/skills/euv-design-restoration`. Apply `~/.agents/skills/rust-standards` before editing any `.rs` or `Cargo.toml` file, [Euv Core](../euv/SKILL.md) for workspace and macro boundaries, and [Euv-ui Design System](../euv-ui-design-system/SKILL.md) alongside `~/.agents/skills/euv-ui-standards` for native Rust `euv-ui` tokens, chrome, motion, and rich components. Never mix legacy WASM-DOM CSS macros (`html!`, `class!`, `VirtualNode`) into native Rust `euv` (`view!`, keyless `style!`, `euv-ui`).
+2. **All Four Input Modalities & Multimodal Parity**: Directly translate **Images / Screenshots**, **Design Mockups** (Figma, Sketch, MasterGo, Pixso, XD, annotated specs, wireframes), **Videos / Recordings / Interactive Prototypes**, **Natural-Language Descriptions / PRDs**, and any combination thereof into complete, compilable, interactive native Rust `euv` + `euv-ui` code.
+3. **Strict 1:1 Detail Restoration (Zero Placeholders)**: Reproduce layout hierarchy, proportions, spacing rhythm, typography scale/weight/line-height/tracking, exact colors/surfaces/gradients/hairlines/radii/shadows, vector icons/media assets, full interactive state matrices (default, hover, pressed, focus, disabled, loading, empty, error), responsive desktop/mobile breakpoints, SafeArea/fullscreen behavior, and Light/Dark polarity with zero omitted micro-details or stubbed controls.
+4. **Native `euv` Authoring & Visual Invariants**: Pre-bind every keyless `style!` outside `view!` (zero inline styles, zero `key: value` rules, zero semicolons), keep multi-statement closures outside macros, derive `Props` with `style: Option<Style>` on custom components, mutate reactive state exclusively via `.set(...)` / `.set_if_changed(...)`, prevent hover border reflow, enforce universal scroll chaining, reveal top/bottom navigation chrome on route transitions, keep mobile viewports scrollbar-free, and freeze continuous work to 0% CPU/GPU in background.
+5. **Mandatory Side-by-Side & Quantitative 1:1 QA Closure**: Never declare restoration complete from source review alone. Render the target at the exact reference viewport and DPR plus responsive Light/Dark breakpoints, inspect captures side-by-side against the source, run automated layout/contrast/scroll anomaly auditing and pixel or keyframe diffs, and iterate until every visual, interactive, and motion detail matches 1:1.
 
-- Shell & Navigation: `EuvAppShell` (unified sidebar/navbar brand mark with `CanvasCaching::RetainedStatic`, `auto_hide_chrome_on_scroll`, reactive topbar theming), `EuvBottomNav`, `EuvRouter` / `EuvRouterOutlet` (`PageRetention::Freeze`), and `doc_kit` (`EuvDocToc`, `EuvDocPager`, `EuvDocSectionNav`, `EuvDocMetaBar`).
-- Overlays & Pickers: `EuvDrawer`, `EuvSheet`, unified full-width `EuvDropdown` / `EuvSelect` / `EuvCombobox` / `EuvNativeSelect` / `EuvDatePicker` (trigger height `g.get_control_md()`, popup width matched 1:1 to trigger width).
-- Rich Content & Data Visualization: `EuvMarkdown` (GFM, alerts, math, footnotes, no-ellipsis wrapped `EuvMarkdownTable` with full-area 2D scroll + fullscreen), `EuvCodeBlock` (`EuvCodeBlockSizeMode::AutoExpand` default, native monospace, `TextOverflow::Clip`, VS Code Eva Light/Dark Bold), `EuvMermaid` (11 vector diagram families with full-area 2D scroll + fullscreen), `EuvEChart` (20+ series ECharts suite via `EuvChartOption` + fullscreen), and `EuvChart` (lightweight Bar/Line/Area).
+## 2. Project Architecture & Standards
 
-3. **Mandatory Layout, Macro & Safe-Area Invariants (`AGENTS.md` §2–§3)**:
+### Multimodal Input-to-Code Matrix
 
-- Bind every event handler, canvas painter, and reactive closure to a sibling `let` binding or outer helper `fn` before `view! { ... }`. Pre-bind all styles outside `view!` using keyless `style! { Width(...) Padding(...) }` functions or `Style` variables (inline `style` inside `view!`, `key: value` entries, and semicolons are compile errors), mutate reactive state via `.set(...)`, and pass custom component props as named `Component { prop: value }` attributes.
-- **Single-Line Equal-Width Adaptive Controls & HiDPI Crispness**: Use `EuvActionRow`, `EuvTabs`, and `EuvSegmented` (`flex_basis: Length::Px(0.0)`, `flex_grow: 1.0`, `TextOverflow::Ellipsis`) for equal-width single-row controls, `ThemePalette::interaction_colors(InteractionRole, ...)` across all 34 themes, and scale-aware HiDPI text/SVG/ECharts rendering with unclipped outer rounded borders.
-- **Zero Card Text Overflow**: Set `overflow: Overflow::Hidden` on all cards, bubbles, and alerts, and set `width: Length::Percent(100.0)` on wrapped `text` nodes (or `flex_shrink: 1.0` + `min_width: Length::Px(0.0)` inside flex rows) from `360px` mobile to `4K`.
-- **Reactive SafeArea & Edge-to-Edge Fullscreen**: Bind top bars, bottom navigation, and fullscreen overlays to `Context::get_safe_area()` (`Signal<SafeAreaInsets>`) so notches, status/nav bars, and Dynamic/Atomic Island pills never clip content; toggle immersive fullscreen cleanly via `WindowCommand::SetFullscreen` / reactive fullscreen state.
+| Modality                 | Primary Source Artifacts                                | Required Extraction & Fidelity Contract                                                                                                                       | Detailed Guide                                                                                               |
+| :----------------------- | :------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------- |
+| **Images / Screenshots** | Static UI captures, app screens, reference photos       | Direct visual inspection, exact geometry/spacing/type/color/border/shadow measurement, vector icon & asset reconstruction, responsive + Light/Dark synthesis  | [Modality Pipelines](references/modality-pipelines.md#1-images-and-screenshots)                              |
+| **Design Mockups**       | Figma, Sketch, MasterGo, Pixso, XD, specs, wireframes   | Auto-Layout to flex/grid 1:1 mapping, token & component variant matrix extraction, multi-artboard responsive & navigation flow assembly                       | [Modality Pipelines](references/modality-pipelines.md#2-design-mockups-figma-sketch-mastergo-pixso-xd)       |
+| **Videos / Recordings**  | Screen captures, motion specs, interactive prototypes   | Multi-timestamp keyframe sampling, easing/duration/stagger fitting, 1:1 gesture-scrub coupling, scroll-linked & canvas/3D animation parity, background freeze | [Modality Pipelines](references/modality-pipelines.md#3-videos-screen-recordings-and-interactive-prototypes) |
+| **Descriptions / PRDs**  | Feature prompts, UX specs, user stories                 | Pre-code visual architecture spec, zero-placeholder domain data, full state & error coverage, cohesive design-system polish across mobile and desktop         | [Modality Pipelines](references/modality-pipelines.md#4-natural-language-descriptions-and-prds)              |
+| **Multimodal Combined**  | Mockup + video + prose delta or screenshot + brand spec | Explicit conflict precedence: user overrides > video (motion/gestures) > mockup/screenshot (static visuals) > prose (domain logic & edge states)              | [Modality Pipelines](references/modality-pipelines.md#5-multimodal-synthesis-and-conflict-resolution)        |
 
-4. **Side-by-Side Visual & Anomaly QA Gate**:
+### Core Restoration Architecture
 
-- Render and inspect screenshots side-by-side against the reference via `read_file` across mobile (`390x844`) and desktop (`1280x800`) viewports in both `ThemeMode::Light` and `ThemeMode::Dark`.
-- Run `UiAutomator::new(&mut app)` / `AiSchemaProtocol::snapshot(&app, true)` across breakpoints (`360px`, `390px`, `768px`, `1280px`) and assert `anomalies.is_empty()` (zero `HorizontalOverflow`, `NegativeBounds`, `ZeroSizeVisible`, `TextOverlap`).
+- **Theme Tokens vs. Bespoke Brand Overrides**: Map standard app surfaces to semantic `euv-ui` palette, geometry, surface, and interaction roles so Light/Dark polarity and multi-scheme switching stay coherent with WCAG contrast. When an external brand screenshot or mockup mandates exact non-standard hues, radii, or elevations, encapsulate them in a dedicated theme token override (with a contrast-safe Light/Dark counterpart) rather than scattering hardcoded color literals inside business views.
+- **Native Component & Custom Canvas Composition**: Prefer authoritative `euv-ui` shell, navigation, form, overlay, rich-content, data-visualization, and 3D viewport components over hand-rolled widgets; drop down to native `view!` primitives, reusable `#[component]` structs, or retained vector `Canvas` / `World3D` passes whenever a reference exhibits bespoke geometry, illustrations, gradients, or custom shaders. See [Euv Component Mapping](references/euv-component-mapping.md).
+- **Motion, SafeArea & Lifecycle Discipline**: Use strictly monotonic, zero-overshoot transitions on edge-anchored drawers, sheets, and chrome, couple interactive swipes 1:1 to pointer displacement, bind chrome and fullscreen overlays reactively to device safe-area insets, and suspend animations cleanly on background lifecycle transitions.
+- **1:1 Pixel & Motion QA Protocol**: Execute deterministic headless and real-platform captures, automated layout/contrast/Z-order/scroll anomaly checks, bounding-box and pixel/keyframe diffs, and the micro-detail inspection loop until zero visual or behavioral discrepancies remain. See [Pixel 1:1 QA Protocol](references/pixel-1to1-qa-protocol.md).
 
-## Part 2: Video, Motion & Interaction Restoration
+### Topical References & Companion Skills
 
-1. **Keyframe & Timing Decomposition**:
+- [Modality Pipelines](references/modality-pipelines.md) — Step-by-step extraction and conversion workflows for images, design mockups, videos/recordings, natural-language descriptions, and multimodal inputs.
+- [Euv Component Mapping](references/euv-component-mapping.md) — Native `euv` macro syntax, `StyleApply` properties, `euv-ui` component catalog mapping, theme overrides, and custom `Canvas`/3D recipes.
+- [Pixel 1:1 QA Protocol](references/pixel-1to1-qa-protocol.md) — Viewport/DPR capture matrix, automated anomaly auditing, side-by-side & quantitative diffing, micro-detail checklist, and iterative exit criteria.
+- Companion skills: [Euv Core](../euv/SKILL.md) · [UI Design System](../euv-ui-design-system/SKILL.md) · [AI Automation](../euv-ai-automation/SKILL.md) · [E2E Replay](../euv-e2e-replay/SKILL.md) · [AGENTS Governance](../../../AGENTS.md)
 
-- Extract keyframes from reference videos/recordings at rest (`t0`), gesture threshold/mid-flight (`25%`, `50%`, `75%`), and settled (`t1`) states.
-- Record exact motion invariants: translation axis, opacity/scrim curve, duration, drag-to-dismiss threshold, and post-release settle behavior.
-
-2. **Monotonic Zero-Overshoot Easing & 1:1 Coupled Transitions**:
-
-- Use strictly monotonic curves (`Easing::EaseOutQuint` / `Easing::EaseOutCubic` for entrances, `Easing::EaseInCubic` for exits) on `EuvDrawer`, `EuvSheet`, and page transitions — never overshooting springs on edge-anchored overlays.
-- Couple edge-to-edge swipe/slide transitions 1:1 to finger displacement (`Context::get_swipe_drag_offset`), and include interactive floating grabbers on drawers/sheets supporting drag-to-close and drag-to-expand.
-
-3. **Universal Scroll Chaining & GestureArena**:
-
-- Respect exclusive gesture ownership (`ActiveGesture::{RouteSwipe, HorizontalScroll, VerticalScroll, DirectDrag, ScrollbarDrag, TextSelection, Pinch}`) and universal scroll chaining:
-  - Rule A: non-overflowing inner containers never intercept wheel/touch scroll; Rule B: directional overscroll at a child boundary clamps and chains leftover delta to the parent container without stalling.
-  - When `HorizontalScroll` wins inside a nested scrollable, lock strictly to that child (`dy = 0.0`) until boundary handoff; preserve `EuvBottomNav` percentage-flex pill alignment across all viewport resizes and clear drag/pressed state on `PointerCancel`, focus loss, `SystemEvent::Inactive`, and `SystemEvent::Background`.
-
-4. **Background 0% CPU/GPU Freeze**:
-
-- Wire animated pages, media playback, and continuous loops to suspend on `SystemEvent::Background` (`App::is_background_frozen() == true`, `layout_nodes == 0`, `draw_commands == 0`, `pixels_shaded == 0`) and resume losslessly on `SystemEvent::Foreground`.
-
-5. **Multi-Timestamp Frame-Continuity & Tail-Latency Verification**:
-
-- Step deterministic frames via `App::step_game_frame(dt)` / `UiAutomator::step_frames(n)` and capture `AiSchemaProtocol::capture_same_frame(&app, true, true, hooks)` at `t0`, mid-transition, and settled frames; assert `synced == true`, monotonic geometry bounds, changing `rgba_fnv1a` during active motion, and stable `rgba_fnv1a` once settled (`has_active_animations == false`).
-- Enforce ultra-high-refresh release budgets with non-degrading fallback: **240Hz `<= 4.17ms`**, **360Hz `<= 2.78ms`**, and **480Hz `<= 2.08ms`** (`p99.9` & `CountingAllocator` alloc counts in `--stress-matrix`, plus `--ttff` `StartupTelemetry` cold-start gates).
-
-## Verification Commands
+## 3. Verification & Delivery
 
 ```sh
-cargo run -p euv-cli -- fmt
-cargo run -p euv-cli -- fmt
-cargo run -p euv-cli -- fmt --check
+cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt && cargo run -p euv-cli -- fmt --check
+crate fmt && cargo fmt --all -- --check
+cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
+cargo clippy --all-features --workspace --all-targets -- -D warnings
 cargo test --all-features --workspace
-./scripts/bench/stress-bench.sh --runs 3
 cargo run -p euv-example -- --headless --software
 ```
 
-## Related Skills
-
-- [Euv Core](../euv/SKILL.md) · [UI Design System](../euv-ui-design-system/SKILL.md) · [AI Automation](../euv-ai-automation/SKILL.md) · [E2E Replay](../euv-e2e-replay/SKILL.md) · [AGENTS Governance](../../../AGENTS.md)
+- Verify same-frame captures (`synced == true`), zero layout/contrast/scroll anomalies across `360px`, `390px`, `768px`, and `1280px` in Light and Dark modes, and side-by-side 1:1 visual parity against every input image, mockup, or video keyframe.
+- Pass all Rust, pure-English, and delivery gates in `~/.agents/skills/rust-standards`, `~/.agents/skills/git-standards`, and `~/.agents/skills/gh-pr-creation-workflow`.
