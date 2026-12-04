@@ -152,12 +152,32 @@ pub fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
     let size_px: f32 = (key.get_size_tenths() as f32) * 0.1;
     let out_h: u32 = (size_px * 0.88).round().max(8.0) as u32;
     let wide: bool = is_wide_unicode(key.get_codepoint());
-    let out_w: u32 = if wide {
-        out_h
+    let target_adv: f32 = if wide {
+        let wide_ratio: f32 = if is_emoji_unicode(key.get_codepoint()) {
+            WIDE_EMOJI_ADVANCE_RATIO
+        } else {
+            WIDE_CJK_ADVANCE_RATIO
+        };
+        size_px * wide_ratio
     } else {
-        ((out_h as f32) * 0.68).round().max(6.0) as u32
+        let bold_factor: f32 = if key.get_bold() && !key.get_monospace() {
+            BOLD_PROPORTIONAL_FACTOR
+        } else {
+            1.0
+        };
+        let ratio: f32 = if key.get_monospace() {
+            MONOSPACE_ADVANCE_RATIO
+        } else {
+            NON_ASCII_ADVANCE_RATIO
+        };
+        size_px * ratio * bold_factor
     };
-    let advance: u32 = out_w + ((size_px * 0.10).round().max(1.0) as u32);
+    let advance: u32 = target_adv.round().max(6.0) as u32;
+    let out_w: u32 = if wide {
+        out_h.min(advance)
+    } else {
+        (target_adv * 0.86).round().max(5.0).min(advance as f32) as u32
+    };
     let out_w_usize: usize = out_w as usize;
     let mut coverage: Vec<u8> = vec![0; out_w_usize * (out_h as usize)];
     let mut seed: u32 = (key.get_codepoint() as u32).wrapping_mul(0x9E37_79B1);
@@ -1928,6 +1948,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
         let s_new_face: CString = CString::new(SYM_FT_NEW_FACE).ok()?;
         let s_done_face: CString = CString::new(SYM_FT_DONE_FACE).ok()?;
         let s_set_px: CString = CString::new(SYM_FT_SET_PIXEL_SIZES).ok()?;
+        let s_set_char: CString = CString::new(SYM_FT_SET_CHAR_SIZE).ok()?;
         let s_char_idx: CString = CString::new(SYM_FT_GET_CHAR_INDEX).ok()?;
         let s_load: CString = CString::new(SYM_FT_LOAD_GLYPH).ok()?;
         for &soname in LIB_FREETYPE_CANDIDATES.iter() {
@@ -1945,6 +1966,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 let p_new_face: *mut c_void = dlsym(handle, s_new_face.as_ptr());
                 let p_done_face: *mut c_void = dlsym(handle, s_done_face.as_ptr());
                 let p_set_px: *mut c_void = dlsym(handle, s_set_px.as_ptr());
+                let p_set_char: *mut c_void = dlsym(handle, s_set_char.as_ptr());
                 let p_char_idx: *mut c_void = dlsym(handle, s_char_idx.as_ptr());
                 let p_load: *mut c_void = dlsym(handle, s_load.as_ptr());
                 if p_init.is_null()
@@ -1962,6 +1984,11 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 } else {
                     Some(transmute::<*mut c_void, FtDoneFaceFn>(p_done_face))
                 };
+                let set_char_size: Option<FtSetCharSizeFn> = if p_set_char.is_null() {
+                    None
+                } else {
+                    Some(transmute::<*mut c_void, FtSetCharSizeFn>(p_set_char))
+                };
                 return Some(FreeTypeLib {
                     handle_addr: handle as usize,
                     init: transmute::<*mut c_void, FtInitFreeTypeFn>(p_init),
@@ -1969,6 +1996,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                     new_face: transmute::<*mut c_void, FtNewFaceFn>(p_new_face),
                     done_face,
                     set_pixel_sizes: transmute::<*mut c_void, FtSetPixelSizesFn>(p_set_px),
+                    set_char_size,
                     get_char_index: transmute::<*mut c_void, FtGetCharIndexFn>(p_char_idx),
                     load_glyph: transmute::<*mut c_void, FtLoadGlyphFn>(p_load),
                 });
@@ -2226,7 +2254,7 @@ fn android_resolve_fallback_slot(
             slot: FtLazyFace {
                 probed: true,
                 face,
-                last_size_px: 0,
+                last_size_tenths: 0,
             },
         };
         Some(slot_idx)
@@ -2344,32 +2372,45 @@ fn freetype_resolve_lazy_face(
     slot.face
 }
 
-/// Ensures `slot.face` is configured to `size_px`, skipping `FT_Set_Pixel_Sizes` when already active.
+/// Ensures `slot.face` is configured to `size_tenths` (`px * 10`), using `FT_Set_Char_Size` for exact fractional pixel sizing and falling back to `FT_Set_Pixel_Sizes` for fixed-strike fonts.
 ///
 /// # Arguments
 ///
+/// - `Option<FtSetCharSizeFn>` - Optional resolved `FT_Set_Char_Size` function pointer.
 /// - `FtSetPixelSizesFn` - Resolved `FT_Set_Pixel_Sizes` function pointer.
 /// - `&mut FtLazyFace` - Target loaded FreeType face slot.
-/// - `u32` - Desired pixel height.
+/// - `u32` - Desired physical pixel height in tenths (`px * 10`).
 ///
 /// # Returns
 ///
-/// - `bool` - True when the pixel size is active on `slot.face`.
+/// - `bool` - True when the requested pixel size is active on `slot.face`.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn freetype_ensure_pixel_size(
+    set_char_size: Option<FtSetCharSizeFn>,
     set_pixel_sizes: FtSetPixelSizesFn,
     slot: &mut FtLazyFace,
-    size_px: u32,
+    size_tenths: u32,
 ) -> bool {
-    if slot.last_size_px == size_px {
+    if slot.last_size_tenths == size_tenths {
         return true;
     }
-    // SAFETY: `slot.face` is a valid opened `FT_Face` belonging to this thread's FreeType library.
-    let err: i32 = unsafe { set_pixel_sizes(slot.face, 0, size_px) };
-    if err != 0 {
-        return false;
+    let size_px_f32: f32 = (size_tenths as f32) * 0.1;
+    let size_26_6: isize = (size_px_f32 * 64.0).round().max(64.0) as isize;
+    let char_ok: bool = if let Some(char_fn) = set_char_size {
+        // SAFETY: `slot.face` is a valid opened `FT_Face` belonging to this thread's FreeType library.
+        unsafe { char_fn(slot.face, 0, size_26_6, FT_DPI_72, FT_DPI_72) == 0 }
+    } else {
+        false
+    };
+    if !char_ok {
+        let size_px_int: u32 = size_px_f32.round().max(1.0) as u32;
+        // SAFETY: `slot.face` is a valid opened `FT_Face` belonging to this thread's FreeType library.
+        let err: i32 = unsafe { set_pixel_sizes(slot.face, 0, size_px_int) };
+        if err != 0 {
+            return false;
+        }
     }
-    slot.last_size_px = size_px;
+    slot.last_size_tenths = size_tenths;
     true
 }
 
@@ -2408,6 +2449,7 @@ fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         mono_bold: FtLazyFace::unprobed(),
         cjk: FtLazyFace::unprobed(),
         set_pixel_sizes: lib.set_pixel_sizes,
+        set_char_size: lib.set_char_size,
         get_char_index: lib.get_char_index,
         load_glyph: lib.load_glyph,
         #[cfg(target_os = "android")]
@@ -2495,9 +2537,9 @@ fn rasterize_freetype_entry_into(
     if regular_face.is_null() {
         return None;
     }
-    let size_px: u32 = ((key.get_size_tenths() as f32) * 0.1)
-        .round()
-        .clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX) as u32;
+    let size_px_f32: f32 = ((key.get_size_tenths() as f32) * 0.1)
+        .clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u32 = (size_px_f32 * 10.0).round() as u32;
     #[cfg(target_os = "linux")]
     let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
         &LINUX_BOLD_FONT_CANDIDATES,
@@ -2516,6 +2558,7 @@ fn rasterize_freetype_entry_into(
     let new_face: FtNewFaceFn = runtime_ref.new_face;
     let get_char_index: FtGetCharIndexFn = runtime_ref.get_char_index;
     let set_pixel_sizes: FtSetPixelSizesFn = runtime_ref.set_pixel_sizes;
+    let set_char_size: Option<FtSetCharSizeFn> = runtime_ref.set_char_size;
     let load_glyph: FtLoadGlyphFn = runtime_ref.load_glyph;
     let mut primary_slot: u8 = 0;
     if key.get_monospace() {
@@ -2666,7 +2709,7 @@ fn rasterize_freetype_entry_into(
             }
             _ => &mut runtime_ref.regular,
         };
-        if !freetype_ensure_pixel_size(set_pixel_sizes, slot_ref, size_px) {
+        if !freetype_ensure_pixel_size(set_char_size, set_pixel_sizes, slot_ref, size_tenths) {
             return None;
         }
         let active_face: *mut FtFaceRec = slot_ref.face;
@@ -2680,9 +2723,9 @@ fn rasterize_freetype_entry_into(
         let slot: &FtGlyphSlotRec = &*face_ref.glyph;
         let size_rec: &FtSizeRec = &*face_ref.size;
         let ascent: i32 = ((size_rec.metrics.ascender + 63) >> 6)
-            .max(((size_px as f32) * 0.80).ceil() as isize) as i32;
+            .max((size_px_f32 * 0.80).ceil() as isize) as i32;
         let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
-            .max(((size_px as f32) * 0.24).ceil() as isize) as i32;
+            .max((size_px_f32 * 0.24).ceil() as isize) as i32;
         let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
         let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
         let bmp_w: i32 = slot.bitmap.width as i32;

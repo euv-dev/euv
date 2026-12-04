@@ -385,7 +385,7 @@ impl FtLazyFace {
         Self {
             probed: false,
             face: null_mut(),
-            last_size_px: 0,
+            last_size_tenths: 0,
         }
     }
 }

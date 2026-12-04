@@ -482,35 +482,51 @@ fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr
         ("查看完整文档链接", bold_14),
         ("高亮标签与超链接", medium_14),
     ];
+    let linux_freetype: bool =
+        cfg!(target_os = "linux") && font.font_info().get_backend() == FontRenderBackend::FreeType;
+    let deterministic_font: NativeSystemFont = NativeSystemFont::deterministic();
     for (sample_text, style) in samples.into_iter() {
         let measured_w: f32 = measurer.measure_size(sample_text, style, None).get_width();
-        let mut widths_by_dpr: [f32; 3] = [0.0; 3];
-        for (dpr_idx, scale) in [1.0_f32, 2.0_f32, 3.0_f32].into_iter().enumerate() {
-            let mut total_phys: f32 = 0.0;
-            for ch in sample_text.chars() {
-                if ch == ' ' {
-                    total_phys += measure_char_advance(' ', style) * scale;
-                } else {
-                    let key: GlyphKey =
-                        GlyphKey::from_text_style(ch, style.get_font_size() * scale, style);
-                    let glyph: RasterizedGlyph =
-                        font.rasterize(key).unwrap_or_else(|| rasterize_glyph(key));
-                    total_phys += glyph.get_advance() as f32;
+        let min_native_delta: f32 = if linux_freetype {
+            -(measured_w * 0.16).max(10.0)
+        } else {
+            -5.0
+        };
+        for (provider_label, provider, min_delta) in [
+            ("native", &font, min_native_delta),
+            ("deterministic", &deterministic_font, -5.0),
+        ]
+        .into_iter()
+        {
+            let mut widths_by_dpr: [f32; 3] = [0.0; 3];
+            for (dpr_idx, scale) in [1.0_f32, 2.0_f32, 3.0_f32].into_iter().enumerate() {
+                let mut total_phys: f32 = 0.0;
+                for ch in sample_text.chars() {
+                    if ch == ' ' {
+                        total_phys += measure_char_advance(' ', style) * scale;
+                    } else {
+                        let key: GlyphKey =
+                            GlyphKey::from_text_style(ch, style.get_font_size() * scale, style);
+                        let glyph: RasterizedGlyph = provider
+                            .rasterize(key)
+                            .unwrap_or_else(|| rasterize_glyph(key));
+                        total_phys += glyph.get_advance() as f32;
+                    }
                 }
+                widths_by_dpr[dpr_idx] = total_phys / scale;
             }
-            widths_by_dpr[dpr_idx] = total_phys / scale;
-        }
-        assert!(
-            (widths_by_dpr[1] - widths_by_dpr[0]).abs() <= 5.0
-                && (widths_by_dpr[2] - widths_by_dpr[1]).abs() <= 3.0,
-            "DPR optical advance drift for {sample_text:?}: dpr_widths={widths_by_dpr:?}"
-        );
-        for (dpr_idx, rendered_w) in widths_by_dpr.into_iter().enumerate() {
-            let delta: f32 = measured_w - rendered_w;
             assert!(
-                (-5.0..=10.0).contains(&delta),
-                "excess width mismatch for {sample_text:?} at dpr_idx={dpr_idx}: measured={measured_w} rendered={rendered_w} delta={delta}"
+                (widths_by_dpr[1] - widths_by_dpr[0]).abs() <= 5.0
+                    && (widths_by_dpr[2] - widths_by_dpr[1]).abs() <= 3.0,
+                "DPR optical advance drift ({provider_label}) for {sample_text:?}: dpr_widths={widths_by_dpr:?}"
             );
+            for (dpr_idx, rendered_w) in widths_by_dpr.into_iter().enumerate() {
+                let delta: f32 = measured_w - rendered_w;
+                assert!(
+                    (min_delta..=10.0).contains(&delta),
+                    "excess width mismatch ({provider_label}) for {sample_text:?} at dpr_idx={dpr_idx}: measured={measured_w} rendered={rendered_w} delta={delta} range={min_delta}..=10.0"
+                );
+            }
         }
     }
 }

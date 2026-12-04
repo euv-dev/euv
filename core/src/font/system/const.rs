@@ -151,6 +151,10 @@ pub(crate) const SYM_FT_DONE_FACE: &str = "FT_Done_Face";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_SET_PIXEL_SIZES: &str = "FT_Set_Pixel_Sizes";
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const SYM_FT_SET_CHAR_SIZE: &str = "FT_Set_Char_Size";
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_DPI_72: u32 = 72;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_GET_CHAR_INDEX: &str = "FT_Get_Char_Index";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_LOAD_GLYPH: &str = "FT_Load_Glyph";
@@ -164,10 +168,10 @@ pub(crate) const FT_PIXEL_MODE_GRAY: u8 = 2;
 pub(crate) const RTLD_LAZY_FONT: i32 = 1;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_FONT_CANDIDATES: [&str; 6] = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
 ];
@@ -182,10 +186,10 @@ pub(crate) const LINUX_FONT_CANDIDATES: [&str; 6] = [
 ];
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_BOLD_FONT_CANDIDATES: [&str; 6] = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/noto/NotoSans-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
 ];
