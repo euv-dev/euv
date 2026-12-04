@@ -654,6 +654,213 @@ impl LiquidOpticalRenderer {
         )
     }
 
+    /// Projects the floating 3D red-and-white coastal navigation marker buoy bobbing on mid-left ocean swells with directional sunlight and warm beacon glow.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize)` - Output dimensions `(out_w, out_h)` in pixels.
+    /// - `(f32, f32, f32)` - Ocean state `(sim_time, agitation, horizon_v)`.
+    /// - `(f32, f32)` - Horizon roll `(roll_cos, roll_sin)`.
+    /// - `[f32; 3]` - Normalized 3D sun direction vector `[lx, ly, lz]`.
+    /// - `&[f32; 8]` - Precomputed temporal wave phase offsets.
+    ///
+    /// # Returns
+    ///
+    /// - `([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT])` - `(buoy_bbox, projected_buoy_tris)`.
+    fn project_coastal_buoy(
+        dims: (usize, usize),
+        ocean_state: (f32, f32, f32),
+        roll_cs: (f32, f32),
+        sun_dir: [f32; 3],
+        wave_phases: &[f32; 8],
+    ) -> ([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT]) {
+        let (out_w, out_h): (usize, usize) = dims;
+        let (sim_time, agitation, horizon_v): (f32, f32, f32) = ocean_state;
+        let (_roll_cos, roll_sin): (f32, f32) = roll_cs;
+        let out_w_f: f32 = out_w.max(1) as f32;
+        let out_h_f: f32 = out_h.max(1) as f32;
+        let aspect: f32 = (out_w_f / out_h_f).max(0.25);
+        let buoy_z: f32 = 15.8;
+        let roll_pos_fit: f32 = 1.0 - 0.50 * roll_sin.abs();
+        let buoy_x: f32 = -0.39 * aspect * buoy_z * roll_pos_fit;
+        let buoy_scale: f32 = 0.88 * (aspect / 1.33).clamp(0.72, 1.08);
+        let wave_at_buoy: [f32; 4] =
+            eval_ocean_waves(buoy_x, buoy_z, wave_phases, agitation, 0.02, 4);
+        let buoy_y: f32 = wave_at_buoy[0] * 0.82 + 0.02;
+        let yaw_rad: f32 = 0.42 + (sim_time * 0.31).sin() * 0.14;
+        let roll_buoy: f32 =
+            (wave_at_buoy[1] * 0.56 + (sim_time * 1.15).sin() * 0.06).clamp(-0.38, 0.38);
+        let pitch_buoy: f32 =
+            (-wave_at_buoy[2] * 0.52 + (sim_time * 0.92).cos() * 0.05).clamp(-0.34, 0.34);
+        let (sy, cy): (f32, f32) = yaw_rad.sin_cos();
+        let (sr, cr): (f32, f32) = roll_buoy.sin_cos();
+        let (sp, cp): (f32, f32) = pitch_buoy.sin_cos();
+        let proj_vp: (f32, f32, f32, f32) = (aspect, horizon_v, out_w_f, out_h_f);
+        let mut world_verts: [[f32; 3]; BUOY_VERT_COUNT] = [[0.0; 3]; BUOY_VERT_COUNT];
+        let mut screen_verts: [(f32, f32, f32); BUOY_VERT_COUNT] =
+            [(0.0, 0.0, 1.0); BUOY_VERT_COUNT];
+        for (idx, local) in BUOY_LOCAL_VERTS.iter().enumerate() {
+            let lx: f32 = local[0] * buoy_scale;
+            let ly: f32 = local[1] * buoy_scale;
+            let lz: f32 = local[2] * buoy_scale;
+            let x1: f32 = lx * cr - ly * sr;
+            let y1: f32 = lx * sr + ly * cr;
+            let z1: f32 = lz;
+            let y2: f32 = y1 * cp - z1 * sp;
+            let z2: f32 = y1 * sp + z1 * cp;
+            let x2: f32 = x1;
+            let wx: f32 = x2 * cy - z2 * sy + buoy_x;
+            let wy: f32 = y2 + buoy_y;
+            let wz: f32 = x2 * sy + z2 * cy + buoy_z;
+            world_verts[idx] = [wx, wy, wz];
+            screen_verts[idx] = Self::project_boat_point([wx, wy, wz], roll_cs, proj_vp);
+        }
+        let beacon_pulse: f32 = 0.72 + 0.28 * (sim_time * 2.4).sin().max(0.0);
+        let mut projected: [ProjectedBoatTri; BUOY_TRI_COUNT] =
+            [ProjectedBoatTri::default(); BUOY_TRI_COUNT];
+        let mut min_bx: f32 = out_w_f;
+        let mut max_bx: f32 = 0.0;
+        let mut min_by: f32 = out_h_f;
+        let mut max_by: f32 = 0.0;
+        for (tri_slot, &(i0, i1, i2, part_kind)) in BUOY_TRIANGLES.iter().enumerate() {
+            let p0: [f32; 3] = world_verts[i0];
+            let p1: [f32; 3] = world_verts[i1];
+            let p2: [f32; 3] = world_verts[i2];
+            let s0: (f32, f32, f32) = screen_verts[i0];
+            let s1: (f32, f32, f32) = screen_verts[i1];
+            let s2: (f32, f32, f32) = screen_verts[i2];
+            let area: f32 = edge_cross_2d(s0.0, s0.1, s1.0, s1.1, s2.0, s2.1);
+            if area.abs() < 0.15 {
+                continue;
+            }
+            let e1x: f32 = p1[0] - p0[0];
+            let e1y: f32 = p1[1] - p0[1];
+            let e1z: f32 = p1[2] - p0[2];
+            let e2x: f32 = p2[0] - p0[0];
+            let e2y: f32 = p2[1] - p0[1];
+            let e2z: f32 = p2[2] - p0[2];
+            let mut nx: f32 = e1y * e2z - e1z * e2y;
+            let mut ny: f32 = e1z * e2x - e1x * e2z;
+            let mut nz: f32 = e1x * e2y - e1y * e2x;
+            let nlen: f32 = (nx * nx + ny * ny + nz * nz).sqrt().max(1.0e-5);
+            nx /= nlen;
+            ny /= nlen;
+            nz /= nlen;
+            let cen_x: f32 = (p0[0] + p1[0] + p2[0]) * (1.0 / 3.0);
+            let cen_y: f32 = (p0[1] + p1[1] + p2[1]) * (1.0 / 3.0) - OCEAN_CAMERA_HEIGHT_M;
+            let cen_z: f32 = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
+            let view_dot: f32 = nx * (-cen_x) + ny * (-cen_y) + nz * (-cen_z);
+            if view_dot < 0.0 {
+                nx = -nx;
+                ny = -ny;
+                nz = -nz;
+            }
+            let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).clamp(-1.0, 1.0);
+            let sun_w: f32 = (ndl * 0.65 + 0.35).clamp(0.18, 1.0);
+            let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
+            let (albedo_r, albedo_g, albedo_b, emit_r, emit_g, emit_b): (
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+            ) = match part_kind {
+                10 => (0.86, 0.16, 0.12, 0.0, 0.0, 0.0),
+                11 => (0.94, 0.94, 0.91, 0.0, 0.0, 0.0),
+                12 => (0.26, 0.30, 0.35, 0.0, 0.0, 0.0),
+                _ => (
+                    1.0,
+                    0.82,
+                    0.34,
+                    0.95 * beacon_pulse,
+                    0.68 * beacon_pulse,
+                    0.18 * beacon_pulse,
+                ),
+            };
+            let base_rgb: [f32; 3] = [
+                albedo_r * (0.96 * sun_w + 0.24 + 0.10 * sky_hemi) + emit_r,
+                albedo_g * (0.90 * sun_w + 0.28 + 0.12 * sky_hemi) + emit_g,
+                albedo_b * (0.82 * sun_w + 0.34 + 0.16 * sky_hemi) + emit_b,
+            ];
+            let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
+            let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);
+            let t_min_y: f32 = s0.1.min(s1.1).min(s2.1);
+            let t_max_y: f32 = s0.1.max(s1.1).max(s2.1);
+            min_bx = min_bx.min(t_min_x);
+            max_bx = max_bx.max(t_max_x);
+            min_by = min_by.min(t_min_y);
+            max_by = max_by.max(t_max_y);
+            let inv_e0: f32 = 1.0 / (s2.0 - s1.0).hypot(s2.1 - s1.1).max(1.0e-4);
+            let inv_e1: f32 = 1.0 / (s0.0 - s2.0).hypot(s0.1 - s2.1).max(1.0e-4);
+            let inv_e2: f32 = 1.0 / (s1.0 - s0.0).hypot(s1.1 - s0.1).max(1.0e-4);
+            projected[tri_slot] = ProjectedBoatTri {
+                sx: [s0.0, s1.0, s2.0],
+                sy: [s0.1, s1.1, s2.1],
+                depth: [s0.2, s1.2, s2.2],
+                local_y: [p0[1], p1[1], p2[1]],
+                inv_area: 1.0 / area,
+                edge_inv_len: [inv_e0, inv_e1, inv_e2],
+                area_sign: if area >= 0.0 { 1.0 } else { -1.0 },
+                base_rgb,
+                bbox: [t_min_x, t_max_x, t_min_y, t_max_y],
+                facet_kind: part_kind,
+                valid: true,
+            };
+        }
+        ([min_bx, max_bx, min_by, max_by], projected)
+    }
+
+    /// Appends projected 3D maritime triangles into `out_verts` using exact perspective-correct hardware depth encoding `[ndc_x, ndc_y, ndc_z_01, depth_m]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[ProjectedBoatTri]` - Projected maritime triangle slice.
+    /// - `(f32, f32)` - Output framebuffer dimensions `(out_w_f, out_h_f)` in pixels.
+    /// - `&[u8]` - Precomputed ACES filmic tone-mapping LUT.
+    /// - `&mut Vec<GpuOceanBoatVertex>` - Destination GPU vertex buffer.
+    fn append_projected_tris_to_gpu(
+        tris: &[ProjectedBoatTri],
+        dims: (f32, f32),
+        aces_slice: &[u8],
+        out_verts: &mut Vec<GpuOceanBoatVertex>,
+    ) {
+        let (out_w_f, out_h_f): (f32, f32) = dims;
+        let depth_scale: f32 = BOAT_DEPTH_FAR_M / (BOAT_DEPTH_FAR_M - BOAT_DEPTH_NEAR_M);
+        for tri in tris.iter() {
+            if !tri.get_valid() {
+                continue;
+            }
+            let sx_arr: [f32; 3] = tri.get_sx();
+            let sy_arr: [f32; 3] = tri.get_sy();
+            let depth_arr: [f32; 3] = tri.get_depth();
+            let local_y_arr: [f32; 3] = tri.get_local_y();
+            let base_rgb: [f32; 3] = tri.get_base_rgb();
+            for corner in 0..3 {
+                let wet_darken: f32 = if local_y_arr[corner] < 0.08 {
+                    0.82 + 0.18 * (local_y_arr[corner] / 0.08).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let col_r: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[0] * wet_darken)) / 255.0;
+                let col_g: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[1] * wet_darken)) / 255.0;
+                let col_b: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[2] * wet_darken)) / 255.0;
+                let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
+                let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
+                let depth_m: f32 = depth_arr[corner].max(BOAT_DEPTH_NEAR_M);
+                let ndc_z: f32 =
+                    (depth_scale * (1.0 - BOAT_DEPTH_NEAR_M / depth_m)).clamp(0.001, 0.999);
+                out_verts.push(GpuOceanBoatVertex::new(
+                    [ndc_x, ndc_y, ndc_z, depth_m],
+                    [col_r, col_g, col_b, 1.0],
+                ));
+            }
+        }
+    }
+
     /// Renders `snapshot` directly into an existing RGBA8 byte buffer `rgba_out` sized `(width, height)` with zero steady-state heap allocations.
     ///
     /// # Arguments
@@ -744,6 +951,14 @@ impl LiquidOpticalRenderer {
             (sway_x, sway_angle),
             &wave_time_phases,
         );
+        let (buoy_bbox, buoy_tris): ([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT]) =
+            Self::project_coastal_buoy(
+                (out_w, out_h),
+                (sim_time, agitation, horizon_v),
+                (roll_cos, roll_sin),
+                sun_dir,
+                &wave_time_phases,
+            );
         let params: OceanShadeParams = OceanShadeParams {
             out_w,
             out_h,
@@ -759,6 +974,8 @@ impl LiquidOpticalRenderer {
             boat_waterline_y: boat_wl_y,
             boat_bbox,
             boat_tris,
+            buoy_bbox,
+            buoy_tris,
             wave_time_phases,
             has_active_wake,
         };
@@ -970,6 +1187,14 @@ impl LiquidOpticalRenderer {
             (sway_x, sway_angle),
             &wave_time_phases,
         );
+        let (_, buoy_tris): ([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT]) =
+            Self::project_coastal_buoy(
+                (out_w as usize, out_h as usize),
+                (sim_time, agitation, horizon_v),
+                (roll_cos, roll_sin),
+                sun_dir,
+                &wave_time_phases,
+            );
         if out.wake_rgba8.len() != wake_byte_len {
             out.wake_rgba8.resize(wake_byte_len, 0);
         }
@@ -993,55 +1218,23 @@ impl LiquidOpticalRenderer {
             }
             out.wake_rgba8.copy_from_slice(&wake_rgba8[..wake_byte_len]);
         }
-        let mut sorted_tris: [(f32, ProjectedBoatTri); BOAT_TRI_COUNT] =
-            [(0.0, ProjectedBoatTri::default()); BOAT_TRI_COUNT];
-        let mut valid_tris: usize = 0;
-        for tri in boat_tris {
-            if !tri.get_valid() {
-                continue;
-            }
-            let depths: [f32; 3] = tri.get_depth();
-            let mean_depth: f32 = (depths[0] + depths[1] + depths[2]) * (1.0 / 3.0);
-            sorted_tris[valid_tris] = (mean_depth, tri);
-            valid_tris += 1;
-        }
-        sorted_tris[..valid_tris].sort_unstable_by(
-            |left: &(f32, ProjectedBoatTri), right: &(f32, ProjectedBoatTri)| {
-                right.0.total_cmp(&left.0)
-            },
-        );
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;
         let aspect: f32 = (out_w_f / out_h_f).max(0.25);
         out.boat_vertices.clear();
         let aces_slice: &[u8] = self.get_aces_lut().as_slice();
-        for &(_, tri) in sorted_tris[..valid_tris].iter() {
-            let sx_arr: [f32; 3] = tri.get_sx();
-            let sy_arr: [f32; 3] = tri.get_sy();
-            let depth_arr: [f32; 3] = tri.get_depth();
-            let local_y_arr: [f32; 3] = tri.get_local_y();
-            let base_rgb: [f32; 3] = tri.get_base_rgb();
-            for corner in 0..3 {
-                let wet_darken: f32 = if local_y_arr[corner] < 0.08 {
-                    0.82 + 0.18 * (local_y_arr[corner] / 0.08).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let col_r: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[0] * wet_darken)) / 255.0;
-                let col_g: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[1] * wet_darken)) / 255.0;
-                let col_b: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[2] * wet_darken)) / 255.0;
-                let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
-                let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
-                let ndc_z: f32 = (depth_arr[corner] / 32.0).clamp(0.01, 0.99);
-                out.boat_vertices.push(GpuOceanBoatVertex::new(
-                    [ndc_x, ndc_y, ndc_z, 1.0],
-                    [col_r, col_g, col_b, 1.0],
-                ));
-            }
-        }
+        Self::append_projected_tris_to_gpu(
+            &boat_tris,
+            (out_w_f, out_h_f),
+            aces_slice,
+            &mut out.boat_vertices,
+        );
+        Self::append_projected_tris_to_gpu(
+            &buoy_tris,
+            (out_w_f, out_h_f),
+            aces_slice,
+            &mut out.boat_vertices,
+        );
         self.set_last_width(out_w);
         self.set_last_height(out_h);
         out.target_width = out_w;

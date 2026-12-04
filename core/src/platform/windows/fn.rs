@@ -3546,12 +3546,16 @@ unsafe fn win32_d3d11_execute_scene_pass(
                             byte_len,
                         )
                     {
-                        om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                        om_set_rt(context, 1, rtvs.as_ptr(), dsv_ptr);
+                        clear_dsv(context, dsv_ptr, D3D11_CLEAR_DEPTH, 1.0, 0);
+                        om_set_ds(context, pipe.get_depth_on_state() as *mut c_void, 0);
+                        om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
                         let boat_srvs: [*mut c_void; 1] = [pipe.get_boat_srv() as *mut c_void];
                         vs_set_srvs(context, 0, 1, boat_srvs.as_ptr());
                         vs_set_shader(context, pipe.get_boat_vs() as *mut c_void, null(), 0);
                         ps_set_shader(context, pipe.get_boat_ps() as *mut c_void, null(), 0);
                         draw_fn(context, needed as u32, 0);
+                        om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
                     }
                 }
             }

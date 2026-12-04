@@ -157,7 +157,7 @@ pub(crate) const DEFAULT_TAG_WASM: &str = "WASM";
 pub(crate) const GAME_HUD_CONTROLS_HINT: &str =
     "WASD / Arrows / Drag: Move · Space / Click: Fire · E: Dash · R: Wave · F: Fullscreen";
 pub(crate) const GAME3D_CONTROLS_HINT: &str =
-    "WASD / Arrows / Drag: Drive & Steer · C: Camera · F: Fullscreen · Esc: Exit";
+    "WASD / Arrows / Drag: Drive & Steer · V: Switch Car · C: Camera · F: Fullscreen · Esc: Exit";
 pub(crate) const MEDIA_GIF_TITLE: &str = "Neon Pulse Loop";
 pub(crate) const MEDIA_VIDEO_TITLE: &str = "euv Engine HDR Showcase Reel";
 pub(crate) const MEDIA_VIDEO_CAPTIONS: [&str; 4] = [

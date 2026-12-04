@@ -6772,7 +6772,72 @@ impl Renderer3D {
         run: &RunScratch32,
         out: &mut RunRowOut<'_>,
     ) -> bool {
-        Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out)
+        let (px_start, count, start_raw_ray, ray_dx): (usize, usize, Vec3, Vec3) = span;
+        if count == 0 {
+            return false;
+        }
+        let cam: Vec3 = frame_context.camera_position;
+        let last_off: usize = count.saturating_sub(1);
+        let p0: Vec3 = cam.add(start_raw_ray.scale(run.depths[0]));
+        let p1: Vec3 = cam.add(
+            start_raw_ray
+                .add(ray_dx.scale(last_off as f32))
+                .scale(run.depths[last_off]),
+        );
+        if p0.get_x() <= 143.5 && p1.get_x() <= 143.5 {
+            return Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
+        }
+        let d0: f32 = (p0.get_x() - 64.0).hypot(p0.get_z() - p0.get_z().clamp(-140.0, 140.0));
+        let d1: f32 = (p1.get_x() - 64.0).hypot(p1.get_z() - p1.get_z().clamp(-140.0, 140.0));
+        if p0.get_x() > 144.2 && p1.get_x() > 144.2 && d0 > 78.5 && d1 > 78.5 {
+            return Self::shade_run_ocean_32(frame_context, tri, span, run, out);
+        }
+        let mut any_bloom: bool = Self::shade_run_32_loop::<1>(frame_context, tri, span, run, out);
+        let mut raw_ray: Vec3 = start_raw_ray;
+        let sky_lut: &[[f32; 3]] = out.sky_lut;
+        let aces_lut: &[u8] = out.aces_lut;
+        for off in 0..count {
+            let depth: f32 = run.depths[off];
+            let world_p: Vec3 = cam.add(raw_ray.scale(depth));
+            let wpx: f32 = world_p.get_x();
+            if wpx > 144.0 {
+                let wpz: f32 = world_p.get_z();
+                let d_spine: f32 = (wpx - 64.0).hypot(wpz - wpz.clamp(-140.0, 140.0));
+                if d_spine > 78.2 {
+                    let px: usize = px_start + off;
+                    let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
+                    let rt_refl: Vec3 =
+                        Vec3::new(run.refl_r[off], run.refl_g[off], run.refl_b[off]);
+                    let radiance: Vec3 = Self::eval_ocean_water_radiance(
+                        frame_context,
+                        sky_lut,
+                        (world_p, view_dir, depth),
+                        (run.shadow[off], rt_refl),
+                    );
+                    let exposed: Vec3 = radiance.scale(frame_context.exposure_scale);
+                    let rgba: [u8; 4] = Self::lut_aces3d_rgba8(aces_lut, exposed);
+                    let cidx: usize = px * 4;
+                    out.color[cidx..(cidx + 4)].copy_from_slice(&rgba);
+                    out.luma[px] =
+                        (((rgba[0] as u32) * 77 + (rgba[1] as u32) * 150 + (rgba[2] as u32) * 29)
+                            >> 8) as u8;
+                    if out.write_bloom && (px & 3) == 0 {
+                        let bidx: usize = out.bloom_off + (px >> 2);
+                        if bidx < out.bloom_band.len() {
+                            let er: f32 = (exposed.get_x() - 1.15).max(0.0);
+                            let eg: f32 = (exposed.get_y() - 1.15).max(0.0);
+                            let eb: f32 = (exposed.get_z() - 1.15).max(0.0);
+                            out.bloom_band[bidx] = [er, eg, eb, 0.0];
+                            if er + eg + eb > 0.0 {
+                                any_bloom = true;
+                            }
+                        }
+                    }
+                }
+            }
+            raw_ray = raw_ray.add(ray_dx);
+        }
+        any_bloom
     }
 
     /// Outlined zero-spill leaf kernel for animated photorealistic ocean water triangles (`DETAIL = 3`).
@@ -7703,8 +7768,19 @@ impl Renderer3D {
                         }
                         _ => {}
                     }
-                    let radiance: Vec3 = if tri.surface_detail == SurfaceDetailMode::OceanWater
-                        && tri.shade_n.get_y() > 0.90
+                    let is_east_coastal_bay: bool = tri.surface_detail
+                        == SurfaceDetailMode::RoadSurface
+                        && tri.shade_n.get_y() > 0.92
+                        && world_p_px.get_y().abs() < 0.15
+                        && world_p_px.get_x() > 144.0
+                        && {
+                            let bay_spine_z: f32 = world_p_px.get_z().clamp(-140.0, 140.0);
+                            (world_p_px.get_x() - 64.0).hypot(world_p_px.get_z() - bay_spine_z)
+                                > 78.2
+                        };
+                    let radiance: Vec3 = if (tri.surface_detail == SurfaceDetailMode::OceanWater
+                        && tri.shade_n.get_y() > 0.90)
+                        || is_east_coastal_bay
                     {
                         Self::eval_ocean_water_radiance(
                             frame_context,

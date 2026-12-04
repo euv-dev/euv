@@ -1455,13 +1455,12 @@ impl EglPresenter {
                         let byte_len: usize = boat_verts
                             .len()
                             .saturating_mul(std::mem::size_of::<GpuOceanBoatVertex>());
-                        glEnable(GL_BLEND);
-                        glBlendFuncSeparate(
-                            GL_SRC_ALPHA,
-                            GL_ONE_MINUS_SRC_ALPHA,
-                            GL_ONE,
-                            GL_ONE_MINUS_SRC_ALPHA,
-                        );
+                        glDisable(GL_BLEND);
+                        glDepthMask(GL_TRUE);
+                        glClearDepthf(1.0);
+                        glClear(GL_DEPTH_BUFFER_BIT);
+                        glEnable(GL_DEPTH_TEST);
+                        glDepthFunc(GL_LESS);
                         glUseProgram(scene.boat_program);
                         glBindVertexArray(scene.boat_vao);
                         glBindBuffer(GL_ARRAY_BUFFER, scene.boat_vbo);
@@ -1483,7 +1482,8 @@ impl EglPresenter {
                         );
                         glDrawArrays(GL_TRIANGLES, 0, boat_verts.len() as i32);
                         glBindVertexArray(0);
-                        glDisable(GL_BLEND);
+                        glDisable(GL_DEPTH_TEST);
+                        glDepthMask(GL_FALSE);
                     }
                 }
                 DirectGpuScenePass::World3d(world) => {

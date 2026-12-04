@@ -1,5 +1,29 @@
+use super::*;
+
 /// Mesh identifier for procedural skyscraper blocks in `World3D::create_dense_open_world_city`.
 pub const DENSE_TOWER_MESH_NAME: &str = "dense_tower";
+/// Center X coordinate in meters of the closed-loop coastal city stadium circuit.
+pub const CITY_LOOP_CENTER_X: f32 = 64.0;
+/// Half-length along Z in meters of the parallel West and East straights of the closed-loop circuit.
+pub const CITY_LOOP_STRAIGHT_HALF_Z: f32 = 140.0;
+/// Semicircular turn centerline radius in meters of the closed-loop coastal city circuit.
+pub const CITY_LOOP_RADIUS: f32 = 64.0;
+/// Half-width in meters of the 4-lane asphalt roadway around the closed-loop centerline (`|road_u| <= 10.2`).
+pub const CITY_LOOP_ROAD_HALF_WIDTH: f32 = 10.2;
+/// Outer edge distance in meters of the curb and tiled sidewalk band around the centerline (`|road_u| <= 13.8`).
+pub const CITY_LOOP_SIDEWALK_HALF_WIDTH: f32 = 13.8;
+/// Total continuous centerline circumference in meters of the closed-loop circuit (`4 * 140 + 2 * PI * 64`).
+pub const CITY_LOOP_TOTAL_LENGTH: f32 = 560.0 + 2.0 * PI * 64.0;
+/// Westernmost X extent in meters of the extended closed-loop city ground plane.
+pub const CITY_GROUND_X_MIN: f32 = -160.0;
+/// Easternmost X extent in meters of the extended closed-loop city and coastal bay ground plane.
+pub const CITY_GROUND_X_MAX: f32 = 420.0;
+/// Northernmost Z extent in meters of the extended closed-loop city ground plane.
+pub const CITY_GROUND_Z_MIN: f32 = -320.0;
+/// Southernmost Z extent in meters of the extended closed-loop city ground plane.
+pub const CITY_GROUND_Z_MAX: f32 = 320.0;
+/// Eastern shoreline X threshold beyond which the open sunlit coastal ocean bay begins.
+pub const CITY_EAST_OCEAN_MIN_X: f32 = 144.0;
 
 /// Default atmospheric preset hour for golden-hour Sunset (`0`).
 pub(crate) const ATMOSPHERE_HOUR_SUNSET: f32 = 17.2;
@@ -19,6 +43,34 @@ pub(crate) const CITY_SKYLINE_MESH_NAME: &str = "skyline_silhouette";
 pub(crate) const CITY_SEAWALL_MESH_NAME: &str = "coastal_seawall";
 /// Asset name for the surrounding animated liquid ocean boundary mesh.
 pub(crate) const CITY_OCEAN_MESH_NAME: &str = "coastal_ocean_water";
+/// Asset name for the closed-loop boulevard road ground mesh.
+pub(crate) const CITY_GROUND_MESH_NAME: &str = "wet_asphalt_boulevard";
+/// Scene object name for the primary ground surface.
+pub(crate) const CITY_GROUND_OBJ_NAME: &str = "city_ground";
+/// Asset name for retroreflective road lane studs.
+pub(crate) const CITY_LANE_STUD_MESH_NAME: &str = "lane_stripe";
+/// Asset name for generic structural unit box geometry.
+pub(crate) const CITY_UNIT_BOX_MESH_NAME: &str = "city_skyscraper";
+/// Asset name for glowing architectural accent trim boxes.
+pub(crate) const CITY_NEON_SIGN_MESH_NAME: &str = "neon_sign";
+/// Asset name for Archetype 1 Art-Deco stepped setback tower.
+pub(crate) const CITY_MESH_ART_DECO: &str = "building_art_deco";
+/// Asset name for Archetype 2 chamfered octagonal glass tower.
+pub(crate) const CITY_MESH_CHAMFERED: &str = "building_chamfered_glass";
+/// Asset name for Archetype 3 twisted tapering futuristic spire.
+pub(crate) const CITY_MESH_TWISTED: &str = "building_twisted_spire";
+/// Asset name for Archetype 4 cantilevered contemporary tech tower.
+pub(crate) const CITY_MESH_CANTILEVER: &str = "building_cantilever_tech";
+/// Asset name for Archetype 5 cylindrical landmark glass tower.
+pub(crate) const CITY_MESH_CYLINDER: &str = "building_cylindrical_landmark";
+/// Asset name for Archetype 6 boutique neo-classical boulevard podium block.
+pub(crate) const CITY_MESH_BOUTIQUE: &str = "building_boutique_podium";
+/// Asset name for the Lamborghini Aventador SVJ hero supercar mesh.
+pub(crate) const CITY_MESH_AVENTADOR: &str = "hero_aventador_svj";
+/// Asset name for the Ford Mustang Shelby GT500 Cobra hero supercar mesh.
+pub(crate) const CITY_MESH_SHELBY: &str = "hero_shelby_cobra";
+/// Scene object name for the drivable player hero vehicle.
+pub(crate) const CITY_OBJ_PLAYER_CAR: &str = "player_gt_car";
 /// Half-width in meters of the solid coastal Vice Boulevard city island along X (`[-52, +52]`).
 pub(crate) const CITY_ISLAND_HALF_X: f32 = 52.0;
 /// Northernmost Z bound in meters of the solid coastal Vice Boulevard city island.
@@ -28,7 +80,7 @@ pub(crate) const CITY_ISLAND_Z_MAX: f32 = 82.0;
 /// Vertical world elevation in meters of the surrounding liquid ocean water surface below the island deck.
 pub(crate) const CITY_OCEAN_SURFACE_Y: f32 = -0.34;
 /// Horizontal span in meters of the surrounding liquid ocean surface extending to the horizon on all sides.
-pub(crate) const CITY_OCEAN_SPAN_M: f32 = 760.0;
+pub(crate) const CITY_OCEAN_SPAN_M: f32 = 1_400.0;
 /// Live-Link JSON delta discriminator for node transform updates.
 pub(crate) const LIVE_DELTA_KIND_TRANSFORM: &str = "node_transform";
 /// Live-Link JSON delta discriminator for Principled BSDF material updates.

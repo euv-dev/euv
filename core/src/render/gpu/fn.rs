@@ -1926,7 +1926,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_OCEAN_FRAG,
                         archive,
                         false,
-                        0,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
                     );
                 let (scene_boat_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1935,8 +1935,8 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_BOAT_VERT,
                         MTL_FN_SCENE_BOAT_FRAG,
                         archive,
-                        true,
-                        0,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
                     );
                 let (scene_3d_sky_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -3168,7 +3168,7 @@ fn metal_encode_gpu_scene_pass(
         DirectGpuScenePass::OceanFluid(ocean) => (
             ocean.get_target_width().clamp(64, 16384),
             ocean.get_target_height().clamp(64, 16384),
-            false,
+            true,
         ),
         DirectGpuScenePass::World3d(world) => (
             world.get_target_width().clamp(64, 16384),
@@ -3376,6 +3376,7 @@ fn metal_encode_gpu_scene_pass(
                 }
             }
             let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+            let depth_state: *mut c_void = pipelines[4];
             if !boat_pso.is_null() && !boat_verts.is_empty() {
                 let boat_bytes: &[u8] = unsafe {
                     from_raw_parts(boat_verts.as_ptr().cast::<u8>(), size_of_val(boat_verts))
@@ -3384,6 +3385,13 @@ fn metal_encode_gpu_scene_pass(
                     metal_ensure_and_upload_shared_buffer(device, boat_buf_h, boat_cap, boat_bytes);
                 if !boat_buf.is_null() {
                     mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, boat_pso);
+                    if !depth_state.is_null() {
+                        mtl_send_void_ptr1(
+                            encoder,
+                            sel.set_depth_stencil_state as *mut c_void,
+                            depth_state,
+                        );
+                    }
                     unsafe {
                         let send_vbuf: unsafe extern "C" fn(
                             *mut c_void,

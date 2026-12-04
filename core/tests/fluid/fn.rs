@@ -609,3 +609,197 @@ fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_gl
         "expected smooth anti-aliased far horizon, got mean |d2y|={d2y_mean:.3}"
     );
 }
+
+#[test]
+fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
+    assert_eq!(BOAT_TRI_COUNT, 20);
+    assert_eq!(BUOY_TRI_COUNT, 36);
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+    let mut gpu_pass: GpuOceanScenePass = GpuOceanScenePass::default();
+    let near_m: f32 = BOAT_DEPTH_NEAR_M;
+    let far_m: f32 = BOAT_DEPTH_FAR_M;
+    let depth_scale: f32 = far_m / (far_m - near_m);
+    let viewports: [(u32, u32); 2] = [(1280, 720), (390, 844)];
+    let mut steady_capacity: usize = 0;
+    for (pose_idx, &(vw, vh)) in viewports.iter().enumerate() {
+        for tilt_step in 0..4_usize {
+            let tilt_gx: f32 = ((tilt_step as f32) - 1.5) * 2.4;
+            solver.set_gravity_x(tilt_gx);
+            solver.set_gravity_y(STANDARD_GRAVITY_MPS2);
+            for _ in 0..10_usize {
+                solver.step(1.0 / 60.0);
+            }
+            solver.capture_snapshot_into(&mut snap);
+            renderer.build_gpu_ocean_pass_into(&snap, vw, vh, &mut gpu_pass);
+            let verts: &[GpuOceanBoatVertex] = gpu_pass.get_boat_vertices().as_slice();
+            let expected_max_verts: usize = (BOAT_TRI_COUNT + BUOY_TRI_COUNT) * 3;
+            assert!(
+                verts.len().is_multiple_of(3)
+                    && verts.len() >= BOAT_TRI_COUNT * 3
+                    && verts.len() <= expected_max_verts
+            );
+            if pose_idx == 0 && tilt_step == 0 {
+                steady_capacity = gpu_pass.get_boat_vertices().capacity();
+            } else {
+                assert_eq!(
+                    gpu_pass.get_boat_vertices().capacity(),
+                    steady_capacity,
+                    "steady-state ocean boat/buoy vertex upload must not reallocate"
+                );
+            }
+            for vert in verts.iter() {
+                let ndc: [f32; 4] = vert.get_pos_ndc();
+                assert!(ndc[0].is_finite() && ndc[1].is_finite());
+                assert!(ndc[2].is_finite() && ndc[3].is_finite());
+                assert!(ndc[3] >= near_m, "vertex depth w must stay >= near plane");
+                assert!(
+                    ndc[2] > 0.0 && ndc[2] < 1.0,
+                    "encoded clip depth z must lie in (0, 1)"
+                );
+                let expected_z: f32 = (depth_scale * (1.0 - near_m / ndc[3])).clamp(0.001, 0.999);
+                assert!(
+                    (ndc[2] - expected_z).abs() < 1.0e-3,
+                    "perspective depth z mismatch: got {}, expected {}",
+                    ndc[2],
+                    expected_z
+                );
+            }
+            let boat_verts: &[GpuOceanBoatVertex] = &verts[..(BOAT_TRI_COUNT * 3)];
+            let mut min_x: f32 = f32::INFINITY;
+            let mut max_x: f32 = f32::NEG_INFINITY;
+            let mut min_y: f32 = f32::INFINITY;
+            let mut max_y: f32 = f32::NEG_INFINITY;
+            for vert in boat_verts.iter() {
+                let p: [f32; 4] = vert.get_pos_ndc();
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_y = min_y.min(p[1]);
+                max_y = max_y.max(p[1]);
+            }
+            let mut overlap_checked: usize = 0;
+            let grid: usize = 48;
+            for gy in 0..grid {
+                let py: f32 = min_y + (max_y - min_y) * (((gy as f32) + 0.5) / (grid as f32));
+                for gx in 0..grid {
+                    let px: f32 = min_x + (max_x - min_x) * (((gx as f32) + 0.5) / (grid as f32));
+                    let mut best_front_hull_z: f32 = f32::INFINITY;
+                    let mut best_interior_z: f32 = f32::INFINITY;
+                    for tri_idx in 0..BOAT_TRI_COUNT {
+                        let v0: [f32; 4] = boat_verts[tri_idx * 3].get_pos_ndc();
+                        let v1: [f32; 4] = boat_verts[tri_idx * 3 + 1].get_pos_ndc();
+                        let v2: [f32; 4] = boat_verts[tri_idx * 3 + 2].get_pos_ndc();
+                        let area: f32 =
+                            (v1[0] - v0[0]) * (v2[1] - v0[1]) - (v1[1] - v0[1]) * (v2[0] - v0[0]);
+                        if area.abs() < 1.0e-7 {
+                            continue;
+                        }
+                        let inv_a: f32 = 1.0 / area;
+                        let b0: f32 =
+                            ((v1[0] - px) * (v2[1] - py) - (v1[1] - py) * (v2[0] - px)) * inv_a;
+                        let b1: f32 =
+                            ((v2[0] - px) * (v0[1] - py) - (v2[1] - py) * (v0[0] - px)) * inv_a;
+                        let b2: f32 = 1.0 - b0 - b1;
+                        let min_bary: f32 = b0.min(b1).min(b2);
+                        if min_bary < 0.002 {
+                            continue;
+                        }
+                        let inv_w: f32 = b0 / v0[3] + b1 / v1[3] + b2 / v2[3];
+                        let z_over_w: f32 =
+                            (b0 * v0[2] / v0[3] + b1 * v1[2] / v1[3] + b2 * v2[2] / v2[3])
+                                / inv_w.max(1.0e-6);
+                        if (12..16).contains(&tri_idx) {
+                            best_front_hull_z = best_front_hull_z.min(z_over_w);
+                        } else if tri_idx < 12 {
+                            best_interior_z = best_interior_z.min(z_over_w);
+                        }
+                    }
+                    if best_front_hull_z.is_finite() && best_interior_z.is_finite() {
+                        overlap_checked += 1;
+                        assert!(
+                            best_front_hull_z < best_interior_z,
+                            "outer front hull depth {best_front_hull_z} must occlude inner cavity/sail depth {best_interior_z}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                overlap_checked >= 20,
+                "expected substantial front-hull/interior overlap region, got {overlap_checked}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
+    let web_shader: &str = include_str!("../../src/platform/web/const.rs");
+    let linux_shader: &str = include_str!("../../src/platform/linux/const.rs");
+    let android_shader: &str = include_str!("../../src/platform/android/const.rs");
+    let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    let metal_fn: &str = include_str!("../../src/render/gpu/fn.rs");
+    let web_fn: &str = include_str!("../../src/platform/web/fn.rs");
+    let linux_fn: &str = include_str!("../../src/platform/linux/fn.rs");
+    let windows_fn: &str = include_str!("../../src/platform/windows/fn.rs");
+    let required_ocean_tokens: [&str; 18] = [
+        "euv_coastal_island_h",
+        "euv_ocean_swell_h",
+        "euv_coastal_horizon",
+        "sss_axis",
+        "cloud_sun_vis",
+        "kelvin_arms",
+        "bow_curl",
+        "buoy_xz",
+        "374761393u",
+        "-0.5 * nyq * nyq",
+        "px_span_z",
+        "px_span_x",
+        "normal_var",
+        "ndf1",
+        "ndf2",
+        "horiz_clear",
+        "128.0 / 255.0",
+        "edge_win",
+    ];
+    let backend_shaders: [(&str, &str); 5] = [
+        ("metal", MSL_GPU_SCENE_SHADER),
+        ("webgl2", web_shader),
+        ("linux_gles3", linux_shader),
+        ("android_gles3", android_shader),
+        ("windows_hlsl", windows_shader),
+    ];
+    for &(name, src) in backend_shaders.iter() {
+        for &tok in required_ocean_tokens.iter() {
+            assert!(
+                src.contains(tok),
+                "{name} ocean shader missing required token {tok}"
+            );
+        }
+        assert!(
+            !src.contains("sdot > 0.988"),
+            "{name} reintroduced sdot > 0.988"
+        );
+        assert!(
+            !src.contains("horiz_fog > 0.01"),
+            "{name} reintroduced horiz_fog > 0.01"
+        );
+    }
+    assert!(MSL_GPU_SCENE_SHADER.contains("v.pos_ndc.z * w, w"));
+    assert!(web_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
+    assert!(linux_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
+    assert!(android_shader.contains("(a_pos_ndc.z * 2.0 - 1.0) * w, w"));
+    assert!(windows_shader.contains("v.pos_ndc.z * w, w"));
+    assert!(metal_fn.contains("MTL_PIXEL_FORMAT_DEPTH32_FLOAT"));
+    assert!(web_fn.contains("DEPTH_TEST"));
+    assert!(linux_fn.contains("GL_DEPTH_TEST"));
+    assert!(windows_fn.contains("depth_on_state"));
+    let (sun_far_h, sun_near_h): (f32, f32) = eval_coastal_island_profile(-0.18);
+    assert!(sun_far_h < 0.025 && sun_near_h < 0.012);
+    let (_, left_headland): (f32, f32) = eval_coastal_island_profile(-0.48);
+    let (_, right_headland): (f32, f32) = eval_coastal_island_profile(0.24);
+    let (_, lighthouse_bluff): (f32, f32) = eval_coastal_island_profile(0.165);
+    assert!(left_headland > 0.020);
+    assert!(right_headland > 0.025);
+    assert!(lighthouse_bluff > 0.020);
+}

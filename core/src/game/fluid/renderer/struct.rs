@@ -174,6 +174,14 @@ pub(crate) struct OceanShadeParams {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) boat_tris: [ProjectedBoatTri; BOAT_TRI_COUNT],
+    /// Overall projected screen bounding box `[min_x, max_x, min_y, max_y]` of the floating coastal navigation buoy in pixels.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) buoy_bbox: [f32; 4],
+    /// Pre-projected floating coastal navigation buoy triangles ready for per-pixel depth shading.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) buoy_tris: [ProjectedBoatTri; BUOY_TRI_COUNT],
     /// Precomputed per-frame wave temporal phase offsets `sim_time * speed[i]` for all 8 wave trains.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]

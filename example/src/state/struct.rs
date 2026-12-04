@@ -232,6 +232,9 @@ pub struct Engine3dSignals {
     /// Fullscreen portal visibility flag for the 3D open-world viewport.
     #[get(type(copy))]
     pub(crate) engine3d_fullscreen_open: Signal<bool>,
+    /// Active hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
+    #[get(type(copy))]
+    pub(crate) engine3d_vehicle_idx: Signal<usize>,
 }
 
 /// Lazily initialized signals powering the `/dynamic` OTA & WASM showcase page.
@@ -828,6 +831,9 @@ pub struct DemoOpenWorld3DScene {
     /// Last applied 3D atmosphere preset index so manual time-of-day slider drags are preserved.
     #[get(type(copy))]
     pub(crate) last_atmosphere_idx: usize,
+    /// Last applied hero supercar selection index (`0=Aventador V12, 1=Shelby Cobra`).
+    #[get(type(copy))]
+    pub(crate) last_vehicle_idx: usize,
     /// Monotonic fixed simulation tick counter for 3D snapshot commits.
     #[get(type(copy))]
     pub(crate) ticks: u64,

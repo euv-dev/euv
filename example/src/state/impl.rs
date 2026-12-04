@@ -177,6 +177,7 @@ impl Engine3dSignals {
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
+            engine3d_vehicle_idx: Signal::new(0),
         }
     }
 
@@ -2424,6 +2425,20 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_engine3d_fullscreen_open(&self) -> Signal<bool> {
         self.engine3d_group().get_engine3d_fullscreen_open()
+    }
+
+    /// Returns the `/game3d` hero supercar selection index signal (`0=Aventador V12, 1=Shelby Cobra`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<usize>` - Active hero supercar selection index signal handle.
+    #[must_use]
+    pub fn get_engine3d_vehicle_idx(&self) -> Signal<usize> {
+        self.engine3d_group().get_engine3d_vehicle_idx()
     }
 
     /// Resumes `host` from a paused state while clearing any stale input edges latched while offscreen or frozen.
@@ -5679,6 +5694,7 @@ impl DemoOpenWorld3DScene {
             frame_fence: 0,
             last_camera_mode: 0,
             last_atmosphere_idx: 0,
+            last_vehicle_idx: 0,
             ticks: 0,
             cached_world_frame: None,
             cached_world_rev: u64::MAX,
@@ -5712,13 +5728,21 @@ impl DemoOpenWorld3DScene {
     ///
     /// - `&Self` - Mutable 3D scene.
     /// - `World3D` - Built Vice Boulevard open-world city.
-    fn install_world(&mut self, world: World3D) {
+    fn install_world(&mut self, mut world: World3D) {
+        let init_vehicle_idx: usize = self
+            .active_signals()
+            .get_engine3d_vehicle_idx()
+            .get_untracked();
+        if init_vehicle_idx == 1 {
+            let _: bool = world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra);
+        }
         let initial_snap: World3DSnapshot =
             World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
         let init_mode: u8 = world.get_camera_mode();
         self.set_world(world);
         self.set_snapshots(DoubleBufferedSnapshot::new(initial_snap));
         self.set_last_camera_mode(init_mode);
+        self.set_last_vehicle_idx(init_vehicle_idx);
         self.get_mut_gpu_target().mark_world_dirty();
         self.set_cached_world_frame(None);
         self.set_cached_world_rev(u64::MAX);
@@ -5810,6 +5834,7 @@ impl DemoOpenWorld3DScene {
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
             engine3d_fullscreen_open: Signal::new(false),
+            engine3d_vehicle_idx: Signal::new(0),
         };
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let mut scene: Self = Self::create_lazy_city_deferred(
@@ -5905,6 +5930,23 @@ impl GameScene for DemoOpenWorld3DScene {
                 let next_open: bool = !fs_sig.get_untracked();
                 let _: bool = fs_sig.set_if_changed(next_open);
             }
+            if input.is_key_just_pressed(KeyCode::Character('v'))
+                || input.is_key_just_pressed(KeyCode::Character('V'))
+            {
+                let vehicle_sig: Signal<usize> = signals.get_engine3d_vehicle_idx();
+                let next_vehicle: usize = (vehicle_sig.get_untracked() + 1) % 2;
+                let _: bool = vehicle_sig.set_if_changed(next_vehicle);
+            }
+        }
+        let vehicle_idx: usize = signals.get_engine3d_vehicle_idx().get_untracked();
+        if vehicle_idx != self.get_last_vehicle_idx() {
+            let target_style: HeroVehicleStyle = if vehicle_idx == 1 {
+                HeroVehicleStyle::ShelbyCobra
+            } else {
+                HeroVehicleStyle::AventadorV12
+            };
+            let _: bool = self.get_mut_world().set_hero_vehicle_style(target_style);
+            self.set_last_vehicle_idx(vehicle_idx);
         }
         let cam_mode: u8 = signals.get_engine3d_camera_mode().get_untracked();
         let cam_cut: bool = cam_mode != self.get_last_camera_mode();

@@ -273,6 +273,16 @@ pub struct World3D {
     /// Index of the drivable player vehicle object if spawned.
     #[get(skip)]
     pub(crate) player_vehicle_index: Option<usize>,
+    /// Active hero supercar bodywork archetype (`AventadorV12` or `ShelbyCobra`).
+    #[get(type(copy))]
+    #[set(skip)]
+    #[get_mut(skip)]
+    pub(crate) hero_vehicle_style: HeroVehicleStyle,
+    /// Pre-registered `(mesh_id, signature_material)` handles indexed by `HeroVehicleStyle` for zero-allocation live car switching.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) hero_vehicle_meshes: [Option<(usize, PbrMaterial)>; 2],
     /// Total imported external 3D models (`.obj` / `.gltf`).
     #[get(type(copy))]
     pub(crate) imported_model_count: usize,

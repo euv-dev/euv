@@ -2604,15 +2604,12 @@ unsafe fn linux_gles_execute_scene_pass(
                     let byte_len: usize = boat_verts
                         .len()
                         .saturating_mul(size_of::<GpuOceanBoatVertex>());
-                    let blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
-                        transmute(syms.get_gl_blend_func_separate() as *const c_void);
-                    gl_enable(LINUX_GL_BLEND);
-                    blend_sep(
-                        LINUX_GL_SRC_ALPHA,
-                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
-                        LINUX_GL_ONE,
-                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
-                    );
+                    gl_disable(LINUX_GL_BLEND);
+                    depth_mask(1);
+                    clear_depthf(1.0);
+                    gl_clear(LINUX_GL_DEPTH_BUFFER_BIT);
+                    gl_enable(LINUX_GL_DEPTH_TEST);
+                    depth_func(LINUX_GL_LESS);
                     use_prog(sc.get_boat_program());
                     bind_vao(sc.get_boat_vao());
                     bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_boat_vbo());
@@ -2634,7 +2631,8 @@ unsafe fn linux_gles_execute_scene_pass(
                     );
                     draw_arrays(LINUX_GL_TRIANGLES, 0, boat_verts.len() as i32);
                     bind_vao(0);
-                    gl_disable(LINUX_GL_BLEND);
+                    gl_disable(LINUX_GL_DEPTH_TEST);
+                    depth_mask(0);
                 }
             }
             DirectGpuScenePass::World3d(world) => {

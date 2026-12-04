@@ -2251,10 +2251,10 @@ fn game_engine3d_stationary_player_car_blocks_ai_traffic_without_clipping() {
 fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
     let world: World3D = World3D::create_open_world_city();
     let (min_x, max_x, min_z, max_z): (f32, f32, f32, f32) = world.ground_play_bounds().unwrap();
-    assert!((min_x - (-52.0)).abs() < 0.5);
-    assert!((max_x - 52.0).abs() < 0.5);
-    assert!((min_z - (-110.0)).abs() < 0.5);
-    assert!((max_z - 82.0).abs() < 0.5);
+    assert!((min_x - CITY_GROUND_X_MIN).abs() < 0.5);
+    assert!((max_x - CITY_GROUND_X_MAX).abs() < 0.5);
+    assert!((min_z - CITY_GROUND_Z_MIN).abs() < 0.5);
+    assert!((max_z - CITY_GROUND_Z_MAX).abs() < 0.5);
     let mut found_ocean: bool = false;
     let mut seawall_count: usize = 0;
     for scene_object in world.get_objects().iter() {
@@ -2266,19 +2266,19 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
             found_ocean = true;
             assert!(
                 bmin.get_x() < min_x - 100.0,
-                "ocean west boundary must extend past island west edge"
+                "ocean west boundary must extend past city ground west edge"
             );
             assert!(
                 bmax.get_x() > max_x + 100.0,
-                "ocean east boundary must extend past island east edge"
+                "ocean east boundary must extend past city ground east edge"
             );
             assert!(
                 bmin.get_z() < min_z - 100.0,
-                "ocean north boundary must extend past island north edge"
+                "ocean north boundary must extend past city ground north edge"
             );
             assert!(
                 bmax.get_z() > max_z + 100.0,
-                "ocean south boundary must extend past island south edge"
+                "ocean south boundary must extend past city ground south edge"
             );
             assert!(
                 bmax.get_y() < 0.0,
@@ -2289,15 +2289,35 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
         if object_name.starts_with("coastal_seawall_") {
             seawall_count += 1;
         }
+        if object_name.starts_with("tower_")
+            || object_name.starts_with("landmark_tower_")
+            || object_name.starts_with("rim_tower_")
+            || object_name.starts_with("skyline_silhouette_")
+        {
+            assert!(
+                bmax.get_x() <= CITY_EAST_OCEAN_MIN_X,
+                "building `{object_name}` must stay west of East Coastal Ocean Bay (max_x={})",
+                bmax.get_x()
+            );
+            for cx in [bmin.get_x(), bmax.get_x()] {
+                for cz in [bmin.get_z(), bmax.get_z()] {
+                    let (_, road_u): (f32, f32) = World3D::loop_lateral_offset(cx, cz);
+                    assert!(
+                        road_u.abs() >= CITY_LOOP_ROAD_HALF_WIDTH + 0.5,
+                        "building `{object_name}` corner ({cx}, {cz}) encroaches roadway (road_u={road_u})"
+                    );
+                }
+            }
+        }
         assert!(
             bmin.get_x() >= min_x - 1.2 && bmax.get_x() <= max_x + 1.2,
-            "object `{object_name}` X bounds [{}, {}] exceed island [{min_x}, {max_x}]",
+            "object `{object_name}` X bounds [{}, {}] exceed ground [{min_x}, {max_x}]",
             bmin.get_x(),
             bmax.get_x()
         );
         assert!(
             bmin.get_z() >= min_z - 1.2 && bmax.get_z() <= max_z + 1.2,
-            "object `{object_name}` Z bounds [{}, {}] exceed island [{min_z}, {max_z}]",
+            "object `{object_name}` Z bounds [{}, {}] exceed ground [{min_z}, {max_z}]",
             bmin.get_z(),
             bmax.get_z()
         );
@@ -2306,14 +2326,17 @@ fn game_engine3d_all_buildings_and_props_stay_within_island_bounds() {
         found_ocean,
         "city island must include surrounding ocean water"
     );
-    assert_eq!(seawall_count, 4, "city island must have 4 coastal seawalls");
+    assert!(
+        seawall_count >= 21,
+        "closed-loop coastal circuit must have continuous East straight and curved coastal seawalls (got {seawall_count})"
+    );
 }
 
 #[test]
 fn game_engine3d_coastal_ocean_boundary_renders_and_animates() {
     let mut world: World3D = World3D::create_open_world_city();
     let bay_camera: Camera3D =
-        Camera3D::from_lens(Vec3::new(0.0, 22.0, -76.0), -1.570_796_4, -0.22, 28.0);
+        Camera3D::from_lens(Vec3::new(64.0, 26.0, -300.0), -1.570_796_4, -0.22, 28.0);
     world.set_camera(bay_camera);
     let mut renderer: Renderer3D = Renderer3D::default();
     let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
@@ -3307,5 +3330,215 @@ fn game3d_wet_asphalt_pbr_fresnel_and_coastal_bay_parity() {
     assert!(
         mean_bay_b > mean_bay_r * 1.05,
         "east coastal bay view must show marine blue-turquoise water (r={mean_bay_r:.1}, b={mean_bay_b:.1})"
+    );
+}
+
+#[test]
+fn game_engine3d_aventador_and_shelby_cobra_sculpted_meshes_and_live_switch() {
+    let aventador: Mesh3D = Mesh3D::aventador_svj(
+        "test_aventador",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let shelby: Mesh3D = Mesh3D::shelby_cobra(
+        "test_shelby",
+        World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra),
+    );
+    assert!(aventador.get_is_closed());
+    assert!(shelby.get_is_closed());
+    assert!(aventador.get_indices().len() >= 300);
+    assert!(shelby.get_indices().len() >= 300);
+    assert!(aventador.get_sub_materials().len() >= 9);
+    assert!(shelby.get_sub_materials().len() >= 9);
+    assert_ne!(aventador.get_indices().len(), shelby.get_indices().len());
+    let av_b: AxisAlignedBox3D = aventador.get_bounds();
+    let sh_b: AxisAlignedBox3D = shelby.get_bounds();
+    assert!((av_b.get_max().get_x() - sh_b.get_max().get_x()).abs() < 0.25);
+    assert!((av_b.get_max().get_z() - sh_b.get_max().get_z()).abs() < 0.25);
+    let mut world: World3D = World3D::create_open_world_city();
+    assert_eq!(
+        world.get_hero_vehicle_style(),
+        HeroVehicleStyle::AventadorV12
+    );
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let driven_tr: Transform3D =
+        Transform3D::new(Vec3::new(1.5, 0.0, -24.0), 0.35, Vec3::splat(1.1));
+    assert!(world.teleport_object(car_idx, driven_tr));
+    let before_mesh: usize = world.get_objects()[car_idx].get_mesh_id();
+    let before_spots: Vec<SpotLight3D> = world.get_spot_lights().clone();
+    let before_tail: PointLight3D = world.get_point_lights()[0];
+    let before_rev: u64 = world.get_world_revision();
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    assert_eq!(
+        world.get_hero_vehicle_style(),
+        HeroVehicleStyle::ShelbyCobra
+    );
+    let after_mesh: usize = world.get_objects()[car_idx].get_mesh_id();
+    assert_ne!(before_mesh, after_mesh);
+    assert!(world.get_world_revision() > before_rev);
+    assert_eq!(world.get_objects()[car_idx].get_transform(), driven_tr);
+    assert_eq!(world.get_spot_lights().as_slice(), before_spots.as_slice());
+    assert_eq!(world.get_point_lights()[0], before_tail);
+    let shelby_local: AxisAlignedBox3D = world.get_mesh_library()[after_mesh]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    assert!(
+        world
+            .mesh_oriented_box_collision(driven_tr.to_oriented_box(shelby_local), Some(car_idx))
+            .is_none()
+    );
+    assert!(!world.set_hero_vehicle_style(HeroVehicleStyle::ShelbyCobra));
+    assert!(world.set_hero_vehicle_style(HeroVehicleStyle::AventadorV12));
+    assert_eq!(world.get_objects()[car_idx].get_mesh_id(), before_mesh);
+}
+
+#[test]
+fn game_engine3d_six_building_archetypes_sculpted_closed_and_unit_aligned() {
+    let base_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1D4E89), 0.78, 0.12, 0.76)
+        .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
+    let archetypes: [Mesh3D; 6] = [
+        Mesh3D::building_art_deco_tower("a1", base_mat),
+        Mesh3D::building_chamfered_glass_tower("a2", base_mat),
+        Mesh3D::building_twisted_spire_tower("a3", base_mat),
+        Mesh3D::building_cantilever_tech_tower("a4", base_mat),
+        Mesh3D::building_cylindrical_landmark("a5", base_mat),
+        Mesh3D::building_boutique_podium_block("a6", base_mat),
+    ];
+    for (idx, mesh) in archetypes.iter().enumerate() {
+        assert!(mesh.get_is_closed(), "archetype {idx} must be closed");
+        assert!(
+            mesh.get_indices().len() >= 48,
+            "archetype {idx} must have sculpted multi-part geometry"
+        );
+        assert!(
+            mesh.get_sub_materials().len() >= 4,
+            "archetype {idx} must define architectural accent sub-materials"
+        );
+        let b: AxisAlignedBox3D = mesh.get_bounds();
+        assert!(
+            b.get_min().get_x() >= -0.505 && b.get_max().get_x() <= 0.505,
+            "archetype {idx} X bounds [{}, {}] exceed [-0.5, 0.5]",
+            b.get_min().get_x(),
+            b.get_max().get_x()
+        );
+        assert!(
+            b.get_min().get_y() >= -0.005 && b.get_max().get_y() <= 1.005,
+            "archetype {idx} Y bounds [{}, {}] exceed [0.0, 1.0]",
+            b.get_min().get_y(),
+            b.get_max().get_y()
+        );
+        assert!(
+            b.get_min().get_z() >= -0.505 && b.get_max().get_z() <= 0.505,
+            "archetype {idx} Z bounds [{}, {}] exceed [-0.5, 0.5]",
+            b.get_min().get_z(),
+            b.get_max().get_z()
+        );
+    }
+    let world: World3D = World3D::create_open_world_city();
+    let mut distinct_building_meshes: Vec<usize> = Vec::new();
+    for obj in world.get_objects().iter() {
+        if obj.get_material().get_surface_detail() == SurfaceDetailMode::ArchitecturalFacade {
+            let mid: usize = obj.get_mesh_id();
+            if !distinct_building_meshes.contains(&mid) {
+                distinct_building_meshes.push(mid);
+            }
+        }
+    }
+    assert!(
+        distinct_building_meshes.len() >= 6,
+        "city skyline must instantiate all 6 sculpted building archetypes (found {})",
+        distinct_building_meshes.len()
+    );
+}
+
+#[test]
+fn game_engine3d_closed_loop_962m_circuit_continuous_full_lap_and_seawall_collision() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let spawn_pos: Vec3 = world.get_objects()[car_idx].get_transform().get_position();
+    assert!(spawn_pos.get_x().abs() < 0.01 && spawn_pos.get_z().abs() < 0.01);
+    let (d_spawn, u_spawn): (f32, f32) =
+        World3D::loop_lateral_offset(spawn_pos.get_x(), spawn_pos.get_z());
+    assert!((d_spawn - CITY_LOOP_RADIUS).abs() < 0.01);
+    assert!(u_spawn.abs() < 0.01);
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let mut sample_s: f32 = 0.0;
+    while sample_s < CITY_LOOP_TOTAL_LENGTH {
+        let (pt, yaw): (Vec3, f32) = World3D::loop_pose_at(sample_s, 0.0);
+        let (_, u_lat): (f32, f32) = World3D::loop_lateral_offset(pt.get_x(), pt.get_z());
+        assert!(
+            u_lat.abs() < 0.05,
+            "loop centerline at s={sample_s} drifted from radius (u={u_lat})"
+        );
+        let probe_tr: Transform3D = Transform3D::new(pt, yaw, Vec3::splat(1.1));
+        assert!(
+            world
+                .mesh_oriented_box_collision(probe_tr.to_oriented_box(car_local), Some(car_idx))
+                .is_none(),
+            "loop centerline obstructed at s={sample_s} pos=({}, {})",
+            pt.get_x(),
+            pt.get_z()
+        );
+        sample_s += 4.0;
+    }
+    let east_approach: Transform3D =
+        Transform3D::new(Vec3::new(132.0, 0.0, 12.0), -FRAC_PI_2, Vec3::splat(1.1));
+    assert!(world.teleport_object(car_idx, east_approach));
+    let actions: ActionMap = ActionMap::default();
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..24_usize {
+        world.step_simulation(0.08, &forward_input, &actions);
+        let live_tr: Transform3D = world.get_objects()[car_idx].get_transform();
+        assert!(
+            live_tr.get_position().get_x() < CITY_EAST_OCEAN_MIN_X,
+            "car drove past East Coastal Seawall into ocean bay (x={})",
+            live_tr.get_position().get_x()
+        );
+        assert!(
+            world
+                .mesh_oriented_box_collision(live_tr.to_oriented_box(car_local), Some(car_idx))
+                .is_none(),
+            "car penetrated East Coastal Seawall"
+        );
+    }
+    let idle_input: InputState = InputState::new();
+    let ai_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "ai_traffic_2")
+        .unwrap();
+    let mut max_step_jump: f32 = 0.0;
+    let mut total_dist: f32 = 0.0;
+    let mut prev_pos: Vec3 = world.get_objects()[ai_idx].get_transform().get_position();
+    for _ in 0..800_usize {
+        world.step_simulation(0.1, &idle_input, &actions);
+        let cur_pos: Vec3 = world.get_objects()[ai_idx].get_transform().get_position();
+        let step_d: f32 = cur_pos.sub(prev_pos).length();
+        max_step_jump = max_step_jump.max(step_d);
+        total_dist += step_d;
+        prev_pos = cur_pos;
+    }
+    assert_eq!(
+        world.get_objects()[ai_idx].get_teleport_epoch(),
+        0,
+        "closed-loop AI traffic must never teleport or respawn"
+    );
+    assert!(
+        max_step_jump < 2.5,
+        "closed-loop AI traffic jumped discontinuously ({max_step_jump}m)"
+    );
+    assert!(
+        total_dist > CITY_LOOP_TOTAL_LENGTH,
+        "closed-loop AI traffic must travel more than one full 962m lap continuously (traveled {total_dist}m)"
     );
 }

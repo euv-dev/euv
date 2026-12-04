@@ -4406,3 +4406,34 @@ fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close(
     assert!(active_webview_sheet_target().is_none());
     assert!(last_webview_sheet_frame().is_none());
 }
+
+#[test]
+fn game3d_vehicle_toggle_switches_aventador_and_shelby_cobra() {
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 0);
+    let aventador_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: FrameStats = scroll_and_click_label(&mut app, "Shelby Cobra");
+    assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 1);
+    let shelby_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_ne!(
+        aventador_frame.get_frame_hash(),
+        shelby_frame.get_frame_hash()
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('v'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('v'), Modifiers::default(), false),
+    ));
+    assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 0);
+}

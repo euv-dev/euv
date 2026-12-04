@@ -2795,13 +2795,12 @@ fn web_execute_gl2_scene_pass(
                     unsafe { from_raw_parts(boat_verts.as_ptr().cast::<u8>(), byte_len) };
                 // SAFETY: `raw` remains valid during synchronous `bufferSubData`.
                 let view: Uint8Array = unsafe { Uint8Array::view(raw) };
-                gl.enable(WebGl2RenderingContext::BLEND);
-                gl.blend_func_separate(
-                    WebGl2RenderingContext::SRC_ALPHA,
-                    WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
-                    WebGl2RenderingContext::ONE,
-                    WebGl2RenderingContext::ONE_MINUS_SRC_ALPHA,
-                );
+                gl.disable(WebGl2RenderingContext::BLEND);
+                gl.depth_mask(true);
+                gl.clear_depth(1.0);
+                gl.clear(WebGl2RenderingContext::DEPTH_BUFFER_BIT);
+                gl.enable(WebGl2RenderingContext::DEPTH_TEST);
+                gl.depth_func(WebGl2RenderingContext::LESS);
                 gl.use_program(Some(&scene.boat_program));
                 gl.bind_vertex_array(Some(&scene.boat_vao));
                 gl.bind_buffer(WebGl2RenderingContext::ARRAY_BUFFER, Some(&scene.boat_vbo));
@@ -2825,6 +2824,8 @@ fn web_execute_gl2_scene_pass(
                     boat_verts.len() as i32,
                 );
                 gl.bind_vertex_array(None);
+                gl.disable(WebGl2RenderingContext::DEPTH_TEST);
+                gl.depth_mask(false);
             }
         }
         DirectGpuScenePass::World3d(world) => {

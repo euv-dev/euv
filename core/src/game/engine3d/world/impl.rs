@@ -988,6 +988,8 @@ impl Default for World3D {
             dynamic_tris_scratch: Vec::new(),
             chunk_size: 64.0,
             player_vehicle_index: None,
+            hero_vehicle_style: HeroVehicleStyle::AventadorV12,
+            hero_vehicle_meshes: [None, None],
             imported_model_count: 0,
             camera_mode: 0,
             camera_orbit_rad: 0.4,
@@ -2118,30 +2120,248 @@ impl World3D {
         *player_vehicle_index
     }
 
-    /// Builds a GTA-inspired open-world neon downtown city with reflective wet asphalt, glass towers, and a drivable sports car.
+    /// Evaluates the closed-loop coastal circuit spine distance `d_spine` and signed lateral offset `road_u = d_spine - CITY_LOOP_RADIUS` for any horizontal world coordinate `(world_x, world_z)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - World-space X coordinate in meters.
+    /// - `f32` - World-space Z coordinate in meters.
     ///
     /// # Returns
     ///
-    /// - `Self` - Populated open-world 3D city ready for real-time PBR + Ray Tracing.
+    /// - `(f32, f32)` - `(d_spine, road_u)` in meters matching the GPU road/puddle/coastal-bay shader contract.
+    #[must_use]
+    pub fn loop_lateral_offset(world_x: f32, world_z: f32) -> (f32, f32) {
+        let spine_z: f32 = world_z.clamp(-CITY_LOOP_STRAIGHT_HALF_Z, CITY_LOOP_STRAIGHT_HALF_Z);
+        let dx: f32 = world_x - CITY_LOOP_CENTER_X;
+        let dz: f32 = world_z - spine_z;
+        let d_spine: f32 = dx.hypot(dz);
+        (d_spine, d_spine - CITY_LOOP_RADIUS)
+    }
+
+    /// Evaluates the world-space position and clockwise tangent yaw in radians along the 962m closed-loop stadium circuit at continuous arc-length `arc_s` and signed lateral lane offset `lateral_u`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Continuous arc-length along the loop centerline in meters (wrapped modulo `CITY_LOOP_TOTAL_LENGTH`).
+    /// - `f32` - Signed lateral offset from centerline in meters (`+` outward, `-` inward toward Inner Landmark Island).
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, f32)` - `(world_position, clockwise_yaw_rad)` where car forward is `(-sin(yaw), 0, -cos(yaw))`.
+    #[must_use]
+    pub fn loop_pose_at(arc_s: f32, lateral_u: f32) -> (Vec3, f32) {
+        let straight_len: f32 = 2.0 * CITY_LOOP_STRAIGHT_HALF_Z;
+        let arc_len: f32 = PI * CITY_LOOP_RADIUS;
+        let s: f32 = arc_s.rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+        if s < straight_len {
+            let world_x: f32 = -lateral_u;
+            let world_z: f32 = CITY_LOOP_STRAIGHT_HALF_Z - s;
+            (Vec3::new(world_x, 0.0, world_z), 0.0)
+        } else if s < straight_len + arc_len {
+            let alpha: f32 = (s - straight_len) / CITY_LOOP_RADIUS;
+            let radius: f32 = CITY_LOOP_RADIUS + lateral_u;
+            let (sin_a, cos_a): (f32, f32) = alpha.sin_cos();
+            let world_x: f32 = CITY_LOOP_CENTER_X - radius * cos_a;
+            let world_z: f32 = -CITY_LOOP_STRAIGHT_HALF_Z - radius * sin_a;
+            (Vec3::new(world_x, 0.0, world_z), -alpha)
+        } else if s < 2.0 * straight_len + arc_len {
+            let east_s: f32 = s - (straight_len + arc_len);
+            let world_x: f32 = CITY_LOOP_CENTER_X * 2.0 + lateral_u;
+            let world_z: f32 = -CITY_LOOP_STRAIGHT_HALF_Z + east_s;
+            (Vec3::new(world_x, 0.0, world_z), PI)
+        } else {
+            let beta: f32 = (s - (2.0 * straight_len + arc_len)) / CITY_LOOP_RADIUS;
+            let radius: f32 = CITY_LOOP_RADIUS + lateral_u;
+            let (sin_b, cos_b): (f32, f32) = beta.sin_cos();
+            let world_x: f32 = CITY_LOOP_CENTER_X + radius * cos_b;
+            let world_z: f32 = CITY_LOOP_STRAIGHT_HALF_Z + radius * sin_b;
+            (Vec3::new(world_x, 0.0, world_z), PI - beta)
+        }
+    }
+
+    /// Returns the curated six-palette architectural facade PBR material library used across the metropolitan skyline.
+    ///
+    /// # Returns
+    ///
+    /// - `[PbrMaterial; 6]` - Six distinct architectural facade palettes with `SurfaceDetailMode::ArchitecturalFacade`.
+    #[must_use]
+    fn curated_skyline_palettes() -> [PbrMaterial; 6] {
+        [
+            PbrMaterial::pbr(Color::hex(0x9E8C73), 0.24, 0.36, 0.38)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x163C6B), 0.78, 0.12, 0.76)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x141D2D), 0.86, 0.10, 0.82)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x7B4232), 0.20, 0.42, 0.32)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x0E4B47), 0.74, 0.14, 0.72)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            PbrMaterial::pbr(Color::hex(0x64748B), 0.82, 0.18, 0.70)
+                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+        ]
+    }
+
+    /// Registers all six distinct sculpted architectural building archetype meshes in `World3D::mesh_library`.
+    ///
+    /// # Returns
+    ///
+    /// - `[usize; 6]` - Registered mesh indices `[art_deco, chamfered, twisted, cantilever, cylinder, boutique]`.
+    fn register_building_archetypes(&mut self) -> [usize; 6] {
+        let base_mat: PbrMaterial = PbrMaterial::default();
+        let art_deco: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_art_deco_tower(CITY_MESH_ART_DECO, base_mat),
+        ));
+        let chamfered: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_chamfered_glass_tower(CITY_MESH_CHAMFERED, base_mat),
+        ));
+        let twisted: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_twisted_spire_tower(CITY_MESH_TWISTED, base_mat),
+        ));
+        let cantilever: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_cantilever_tech_tower(CITY_MESH_CANTILEVER, base_mat),
+        ));
+        let cylinder: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_cylindrical_landmark(CITY_MESH_CYLINDER, base_mat),
+        ));
+        let boutique: usize = self.register_mesh(MeshLodChain::from_mesh(
+            Mesh3D::building_boutique_podium_block(CITY_MESH_BOUTIQUE, base_mat),
+        ));
+        [art_deco, chamfered, twisted, cantilever, cylinder, boutique]
+    }
+
+    /// Returns the signature metallic clearcoat paint material for a given `HeroVehicleStyle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `HeroVehicleStyle` - Target hero supercar bodywork style.
+    ///
+    /// # Returns
+    ///
+    /// - `PbrMaterial` - Signature body clearcoat PBR material.
+    #[must_use]
+    pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
+        match style {
+            HeroVehicleStyle::AventadorV12 => {
+                PbrMaterial::pbr(Color::hex(0xFF4500), 0.30, 0.12, 0.42)
+            }
+            HeroVehicleStyle::ShelbyCobra => {
+                PbrMaterial::pbr(Color::hex(0x0A3EC2), 0.30, 0.12, 0.40)
+            }
+        }
+    }
+
+    /// Switches the active hero supercar live between `HeroVehicleStyle::AventadorV12` and `HeroVehicleStyle::ShelbyCobra`, seamlessly preserving live position, yaw, headlights, taillights, and solid collision OBB without reallocating or rebuilding static geometry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `HeroVehicleStyle` - Target hero vehicle bodywork archetype.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active hero vehicle mesh was updated.
+    pub fn set_hero_vehicle_style(&mut self, style: HeroVehicleStyle) -> bool {
+        let Some(car_idx) = self.vehicle_index() else {
+            self.set_hero_vehicle_style_raw(style);
+            return false;
+        };
+        let slot_idx: usize = match style {
+            HeroVehicleStyle::AventadorV12 => 0,
+            HeroVehicleStyle::ShelbyCobra => 1,
+        };
+        let cached_entry: Option<(usize, PbrMaterial)> = {
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = self;
+            hero_vehicle_meshes[slot_idx]
+        };
+        let (target_mesh_id, target_mat): (usize, PbrMaterial) = if let Some(pair) = cached_entry {
+            pair
+        } else {
+            let sig_mat: PbrMaterial = Self::hero_vehicle_material(style);
+            let built_mesh: Mesh3D = match style {
+                HeroVehicleStyle::AventadorV12 => {
+                    Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, sig_mat)
+                }
+                HeroVehicleStyle::ShelbyCobra => Mesh3D::shelby_cobra(CITY_MESH_SHELBY, sig_mat),
+            };
+            let new_mesh_id: usize = self.register_mesh(MeshLodChain::single_level(built_mesh));
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = self;
+            hero_vehicle_meshes[slot_idx] = Some((new_mesh_id, sig_mat));
+            (new_mesh_id, sig_mat)
+        };
+        let already_active: bool = self.get_hero_vehicle_style() == style
+            && self
+                .get_objects()
+                .get(car_idx)
+                .is_some_and(|obj: &SceneObject3D| obj.get_mesh_id() == target_mesh_id);
+        if already_active {
+            return false;
+        }
+        let new_local_bounds: AxisAlignedBox3D = self
+            .get_mesh_library()
+            .get(target_mesh_id)
+            .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            .map(Mesh3D::get_bounds)
+            .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.2), Vec3::splat(1.2)));
+        if let Some(car_obj) = self.get_mut_objects().get_mut(car_idx) {
+            let live_tr: Transform3D = car_obj.get_transform();
+            car_obj.set_mesh_id(target_mesh_id);
+            car_obj.set_material(target_mat);
+            car_obj.set_world_bounds(live_tr.transform_bounds(new_local_bounds));
+        }
+        self.set_hero_vehicle_style_raw(style);
+        self.set_dynamic_topology_dirty(true);
+        self.set_dynamic_bvh_dirty(true);
+        self.sync_dynamic_ray_instances();
+        self.bump_world_revision();
+        true
+    }
+
+    /// Updates the stored `hero_vehicle_style` enum tag cleanly via Lombok setter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `HeroVehicleStyle` - New active hero vehicle style.
+    fn set_hero_vehicle_style_raw(&mut self, style: HeroVehicleStyle) {
+        let Self {
+            hero_vehicle_style, ..
+        } = self;
+        *hero_vehicle_style = style;
+    }
+
+    /// Builds a coastal closed-loop 962m metropolitan open-world circuit featuring six sculpted architectural building archetypes, an inner landmark skyline island, an open sunlit eastern ocean waterfront promenade, continuous zero-teleport AI traffic, and selectable Aventador SVJ / Shelby GT500 Cobra hero supercars.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated open-world 3D coastal city ready for real-time PBR + Ray Tracing.
     #[must_use]
     pub fn create_open_world_city() -> Self {
         let mut world: Self = Self::default();
-        let island_w: f32 = CITY_ISLAND_HALF_X * 2.0;
-        let island_d: f32 = CITY_ISLAND_Z_MAX - CITY_ISLAND_Z_MIN;
-        let island_z_center: f32 = (CITY_ISLAND_Z_MIN + CITY_ISLAND_Z_MAX) * 0.5;
+        let ground_w: f32 = CITY_GROUND_X_MAX - CITY_GROUND_X_MIN;
+        let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
+        let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
+        let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
         let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0E131C), 0.08, 0.24, 0.62)
             .with_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::ground_plane(
-            "wet_asphalt_boulevard",
-            island_w,
-            island_d,
+            CITY_GROUND_MESH_NAME,
+            ground_w,
+            ground_d,
             24,
             asphalt_mat,
         )));
         let _: usize = world.spawn_object(
-            "city_ground",
+            CITY_GROUND_OBJ_NAME,
             road_mesh,
-            Transform3D::new(Vec3::new(0.0, 0.0, island_z_center), 0.0, Vec3::splat(1.0)),
+            Transform3D::new(Vec3::new(ground_cx, 0.0, ground_cz), 0.0, Vec3::splat(1.0)),
             asphalt_mat,
             false,
         );
@@ -2151,8 +2371,8 @@ impl World3D {
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
                 CITY_OCEAN_MESH_NAME,
                 CITY_OCEAN_SPAN_M,
-                CITY_ISLAND_HALF_X,
-                island_d * 0.5,
+                ground_w * 0.5,
+                ground_d * 0.5,
                 24,
                 ocean_mat,
             )));
@@ -2160,7 +2380,7 @@ impl World3D {
             CITY_OCEAN_MESH_NAME,
             ocean_mesh,
             Transform3D::new(
-                Vec3::new(0.0, CITY_OCEAN_SURFACE_Y, island_z_center),
+                Vec3::new(ground_cx, CITY_OCEAN_SURFACE_Y, ground_cz),
                 0.0,
                 Vec3::splat(1.0),
             ),
@@ -2169,7 +2389,7 @@ impl World3D {
         );
         let stud_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFBBF24), 0.90);
         let stud_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "lane_stripe",
+            CITY_LANE_STUD_MESH_NAME,
             0.10,
             0.018,
             0.16,
@@ -2181,7 +2401,7 @@ impl World3D {
                 &format!("stripe_{iz}"),
                 stud_mesh,
                 Transform3D::new(
-                    Vec3::new(0.0, 0.008, (iz as f32) * 12.0),
+                    Vec3::new(0.0, 0.008, (iz as f32) * 14.0),
                     0.0,
                     Vec3::splat(1.0),
                 ),
@@ -2189,8 +2409,8 @@ impl World3D {
                 false,
             );
         }
-        let tower_unit: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "city_skyscraper",
+        let unit_box: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+            CITY_UNIT_BOX_MESH_NAME,
             1.0,
             1.0,
             1.0,
@@ -2198,127 +2418,181 @@ impl World3D {
             PbrMaterial::default(),
         )));
         let neon_unit: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
-            "neon_sign",
+            CITY_NEON_SIGN_MESH_NAME,
             1.0,
             1.0,
             1.0,
             true,
             PbrMaterial::neon(Color::hex(0x38BDF8), 1.8),
         )));
-        let tower_palettes: [PbrMaterial; 4] = [
-            PbrMaterial::pbr(Color::hex(0x1E293B), 0.72, 0.16, 0.65)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x334155), 0.55, 0.24, 0.45)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x0F172A), 0.85, 0.10, 0.78)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x475569), 0.40, 0.35, 0.35)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        ];
+        let archetypes: [usize; 6] = world.register_building_archetypes();
+        let palettes: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_colors: [Color; 4] = [
             Color::hex(0x38BDF8),
             Color::hex(0xF43F5E),
             Color::hex(0xA855F7),
             Color::hex(0x34D399),
         ];
+        let west_pattern: [(usize, f32, f32, f32); 9] = [
+            (0, 46.0, 11.2, 12.0),
+            (5, 20.0, 11.6, 12.4),
+            (1, 38.0, 11.0, 11.8),
+            (3, 34.0, 10.6, 11.8),
+            (4, 48.0, 11.4, 11.4),
+            (5, 22.0, 11.4, 12.2),
+            (2, 54.0, 11.2, 11.2),
+            (1, 40.0, 10.8, 12.0),
+            (0, 44.0, 11.0, 11.6),
+        ];
         let mut idx_counter: usize = 0;
         for side in [-1.0_f32, 1.0_f32] {
-            for row in -4..=4 {
-                let pos_z: f32 = (row as f32) * 20.0 - 12.0;
-                let pos_x: f32 = side * (19.0 + ((idx_counter % 3) as f32) * 3.0);
-                let height_val: f32 = 16.0 + ((idx_counter * 7) % 5) as f32 * 8.5;
-                let width_val: f32 = 9.0 + ((idx_counter % 2) as f32) * 3.0;
-                let mat: PbrMaterial = tower_palettes[idx_counter % tower_palettes.len()];
+            for (row_i, row_z_idx) in (-4..=4_i32).enumerate() {
+                let (base_arch, base_h, width_val, depth_val): (usize, f32, f32, f32) =
+                    west_pattern[(row_i + if side > 0.0 { 2 } else { 0 }) % west_pattern.len()];
+                let pos_z: f32 = (row_z_idx as f32) * 28.0 - 4.0;
+                let pos_x: f32 = side * (22.0 + ((idx_counter % 3) as f32) * 1.1);
+                let height_val: f32 = if side > 0.0 && base_arch != 5 {
+                    base_h + 4.0
+                } else {
+                    base_h
+                };
+                let mat: PbrMaterial = palettes[(idx_counter * 5 + row_i) % palettes.len()];
                 let _: usize = world.spawn_object(
                     &format!("tower_{idx_counter}"),
-                    tower_unit,
+                    archetypes[base_arch],
                     Transform3D::new(
                         Vec3::new(pos_x, 0.0, pos_z),
                         0.0,
-                        Vec3::new(width_val, height_val, 11.0),
+                        Vec3::new(width_val, height_val, depth_val),
                     ),
                     mat,
                     true,
                 );
-                let neon_mat: PbrMaterial =
-                    PbrMaterial::neon(neon_colors[idx_counter % neon_colors.len()], 1.9);
-                let _: usize = world.spawn_object(
-                    &format!("crown_{idx_counter}"),
-                    neon_unit,
-                    Transform3D::new(
-                        Vec3::new(
-                            pos_x - side * (width_val * 0.5 + 0.28),
-                            height_val * 0.72,
-                            pos_z,
-                        ),
-                        0.0,
-                        Vec3::new(0.36, 1.4, 8.2),
-                    ),
-                    neon_mat,
-                    true,
-                );
-                if idx_counter.is_multiple_of(2) {
-                    let awning_mat: PbrMaterial =
-                        PbrMaterial::pbr(Color::hex(0x111827), 0.72, 0.22, 0.45);
-                    let _: usize = world.spawn_object(
-                        &format!("awning_{idx_counter}"),
-                        tower_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.68), 3.45, pos_z),
-                            0.0,
-                            Vec3::new(1.35, 0.28, 9.6),
-                        ),
-                        awning_mat,
-                        true,
-                    );
-                    let sign_mat: PbrMaterial =
-                        PbrMaterial::neon(neon_colors[(idx_counter + 1) % neon_colors.len()], 2.4);
-                    let _: usize = world.spawn_object(
-                        &format!("blade_sign_{idx_counter}"),
-                        neon_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.72), 7.2, pos_z + 2.4),
-                            0.0,
-                            Vec3::new(0.24, 5.2, 1.35),
-                        ),
-                        sign_mat,
-                        true,
-                    );
-                }
-                if height_val >= 28.0 {
-                    let spire_mat: PbrMaterial =
-                        PbrMaterial::pbr(Color::hex(0x1E293B), 0.85, 0.14, 0.75);
-                    let _: usize = world.spawn_object(
-                        &format!("penthouse_{idx_counter}"),
-                        tower_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x, height_val, pos_z),
-                            0.0,
-                            Vec3::new(width_val * 0.52, 4.2, 5.8),
-                        ),
-                        spire_mat,
-                        true,
-                    );
-                    let _: usize = world.spawn_object(
-                        &format!("spire_{idx_counter}"),
-                        neon_unit,
-                        Transform3D::new(
-                            Vec3::new(pos_x, height_val + 4.2, pos_z),
-                            0.0,
-                            Vec3::new(0.45, 7.5, 0.45),
-                        ),
-                        neon_mat,
-                        true,
-                    );
-                }
                 idx_counter += 1;
             }
         }
-        let palm_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::palm_tree(
+        let inner_spine_specs: [(f32, f32, f32, f32, f32, usize, usize); 19] = [
+            (64.0, -158.0, 14.0, 56.0, 14.0, 4, 1),
+            (64.0, -116.0, 14.5, 68.0, 14.5, 0, 0),
+            (54.0, -76.0, 13.0, 62.0, 13.0, 2, 2),
+            (76.0, -76.0, 13.0, 52.0, 13.0, 1, 4),
+            (64.0, -34.0, 15.0, 74.0, 15.0, 2, 5),
+            (52.0, 10.0, 13.5, 58.0, 13.5, 3, 3),
+            (78.0, 12.0, 13.5, 64.0, 13.5, 4, 1),
+            (64.0, 56.0, 14.5, 70.0, 14.5, 0, 0),
+            (54.0, 98.0, 13.0, 54.0, 13.0, 1, 2),
+            (76.0, 100.0, 13.0, 48.0, 13.0, 3, 4),
+            (64.0, 156.0, 14.0, 58.0, 14.0, 4, 5),
+            (103.5, -112.0, 11.4, 34.0, 12.4, 5, 0),
+            (103.5, -78.0, 11.6, 48.0, 11.6, 4, 4),
+            (103.5, -44.0, 11.4, 24.0, 12.2, 5, 3),
+            (103.5, -10.0, 11.8, 44.0, 12.0, 1, 1),
+            (103.5, 24.0, 11.4, 38.0, 12.0, 3, 5),
+            (103.5, 58.0, 11.6, 22.0, 12.2, 5, 0),
+            (103.5, 92.0, 11.8, 46.0, 11.8, 0, 2),
+            (103.5, 124.0, 11.4, 40.0, 11.4, 2, 4),
+        ];
+        for (l_idx, &(lx, lz, lw, lh, ld, l_arch, l_pal)) in inner_spine_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("landmark_tower_{l_idx}"),
+                archetypes[l_arch],
+                Transform3D::new(Vec3::new(lx, 0.0, lz), 0.0, Vec3::new(lw, lh, ld)),
+                palettes[l_pal],
+                true,
+            );
+        }
+        let skyline_specs: [(f32, f32, f32, f32, usize, usize); 6] = [
+            (-46.0, -96.0, 13.0, 56.0, 0, 2),
+            (-46.0, -64.0, 12.5, 66.0, 2, 1),
+            (-46.0, -32.0, 13.0, 52.0, 4, 4),
+            (-46.0, 4.0, 12.5, 62.0, 1, 5),
+            (-46.0, 40.0, 12.5, 50.0, 3, 3),
+            (-46.0, 76.0, 13.0, 58.0, 0, 0),
+        ];
+        for (sky_idx, &(sx, sz, sw, sh, s_arch, s_pal)) in skyline_specs.iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
+                archetypes[s_arch],
+                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 13.0)),
+                palettes[s_pal],
+                true,
+            );
+        }
+        let mut rim_serial: usize = 0;
+        let rim_angles_deg: [f32; 7] = [44.0, 64.0, 84.0, 104.0, 124.0, 144.0, 164.0];
+        for (turn_idx, &turn_sign_z) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let center_z: f32 = turn_sign_z * CITY_LOOP_STRAIGHT_HALF_Z;
+            for (ang_i, &deg) in rim_angles_deg.iter().enumerate() {
+                let rad: f32 = deg.to_radians();
+                let (sin_a, cos_a): (f32, f32) = rad.sin_cos();
+                let ring_r: f32 = 94.0 + ((ang_i % 2) as f32) * 3.5;
+                let rx: f32 = CITY_LOOP_CENTER_X + ring_r * cos_a;
+                let rz: f32 = center_z + turn_sign_z * ring_r * sin_a;
+                let yaw_rim: f32 = if turn_sign_z < 0.0 {
+                    rad - FRAC_PI_2
+                } else {
+                    FRAC_PI_2 - rad
+                };
+                let arch_i: usize = (rim_serial + turn_idx * 2) % archetypes.len();
+                let height_m: f32 = if arch_i == 5 {
+                    24.0
+                } else {
+                    36.0 + ((rim_serial * 7) % 4) as f32 * 8.0
+                };
+                let _: usize = world.spawn_object(
+                    &format!("rim_tower_{rim_serial}"),
+                    archetypes[arch_i],
+                    Transform3D::new(
+                        Vec3::new(rx, 0.0, rz),
+                        yaw_rim,
+                        Vec3::new(11.5, height_m, 11.5),
+                    ),
+                    palettes[(rim_serial + 1) % palettes.len()],
+                    true,
+                );
+                rim_serial += 1;
+            }
+        }
+        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x475569), 0.14, 0.56, 0.22);
+        let mut wall_serial: usize = 0;
+        let _: usize = world.spawn_object(
+            &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
+            unit_box,
+            Transform3D::new(
+                Vec3::new(142.8, 0.0, 0.0),
+                0.0,
+                Vec3::new(2.4, 1.15, CITY_LOOP_STRAIGHT_HALF_Z * 2.0 + 4.0),
+            ),
+            seawall_mat,
+            true,
+        );
+        wall_serial += 1;
+        for &turn_sign_z in [-1.0_f32, 1.0_f32].iter() {
+            let center_z: f32 = turn_sign_z * CITY_LOOP_STRAIGHT_HALF_Z;
+            let seg_count: usize = 10;
+            for seg_i in 0..seg_count {
+                let deg: f32 = 3.0 + (seg_i as f32) * 6.0;
+                let rad: f32 = deg.to_radians();
+                let (sin_a, cos_a): (f32, f32) = rad.sin_cos();
+                let wall_r: f32 = 79.0;
+                let wx: f32 = CITY_LOOP_CENTER_X + wall_r * cos_a;
+                let wz: f32 = center_z + turn_sign_z * wall_r * sin_a;
+                let wall_yaw: f32 = if turn_sign_z < 0.0 { rad } else { -rad };
+                let _: usize = world.spawn_object(
+                    &format!("{CITY_SEAWALL_MESH_NAME}_{wall_serial}"),
+                    unit_box,
+                    Transform3D::new(Vec3::new(wx, 0.0, wz), wall_yaw, Vec3::new(2.2, 1.15, 10.6)),
+                    seawall_mat,
+                    true,
+                );
+                wall_serial += 1;
+            }
+        }
+        let palm_mesh: usize = world.register_mesh(MeshLodChain::single_level(Mesh3D::palm_tree(
             CITY_PALM_MESH_NAME,
         )));
         let palm_bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4E392B), 0.88);
-        let palm_z_positions: [f32; 6] = [1.0, -15.0, -31.0, -47.0, -63.0, -79.0];
+        let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
             for side_idx in 0..2usize {
                 let side_sign: f32 = if side_idx == 0 { -1.0 } else { 1.0 };
@@ -2330,7 +2604,7 @@ impl World3D {
                     &format!("palm_{palm_row}_{side_idx}"),
                     palm_mesh,
                     Transform3D::new(
-                        Vec3::new(side_sign * 11.6, 0.0, palm_z + (side_idx as f32) * 2.5),
+                        Vec3::new(side_sign * 12.0, 0.0, palm_z),
                         yaw_palm,
                         Vec3::splat(scale_palm),
                     ),
@@ -2339,52 +2613,29 @@ impl World3D {
                 );
             }
         }
-        let skyline_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0B1120), 0.65, 0.22, 0.48)
-            .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
-        let skyline_specs: [(f32, f32, f32, f32); 6] = [
-            (-40.0, -96.0, 12.0, 52.0),
-            (-40.0, -72.0, 12.0, 62.0),
-            (40.0, -72.0, 12.0, 60.0),
-            (40.0, -96.0, 12.0, 54.0),
-            (-40.0, -46.0, 12.0, 48.0),
-            (40.0, -46.0, 12.0, 50.0),
-        ];
-        for (sky_idx, &(sx, sz, sw, sh)) in skyline_specs.iter().enumerate() {
+        for coast_i in 0..10usize {
+            let cz: f32 = -124.0 + (coast_i as f32) * 27.5;
+            let yaw_p: f32 = (coast_i as f32) * 0.72 + 1.2;
+            let scale_p: f32 = 0.96 + (coast_i % 3) as f32 * 0.07;
             let _: usize = world.spawn_object(
-                &format!("{CITY_SKYLINE_MESH_NAME}_{sky_idx}"),
-                tower_unit,
-                Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 12.0)),
-                skyline_mat,
-                true,
-            );
-        }
-        let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x334155), 0.14, 0.62, 0.18);
-        let seawall_specs: [(f32, f32, f32, f32); 4] = [
-            (0.0, CITY_ISLAND_Z_MIN + 0.75, island_w, 1.5),
-            (0.0, CITY_ISLAND_Z_MAX - 0.75, island_w, 1.5),
-            (-CITY_ISLAND_HALF_X + 0.75, island_z_center, 1.5, island_d),
-            (CITY_ISLAND_HALF_X - 0.75, island_z_center, 1.5, island_d),
-        ];
-        for (wall_idx, &(wx, wz, ww, wd)) in seawall_specs.iter().enumerate() {
-            let _: usize = world.spawn_object(
-                &format!("{CITY_SEAWALL_MESH_NAME}_{wall_idx}"),
-                tower_unit,
-                Transform3D::new(Vec3::new(wx, -1.25, wz), 0.0, Vec3::new(ww, 1.51, wd)),
-                seawall_mat,
+                &format!("waterfront_palm_{coast_i}"),
+                palm_mesh,
+                Transform3D::new(Vec3::new(139.8, 0.0, cz), yaw_p, Vec3::splat(scale_p)),
+                palm_bark_mat,
                 true,
             );
         }
         let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0F172A), 0.82, 0.18, 0.60);
-        for (arch_idx, &arch_z) in [-22.0_f32, -58.0_f32, -92.0_f32].iter().enumerate() {
+        for (arch_idx, &arch_z) in [-36.0_f32, -80.0_f32, 48.0_f32].iter().enumerate() {
             let arch_neon: PbrMaterial =
                 PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
             let _: usize = world.spawn_object(
                 &format!("arch_beam_{arch_idx}"),
-                tower_unit,
+                unit_box,
                 Transform3D::new(
                     Vec3::new(0.0, 13.4, arch_z),
                     0.0,
-                    Vec3::new(22.4, 0.58, 0.72),
+                    Vec3::new(23.0, 0.58, 0.72),
                 ),
                 arch_frame_mat,
                 true,
@@ -2395,7 +2646,7 @@ impl World3D {
                 Transform3D::new(
                     Vec3::new(0.0, 13.08, arch_z),
                     0.0,
-                    Vec3::new(20.6, 0.24, 0.34),
+                    Vec3::new(21.2, 0.24, 0.34),
                 ),
                 arch_neon,
                 true,
@@ -2403,9 +2654,9 @@ impl World3D {
             for side in [-1.0_f32, 1.0_f32] {
                 let _: usize = world.spawn_object(
                     &format!("arch_pillar_{arch_idx}_{}", if side < 0.0 { 0 } else { 1 }),
-                    tower_unit,
+                    unit_box,
                     Transform3D::new(
-                        Vec3::new(side * 10.9, 0.0, arch_z),
+                        Vec3::new(side * 11.2, 0.0, arch_z),
                         0.0,
                         Vec3::new(0.58, 13.4, 0.68),
                     ),
@@ -2414,37 +2665,58 @@ impl World3D {
                 );
             }
         }
-        let car_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xDC143C), 0.86, 0.11, 0.76);
-        let car_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::sports_car(
-            "hero_gt", car_mat,
-        )));
+        let aventador_mat: PbrMaterial =
+            Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
+        let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
+        let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            Mesh3D::aventador_svj(CITY_MESH_AVENTADOR, aventador_mat),
+        ));
+        let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
+            Mesh3D::shelby_cobra(CITY_MESH_SHELBY, shelby_mat),
+        ));
+        {
+            let Self {
+                hero_vehicle_meshes,
+                ..
+            } = &mut world;
+            hero_vehicle_meshes[0] = Some((aventador_mesh, aventador_mat));
+            hero_vehicle_meshes[1] = Some((shelby_mesh, shelby_mat));
+        }
         let car_idx: usize = world.spawn_object(
-            "player_gt_car",
-            car_mesh,
-            Transform3D::new(Vec3::new(0.0, 0.0, 6.0), 0.0, Vec3::splat(1.1)),
-            car_mat,
+            CITY_OBJ_PLAYER_CAR,
+            aventador_mesh,
+            Transform3D::new(Vec3::new(0.0, 0.0, 0.0), 0.0, Vec3::splat(1.1)),
+            aventador_mat,
             true,
         );
         let _: bool = world.set_object_dynamic(car_idx, true);
         world.set_player_vehicle_index(Some(car_idx));
         let _: usize = world.add_point_light(PointLight3D::new(
-            Vec3::new(0.0, 0.95, 9.2),
+            Vec3::new(0.0, 0.95, 2.9),
             Color::hex(0xFF1744),
             1.85,
             8.5,
         ));
-        let traffic_specs: [(f32, f32, f32, f32, Color); 4] = [
-            (-5.6, -16.0, PI, 11.5, Color::hex(0x38BDF8)),
-            (-5.6, -56.0, PI, 10.0, Color::hex(0xA855F7)),
-            (5.6, -24.0, 0.0, -13.0, Color::hex(0x34D399)),
-            (5.6, -68.0, 0.0, -11.0, Color::hex(0xF59E0B)),
+        let traffic_specs: [(f32, f32, f32, usize, Color); 4] = [
+            (156.0, 5.6, -11.5, shelby_mesh, Color::hex(0x38BDF8)),
+            (620.0, 5.6, -11.5, aventador_mesh, Color::hex(0xA855F7)),
+            (164.0, -5.6, 13.0, aventador_mesh, Color::hex(0x22C55E)),
+            (645.0, -5.6, 13.0, shelby_mesh, Color::hex(0xF59E0B)),
         ];
-        for (t_idx, &(tx, tz, tyaw, tvel, tcol)) in traffic_specs.iter().enumerate() {
-            let tmat: PbrMaterial = PbrMaterial::pbr(tcol, 0.86, 0.14, 0.74);
+        for (t_idx, &(start_s, lane_u, speed_mps, t_mesh, t_col)) in
+            traffic_specs.iter().enumerate()
+        {
+            let (t_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(start_s, lane_u);
+            let face_yaw: f32 = if speed_mps >= 0.0 {
+                base_yaw
+            } else {
+                base_yaw + PI
+            };
+            let tmat: PbrMaterial = PbrMaterial::pbr(t_col, 0.84, 0.13, 0.76);
             let obj_id: usize = world.spawn_object(
                 &format!("ai_traffic_{t_idx}"),
-                car_mesh,
-                Transform3D::new(Vec3::new(tx, 0.0, tz), tyaw, Vec3::splat(1.04)),
+                t_mesh,
+                Transform3D::new(t_pos, face_yaw, Vec3::splat(1.04)),
                 tmat,
                 true,
             );
@@ -2452,7 +2724,7 @@ impl World3D {
             let Self {
                 traffic_vehicles, ..
             } = &mut world;
-            traffic_vehicles.push((obj_id, tvel, -94.0, 68.0));
+            traffic_vehicles.push((obj_id, start_s, lane_u, speed_mps));
         }
         let lamp_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
@@ -2460,15 +2732,16 @@ impl World3D {
             Color::hex(0xA855F7),
             Color::hex(0x34D399),
         ];
+        let lamp_z_rows: [f32; 4] = [-62.0, -26.0, 18.0, 66.0];
         for lamp_idx in 0..8usize {
             let side: f32 = if lamp_idx % 2 == 0 { -1.0 } else { 1.0 };
-            let z_pos: f32 = -42.0 + ((lamp_idx / 2) as f32) * 24.0;
+            let z_pos: f32 = lamp_z_rows[lamp_idx / 2];
             let lamp_color: Color = lamp_palette[lamp_idx % lamp_palette.len()];
             let _: usize = world.spawn_object(
                 &format!("lamp_pole_{lamp_idx}"),
-                tower_unit,
+                unit_box,
                 Transform3D::new(
-                    Vec3::new(side * 10.35, 0.0, z_pos),
+                    Vec3::new(side * 10.65, 0.0, z_pos),
                     0.0,
                     Vec3::new(0.20, 6.2, 0.20),
                 ),
@@ -2479,7 +2752,7 @@ impl World3D {
                 &format!("lamp_head_{lamp_idx}"),
                 neon_unit,
                 Transform3D::new(
-                    Vec3::new(side * 9.85, 6.2, z_pos),
+                    Vec3::new(side * 10.15, 6.2, z_pos),
                     0.0,
                     Vec3::new(1.1, 0.18, 0.28),
                 ),
@@ -2487,14 +2760,14 @@ impl World3D {
                 true,
             );
             let _: usize = world.add_point_light(PointLight3D::new(
-                Vec3::new(side * 9.5, 6.2, z_pos),
+                Vec3::new(side * 9.8, 6.2, z_pos),
                 lamp_color,
                 2.35,
                 16.5,
             ));
         }
         let _: usize = world.add_spot_light(SpotLight3D::new(
-            Vec3::new(-0.85, 0.95, 3.8),
+            Vec3::new(-0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
             Color::hex(0xFEF3C7),
             2.8,
@@ -2502,7 +2775,7 @@ impl World3D {
             (14.0, 26.0),
         ));
         let _: usize = world.add_spot_light(SpotLight3D::new(
-            Vec3::new(0.85, 0.95, 3.8),
+            Vec3::new(0.85, 0.95, -2.2),
             Vec3::new(0.0, -0.14, -1.0),
             Color::hex(0xFEF3C7),
             2.8,
@@ -2510,12 +2783,12 @@ impl World3D {
             (14.0, 26.0),
         ));
         world.set_camera(Camera3D {
-            position: Vec3::new(0.0, 4.25, 15.8),
+            position: Vec3::new(0.0, 4.15, 9.2),
             yaw: -FRAC_PI_2,
-            pitch: -0.068,
+            pitch: -0.145,
             fov_deg: 60.0,
             near: 0.3,
-            far: 480.0,
+            far: 560.0,
         });
         world.ensure_bvh();
         world
@@ -2660,7 +2933,7 @@ impl World3D {
     pub fn create_dense_open_world_city(blocks_radius: i32) -> Self {
         let radius: i32 = blocks_radius.clamp(1, 5);
         let mut world: Self = Self::create_open_world_city();
-        let tower_mesh: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        let dense_occluder: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
             DENSE_TOWER_MESH_NAME,
             1.0,
             1.0,
@@ -2668,16 +2941,8 @@ impl World3D {
             true,
             PbrMaterial::default(),
         )));
-        let facades: [PbrMaterial; 4] = [
-            PbrMaterial::pbr(Color::hex(0x1E293B), 0.72, 0.16, 0.65)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x334155), 0.55, 0.24, 0.45)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x0F172A), 0.85, 0.10, 0.78)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x475569), 0.40, 0.35, 0.35)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-        ];
+        let archetypes: [usize; 6] = world.register_building_archetypes();
+        let facades: [PbrMaterial; 6] = Self::curated_skyline_palettes();
         let neon_palette: [Color; 4] = [
             Color::hex(0x38BDF8),
             Color::hex(0xF43F5E),
@@ -2695,16 +2960,27 @@ impl World3D {
                 for sub in 0..4usize {
                     let off_x: f32 = if (sub & 1) == 0 { -5.5 } else { 5.5 };
                     let off_z: f32 = if (sub & 2) == 0 { -5.5 } else { 5.5 };
-                    let height_m: f32 = 14.0 + (((serial * 11 + sub * 7) % 6) as f32) * 7.5;
-                    let width_m: f32 = 7.5 + ((serial % 3) as f32) * 1.4;
+                    let px: f32 = center_x + off_x;
+                    let pz: f32 = center_z + off_z;
+                    let (d_spine, _): (f32, f32) = Self::loop_lateral_offset(px, pz);
+                    if (49.0..=79.0).contains(&d_spine) || px > 134.0 {
+                        continue;
+                    }
+                    let height_m: f32 = 16.0 + (((serial * 11 + sub * 7) % 6) as f32) * 8.0;
+                    let width_m: f32 = 8.0 + ((serial % 3) as f32) * 1.4;
                     let mat: PbrMaterial = facades[serial % facades.len()];
+                    let mesh_id: usize = if sub % 2 == 0 {
+                        dense_occluder
+                    } else {
+                        archetypes[(serial + sub) % archetypes.len()]
+                    };
                     let _: usize = world.spawn_object(
                         &format!("dense_bldg_{serial}"),
-                        tower_mesh,
+                        mesh_id,
                         Transform3D::new(
-                            Vec3::new(center_x + off_x, 0.0, center_z + off_z),
+                            Vec3::new(px, 0.0, pz),
                             0.0,
-                            Vec3::new(width_m, height_m, 8.5),
+                            Vec3::new(width_m, height_m, 9.0),
                         ),
                         mat,
                         true,
@@ -3793,7 +4069,7 @@ impl World3D {
         let traffic_count: usize = self.traffic_vehicle_count();
         let bumper_clearance_m: f32 = 0.75;
         for slot_idx in 0..traffic_count {
-            let (traffic_idx, vel_z, z_min, z_max): (usize, f32, f32, f32) = {
+            let (traffic_idx, mut cur_s, lane_u, speed_mps): (usize, f32, f32, f32) = {
                 let Self {
                     traffic_vehicles, ..
                 } = self;
@@ -3826,63 +4102,56 @@ impl World3D {
                 ground_limits,
                 traffic_margin,
             );
-            let total_dz: f32 = vel_z * dt;
-            if total_dz.abs() <= 1e-6 && !moved_traffic {
+            let total_ds: f32 = speed_mps * dt;
+            if total_ds.abs() <= 1e-6 && !moved_traffic {
                 continue;
             }
-            let dir_z: f32 = if vel_z >= 0.0 { 1.0 } else { -1.0 };
-            let start_z: f32 = tr.get_position().get_z();
-            let target_z: f32 = start_z + total_dz;
-            let mut wrapped: bool = false;
-            if total_dz.abs() > 1e-6 && (target_z < z_min || target_z > z_max) {
-                let wrap_z: f32 = if target_z < z_min { z_max } else { z_min };
-                let mut wrap_tr: Transform3D = tr;
-                let mut wrap_pos: Vec3 = wrap_tr.get_position();
-                wrap_pos.set_z(wrap_z);
-                wrap_tr.set_position(wrap_pos);
-                let mut probe_tr: Transform3D = wrap_tr;
-                let mut probe_pos: Vec3 = wrap_pos;
-                probe_pos.set_z(wrap_z + dir_z * bumper_clearance_m);
-                probe_tr.set_position(probe_pos);
-                if !self.traffic_pose_blocked(wrap_tr, local_bounds, traffic_idx)
-                    && !self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx)
-                {
-                    tr = wrap_tr;
-                    moved_traffic = true;
-                    wrapped = true;
-                }
-            } else if total_dz.abs() > 1e-6 {
-                let substeps: usize = ((total_dz.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
+            let dir_sign: f32 = if speed_mps >= 0.0 { 1.0 } else { -1.0 };
+            if total_ds.abs() > 1e-6 {
+                let substeps: usize = ((total_ds.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
                     .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
-                let step_dz: f32 = total_dz / (substeps as f32);
+                let step_ds: f32 = total_ds / (substeps as f32);
+                let scale_vec: Vec3 = tr.get_scale();
                 for _ in 0..substeps {
-                    let cur_pos: Vec3 = tr.get_position();
-                    let next_z: f32 = cur_pos.get_z() + step_dz;
-                    let mut cand_tr: Transform3D = tr;
-                    let mut cand_pos: Vec3 = cur_pos;
-                    cand_pos.set_z(next_z);
-                    cand_tr.set_position(cand_pos);
-                    let mut probe_tr: Transform3D = cand_tr;
-                    let mut probe_pos: Vec3 = cand_pos;
-                    probe_pos.set_z(next_z + dir_z * bumper_clearance_m);
-                    probe_tr.set_position(probe_pos);
+                    let next_s: f32 = (cur_s + step_ds).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                    let (cand_pos, base_yaw): (Vec3, f32) = Self::loop_pose_at(next_s, lane_u);
+                    let face_yaw: f32 = if speed_mps >= 0.0 {
+                        base_yaw
+                    } else {
+                        base_yaw + PI
+                    };
+                    let cand_tr: Transform3D = Transform3D::new(cand_pos, face_yaw, scale_vec);
+                    let probe_s: f32 =
+                        (next_s + dir_sign * bumper_clearance_m).rem_euclid(CITY_LOOP_TOTAL_LENGTH);
+                    let (probe_pos, probe_base_yaw): (Vec3, f32) =
+                        Self::loop_pose_at(probe_s, lane_u);
+                    let probe_yaw: f32 = if speed_mps >= 0.0 {
+                        probe_base_yaw
+                    } else {
+                        probe_base_yaw + PI
+                    };
+                    let probe_tr: Transform3D = Transform3D::new(probe_pos, probe_yaw, scale_vec);
                     let blocked: bool =
                         self.traffic_pose_blocked(cand_tr, local_bounds, traffic_idx)
                             || self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx);
                     if blocked {
                         break;
                     }
+                    cur_s = next_s;
                     tr = cand_tr;
                     moved_traffic = true;
                 }
             }
             if moved_traffic {
+                {
+                    let Self {
+                        traffic_vehicles, ..
+                    } = self;
+                    traffic_vehicles[slot_idx].1 = cur_s;
+                }
                 let world_b: AxisAlignedBox3D = tr.transform_bounds(local_bounds);
                 if let Some(obj) = self.get_mut_objects().get_mut(traffic_idx) {
                     obj.set_transform(tr);
-                    if wrapped {
-                        obj.set_teleport_epoch(obj.get_teleport_epoch().wrapping_add(1));
-                    }
                     obj.set_world_bounds(world_b);
                 }
                 if is_dynamic {
