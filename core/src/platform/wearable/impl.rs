@@ -331,6 +331,25 @@ impl Default for WearablePlatform {
 
 /// Vendor constructors, rotary crown translation, AOD lifecycle, and wrist/palm gesture handling for `WearablePlatform`.
 impl WearablePlatform {
+    /// Updates the wearable interactive display refresh rate without imposing any artificial upper ceiling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable wearable platform backend.
+    /// - `f32` - Reported hardware interactive display refresh rate in Hertz.
+    pub fn update_refresh_rate_hz(&mut self, hz: f32) {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
+            return;
+        }
+        self.get_mut_profile().set_refresh_rate_hz(hz);
+        let rounded_hz: u32 = hz.round() as u32;
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(rounded_hz);
+        }
+    }
+
     /// Creates a `WearablePlatform` using the canonical display and hardware profile for `vendor`.
     ///
     /// # Arguments

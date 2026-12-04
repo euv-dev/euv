@@ -4369,7 +4369,7 @@ fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close(
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     assert_eq!(
         active_webview_sheet_target().map(|pair: (String, String)| pair.0),
-        Some("https://euv.ltpp.vip/pages/docs/".to_string())
+        Some("https://euv-dev.github.io/euv/".to_string())
     );
     let open_has_trans: bool = app
         .get_scene()

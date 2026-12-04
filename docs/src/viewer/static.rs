@@ -13,4 +13,8 @@ thread_local! {
         const { Cell::new(None) };
     pub(crate) static WEB_DOCS_PENDING_RESIZE: Cell<Option<(u32, u32, f32)>> =
         const { Cell::new(None) };
+    /// Accumulated wall-clock seconds across consecutive active browser rAF ticks in the docs viewer.
+    pub(crate) static WEB_DOCS_RAF_ACCUM_SECS: Cell<f64> = const { Cell::new(0.0) };
+    /// Accumulated active browser rAF frame count in the docs viewer.
+    pub(crate) static WEB_DOCS_RAF_ACCUM_FRAMES: Cell<u32> = const { Cell::new(0) };
 }

@@ -2515,3 +2515,354 @@ fn game_engine3d_steady_state_interpolated_pool_pre_reserves_without_reallocatio
     );
     assert_eq!(pool.stats().get_backing_allocations(), 3);
 }
+
+#[test]
+fn game_engine3d_all_city_buildings_and_props_block_top_speed_car_without_penetration() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let car_idx: usize = world.vehicle_index().unwrap();
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_local_bounds: AxisAlignedBox3D = world.get_mesh_library()[car_mesh_id]
+        .get_levels()
+        .first()
+        .unwrap()
+        .get_bounds();
+    let mut tower_count: usize = 0;
+    let mut skyline_count: usize = 0;
+    let mut palm_count: usize = 0;
+    let mut pillar_count: usize = 0;
+    let mut lamp_count: usize = 0;
+    for (idx, obj) in world.get_objects().iter().enumerate() {
+        let name: &str = obj.get_name().as_str();
+        if name.starts_with("tower_") {
+            tower_count += 1;
+            assert!(obj.get_solid_collider());
+        } else if name.starts_with("skyline_silhouette_") {
+            skyline_count += 1;
+            assert!(obj.get_solid_collider());
+        } else if name.starts_with("palm_") {
+            palm_count += 1;
+            assert!(obj.get_solid_collider());
+        } else if name.starts_with("arch_pillar_") {
+            pillar_count += 1;
+            assert!(obj.get_solid_collider());
+        } else if name.starts_with("lamp_pole_") {
+            lamp_count += 1;
+            assert!(obj.get_solid_collider());
+        } else if name == "player_gt_car" || name.starts_with("ai_traffic_") {
+            let v_bounds: AxisAlignedBox3D = world.get_mesh_library()[obj.get_mesh_id()]
+                .get_levels()
+                .first()
+                .unwrap()
+                .get_bounds();
+            let v_obb: OrientedBox3D = obj.get_transform().to_oriented_box(v_bounds);
+            assert!(
+                world
+                    .mesh_oriented_box_collision(v_obb, Some(idx))
+                    .is_none()
+            );
+        }
+    }
+    assert_eq!(tower_count, 18);
+    assert_eq!(skyline_count, 6);
+    assert_eq!(palm_count, 12);
+    assert_eq!(pillar_count, 6);
+    assert_eq!(lamp_count, 8);
+    let tower_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|obj: &SceneObject3D| obj.get_name().as_str() == "tower_3")
+        .unwrap();
+    let tower_center: Vec3 = world.get_objects()[tower_idx]
+        .get_world_bounds()
+        .get_min()
+        .add(world.get_objects()[tower_idx].get_world_bounds().get_max())
+        .scale(0.5);
+    let inside_tower_obb: OrientedBox3D = Transform3D::new(
+        Vec3::new(tower_center.get_x(), 0.0, tower_center.get_z()),
+        0.0,
+        Vec3::splat(1.1),
+    )
+    .to_oriented_box(car_local_bounds);
+    let inside_hit: MeshCollisionHit3D = world
+        .mesh_oriented_box_collision(inside_tower_obb, Some(car_idx))
+        .unwrap();
+    assert!(inside_hit.get_penetration() > 1.0);
+    let target_names: [&str; 6] = [
+        "tower_3",
+        "skyline_silhouette_4",
+        "palm_1_0",
+        "arch_pillar_0_0",
+        "lamp_pole_2",
+        "coastal_seawall_2",
+    ];
+    let actions: ActionMap = ActionMap::default();
+    let mut forward_input: InputState = InputState::new();
+    forward_input.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let approach_angles: [f32; 3] = [0.0, 0.45, -0.45];
+    for target_name in target_names.iter() {
+        let target_idx: usize = world
+            .get_objects()
+            .iter()
+            .position(|obj: &SceneObject3D| obj.get_name().as_str() == *target_name)
+            .unwrap();
+        let target_bounds: AxisAlignedBox3D = world.get_objects()[target_idx].get_world_bounds();
+        let target_x: f32 =
+            (target_bounds.get_min().get_x() + target_bounds.get_max().get_x()) * 0.5;
+        let target_z: f32 =
+            (target_bounds.get_min().get_z() + target_bounds.get_max().get_z()) * 0.5;
+        let approach_x: f32 = (target_bounds.get_max().get_x() + 4.8).min(42.0);
+        let approach_z: f32 = target_z;
+        for &angle_offset in approach_angles.iter() {
+            let dir_x: f32 = target_x - approach_x;
+            let dir_z: f32 = target_z - approach_z;
+            let base_yaw: f32 = (-dir_x).atan2(-dir_z);
+            let spawn_tr: Transform3D = Transform3D::new(
+                Vec3::new(approach_x, 0.0, approach_z),
+                base_yaw + angle_offset,
+                Vec3::splat(1.1),
+            );
+            if world
+                .mesh_oriented_box_collision(
+                    spawn_tr.to_oriented_box(car_local_bounds),
+                    Some(car_idx),
+                )
+                .is_some()
+            {
+                continue;
+            }
+            let _: bool = world.teleport_object(car_idx, spawn_tr);
+            for _ in 0..16_usize {
+                world.step_simulation(0.08, &forward_input, &actions);
+                let live_obb: OrientedBox3D = world.get_objects()[car_idx]
+                    .get_transform()
+                    .to_oriented_box(car_local_bounds);
+                if let Some(pen_hit) = world.mesh_oriented_box_collision(live_obb, Some(car_idx)) {
+                    let hit_name: &str = world.get_objects()[pen_hit.get_object_index()]
+                        .get_name()
+                        .as_str();
+                    panic!(
+                        "player car penetrated `{hit_name}` (target `{target_name}`, angle {angle_offset}, pen={})",
+                        pen_hit.get_penetration()
+                    );
+                }
+            }
+            if angle_offset.abs() < 0.01 && *target_name != "coastal_seawall_2" {
+                let end_x: f32 = world.get_objects()[car_idx]
+                    .get_transform()
+                    .get_position()
+                    .get_x();
+                let stop_x: f32 = if target_name.starts_with("palm_") {
+                    world.get_objects()[target_idx]
+                        .get_transform()
+                        .get_position()
+                        .get_x()
+                } else {
+                    target_bounds.get_max().get_x()
+                };
+                assert!(
+                    end_x > stop_x,
+                    "car tunneled past `{target_name}` (end_x={end_x}, stop_x={stop_x})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn game_engine3d_gpu_scene_pass_into_reuses_capacity_with_zero_allocs() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let ref_pass: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snapshots,
+        0.5,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    let mut recycled: Box<GpuWorld3dScenePass> = take_recycled_world3d_scene_pass();
+    world.build_gpu_scene_pass_into(
+        &snapshots,
+        0.5,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+        &mut recycled,
+    );
+    assert_eq!(
+        recycled.get_instances().len(),
+        ref_pass.get_instances().len()
+    );
+    assert_eq!(
+        recycled.get_draw_batches().len(),
+        ref_pass.get_draw_batches().len()
+    );
+    let inst_cap: usize = recycled.get_instances().capacity();
+    let batch_cap: usize = recycled.get_draw_batches().capacity();
+    for _ in 0..16_usize {
+        world.build_gpu_scene_pass_into(
+            &snapshots,
+            0.5,
+            (1280, 720),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+            &mut recycled,
+        );
+    }
+    assert_eq!(recycled.get_instances().capacity(), inst_cap);
+    assert_eq!(recycled.get_draw_batches().capacity(), batch_cap);
+}
+
+#[test]
+fn platform_direct_gpu_scene_pass_capability_and_frame_budget_stabilizer() {
+    assert!(PlatformKind::MacOs.supports_direct_gpu_scene_pass(GraphicsBackend::Metal));
+    assert!(PlatformKind::Ios.supports_direct_gpu_scene_pass(GraphicsBackend::Metal));
+    assert!(PlatformKind::IpadOs.supports_direct_gpu_scene_pass(GraphicsBackend::Metal));
+    assert!(PlatformKind::Web.supports_direct_gpu_scene_pass(GraphicsBackend::WebGl2));
+    assert!(PlatformKind::Web.supports_direct_gpu_scene_pass(GraphicsBackend::WebGpu));
+    assert!(PlatformKind::Android.supports_direct_gpu_scene_pass(GraphicsBackend::OpenGlEs));
+    assert!(PlatformKind::Android.supports_direct_gpu_scene_pass(GraphicsBackend::Vulkan));
+    assert!(PlatformKind::Linux.supports_direct_gpu_scene_pass(GraphicsBackend::OpenGlEs));
+    assert!(PlatformKind::Windows.supports_direct_gpu_scene_pass(GraphicsBackend::Direct3D11));
+    assert!(PlatformKind::Windows.supports_direct_gpu_scene_pass(GraphicsBackend::Direct3D12));
+    assert!(!PlatformKind::MacOs.supports_direct_gpu_scene_pass(GraphicsBackend::SoftwareCpu));
+    assert!(!PlatformKind::Headless.supports_direct_gpu_scene_pass(GraphicsBackend::Metal));
+    assert!(!PlatformKind::Terminal.supports_direct_gpu_scene_pass(GraphicsBackend::OpenGlEs));
+    let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::default();
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-5);
+    let _: f32 = stab.record_frame(14.0, 12.0, 120.0);
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-5);
+    for _ in 0..32_usize {
+        let _: f32 = stab.record_frame(13.5, 11.0, 120.0);
+    }
+    let reduced: f32 = stab.get_workload_scale();
+    assert!((0.50..1.0).contains(&reduced));
+    for _ in 0..1_200_usize {
+        let _: f32 = stab.record_frame(4.0, 2.5, 120.0);
+    }
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn frame_budget_stabilizer_keeps_full_resolution_on_vsync_paced_direct_gpu_frames() {
+    let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::default();
+    for wall_ms in [5.56_f32, 8.33_f32, 16.67_f32] {
+        for _ in 0..64_usize {
+            let scale: f32 = stab.record_frame(wall_ms, 2.5, 180.0);
+            assert!(
+                (scale - 1.0).abs() < 1.0e-5,
+                "healthy direct GPU work ({wall_ms}ms wall, 2.5ms work @ 180Hz) must stay at 1.0x, got {scale}"
+            );
+        }
+    }
+    for _ in 0..40_usize {
+        let _: f32 = stab.record_frame(8.33, 5.4, 180.0);
+    }
+    assert!(stab.get_workload_scale() < 1.0);
+    for _ in 0..1_200_usize {
+        let _: f32 = stab.record_frame(8.33, 2.5, 180.0);
+    }
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn water_sailboat_camera_remains_smooth_across_60hz_and_180hz_with_active_waves_and_motion() {
+    for subframes_per_tick in [1_usize, 3_usize] {
+        let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+        let mut init_snap: FluidSimSnapshot = FluidSimSnapshot::default();
+        solver.capture_snapshot_into(&mut init_snap);
+        let mut snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
+            DoubleBufferedSnapshot::new(init_snap);
+        let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+        let mut pass: GpuOceanScenePass = GpuOceanScenePass::default();
+        let fixed_dt: f32 = 1.0 / 60.0;
+        let mut prev_horizon: Option<f32> = None;
+        let mut prev_d_horizon: Option<f32> = None;
+        let mut prev_roll: Option<f32> = None;
+        let mut prev_d_roll: Option<f32> = None;
+        let mut prev_boat_x: Option<f32> = None;
+        let mut prev_d_boat_x: Option<f32> = None;
+        let mut max_d_horizon: f32 = 0.0;
+        let mut max_dd_horizon: f32 = 0.0;
+        let mut max_dd_roll: f32 = 0.0;
+        let mut max_dd_boat_x: f32 = 0.0;
+        for tick in 0..90_usize {
+            if tick == 10 {
+                solver.apply_shake_impulse(14.0, -7.0);
+                solver.apply_stir_impulse(0.55, 0.72, 1.3, -0.5);
+            }
+            let t_sec: f32 = (tick as f32) * fixed_dt;
+            let noise_sign: f32 = if (tick & 1) == 0 { 1.0 } else { -1.0 };
+            let roll_target: f32 = if tick < 30 {
+                0.0
+            } else {
+                0.22 * ((t_sec - 0.5) * 1.4).sin()
+            };
+            let gx: f32 = STANDARD_GRAVITY_MPS2 * roll_target.sin() + noise_sign * 0.03;
+            let gy: f32 = STANDARD_GRAVITY_MPS2 * roll_target.cos() - noise_sign * 0.02;
+            let sample: DeviceMotionSample = DeviceMotionSample::from_gravity(gx, gy, 0.0);
+            solver.apply_device_motion(sample, fixed_dt);
+            solver.step(fixed_dt);
+            snapshots.capture_into(|dst: &mut FluidSimSnapshot| {
+                solver.capture_snapshot_into(dst);
+            });
+            for sub in 0..subframes_per_tick {
+                let alpha: f32 = ((sub + 1) as f32) / (subframes_per_tick as f32);
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.build_gpu_ocean_pass_into(snap, 1280, 720, &mut pass);
+                let hv: f32 = pass.get_horizon_v();
+                let roll_rad: f32 = pass.get_roll_sin().atan2(pass.get_roll_cos());
+                let bx: f32 = pass.get_boat_uv()[0];
+                assert!(hv.is_finite() && roll_rad.is_finite() && bx.is_finite());
+                if let Some(ph) = prev_horizon {
+                    let dh: f32 = hv - ph;
+                    max_d_horizon = max_d_horizon.max(dh.abs());
+                    if let Some(pdh) = prev_d_horizon {
+                        max_dd_horizon = max_dd_horizon.max((dh - pdh).abs());
+                    }
+                    prev_d_horizon = Some(dh);
+                }
+                if let Some(pr) = prev_roll {
+                    let dr: f32 = roll_rad - pr;
+                    if let Some(pdr) = prev_d_roll {
+                        max_dd_roll = max_dd_roll.max((dr - pdr).abs());
+                    }
+                    prev_d_roll = Some(dr);
+                }
+                if let Some(pb) = prev_boat_x {
+                    let db: f32 = bx - pb;
+                    if let Some(pdb) = prev_d_boat_x {
+                        max_dd_boat_x = max_dd_boat_x.max((db - pdb).abs());
+                    }
+                    prev_d_boat_x = Some(db);
+                }
+                prev_horizon = Some(hv);
+                prev_roll = Some(roll_rad);
+                prev_boat_x = Some(bx);
+            }
+        }
+        assert!(
+            max_d_horizon < 0.002,
+            "subframes={subframes_per_tick}: horizon step too large ({max_d_horizon})"
+        );
+        assert!(
+            max_dd_horizon < 0.001,
+            "subframes={subframes_per_tick}: horizon jitter too large ({max_dd_horizon})"
+        );
+        assert!(
+            max_dd_roll < 0.015,
+            "subframes={subframes_per_tick}: roll camera jitter too large ({max_dd_roll})"
+        );
+        assert!(
+            max_dd_boat_x < 0.015,
+            "subframes={subframes_per_tick}: boat X jitter too large ({max_dd_boat_x})"
+        );
+    }
+}

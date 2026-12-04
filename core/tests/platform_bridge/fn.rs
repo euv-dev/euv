@@ -811,7 +811,7 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
     let mut wx: MiniAppPlatform = MiniAppPlatform::for_vendor(MiniAppVendor::WeChat);
     let _: WindowState = wx.create_window(&WindowConfig::default()).expect("wx win");
     wx.show_toast("saved");
-    wx.open_url("https://euv.ltpp.vip");
+    wx.open_url("https://euv-dev.github.io/euv/");
     wx.handle_device_motion(DeviceMotionSample::upright());
     let motion_evs: Vec<WindowEvent> = wx.poll_events();
     assert!(motion_evs.iter().any(|window_event: &WindowEvent| matches!(
@@ -832,7 +832,7 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
             .iter()
             .any(|color_item: &MiniAppHostCommand| matches!(
                 color_item,
-                MiniAppHostCommand::OpenUrl(tex_u) if tex_u == "https://euv.ltpp.vip"
+                MiniAppHostCommand::OpenUrl(tex_u) if tex_u == "https://euv-dev.github.io/euv/"
             ))
     );
     assert_eq!(

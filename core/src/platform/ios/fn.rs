@@ -283,7 +283,7 @@ pub fn ios_display_refresh_rate_hz() -> f32 {
     let screen: *mut c_void = uikit_send_ptr0(screen_cls, sel_main);
     let hz: isize = uikit_send_isize0(screen, sel_max_fps);
     if hz >= 24 {
-        (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
+        (hz as f32).max(MIN_REFRESH_RATE_HZ)
     } else {
         FALLBACK_REFRESH_RATE_HZ
     }
@@ -332,6 +332,12 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
             let set_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
                 transmute(objc_msgSend as *const ());
             set_bool(metal_layer, sel_fb_only, 1);
+            let sel_tx: *mut c_void = sel_registerName(
+                UIKIT_SEL_SET_PRESENTS_WITH_TRANSACTION
+                    .as_ptr()
+                    .cast::<c_char>(),
+            );
+            set_bool(metal_layer, sel_tx, 0);
             let set_usize: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
                 transmute(objc_msgSend as *const ());
             set_usize(
@@ -344,7 +350,7 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     (ui_window as usize, ui_view as usize, metal_layer as usize)
 }
 
-/// Synchronizes a UIKit `CAMetalLayer`'s `contentsScale` and physical `drawableSize` without dropping HiDPI resolution.
+/// Synchronizes a UIKit `CAMetalLayer`'s `contentsScale` and physical `drawableSize` only when dimensions or scale change, avoiding unnecessary drawable-pool invalidations.
 ///
 /// # Arguments
 ///
@@ -358,25 +364,39 @@ pub(crate) fn ios_sync_metal_layer_metrics(layer_ptr: usize, phys_w: u32, phys_h
     }
     let layer: *mut c_void = layer_ptr as *mut c_void;
     let clamped_scale: f64 = (scale.clamp(0.25, 16.0)) as f64;
-    // SAFETY: `CAMetalLayer` implements `setContentsScale:` (`f64`) and `setDrawableSize:` (`CGSize`).
+    let target_w: f64 = phys_w.max(1) as f64;
+    let target_h: f64 = phys_h.max(1) as f64;
+    // SAFETY: `CAMetalLayer` implements `contentsScale`, `setContentsScale:`, `drawableSize`, and `setDrawableSize:` on 64-bit iOS/iPadOS.
     unsafe {
-        let sel_scale: *mut c_void =
-            sel_registerName(UIKIT_SEL_SET_CONTENTS_SCALE.as_ptr().cast::<c_char>());
-        let set_f64: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+        let sel_get_scale: *mut c_void =
+            sel_registerName(UIKIT_SEL_CONTENTS_SCALE.as_ptr().cast::<c_char>());
+        let cur_scale: f64 = uikit_send_f64_0(layer, sel_get_scale);
+        if (cur_scale - clamped_scale).abs() > 0.01 {
+            let sel_scale: *mut c_void =
+                sel_registerName(UIKIT_SEL_SET_CONTENTS_SCALE.as_ptr().cast::<c_char>());
+            let set_f64: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+                transmute(objc_msgSend as *const ());
+            set_f64(layer, sel_scale, clamped_scale);
+        }
+        let sel_get_size: *mut c_void =
+            sel_registerName(UIKIT_SEL_DRAWABLE_SIZE.as_ptr().cast::<c_char>());
+        let get_size: unsafe extern "C" fn(*mut c_void, *mut c_void) -> IosCgSize =
             transmute(objc_msgSend as *const ());
-        set_f64(layer, sel_scale, clamped_scale);
-        let sel_drawable_size: *mut c_void =
-            sel_registerName(UIKIT_SEL_SET_DRAWABLE_SIZE.as_ptr().cast::<c_char>());
-        let set_size: unsafe extern "C" fn(*mut c_void, *mut c_void, IosCgSize) =
-            transmute(objc_msgSend as *const ());
-        set_size(
-            layer,
-            sel_drawable_size,
-            IosCgSize {
-                width: phys_w.max(1) as f64,
-                height: phys_h.max(1) as f64,
-            },
-        );
+        let cur_size: IosCgSize = get_size(layer, sel_get_size);
+        if (cur_size.width - target_w).abs() > 0.5 || (cur_size.height - target_h).abs() > 0.5 {
+            let sel_drawable_size: *mut c_void =
+                sel_registerName(UIKIT_SEL_SET_DRAWABLE_SIZE.as_ptr().cast::<c_char>());
+            let set_size: unsafe extern "C" fn(*mut c_void, *mut c_void, IosCgSize) =
+                transmute(objc_msgSend as *const ());
+            set_size(
+                layer,
+                sel_drawable_size,
+                IosCgSize {
+                    width: target_w,
+                    height: target_h,
+                },
+            );
+        }
     }
 }
 
@@ -468,25 +488,25 @@ pub(crate) fn ios_present_cg_image(
     Ok(())
 }
 
-/// Configures a UIKit `CADisplayLink*` for uncapped ProMotion high-refresh rendering (`60..maxHz`, preferred `maxHz`).
+/// Configures a UIKit `CADisplayLink*` to lock active ProMotion / LTPO rendering at the display's maximum hardware refresh rate (`CAFrameRateRangeMake(maxHz, maxHz, maxHz)`).
 ///
 /// # Arguments
 ///
 /// - `usize` - Raw `CADisplayLink*` pointer (`0` when detached).
-/// - `f32` - Target maximum display refresh rate in Hertz (`60.0`..`MAX_REFRESH_RATE_HZ`).
+/// - `f32` - Active display maximum refresh rate in Hertz from `UIScreen.maximumFramesPerSecond`.
 pub(crate) fn uikit_configure_display_link_refresh(display_link: usize, max_hz: f32) {
     if display_link == 0 {
         return;
     }
-    let pacing: FramePacingConfig = compute_frame_pacing(max_hz);
-    let preferred_hz: f32 = pacing.get_preferred_hz();
+    let target_hz: f32 = if max_hz.is_finite() && max_hz >= MIN_REFRESH_RATE_HZ {
+        max_hz
+    } else {
+        FALLBACK_REFRESH_RATE_HZ
+    };
     let range: CaFrameRateRange = CaFrameRateRange {
-        minimum: FALLBACK_REFRESH_RATE_HZ.min(preferred_hz),
-        maximum: pacing
-            .get_max_hz()
-            .max(preferred_hz)
-            .max(MAX_REFRESH_RATE_HZ),
-        preferred: preferred_hz,
+        minimum: target_hz,
+        maximum: target_hz,
+        preferred: target_hz,
     };
     // SAFETY: Checks `respondsToSelector:` before sending iOS 15+ `CAFrameRateRange` or fallback `NSInteger` FPS.
     unsafe {
@@ -509,7 +529,7 @@ pub(crate) fn uikit_configure_display_link_refresh(display_link: usize, max_hz: 
                 sel_registerName(UIKIT_SEL_SET_PREFERRED_FPS.as_ptr().cast::<c_char>());
             let set_fps: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
                 transmute(objc_msgSend as *const ());
-            set_fps(link, sel_fps, pacing.get_preferred_hz().round() as isize);
+            set_fps(link, sel_fps, target_hz.round() as isize);
         }
     }
 }

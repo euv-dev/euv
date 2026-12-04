@@ -22,10 +22,22 @@ pub const GLYPH_SDF_CANONICAL_PX: f32 = 128.0;
 pub const GLYPH_SDF_DEFAULT_SPREAD_PX: f32 = 8.0;
 
 /// Horizontal advance ratio relative to font size for proportional UI text.
-pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.57;
+pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.58;
 
 /// Horizontal advance ratio relative to font size for monospace text.
 pub const MONOSPACE_ADVANCE_RATIO: f32 = 0.60;
+
+/// Horizontal advance ratio relative to font size for bold proportional UI text.
+pub(crate) const BOLD_PROPORTIONAL_FACTOR: f32 = 1.08;
+
+/// Horizontal advance ratio relative to font size for CJK, Kana, Hangul, and fullwidth characters.
+pub(crate) const WIDE_CJK_ADVANCE_RATIO: f32 = 1.00;
+
+/// Horizontal advance ratio relative to font size for pictographic emoji and symbol characters.
+pub(crate) const WIDE_EMOJI_ADVANCE_RATIO: f32 = 1.15;
+
+/// Horizontal advance ratio relative to font size for proportional non-ASCII Latin/Greek/symbol glyphs.
+pub(crate) const NON_ASCII_ADVANCE_RATIO: f32 = 0.64;
 
 /// Sentinel squared distance used when initializing the 1D Euclidean distance transform.
 pub(crate) const GLYPH_EDT_INF: f32 = 1.0e12;

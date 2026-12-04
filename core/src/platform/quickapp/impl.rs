@@ -244,6 +244,26 @@ impl QuickAppPlatform {
             clipboard: None,
             pump_paused: false,
             capture_last_frame: false,
+            refresh_rate_hz: HIGH_REFRESH_DEFAULT_HZ,
+        }
+    }
+
+    /// Updates the QuickApp host display refresh rate without imposing any artificial upper ceiling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable QuickApp platform.
+    /// - `f32` - Reported host hardware display refresh rate in Hertz.
+    pub fn update_refresh_rate_hz(&mut self, hz: f32) {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
+            return;
+        }
+        self.set_refresh_rate_hz(hz);
+        let rounded_hz: u32 = hz.round() as u32;
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(rounded_hz);
         }
     }
 
@@ -616,6 +636,9 @@ impl PlatformBackend for QuickAppPlatform {
             WindowState::from_config(id, &qa_cfg, metrics.get_screen_density());
         state.set_safe_area(self.get_safe_area());
         state.set_system_theme(metrics.get_theme());
+        state
+            .get_mut_display()
+            .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
         let record: QuickAppWindowRecord = QuickAppWindowRecord {
             config: qa_cfg,
             state,
@@ -777,6 +800,19 @@ impl PlatformBackend for QuickAppPlatform {
     /// - `ThemeMode` - Active appearance mode.
     fn system_theme(&self) -> ThemeMode {
         self.get_device_metrics().get_theme()
+    }
+
+    /// Returns the uncapped QuickApp host display refresh rate in Hertz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - QuickApp platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active host display refresh rate in Hertz.
+    fn display_refresh_rate_hz(&self) -> f32 {
+        self.get_refresh_rate_hz()
     }
 }
 

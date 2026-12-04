@@ -2142,3 +2142,351 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
         (),
     );
 }
+
+#[test]
+fn inline_links_highlights_pills_and_standalone_components_hug_text_across_themes_dpr_and_viewports()
+ {
+    for mode in [ThemeMode::Light, ThemeMode::Dark].into_iter() {
+        for (vw, scale) in
+            [(390_u32, 3.0_f32), (1280_u32, 2.0_f32), (1920_u32, 1.0_f32)].into_iter()
+        {
+            reset_reactive_runtime();
+            let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+            let mut win: WindowConfig = WindowConfig::default();
+            let _: &mut WindowConfig = win.set_size(vw, 900).set_render(RenderConfig::software());
+            let mut cfg: AppConfig = AppConfig::default();
+            let _: &mut AppConfig = cfg.set_window(win);
+            let mut app: App = App::headless(cfg).unwrap();
+            let wid: WindowId = app.get_window_state().get_id();
+            let ids_slot: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+            let ids_write: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&ids_slot);
+            let para_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let para_write: Rc<Cell<NodeId>> = Rc::clone(&para_slot);
+            let _: NodeId = app.mount(move || {
+                let tag_n: NodeId = EuvTag::new("Rust UI".to_string(), EuvTone::Primary, tokens).mount();
+                let badge_n: NodeId = EuvBadge::new("v0.52.0".to_string(), EuvTone::Success, tokens).mount();
+                let kbd_n: NodeId = EuvKbd::new("Cmd+K".to_string(), tokens).mount();
+                let marker_n: NodeId = EuvMarker::new("1".to_string(), "Marker".to_string(), EuvTone::Primary, tokens).mount();
+                let ext_link_n: NodeId = EuvExternalLink::new(
+                    "Open Docs".to_string(),
+                    "https://euv-dev.github.io/euv/".to_string(),
+                    tokens,
+                )
+                .mount();
+                let link_btn_n: NodeId = EuvButton::new("Inline Link".to_string(), tokens)
+                    .variant(EuvButtonVariant::Link)
+                    .mount();
+                let code_n: NodeId = EuvMarkdownInlineCode::new("style!".to_string(), tokens).mount();
+                let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+                    "See ==highlighted callouts==, ==中文高亮==, <https://euv-dev.github.io/euv/>, and [查看文档](https://euv-dev.github.io/euv/).",
+                );
+                let para_n: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
+                *ids_write.borrow_mut() = vec![
+                    tag_n, badge_n, kbd_n, marker_n, ext_link_n, link_btn_n, code_n,
+                ];
+                para_write.set(para_n);
+                let host_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Padding(Edges::all(SPACE_MD))
+                    Gap(SPACE_SM)
+                };
+                view! {
+                    column {
+                        style: host_st
+                        { tag_n }
+                        { badge_n }
+                        { kbd_n }
+                        { marker_n }
+                        { ext_link_n }
+                        { link_btn_n }
+                        { code_n }
+                        { para_n }
+                    }
+                }
+            });
+            app.dispatch_window_event(WindowEvent::Resized(wid, vw, 900, scale));
+            let _: FrameStats = app.step_frame().unwrap();
+            let standalone_ids: Vec<NodeId> = ids_slot.borrow().clone();
+            let para_id: NodeId = para_slot.get();
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let max_allowed_standalone: f32 = (vw as f32 - SPACE_MD * 2.0) * 0.72;
+                    for nid in standalone_ids.iter().copied() {
+                        let node: &SceneNode = tree.get_node(nid).unwrap();
+                        let bounds: Rect = node.get_layout_box().get_bounds();
+                        assert!(
+                            bounds.get_width() > 12.0 && bounds.get_width() < max_allowed_standalone,
+                            "standalone inline pill {nid:?} stretched unexpectedly at vw={vw} mode={mode:?}: w={}",
+                            bounds.get_width()
+                        );
+                    }
+                    for cid in tree.children_iter(para_id) {
+                        let cnode: &SceneNode = tree.get_node(cid).unwrap();
+                        if !matches!(cnode.get_kind(), NodeKind::View) {
+                            continue;
+                        }
+                        let c_bounds: Rect = cnode.get_layout_box().get_bounds();
+                        let c_pad: Edges = cnode.style_ref().get_layout().get_padding();
+                        if let Some(txt_id) = tree.first_child(cid)
+                            && let Some(tnode) = tree.get_node(txt_id)
+                            && matches!(tnode.get_kind(), NodeKind::Text(_))
+                        {
+                            let t_bounds: Rect = tnode.get_layout_box().get_bounds();
+                            let expected_w: f32 = t_bounds.get_width() + c_pad.horizontal();
+                            assert!(
+                                (c_bounds.get_width() - expected_w).abs() <= 2.5,
+                                "inline wrapper {cid:?} has trailing whitespace at vw={vw} scale={scale}: box_w={} expected={expected_w}",
+                                c_bounds.get_width()
+                            );
+                        }
+                    }
+                },
+                (),
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seamless_joins() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1200, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let para_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let para_write: Rc<Cell<NodeId>> = Rc::clone(&para_slot);
+    let _: NodeId = app.mount(move || {
+        let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+            "Visit [Documentation Links](https://euv-dev.github.io/euv/) or [查看完整文档](https://euv-dev.github.io/euv/) now.",
+        );
+        let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
+        para_write.set(p_node);
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: host_st
+                { p_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let para_id: NodeId = para_slot.get();
+    let (en_segs, zh_segs): (Vec<NodeId>, Vec<NodeId>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut en: Vec<NodeId> = Vec::new();
+            let mut zh: Vec<NodeId> = Vec::new();
+            for cid in tree.children_iter(para_id) {
+                if let Some(node) = tree.get_node(cid)
+                    && let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Link
+                {
+                    if a11y.get_label() == "Documentation Links" {
+                        en.push(cid);
+                    } else if a11y.get_label() == "查看完整文档" {
+                        zh.push(cid);
+                    }
+                }
+            }
+            (en, zh)
+        },
+        (Vec::new(), Vec::new()),
+    );
+    assert_eq!(en_segs.len(), 2);
+    assert!(zh_segs.len() >= 4);
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for group in [&en_segs, &zh_segs].into_iter() {
+                let first_pad: Edges = tree
+                    .get_node(group[0])
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_padding();
+                let last_pad: Edges = tree
+                    .get_node(*group.last().unwrap())
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_padding();
+                assert_eq!(first_pad.get_left(), SPACE_XS);
+                assert_eq!(first_pad.get_right(), 0.0);
+                assert_eq!(last_pad.get_left(), 0.0);
+                assert_eq!(last_pad.get_right(), SPACE_XS);
+                for pair in group.windows(2) {
+                    let b0: Rect = tree.node_screen_bounds(pair[0]).unwrap();
+                    let b1: Rect = tree.node_screen_bounds(pair[1]).unwrap();
+                    assert!(
+                        (b1.get_x() - b0.right()).abs() <= 0.5,
+                        "same-line link segments must join seamlessly with 0px gap: b0={b0:?} b1={b1:?}"
+                    );
+                }
+            }
+        },
+        (),
+    );
+    let inner_zh_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(zh_segs[2]).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(inner_zh_pt.get_x(), inner_zh_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let expected_bg: Option<Color> = tree
+                .get_node(zh_segs[0])
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .background_color();
+            assert!(
+                expected_bg.is_some(),
+                "hovering one inner CJK character must apply background to the entire hyperlink"
+            );
+            for &seg_id in zh_segs.iter() {
+                let seg_node: &SceneNode = tree.get_node(seg_id).unwrap();
+                assert_eq!(
+                    seg_node.style_ref().get_paint().background_color(),
+                    expected_bg,
+                    "every segment of the hovered CJK link must share identical background color"
+                );
+                assert_eq!(
+                    seg_node.hover_paint().and_then(|p: PaintStyle| p.background_color()),
+                    expected_bg,
+                    "hovered segment hover_paint must match sibling background with zero double-tint"
+                );
+            }
+            for &en_id in en_segs.iter() {
+                assert!(
+                    tree.get_node(en_id)
+                        .unwrap()
+                        .style_ref()
+                        .get_paint()
+                        .background_color()
+                        .is_none(),
+                    "unhovered sibling link must remain clear"
+                );
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(1180.0, 580.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for &seg_id in zh_segs.iter() {
+                assert!(
+                    tree.get_node(seg_id)
+                        .unwrap()
+                        .style_ref()
+                        .get_paint()
+                        .background_color()
+                        .is_none(),
+                    "leaving hyperlink must clear hover background from all segments"
+                );
+            }
+        },
+        (),
+    );
+}
+
+#[test]
+fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4px_grid_rhythm() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let md_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let md_write: Rc<Cell<NodeId>> = Rc::clone(&md_slot);
+    let _: NodeId = app.mount(move || {
+        let doc: &str = "# Top Heading\n\nParagraph with footnotes[^1][^2].\n\n> [!NOTE]\n> Callout body\n\n- Plain item A\n- Plain item B\n\n`Term`\n: Description\n\n---\n\n[^1]: First note.\n[^2]: Second note.\n";
+        let md_n: NodeId = EuvMarkdown::new(doc.to_string(), tokens).mount();
+        md_write.set(md_n);
+        let host_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: host_st
+                { md_n }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let md_id: NodeId = md_slot.get();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut ref_1: Option<(NodeId, Rect)> = None;
+            let mut ref_2: Option<(NodeId, Rect)> = None;
+            let mut stack: Vec<NodeId> = vec![md_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && let Some(pid) = node.parent_id()
+                        && let Some(pnode) = tree.get_node(pid)
+                        && pnode.style_ref().get_layout().get_margin().get_bottom() > 0.0
+                        && let Some(pb) = tree.node_screen_bounds(pid)
+                    {
+                        if txt == "[1]" {
+                            ref_1 = Some((pid, pb));
+                        } else if txt == "[2]" {
+                            ref_2 = Some((pid, pb));
+                        }
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            let (id_1, r1): (NodeId, Rect) = ref_1.expect("footnote [1] pill must mount");
+            let (id_2, r2): (NodeId, Rect) = ref_2.expect("footnote [2] pill must mount");
+            let sep_x: f32 = r2.get_x() - r1.right();
+            assert!(
+                sep_x >= SPACE_XS - 0.5,
+                "adjacent footnote citations [1][2] must have >= SPACE_XS horizontal separation, got {sep_x}"
+            );
+            for fn_id in [id_1, id_2].into_iter() {
+                let pad: Edges = tree
+                    .get_node(fn_id)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_padding();
+                assert!(
+                    (pad.get_top() - pad.get_bottom()).abs() <= 0.1,
+                    "footnote citation pill padding must be vertically symmetric, got {pad:?}"
+                );
+            }
+            let md_children: Vec<NodeId> = tree.children_iter(md_id).collect();
+            assert!(md_children.len() >= 6);
+            let h1_pad: Edges = tree
+                .get_node(md_children[0])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_padding();
+            assert_eq!(h1_pad.get_top(), 0.0);
+        },
+        (),
+    );
+}

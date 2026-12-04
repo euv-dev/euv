@@ -21,7 +21,7 @@ pub struct WearableProfile {
     /// Optional bottom chin inset in logical dp for flat-tire round dials.
     #[get(type(copy))]
     pub(crate) chin_height_dp: f32,
-    /// Interactive refresh rate in Hertz (`30.0`..=`60.0`).
+    /// Interactive hardware refresh rate in Hertz (uncapped above `MIN_REFRESH_RATE_HZ`).
     #[get(type(copy))]
     pub(crate) refresh_rate_hz: f32,
     /// Whether the watch supports a rotary crown or rotating bezel.

@@ -92,7 +92,7 @@ __euvBoot();
 </body>
 </html>
 "#;
-pub(crate) const WEB_BUNDLE_TITLE: &str = "euv Native WebAssembly App";
+pub(crate) const WEB_BUNDLE_TITLE: &str = "Euv Native WebAssembly App";
 pub(crate) const ERR_WEB_WASM_MISSING: &str = "No .wasm artifact found in web output directory";
 pub(crate) const ERR_STEP_FAILED: &str = "External command exited with non-zero status";
 pub(crate) const HTML_ESC_AMP: &str = "&amp;";

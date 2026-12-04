@@ -141,52 +141,12 @@ typedef struct {
     uint32_t width;
     uint32_t height;
 } EuvIosDirtyRect;
-typedef struct {
-    uint32_t base_instance;
-    uint32_t instance_count;
-    uint32_t scissor_x;
-    uint32_t scissor_y;
-    uint32_t scissor_w;
-    uint32_t scissor_h;
-    float scroll_x;
-    float scroll_y;
-    uint8_t texture_slot;
-    uint8_t layer_id;
-    uint8_t pad[2];
-} EuvIosBatchRange;
-typedef struct {
-    uint32_t viewport_w;
-    uint32_t viewport_h;
-    float clear_rgba[4];
-    const void *primitives_ptr;
-    size_t primitives_len;
-    const EuvIosBatchRange *ranges_ptr;
-    size_t ranges_len;
-    const uint8_t *glyph_r8_ptr;
-    uint32_t glyph_r8_w;
-    uint32_t glyph_r8_h;
-    uint64_t glyph_r8_rev;
-    uint32_t glyph_r8_dirty_y;
-    uint32_t glyph_r8_dirty_h;
-    const uint8_t *image_rgba8_ptr;
-    uint32_t image_rgba8_w;
-    uint32_t image_rgba8_h;
-    uint64_t image_rgba8_rev;
-    uint32_t image_rgba8_dirty_y;
-    uint32_t image_rgba8_dirty_h;
-    uint64_t upload_bytes;
-} EuvIosDirectFrameDesc;
-typedef struct {
-    float viewport_w;
-    float viewport_h;
-    float scroll_x;
-    float scroll_y;
-} EuvIosLayerUniform;
 
 extern EuvIosHandle *euv_ios_create(uint32_t phys_width, uint32_t phys_height, float scale, int32_t is_ipad, float refresh_hz, float safe_top, float safe_right, float safe_bottom, float safe_left);
 extern void euv_ios_destroy(EuvIosHandle *handle);
 extern int32_t euv_ios_is_running(EuvIosHandle *handle);
 extern void euv_ios_update_refresh_rate(EuvIosHandle *handle, float refresh_hz);
+extern int32_t euv_ios_attach_metal_layer(EuvIosHandle *handle, void *metal_layer);
 extern void euv_ios_ime_disabled(EuvIosHandle *handle);
 extern void euv_ios_system_lifecycle(EuvIosHandle *handle, int32_t tag);
 extern void euv_ios_focus(EuvIosHandle *handle, int32_t focused);
@@ -209,7 +169,6 @@ extern void euv_ios_touch_sync(EuvIosHandle *handle, const uint64_t *ids, size_t
 extern void euv_ios_text_input(EuvIosHandle *handle, const char *text);
 extern void euv_ios_key_down(EuvIosHandle *handle, int32_t key_tag);
 extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_ptr, uint32_t *out_w, uint32_t *out_h, uint32_t *out_dx, uint32_t *out_dy, uint32_t *out_dw, uint32_t *out_dh);
-extern const char *euv_ios_msl_ui_shader_source(EuvIosHandle *handle);
 extern int32_t euv_ios_configure_metal_capabilities(EuvIosHandle *handle, int32_t direct_gpu_ready, int32_t upload_ready);
 extern void euv_ios_record_display_link(EuvIosHandle *handle, double timestamp_secs, double target_timestamp_secs);
 extern void euv_ios_record_metal_presented(EuvIosHandle *handle, double presented_time_secs, uint64_t gpu_exec_us);
@@ -220,8 +179,7 @@ extern int32_t euv_ios_upload_strategy(EuvIosHandle *handle);
 extern uint64_t euv_ios_last_upload_bytes(EuvIosHandle *handle);
 extern int32_t euv_ios_timing_source(EuvIosHandle *handle);
 extern int32_t euv_ios_needs_frame(EuvIosHandle *handle);
-extern int32_t euv_ios_step_direct_gpu(EuvIosHandle *handle, float dt, int32_t force, EuvIosDirectFrameDesc *out_desc);
-extern void euv_ios_commit_direct_gpu_present(EuvIosHandle *handle, uint64_t glyph_rev);
+extern int32_t euv_ios_step_direct_gpu(EuvIosHandle *handle, float dt, int32_t force, uint32_t *out_w, uint32_t *out_h);
 extern int32_t euv_ios_step_upload_plan(EuvIosHandle *handle, float dt, int32_t force, const uint8_t **out_ptr, uint32_t *out_w, uint32_t *out_h, const EuvIosDirtyRect **out_rects_ptr, size_t *out_rects_len, int32_t *out_strategy);
 extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_metal_upload);
 
@@ -232,17 +190,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) CGColorSpaceRef colorSpace;
 @property (nonatomic, strong) id<MTLDevice> metalDevice;
 @property (nonatomic, strong) id<MTLCommandQueue> metalQueue;
-@property (nonatomic, strong) id<MTLRenderPipelineState> directUiPipeline;
 @property (nonatomic, strong) id<MTLRenderPipelineState> blitPipeline;
-@property (nonatomic, strong) id<MTLBuffer> directInstanceBuf0;
-@property (nonatomic, strong) id<MTLBuffer> directInstanceBuf1;
-@property (nonatomic, strong) id<MTLBuffer> directInstanceBuf2;
-@property (nonatomic, strong) id<MTLTexture> glyphR8Tex;
-@property (nonatomic, strong) id<MTLTexture> glyphRgba8Tex;
-@property (nonatomic, strong) id<MTLTexture> imageTex;
-@property (nonatomic, strong) id<MTLTexture> externalTex;
 @property (nonatomic, strong) id<MTLTexture> uploadTex;
-@property (nonatomic, assign) uint32_t stagingSlot;
 @property (nonatomic, assign) uint32_t stagingW;
 @property (nonatomic, assign) uint32_t stagingH;
 @property (nonatomic, strong) dispatch_semaphore_t inFlightSemaphore;
@@ -374,9 +323,6 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         euv_ios_destroy(closing);
     }
     _uploadTex = nil;
-    _directInstanceBuf0 = nil;
-    _directInstanceBuf1 = nil;
-    _directInstanceBuf2 = nil;
     _stagingW = 0;
     _stagingH = 0;
     _hasPresentedFirstFrame = NO;
@@ -416,9 +362,20 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         (float)initSafe.left
     );
     if (_handle) {
+        int32_t directReady = 0;
+        if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
+            CAMetalLayer *ml = (CAMetalLayer *)self.layer;
+            ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            ml.framebufferOnly = YES;
+            ml.maximumDrawableCount = 3;
+            ml.presentsWithTransaction = NO;
+            ml.contentsScale = scale;
+            ml.drawableSize = CGSizeMake(physW, physH);
+            directReady = euv_ios_attach_metal_layer(_handle, (__bridge void *)ml);
+        }
         euv_ios_configure_metal_capabilities(
             _handle,
-            (_directUiPipeline != nil && _metalQueue != nil) ? 1 : 0,
+            directReady,
             (_blitPipeline != nil && _metalQueue != nil) ? 1 : 0
         );
     }
@@ -434,8 +391,21 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+- (void)applyActiveDisplayLinkFrameRateRange {
+    if (!_displayLink) return;
+    float maxHz = _targetRefreshHz >= 24.0f ? _targetRefreshHz : 60.0f;
+    if (@available(iOS 15.0, *)) {
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(maxHz, maxHz, maxHz);
+    } else {
+        _displayLink.preferredFramesPerSecond = (NSInteger)llroundf(maxHz);
+    }
+}
+
 - (void)setDisplayLinkPaused:(BOOL)paused {
     if (_displayLink) {
+        if (!paused) {
+            [self applyActiveDisplayLinkFrameRateRange];
+        }
         _displayLink.paused = paused;
         if (!paused) {
             _lastTimestamp = 0.0;
@@ -445,6 +415,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 
 - (void)wakeDisplayLink {
     if (_displayLink && _displayLink.paused) {
+        [self applyActiveDisplayLinkFrameRateRange];
         _displayLink.paused = NO;
         _lastTimestamp = 0.0;
     }
@@ -672,7 +643,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             }
         }
         NSInteger maxHz = UIScreen.mainScreen.maximumFramesPerSecond;
-        if (maxHz < 60) maxHz = 120;
+        if (maxHz < 24) maxHz = 60;
         _targetRefreshHz = (float)maxHz;
         CGFloat w = frame.size.width > 0 ? frame.size.width : 393.0;
         CGFloat h = frame.size.height > 0 ? frame.size.height : 852.0;
@@ -698,51 +669,23 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             (float)initSafe.bottom,
             (float)initSafe.left
         );
-        if (_metalDevice && _handle) {
-            const char *directSrcC = euv_ios_msl_ui_shader_source(_handle);
-            if (directSrcC && directSrcC[0] != '\0') {
-                NSString *directMsl = [NSString stringWithUTF8String:directSrcC];
-                NSError *dErr = nil;
-                id<MTLLibrary> dLib = [_metalDevice newLibraryWithSource:directMsl options:nil error:&dErr];
-                if (dLib) {
-                    MTLRenderPipelineDescriptor *dpd = [[MTLRenderPipelineDescriptor alloc] init];
-                    dpd.vertexFunction = [dLib newFunctionWithName:@"euv_ui_vertex"];
-                    dpd.fragmentFunction = [dLib newFunctionWithName:@"euv_ui_fragment"];
-                    MTLRenderPipelineColorAttachmentDescriptor *att = dpd.colorAttachments[0];
-                    att.pixelFormat = MTLPixelFormatBGRA8Unorm;
-                    att.blendingEnabled = YES;
-                    att.rgbBlendOperation = MTLBlendOperationAdd;
-                    att.alphaBlendOperation = MTLBlendOperationAdd;
-                    att.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-                    att.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-                    att.sourceAlphaBlendFactor = MTLBlendFactorOne;
-                    att.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-                    _directUiPipeline = [_metalDevice newRenderPipelineStateWithDescriptor:dpd error:&dErr];
-                }
+        if (_handle) {
+            int32_t directReady = 0;
+            if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
+                CAMetalLayer *ml = (CAMetalLayer *)self.layer;
+                ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+                ml.framebufferOnly = YES;
+                ml.maximumDrawableCount = 3;
+                ml.presentsWithTransaction = NO;
+                ml.contentsScale = scale;
+                ml.drawableSize = CGSizeMake(physW, physH);
+                directReady = euv_ios_attach_metal_layer(_handle, (__bridge void *)ml);
             }
-            MTLTextureDescriptor *r8d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:1 height:1 mipmapped:NO];
-            r8d.usage = MTLTextureUsageShaderRead;
-            r8d.storageMode = MTLStorageModeShared;
-            _glyphR8Tex = [_metalDevice newTextureWithDescriptor:r8d];
-            uint8_t oneR8 = 255;
-            [_glyphR8Tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&oneR8 bytesPerRow:1];
-            MTLTextureDescriptor *rgbaD = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
-            rgbaD.usage = MTLTextureUsageShaderRead;
-            rgbaD.storageMode = MTLStorageModeShared;
-            uint8_t oneRgba[4] = {255, 255, 255, 255};
-            _glyphRgba8Tex = [_metalDevice newTextureWithDescriptor:rgbaD];
-            [_glyphRgba8Tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:oneRgba bytesPerRow:4];
-            _imageTex = [_metalDevice newTextureWithDescriptor:rgbaD];
-            [_imageTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:oneRgba bytesPerRow:4];
-            _externalTex = [_metalDevice newTextureWithDescriptor:rgbaD];
-            [_externalTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:oneRgba bytesPerRow:4];
             euv_ios_configure_metal_capabilities(
                 _handle,
-                (_directUiPipeline != nil && _metalQueue != nil) ? 1 : 0,
+                directReady,
                 (_blitPipeline != nil && _metalQueue != nil) ? 1 : 0
             );
-        } else if (_handle) {
-            euv_ios_configure_metal_capabilities(_handle, 0, 0);
         }
         if (@available(iOS 17.0, *)) {
             [self registerForTraitChanges:@[UITraitDisplayScale.class] withTarget:self action:@selector(syncViewportScaleAndBounds)];
@@ -750,12 +693,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         }
         [self syncThemeTrait];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLink:)];
-        if (@available(iOS 15.0, *)) {
-            float maxRangeHz = fmaxf(_targetRefreshHz, 480.0f);
-            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0f, maxRangeHz, _targetRefreshHz);
-        } else {
-            _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
-        }
+        [self applyActiveDisplayLinkFrameRateRange];
         [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
     return self;
@@ -802,18 +740,14 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
     if (self.window.screen) {
         NSInteger maxHz = self.window.screen.maximumFramesPerSecond;
-        if (maxHz >= 60 && fabs((float)maxHz - _targetRefreshHz) > 0.5f) {
+        if (maxHz >= 24 && fabs((float)maxHz - _targetRefreshHz) > 0.5f) {
             _targetRefreshHz = (float)maxHz;
             if (_handle) {
                 euv_ios_update_refresh_rate(_handle, _targetRefreshHz);
             }
-            if (_displayLink) {
-                if (@available(iOS 15.0, *)) {
-                    float maxRangeHz = fmaxf(_targetRefreshHz, 480.0f);
-                    _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0f, maxRangeHz, _targetRefreshHz);
-                } else {
-                    _displayLink.preferredFramesPerSecond = (NSInteger)_targetRefreshHz;
-                }
+            [self applyActiveDisplayLinkFrameRateRange];
+            if (_motionManager && _motionManager.isDeviceMotionActive) {
+                _motionManager.deviceMotionUpdateInterval = 1.0 / fmax((double)_targetRefreshHz, 60.0);
             }
         }
     }
@@ -910,202 +844,6 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         _displayLink.paused = YES;
         _lastTimestamp = 0.0;
     }
-}
-
-- (id<MTLBuffer>)acquireDirectInstanceBufferForBytes:(NSUInteger)neededBytes {
-    NSUInteger allocBytes = neededBytes < 4096 ? 4096 : neededBytes;
-    uint32_t slot = _stagingSlot % 3u;
-    _stagingSlot += 1u;
-    id<MTLBuffer> current = (slot == 0u) ? _directInstanceBuf0 : ((slot == 1u) ? _directInstanceBuf1 : _directInstanceBuf2);
-    if (!current || current.length < allocBytes) {
-        NSUInteger grow = allocBytes;
-        if (current && current.length * 2 > grow) {
-            grow = current.length * 2;
-        }
-        current = [_metalDevice newBufferWithLength:grow options:MTLResourceStorageModeShared];
-        if (slot == 0u) {
-            _directInstanceBuf0 = current;
-        } else if (slot == 1u) {
-            _directInstanceBuf1 = current;
-        } else {
-            _directInstanceBuf2 = current;
-        }
-    }
-    return current;
-}
-
-- (BOOL)presentMetalDirectFrame:(const EuvIosDirectFrameDesc *)frame {
-    if (!frame || !_metalDevice || !_metalQueue || !_directUiPipeline || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
-        return NO;
-    }
-    uint32_t w = frame->viewport_w;
-    uint32_t h = frame->viewport_h;
-    if (w == 0 || h == 0) {
-        return NO;
-    }
-    CAMetalLayer *ml = (CAMetalLayer *)self.layer;
-    if ((uint32_t)llround(ml.drawableSize.width) != w || (uint32_t)llround(ml.drawableSize.height) != h) {
-        ml.drawableSize = CGSizeMake(w, h);
-    }
-    if (_inFlightSemaphore) {
-        dispatch_semaphore_wait(_inFlightSemaphore, DISPATCH_TIME_FOREVER);
-    }
-    if (frame->glyph_r8_ptr && frame->glyph_r8_w > 0 && frame->glyph_r8_h > 0) {
-        BOOL glyphResized = (!_glyphR8Tex || _glyphR8Tex.width != frame->glyph_r8_w || _glyphR8Tex.height != frame->glyph_r8_h);
-        if (glyphResized) {
-            MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
-                                                                                          width:frame->glyph_r8_w
-                                                                                         height:frame->glyph_r8_h
-                                                                                      mipmapped:NO];
-            gd.usage = MTLTextureUsageShaderRead;
-            gd.storageMode = MTLStorageModeShared;
-            _glyphR8Tex = [_metalDevice newTextureWithDescriptor:gd];
-        }
-        if (_glyphR8Tex) {
-            uint32_t dy = glyphResized ? 0u : frame->glyph_r8_dirty_y;
-            uint32_t dh = glyphResized ? frame->glyph_r8_h : frame->glyph_r8_dirty_h;
-            if (dh > 0 && dy < frame->glyph_r8_h) {
-                uint32_t clampedH = (dy + dh > frame->glyph_r8_h) ? (frame->glyph_r8_h - dy) : dh;
-                size_t byteOff = (size_t)dy * (size_t)frame->glyph_r8_w;
-                [_glyphR8Tex replaceRegion:MTLRegionMake2D(0, dy, frame->glyph_r8_w, clampedH)
-                               mipmapLevel:0
-                                 withBytes:frame->glyph_r8_ptr + byteOff
-                               bytesPerRow:frame->glyph_r8_w];
-            }
-        }
-    }
-    if (frame->image_rgba8_ptr && frame->image_rgba8_w > 0 && frame->image_rgba8_h > 0) {
-        BOOL imgResized = (!_imageTex || _imageTex.width != frame->image_rgba8_w || _imageTex.height != frame->image_rgba8_h);
-        if (imgResized) {
-            MTLTextureDescriptor *idsc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                                                            width:frame->image_rgba8_w
-                                                                                           height:frame->image_rgba8_h
-                                                                                        mipmapped:NO];
-            idsc.usage = MTLTextureUsageShaderRead;
-            idsc.storageMode = MTLStorageModeShared;
-            _imageTex = [_metalDevice newTextureWithDescriptor:idsc];
-        }
-        if (_imageTex) {
-            uint32_t dy = imgResized ? 0u : frame->image_rgba8_dirty_y;
-            uint32_t dh = imgResized ? frame->image_rgba8_h : frame->image_rgba8_dirty_h;
-            if (dh > 0 && dy < frame->image_rgba8_h) {
-                uint32_t clampedH = (dy + dh > frame->image_rgba8_h) ? (frame->image_rgba8_h - dy) : dh;
-                NSUInteger rowBytes = (NSUInteger)frame->image_rgba8_w * 4u;
-                size_t byteOff = (size_t)dy * (size_t)rowBytes;
-                [_imageTex replaceRegion:MTLRegionMake2D(0, dy, frame->image_rgba8_w, clampedH)
-                             mipmapLevel:0
-                               withBytes:frame->image_rgba8_ptr + byteOff
-                             bytesPerRow:rowBytes];
-            }
-        }
-    }
-    NSUInteger primBytes = (NSUInteger)frame->primitives_len * 64u;
-    id<MTLBuffer> instBuf = nil;
-    if (primBytes > 0 && frame->primitives_ptr) {
-        instBuf = [self acquireDirectInstanceBufferForBytes:primBytes];
-        if (!instBuf || !instBuf.contents) {
-            if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
-            return NO;
-        }
-        memcpy(instBuf.contents, frame->primitives_ptr, primBytes);
-    }
-    id<CAMetalDrawable> drawable = [ml nextDrawable];
-    if (!drawable || !drawable.texture) {
-        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
-        return NO;
-    }
-    NSUInteger drawW = drawable.texture.width;
-    NSUInteger drawH = drawable.texture.height;
-    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
-    rpd.colorAttachments[0].texture = drawable.texture;
-    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
-    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-    rpd.colorAttachments[0].clearColor = MTLClearColorMake(
-        frame->clear_rgba[0],
-        frame->clear_rgba[1],
-        frame->clear_rgba[2],
-        frame->clear_rgba[3]
-    );
-    id<MTLCommandBuffer> cmd = [_metalQueue commandBuffer];
-    if (!cmd) {
-        if (_inFlightSemaphore) dispatch_semaphore_signal(_inFlightSemaphore);
-        return NO;
-    }
-    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rpd];
-    if (enc && instBuf && frame->ranges_ptr && frame->ranges_len > 0) {
-        [enc setRenderPipelineState:_directUiPipeline];
-        [enc setVertexBuffer:instBuf offset:0 atIndex:0];
-        if (_glyphR8Tex) [enc setFragmentTexture:_glyphR8Tex atIndex:0];
-        if (_glyphRgba8Tex) [enc setFragmentTexture:_glyphRgba8Tex atIndex:1];
-        if (_imageTex) [enc setFragmentTexture:_imageTex atIndex:2];
-        if (_externalTex) [enc setFragmentTexture:_externalTex atIndex:3];
-        for (size_t i = 0; i < frame->ranges_len; ++i) {
-            EuvIosBatchRange r = frame->ranges_ptr[i];
-            if (r.instance_count == 0) continue;
-            EuvIosLayerUniform u = { (float)drawW, (float)drawH, r.scroll_x, r.scroll_y };
-            [enc setVertexBytes:&u length:sizeof(EuvIosLayerUniform) atIndex:1];
-            NSUInteger sx = r.scissor_x < drawW ? r.scissor_x : (drawW > 0 ? drawW - 1 : 0);
-            NSUInteger sy = r.scissor_y < drawH ? r.scissor_y : (drawH > 0 ? drawH - 1 : 0);
-            NSUInteger sw = r.scissor_w;
-            if (sx + sw > drawW) sw = drawW - sx;
-            if (sw == 0) sw = 1;
-            NSUInteger sh = r.scissor_h;
-            if (sy + sh > drawH) sh = drawH - sy;
-            if (sh == 0) sh = 1;
-            MTLScissorRect sc = { sx, sy, sw, sh };
-            [enc setScissorRect:sc];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle
-                    vertexStart:0
-                    vertexCount:6
-                  instanceCount:r.instance_count
-                   baseInstance:r.base_instance];
-        }
-    }
-    [enc endEncoding];
-    __weak EuvCanvasView *weakSelf = self;
-#if !TARGET_OS_SIMULATOR
-    if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
-        [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull presentedDrawable) {
-            double presentedSec = (double)presentedDrawable.presentedTime;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                EuvCanvasView *strongSelf = weakSelf;
-                if (strongSelf && strongSelf.handle) {
-                    euv_ios_record_metal_presented(strongSelf.handle, presentedSec, 0);
-                }
-            });
-        }];
-    }
-#else
-    dispatch_async(dispatch_get_main_queue(), ^{
-        EuvCanvasView *strongSelf = weakSelf;
-        if (strongSelf && strongSelf.handle) {
-            euv_ios_record_metal_presented(strongSelf.handle, 0.0, 0);
-        }
-    });
-#endif
-    dispatch_semaphore_t sem = _inFlightSemaphore;
-    [cmd addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull buf) {
-        uint64_t execUs = 0;
-        if (buf.GPUEndTime > buf.GPUStartTime) {
-            execUs = (uint64_t)((buf.GPUEndTime - buf.GPUStartTime) * 1000000.0);
-        }
-        BOOL gpuErr = (buf.status == MTLCommandBufferStatusError);
-        if (sem) dispatch_semaphore_signal(sem);
-        if (gpuErr || execUs > 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                EuvCanvasView *strongSelf = weakSelf;
-                if (!strongSelf || !strongSelf.handle) return;
-                if (gpuErr) {
-                    euv_ios_handle_metal_fault(strongSelf.handle, 0);
-                } else {
-                    euv_ios_record_metal_presented(strongSelf.handle, 0.0, execUs);
-                }
-            });
-        }
-    }];
-    [cmd presentDrawable:drawable];
-    [cmd commit];
-    return YES;
 }
 
 - (BOOL)presentMetalUploadPixels:(const uint8_t *)pixels
@@ -1222,18 +960,14 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     BOOL presented = NO;
     int32_t activePath = euv_ios_active_present_path(_handle);
     if (activePath == 0) {
-        EuvIosDirectFrameDesc frameDesc;
-        memset(&frameDesc, 0, sizeof(frameDesc));
-        int32_t hasDirect = euv_ios_step_direct_gpu(_handle, dt, force ? 1 : 0, &frameDesc);
-        if (hasDirect && frameDesc.viewport_w > 0 && frameDesc.viewport_h > 0) {
-            w = frameDesc.viewport_w;
-            h = frameDesc.viewport_h;
-            if ([self presentMetalDirectFrame:&frameDesc]) {
-                euv_ios_commit_direct_gpu_present(_handle, frameDesc.glyph_r8_rev);
-                presented = YES;
-            } else {
-                activePath = euv_ios_handle_metal_fault(_handle, 3);
-            }
+        uint32_t directW = 0, directH = 0;
+        int32_t directRes = euv_ios_step_direct_gpu(_handle, dt, force ? 1 : 0, &directW, &directH);
+        if (directRes > 0) {
+            w = directW;
+            h = directH;
+            presented = YES;
+        } else if (directRes < 0) {
+            activePath = euv_ios_handle_metal_fault(_handle, 3);
         }
     }
     if (!presented && activePath != 0) {

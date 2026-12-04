@@ -83,9 +83,12 @@ pub struct NativeGpuDriver {
     /// Resident offscreen GPU scene depth target `MTLTexture` (`Depth32Float`).
     #[get(type(copy))]
     pub(crate) scene_depth_texture_handle: usize,
-    /// Resident GPU PBF interactive wake `MTLTexture` (`RGBA8Unorm`, `96x72`).
+    /// Resident GPU PBF interactive wake `MTLTexture` mirror for the active ring slot (`RGBA8Unorm`, `96x72`).
     #[get(type(copy))]
     pub(crate) scene_wake_texture_handle: usize,
+    /// Triple-buffered GPU PBF wake `MTLTexture` handles eliminating CPU `replaceRegion` vs in-flight GPU read hazards.
+    #[get(skip)]
+    pub(crate) scene_wake_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
     /// Physical `(width, height)` dimensions of `scene_color_texture_handle` and `scene_depth_texture_handle`.
     #[get(type(copy))]
     pub(crate) scene_texture_dims: (u32, u32),
@@ -98,18 +101,30 @@ pub struct NativeGpuDriver {
     /// Byte capacity of `scene_3d_vertex_buffer_handle`.
     #[get(type(copy))]
     pub(crate) scene_3d_vertex_capacity: usize,
-    /// Resident shared-memory per-frame 3D instance `MTLBuffer`.
+    /// Resident shared-memory per-frame 3D instance `MTLBuffer` mirror for the active ring slot.
     #[get(type(copy))]
     pub(crate) scene_3d_instance_buffer_handle: usize,
-    /// Byte capacity of `scene_3d_instance_buffer_handle`.
+    /// Byte capacity mirror of `scene_3d_instance_buffer_handle`.
     #[get(type(copy))]
     pub(crate) scene_3d_instance_capacity: usize,
-    /// Resident shared-memory origami boat triangle `MTLBuffer`.
+    /// Triple-buffered per-frame 3D instance `MTLBuffer` handles eliminating CPU/GPU write hazards.
+    #[get(skip)]
+    pub(crate) scene_3d_instance_buffer_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered byte capacities matching `scene_3d_instance_buffer_handles`.
+    #[get(skip)]
+    pub(crate) scene_3d_instance_capacities: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Resident shared-memory origami boat triangle `MTLBuffer` mirror for the active ring slot.
     #[get(type(copy))]
     pub(crate) scene_boat_buffer_handle: usize,
-    /// Byte capacity of `scene_boat_buffer_handle`.
+    /// Byte capacity mirror of `scene_boat_buffer_handle`.
     #[get(type(copy))]
     pub(crate) scene_boat_capacity: usize,
+    /// Triple-buffered origami boat triangle `MTLBuffer` handles eliminating CPU/GPU write hazards.
+    #[get(skip)]
+    pub(crate) scene_boat_buffer_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered byte capacities matching `scene_boat_buffer_handles`.
+    #[get(skip)]
+    pub(crate) scene_boat_capacities: [usize; GPU_DRIVER_RING_SLOTS],
     /// Pending direct-GPU Ocean or 3D scene pass executed inline at the start of the next frame's command buffer.
     #[get(skip)]
     pub(crate) pending_gpu_scene_pass: Option<DirectGpuScenePass>,
@@ -260,10 +275,12 @@ pub(crate) struct MetalSelectors {
     /// Cached `presentDrawable:` selector address.
     pub(crate) present_drawable: usize,
     /// Cached `addPresentedHandler:` selector address (on `MTLDrawable`).
+    #[cfg(not(target_abi = "sim"))]
     pub(crate) add_presented_handler: usize,
     /// Cached `addCompletedHandler:` selector address (on `MTLCommandBuffer`).
     pub(crate) add_completed_handler: usize,
     /// Cached `presentedTime` selector address (on `MTLDrawable`).
+    #[cfg(not(target_abi = "sim"))]
     pub(crate) presented_time: usize,
     /// Cached `respondsToSelector:` selector address.
     pub(crate) responds_to_sel: usize,

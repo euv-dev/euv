@@ -361,6 +361,26 @@ impl MiniAppPlatform {
             clipboard: None,
             pump_paused: false,
             capture_last_frame: false,
+            refresh_rate_hz: HIGH_REFRESH_DEFAULT_HZ,
+        }
+    }
+
+    /// Updates the Mini-Program host display refresh rate without imposing any artificial upper ceiling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Mini-program platform.
+    /// - `f32` - Reported host hardware display refresh rate in Hertz.
+    pub fn update_refresh_rate_hz(&mut self, hz: f32) {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
+            return;
+        }
+        self.set_refresh_rate_hz(hz);
+        let rounded_hz: u32 = hz.round() as u32;
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(rounded_hz);
         }
     }
 
@@ -769,6 +789,9 @@ impl PlatformBackend for MiniAppPlatform {
         let mut state: WindowState = WindowState::from_config(id, &mini_cfg, dpr);
         state.set_safe_area(self.get_resolved_safe_area());
         state.set_system_theme(self.get_system_info().get_theme());
+        state
+            .get_mut_display()
+            .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
         let record: MiniAppWindowRecord = MiniAppWindowRecord {
             config: mini_cfg,
             state,
@@ -935,6 +958,19 @@ impl PlatformBackend for MiniAppPlatform {
     /// - `ThemeMode` - Active theme mode.
     fn system_theme(&self) -> ThemeMode {
         self.get_system_info().get_theme()
+    }
+
+    /// Returns the uncapped Mini-Program host display refresh rate in Hertz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active host display refresh rate in Hertz.
+    fn display_refresh_rate_hz(&self) -> f32 {
+        self.get_refresh_rate_hz()
     }
 }
 

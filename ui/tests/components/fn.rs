@@ -2092,7 +2092,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
 fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
     reset_reactive_runtime();
     let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
-        "**bold** *italic* ***both*** ~~del~~ ==mark== ^2^ ~2~ `code` $x^2 + \\alpha$ [^1] <kbd>K</kbd> :rocket: <https://euv.ltpp.vip>",
+        "**bold** *italic* ***both*** ~~del~~ ==mark== ^2^ ~2~ `code` $x^2 + \\alpha$ [^1] <kbd>K</kbd> :rocket: <https://euv-dev.github.io/euv/>",
     );
     assert!(
         inlines
@@ -2213,7 +2213,7 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
         parse_mermaid_diagram("gantt\ntitle Plan\nsection Core\nTask A :done, 2026-01-01, 10d"),
         MermaidDiagram::Gantt { .. }
     ));
-    let full_doc: &str = "# Title {#custom}\n\nParagraph with [Ref][r] and [^1].\n\n> [!NOTE]\n> Note line\n\n> [!WARNING]\n> Warn line\n\n$$\\sum_{k=1}^{\\infty} \\frac{1}{k^2} = \\frac{\\pi^2}{6}$$\n\nTerm\n: Definition line\n\n```mermaid\nflowchart TD\nA[Input] --> B[Output]\n```\n\n```mermaid\npie title Share\n\"A\" : 40\n\"B\" : 60\n```\n\n[r]: https://euv.ltpp.vip\n[^1]: Footnote body.\n";
+    let full_doc: &str = "# Title {#custom}\n\nParagraph with [Ref][r] and [^1].\n\n> [!NOTE]\n> Note line\n\n> [!WARNING]\n> Warn line\n\n$$\\sum_{k=1}^{\\infty} \\frac{1}{k^2} = \\frac{\\pi^2}{6}$$\n\nTerm\n: Definition line\n\n```mermaid\nflowchart TD\nA[Input] --> B[Output]\n```\n\n```mermaid\npie title Share\n\"A\" : 40\n\"B\" : 60\n```\n\n[r]: https://euv-dev.github.io/euv/\n[^1]: Footnote body.\n";
     let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(full_doc);
     assert!(
         blocks
@@ -7668,10 +7668,11 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
             f32,
         ) = inspect_shell_state(&app, sidebar_ref.get());
         let rail: Rect = rail_opt.expect("permanent left sidebar must be docked on desktop");
+        let expected_body_h: f32 = (vh as f32) - SHELL_DESKTOP_HEADER_HEIGHT - 1.0;
         assert!(rail.get_width() >= 220.0);
         assert!((rail.get_width() - SHELL_DESKTOP_SIDEBAR_WIDTH).abs() <= 0.5);
         assert!(rail.get_x().abs() <= 0.5);
-        assert!((rail.get_height() - (vh as f32)).abs() <= 1.0);
+        assert!((rail.get_height() - expected_body_h).abs() <= 1.5);
         let sidebar_y: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.node_screen_bounds(sidebar_ref.get())
@@ -7711,7 +7712,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (rail_after_hide, bot_after_hide, _, _, _, _): (
+    let (rail_after_scroll, bot_after_scroll, _, _, top_h_after_scroll, _): (
         Option<Rect>,
         Display,
         PointerEvents,
@@ -7719,8 +7720,13 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         f32,
         f32,
     ) = inspect_shell_state(&app, sidebar_ref.get());
-    let rail_full: Rect = rail_after_hide.expect("pc sidebar stays visible when topbar auto-hides");
-    assert!((rail_full.get_height() - 900.0).abs() <= 1.0);
+    let rail_full: Rect =
+        rail_after_scroll.expect("pc sidebar stays visible when scrolling desktop page");
+    assert!((rail_full.get_height() - (900.0 - SHELL_DESKTOP_HEADER_HEIGHT - 1.0)).abs() <= 1.5);
+    assert!(
+        (top_h_after_scroll - SHELL_DESKTOP_HEADER_HEIGHT).abs() <= 0.5,
+        "desktop topbar must remain persistently visible on scroll, got height {top_h_after_scroll}"
+    );
     let sidebar_y_after: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.node_screen_bounds(sidebar_ref.get())
@@ -7730,7 +7736,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         0.0,
     );
     assert!((sidebar_y_after - sidebar_y_before).abs() <= 0.5);
-    assert_eq!(bot_after_hide, Display::None);
+    assert_eq!(bot_after_scroll, Display::None);
     app.queue_window_command(WindowCommand::SetSize(wid, 959, 800));
     app.dispatch_window_event(WindowEvent::Resized(wid, 959, 800, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
@@ -8356,7 +8362,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     let mut app: App = App::with_platform(cfg, backend).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let open_sig: Signal<bool> = Signal::new(false);
-    let url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
     let scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let scrim_out: Rc<Cell<NodeId>> = Rc::clone(&scrim_cell);
     let _: NodeId = app.mount(move || {
@@ -8435,7 +8441,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     assert!(active_wv_node.is_some());
     assert_eq!(
         active_webview_sheet_target().map(|pair: (String, String)| pair.0),
-        Some("https://euv.ltpp.vip/pages/docs/".to_string())
+        Some("https://euv-dev.github.io/euv/".to_string())
     );
     let enter_frame_opt: Option<(Rect, f32)> = last_webview_sheet_frame();
     assert!(
@@ -8592,7 +8598,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     let mut lazy_app: App = App::headless(lazy_cfg).unwrap();
     let lazy_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let lazy_open_sig: Signal<bool> = Signal::new(true);
-    let lazy_url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let lazy_url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
     let lazy_scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let lazy_scrim_out: Rc<Cell<NodeId>> = Rc::clone(&lazy_scrim_cell);
     let _: NodeId = lazy_app.mount(move || {

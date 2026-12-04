@@ -581,6 +581,83 @@ impl OrientedBox3D {
             .add(axes[2].scale(local_contact.get_z()));
         Some((world_n, best_pen, world_contact))
     }
+
+    /// Tests exact 15-axis Separating Axis Theorem intersection between two world-space `OrientedBox3D` volumes for symmetric vehicle-vs-vehicle collision checks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - First oriented bounding box.
+    /// - `&Self` - Second oriented bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the two oriented bounding boxes overlap.
+    #[must_use]
+    pub fn intersects_oriented_box(&self, other: &Self) -> bool {
+        let a_axes: [Vec3; 3] = self.get_axes();
+        let b_axes: [Vec3; 3] = other.get_axes();
+        let a_ext: [f32; 3] = [
+            self.get_half_extents().get_x(),
+            self.get_half_extents().get_y(),
+            self.get_half_extents().get_z(),
+        ];
+        let b_ext: [f32; 3] = [
+            other.get_half_extents().get_x(),
+            other.get_half_extents().get_y(),
+            other.get_half_extents().get_z(),
+        ];
+        let mut rot: [[f32; 3]; 3] = [[0.0; 3]; 3];
+        let mut abs_rot: [[f32; 3]; 3] = [[0.0; 3]; 3];
+        for row_idx in 0..3_usize {
+            for col_idx in 0..3_usize {
+                let dot_val: f32 = a_axes[row_idx].dot(b_axes[col_idx]);
+                rot[row_idx][col_idx] = dot_val;
+                abs_rot[row_idx][col_idx] = dot_val.abs() + 1.0e-5;
+            }
+        }
+        let delta_world: Vec3 = other.get_center().sub(self.get_center());
+        let trans: [f32; 3] = [
+            delta_world.dot(a_axes[0]),
+            delta_world.dot(a_axes[1]),
+            delta_world.dot(a_axes[2]),
+        ];
+        for row_idx in 0..3_usize {
+            let ra: f32 = a_ext[row_idx];
+            let rb: f32 = b_ext[0] * abs_rot[row_idx][0]
+                + b_ext[1] * abs_rot[row_idx][1]
+                + b_ext[2] * abs_rot[row_idx][2];
+            if trans[row_idx].abs() > ra + rb {
+                return false;
+            }
+        }
+        for col_idx in 0..3_usize {
+            let ra: f32 = a_ext[0] * abs_rot[0][col_idx]
+                + a_ext[1] * abs_rot[1][col_idx]
+                + a_ext[2] * abs_rot[2][col_idx];
+            let rb: f32 = b_ext[col_idx];
+            let proj: f32 = trans[0] * rot[0][col_idx]
+                + trans[1] * rot[1][col_idx]
+                + trans[2] * rot[2][col_idx];
+            if proj.abs() > ra + rb {
+                return false;
+            }
+        }
+        for row_idx in 0..3_usize {
+            let r1: usize = (row_idx + 1) % 3;
+            let r2: usize = (row_idx + 2) % 3;
+            for col_idx in 0..3_usize {
+                let c1: usize = (col_idx + 1) % 3;
+                let c2: usize = (col_idx + 2) % 3;
+                let ra: f32 = a_ext[r1] * abs_rot[r2][col_idx] + a_ext[r2] * abs_rot[r1][col_idx];
+                let rb: f32 = b_ext[c1] * abs_rot[row_idx][c2] + b_ext[c2] * abs_rot[row_idx][c1];
+                let proj: f32 = trans[r2] * rot[r1][col_idx] - trans[r1] * rot[r2][col_idx];
+                if proj.abs() > ra + rb {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 /// Conversion helpers for `CameraMode3D`.
@@ -648,6 +725,7 @@ impl SpawnObjectDesc {
             transform: Transform3D::default(),
             material: PbrMaterial::default(),
             ray_trace_caster: true,
+            solid_collider: true,
             spin_speed: 0.0,
             is_dynamic: false,
         }
@@ -698,6 +776,22 @@ impl SpawnObjectDesc {
     #[must_use]
     pub fn with_ray_trace(mut self, ray_trace_caster: bool) -> Self {
         self.set_ray_trace_caster(ray_trace_caster);
+        self
+    }
+
+    /// Sets whether this object participates in solid vehicle and camera collision detection.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base descriptor.
+    /// - `bool` - Solid collider toggle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated descriptor.
+    #[must_use]
+    pub fn with_solid_collider(mut self, solid_collider: bool) -> Self {
+        self.set_solid_collider(solid_collider);
         self
     }
 
@@ -916,6 +1010,7 @@ impl Default for World3D {
             skin_scratch: SkinPaletteScratch3D::default(),
             deformed_meshes: Vec::new(),
             use_agx_tonemap: false,
+            gpu_pass_scratch: World3dGpuPassScratch::default(),
         }
     }
 }
@@ -982,6 +1077,7 @@ impl World3D {
             world_bounds,
             chunk_coord,
             ray_trace_caster,
+            solid_collider: ray_trace_caster,
             spin_speed: 0.0,
             is_dynamic: false,
             teleport_epoch: 0,
@@ -1153,6 +1249,7 @@ impl World3D {
             desc.get_ray_trace_caster(),
         );
         if let Some(obj) = self.get_mut_objects().get_mut(idx) {
+            obj.set_solid_collider(desc.get_solid_collider());
             obj.set_spin_speed(desc.get_spin_speed());
         }
         if desc.get_is_dynamic() || desc.get_spin_speed().abs() > 0.001 {
@@ -2127,7 +2224,7 @@ impl World3D {
         for side in [-1.0_f32, 1.0_f32] {
             for row in -4..=4 {
                 let pos_z: f32 = (row as f32) * 20.0 - 12.0;
-                let pos_x: f32 = side * (16.5 + ((idx_counter % 3) as f32) * 3.0);
+                let pos_x: f32 = side * (19.0 + ((idx_counter % 3) as f32) * 3.0);
                 let height_val: f32 = 16.0 + ((idx_counter * 7) % 5) as f32 * 8.5;
                 let width_val: f32 = 9.0 + ((idx_counter % 2) as f32) * 3.0;
                 let mat: PbrMaterial = tower_palettes[idx_counter % tower_palettes.len()];
@@ -2166,12 +2263,12 @@ impl World3D {
                         &format!("awning_{idx_counter}"),
                         tower_unit,
                         Transform3D::new(
-                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.65), 3.45, pos_z),
+                            Vec3::new(pos_x - side * (width_val * 0.5 + 0.68), 3.45, pos_z),
                             0.0,
                             Vec3::new(1.35, 0.28, 9.6),
                         ),
                         awning_mat,
-                        false,
+                        true,
                     );
                     let sign_mat: PbrMaterial =
                         PbrMaterial::neon(neon_colors[(idx_counter + 1) % neon_colors.len()], 2.4);
@@ -2184,7 +2281,7 @@ impl World3D {
                             Vec3::new(0.24, 5.2, 1.35),
                         ),
                         sign_mat,
-                        false,
+                        true,
                     );
                 }
                 if height_val >= 28.0 {
@@ -2199,7 +2296,7 @@ impl World3D {
                             Vec3::new(width_val * 0.52, 4.2, 5.8),
                         ),
                         spire_mat,
-                        false,
+                        true,
                     );
                     let _: usize = world.spawn_object(
                         &format!("spire_{idx_counter}"),
@@ -2210,7 +2307,7 @@ impl World3D {
                             Vec3::new(0.45, 7.5, 0.45),
                         ),
                         neon_mat,
-                        false,
+                        true,
                     );
                 }
                 idx_counter += 1;
@@ -2232,24 +2329,24 @@ impl World3D {
                     &format!("palm_{palm_row}_{side_idx}"),
                     palm_mesh,
                     Transform3D::new(
-                        Vec3::new(side_sign * 11.45, 0.0, palm_z + (side_idx as f32) * 4.5),
+                        Vec3::new(side_sign * 11.6, 0.0, palm_z + (side_idx as f32) * 2.5),
                         yaw_palm,
                         Vec3::splat(scale_palm),
                     ),
                     palm_bark_mat,
-                    false,
+                    true,
                 );
             }
         }
         let skyline_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x0B1120), 0.65, 0.22, 0.48)
             .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
         let skyline_specs: [(f32, f32, f32, f32); 6] = [
-            (-38.0, -95.0, 13.0, 52.0),
-            (-24.0, -96.0, 12.0, 62.0),
-            (24.0, -96.0, 12.0, 60.0),
-            (38.0, -95.0, 13.0, 54.0),
-            (-38.0, -46.0, 13.0, 48.0),
-            (38.0, -46.0, 13.0, 50.0),
+            (-40.0, -96.0, 12.0, 52.0),
+            (-40.0, -72.0, 12.0, 62.0),
+            (40.0, -72.0, 12.0, 60.0),
+            (40.0, -96.0, 12.0, 54.0),
+            (-40.0, -46.0, 12.0, 48.0),
+            (40.0, -46.0, 12.0, 50.0),
         ];
         for (sky_idx, &(sx, sz, sw, sh)) in skyline_specs.iter().enumerate() {
             let _: usize = world.spawn_object(
@@ -2257,7 +2354,7 @@ impl World3D {
                 tower_unit,
                 Transform3D::new(Vec3::new(sx, 0.0, sz), 0.0, Vec3::new(sw, sh, 12.0)),
                 skyline_mat,
-                false,
+                true,
             );
         }
         let seawall_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x334155), 0.14, 0.62, 0.18);
@@ -2289,7 +2386,7 @@ impl World3D {
                     Vec3::new(22.4, 0.58, 0.72),
                 ),
                 arch_frame_mat,
-                false,
+                true,
             );
             let _: usize = world.spawn_object(
                 &format!("arch_glow_{arch_idx}"),
@@ -2300,7 +2397,7 @@ impl World3D {
                     Vec3::new(20.6, 0.24, 0.34),
                 ),
                 arch_neon,
-                false,
+                true,
             );
             for side in [-1.0_f32, 1.0_f32] {
                 let _: usize = world.spawn_object(
@@ -2309,10 +2406,10 @@ impl World3D {
                     Transform3D::new(
                         Vec3::new(side * 10.9, 0.0, arch_z),
                         0.0,
-                        Vec3::new(0.58, 13.6, 0.68),
+                        Vec3::new(0.58, 13.4, 0.68),
                     ),
                     arch_frame_mat,
-                    false,
+                    true,
                 );
             }
         }
@@ -2375,18 +2472,18 @@ impl World3D {
                     Vec3::new(0.20, 6.2, 0.20),
                 ),
                 arch_frame_mat,
-                false,
+                true,
             );
             let _: usize = world.spawn_object(
                 &format!("lamp_head_{lamp_idx}"),
                 neon_unit,
                 Transform3D::new(
-                    Vec3::new(side * 9.85, 6.1, z_pos),
+                    Vec3::new(side * 9.85, 6.2, z_pos),
                     0.0,
                     Vec3::new(1.1, 0.18, 0.28),
                 ),
                 PbrMaterial::neon(lamp_color, 2.2),
-                false,
+                true,
             );
             let _: usize = world.add_point_light(PointLight3D::new(
                 Vec3::new(side * 9.5, 6.2, z_pos),
@@ -2682,7 +2779,7 @@ impl World3D {
         }
     }
 
-    /// Tests a world-space `OrientedBox3D` against every solid (`ray_trace_caster == true`) model's real mesh triangles (excluding `ignore_idx`), returning the deepest penetration hit.
+    /// Tests a world-space `OrientedBox3D` against every solid (`solid_collider || ray_trace_caster`) model's real mesh triangles and closed solid interiors (excluding `ignore_idx`), returning the deepest penetration hit.
     ///
     /// # Arguments
     ///
@@ -2692,7 +2789,7 @@ impl World3D {
     ///
     /// # Returns
     ///
-    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle collision contact, or `None` when clear.
+    /// - `Option<MeshCollisionHit3D>` - Deepest real-mesh triangle or closed-volume collision contact, or `None` when clear.
     #[must_use]
     pub fn mesh_oriented_box_collision(
         &self,
@@ -2704,10 +2801,12 @@ impl World3D {
         let objects: &[SceneObject3D] = self.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
         for (idx, obj) in objects.iter().enumerate() {
-            if ignore_idx == Some(idx) || !obj.get_ray_trace_caster() {
+            if ignore_idx == Some(idx) || !(obj.get_solid_collider() || obj.get_ray_trace_caster())
+            {
                 continue;
             }
-            if !Self::boxes_overlap(query_bounds, obj.get_world_bounds()) {
+            let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            if !Self::boxes_overlap(query_bounds, obj_bounds) {
                 continue;
             }
             let Some(mesh) = mesh_lib
@@ -2721,6 +2820,7 @@ impl World3D {
             let obj_tr: Transform3D = obj.get_transform();
             let model_mat: Mat4 = obj_tr.to_mat4();
             let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
+            let mut hit_this_obj: bool = false;
             if meshlets.is_empty() {
                 for tri in indices.iter() {
                     let (i0, i1, i2): (usize, usize, usize) =
@@ -2732,6 +2832,7 @@ impl World3D {
                         if let Some((normal, pen, contact)) =
                             candidate.intersect_triangle_world(w0, w1, w2)
                         {
+                            hit_this_obj = true;
                             let replace: bool = deepest
                                 .map(|delta_val: MeshCollisionHit3D| {
                                     pen > delta_val.get_penetration()
@@ -2763,6 +2864,7 @@ impl World3D {
                             if let Some((normal, pen, contact)) =
                                 candidate.intersect_triangle_world(w0, w1, w2)
                             {
+                                hit_this_obj = true;
                                 let replace: bool = deepest
                                     .map(|distance_val: MeshCollisionHit3D| {
                                         pen > distance_val.get_penetration()
@@ -2777,8 +2879,340 @@ impl World3D {
                     }
                 }
             }
+            if !hit_this_obj
+                && mesh.get_is_closed()
+                && Self::point_in_bounds(candidate.get_center(), obj_bounds)
+                && let Some(inside_hit) =
+                    Self::point_inside_closed_mesh_mtv(idx, candidate, verts, indices, model_mat)
+            {
+                let replace: bool = deepest
+                    .map(|prev_hit: MeshCollisionHit3D| {
+                        inside_hit.get_penetration() > prev_hit.get_penetration()
+                    })
+                    .unwrap_or(true);
+                if replace {
+                    deepest = Some(inside_hit);
+                }
+            }
         }
         deepest
+    }
+
+    /// Tests whether a world-space point lies strictly inside an axis-aligned bounding box.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Query point in world space.
+    /// - `AxisAlignedBox3D` - World-space axis-aligned bounding box.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the point lies inside the bounding box on all three axes.
+    #[inline]
+    #[must_use]
+    fn point_in_bounds(point: Vec3, bounds: AxisAlignedBox3D) -> bool {
+        let bmin: Vec3 = bounds.get_min();
+        let bmax: Vec3 = bounds.get_max();
+        point.get_x() >= bmin.get_x()
+            && point.get_x() <= bmax.get_x()
+            && point.get_y() >= bmin.get_y()
+            && point.get_y() <= bmax.get_y()
+            && point.get_z() >= bmin.get_z()
+            && point.get_z() <= bmax.get_z()
+    }
+
+    /// Computes the exact closest point on a 3D triangle `(v0, v1, v2)` to query point `point`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Query point in world space.
+    /// - `Vec3` - Triangle vertex 0.
+    /// - `Vec3` - Triangle vertex 1.
+    /// - `Vec3` - Triangle vertex 2.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Closest point lying on or inside the triangle.
+    #[inline]
+    #[must_use]
+    fn closest_point_on_triangle(point: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Vec3 {
+        let ab: Vec3 = v1.sub(v0);
+        let ac: Vec3 = v2.sub(v0);
+        let ap: Vec3 = point.sub(v0);
+        let d1: f32 = ab.dot(ap);
+        let d2: f32 = ac.dot(ap);
+        if d1 <= 0.0 && d2 <= 0.0 {
+            return v0;
+        }
+        let bp: Vec3 = point.sub(v1);
+        let d3: f32 = ab.dot(bp);
+        let d4: f32 = ac.dot(bp);
+        if d3 >= 0.0 && d4 <= d3 {
+            return v1;
+        }
+        let vc: f32 = d1 * d4 - d3 * d2;
+        if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+            let weight_v: f32 = d1 / (d1 - d3).max(1.0e-7);
+            return v0.add(ab.scale(weight_v));
+        }
+        let cp: Vec3 = point.sub(v2);
+        let d5: f32 = ab.dot(cp);
+        let d6: f32 = ac.dot(cp);
+        if d6 >= 0.0 && d5 <= d6 {
+            return v2;
+        }
+        let vb: f32 = d5 * d2 - d1 * d6;
+        if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+            let weight_w: f32 = d2 / (d2 - d6).max(1.0e-7);
+            return v0.add(ac.scale(weight_w));
+        }
+        let va: f32 = d3 * d6 - d5 * d4;
+        if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+            let denom_bc: f32 = ((d4 - d3) + (d5 - d6)).max(1.0e-7);
+            let weight_w: f32 = (d4 - d3) / denom_bc;
+            return v1.add(v2.sub(v1).scale(weight_w));
+        }
+        let denom: f32 = (va + vb + vc).max(1.0e-7);
+        let weight_v: f32 = vb / denom;
+        let weight_w: f32 = vc / denom;
+        v0.add(ab.scale(weight_v)).add(ac.scale(weight_w))
+    }
+
+    /// Detects whether an `OrientedBox3D` lies strictly inside a closed solid triangle mesh using odd-even ray parity and returns an outward MTV pushing the box out through the nearest exterior wall.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Solid scene object index in `World3D::objects`.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `&[Vertex3D]` - Local mesh vertex buffer.
+    /// - `&[[u32; 3]]` - Local mesh triangle index buffer.
+    /// - `Mat4` - World model transform matrix of the solid mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MeshCollisionHit3D>` - Outward minimum-translation-vector hit when strictly inside the closed solid, or `None` when outside (e.g. open archway tunnels).
+    #[must_use]
+    fn point_inside_closed_mesh_mtv(
+        obj_idx: usize,
+        candidate: OrientedBox3D,
+        verts: &[Vertex3D],
+        indices: &[[u32; 3]],
+        model_mat: Mat4,
+    ) -> Option<MeshCollisionHit3D> {
+        let center: Vec3 = candidate.get_center();
+        let parity_dir: Vec3 = Vec3::new(1.0, 1.37e-4, 2.71e-4).normalize();
+        let mut crossings: u32 = 0;
+        let mut best_horiz_dist_sq: f32 = f32::INFINITY;
+        let mut best_horiz_cp: Vec3 = center;
+        let mut best_horiz_n: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+        let mut best_any_dist_sq: f32 = f32::INFINITY;
+        let mut best_any_cp: Vec3 = center;
+        let mut best_any_n: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+        for tri in indices.iter() {
+            let (i0, i1, i2): (usize, usize, usize) =
+                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                continue;
+            }
+            let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+            let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+            let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+            if Self::ray_intersect_triangle(center, parity_dir, w0, w1, w2, 1.0e-5, f32::INFINITY)
+                .is_some()
+            {
+                crossings = crossings.wrapping_add(1);
+            }
+            let cp: Vec3 = Self::closest_point_on_triangle(center, w0, w1, w2);
+            let delta: Vec3 = cp.sub(center);
+            let dist_sq: f32 = delta.length_sq();
+            let raw_face_n: Vec3 = w1.sub(w0).cross(w2.sub(w0));
+            let face_n: Vec3 = if raw_face_n.length_sq() > 1.0e-10 {
+                raw_face_n.normalize()
+            } else {
+                Vec3::new(1.0, 0.0, 0.0)
+            };
+            if dist_sq < best_any_dist_sq {
+                best_any_dist_sq = dist_sq;
+                best_any_cp = cp;
+                best_any_n = face_n;
+            }
+            let horiz_mag_sq: f32 =
+                face_n.get_x() * face_n.get_x() + face_n.get_z() * face_n.get_z();
+            if horiz_mag_sq > 0.25 && dist_sq < best_horiz_dist_sq {
+                best_horiz_dist_sq = dist_sq;
+                best_horiz_cp = cp;
+                best_horiz_n = Vec3::new(face_n.get_x(), 0.0, face_n.get_z()).normalize();
+            }
+        }
+        if (crossings & 1) == 0 {
+            return None;
+        }
+        let (target_cp, fallback_n, target_dist_sq): (Vec3, Vec3, f32) =
+            if best_horiz_dist_sq.is_finite() {
+                (best_horiz_cp, best_horiz_n, best_horiz_dist_sq)
+            } else if best_any_dist_sq.is_finite() {
+                (best_any_cp, best_any_n, best_any_dist_sq)
+            } else {
+                return None;
+            };
+        let push_raw: Vec3 = target_cp.sub(center);
+        let push_n: Vec3 = if push_raw.length_sq() > 1.0e-8 {
+            push_raw.normalize()
+        } else {
+            fallback_n
+        };
+        let axes: [Vec3; 3] = candidate.get_axes();
+        let half_extents: Vec3 = candidate.get_half_extents();
+        let obb_proj: f32 = axes[0].dot(push_n).abs() * half_extents.get_x()
+            + axes[1].dot(push_n).abs() * half_extents.get_y()
+            + axes[2].dot(push_n).abs() * half_extents.get_z();
+        let total_pen: f32 = target_dist_sq.sqrt() + obb_proj;
+        Some(MeshCollisionHit3D::new(
+            obj_idx, push_n, total_pen, target_cp,
+        ))
+    }
+
+    /// Resolves a unit horizontal separation normal against `obj_idx` so wall sliding and MTV push-out stay smooth even when contacting low curbs or seawalls whose top caps overlap vertically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `OrientedBox3D` - Candidate oriented bounding box in world space.
+    /// - `usize` - Colliding solid scene object index.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit horizontal outward separation normal in the XZ plane, or `Vec3::zero()` if degenerate.
+    #[must_use]
+    fn horizontal_collision_normal(&self, candidate: OrientedBox3D, obj_idx: usize) -> Vec3 {
+        let Some(obj) = self.get_objects().get(obj_idx) else {
+            return Vec3::zero();
+        };
+        if let Some(mesh) = self
+            .get_mesh_library()
+            .get(obj.get_mesh_id())
+            .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+        {
+            let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
+            let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
+            let model_mat: Mat4 = obj.get_transform().to_mat4();
+            let mut best_pen: f32 = f32::INFINITY;
+            let mut best_hn: Vec3 = Vec3::zero();
+            for tri in indices.iter() {
+                let (i0, i1, i2): (usize, usize, usize) =
+                    (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                    let w0: Vec3 = model_mat.mul_point3(verts[i0].get_position());
+                    let w1: Vec3 = model_mat.mul_point3(verts[i1].get_position());
+                    let w2: Vec3 = model_mat.mul_point3(verts[i2].get_position());
+                    if let Some((normal, pen, _)) = candidate.intersect_triangle_world(w0, w1, w2) {
+                        let hn: Vec3 = Vec3::new(normal.get_x(), 0.0, normal.get_z());
+                        if hn.length_sq() > 0.25 && pen < best_pen {
+                            best_pen = pen;
+                            best_hn = hn.normalize();
+                        }
+                    }
+                }
+            }
+            if best_hn.length_sq() > 1.0e-6 {
+                return best_hn;
+            }
+        }
+        let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+        let bcenter: Vec3 = bounds.get_min().add(bounds.get_max()).scale(0.5);
+        let diff: Vec3 = candidate.get_center().sub(bcenter);
+        let horiz: Vec3 = Vec3::new(diff.get_x(), 0.0, diff.get_z());
+        if horiz.length_sq() > 1.0e-6 {
+            horiz.normalize()
+        } else {
+            Vec3::new(1.0, 0.0, 0.0)
+        }
+    }
+
+    /// Clamps a horizontal world position to playable island ground limits when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Candidate world position.
+    /// - `Option<(f32, f32, f32, f32)>` - Optional playable horizontal `(min_x, max_x, min_z, max_z)` bounds.
+    /// - `f32` - Vehicle horizontal margin in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Ground-clamped world position.
+    #[inline]
+    #[must_use]
+    fn clamp_horizontal_to_ground(
+        mut pos: Vec3,
+        ground_limits: Option<(f32, f32, f32, f32)>,
+        ground_margin: f32,
+    ) -> Vec3 {
+        if let Some((gx0, gx1, gz0, gz1)) = ground_limits {
+            let lo_x: f32 = (gx0 + ground_margin).min(gx1);
+            let hi_x: f32 = (gx1 - ground_margin).max(lo_x);
+            let lo_z: f32 = (gz0 + ground_margin).min(gz1);
+            let hi_z: f32 = (gz1 - ground_margin).max(lo_z);
+            pos.set_x(pos.get_x().clamp(lo_x, hi_x));
+            pos.set_z(pos.get_z().clamp(lo_z, hi_z));
+        }
+        pos
+    }
+
+    /// Iteratively pushes a penetrating vehicle horizontally out of solid obstacles along the minimum-translation-vector normal until collision-free.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&mut Transform3D` - Candidate vehicle transform adjusted in place when penetrating.
+    /// - `AxisAlignedBox3D` - Vehicle local mesh bounds.
+    /// - `usize` - Vehicle object index to ignore during self-test.
+    /// - `Option<(f32, f32, f32, f32)>` - Optional playable ground bounds.
+    /// - `f32` - Horizontal ground margin in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the transform was moved to resolve penetration.
+    fn depenetrate_vehicle_horizontally(
+        &self,
+        transform_val: &mut Transform3D,
+        mesh_bounds: AxisAlignedBox3D,
+        vehicle_idx: usize,
+        ground_limits: Option<(f32, f32, f32, f32)>,
+        ground_margin: f32,
+    ) -> bool {
+        let mut adjusted: bool = false;
+        for _ in 0..COLLISION_MTV_MAX_ITERS {
+            let Some(hit) = self.collides_with_obstacles(*transform_val, mesh_bounds, vehicle_idx)
+            else {
+                break;
+            };
+            let raw_hn: Vec3 = Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
+            let hn: Vec3 = if raw_hn.length_sq() > 1.0e-4 {
+                raw_hn.normalize()
+            } else {
+                self.horizontal_collision_normal(
+                    transform_val.to_oriented_box(mesh_bounds),
+                    hit.get_object_index(),
+                )
+            };
+            if hn.length_sq() <= 1.0e-6 {
+                break;
+            }
+            let push_dist: f32 = hit.get_penetration() + COLLISION_MTV_PUSH_EPS;
+            let cur_pos: Vec3 = transform_val.get_position();
+            let pushed_pos: Vec3 = Self::clamp_horizontal_to_ground(
+                Vec3::new(
+                    cur_pos.get_x() + hn.get_x() * push_dist,
+                    cur_pos.get_y(),
+                    cur_pos.get_z() + hn.get_z() * push_dist,
+                ),
+                ground_limits,
+                ground_margin,
+            );
+            transform_val.set_position(pushed_pos);
+            adjusted = true;
+        }
+        adjusted
     }
 
     /// Casts a world-space ray against every solid (`ray_trace_caster == true`) model's real mesh triangles (excluding `ignore_idx`) up to `max_dist`.
@@ -2837,10 +3271,11 @@ impl World3D {
             }
         }
         for (idx, obj) in objects.iter().enumerate() {
-            if ignore_idx == Some(idx) || !obj.get_ray_trace_caster() {
+            if ignore_idx == Some(idx) || !(obj.get_solid_collider() || obj.get_ray_trace_caster())
+            {
                 continue;
             }
-            if use_static_bvh && !obj.get_is_dynamic() {
+            if use_static_bvh && obj.get_ray_trace_caster() && !obj.get_is_dynamic() {
                 continue;
             }
             if !obj
@@ -2986,6 +3421,57 @@ impl World3D {
         self.mesh_oriented_box_collision(oriented_box, Some(ignore_idx))
     }
 
+    /// Tests whether a candidate traffic-vehicle transform overlaps any static obstacle mesh or symmetrically intersects any other dynamic vehicle's oriented bounding box.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `Transform3D` - Candidate traffic vehicle transform.
+    /// - `AxisAlignedBox3D` - Candidate traffic vehicle local mesh bounds.
+    /// - `usize` - Traffic vehicle object index to exclude.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the candidate pose collides with a static obstacle or another dynamic vehicle OBB.
+    #[must_use]
+    fn traffic_pose_blocked(
+        &self,
+        candidate_tr: Transform3D,
+        local_bounds: AxisAlignedBox3D,
+        traffic_idx: usize,
+    ) -> bool {
+        let cand_obb: OrientedBox3D = candidate_tr.to_oriented_box(local_bounds);
+        if self
+            .mesh_oriented_box_collision(cand_obb, Some(traffic_idx))
+            .is_some()
+        {
+            return true;
+        }
+        let objects: &[SceneObject3D] = self.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
+        let cand_bounds: AxisAlignedBox3D = cand_obb.to_world_bounds();
+        for (other_idx, other_obj) in objects.iter().enumerate() {
+            let is_solid_other: bool =
+                other_obj.get_solid_collider() || other_obj.get_ray_trace_caster();
+            if other_idx == traffic_idx || !other_obj.get_is_dynamic() || !is_solid_other {
+                continue;
+            }
+            if !Self::boxes_overlap(cand_bounds, other_obj.get_world_bounds()) {
+                continue;
+            }
+            let other_local: AxisAlignedBox3D = mesh_lib
+                .get(other_obj.get_mesh_id())
+                .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
+                .map(Mesh3D::get_bounds)
+                .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+            let other_obb: OrientedBox3D = other_obj.get_transform().to_oriented_box(other_local);
+            if cand_obb.intersects_oriented_box(&other_obb) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Advances drivable vehicle/camera controls with continuous real-mesh oriented bounding box-vs-triangle collision, wall sliding, raycast camera boom, and synchronized spinning bounds.
     ///
     /// # Arguments
@@ -3018,22 +3504,59 @@ impl World3D {
                 .and_then(|char_item: &MeshLodChain| char_item.get_levels().first())
                 .map(Mesh3D::get_bounds)
                 .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-2.0), Vec3::splat(2.0)));
+            let init_obb: OrientedBox3D = transform_val.to_oriented_box(mesh_bounds);
+            let ground_margin: f32 = init_obb
+                .get_half_extents()
+                .get_x()
+                .max(init_obb.get_half_extents().get_z());
+            if self.depenetrate_vehicle_horizontally(
+                &mut transform_val,
+                mesh_bounds,
+                car_idx,
+                ground_limits,
+                ground_margin,
+            ) {
+                car_moved = true;
+            }
             if steer.abs() > 0.05 {
                 let total_yaw: f32 = -steer * 1.85 * dt;
-                let rot_steps: usize = ((total_yaw.abs() / 0.12).ceil() as usize).clamp(1, 12);
+                let rot_steps: usize = ((total_yaw.abs() / COLLISION_ROT_MAX_STEP_RAD).ceil()
+                    as usize)
+                    .clamp(1, COLLISION_ROT_MAX_SUBSTEPS);
                 let step_yaw: f32 = total_yaw / (rot_steps as f32);
                 for _ in 0..rot_steps {
                     let mut rotated: Transform3D = transform_val;
                     rotated.set_yaw_rad(transform_val.get_yaw_rad() + step_yaw);
-                    if self
-                        .collides_with_obstacles(rotated, mesh_bounds, car_idx)
-                        .is_none()
+                    if let Some(rot_hit) =
+                        self.collides_with_obstacles(rotated, mesh_bounds, car_idx)
                     {
-                        transform_val = rotated;
-                        car_moved = true;
-                    } else {
+                        if rot_hit.get_penetration() <= COLLISION_ROT_MAX_PUSH_M {
+                            let mut pushed_rot: Transform3D = rotated;
+                            let _: bool = self.depenetrate_vehicle_horizontally(
+                                &mut pushed_rot,
+                                mesh_bounds,
+                                car_idx,
+                                ground_limits,
+                                ground_margin,
+                            );
+                            let shift_m: f32 = pushed_rot
+                                .get_position()
+                                .sub(rotated.get_position())
+                                .length();
+                            if shift_m <= COLLISION_ROT_MAX_PUSH_M
+                                && self
+                                    .collides_with_obstacles(pushed_rot, mesh_bounds, car_idx)
+                                    .is_none()
+                            {
+                                transform_val = pushed_rot;
+                                car_moved = true;
+                                continue;
+                            }
+                        }
                         break;
                     }
+                    transform_val = rotated;
+                    car_moved = true;
                 }
             }
             if throttle.abs() > 0.05 {
@@ -3046,56 +3569,51 @@ impl World3D {
                     .get_x()
                     .min(oriented_box_now.get_half_extents().get_z())
                     .max(0.25);
-                let max_step_len: f32 = (min_half * 0.35).min(0.20);
-                let substeps: usize =
-                    ((total_disp.length() / max_step_len).ceil() as usize).clamp(1, 32);
+                let max_step_len: f32 = (min_half * 0.25).min(COLLISION_CCD_MAX_STEP_M);
+                let substeps: usize = ((total_disp.length() / max_step_len).ceil() as usize)
+                    .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
                 let step_delta: Vec3 = total_disp.scale(1.0 / (substeps as f32));
-                let ground_margin: f32 = oriented_box_now
-                    .get_half_extents()
-                    .get_x()
-                    .max(oriented_box_now.get_half_extents().get_z());
                 for _ in 0..substeps {
                     let cur: Vec3 = transform_val.get_position();
-                    let mut next_pos: Vec3 = Vec3::new(
-                        cur.get_x() + step_delta.get_x(),
-                        cur.get_y(),
-                        cur.get_z() + step_delta.get_z(),
+                    let next_pos: Vec3 = Self::clamp_horizontal_to_ground(
+                        Vec3::new(
+                            cur.get_x() + step_delta.get_x(),
+                            cur.get_y(),
+                            cur.get_z() + step_delta.get_z(),
+                        ),
+                        ground_limits,
+                        ground_margin,
                     );
-                    if let Some((gx0, gx1, gz0, gz1)) = ground_limits {
-                        let lo_x: f32 = (gx0 + ground_margin).min(gx1);
-                        let hi_x: f32 = (gx1 - ground_margin).max(lo_x);
-                        let lo_z: f32 = (gz0 + ground_margin).min(gz1);
-                        let hi_z: f32 = (gz1 - ground_margin).max(lo_z);
-                        next_pos.set_x(next_pos.get_x().clamp(lo_x, hi_x));
-                        next_pos.set_z(next_pos.get_z().clamp(lo_z, hi_z));
-                    }
                     let mut cand: Transform3D = transform_val;
                     cand.set_position(next_pos);
                     if let Some(hit) = self.collides_with_obstacles(cand, mesh_bounds, car_idx) {
-                        let mut hn: Vec3 =
+                        let raw_hn: Vec3 =
                             Vec3::new(hit.get_normal().get_x(), 0.0, hit.get_normal().get_z());
-                        if hn.length_sq() > 1e-6 {
-                            hn = hn.normalize();
+                        let hn: Vec3 = if raw_hn.length_sq() > 1.0e-4 {
+                            raw_hn.normalize()
+                        } else {
+                            self.horizontal_collision_normal(
+                                cand.to_oriented_box(mesh_bounds),
+                                hit.get_object_index(),
+                            )
+                        };
+                        if hn.length_sq() > 1.0e-6 {
                             let into: f32 = step_delta.dot(hn);
                             let slide_delta: Vec3 = if into < 0.0 {
                                 step_delta.sub(hn.scale(into))
                             } else {
                                 Vec3::zero()
                             };
-                            if slide_delta.length_sq() > 1e-8 {
-                                let mut slide_pos: Vec3 = Vec3::new(
-                                    cur.get_x() + slide_delta.get_x(),
-                                    cur.get_y(),
-                                    cur.get_z() + slide_delta.get_z(),
+                            if slide_delta.length_sq() > 1.0e-8 {
+                                let slide_pos: Vec3 = Self::clamp_horizontal_to_ground(
+                                    Vec3::new(
+                                        cur.get_x() + slide_delta.get_x(),
+                                        cur.get_y(),
+                                        cur.get_z() + slide_delta.get_z(),
+                                    ),
+                                    ground_limits,
+                                    ground_margin,
                                 );
-                                if let Some((gx0, gx1, gz0, gz1)) = ground_limits {
-                                    let lo_x: f32 = (gx0 + ground_margin).min(gx1);
-                                    let hi_x: f32 = (gx1 - ground_margin).max(lo_x);
-                                    let lo_z: f32 = (gz0 + ground_margin).min(gz1);
-                                    let hi_z: f32 = (gz1 - ground_margin).max(lo_z);
-                                    slide_pos.set_x(slide_pos.get_x().clamp(lo_x, hi_x));
-                                    slide_pos.set_z(slide_pos.get_z().clamp(lo_z, hi_z));
-                                }
                                 let mut slide_tr: Transform3D = transform_val;
                                 slide_tr.set_position(slide_pos);
                                 if self
@@ -3294,16 +3812,27 @@ impl World3D {
                 .and_then(|chain_item: &MeshLodChain| chain_item.get_levels().first())
                 .map(Mesh3D::get_bounds)
                 .unwrap_or_else(|| AxisAlignedBox3D::new(Vec3::splat(-1.0), Vec3::splat(1.0)));
+            let traffic_obb: OrientedBox3D = tr.to_oriented_box(local_bounds);
+            let traffic_margin: f32 = traffic_obb
+                .get_half_extents()
+                .get_x()
+                .max(traffic_obb.get_half_extents().get_z());
+            let mut moved_traffic: bool = self.depenetrate_vehicle_horizontally(
+                &mut tr,
+                local_bounds,
+                traffic_idx,
+                ground_limits,
+                traffic_margin,
+            );
             let total_dz: f32 = vel_z * dt;
-            if total_dz.abs() <= 1e-6 {
+            if total_dz.abs() <= 1e-6 && !moved_traffic {
                 continue;
             }
             let dir_z: f32 = if vel_z >= 0.0 { 1.0 } else { -1.0 };
             let start_z: f32 = tr.get_position().get_z();
             let target_z: f32 = start_z + total_dz;
-            let mut moved_traffic: bool = false;
             let mut wrapped: bool = false;
-            if target_z < z_min || target_z > z_max {
+            if total_dz.abs() > 1e-6 && (target_z < z_min || target_z > z_max) {
                 let wrap_z: f32 = if target_z < z_min { z_max } else { z_min };
                 let mut wrap_tr: Transform3D = tr;
                 let mut wrap_pos: Vec3 = wrap_tr.get_position();
@@ -3313,19 +3842,16 @@ impl World3D {
                 let mut probe_pos: Vec3 = wrap_pos;
                 probe_pos.set_z(wrap_z + dir_z * bumper_clearance_m);
                 probe_tr.set_position(probe_pos);
-                if self
-                    .collides_with_obstacles(wrap_tr, local_bounds, traffic_idx)
-                    .is_none()
-                    && self
-                        .collides_with_obstacles(probe_tr, local_bounds, traffic_idx)
-                        .is_none()
+                if !self.traffic_pose_blocked(wrap_tr, local_bounds, traffic_idx)
+                    && !self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx)
                 {
                     tr = wrap_tr;
                     moved_traffic = true;
                     wrapped = true;
                 }
-            } else {
-                let substeps: usize = ((total_dz.abs() / 0.20).ceil() as usize).clamp(1, 32);
+            } else if total_dz.abs() > 1e-6 {
+                let substeps: usize = ((total_dz.abs() / COLLISION_CCD_MAX_STEP_M).ceil() as usize)
+                    .clamp(1, COLLISION_CCD_MAX_SUBSTEPS);
                 let step_dz: f32 = total_dz / (substeps as f32);
                 for _ in 0..substeps {
                     let cur_pos: Vec3 = tr.get_position();
@@ -3338,12 +3864,9 @@ impl World3D {
                     let mut probe_pos: Vec3 = cand_pos;
                     probe_pos.set_z(next_z + dir_z * bumper_clearance_m);
                     probe_tr.set_position(probe_pos);
-                    let blocked: bool = self
-                        .collides_with_obstacles(cand_tr, local_bounds, traffic_idx)
-                        .is_some()
-                        || self
-                            .collides_with_obstacles(probe_tr, local_bounds, traffic_idx)
-                            .is_some();
+                    let blocked: bool =
+                        self.traffic_pose_blocked(cand_tr, local_bounds, traffic_idx)
+                            || self.traffic_pose_blocked(probe_tr, local_bounds, traffic_idx);
                     if blocked {
                         break;
                     }
@@ -4605,29 +5128,27 @@ impl World3D {
         )
     }
 
-    /// Builds a self-contained hardware GPU 3D PBR instanced scene pass with frustum culling and snapshot interpolation.
+    /// Populates `out` with a frustum-culled hardware GPU 3D scene pass using `scratch`, performing O(1) indexed dynamic pose lookups and zero `Vec<Vec<_>>` heap allocations.
     ///
     /// # Arguments
     ///
     /// - `&Self` - World reference.
-    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Double-buffered simulation pose snapshots.
-    /// - `f32` - Interpolation alpha in `[0.0, 1.0]`.
-    /// - `(u32, u32)` - Target physical `(width, height)` in device pixels.
-    /// - `&RenderQualityConfig` - Active quality and draw-distance settings.
-    /// - `(&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)])` - Cached resident GPU mesh buffer and per-mesh ranges.
-    ///
-    /// # Returns
-    ///
-    /// - `GpuWorld3dScenePass` - Hardware instanced 3D scene pass descriptor ready for Metal or WebGL2.
-    #[must_use]
-    pub fn build_gpu_scene_pass(
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Double-buffered dynamic object and camera snapshots.
+    /// - `f32` - Render interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, and fog.
+    /// - `(&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)])` - Cached static mesh buffer and per-mesh `(vertex_start, vertex_count)` ranges.
+    /// - `(&mut World3dGpuPassScratch, &mut GpuWorld3dScenePass)` - Persistent flat scratch arena and destination scene pass reused across frames.
+    fn populate_gpu_scene_pass_with_scratch(
         &self,
         snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
         alpha: f32,
         viewport: (u32, u32),
         quality: &RenderQualityConfig,
         mesh_cache: (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]),
-    ) -> GpuWorld3dScenePass {
+        buffers: (&mut World3dGpuPassScratch, &mut GpuWorld3dScenePass),
+    ) {
+        let (scratch, out): (&mut World3dGpuPassScratch, &mut GpuWorld3dScenePass) = buffers;
         let (target_width, target_height): (u32, u32) = viewport;
         let (mesh_buffer, mesh_ranges): (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]) = mesh_cache;
         let blend_alpha: f32 = alpha.clamp(0.0, 1.0);
@@ -4659,11 +5180,28 @@ impl World3D {
         let cam_pos: Vec3 = interp_cam.get_position();
         let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
         let frustum_on: bool = quality.get_frustum_culling();
+        let obj_len: usize = self.get_objects().len();
+        if scratch.dynamic_pose_epochs.len() < obj_len {
+            scratch.dynamic_pose_epochs.resize(obj_len, 0);
+            scratch
+                .dynamic_pose_transforms
+                .resize(obj_len, Transform3D::default());
+        }
+        let next_epoch: u32 = scratch.current_epoch.wrapping_add(1);
+        let active_epoch: u32 = if next_epoch == 0 {
+            scratch.dynamic_pose_epochs.fill(0);
+            1
+        } else {
+            next_epoch
+        };
+        scratch.current_epoch = active_epoch;
         let prev_objs: &[ObjectPose3D] = prev_snap.get_objects().as_slice();
         let next_objs: &[ObjectPose3D] = curr_snap.get_objects().as_slice();
-        let mut dynamic_poses: Vec<(usize, Transform3D)> = Vec::with_capacity(next_objs.len());
         for (slot_idx, curr) in next_objs.iter().copied().enumerate() {
             let obj_idx: usize = curr.get_object_index();
+            if obj_idx >= obj_len {
+                continue;
+            }
             let mut blended_tr: Transform3D = curr.get_transform();
             if curr.get_visible()
                 && let Some(prev) = prev_objs.get(slot_idx).copied()
@@ -4677,10 +5215,18 @@ impl World3D {
                         .lerp_shortest_angle(curr.get_transform(), blend_alpha);
                 }
             }
-            dynamic_poses.push((obj_idx, blended_tr));
+            scratch.dynamic_pose_epochs[obj_idx] = active_epoch;
+            scratch.dynamic_pose_transforms[obj_idx] = blended_tr;
         }
-        let mut per_mesh: Vec<Vec<GpuWorld3dInstance>> = vec![Vec::new(); mesh_ranges.len()];
+        let mesh_len: usize = mesh_ranges.len();
+        if scratch.mesh_counts.len() < mesh_len {
+            scratch.mesh_counts.resize(mesh_len, 0);
+            scratch.mesh_cursors.resize(mesh_len, 0);
+        }
+        scratch.mesh_counts[..mesh_len].fill(0);
+        scratch.visible_scratch.clear();
         let principled_mats: &[PrincipledMaterial3D] = self.get_principled_materials().as_slice();
+        let mesh_lib: &[MeshLodChain] = self.get_mesh_library().as_slice();
         for (obj_idx, obj) in self.get_objects().iter().enumerate() {
             if !self.is_object_visible(obj_idx) {
                 continue;
@@ -4694,12 +5240,9 @@ impl World3D {
             }
             let mut tr: Transform3D = obj.get_transform();
             let mut world_bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            if let Some(&(_, dyn_tr)) = dynamic_poses
-                .iter()
-                .find(|entry: &&(usize, Transform3D)| entry.0 == obj_idx)
-            {
-                tr = dyn_tr;
-                if let Some(chain) = self.get_mesh_library().get(mesh_id)
+            if scratch.dynamic_pose_epochs[obj_idx] == active_epoch {
+                tr = scratch.dynamic_pose_transforms[obj_idx];
+                if let Some(chain) = mesh_lib.get(mesh_id)
                     && let Some(mesh0) = chain.get_levels().first()
                 {
                     world_bounds = tr.transform_bounds(mesh0.get_bounds());
@@ -4742,39 +5285,50 @@ impl World3D {
                 SurfaceDetailMode::ArchitecturalFacade => 2.0,
                 SurfaceDetailMode::OceanWater => 3.0,
             };
-            per_mesh[mesh_id].push(GpuWorld3dInstance::new(
-                model_elems,
-                [
-                    albedo.get_x(),
-                    albedo.get_y(),
-                    albedo.get_z(),
-                    metallic.clamp(0.0, 1.0),
-                ],
-                [
-                    emissive.get_x(),
-                    emissive.get_y(),
-                    emissive.get_z(),
-                    roughness.clamp(0.05, 1.0),
-                ],
+            scratch.mesh_counts[mesh_id] = scratch.mesh_counts[mesh_id].saturating_add(1);
+            scratch.visible_scratch.push((
+                mesh_id as u32,
+                GpuWorld3dInstance::new(
+                    model_elems,
+                    [
+                        albedo.get_x(),
+                        albedo.get_y(),
+                        albedo.get_z(),
+                        metallic.clamp(0.0, 1.0),
+                    ],
+                    [
+                        emissive.get_x(),
+                        emissive.get_y(),
+                        emissive.get_z(),
+                        roughness.clamp(0.05, 1.0),
+                    ],
+                ),
             ));
         }
-        let total_instances: usize = per_mesh.iter().map(Vec::len).sum();
-        let mut instances: Vec<GpuWorld3dInstance> = Vec::with_capacity(total_instances);
-        let mut draw_batches: Vec<GpuWorld3dMeshRange> = Vec::with_capacity(mesh_ranges.len());
-        for (mesh_id, mesh_instances) in per_mesh.into_iter().enumerate() {
-            if mesh_instances.is_empty() {
+        let total_instances: usize = scratch.visible_scratch.len();
+        out.draw_batches.clear();
+        let mut cursor: u32 = 0;
+        for (mesh_id, &(vertex_start, vertex_count)) in mesh_ranges.iter().enumerate() {
+            let count: u32 = scratch.mesh_counts[mesh_id];
+            scratch.mesh_cursors[mesh_id] = cursor;
+            if count == 0 {
                 continue;
             }
-            let (vertex_start, vertex_count): (u32, u32) = mesh_ranges[mesh_id];
-            let instance_start: u32 = instances.len() as u32;
-            let instance_count: u32 = mesh_instances.len() as u32;
-            instances.extend(mesh_instances);
-            draw_batches.push(GpuWorld3dMeshRange::new(
+            out.draw_batches.push(GpuWorld3dMeshRange::new(
                 vertex_start,
                 vertex_count,
-                instance_start,
-                instance_count,
+                cursor,
+                count,
             ));
+            cursor = cursor.saturating_add(count);
+        }
+        out.instances
+            .resize(total_instances, GpuWorld3dInstance::default());
+        for &(mesh_id_u32, inst) in scratch.visible_scratch.iter() {
+            let mesh_id: usize = mesh_id_u32 as usize;
+            let dst_idx: usize = scratch.mesh_cursors[mesh_id] as usize;
+            scratch.mesh_cursors[mesh_id] = scratch.mesh_cursors[mesh_id].saturating_add(1);
+            out.instances[dst_idx] = inst;
         }
         let sun: DirectionalLight3D = self.get_sun();
         let sun_dir: Vec3 = sun.get_direction().normalize();
@@ -4786,29 +5340,120 @@ impl World3D {
         } else {
             0.0008
         };
-        GpuWorld3dScenePass {
-            target_width,
-            target_height,
-            view_proj: view_proj_mat.get_elements(),
-            camera_pos: [cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15],
-            sun_dir_fog: [
-                sun_dir.get_x(),
-                sun_dir.get_y(),
-                sun_dir.get_z(),
-                fog_density,
-            ],
-            sun_color_ambient: [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34],
-            sky_horizon_tod: [
-                sky_hor.get_x(),
-                sky_hor.get_y(),
-                sky_hor.get_z(),
-                sun.get_time_of_day(),
-            ],
-            sky_zenith_aspect: [sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), aspect],
-            mesh_buffer: Arc::clone(mesh_buffer),
-            instances,
-            draw_batches,
+        out.target_width = target_width;
+        out.target_height = target_height;
+        out.view_proj = view_proj_mat.get_elements();
+        out.camera_pos = [cam_pos.get_x(), cam_pos.get_y(), cam_pos.get_z(), 1.15];
+        out.sun_dir_fog = [
+            sun_dir.get_x(),
+            sun_dir.get_y(),
+            sun_dir.get_z(),
+            fog_density,
+        ];
+        out.sun_color_ambient = [sun_col.get_x(), sun_col.get_y(), sun_col.get_z(), 0.34];
+        out.sky_horizon_tod = [
+            sky_hor.get_x(),
+            sky_hor.get_y(),
+            sky_hor.get_z(),
+            sun.get_time_of_day(),
+        ];
+        out.sky_zenith_aspect = [sky_zen.get_x(), sky_zen.get_y(), sky_zen.get_z(), aspect];
+        out.mesh_buffer = Arc::clone(mesh_buffer);
+    }
+
+    /// Populates a recycled `GpuWorld3dScenePass` in-place using `World3D`'s persistent flat scratch arena with zero per-frame heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Double-buffered dynamic object and camera snapshots.
+    /// - `f32` - Render interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, and fog.
+    /// - `(&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)])` - Cached static mesh buffer and per-mesh `(vertex_start, vertex_count)` ranges.
+    /// - `&mut GpuWorld3dScenePass` - Recycled scene pass destination populated in-place.
+    pub fn build_gpu_scene_pass_into(
+        &mut self,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        mesh_cache: (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]),
+        out: &mut GpuWorld3dScenePass,
+    ) {
+        let mut scratch: World3dGpuPassScratch = {
+            let Self {
+                gpu_pass_scratch, ..
+            } = self;
+            take(gpu_pass_scratch)
+        };
+        self.populate_gpu_scene_pass_with_scratch(
+            snapshots,
+            alpha,
+            viewport,
+            quality,
+            mesh_cache,
+            (&mut scratch, out),
+        );
+        let Self {
+            gpu_pass_scratch, ..
+        } = self;
+        *gpu_pass_scratch = scratch;
+    }
+
+    /// Builds a hardware GPU 3D scene pass by frustum-culling visible objects and grouping instanced transforms by `mesh_id` with zero `Vec<Vec<_>>` allocations and O(1) dynamic pose lookup.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    /// - `&DoubleBufferedSnapshot<World3DSnapshot>` - Double-buffered dynamic object and camera snapshots.
+    /// - `f32` - Render interpolation alpha in `[0.0, 1.0]`.
+    /// - `(u32, u32)` - Target physical framebuffer `(width, height)`.
+    /// - `&RenderQualityConfig` - Active quality settings controlling draw distance, culling, and fog.
+    /// - `(&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)])` - Cached static mesh buffer and per-mesh `(vertex_start, vertex_count)` ranges.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuWorld3dScenePass` - Hardware instanced 3D scene pass descriptor ready for Metal, GLES3, D3D11, or WebGL2.
+    #[must_use]
+    pub fn build_gpu_scene_pass(
+        &self,
+        snapshots: &DoubleBufferedSnapshot<World3DSnapshot>,
+        alpha: f32,
+        viewport: (u32, u32),
+        quality: &RenderQualityConfig,
+        mesh_cache: (&Arc<GpuWorld3dMeshBuffer>, &[(u32, u32)]),
+    ) -> GpuWorld3dScenePass {
+        let mut out: GpuWorld3dScenePass = GpuWorld3dScenePass::default();
+        let used_tls: bool = WORLD3D_GPU_PASS_SCRATCH
+            .try_with(|cell: &RefCell<World3dGpuPassScratch>| -> bool {
+                if let Ok(mut scratch) = cell.try_borrow_mut() {
+                    self.populate_gpu_scene_pass_with_scratch(
+                        snapshots,
+                        alpha,
+                        viewport,
+                        quality,
+                        mesh_cache,
+                        (&mut scratch, &mut out),
+                    );
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if !used_tls {
+            let mut local_scratch: World3dGpuPassScratch = World3dGpuPassScratch::default();
+            self.populate_gpu_scene_pass_with_scratch(
+                snapshots,
+                alpha,
+                viewport,
+                quality,
+                mesh_cache,
+                (&mut local_scratch, &mut out),
+            );
         }
+        out
     }
 }
 

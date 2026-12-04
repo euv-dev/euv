@@ -49,6 +49,11 @@ pub struct Renderer {
     /// Resolved active graphics backend.
     #[get(type(copy))]
     pub(crate) active_backend: GraphicsBackend,
+    /// Target execution platform identity used for explicit GPU scene-pass capability gating.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_platform: PlatformKind,
     /// Strictly single active rendering backend instantiated for the resolved mode.
     #[get(skip)]
     #[get_mut(skip)]
@@ -131,4 +136,14 @@ pub struct Renderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_scale_bits: u32,
+    /// Persistent boxed direct-GPU frame submission scratch container reused across frames with zero atlas or batch cloning and minimal stack footprint.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) direct_submission_scratch: Box<GpuFrameSubmission>,
+    /// Persistent pool stashing inactive tail `GpuBatch` slots during zero-copy swapchain submission.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) direct_batch_tail_pool: Vec<GpuBatch>,
 }

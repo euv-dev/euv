@@ -132,6 +132,18 @@ pub(crate) struct CtRect {
     pub(crate) size: CtSize,
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CtAffineTransform {
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) c: f64,
+    pub(crate) d: f64,
+    pub(crate) tx: f64,
+    pub(crate) ty: f64,
+}
+
 /// Cached Apple CoreText `CTFontRef` handle paired with pre-queried vertical metrics, Clock-LRU bit, and lazy cascaded fallbacks.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[derive(Clone, Copy)]
@@ -427,6 +439,8 @@ pub(crate) struct FreeTypeLib {
     pub(crate) done_face: Option<FtDoneFaceFn>,
     /// Resolved `FT_Set_Pixel_Sizes` function pointer.
     pub(crate) set_pixel_sizes: FtSetPixelSizesFn,
+    /// Optional resolved `FT_Set_Char_Size` function pointer for exact sub-pixel fractional font sizing.
+    pub(crate) set_char_size: Option<FtSetCharSizeFn>,
     /// Resolved `FT_Get_Char_Index` function pointer.
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
@@ -477,8 +491,8 @@ pub(crate) struct FtLazyFace {
     pub(crate) probed: bool,
     /// Opened FreeType face pointer, or null when unprobed or unavailable.
     pub(crate) face: *mut FtFaceRec,
-    /// Most recently applied pixel size on `face` to skip redundant `FT_Set_Pixel_Sizes` calls.
-    pub(crate) last_size_px: u32,
+    /// Most recently applied quantized pixel size in tenths (`px * 10`) on `face` to skip redundant FreeType size updates.
+    pub(crate) last_size_tenths: u32,
 }
 
 /// Per-thread FreeType 2 runtime borrowing the persistent `OnceLock` library and lazily opening faces on demand.
@@ -504,6 +518,8 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) cjk: FtLazyFace,
     /// Resolved `FT_Set_Pixel_Sizes` function pointer.
     pub(crate) set_pixel_sizes: FtSetPixelSizesFn,
+    /// Optional resolved `FT_Set_Char_Size` function pointer for exact sub-pixel fractional font sizing.
+    pub(crate) set_char_size: Option<FtSetCharSizeFn>,
     /// Resolved `FT_Get_Char_Index` function pointer.
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.

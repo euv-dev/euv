@@ -650,6 +650,15 @@ pub struct DemoPhysicsScene {
     /// Smoothed real-time frames-per-second telemetry.
     #[get(type(copy))]
     pub(crate) smoothed_fps: f32,
+    /// Accumulated wall seconds in the active HUD FPS sampling window.
+    #[get(type(copy))]
+    pub(crate) fps_window_secs: f32,
+    /// Accumulated rendered frames in the active HUD FPS sampling window.
+    #[get(type(copy))]
+    pub(crate) fps_window_frames: u32,
+    /// Whether the initial wake-from-idle tick has been discarded before opening the HUD FPS window.
+    #[get(type(copy))]
+    pub(crate) fps_wake_discarded: bool,
     /// Total fixed physics ticks simulated.
     #[get(type(copy))]
     pub(crate) ticks: u64,
@@ -701,6 +710,15 @@ pub struct DemoOpenWorld3DScene {
     /// Smoothed real-time FPS telemetry.
     #[get(type(copy))]
     pub(crate) smoothed_fps: f32,
+    /// Accumulated wall seconds in the active 3D HUD FPS sampling window.
+    #[get(type(copy))]
+    pub(crate) fps_window_secs: f32,
+    /// Accumulated rendered frames in the active 3D HUD FPS sampling window.
+    #[get(type(copy))]
+    pub(crate) fps_window_frames: u32,
+    /// Whether the initial wake-from-idle tick has been discarded before opening the 3D HUD FPS window.
+    #[get(type(copy))]
+    pub(crate) fps_wake_discarded: bool,
     /// Whether the 3D city meshes, materials, and BVH acceleration structure have been lazily built.
     #[get(type(copy))]
     pub(crate) initialized: bool,

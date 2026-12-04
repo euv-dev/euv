@@ -11002,7 +11002,7 @@ impl Renderer3D {
         frame_ms: f32,
         quality: &mut RenderQualityConfig,
     ) -> FramePacingTelemetry3D {
-        let target_hz: f32 = quality.get_target_fps().clamp(30.0, 1000.0);
+        let target_hz: f32 = quality.get_target_fps().max(30.0);
         let governor: &mut AdaptiveFrameGovernor = self.get_mut_frame_governor();
         if (governor.get_target_hz() - target_hz).abs() > 0.5 {
             governor.set_target_hz(target_hz);

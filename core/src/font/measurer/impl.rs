@@ -16,22 +16,14 @@ impl DeterministicTextMeasurer {
     fn style_metrics(style: TextStyle) -> (bool, f32, f32, f32, f32, f32, f32, f32) {
         let is_mono: bool = style.get_family() == FontFamily::Monospace;
         let font_size: f32 = style.get_font_size();
-        let bold_factor: f32 = if is_mono {
-            1.0
-        } else if style.get_weight().is_bold() {
-            1.08
-        } else if matches!(style.get_weight(), FontWeight::Medium) {
-            1.03
-        } else {
-            1.0
-        };
+        let bold_factor: f32 = text_bold_advance_factor(style);
         let letter_spacing: f32 = style.get_letter_spacing();
-        let mono_w: f32 = font_size * MONOSPACE_ADVANCE_RATIO * 1.0 + letter_spacing;
-        let wide_w: f32 = font_size * 1.10 * bold_factor + letter_spacing;
+        let mono_w: f32 = font_size * MONOSPACE_ADVANCE_RATIO + letter_spacing;
+        let wide_w: f32 = font_size * WIDE_CJK_ADVANCE_RATIO + letter_spacing;
         let non_ascii_w: f32 = if is_mono {
             mono_w
         } else {
-            font_size * 0.85 * bold_factor + letter_spacing
+            font_size * NON_ASCII_ADVANCE_RATIO * bold_factor + letter_spacing
         };
         let space_w: f32 = if is_mono {
             mono_w
@@ -48,6 +40,28 @@ impl DeterministicTextMeasurer {
             non_ascii_w,
             space_w,
         )
+    }
+
+    /// Resolves the deterministic advance width for a wide Unicode scalar (`CJK` vs `emoji`).
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Wide Unicode scalar (`is_wide_unicode(ch) == true`).
+    /// - `f32` - Font size in logical pixels.
+    /// - `f32` - Letter spacing in logical pixels.
+    /// - `f32` - Precomputed CJK wide advance width.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Advance width matching `measure_char_advance`.
+    #[inline(always)]
+    #[must_use]
+    fn wide_advance(ch: char, font_size: f32, letter_spacing: f32, wide_w: f32) -> f32 {
+        if is_emoji_unicode(ch) {
+            font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
+        } else {
+            wide_w
+        }
     }
 
     /// Computes the exact advance width of an ASCII byte using hoisted style metrics.
@@ -137,7 +151,7 @@ impl DeterministicTextMeasurer {
                     mono_w,
                 )
             } else if is_wide_unicode(ch) {
-                wide_w
+                Self::wide_advance(ch, font_size, letter_spacing, wide_w)
             } else {
                 non_ascii_w
             };
@@ -215,7 +229,7 @@ impl DeterministicTextMeasurer {
                         mono_w,
                     )
                 } else if is_wide_unicode(ch) {
-                    wide_w
+                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
                 } else {
                     non_ascii_w
                 };
@@ -491,7 +505,7 @@ impl DeterministicTextMeasurer {
                         mono_w,
                     )
                 } else if wide {
-                    wide_w
+                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
                 } else {
                     non_ascii_w
                 };
@@ -684,7 +698,7 @@ impl DeterministicTextMeasurer {
                         mono_w,
                     )
                 } else if wide {
-                    wide_w
+                    Self::wide_advance(ch, font_size, letter_spacing, wide_w)
                 } else {
                     non_ascii_w
                 };
@@ -833,7 +847,7 @@ impl DeterministicTextMeasurer {
                             mono_w,
                         )
                     } else if is_wide_unicode(ch) {
-                        wide_w
+                        Self::wide_advance(ch, font_size, letter_spacing, wide_w)
                     } else {
                         non_ascii_w
                     };

@@ -7,7 +7,7 @@ pub const PIPELINE_STATUS_FAILED: &str = "FAIL";
 
 pub(crate) const PIPELINE_DEFAULT_PACKAGE: &str = "euv-example";
 pub(crate) const PIPELINE_DEFAULT_BASE_URL: &str = "./";
-pub(crate) const PIPELINE_DEFAULT_WEB_TITLE: &str = "euv Showcase";
+pub(crate) const PIPELINE_DEFAULT_WEB_TITLE: &str = "Euv Showcase";
 pub(crate) const PIPELINE_ANDROID_DEFAULT_APK: &str = "EuvShowcase.apk";
 pub(crate) const PIPELINE_WEAROS_DEFAULT_APK: &str = "EuvShowcaseWearOS.apk";
 pub(crate) const PIPELINE_HEADER_TARGET: &str = "TARGET";

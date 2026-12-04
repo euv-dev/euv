@@ -1,7 +1,7 @@
 use super::*;
 
 /// Default window title for the interactive documentation viewer.
-pub const DOCS_WINDOW_TITLE: &str = "euv Documentation Viewer";
+pub const DOCS_WINDOW_TITLE: &str = "Euv Documentation Viewer";
 /// Default logical window width for the docs viewer.
 pub const DOCS_WINDOW_WIDTH: u32 = 1200;
 /// Default logical window height for the docs viewer.
@@ -115,11 +115,27 @@ pub(crate) const DOCS_FOOTER_SEP: &str = "|";
 pub(crate) const DOCS_FOOTER_SEP_GAP: f32 = 10.0;
 pub(crate) const DOCS_WIDE_TOC_BREAKPOINT: f32 = 1024.0;
 pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 228.0;
+/// Ergonomic centered reading prose maximum width in logical pixels for PC and ultrawide documentation articles.
+pub(crate) const DOCS_ARTICLE_PROSE_MAX_WIDTH: f32 = 820.0;
+/// Maximum combined width in logical pixels of the centered article + sticky right TOC row on wide and ultrawide PC displays (`820px` prose + `32px` gap + `228px` TOC).
+pub(crate) const DOCS_WIDE_CONTENT_MAX_WIDTH: f32 =
+    DOCS_ARTICLE_PROSE_MAX_WIDTH + DOCS_RIGHT_TOC_WIDTH + SPACE_2XL;
+/// Maximum centered content width in logical pixels for the documentation landing home page on wide and ultrawide PC displays.
+pub(crate) const DOCS_HOME_MAX_WIDTH: f32 = 1120.0;
+/// Standard design-token vertical clearance (`SPACE_LG = 16px`) between the persistent desktop navbar bottom and the pinned sticky right TOC.
+pub(crate) const DOCS_STICKY_TOC_TOP_GAP: f32 = SPACE_LG;
 pub(crate) const DOCS_LANG_PREFIX_EN: &str = "en";
 pub(crate) const DOCS_LANG_PREFIX_ZH: &str = "zh";
 pub(crate) const DOCS_LANG_PREFIX_JA: &str = "ja";
+/// Maximum real wall-clock rAF interval in seconds included in truthful browser cadence measurement for the docs viewer.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_ATTR_DATA_TILED: &str = "data-euv-tiled";
+pub(crate) const WEB_DOCS_RAF_MAX_MEASURE_DT_SECS: f64 = 1.0;
+/// Minimum sampling window duration in seconds before updating reported browser refresh cadence in the docs viewer.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DOCS_RAF_SAMPLE_WINDOW_SECS: f64 = 0.35;
+/// Minimum active frame count required before updating reported browser refresh cadence in the docs viewer.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DOCS_RAF_MIN_SAMPLE_FRAMES: u32 = 4;
 pub(crate) const DOCS_LANG_PREFIX_KO: &str = "ko";
 pub(crate) const DOCS_KNOWN_LOCALE_SEGMENTS: [&str; 4] = [
     DOCS_LANG_PREFIX_EN,

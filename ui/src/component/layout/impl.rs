@@ -1262,6 +1262,7 @@ impl EuvAppShell {
         let mut drawer_portal: NodeId = NodeId::default();
         let mut drawer_panel: NodeId = NodeId::default();
         let mut drawer_scroll: NodeId = NodeId::default();
+        let mut drawer_brand_row: NodeId = NodeId::default();
         let mut drawer_brand_txt: NodeId = NodeId::default();
         let mut drawer_grabber: NodeId = NodeId::default();
         let mut drawer_grabber_pill: NodeId = NodeId::default();
@@ -1505,19 +1506,19 @@ impl EuvAppShell {
             Overflow::Hidden
         };
         let row_tertiary_style: Style = style! {
-            FlexGrow(1.0)
+            FlexGrow(0.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            Padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
+            Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
+            Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
             Radius(geometry.get_radius_md())
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap(SPACE_SM)
             Overflow::Hidden
             CursorIcon::Pointer
         };
         let text_style: Style = style! {
-            FlexGrow(1.0)
+            FlexGrow(0.0)
             FlexShrink(1.0)
             MinWidth(Length::Px(0.0))
             FontSize(14.0)
@@ -1580,15 +1581,12 @@ impl EuvAppShell {
         };
         let row_eighth_style: Style = style! {
             FlexShrink(0.0)
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            if has_custom_brand_action {
-                Padding(Edges::symmetric(0.0, SPACE_SM))
-            } else {
-                Padding(Edges::all(0.0))
-            }
+            Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
+            Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
             Radius(geometry.get_radius_md())
             AlignItems::Center
             Gap(SPACE_SM)
+            Overflow::Hidden
             desktop_brand_cursor
         };
         let text_secondary_style: Style = style! {
@@ -1732,10 +1730,13 @@ impl EuvAppShell {
         };
         let row_thirteenth_style: Style = style! {
             Width(Length::Percent(100.0))
+            Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
             FlexShrink(0.0)
             AlignItems::Center
             Gap(SPACE_SM)
-            Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+            Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
+            Radius(geometry.get_radius_md())
+            Overflow::Hidden
             CursorIcon::Pointer
         };
         let text_fifth_style: Style = style! {
@@ -1901,6 +1902,7 @@ impl EuvAppShell {
                             node_ref: drawer_scroll
                             style: scroll_tertiary_style
                             row {
+                                node_ref: drawer_brand_row
                                 style: row_thirteenth_style
                                 on_click: on_drawer_brand_click
                                 { drawer_brand_badge }
@@ -2976,10 +2978,23 @@ impl EuvAppShell {
                                 );
                             }
                         }
-                        let top_logo_x: f32 = mobile_bar_pad.get_left();
+                        let top_logo_x: f32 = mobile_bar_pad.get_left() + SHELL_BRAND_PAD_H;
                         let top_bar_inner_h: f32 =
                             (mobile_bar_h - mobile_bar_pad.get_top() - mobile_bar_pad.get_bottom())
                                 .max(0.0);
+                        let top_brand_pad_v: f32 = ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE)
+                            * 0.5)
+                            .clamp(0.0, SHELL_BRAND_PAD_V);
+                        if let Some(brand_row_node) = tree.get_node_mut(top_brand_row) {
+                            brand_row_node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_height(Length::Px(
+                                    SHELL_BRAND_BADGE_SIZE + top_brand_pad_v * 2.0,
+                                ))
+                                .set_padding(Edges::symmetric(top_brand_pad_v, SHELL_BRAND_PAD_H));
+                            tree.mark_dirty(top_brand_row, mask_all);
+                        }
                         let top_logo_y: f32 = mobile_bar_pad.get_top()
                             + ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE) * 0.5).max(0.0);
                         drawer_logo_anchor_layout.set((
@@ -3051,9 +3066,11 @@ impl EuvAppShell {
                         if let Some(item_count_29) = tree.get_node_mut(drawer_scroll) {
                             let drawer_bw: f32 = live_layout_tok.get_geometry().get_border_width();
                             let drawer_inner_h: f32 = (drawer_vp_h - drawer_bw * 2.0).max(0.0);
-                            let drawer_top_pad: f32 = (top_logo_y - drawer_bw).max(0.0);
+                            let drawer_top_pad: f32 =
+                                (top_logo_y - drawer_bw - SHELL_BRAND_PAD_V).max(0.0);
                             let drawer_left_pad: f32 =
-                                (top_logo_x - drawer_portal_left - drawer_bw).max(0.0);
+                                (top_logo_x - drawer_portal_left - drawer_bw - SHELL_BRAND_PAD_H)
+                                    .max(0.0);
                             let drawer_bottom_pad: f32 =
                                 (Self::resolve_sidebar_bottom_padding(bottom_inset) - drawer_bw)
                                     .max(0.0);
@@ -3516,8 +3533,9 @@ impl EuvAppShell {
                         if let Some(drawer_scroll_node) = tree.get_node_mut(drawer_scroll) {
                             let (logo_x, logo_y, portal_l, bot_in): (f32, f32, f32, f32) =
                                 drawer_logo_anchor_theme.get();
-                            let d_top: f32 = (logo_y - next_bw).max(0.0);
-                            let d_left: f32 = (logo_x - portal_l - next_bw).max(0.0);
+                            let d_top: f32 = (logo_y - next_bw - SHELL_BRAND_PAD_V).max(0.0);
+                            let d_left: f32 =
+                                (logo_x - portal_l - next_bw - SHELL_BRAND_PAD_H).max(0.0);
                             let d_bottom: f32 =
                                 (Self::resolve_sidebar_bottom_padding(bot_in) - next_bw).max(0.0);
                             drawer_scroll_node
@@ -3526,6 +3544,17 @@ impl EuvAppShell {
                                 .set_padding(Edges::new(d_top, SPACE_SM, d_bottom, d_left));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
+                        }
+                        for brand_row_id in
+                            [top_brand_row, desktop_brand_row, drawer_brand_row].into_iter()
+                        {
+                            if let Some(brand_row_n) = tree.get_node_mut(brand_row_id) {
+                                brand_row_n
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_radius(next_rad_md);
+                                tree.mark_dirty(brand_row_id, DIRTY_PAINT);
+                            }
                         }
                         if let Some(item_count_55) = tree.get_node_mut(drawer_brand_txt) {
                             item_count_55
@@ -3774,9 +3803,11 @@ impl EuvAppShell {
                                     .get_geometry()
                                     .get_border_width();
                                 let drawer_inner_h: f32 = (vp_h - drawer_bw * 2.0).max(0.0);
-                                let drawer_top_pad: f32 = (top_logo_y - drawer_bw).max(0.0);
+                                let drawer_top_pad: f32 =
+                                    (top_logo_y - drawer_bw - SHELL_BRAND_PAD_V).max(0.0);
                                 let drawer_left_pad: f32 =
-                                    (top_logo_x - anchor_left - drawer_bw).max(0.0);
+                                    (top_logo_x - anchor_left - drawer_bw - SHELL_BRAND_PAD_H)
+                                        .max(0.0);
                                 let drawer_bottom_pad: f32 =
                                     (Self::resolve_sidebar_bottom_padding(bot_in) - drawer_bw)
                                         .max(0.0);
@@ -4102,6 +4133,7 @@ impl EuvPage {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
+            .set_max_width(Length::Px(SHELL_CONTENT_MAX_WIDTH))
             .set_row_gap(SPACE_LG)
             .set_column_gap(SPACE_LG);
         if let Some(overflow_mode) = opt_style {

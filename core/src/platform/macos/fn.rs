@@ -381,7 +381,7 @@ unsafe extern "C" fn macos_cv_display_link_callback(
         if timestamp_val.video_refresh_period > 0 && timestamp_val.video_time_scale > 0 {
             let hz: f32 = ((timestamp_val.video_time_scale as f64)
                 / (timestamp_val.video_refresh_period as f64)) as f32;
-            let clamped: f32 = hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            let clamped: f32 = hz.max(MIN_REFRESH_RATE_HZ);
             MACOS_CV_DISPLAY_LINK_HZ_BITS.store(u64::from(clamped.to_bits()), Ordering::Relaxed);
         }
     }
@@ -473,7 +473,7 @@ pub(crate) fn macos_display_link_refresh_hz(link: usize) -> Option<f32> {
     if sampled_bits != 0 {
         let hz: f32 = f32::from_bits(sampled_bits as u32);
         if hz.is_finite() && hz >= MIN_REFRESH_RATE_HZ {
-            return Some(hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+            return Some(hz.max(MIN_REFRESH_RATE_HZ));
         }
     }
     if link == 0 {
@@ -485,7 +485,7 @@ pub(crate) fn macos_display_link_refresh_hz(link: usize) -> Option<f32> {
     if (period.flags & 1) == 0 && period.time_value > 0 && period.time_scale > 0 {
         let hz: f32 = ((period.time_scale as f64) / (period.time_value as f64)) as f32;
         if hz.is_finite() && hz >= MIN_REFRESH_RATE_HZ {
-            return Some(hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+            return Some(hz.max(MIN_REFRESH_RATE_HZ));
         }
     }
     None
@@ -1451,7 +1451,7 @@ pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
         if !win_screen.is_null() {
             let hz: isize = objc_send_isize0(win_screen, objc_sel(OBJC_SEL_MAX_FPS));
             if hz >= 24 {
-                return (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+                return (hz as f32).max(MIN_REFRESH_RATE_HZ);
             }
         }
     }
@@ -1472,7 +1472,7 @@ pub fn macos_display_refresh_rate_hz() -> f32 {
     }
     let hz: isize = objc_send_isize0(screen, objc_sel(OBJC_SEL_MAX_FPS));
     if hz >= 24 {
-        (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
+        (hz as f32).max(MIN_REFRESH_RATE_HZ)
     } else {
         FALLBACK_REFRESH_RATE_HZ
     }
@@ -1500,7 +1500,7 @@ pub(crate) fn macos_install_live_resize_timer(
         copy_description: null(),
     };
     let interval: f64 =
-        1.0 / f64::from(macos_display_refresh_rate_hz().clamp(60.0, MAX_REFRESH_RATE_HZ));
+        1.0 / f64::from(macos_display_refresh_rate_hz().max(FALLBACK_REFRESH_RATE_HZ));
     // SAFETY: CoreFoundation run-loop timer APIs called on the main AppKit thread.
     unsafe {
         let fire_date: f64 = CFAbsoluteTimeGetCurrent() + interval;
@@ -1546,7 +1546,7 @@ pub(crate) fn macos_set_live_resize_timer_paused(timer: *mut c_void, paused: boo
         1.0e15
     } else {
         let interval: f64 =
-            1.0 / f64::from(macos_display_refresh_rate_hz().clamp(60.0, MAX_REFRESH_RATE_HZ));
+            1.0 / f64::from(macos_display_refresh_rate_hz().max(FALLBACK_REFRESH_RATE_HZ));
         // SAFETY: `CFAbsoluteTimeGetCurrent` is thread-safe and returns monotonic CF seconds.
         unsafe { CFAbsoluteTimeGetCurrent() + interval }
     };
@@ -1817,7 +1817,7 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_bool(
             metal_layer,
             objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
-            true,
+            metal_preferred_display_sync_enabled(),
         );
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
         objc_send_void_bool(ns_view, objc_sel(OBJC_SEL_SET_WANTS_LAYER), true);

@@ -30,6 +30,7 @@ impl EuvTag {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_align_self(AlignSelf::Start)
             .set_height(Length::Px(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
@@ -231,6 +232,7 @@ impl EuvKbd {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_align_self(AlignSelf::Start)
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_padding(Edges::symmetric(2.0, 6.0))

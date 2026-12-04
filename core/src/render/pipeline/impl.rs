@@ -263,6 +263,7 @@ impl Renderer {
             config,
             active_mode,
             active_backend,
+            active_platform: platform,
             active_backend_impl,
             fallback_software: None,
             font_service,
@@ -285,6 +286,8 @@ impl Renderer {
             execution_router: AdaptiveExecutionRouter::default(),
             render_graph: RenderGraph::default(),
             last_scale_bits: 0,
+            direct_submission_scratch: Box::new(GpuFrameSubmission::default()),
+            direct_batch_tail_pool: Vec::new(),
         }
     }
 
@@ -559,8 +562,11 @@ impl Renderer {
         } = self;
         if let ActiveRenderBackend::Hardware(hw) = active_backend_impl {
             hw.set_enable_readback(!enabled);
+            hw.set_per_glyph_atlas(enabled);
             if enabled {
                 hw.get_mut_readback().release_framebuffer();
+                hw.get_mut_gpu_glyph_atlas()
+                    .set_submission_needs_full_upload(true);
             }
         }
         *last_hashed_mode = None;
@@ -1081,6 +1087,7 @@ impl Renderer {
             config,
             active_mode,
             active_backend,
+            active_platform,
             active_backend_impl,
             fallback_software,
             font_service,
@@ -1103,6 +1110,8 @@ impl Renderer {
             execution_router,
             render_graph: _,
             last_scale_bits,
+            direct_submission_scratch: _,
+            direct_batch_tail_pool: _,
         } = self;
         *surface_width = phys_w;
         *surface_height = phys_h;
@@ -1182,14 +1191,12 @@ impl Renderer {
         let direct_scene_ok: bool = matches!(
             active_backend_impl,
             ActiveRenderBackend::Hardware(hw) if !hw.get_enable_readback()
-        ) && matches!(
-            backend,
-            GraphicsBackend::Metal
-                | GraphicsBackend::WebGl2
-                | GraphicsBackend::WebGpu
-                | GraphicsBackend::OpenGlEs
-        );
+        ) && active_platform.supports_direct_gpu_scene_pass(backend);
         display_list.set_direct_gpu_scene_enabled(direct_scene_ok);
+        {
+            let DisplayList { gpu_scene_pass, .. } = display_list;
+            recycle_gpu_scene_pass(gpu_scene_pass.take());
+        }
         PaintPass::build_retained(
             tree,
             viewport,
@@ -1385,6 +1392,163 @@ impl Renderer {
         Ok(stats)
     }
 
+    /// Executes `callback` with a borrowed `GpuFrameSubmission` built via O(1) pointer swaps, eliminating per-frame `GpuBatch`, `DirectGpuScenePass`, and multi-MB atlas `Vec<u8>` clones while restoring all buffers intact immediately after presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `Color` - Surface clear color for the active frame.
+    /// - `F` - Synchronous presentation closure borrowing `&GpuFrameSubmission`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Presentation callback result when hardware or hybrid batches are ready.
+    pub fn with_direct_gpu_submission<R, F>(&mut self, clear_color: Color, callback: F) -> Option<R>
+    where
+        F: FnOnce(&GpuFrameSubmission) -> R,
+    {
+        let width: u32 = self.get_surface_width().max(1);
+        let height: u32 = self.get_surface_height().max(1);
+        let scale_factor: f32 = self.get_display_list().get_scale_factor().clamp(0.25, 16.0);
+        let Self {
+            active_backend_impl,
+            display_list,
+            direct_submission_scratch,
+            direct_batch_tail_pool,
+            ..
+        } = self;
+        let DisplayList { gpu_scene_pass, .. } = display_list;
+        match active_backend_impl {
+            ActiveRenderBackend::Hardware(hw) => {
+                let active_len: usize = hw.get_active_batches().min(hw.get_batches().len());
+                direct_batch_tail_pool.clear();
+                direct_batch_tail_pool.extend(hw.get_mut_batches().drain(active_len..));
+                swap(&mut direct_submission_scratch.batches, hw.get_mut_batches());
+                swap(
+                    &mut direct_submission_scratch.blur_passes,
+                    hw.get_mut_blur_passes(),
+                );
+                direct_submission_scratch.width = width;
+                direct_submission_scratch.height = height;
+                direct_submission_scratch.scale_factor = scale_factor;
+                direct_submission_scratch.clear_color = clear_color;
+                direct_submission_scratch.external_texture_handle =
+                    hw.get_driver().get_external_texture_handle();
+                direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
+                let mut dirty_rects: Vec<PixelDirtyRect> =
+                    hw.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
+                dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
+                if !dirty_rects.is_empty() {
+                    let atlas: &mut IncrementalGpuGlyphAtlas = hw.get_mut_gpu_glyph_atlas();
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let atlas_rev: u64 = atlas.get_synced_revision();
+                    let moved_pixels: Vec<u8> = take(atlas.get_mut_pixels());
+                    direct_submission_scratch.set_glyph_atlas_payload(
+                        Some(DirectGpuAtlasUpload {
+                            width: atlas_w,
+                            height: atlas_h,
+                            revision: atlas_rev,
+                            pixels: moved_pixels,
+                        }),
+                        dirty_rects,
+                    );
+                } else {
+                    direct_submission_scratch.set_glyph_atlas_payload(None, Vec::new());
+                }
+                let mut img_dirty_rects: Vec<PixelDirtyRect> =
+                    hw.get_mut_gpu_image_atlas().take_submission_dirty_rects();
+                img_dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
+                if !img_dirty_rects.is_empty() {
+                    let img_atlas: &mut IncrementalGpuImageAtlas = hw.get_mut_gpu_image_atlas();
+                    let img_w: u32 = img_atlas.get_width();
+                    let img_h: u32 = img_atlas.get_height();
+                    let img_rev: u64 = img_atlas.get_revision();
+                    let moved_pixels: Vec<u8> = take(img_atlas.get_mut_pixels());
+                    direct_submission_scratch.set_image_atlas_payload(
+                        Some(DirectGpuAtlasUpload {
+                            width: img_w,
+                            height: img_h,
+                            revision: img_rev,
+                            pixels: moved_pixels,
+                        }),
+                        img_dirty_rects,
+                    );
+                } else {
+                    direct_submission_scratch.set_image_atlas_payload(None, Vec::new());
+                }
+                let outcome: R = callback(direct_submission_scratch);
+                if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
+                    hw.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
+                }
+                direct_submission_scratch.glyph_dirty_rects.clear();
+                if let Some(upload) = direct_submission_scratch.image_atlas_rgba8.take() {
+                    hw.get_mut_gpu_image_atlas().set_pixels(upload.pixels);
+                }
+                direct_submission_scratch.image_dirty_rects.clear();
+                *gpu_scene_pass = direct_submission_scratch.gpu_scene_pass.take();
+                swap(
+                    &mut direct_submission_scratch.blur_passes,
+                    hw.get_mut_blur_passes(),
+                );
+                swap(&mut direct_submission_scratch.batches, hw.get_mut_batches());
+                hw.get_mut_batches().append(direct_batch_tail_pool);
+                Some(outcome)
+            }
+            ActiveRenderBackend::Hybrid(hy) => {
+                swap(
+                    &mut direct_submission_scratch.batches,
+                    hy.get_mut_last_batches(),
+                );
+                direct_submission_scratch.blur_passes.clear();
+                direct_submission_scratch.width = width;
+                direct_submission_scratch.height = height;
+                direct_submission_scratch.scale_factor = scale_factor;
+                direct_submission_scratch.clear_color = clear_color;
+                direct_submission_scratch.external_texture_handle =
+                    hy.get_driver().get_external_texture_handle();
+                direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
+                let mut dirty_rects: Vec<PixelDirtyRect> =
+                    hy.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
+                dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
+                if !dirty_rects.is_empty() {
+                    let atlas: &mut IncrementalGpuGlyphAtlas = hy.get_mut_gpu_glyph_atlas();
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let atlas_rev: u64 = atlas.get_synced_revision();
+                    let moved_pixels: Vec<u8> = take(atlas.get_mut_pixels());
+                    direct_submission_scratch.set_glyph_atlas_payload(
+                        Some(DirectGpuAtlasUpload {
+                            width: atlas_w,
+                            height: atlas_h,
+                            revision: atlas_rev,
+                            pixels: moved_pixels,
+                        }),
+                        dirty_rects,
+                    );
+                } else {
+                    direct_submission_scratch.set_glyph_atlas_payload(None, Vec::new());
+                }
+                direct_submission_scratch.set_image_atlas_payload(None, Vec::new());
+                let outcome: R = callback(direct_submission_scratch);
+                if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
+                    hy.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
+                }
+                direct_submission_scratch.glyph_dirty_rects.clear();
+                *gpu_scene_pass = direct_submission_scratch.gpu_scene_pass.take();
+                swap(
+                    &mut direct_submission_scratch.batches,
+                    hy.get_mut_last_batches(),
+                );
+                Some(outcome)
+            }
+            ActiveRenderBackend::Software(_) => None,
+        }
+    }
+
     /// Builds a direct-GPU `GpuFrameSubmission` payload from the active `HardwareRenderer` or `HybridRenderer` for `PlatformBackend::present_gpu_frame`.
     ///
     /// # Arguments
@@ -1428,8 +1592,10 @@ impl Renderer {
                     image_atlas_rgba8: None,
                     image_dirty_rects: Vec::new(),
                 };
-                let dirty_rects: Vec<PixelDirtyRect> =
+                let mut dirty_rects: Vec<PixelDirtyRect> =
                     hw.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
+                dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
                 if !dirty_rects.is_empty() {
                     let atlas: &IncrementalGpuGlyphAtlas = hw.get_gpu_glyph_atlas();
                     submission.set_glyph_atlas_payload(
@@ -1442,8 +1608,10 @@ impl Renderer {
                         dirty_rects,
                     );
                 }
-                let img_dirty_rects: Vec<PixelDirtyRect> =
+                let mut img_dirty_rects: Vec<PixelDirtyRect> =
                     hw.get_mut_gpu_image_atlas().take_submission_dirty_rects();
+                img_dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
                 if !img_dirty_rects.is_empty() {
                     let img_atlas: &IncrementalGpuImageAtlas = hw.get_gpu_image_atlas();
                     submission.set_image_atlas_payload(
@@ -1475,8 +1643,10 @@ impl Renderer {
                     image_atlas_rgba8: None,
                     image_dirty_rects: Vec::new(),
                 };
-                let dirty_rects: Vec<PixelDirtyRect> =
+                let mut dirty_rects: Vec<PixelDirtyRect> =
                     hy.get_mut_gpu_glyph_atlas().take_submission_dirty_rects();
+                dirty_rects
+                    .retain(|rect: &PixelDirtyRect| rect.get_width() > 0 && rect.get_height() > 0);
                 if !dirty_rects.is_empty() {
                     let atlas: &IncrementalGpuGlyphAtlas = hy.get_gpu_glyph_atlas();
                     submission.set_glyph_atlas_payload(
@@ -1580,6 +1750,7 @@ impl Renderer {
         let mut stats: FrameStats = self.get_last_stats();
         stats.set_frame_index(next_idx);
         stats.set_layout_nodes(0);
+        stats.set_draw_commands(0);
         stats.set_draw_batches(0);
         stats.set_pixels_shaded(0);
         stats.set_composite_only(false);

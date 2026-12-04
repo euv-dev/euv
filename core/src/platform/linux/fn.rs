@@ -394,6 +394,24 @@ pub(crate) fn linux_egl_gles_syms() -> &'static LinuxEglGlesSyms {
                 gl_clear_color: linux_dlsym(gles, SYM_GL_CLEAR_COLOR) as usize,
                 gl_clear: linux_dlsym(gles, SYM_GL_CLEAR) as usize,
                 gl_draw_arrays_instanced: linux_dlsym(gles, SYM_GL_DRAW_ARRAYS_INSTANCED) as usize,
+                gl_draw_arrays: linux_dlsym(gles, SYM_GL_DRAW_ARRAYS) as usize,
+                gl_uniform4f: linux_dlsym(gles, SYM_GL_UNIFORM4F) as usize,
+                gl_uniform_matrix4fv: linux_dlsym(gles, SYM_GL_UNIFORM_MATRIX4FV) as usize,
+                gl_get_integerv: linux_dlsym(gles, SYM_GL_GET_INTEGERV) as usize,
+                gl_gen_framebuffers: linux_dlsym(gles, SYM_GL_GEN_FRAMEBUFFERS) as usize,
+                gl_bind_framebuffer: linux_dlsym(gles, SYM_GL_BIND_FRAMEBUFFER) as usize,
+                gl_framebuffer_texture_2d: linux_dlsym(gles, SYM_GL_FRAMEBUFFER_TEXTURE_2D)
+                    as usize,
+                gl_delete_framebuffers: linux_dlsym(gles, SYM_GL_DELETE_FRAMEBUFFERS) as usize,
+                gl_gen_renderbuffers: linux_dlsym(gles, SYM_GL_GEN_RENDERBUFFERS) as usize,
+                gl_bind_renderbuffer: linux_dlsym(gles, SYM_GL_BIND_RENDERBUFFER) as usize,
+                gl_renderbuffer_storage: linux_dlsym(gles, SYM_GL_RENDERBUFFER_STORAGE) as usize,
+                gl_framebuffer_renderbuffer: linux_dlsym(gles, SYM_GL_FRAMEBUFFER_RENDERBUFFER)
+                    as usize,
+                gl_delete_renderbuffers: linux_dlsym(gles, SYM_GL_DELETE_RENDERBUFFERS) as usize,
+                gl_depth_mask: linux_dlsym(gles, SYM_GL_DEPTH_MASK) as usize,
+                gl_depth_func: linux_dlsym(gles, SYM_GL_DEPTH_FUNC) as usize,
+                gl_clear_depthf: linux_dlsym(gles, SYM_GL_CLEAR_DEPTHF) as usize,
             };
             let core_ok: bool = syms.get_egl_get_display() != 0
                 && syms.get_egl_initialize() != 0
@@ -851,13 +869,26 @@ pub(crate) fn linux_egl_create_surface(
             width: w,
             height: h,
             is_wayland,
+            max_tex_dim: 4096,
+            scene: None,
+            scratch_prims: Vec::new(),
+            scratch_ranges: Vec::new(),
             vsync_pending: Box::new(AtomicBool::new(false)),
         };
         if egl_surf.is_null() || egl_make_current(egl_dpy, egl_surf, egl_surf, egl_ctx) == 0 {
             return None;
         }
         if syms.get_egl_swap_interval() != 0 {
-            let _: u32 = egl_swap_interval(egl_dpy, 1);
+            let _: u32 = egl_swap_interval(egl_dpy, 0);
+        }
+        if syms.get_gl_get_integerv() != 0 {
+            let get_int: unsafe extern "C" fn(u32, *mut i32) =
+                transmute(syms.get_gl_get_integerv() as *const c_void);
+            let mut max_tex: i32 = 4096;
+            get_int(LINUX_GL_MAX_TEXTURE_SIZE, &mut max_tex);
+            if max_tex > 0 {
+                state.set_max_tex_dim((max_tex as u32).clamp(256, 8192));
+            }
         }
         let vs: u32 =
             linux_gles_compile_shader(syms, LINUX_GL_VERTEX_SHADER, GLSL_ES3_UI_VERTEX_SHADER)?;
@@ -1181,7 +1212,7 @@ pub(crate) fn linux_egl_present_batch(
                     LINUX_GL_RED,
                     gw,
                     gh,
-                    glyph_atlas.get_pixels().as_slice(),
+                    &glyph_atlas.get_pixels()[..],
                     1,
                 );
                 surface.set_glyph_r8_tex(new_tex);
@@ -1224,7 +1255,7 @@ pub(crate) fn linux_egl_present_batch(
                     LINUX_GL_RGBA,
                     iw,
                     ih,
-                    img_atlas.get_pixels().as_slice(),
+                    &img_atlas.get_pixels()[..],
                     4,
                 );
                 surface.set_image_tex(new_tex);
@@ -1353,6 +1384,1268 @@ pub(crate) fn linux_egl_present_batch(
     }
 }
 
+/// Allocates an uninitialized `GL_RGBA8` render-target texture with linear clamp-to-edge filtering.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `u32` - Texture width in texels.
+/// - `u32` - Texture height in texels.
+///
+/// # Returns
+///
+/// - `u32` - Allocated GL texture ID.
+unsafe fn linux_gles_create_empty_rgba8_texture(
+    syms: &LinuxEglGlesSyms,
+    width: u32,
+    height: u32,
+) -> u32 {
+    // SAFETY: Standard GLES 3.0 texture allocation on the active context.
+    unsafe {
+        let gen_tex: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_textures() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let tex_param: unsafe extern "C" fn(u32, u32, i32) =
+            transmute(syms.get_gl_tex_parameteri() as *const c_void);
+        let mut tex: u32 = 0;
+        gen_tex(1, &mut tex);
+        bind_tex(LINUX_GL_TEXTURE_2D, tex);
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MIN_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_MAG_FILTER,
+            LINUX_GL_LINEAR,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_WRAP_S,
+            LINUX_GL_CLAMP_TO_EDGE,
+        );
+        tex_param(
+            LINUX_GL_TEXTURE_2D,
+            LINUX_GL_TEXTURE_WRAP_T,
+            LINUX_GL_CLAMP_TO_EDGE,
+        );
+        let w: i32 = width.max(1) as i32;
+        let h: i32 = height.max(1) as i32;
+        if syms.get_gl_tex_storage_2d() != 0 {
+            let tex_storage: unsafe extern "C" fn(u32, i32, u32, i32, i32) =
+                transmute(syms.get_gl_tex_storage_2d() as *const c_void);
+            tex_storage(LINUX_GL_TEXTURE_2D, 1, LINUX_GL_RGBA8, w, h);
+        } else {
+            let tex_image: unsafe extern "C" fn(
+                u32,
+                i32,
+                i32,
+                i32,
+                i32,
+                i32,
+                u32,
+                u32,
+                *const c_void,
+            ) = transmute(syms.get_gl_tex_image_2d() as *const c_void);
+            tex_image(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                LINUX_GL_RGBA8 as i32,
+                w,
+                h,
+                0,
+                LINUX_GL_RGBA,
+                LINUX_GL_UNSIGNED_BYTE,
+                null(),
+            );
+        }
+        tex
+    }
+}
+
+/// Compiles and links a GLSL ES 3.0 vertex/fragment shader pair into a linked GL program.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&str` - GLSL ES 3.0 vertex shader source.
+/// - `&str` - GLSL ES 3.0 fragment shader source.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Linked program handle, or `None` on compile/link failure.
+unsafe fn linux_gles_link_program(
+    syms: &LinuxEglGlesSyms,
+    vs_src: &str,
+    fs_src: &str,
+) -> Option<u32> {
+    // SAFETY: Standard GLES 3.0 shader compilation and program linking on the active context.
+    unsafe {
+        let delete_shader: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_delete_shader() as *const c_void);
+        let vs: u32 = linux_gles_compile_shader(syms, LINUX_GL_VERTEX_SHADER, vs_src)?;
+        let Some(fs) = linux_gles_compile_shader(syms, LINUX_GL_FRAGMENT_SHADER, fs_src) else {
+            delete_shader(vs);
+            return None;
+        };
+        let create_program: unsafe extern "C" fn() -> u32 =
+            transmute(syms.get_gl_create_program() as *const c_void);
+        let attach_shader: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_attach_shader() as *const c_void);
+        let link_program: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_link_program() as *const c_void);
+        let get_programiv: unsafe extern "C" fn(u32, u32, *mut i32) =
+            transmute(syms.get_gl_get_programiv() as *const c_void);
+        let program: u32 = create_program();
+        attach_shader(program, vs);
+        attach_shader(program, fs);
+        link_program(program);
+        delete_shader(vs);
+        delete_shader(fs);
+        let mut linked: i32 = 0;
+        get_programiv(program, LINUX_GL_LINK_STATUS, &mut linked);
+        if linked == 0 {
+            let delete_program: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_delete_program() as *const c_void);
+            delete_program(program);
+            return None;
+        }
+        Some(program)
+    }
+}
+
+/// Lazily initializes the Linux GLES 3.0 offscreen GPU scene pipeline (`OceanFluid` + `World3d`).
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+///
+/// # Returns
+///
+/// - `Option<LinuxEglScenePipeline>` - Ready offscreen scene pipeline or `None` if scene GL symbols are unavailable.
+unsafe fn linux_gles_init_scene_pipeline(syms: &LinuxEglGlesSyms) -> Option<LinuxEglScenePipeline> {
+    if syms.get_gl_draw_arrays() == 0
+        || syms.get_gl_uniform4f() == 0
+        || syms.get_gl_uniform_matrix4fv() == 0
+        || syms.get_gl_gen_framebuffers() == 0
+        || syms.get_gl_bind_framebuffer() == 0
+        || syms.get_gl_framebuffer_texture_2d() == 0
+        || syms.get_gl_gen_renderbuffers() == 0
+        || syms.get_gl_bind_renderbuffer() == 0
+        || syms.get_gl_renderbuffer_storage() == 0
+        || syms.get_gl_framebuffer_renderbuffer() == 0
+        || syms.get_gl_depth_mask() == 0
+        || syms.get_gl_depth_func() == 0
+        || syms.get_gl_clear_depthf() == 0
+    {
+        return None;
+    }
+    // SAFETY: Compiles GLES 3.0 scene programs and allocates offscreen FBO/RBO/VAO/VBO resources on the bound context.
+    unsafe {
+        let del_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_delete_program() as *const c_void);
+        let ocean_program: u32 = linux_gles_link_program(
+            syms,
+            LINUX_GL_SCENE_FULLSCREEN_VERT,
+            LINUX_GL_SCENE_OCEAN_FRAG,
+        )?;
+        let Some(boat_program) =
+            linux_gles_link_program(syms, LINUX_GL_SCENE_BOAT_VERT, LINUX_GL_SCENE_BOAT_FRAG)
+        else {
+            del_prog(ocean_program);
+            return None;
+        };
+        let Some(sky3d_program) = linux_gles_link_program(
+            syms,
+            LINUX_GL_SCENE_FULLSCREEN_VERT,
+            LINUX_GL_SCENE_3D_SKY_FRAG,
+        ) else {
+            del_prog(ocean_program);
+            del_prog(boat_program);
+            return None;
+        };
+        let Some(mesh3d_program) = linux_gles_link_program(
+            syms,
+            LINUX_GL_SCENE_3D_MESH_VERT,
+            LINUX_GL_SCENE_3D_MESH_FRAG,
+        ) else {
+            del_prog(ocean_program);
+            del_prog(boat_program);
+            del_prog(sky3d_program);
+            return None;
+        };
+        let use_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let get_uni: unsafe extern "C" fn(u32, *const c_char) -> i32 =
+            transmute(syms.get_gl_get_uniform_location() as *const c_void);
+        let uni1i: unsafe extern "C" fn(i32, i32) =
+            transmute(syms.get_gl_uniform1i() as *const c_void);
+        use_prog(ocean_program);
+        let wake_loc: i32 = get_uni(
+            ocean_program,
+            LINUX_GL_UNIFORM_WAKE_TEX.as_ptr().cast::<c_char>(),
+        );
+        if wake_loc >= 0 {
+            uni1i(wake_loc, 0);
+        }
+        let ocean_time_loc: i32 = get_uni(
+            ocean_program,
+            LINUX_GL_UNIFORM_OCEAN_TIME.as_ptr().cast::<c_char>(),
+        );
+        let ocean_roll_loc: i32 = get_uni(
+            ocean_program,
+            LINUX_GL_UNIFORM_OCEAN_ROLL.as_ptr().cast::<c_char>(),
+        );
+        let ocean_sun_loc: i32 = get_uni(
+            ocean_program,
+            LINUX_GL_UNIFORM_OCEAN_SUN.as_ptr().cast::<c_char>(),
+        );
+        let sky3d_cam_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_CAM_POS.as_ptr().cast::<c_char>(),
+        );
+        let sky3d_sun_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_SUN_COL.as_ptr().cast::<c_char>(),
+        );
+        let sky3d_hor_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_SKY_HOR.as_ptr().cast::<c_char>(),
+        );
+        let sky3d_zen_loc: i32 = get_uni(
+            sky3d_program,
+            LINUX_GL_UNIFORM_SKY_ZEN.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_vp_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_VIEW_PROJ.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_cam_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_CAM_POS.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_sun_fog_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_SUN_FOG.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_sun_col_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_SUN_COL.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_hor_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_SKY_HOR.as_ptr().cast::<c_char>(),
+        );
+        let mesh3d_zen_loc: i32 = get_uni(
+            mesh3d_program,
+            LINUX_GL_UNIFORM_SKY_ZEN.as_ptr().cast::<c_char>(),
+        );
+        let gen_fbos: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_framebuffers() as *const c_void);
+        let bind_fbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+        let fbo_tex2d: unsafe extern "C" fn(u32, u32, u32, u32, i32) =
+            transmute(syms.get_gl_framebuffer_texture_2d() as *const c_void);
+        let gen_rbos: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_renderbuffers() as *const c_void);
+        let bind_rbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_renderbuffer() as *const c_void);
+        let rbo_storage: unsafe extern "C" fn(u32, u32, i32, i32) =
+            transmute(syms.get_gl_renderbuffer_storage() as *const c_void);
+        let fbo_rbo: unsafe extern "C" fn(u32, u32, u32, u32) =
+            transmute(syms.get_gl_framebuffer_renderbuffer() as *const c_void);
+        let mut scene_fbo: u32 = 0;
+        let mut scene_depth_rbo: u32 = 0;
+        gen_fbos(1, &mut scene_fbo);
+        gen_rbos(1, &mut scene_depth_rbo);
+        let scene_color_tex: u32 = linux_gles_create_empty_rgba8_texture(syms, 1, 1);
+        let one_rgba: [u8; 4] = [128, 128, 0, 255];
+        let wake_tex: u32 =
+            linux_gles_create_texture(syms, LINUX_GL_RGBA8, LINUX_GL_RGBA, 1, 1, &one_rgba, 4);
+        bind_rbo(LINUX_GL_RENDERBUFFER, scene_depth_rbo);
+        rbo_storage(LINUX_GL_RENDERBUFFER, LINUX_GL_DEPTH_COMPONENT24, 1, 1);
+        bind_fbo(LINUX_GL_FRAMEBUFFER, scene_fbo);
+        fbo_tex2d(
+            LINUX_GL_FRAMEBUFFER,
+            LINUX_GL_COLOR_ATTACHMENT0,
+            LINUX_GL_TEXTURE_2D,
+            scene_color_tex,
+            0,
+        );
+        fbo_rbo(
+            LINUX_GL_FRAMEBUFFER,
+            LINUX_GL_DEPTH_ATTACHMENT,
+            LINUX_GL_RENDERBUFFER,
+            scene_depth_rbo,
+        );
+        bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
+        let gen_vaos: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_vertex_arrays() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let gen_bufs: unsafe extern "C" fn(i32, *mut u32) =
+            transmute(syms.get_gl_gen_buffers() as *const c_void);
+        let bind_buf: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_buffer() as *const c_void);
+        let enable_attrib: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_enable_vertex_attrib_array() as *const c_void);
+        let attrib_ptr: unsafe extern "C" fn(u32, i32, u32, u8, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_pointer() as *const c_void);
+        let attrib_div: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_vertex_attrib_divisor() as *const c_void);
+        let mut vaos: [u32; 2] = [0; 2];
+        let mut bufs: [u32; 3] = [0; 3];
+        gen_vaos(2, vaos.as_mut_ptr());
+        gen_bufs(3, bufs.as_mut_ptr());
+        bind_vao(vaos[0]);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[0]);
+        enable_attrib(0);
+        attrib_ptr(0, 4, LINUX_GL_FLOAT, 0, 32, null());
+        enable_attrib(1);
+        attrib_ptr(1, 4, LINUX_GL_FLOAT, 0, 32, 16 as *const c_void);
+        bind_vao(vaos[1]);
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[1]);
+        for slot in 0u32..3u32 {
+            enable_attrib(slot);
+            attrib_ptr(
+                slot,
+                4,
+                LINUX_GL_FLOAT,
+                0,
+                48,
+                ((slot as usize) * 16) as *const c_void,
+            );
+            attrib_div(slot, 0);
+        }
+        bind_buf(LINUX_GL_ARRAY_BUFFER, bufs[2]);
+        for slot in 0u32..6u32 {
+            enable_attrib(3 + slot);
+            attrib_ptr(
+                3 + slot,
+                4,
+                LINUX_GL_FLOAT,
+                0,
+                96,
+                ((slot as usize) * 16) as *const c_void,
+            );
+            attrib_div(3 + slot, 1);
+        }
+        bind_vao(0);
+        Some(LinuxEglScenePipeline {
+            scene_fbo,
+            scene_color_tex,
+            scene_depth_rbo,
+            scene_w: 0,
+            scene_h: 0,
+            wake_tex,
+            wake_w: 0,
+            wake_h: 0,
+            ocean_program,
+            ocean_time_loc,
+            ocean_roll_loc,
+            ocean_sun_loc,
+            boat_program,
+            boat_vao: vaos[0],
+            boat_vbo: bufs[0],
+            boat_vbo_cap: 0,
+            sky3d_program,
+            sky3d_cam_loc,
+            sky3d_sun_loc,
+            sky3d_hor_loc,
+            sky3d_zen_loc,
+            mesh3d_program,
+            mesh3d_vao: vaos[1],
+            mesh3d_vert_vbo: bufs[1],
+            mesh3d_vert_cap: 0,
+            mesh3d_vert_rev: 0,
+            mesh3d_inst_vbo: bufs[2],
+            mesh3d_inst_cap: 0,
+            mesh3d_vp_loc,
+            mesh3d_cam_loc,
+            mesh3d_sun_fog_loc,
+            mesh3d_sun_col_loc,
+            mesh3d_hor_loc,
+            mesh3d_zen_loc,
+        })
+    }
+}
+
+/// Executes a hardware GLES 3.0 `DirectGpuScenePass` (`OceanFluid` or `World3d`) into the offscreen scene color texture.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&mut LinuxEglGlesSurface` - Live EGL/GLES3 surface owning the scene pipeline.
+/// - `&DirectGpuScenePass` - Hardware ocean or 3D scene pass payload.
+///
+/// # Returns
+///
+/// - `u32` - GL texture ID to bind to `GL_TEXTURE3` (`u_external_tex`).
+unsafe fn linux_gles_execute_scene_pass(
+    syms: &LinuxEglGlesSyms,
+    surface: &mut LinuxEglGlesSurface,
+    pass: &DirectGpuScenePass,
+) -> u32 {
+    let fallback_ext: u32 = surface.get_external_tex();
+    let max_dim: u32 = surface.get_max_tex_dim().clamp(256, 4096);
+    let ui_vao: u32 = surface.get_vao();
+    let LinuxEglGlesSurface { scene, .. } = surface;
+    // SAFETY: Executes compiled GLES 3.0 scene shaders into the owned offscreen FBO on the active context.
+    unsafe {
+        if scene.is_none() {
+            *scene = linux_gles_init_scene_pipeline(syms);
+        }
+        let Some(sc) = scene.as_mut() else {
+            return fallback_ext;
+        };
+        let (req_w, req_h): (u32, u32) = match pass {
+            DirectGpuScenePass::OceanFluid(ocean) => (
+                ocean.get_target_width().clamp(64, max_dim),
+                ocean.get_target_height().clamp(64, max_dim),
+            ),
+            DirectGpuScenePass::World3d(world) => (
+                world.get_target_width().clamp(64, max_dim),
+                world.get_target_height().clamp(64, max_dim),
+            ),
+        };
+        let active_tex: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_active_texture() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let del_tex: unsafe extern "C" fn(i32, *const u32) =
+            transmute(syms.get_gl_delete_textures() as *const c_void);
+        let bind_fbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+        let fbo_tex2d: unsafe extern "C" fn(u32, u32, u32, u32, i32) =
+            transmute(syms.get_gl_framebuffer_texture_2d() as *const c_void);
+        let bind_rbo: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_renderbuffer() as *const c_void);
+        let rbo_storage: unsafe extern "C" fn(u32, u32, i32, i32) =
+            transmute(syms.get_gl_renderbuffer_storage() as *const c_void);
+        let fbo_rbo: unsafe extern "C" fn(u32, u32, u32, u32) =
+            transmute(syms.get_gl_framebuffer_renderbuffer() as *const c_void);
+        if sc.get_scene_w() != req_w || sc.get_scene_h() != req_h {
+            active_tex(LINUX_GL_TEXTURE3);
+            let old_tex: u32 = sc.get_scene_color_tex();
+            if old_tex != 0 {
+                del_tex(1, &old_tex);
+            }
+            let new_tex: u32 = linux_gles_create_empty_rgba8_texture(syms, req_w, req_h);
+            sc.set_scene_color_tex(new_tex);
+            bind_rbo(LINUX_GL_RENDERBUFFER, sc.get_scene_depth_rbo());
+            rbo_storage(
+                LINUX_GL_RENDERBUFFER,
+                LINUX_GL_DEPTH_COMPONENT24,
+                req_w as i32,
+                req_h as i32,
+            );
+            bind_fbo(LINUX_GL_FRAMEBUFFER, sc.get_scene_fbo());
+            fbo_tex2d(
+                LINUX_GL_FRAMEBUFFER,
+                LINUX_GL_COLOR_ATTACHMENT0,
+                LINUX_GL_TEXTURE_2D,
+                new_tex,
+                0,
+            );
+            fbo_rbo(
+                LINUX_GL_FRAMEBUFFER,
+                LINUX_GL_DEPTH_ATTACHMENT,
+                LINUX_GL_RENDERBUFFER,
+                sc.get_scene_depth_rbo(),
+            );
+            sc.set_scene_w(req_w);
+            sc.set_scene_h(req_h);
+        }
+        let gl_viewport: unsafe extern "C" fn(i32, i32, i32, i32) =
+            transmute(syms.get_gl_viewport() as *const c_void);
+        let gl_disable: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable() as *const c_void);
+        let gl_enable: unsafe extern "C" fn(u32) = transmute(syms.get_gl_enable() as *const c_void);
+        let depth_mask: unsafe extern "C" fn(u8) =
+            transmute(syms.get_gl_depth_mask() as *const c_void);
+        let depth_func: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_depth_func() as *const c_void);
+        let clear_depthf: unsafe extern "C" fn(f32) =
+            transmute(syms.get_gl_clear_depthf() as *const c_void);
+        let clear_color: unsafe extern "C" fn(f32, f32, f32, f32) =
+            transmute(syms.get_gl_clear_color() as *const c_void);
+        let gl_clear: unsafe extern "C" fn(u32) = transmute(syms.get_gl_clear() as *const c_void);
+        let use_prog: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_use_program() as *const c_void);
+        let uni4f: unsafe extern "C" fn(i32, f32, f32, f32, f32) =
+            transmute(syms.get_gl_uniform4f() as *const c_void);
+        let uni_mat4: unsafe extern "C" fn(i32, i32, u8, *const f32) =
+            transmute(syms.get_gl_uniform_matrix4fv() as *const c_void);
+        let bind_vao: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+        let bind_buf: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_buffer() as *const c_void);
+        let buf_data: unsafe extern "C" fn(u32, isize, *const c_void, u32) =
+            transmute(syms.get_gl_buffer_data() as *const c_void);
+        let buf_sub: unsafe extern "C" fn(u32, isize, isize, *const c_void) =
+            transmute(syms.get_gl_buffer_sub_data() as *const c_void);
+        let draw_arrays: unsafe extern "C" fn(u32, i32, i32) =
+            transmute(syms.get_gl_draw_arrays() as *const c_void);
+        let draw_instanced: unsafe extern "C" fn(u32, i32, i32, i32) =
+            transmute(syms.get_gl_draw_arrays_instanced() as *const c_void);
+        let attrib_ptr: unsafe extern "C" fn(u32, i32, u32, u8, i32, *const c_void) =
+            transmute(syms.get_gl_vertex_attrib_pointer() as *const c_void);
+        bind_fbo(LINUX_GL_FRAMEBUFFER, sc.get_scene_fbo());
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        gl_viewport(0, 0, req_w as i32, req_h as i32);
+        match pass {
+            DirectGpuScenePass::OceanFluid(ocean) => {
+                let wake_w: u32 = ocean.get_wake_width().max(1);
+                let wake_h: u32 = ocean.get_wake_height().max(1);
+                let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
+                let req_wake: usize = (wake_w as usize)
+                    .saturating_mul(wake_h as usize)
+                    .saturating_mul(4);
+                if wake_bytes.len() >= req_wake
+                    && (sc.get_wake_w() != wake_w
+                        || sc.get_wake_h() != wake_h
+                        || ocean.get_has_active_wake())
+                {
+                    let pixel_store: unsafe extern "C" fn(u32, i32) =
+                        transmute(syms.get_gl_pixel_storei() as *const c_void);
+                    let tex_sub: unsafe extern "C" fn(
+                        u32,
+                        i32,
+                        i32,
+                        i32,
+                        i32,
+                        i32,
+                        u32,
+                        u32,
+                        *const c_void,
+                    ) = transmute(syms.get_gl_tex_sub_image_2d() as *const c_void);
+                    active_tex(LINUX_GL_TEXTURE0);
+                    if sc.get_wake_w() != wake_w || sc.get_wake_h() != wake_h {
+                        let old_wake: u32 = sc.get_wake_tex();
+                        if old_wake != 0 {
+                            del_tex(1, &old_wake);
+                        }
+                        let new_wake: u32 = linux_gles_create_texture(
+                            syms,
+                            LINUX_GL_RGBA8,
+                            LINUX_GL_RGBA,
+                            wake_w,
+                            wake_h,
+                            wake_bytes,
+                            4,
+                        );
+                        sc.set_wake_tex(new_wake);
+                        sc.set_wake_w(wake_w);
+                        sc.set_wake_h(wake_h);
+                    } else {
+                        bind_tex(LINUX_GL_TEXTURE_2D, sc.get_wake_tex());
+                        pixel_store(LINUX_GL_UNPACK_ALIGNMENT, 4);
+                        pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+                        pixel_store(LINUX_GL_UNPACK_SKIP_ROWS, 0);
+                        pixel_store(LINUX_GL_UNPACK_SKIP_PIXELS, 0);
+                        tex_sub(
+                            LINUX_GL_TEXTURE_2D,
+                            0,
+                            0,
+                            0,
+                            wake_w as i32,
+                            wake_h as i32,
+                            LINUX_GL_RGBA,
+                            LINUX_GL_UNSIGNED_BYTE,
+                            wake_bytes.as_ptr().cast::<c_void>(),
+                        );
+                    }
+                }
+                gl_disable(LINUX_GL_DEPTH_TEST);
+                depth_mask(0);
+                gl_disable(LINUX_GL_BLEND);
+                use_prog(sc.get_ocean_program());
+                active_tex(LINUX_GL_TEXTURE0);
+                bind_tex(LINUX_GL_TEXTURE_2D, sc.get_wake_tex());
+                let boat_uv: [f32; 2] = ocean.get_boat_uv();
+                let sun: [f32; 3] = ocean.get_sun_dir();
+                if sc.get_ocean_time_loc() >= 0 {
+                    uni4f(
+                        sc.get_ocean_time_loc(),
+                        ocean.get_sim_time(),
+                        ocean.get_agitation(),
+                        ocean.get_horizon_v(),
+                        ocean.get_aspect(),
+                    );
+                }
+                if sc.get_ocean_roll_loc() >= 0 {
+                    uni4f(
+                        sc.get_ocean_roll_loc(),
+                        ocean.get_roll_cos(),
+                        ocean.get_roll_sin(),
+                        boat_uv[0],
+                        boat_uv[1],
+                    );
+                }
+                if sc.get_ocean_sun_loc() >= 0 {
+                    uni4f(
+                        sc.get_ocean_sun_loc(),
+                        sun[0],
+                        sun[1],
+                        sun[2],
+                        if ocean.get_has_active_wake() {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    );
+                }
+                bind_vao(ui_vao);
+                draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+                let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+                if !boat_verts.is_empty() {
+                    let byte_len: usize = boat_verts
+                        .len()
+                        .saturating_mul(size_of::<GpuOceanBoatVertex>());
+                    let blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
+                        transmute(syms.get_gl_blend_func_separate() as *const c_void);
+                    gl_enable(LINUX_GL_BLEND);
+                    blend_sep(
+                        LINUX_GL_SRC_ALPHA,
+                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                        LINUX_GL_ONE,
+                        LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                    );
+                    use_prog(sc.get_boat_program());
+                    bind_vao(sc.get_boat_vao());
+                    bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_boat_vbo());
+                    if byte_len > sc.get_boat_vbo_cap() {
+                        let cap: usize = byte_len.max(1024).next_power_of_two();
+                        buf_data(
+                            LINUX_GL_ARRAY_BUFFER,
+                            cap as isize,
+                            null(),
+                            LINUX_GL_STREAM_DRAW,
+                        );
+                        sc.set_boat_vbo_cap(cap);
+                    }
+                    buf_sub(
+                        LINUX_GL_ARRAY_BUFFER,
+                        0,
+                        byte_len as isize,
+                        boat_verts.as_ptr().cast::<c_void>(),
+                    );
+                    draw_arrays(LINUX_GL_TRIANGLES, 0, boat_verts.len() as i32);
+                    bind_vao(0);
+                    gl_disable(LINUX_GL_BLEND);
+                }
+            }
+            DirectGpuScenePass::World3d(world) => {
+                let cam: [f32; 4] = world.get_camera_pos();
+                let sun_fog: [f32; 4] = world.get_sun_dir_fog();
+                let sun_col: [f32; 4] = world.get_sun_color_ambient();
+                let sky_hor: [f32; 4] = world.get_sky_horizon_tod();
+                let sky_zen: [f32; 4] = world.get_sky_zenith_aspect();
+                gl_disable(LINUX_GL_BLEND);
+                depth_mask(1);
+                clear_depthf(1.0);
+                clear_color(0.04, 0.05, 0.09, 1.0);
+                gl_clear(LINUX_GL_COLOR_BUFFER_BIT | LINUX_GL_DEPTH_BUFFER_BIT);
+                gl_disable(LINUX_GL_DEPTH_TEST);
+                depth_mask(0);
+                use_prog(sc.get_sky3d_program());
+                if sc.get_sky3d_cam_loc() >= 0 {
+                    uni4f(sc.get_sky3d_cam_loc(), cam[0], cam[1], cam[2], cam[3]);
+                }
+                if sc.get_sky3d_sun_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_sun_loc(),
+                        sun_col[0],
+                        sun_col[1],
+                        sun_col[2],
+                        sun_col[3],
+                    );
+                }
+                if sc.get_sky3d_hor_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_hor_loc(),
+                        sky_hor[0],
+                        sky_hor[1],
+                        sky_hor[2],
+                        sky_hor[3],
+                    );
+                }
+                if sc.get_sky3d_zen_loc() >= 0 {
+                    uni4f(
+                        sc.get_sky3d_zen_loc(),
+                        sky_zen[0],
+                        sky_zen[1],
+                        sky_zen[2],
+                        sky_zen[3],
+                    );
+                }
+                bind_vao(ui_vao);
+                draw_arrays(LINUX_GL_TRIANGLES, 0, 3);
+                let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
+                let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+                if !verts.is_empty() && !insts.is_empty() {
+                    let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
+                    bind_vao(sc.get_mesh3d_vao());
+                    if sc.get_mesh3d_vert_rev() != mesh_rev || sc.get_mesh3d_vert_cap() == 0 {
+                        let vbytes: usize =
+                            verts.len().saturating_mul(size_of::<GpuWorld3dVertex>());
+                        bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_mesh3d_vert_vbo());
+                        if vbytes > sc.get_mesh3d_vert_cap() {
+                            let cap: usize = vbytes.max(4096).next_power_of_two();
+                            buf_data(
+                                LINUX_GL_ARRAY_BUFFER,
+                                cap as isize,
+                                null(),
+                                LINUX_GL_STATIC_DRAW,
+                            );
+                            sc.set_mesh3d_vert_cap(cap);
+                        }
+                        buf_sub(
+                            LINUX_GL_ARRAY_BUFFER,
+                            0,
+                            vbytes as isize,
+                            verts.as_ptr().cast::<c_void>(),
+                        );
+                        sc.set_mesh3d_vert_rev(mesh_rev);
+                    }
+                    let ibytes: usize = insts.len().saturating_mul(size_of::<GpuWorld3dInstance>());
+                    bind_buf(LINUX_GL_ARRAY_BUFFER, sc.get_mesh3d_inst_vbo());
+                    if ibytes > sc.get_mesh3d_inst_cap() {
+                        let cap: usize = ibytes.max(4096).next_power_of_two();
+                        buf_data(
+                            LINUX_GL_ARRAY_BUFFER,
+                            cap as isize,
+                            null(),
+                            LINUX_GL_STREAM_DRAW,
+                        );
+                        sc.set_mesh3d_inst_cap(cap);
+                    }
+                    buf_sub(
+                        LINUX_GL_ARRAY_BUFFER,
+                        0,
+                        ibytes as isize,
+                        insts.as_ptr().cast::<c_void>(),
+                    );
+                    gl_enable(LINUX_GL_DEPTH_TEST);
+                    depth_func(LINUX_GL_LESS);
+                    depth_mask(1);
+                    use_prog(sc.get_mesh3d_program());
+                    let vp: [f32; 16] = world.get_view_proj();
+                    if sc.get_mesh3d_vp_loc() >= 0 {
+                        uni_mat4(sc.get_mesh3d_vp_loc(), 1, 0, vp.as_ptr());
+                    }
+                    if sc.get_mesh3d_cam_loc() >= 0 {
+                        uni4f(sc.get_mesh3d_cam_loc(), cam[0], cam[1], cam[2], cam[3]);
+                    }
+                    if sc.get_mesh3d_sun_fog_loc() >= 0 {
+                        uni4f(
+                            sc.get_mesh3d_sun_fog_loc(),
+                            sun_fog[0],
+                            sun_fog[1],
+                            sun_fog[2],
+                            sun_fog[3],
+                        );
+                    }
+                    if sc.get_mesh3d_sun_col_loc() >= 0 {
+                        uni4f(
+                            sc.get_mesh3d_sun_col_loc(),
+                            sun_col[0],
+                            sun_col[1],
+                            sun_col[2],
+                            sun_col[3],
+                        );
+                    }
+                    if sc.get_mesh3d_hor_loc() >= 0 {
+                        uni4f(
+                            sc.get_mesh3d_hor_loc(),
+                            sky_hor[0],
+                            sky_hor[1],
+                            sky_hor[2],
+                            sky_hor[3],
+                        );
+                    }
+                    if sc.get_mesh3d_zen_loc() >= 0 {
+                        uni4f(
+                            sc.get_mesh3d_zen_loc(),
+                            sky_zen[0],
+                            sky_zen[1],
+                            sky_zen[2],
+                            sky_zen[3],
+                        );
+                    }
+                    for batch in world.get_draw_batches().iter() {
+                        if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                            continue;
+                        }
+                        let base_byte_off: usize =
+                            (batch.get_instance_start() as usize).saturating_mul(96);
+                        for slot in 0u32..6u32 {
+                            attrib_ptr(
+                                3 + slot,
+                                4,
+                                LINUX_GL_FLOAT,
+                                0,
+                                96,
+                                (base_byte_off + (slot as usize) * 16) as *const c_void,
+                            );
+                        }
+                        draw_instanced(
+                            LINUX_GL_TRIANGLES,
+                            batch.get_vertex_start() as i32,
+                            batch.get_vertex_count() as i32,
+                            batch.get_instance_count() as i32,
+                        );
+                    }
+                    bind_vao(0);
+                    gl_disable(LINUX_GL_DEPTH_TEST);
+                    depth_mask(0);
+                }
+            }
+        }
+        bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
+        sc.get_scene_color_tex()
+    }
+}
+
+/// Releases GLES 3.0 scene pipeline resources owned by `scene`.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `&LinuxEglScenePipeline` - Scene pipeline to release on the current EGL context.
+unsafe fn linux_gles_destroy_scene_pipeline(
+    syms: &LinuxEglGlesSyms,
+    scene: &LinuxEglScenePipeline,
+) {
+    // SAFETY: Releases owned GLES 3.0 objects through validated function pointers on the bound context.
+    unsafe {
+        if syms.get_gl_delete_textures() != 0 {
+            let del_tex: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_textures() as *const c_void);
+            let texs: [u32; 2] = [scene.get_scene_color_tex(), scene.get_wake_tex()];
+            del_tex(2, texs.as_ptr());
+        }
+        if syms.get_gl_delete_renderbuffers() != 0 && scene.get_scene_depth_rbo() != 0 {
+            let del_rbo: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_renderbuffers() as *const c_void);
+            let rbo: u32 = scene.get_scene_depth_rbo();
+            del_rbo(1, &rbo);
+        }
+        if syms.get_gl_delete_framebuffers() != 0 && scene.get_scene_fbo() != 0 {
+            let del_fbo: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_framebuffers() as *const c_void);
+            let fbo: u32 = scene.get_scene_fbo();
+            del_fbo(1, &fbo);
+        }
+        if syms.get_gl_delete_buffers() != 0 {
+            let del_buf: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_buffers() as *const c_void);
+            let bufs: [u32; 3] = [
+                scene.get_boat_vbo(),
+                scene.get_mesh3d_vert_vbo(),
+                scene.get_mesh3d_inst_vbo(),
+            ];
+            del_buf(3, bufs.as_ptr());
+        }
+        if syms.get_gl_delete_vertex_arrays() != 0 {
+            let del_vao: unsafe extern "C" fn(i32, *const u32) =
+                transmute(syms.get_gl_delete_vertex_arrays() as *const c_void);
+            let vaos: [u32; 2] = [scene.get_boat_vao(), scene.get_mesh3d_vao()];
+            del_vao(2, vaos.as_ptr());
+        }
+        if syms.get_gl_delete_program() != 0 {
+            let del_prog: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_delete_program() as *const c_void);
+            for prog in [
+                scene.get_ocean_program(),
+                scene.get_boat_program(),
+                scene.get_sky3d_program(),
+                scene.get_mesh3d_program(),
+            ] {
+                if prog != 0 {
+                    del_prog(prog);
+                }
+            }
+        }
+    }
+}
+
+/// Uploads dirty atlas sub-rectangles via `glTexSubImage2D` with `GL_UNPACK_ROW_LENGTH`/`SKIP_*` state.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+/// - `u32` - GL pixel format (`LINUX_GL_RED` or `LINUX_GL_RGBA`).
+/// - `i32` - Unpack alignment in bytes (`1` or `4`).
+/// - `u32` - Backing atlas width in texels.
+/// - `u32` - Backing atlas height in texels.
+/// - `&[u8]` - Tightly packed backing atlas pixel bytes.
+/// - `&[PixelDirtyRect]` - Dirty sub-rectangles to upload (full texture when empty).
+unsafe fn linux_gles_upload_atlas_dirty_rects(
+    syms: &LinuxEglGlesSyms,
+    pixel_fmt: u32,
+    alignment: i32,
+    atlas_w: u32,
+    atlas_h: u32,
+    pixels: &[u8],
+    dirty_rects: &[PixelDirtyRect],
+) {
+    // SAFETY: Uploads bounded sub-rectangles from `pixels` to the currently bound 2D texture.
+    unsafe {
+        let pixel_store: unsafe extern "C" fn(u32, i32) =
+            transmute(syms.get_gl_pixel_storei() as *const c_void);
+        let tex_sub: unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void) =
+            transmute(syms.get_gl_tex_sub_image_2d() as *const c_void);
+        pixel_store(LINUX_GL_UNPACK_ALIGNMENT, alignment);
+        if dirty_rects.is_empty() {
+            pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+            pixel_store(LINUX_GL_UNPACK_SKIP_ROWS, 0);
+            pixel_store(LINUX_GL_UNPACK_SKIP_PIXELS, 0);
+            tex_sub(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                atlas_w as i32,
+                atlas_h as i32,
+                pixel_fmt,
+                LINUX_GL_UNSIGNED_BYTE,
+                pixels.as_ptr().cast::<c_void>(),
+            );
+            return;
+        }
+        pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, atlas_w as i32);
+        for rect in dirty_rects.iter() {
+            let rx: u32 = rect.get_x().min(atlas_w);
+            let ry: u32 = rect.get_y().min(atlas_h);
+            let rw: u32 = rect.get_width().min(atlas_w.saturating_sub(rx));
+            let rh: u32 = rect.get_height().min(atlas_h.saturating_sub(ry));
+            if rw == 0 || rh == 0 {
+                continue;
+            }
+            pixel_store(LINUX_GL_UNPACK_SKIP_PIXELS, rx as i32);
+            pixel_store(LINUX_GL_UNPACK_SKIP_ROWS, ry as i32);
+            tex_sub(
+                LINUX_GL_TEXTURE_2D,
+                0,
+                rx as i32,
+                ry as i32,
+                rw as i32,
+                rh as i32,
+                pixel_fmt,
+                LINUX_GL_UNSIGNED_BYTE,
+                pixels.as_ptr().cast::<c_void>(),
+            );
+        }
+        pixel_store(LINUX_GL_UNPACK_ROW_LENGTH, 0);
+        pixel_store(LINUX_GL_UNPACK_SKIP_ROWS, 0);
+        pixel_store(LINUX_GL_UNPACK_SKIP_PIXELS, 0);
+    }
+}
+
+/// Renders a complete `GpuFrameSubmission` directly via Linux EGL/GLES3, executing `DirectGpuScenePass` (`OceanFluid` + `World3d`) and dirty-subrect atlas uploads with zero CPU mirror.
+///
+/// # Arguments
+///
+/// - `&mut LinuxEglGlesSurface` - Live EGL/GLES3 presentation surface.
+/// - `usize` - Wayland `wl_surface*` proxy (`0` on X11).
+/// - `&GpuFrameSubmission` - Direct-GPU UI batches, optional `DirectGpuScenePass`, and incremental atlas updates.
+///
+/// # Returns
+///
+/// - `Result<(usize, usize), PlatformError>` - `(draw_calls, uploaded_instances)` on success, or `Err` to trigger fallback.
+pub(crate) fn linux_egl_present_submission(
+    surface: &mut LinuxEglGlesSurface,
+    wl_surface: usize,
+    submission: &GpuFrameSubmission,
+) -> Result<(usize, usize), PlatformError> {
+    let syms: &LinuxEglGlesSyms = linux_egl_gles_syms();
+    if !syms.get_ready()
+        || surface.get_egl_display() == 0
+        || surface.get_egl_surface() == 0
+        || surface.get_egl_context() == 0
+    {
+        return Err(PlatformError::SurfaceError(
+            ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+        ));
+    }
+    let vw: u32 = submission.get_width().max(1);
+    let vh: u32 = submission.get_height().max(1);
+    // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
+    unsafe {
+        if surface.get_is_wayland()
+            && surface.get_wl_egl_window() != 0
+            && (vw != surface.get_width() || vh != surface.get_height())
+            && syms.get_wl_egl_window_resize() != 0
+        {
+            let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
+                transmute(syms.get_wl_egl_window_resize() as *const c_void);
+            resize_wl_egl(
+                surface.get_wl_egl_window() as *mut c_void,
+                vw as i32,
+                vh as i32,
+                0,
+                0,
+            );
+            surface.set_width(vw);
+            surface.set_height(vh);
+        }
+        let egl_make_current: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
+        if egl_make_current(
+            surface.get_egl_display() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+            surface.get_egl_context() as *mut c_void,
+        ) == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+            ));
+        }
+        let active_tex: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_active_texture() as *const c_void);
+        let bind_tex: unsafe extern "C" fn(u32, u32) =
+            transmute(syms.get_gl_bind_texture() as *const c_void);
+        let del_tex: unsafe extern "C" fn(i32, *const u32) =
+            transmute(syms.get_gl_delete_textures() as *const c_void);
+        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref()
+            && glyph_atlas.get_width() > 0
+            && glyph_atlas.get_height() > 0
+        {
+            let gw: u32 = glyph_atlas.get_width();
+            let gh: u32 = glyph_atlas.get_height();
+            let pixels: &[u8] = &glyph_atlas.get_pixels()[..];
+            if pixels.len() >= (gw as usize).saturating_mul(gh as usize) {
+                active_tex(LINUX_GL_TEXTURE0);
+                if gw == surface.get_glyph_r8_w() && gh == surface.get_glyph_r8_h() {
+                    bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+                    linux_gles_upload_atlas_dirty_rects(
+                        syms,
+                        LINUX_GL_RED,
+                        1,
+                        gw,
+                        gh,
+                        pixels,
+                        submission.get_glyph_dirty_rects().as_slice(),
+                    );
+                } else {
+                    let old_tex: u32 = surface.get_glyph_r8_tex();
+                    if old_tex != 0 {
+                        del_tex(1, &old_tex);
+                    }
+                    let new_tex: u32 = linux_gles_create_texture(
+                        syms,
+                        LINUX_GL_R8,
+                        LINUX_GL_RED,
+                        gw,
+                        gh,
+                        pixels,
+                        1,
+                    );
+                    surface.set_glyph_r8_tex(new_tex);
+                    surface.set_glyph_r8_w(gw);
+                    surface.set_glyph_r8_h(gh);
+                }
+                surface.set_glyph_r8_rev(glyph_atlas.get_revision());
+            }
+        }
+        if let Some(img_atlas) = submission.image_atlas_rgba8_ref()
+            && img_atlas.get_width() > 0
+            && img_atlas.get_height() > 0
+        {
+            let iw: u32 = img_atlas.get_width();
+            let ih: u32 = img_atlas.get_height();
+            let pixels: &[u8] = &img_atlas.get_pixels()[..];
+            if pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4) {
+                active_tex(LINUX_GL_TEXTURE2);
+                if iw == surface.get_image_w() && ih == surface.get_image_h() {
+                    bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
+                    linux_gles_upload_atlas_dirty_rects(
+                        syms,
+                        LINUX_GL_RGBA,
+                        4,
+                        iw,
+                        ih,
+                        pixels,
+                        submission.get_image_dirty_rects().as_slice(),
+                    );
+                } else {
+                    let old_tex: u32 = surface.get_image_tex();
+                    if old_tex != 0 {
+                        del_tex(1, &old_tex);
+                    }
+                    let new_tex: u32 = linux_gles_create_texture(
+                        syms,
+                        LINUX_GL_RGBA8,
+                        LINUX_GL_RGBA,
+                        iw,
+                        ih,
+                        pixels,
+                        4,
+                    );
+                    surface.set_image_tex(new_tex);
+                    surface.set_image_w(iw);
+                    surface.set_image_h(ih);
+                }
+                surface.set_image_rev(img_atlas.get_revision());
+            }
+        }
+        let active_external_tex: u32 = if let Some(pass) = submission.gpu_scene_pass_ref() {
+            linux_gles_execute_scene_pass(syms, surface, pass)
+        } else {
+            surface.get_external_tex()
+        };
+        let gl_viewport: unsafe extern "C" fn(i32, i32, i32, i32) =
+            transmute(syms.get_gl_viewport() as *const c_void);
+        let gl_disable: unsafe extern "C" fn(u32) =
+            transmute(syms.get_gl_disable() as *const c_void);
+        let gl_enable: unsafe extern "C" fn(u32) = transmute(syms.get_gl_enable() as *const c_void);
+        let gl_clear_color: unsafe extern "C" fn(f32, f32, f32, f32) =
+            transmute(syms.get_gl_clear_color() as *const c_void);
+        let gl_clear: unsafe extern "C" fn(u32) = transmute(syms.get_gl_clear() as *const c_void);
+        if syms.get_gl_bind_framebuffer() != 0 {
+            let bind_fbo: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_framebuffer() as *const c_void);
+            bind_fbo(LINUX_GL_FRAMEBUFFER, 0);
+        }
+        gl_viewport(0, 0, vw as i32, vh as i32);
+        gl_disable(LINUX_GL_SCISSOR_TEST);
+        gl_disable(LINUX_GL_DEPTH_TEST);
+        let clear: [f32; 4] = submission.get_clear_color().to_f32_array();
+        gl_clear_color(clear[0], clear[1], clear[2], clear[3]);
+        gl_clear(LINUX_GL_COLOR_BUFFER_BIT);
+        let (total_prims, total_ranges): (usize, usize) = {
+            let LinuxEglGlesSurface {
+                scratch_prims,
+                scratch_ranges,
+                ..
+            } = surface;
+            scratch_prims.clear();
+            scratch_ranges.clear();
+            for batch in submission.get_batches().iter() {
+                let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+                if prims.is_empty() {
+                    continue;
+                }
+                let base_inst: usize = scratch_prims.len();
+                scratch_prims.extend_from_slice(prims);
+                scratch_ranges.push((
+                    base_inst,
+                    prims.len(),
+                    batch.get_scissor(),
+                    batch.get_scroll_offset(),
+                ));
+            }
+            (scratch_prims.len(), scratch_ranges.len())
+        };
+        let byte_len: usize = total_prims.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        if byte_len > 0 {
+            let bind_buf: unsafe extern "C" fn(u32, u32) =
+                transmute(syms.get_gl_bind_buffer() as *const c_void);
+            let buf_data: unsafe extern "C" fn(u32, isize, *const c_void, u32) =
+                transmute(syms.get_gl_buffer_data() as *const c_void);
+            let buf_sub: unsafe extern "C" fn(u32, isize, isize, *const c_void) =
+                transmute(syms.get_gl_buffer_sub_data() as *const c_void);
+            bind_buf(LINUX_GL_ARRAY_BUFFER, surface.get_instance_vbo());
+            if byte_len > surface.get_instance_vbo_cap() {
+                let alloc: usize = byte_len.max(4096).next_power_of_two();
+                buf_data(
+                    LINUX_GL_ARRAY_BUFFER,
+                    alloc as isize,
+                    null(),
+                    LINUX_GL_STREAM_DRAW,
+                );
+                surface.set_instance_vbo_cap(alloc);
+            }
+            let prims_ptr: *const c_void = {
+                let LinuxEglGlesSurface { scratch_prims, .. } = surface;
+                scratch_prims.as_ptr().cast::<c_void>()
+            };
+            buf_sub(LINUX_GL_ARRAY_BUFFER, 0, byte_len as isize, prims_ptr);
+            let blend_sep: unsafe extern "C" fn(u32, u32, u32, u32) =
+                transmute(syms.get_gl_blend_func_separate() as *const c_void);
+            let use_program: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_use_program() as *const c_void);
+            let uniform2f: unsafe extern "C" fn(i32, f32, f32) =
+                transmute(syms.get_gl_uniform2f() as *const c_void);
+            let bind_vao: unsafe extern "C" fn(u32) =
+                transmute(syms.get_gl_bind_vertex_array() as *const c_void);
+            let gl_scissor: unsafe extern "C" fn(i32, i32, i32, i32) =
+                transmute(syms.get_gl_scissor() as *const c_void);
+            let draw_instanced: unsafe extern "C" fn(u32, i32, i32, i32) =
+                transmute(syms.get_gl_draw_arrays_instanced() as *const c_void);
+            gl_enable(LINUX_GL_BLEND);
+            blend_sep(
+                LINUX_GL_SRC_ALPHA,
+                LINUX_GL_ONE_MINUS_SRC_ALPHA,
+                LINUX_GL_ONE,
+                LINUX_GL_ONE_MINUS_SRC_ALPHA,
+            );
+            gl_enable(LINUX_GL_SCISSOR_TEST);
+            use_program(surface.get_program());
+            if surface.get_viewport_loc() >= 0 {
+                uniform2f(surface.get_viewport_loc(), vw as f32, vh as f32);
+            }
+            active_tex(LINUX_GL_TEXTURE0);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_r8_tex());
+            active_tex(LINUX_GL_TEXTURE1);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_glyph_rgba8_tex());
+            active_tex(LINUX_GL_TEXTURE2);
+            bind_tex(LINUX_GL_TEXTURE_2D, surface.get_image_tex());
+            active_tex(LINUX_GL_TEXTURE3);
+            bind_tex(LINUX_GL_TEXTURE_2D, active_external_tex);
+            bind_vao(surface.get_vao());
+            let scroll_loc: i32 = surface.get_scroll_loc();
+            let inst_vbo: u32 = surface.get_instance_vbo();
+            let LinuxEglGlesSurface { scratch_ranges, .. } = surface;
+            for &(base_inst, count, scissor, scroll) in scratch_ranges.iter() {
+                if count == 0 || base_inst >= total_prims {
+                    continue;
+                }
+                let draw_count: usize = count.min(total_prims - base_inst);
+                let sc: [i32; 4] = gles3_scissor_from_top_down(
+                    vh,
+                    scissor.get_x().max(0.0).floor() as u32,
+                    scissor.get_y().max(0.0).floor() as u32,
+                    scissor.get_width().max(1.0).ceil() as u32,
+                    scissor.get_height().max(1.0).ceil() as u32,
+                );
+                gl_scissor(sc[0], sc[1], sc[2], sc[3]);
+                if scroll_loc >= 0 {
+                    uniform2f(scroll_loc, scroll[0], scroll[1]);
+                }
+                let base_bytes: usize = base_inst.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                linux_gles_bind_instance_attribs(syms, inst_vbo, base_bytes);
+                draw_instanced(LINUX_GL_TRIANGLES, 0, 6, draw_count as i32);
+            }
+            gl_disable(LINUX_GL_SCISSOR_TEST);
+        }
+        if surface.get_is_wayland() && wl_surface != 0 {
+            let LinuxEglGlesSurface { vsync_pending, .. } = surface;
+            let _: bool = linux_wl_arm_frame_callback(wl_surface, vsync_pending.as_ref());
+        }
+        let swap_buffers: unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32 =
+            transmute(syms.get_egl_swap_buffers() as *const c_void);
+        if swap_buffers(
+            surface.get_egl_display() as *mut c_void,
+            surface.get_egl_surface() as *mut c_void,
+        ) == 0
+        {
+            return Err(PlatformError::SurfaceError(
+                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
+            ));
+        }
+        Ok((total_ranges.max(1), total_prims))
+    }
+}
+
 /// Releases all GLES3 textures/buffers/program, EGL surface/context/display, and `wl_egl_window` owned by `surface`.
 ///
 /// # Arguments
@@ -1373,6 +2666,13 @@ pub(crate) fn linux_egl_destroy_surface(surface: &mut LinuxEglGlesSurface) {
                 *mut c_void,
             ) -> u32 = transmute(syms.get_egl_make_current() as *const c_void);
             if make_current(dpy, surf, surf, ctx) != 0 {
+                let taken_scene: Option<LinuxEglScenePipeline> = {
+                    let LinuxEglGlesSurface { scene, .. } = surface;
+                    scene.take()
+                };
+                if let Some(scene_pipe) = taken_scene.as_ref() {
+                    linux_gles_destroy_scene_pipeline(syms, scene_pipe);
+                }
                 if syms.get_gl_delete_textures() != 0 {
                     let del_tex: unsafe extern "C" fn(i32, *const u32) =
                         transmute(syms.get_gl_delete_textures() as *const c_void);
@@ -1723,7 +3023,7 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
         && parsed.is_finite()
         && parsed >= MIN_REFRESH_RATE_HZ
     {
-        return parsed.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+        return parsed.max(MIN_REFRESH_RATE_HZ);
     }
     if display.is_null() || window == 0 {
         return FALLBACK_REFRESH_RATE_HZ;
@@ -1750,7 +3050,7 @@ pub(crate) fn linux_display_refresh_rate_hz(display: *mut c_void, window: usize)
         let rate: i16 = cur_rate(config);
         free_info(config);
         if rate >= 24 {
-            (rate as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
+            (rate as f32).max(MIN_REFRESH_RATE_HZ)
         } else {
             FALLBACK_REFRESH_RATE_HZ
         }

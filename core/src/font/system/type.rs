@@ -31,6 +31,11 @@ pub(crate) type FtDoneFaceFn = unsafe extern "C" fn(*mut FtFaceRec) -> i32;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) type FtSetPixelSizesFn = unsafe extern "C" fn(*mut FtFaceRec, u32, u32) -> i32;
 
+/// FreeType `FT_Set_Char_Size` C ABI function pointer type.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) type FtSetCharSizeFn =
+    unsafe extern "C" fn(*mut FtFaceRec, isize, isize, u32, u32) -> i32;
+
 /// FreeType `FT_Get_Char_Index` C ABI function pointer type.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) type FtGetCharIndexFn = unsafe extern "C" fn(*mut FtFaceRec, usize) -> u32;

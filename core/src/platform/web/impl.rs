@@ -470,6 +470,7 @@ impl WebPlatform {
                         last_telemetry: WebPresentTelemetry::default(),
                         resize_observer: None,
                         tiled_canvases: Vec::new(),
+                        active_tile_grid: (0, 0),
                         cached_glyph_r8_atlas: None,
                         cached_glyph_r8_rev: 0,
                         cached_image_rgba8_atlas: None,
@@ -599,6 +600,10 @@ impl WebPlatform {
         rec.set_gl2_tex_width(standby.gl2_tex_width);
         rec.set_gl2_tex_height(standby.gl2_tex_height);
         rec.ctx2d = standby.ctx2d;
+        for tile_rec in rec.tiled_canvases.drain(..) {
+            tile_rec.canvas.remove();
+        }
+        rec.set_active_tile_grid((0, 0));
         let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
         tel.set_mode(standby.target_mode);
         tel.set_cpu_mirror_active(cpu_mirror);
@@ -626,17 +631,19 @@ impl WebPlatform {
         }
     }
 
-    /// Updates the measured browser `requestAnimationFrame` refresh rate across open web windows.
+    /// Updates the measured browser `requestAnimationFrame` refresh rate across open web windows with zero artificial upper Hz cap.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable web platform backend.
     /// - `f32` - Measured browser presentation rate in Hertz.
     pub fn update_refresh_rate_hz(&mut self, hz: f32) {
-        let pacing: FramePacingConfig = compute_frame_pacing(hz);
-        let preferred_hz: f32 = pacing.get_preferred_hz();
+        if !hz.is_finite() || hz <= 0.0 {
+            return;
+        }
+        let preferred_hz: f32 = hz.max(MIN_REFRESH_RATE_HZ);
         self.set_refresh_rate_hz(preferred_hz);
-        let rounded: u32 = preferred_hz.round() as u32;
+        let rounded: u32 = preferred_hz.round().max(1.0) as u32;
         for rec in self.get_mut_windows().values_mut() {
             rec.get_mut_state()
                 .get_mut_display()
@@ -709,10 +716,14 @@ impl WebPlatform {
         let metrics: ViewportMetrics = self.window_viewport_metrics(id)?;
         let max_dim: u32 = if rec.get_gl2_max_tex_dim() > 0 {
             rec.get_gl2_max_tex_dim()
+                .clamp(256, WEB_GL2_MAX_SINGLE_SURFACE_DIM)
         } else {
             DEFAULT_MAX_TEXTURE_DIM
         };
-        let limits: SurfaceTileLimit = SurfaceTileLimit::new(max_dim, DEFAULT_MAX_SURFACE_AREA);
+        let max_area: u64 = u64::from(max_dim)
+            .saturating_mul(u64::from(max_dim))
+            .max(DEFAULT_MAX_SURFACE_AREA);
+        let limits: SurfaceTileLimit = SurfaceTileLimit::new(max_dim, max_area);
         Some(metrics.plan_tiled_surface(limits))
     }
 
@@ -785,7 +796,25 @@ impl WindowController for WebPlatform {
                     });
                 rec.get_mut_state().set_scale_factor(live_dpr);
                 let dpr_f64: f64 = live_dpr as f64;
-                let (css_w, css_h): (f64, f64) = {
+                let (css_w, css_h): (f64, f64) = if let Some(win) = window()
+                    && let Some(doc) = win.document()
+                {
+                    let (vw, vh): (f64, f64) = web_query_viewport_css_size(
+                        &win,
+                        &doc,
+                        span_width as f64,
+                        height_val as f64,
+                    );
+                    if vw >= 1.0
+                        && vh >= 1.0
+                        && (vw - (span_width as f64)).abs() <= 1.5
+                        && (vh - (height_val as f64)).abs() <= 1.5
+                    {
+                        (vw, vh)
+                    } else {
+                        (span_width as f64, height_val as f64)
+                    }
+                } else {
                     let WebWindowRecord { canvas, .. } = rec;
                     if let Some(el) = canvas.as_ref() {
                         let rect: DomRect = el.get_bounding_client_rect();
@@ -1039,6 +1068,7 @@ impl PlatformBackend for WebPlatform {
                 },
                 resize_observer: None,
                 tiled_canvases: Vec::new(),
+                active_tile_grid: (0, 0),
                 cached_glyph_r8_atlas: None,
                 cached_glyph_r8_rev: 0,
                 cached_image_rgba8_atlas: None,
@@ -1221,14 +1251,19 @@ impl PlatformBackend for WebPlatform {
             return Ok(());
         }
         let uploaded_2d: Option<u64> = {
-            let WebWindowRecord { canvas, ctx2d, .. } = rec;
+            let WebWindowRecord {
+                canvas,
+                ctx2d,
+                active_tile_grid,
+                ..
+            } = rec;
             if let Some(ctx) = ctx2d.as_ref() {
-                Some(web_present_image_data_region(
-                    canvas.as_ref(),
-                    ctx,
-                    framebuffer,
-                    damage,
-                )?)
+                let bytes: u64 =
+                    web_present_image_data_region(canvas.as_ref(), ctx, framebuffer, damage)?;
+                let cols: u32 = framebuffer.get_width().div_ceil(WEB_TILED_BLIT_CHUNK_DIM);
+                let rows: u32 = framebuffer.get_height().div_ceil(WEB_TILED_BLIT_CHUNK_DIM);
+                web_sync_canvas_tiled_attr(canvas.as_ref(), active_tile_grid, cols, rows);
+                Some(bytes)
             } else {
                 None
             }

@@ -13,7 +13,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-use euv::PlatformKind;
+use euv::{MIN_REFRESH_RATE_HZ, PlatformKind};
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, DEV_AI_INSPECTOR_ADDR, DevAutomationBridge};
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -26,8 +26,8 @@ use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
 use euv_example::{MACOS_CF_STRING_ENCODING_UTF8, MACOS_EVENT_TRACKING_RUN_LOOP_MODE};
 use {
     euv::{
-        AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, MIN_REFRESH_RATE_HZ,
-        PlatformError, Rect, RenderMode, is_frame_needed,
+        AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, PlatformError, Rect,
+        RenderMode, is_frame_needed,
     },
     euv_example::{
         FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE, FLAG_SOFTWARE,
@@ -36,8 +36,8 @@ use {
     },
 };
 
-/// Upper display refresh-rate ceiling supported by the interactive native showcase loop (`1000 Hz`).
-const MAIN_MAX_REFRESH_RATE_HZ: f32 = 1000.0;
+/// Minimum non-zero frame delta in seconds preventing division-by-zero without capping uncapped hardware FPS.
+const MAIN_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
 
 /// CoreFoundation `CFRunLoopTimerContext` ABI layout for macOS modal live-resize repaints.
 #[cfg(target_os = "macos")]
@@ -191,8 +191,12 @@ fn macos_install_tracking_resize_timer(
     refresh_hz: f32,
     state_ptr: *mut MainMacosLiveResizeState,
 ) -> *mut c_void {
-    let interval: f64 =
-        1.0 / f64::from(refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAIN_MAX_REFRESH_RATE_HZ));
+    let safe_hz: f32 = if refresh_hz.is_finite() {
+        refresh_hz.max(MIN_REFRESH_RATE_HZ)
+    } else {
+        MIN_REFRESH_RATE_HZ
+    };
+    let interval: f64 = 1.0 / f64::from(safe_hz);
     let mut ctx: MainCfRunLoopTimerContext = MainCfRunLoopTimerContext {
         version: 0,
         info: state_ptr.cast::<c_void>(),
@@ -327,7 +331,7 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
         let dt: f32 = frame_start
             .duration_since(prev_tick)
             .as_secs_f32()
-            .clamp(1.0 / MAIN_MAX_REFRESH_RATE_HZ, 0.05);
+            .clamp(MAIN_MIN_FRAME_DT_SECS, 0.05);
         prev_tick = frame_start;
         #[cfg(target_os = "macos")]
         live_resize_state.in_step.store(true, Ordering::Release);
@@ -349,24 +353,21 @@ fn run_interactive_showcase(app: &mut App, state: &ShowcaseState) -> FrameStats 
         {
             let _: usize = dev_bridge.poll(app);
         }
-        let native_hz: f64 = f64::from(
-            app.display_refresh_rate_hz()
-                .clamp(MIN_REFRESH_RATE_HZ, MAIN_MAX_REFRESH_RATE_HZ),
-        );
-        let target_hz: f64 = app
-            .fps_limit()
-            .map(|fps: u32| f64::from(fps.max(1)))
-            .unwrap_or(native_hz);
-        let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
-        next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);
-        let now: Instant = Instant::now();
-        if now >= next_deadline {
-            if now.duration_since(next_deadline) > target {
-                next_deadline = now;
+        if let Some(fps_cap) = app.fps_limit() {
+            let target_hz: f64 = f64::from(fps_cap.max(1));
+            let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
+            next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);
+            let now: Instant = Instant::now();
+            if now >= next_deadline {
+                if now.duration_since(next_deadline) > target {
+                    next_deadline = now;
+                }
+            } else {
+                let remaining: Duration = next_deadline.duration_since(now);
+                sleep(remaining);
             }
         } else {
-            let remaining: Duration = next_deadline.duration_since(now);
-            sleep(remaining);
+            next_deadline = frame_start;
         }
     }
     #[cfg(target_os = "macos")]

@@ -352,6 +352,11 @@ impl LiquidFluidSolver {
             sorted_indices: vec![0; FLUID_MAX_PARTICLES],
             neighbor_indices: vec![0; FLUID_MAX_PARTICLES * FLUID_MAX_NEIGHBORS],
             neighbor_counts: vec![0; FLUID_MAX_PARTICLES],
+            neighbor_w: vec![0.0; FLUID_MAX_PARTICLES * FLUID_MAX_NEIGHBORS],
+            neighbor_gf: vec![0.0; FLUID_MAX_PARTICLES * FLUID_MAX_NEIGHBORS],
+            settled_gravity_x: 0.0,
+            settled_gravity_y: STANDARD_GRAVITY_MPS2,
+            last_max_speed_mps: 0.0,
             buoyant_bodies: vec![BuoyantBody::default(); FLUID_MAX_BUOYANT_BODIES],
             buoyant_body_count: 0,
             bubbles: vec![FluidBubble::default(); FLUID_MAX_BUBBLES],
@@ -1053,7 +1058,7 @@ impl LiquidFluidSolver {
     /// - `f32` - Timestep in seconds used to estimate Euler angular acceleration `α = dΩ/dt`.
     pub fn apply_device_motion(&mut self, sample: DeviceMotionSample, dt: f32) {
         let clean: DeviceMotionSample = sample.sanitized();
-        let safe_dt: f32 = dt.clamp(1.0 / 480.0, FLUID_MAX_STEP_DT);
+        let safe_dt: f32 = dt.clamp(1.0e-5, FLUID_MAX_STEP_DT);
         let raw_gx: f32 = clean.get_gravity_x();
         let raw_gy: f32 = clean.get_gravity_y();
         let raw_gz: f32 = clean.get_gravity_z();
@@ -1063,12 +1068,16 @@ impl LiquidFluidSolver {
         let dg: f32 =
             ((raw_gx - cur_gx).powi(2) + (raw_gy - cur_gy).powi(2) + (raw_gz - cur_gz).powi(2))
                 .sqrt();
-        let g_blend: f32 = if dg <= 0.16 {
-            0.14
+        let g_blend: f32 = if dg <= FLUID_SENSOR_GRAVITY_DEADZONE_MPS2 {
+            0.0
         } else if dg >= 1.25 {
             1.0
         } else {
-            0.14 + 0.86 * ((dg - 0.16) / (1.25 - 0.16))
+            let base_blend: f32 = 1.0 - (-FLUID_SENSOR_GRAVITY_DAMP_HZ * safe_dt).exp();
+            let ramp: f32 = ((dg - FLUID_SENSOR_GRAVITY_DEADZONE_MPS2)
+                / (1.25 - FLUID_SENSOR_GRAVITY_DEADZONE_MPS2))
+                .clamp(0.0, 1.0);
+            base_blend + (1.0 - base_blend) * ramp
         };
         let gx: f32 = cur_gx + (raw_gx - cur_gx) * g_blend;
         let gy: f32 = cur_gy + (raw_gy - cur_gy) * g_blend;
@@ -1112,7 +1121,7 @@ impl LiquidFluidSolver {
     /// - `&Self` - Mutable liquid solver.
     /// - `f32` - Timestep in seconds.
     pub fn sync_virtual_motion(&mut self, dt: f32) {
-        let safe_dt: f32 = dt.clamp(1.0 / 480.0, FLUID_MAX_STEP_DT);
+        let safe_dt: f32 = dt.clamp(1.0e-5, FLUID_MAX_STEP_DT);
         let roll: f32 = self.get_virtual_roll_rad();
         let pitch: f32 = self.get_virtual_pitch_rad();
         let cos_p: f32 = pitch.cos();
@@ -1262,13 +1271,14 @@ impl LiquidFluidSolver {
         (rho / WATER_REST_DENSITY_KGM3, u_sum * inv_w, v_sum * inv_w)
     }
 
-    /// Executes one full SI PBF substep: non-inertial prediction, Jacobi density constraints, Laplacian surface tension, gated interior vorticity, XSPH viscosity, calm damping, and buoyant rigid-body coupling.
+    /// Executes one full SI PBF substep: non-inertial prediction, fused-kernel Jacobi density constraints with early convergence exit, Laplacian surface tension, speed-gated interior vorticity, XSPH viscosity, calm damping, and buoyant rigid-body coupling.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable liquid solver.
     /// - `f32` - Substep delta time in seconds.
-    fn run_substep(&mut self, sub_dt: f32) {
+    /// - `bool` - Whether to rebuild the CSR spatial hash grid and neighbor list before solving.
+    fn run_substep(&mut self, sub_dt: f32, rebuild_neighbors: bool) {
         let config_spec: GyroLiquidConfig = self.get_config();
         let item_count: usize = self.get_particle_count();
         let width_val: f32 = config_spec.get_vessel_width_m();
@@ -1322,7 +1332,9 @@ impl LiquidFluidSolver {
                 pred_y[item_index] = py;
             }
         }
-        self.rebuild_spatial_grid();
+        if rebuild_neighbors {
+            self.rebuild_spatial_grid();
+        }
         let height_val: f32 = self.get_kernel_radius_m();
         let h2: f32 = height_val * height_val;
         let inv_h: f32 = 1.0 / height_val.max(1.0e-5);
@@ -1357,7 +1369,9 @@ impl LiquidFluidSolver {
         };
         let wall_meniscus_band: f32 = d0 * 1.35;
         let self_poly6: f32 = m_p * poly6_2d(0.0, h2, poly6_c);
-        {
+        let inv_rho0: f32 = 1.0 / WATER_REST_DENSITY_KGM3;
+        let ap_spiky_c: f32 = a_p * spiky_c;
+        if rebuild_neighbors {
             let Self {
                 pred_x,
                 pred_y,
@@ -1367,7 +1381,7 @@ impl LiquidFluidSolver {
                 neighbor_counts,
                 ..
             } = self;
-            let search_r2: f32 = h2 * 1.18;
+            let search_r2: f32 = h2 * 1.04;
             for outer_index in 0..item_count {
                 let xi: f32 = pred_x[outer_index];
                 let yi: f32 = pred_y[outer_index];
@@ -1411,7 +1425,7 @@ impl LiquidFluidSolver {
                 neighbor_counts[outer_index] = count as u8;
             }
         }
-        for _ in 0..iters {
+        for iter_idx in 0..iters {
             let Self {
                 pred_x,
                 pred_y,
@@ -1421,10 +1435,13 @@ impl LiquidFluidSolver {
                 corr_y,
                 neighbor_indices,
                 neighbor_counts,
+                neighbor_w,
+                neighbor_gf,
                 buoyant_bodies,
                 buoyant_body_count,
                 ..
             } = self;
+            let mut max_c_val: f32 = 0.0;
             for step_index in 0..item_count {
                 let xi: f32 = pred_x[step_index];
                 let yi: f32 = pred_y[step_index];
@@ -1434,26 +1451,40 @@ impl LiquidFluidSolver {
                 let mut grad_ix: f32 = 0.0;
                 let mut grad_iy: f32 = 0.0;
                 let mut sum_grad_sq: f32 = 0.0;
-                for &raw_j in &neighbor_indices[base..(base + cnt)] {
-                    let col_index: usize = raw_j as usize;
+                for local_k in 0..cnt {
+                    let slot: usize = base + local_k;
+                    let col_index: usize = neighbor_indices[slot] as usize;
                     let dx: f32 = xi - pred_x[col_index];
                     let dy: f32 = yi - pred_y[col_index];
                     let r2: f32 = dx * dx + dy * dy;
                     if r2 < h2 {
-                        rho += m_p * poly6_2d(r2, h2, poly6_c);
+                        let diff_h2: f32 = h2 - r2;
+                        let w_val: f32 = poly6_c * diff_h2 * diff_h2 * diff_h2;
+                        rho += m_p * w_val;
+                        neighbor_w[slot] = w_val;
                         if r2 > 1.0e-12 {
-                            let red_val: f32 = r2.sqrt();
-                            let gf: f32 = a_p * spiky_grad_factor_2d(red_val, height_val, spiky_c);
+                            let r_val: f32 = r2.sqrt();
+                            let h_minus_r: f32 = height_val - r_val;
+                            let gf: f32 = ap_spiky_c * h_minus_r * h_minus_r / r_val;
+                            neighbor_gf[slot] = gf;
                             let gx_ij: f32 = gf * dx;
                             let gy_ij: f32 = gf * dy;
                             grad_ix += gx_ij;
                             grad_iy += gy_ij;
                             sum_grad_sq += gx_ij * gx_ij + gy_ij * gy_ij;
+                        } else {
+                            neighbor_gf[slot] = 0.0;
                         }
+                    } else {
+                        neighbor_w[slot] = 0.0;
+                        neighbor_gf[slot] = 0.0;
                     }
                 }
                 density[step_index] = rho;
-                let c_val: f32 = (rho / WATER_REST_DENSITY_KGM3 - 1.0).max(0.0);
+                let c_val: f32 = (rho * inv_rho0 - 1.0).max(0.0);
+                if c_val > max_c_val {
+                    max_c_val = c_val;
+                }
                 sum_grad_sq += grad_ix * grad_ix + grad_iy * grad_iy;
                 lambda[step_index] = if c_val > 0.0 {
                     -c_val / (sum_grad_sq + cfm_eps)
@@ -1462,6 +1493,7 @@ impl LiquidFluidSolver {
                 };
             }
             let max_disp: f32 = d0 * 0.42;
+            let max_disp2: f32 = max_disp * max_disp;
             for cursor_index in 0..item_count {
                 let xi: f32 = pred_x[cursor_index];
                 let yi: f32 = pred_y[cursor_index];
@@ -1474,21 +1506,22 @@ impl LiquidFluidSolver {
                 let mut lap_x: f32 = 0.0;
                 let mut lap_y: f32 = 0.0;
                 let mut lap_w: f32 = 0.0;
-                for &raw_j in &neighbor_indices[base..(base + cnt)] {
-                    let sub_index: usize = raw_j as usize;
-                    let dx: f32 = xi - pred_x[sub_index];
-                    let dy: f32 = yi - pred_y[sub_index];
-                    let r2: f32 = dx * dx + dy * dy;
-                    if r2 < h2 && r2 > 1.0e-12 {
-                        let radius_val: f32 = r2.sqrt();
-                        let w_r: f32 = poly6_2d(r2, h2, poly6_c);
-                        let ratio: f32 = w_r * inv_w_dq;
-                        let ratio2: f32 = ratio * ratio;
-                        let s_corr: f32 = scorr_scale * ratio2 * ratio2;
-                        let gf: f32 = a_p * spiky_grad_factor_2d(radius_val, height_val, spiky_c);
-                        let pressure_mag: f32 = (lam_i + lambda[sub_index] + s_corr) * gf;
-                        dpx += pressure_mag * dx;
-                        dpy += pressure_mag * dy;
+                for local_k in 0..cnt {
+                    let slot: usize = base + local_k;
+                    let w_r: f32 = neighbor_w[slot];
+                    if w_r > 0.0 {
+                        let sub_index: usize = neighbor_indices[slot] as usize;
+                        let dx: f32 = xi - pred_x[sub_index];
+                        let dy: f32 = yi - pred_y[sub_index];
+                        let gf: f32 = neighbor_gf[slot];
+                        if gf != 0.0 {
+                            let ratio: f32 = w_r * inv_w_dq;
+                            let ratio2: f32 = ratio * ratio;
+                            let s_corr: f32 = scorr_scale * ratio2 * ratio2;
+                            let pressure_mag: f32 = (lam_i + lambda[sub_index] + s_corr) * gf;
+                            dpx += pressure_mag * dx;
+                            dpy += pressure_mag * dy;
+                        }
                         if is_surface && lap_gain > 0.0 {
                             lap_x -= dx * w_r;
                             lap_y -= dy * w_r;
@@ -1520,7 +1553,7 @@ impl LiquidFluidSolver {
                     }
                 }
                 let disp2: f32 = dpx * dpx + dpy * dpy;
-                if disp2 > max_disp * max_disp {
+                if disp2 > max_disp2 {
                     let scale: f32 = max_disp / disp2.sqrt();
                     dpx *= scale;
                     dpy *= scale;
@@ -1553,6 +1586,9 @@ impl LiquidFluidSolver {
                 pred_x[item_index_primary] = cx;
                 pred_y[item_index_primary] = cy;
             }
+            if iter_idx >= 1 && max_c_val < 0.015 {
+                break;
+            }
         }
         let inv_sub_dt: f32 = 1.0 / sub_dt.max(1.0e-5);
         let visc_scale: f32 = config_spec.get_viscosity_scale();
@@ -1562,6 +1598,8 @@ impl LiquidFluidSolver {
         let settle_damp: f32 = (-sub_dt * FLUID_REST_SETTLE_DAMP_PER_SEC).exp();
         let vort_min_spd2: f32 = FLUID_VORTICITY_MIN_SPEED_MPS * FLUID_VORTICITY_MIN_SPEED_MPS;
         let creep_eps: f32 = if frame_calm { d0 * 0.0045 } else { 0.0 };
+        let creep_eps2: f32 = creep_eps * creep_eps;
+        let mut max_spd2: f32 = 0.0;
         {
             let Self {
                 pos_x,
@@ -1581,14 +1619,11 @@ impl LiquidFluidSolver {
             for item_index_secondary in 0..item_count {
                 let mut dx_step: f32 = pred_x[item_index_secondary] - pos_x[item_index_secondary];
                 let mut dy_step: f32 = pred_y[item_index_secondary] - pos_y[item_index_secondary];
-                if creep_eps > 0.0 {
-                    let step_len: f32 = dx_step.hypot(dy_step);
-                    if step_len <= creep_eps {
-                        dx_step = 0.0;
-                        dy_step = 0.0;
-                        pred_x[item_index_secondary] = pos_x[item_index_secondary];
-                        pred_y[item_index_secondary] = pos_y[item_index_secondary];
-                    }
+                if creep_eps2 > 0.0 && dx_step * dx_step + dy_step * dy_step <= creep_eps2 {
+                    dx_step = 0.0;
+                    dy_step = 0.0;
+                    pred_x[item_index_secondary] = pos_x[item_index_secondary];
+                    pred_y[item_index_secondary] = pos_y[item_index_secondary];
                 }
                 let mut vx: f32 = (dx_step * inv_sub_dt)
                     .clamp(-FLUID_MAX_PARTICLE_SPEED_MPS, FLUID_MAX_PARTICLE_SPEED_MPS);
@@ -1617,15 +1652,21 @@ impl LiquidFluidSolver {
                         vy = ty * vt + wn_y * vn_out;
                     }
                 }
+                let spd2: f32 = vx * vx + vy * vy;
+                if spd2 > max_spd2 {
+                    max_spd2 = spd2;
+                }
                 vel_x[item_index_secondary] = vx;
                 vel_y[item_index_secondary] = vy;
             }
+            let any_fast_vort: bool = max_spd2 > vort_min_spd2;
             for item_index_next in 0..item_count {
                 let xi: f32 = pred_x[item_index_next];
                 let yi: f32 = pred_y[item_index_next];
                 let vxi: f32 = vel_x[item_index_next];
                 let vyi: f32 = vel_y[item_index_next];
                 let is_surface: bool = density[item_index_next] < WATER_REST_DENSITY_KGM3 * 0.88;
+                let need_curl: bool = any_fast_vort && !is_surface;
                 let base: usize = item_index_next * FLUID_MAX_NEIGHBORS;
                 let cnt: usize = neighbor_counts[item_index_next] as usize;
                 let mut curl: f32 = 0.0;
@@ -1637,7 +1678,6 @@ impl LiquidFluidSolver {
                     let dy: f32 = yi - pred_y[peer_index];
                     let r2: f32 = dx * dx + dy * dy;
                     if r2 < h2 && r2 > 1.0e-12 {
-                        let rect_val: f32 = r2.sqrt();
                         let dvx: f32 = vel_x[peer_index] - vxi;
                         let dvy: f32 = vel_y[peer_index] - vyi;
                         let w_val: f32 = poly6_2d(r2, h2, poly6_c);
@@ -1645,7 +1685,8 @@ impl LiquidFluidSolver {
                         let weight: f32 = (m_p / rho_j) * w_val;
                         xsph_x += dvx * weight;
                         xsph_y += dvy * weight;
-                        if !is_surface {
+                        if need_curl {
+                            let rect_val: f32 = r2.sqrt();
                             let gf: f32 = a_p * spiky_grad_factor_2d(rect_val, height_val, spiky_c);
                             curl += dvx * (gf * dy) - dvy * (gf * dx);
                         }
@@ -1660,7 +1701,8 @@ impl LiquidFluidSolver {
                 let vxi: f32 = vel_x[item_index_alt];
                 let vyi: f32 = vel_y[item_index_alt];
                 let spd2: f32 = vxi * vxi + vyi * vyi;
-                let allow_vort: bool = density[item_index_alt] >= WATER_REST_DENSITY_KGM3 * 0.88
+                let allow_vort: bool = any_fast_vort
+                    && density[item_index_alt] >= WATER_REST_DENSITY_KGM3 * 0.88
                     && spd2 > vort_min_spd2;
                 let (vort_fx, vort_fy): (f32, f32) = if allow_vort {
                     let xi: f32 = pred_x[item_index_alt];
@@ -1717,6 +1759,7 @@ impl LiquidFluidSolver {
                 pos_y[item_index_alt] = pred_y[item_index_alt];
             }
         }
+        self.set_last_max_speed_mps(max_spd2.sqrt());
         self.step_buoyant_bodies(sub_dt);
     }
 
@@ -2015,22 +2058,71 @@ impl LiquidFluidSolver {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        let clamped_dt: f32 = dt.clamp(1.0 / 480.0, FLUID_MAX_STEP_DT);
+        let clamped_dt: f32 = dt.clamp(1.0e-5, FLUID_MAX_STEP_DT);
         let base_substeps: u32 = self.get_config().get_substeps().clamp(2, 4);
         let lin_mag: f32 = (self.get_linear_accel_x() + self.get_shake_accel_x())
             .hypot(self.get_linear_accel_y() + self.get_shake_accel_y());
-        let is_settled_rest: bool = self.get_sim_time_secs() > 0.8
-            && self.get_kinetic_energy_mj() < 0.04
+        let gx: f32 = self.get_gravity_x();
+        let gy: f32 = self.get_gravity_y();
+        let gravity_changed: bool = (gx - self.get_settled_gravity_x()).abs() > 0.02
+            || (gy - self.get_settled_gravity_y()).abs() > 0.02;
+        let b_cnt: usize = self.get_buoyant_body_count();
+        let mut bodies_settled: bool = true;
+        for body in self.get_buoyant_bodies().iter().take(b_cnt) {
+            let target_sub: f32 =
+                (body.get_density_kgm3() / WATER_REST_DENSITY_KGM3).clamp(0.1, 0.95);
+            let sub_err: f32 = (body.get_submerged_fraction() - target_sub).abs();
+            if body.get_vx().abs() + body.get_vy().abs() >= 0.012
+                || body.get_omega().abs() >= 0.03
+                || sub_err > 0.14
+            {
+                bodies_settled = false;
+                break;
+            }
+        }
+        let is_settled_rest: bool = self.get_sim_time_secs() > 0.5
+            && self.get_kinetic_energy_mj() < 0.02
+            && self.get_last_max_speed_mps() < 0.025
             && self.get_bubble_count() == 0
             && lin_mag < 0.05
             && self.get_angular_vel_cw().abs() < 0.02
-            && self.get_angular_accel_cw().abs() < 0.08;
-        let substeps: u32 = if is_settled_rest { 1 } else { base_substeps };
-        let sub_dt: f32 = clamped_dt / (substeps as f32);
+            && self.get_angular_accel_cw().abs() < 0.08
+            && !gravity_changed
+            && bodies_settled;
         let shake_decay: f32 = (-clamped_dt * FLUID_SHAKE_DECAY_PER_SEC).exp();
-        for _ in 0..substeps {
-            self.run_substep(sub_dt);
+        if is_settled_rest {
+            let next_sx: f32 = self.get_shake_accel_x() * shake_decay;
+            let next_sy: f32 = self.get_shake_accel_y() * shake_decay;
+            self.set_shake_accel_x(if next_sx.abs() < 0.01 { 0.0 } else { next_sx });
+            self.set_shake_accel_y(if next_sy.abs() < 0.01 { 0.0 } else { next_sy });
+            self.set_sim_time_secs(self.get_sim_time_secs() + clamped_dt);
+            return;
         }
+        let max_spd: f32 = self.get_last_max_speed_mps();
+        let fast_linear_or_speed: bool = lin_mag > 12.0 || max_spd > 1.15;
+        let high_energy_motion: bool =
+            fast_linear_or_speed || self.get_angular_accel_cw().abs() > 8.0;
+        let active_slosh: bool = lin_mag > 1.5
+            || max_spd > 0.45
+            || self.get_kinetic_energy_mj() > 2.0
+            || self.get_angular_vel_cw().abs() > 0.25
+            || gravity_changed;
+        let substeps: u32 = if high_energy_motion {
+            base_substeps
+        } else if active_slosh {
+            base_substeps.min(2)
+        } else {
+            1
+        };
+        let sub_dt: f32 = clamped_dt / (substeps as f32);
+        let grid_disp_limit: f32 = self.get_kernel_radius_m() * 0.22;
+        for step_idx in 0..substeps {
+            let need_rebuild: bool =
+                step_idx == 0 || self.get_last_max_speed_mps() * sub_dt > grid_disp_limit;
+            self.run_substep(sub_dt, need_rebuild);
+        }
+        self.set_settled_gravity_x(gx);
+        self.set_settled_gravity_y(gy);
         let next_sx: f32 = self.get_shake_accel_x() * shake_decay;
         let next_sy: f32 = self.get_shake_accel_y() * shake_decay;
         self.set_shake_accel_x(if next_sx.abs() < 0.01 { 0.0 } else { next_sx });

@@ -17,6 +17,11 @@ pub struct LiquidOpticalRenderer {
     pub(crate) foam: Vec<f32>,
     /// Separable horizontal smoothing scratch buffer.
     pub(crate) wake_tmp: Vec<f32>,
+    /// Persistent packed RGBA8 PBF wake field (`field_w * field_h * 4`) eliminating per-frame heap allocation in `build_gpu_ocean_pass`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) wake_rgba8: Vec<u8>,
     /// Persistent linear HDR RGB frame scratch buffer (`len == out_w * out_h * 3`) feeding filmic tone-mapping and HDR sun/glitter bloom.
     pub(crate) hdr_rgb: Vec<f32>,
     /// Quarter-resolution HDR bloom extraction and vertical blur buffer.
@@ -38,6 +43,27 @@ pub struct LiquidOpticalRenderer {
     /// Last rendered output height in pixels.
     #[get(type(copy))]
     pub(crate) last_height: u32,
+    /// Whether persistent dt-invariant camera and boat damping state has been initialized from a live snapshot.
+    #[get(type(copy))]
+    pub(crate) cam_initialized: bool,
+    /// Previous snapshot simulation timestamp in seconds driving dt-invariant camera damping across 60/120/180Hz+ renders.
+    #[get(type(copy))]
+    pub(crate) cam_last_sim_time: f32,
+    /// Exponentially damped camera horizon roll angle in radians.
+    #[get(type(copy))]
+    pub(crate) cam_roll_rad: f32,
+    /// Exponentially damped normalized screen horizon Y coordinate decoupled from transient PBF slosh.
+    #[get(type(copy))]
+    pub(crate) cam_horizon_v: f32,
+    /// Exponentially damped ocean wave agitation multiplier preventing single-frame wave-height twitching.
+    #[get(type(copy))]
+    pub(crate) cam_agitation: f32,
+    /// Exponentially damped horizontal sailboat sway offset derived from buoyant physics.
+    #[get(type(copy))]
+    pub(crate) cam_sway_x: f32,
+    /// Exponentially damped sailboat angular sway offset derived from buoyant physics.
+    #[get(type(copy))]
+    pub(crate) cam_sway_angle: f32,
 }
 
 /// Pre-projected screen-space 3D origami paper boat triangle ready for per-pixel barycentric depth shading and wave-warped water reflection.

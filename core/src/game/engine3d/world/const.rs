@@ -107,3 +107,17 @@ pub(crate) const BLENDER_IMPORTED_NODE_FALLBACK: &str = "blender_node";
 pub(crate) const WORLD_DEFAULT_IBL_OCT_SIZE: u32 = 32;
 /// Default BRDF LUT resolution for auto-baked procedural sky IBL.
 pub(crate) const WORLD_DEFAULT_IBL_LUT_SIZE: u32 = 32;
+/// Maximum linear displacement per continuous collision detection substep in meters (smaller than thinnest lamp pole).
+pub(crate) const COLLISION_CCD_MAX_STEP_M: f32 = 0.12;
+/// Maximum continuous collision detection linear substeps per simulation tick preventing tunneling at arbitrary speeds.
+pub(crate) const COLLISION_CCD_MAX_SUBSTEPS: usize = 512;
+/// Maximum yaw rotation step per continuous collision detection substep in radians.
+pub(crate) const COLLISION_ROT_MAX_STEP_RAD: f32 = 0.06;
+/// Maximum continuous collision detection rotation substeps per simulation tick.
+pub(crate) const COLLISION_ROT_MAX_SUBSTEPS: usize = 32;
+/// Maximum iterative horizontal minimum-translation-vector depenetration passes per vehicle tick.
+pub(crate) const COLLISION_MTV_MAX_ITERS: usize = 6;
+/// Safety separation bias in meters added to horizontal minimum-translation-vector push-out to clear floating-point contact ties.
+pub(crate) const COLLISION_MTV_PUSH_EPS: f32 = 0.015;
+/// Maximum single-step horizontal push-out permitted when resolving steering contact against a wall.
+pub(crate) const COLLISION_ROT_MAX_PUSH_M: f32 = 0.35;

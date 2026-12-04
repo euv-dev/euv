@@ -50,6 +50,9 @@ pub struct SpawnObjectDesc {
     /// Whether this object casts ray-traced shadows and appears in BVH reflections.
     #[get(type(copy))]
     pub(crate) ray_trace_caster: bool,
+    /// Whether this object participates in solid vehicle and camera collision detection.
+    #[get(type(copy))]
+    pub(crate) solid_collider: bool,
     /// Continuous spin speed in radians/sec.
     #[get(type(copy))]
     pub(crate) spin_speed: f32,
@@ -100,6 +103,9 @@ pub struct SceneObject3D {
     /// Whether this object casts ray-traced shadows and appears in BVH reflections.
     #[get(type(copy))]
     pub(crate) ray_trace_caster: bool,
+    /// Whether this object participates in solid vehicle and camera collision detection.
+    #[get(type(copy))]
+    pub(crate) solid_collider: bool,
     /// Continuous spin speed in radians/sec for animated hero models or props.
     #[get(type(copy))]
     pub(crate) spin_speed: f32,
@@ -315,4 +321,26 @@ pub struct World3D {
     /// Selects Blender AgX filmic view transform (`true`) or ACES Filmic (`false`) during CPU/GPU tonemapping.
     #[get(type(copy))]
     pub(crate) use_agx_tonemap: bool,
+    /// Persistent flat scratch buffers eliminating per-frame `Vec<Vec<_>>` allocations and O(N*M) pose scans during GPU pass building.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) gpu_pass_scratch: World3dGpuPassScratch,
+}
+
+/// Persistent flat scratch buffers reused by `World3D::build_gpu_scene_pass_into` for zero-allocation O(N) instanced batch building.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct World3dGpuPassScratch {
+    /// Generation-stamped dense lookup epochs indexed directly by `object_index` for O(1) dynamic pose lookup and O(1) clear.
+    pub(crate) dynamic_pose_epochs: Vec<u32>,
+    /// Interpolated dynamic transforms aligned 1:1 with `dynamic_pose_epochs`.
+    pub(crate) dynamic_pose_transforms: Vec<Transform3D>,
+    /// Monotonic epoch counter incremented per pass (`0` triggers full reset on wrap).
+    pub(crate) current_epoch: u32,
+    /// Per-mesh visible instance counts indexed by `mesh_id`.
+    pub(crate) mesh_counts: Vec<u32>,
+    /// Per-mesh scatter write cursors indexed by `mesh_id`.
+    pub(crate) mesh_cursors: Vec<u32>,
+    /// Flat single-allocation gather buffer holding visible `(mesh_id, instance)` pairs before O(N) counting-sort scatter.
+    pub(crate) visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
 }

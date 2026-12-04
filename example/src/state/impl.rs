@@ -4163,6 +4163,9 @@ impl DemoPhysicsScene {
             wave: 1,
             show_colliders: false,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: false,
@@ -4333,6 +4336,9 @@ impl DemoPhysicsScene {
             wave: 1,
             show_colliders: false,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: true,
@@ -5131,15 +5137,31 @@ impl GameScene for DemoPhysicsScene {
     /// - `f32` - Real frame delta time in seconds.
     /// - `&InputState` - Current polled input snapshot.
     fn update(&mut self, dt: f32, _input: &InputState) {
-        if dt > 0.0001 {
-            let inst_fps: f32 = (1.0 / dt).clamp(1.0, 9999.0);
-            let prev: f32 = self.get_smoothed_fps();
-            let next: f32 = if prev <= 0.5 {
-                inst_fps
+        if dt > HUD_MIN_FRAME_DT_SECS {
+            if !self.get_fps_wake_discarded() {
+                self.set_fps_wake_discarded(true);
+                return;
+            }
+            let next_secs: f32 = self.get_fps_window_secs() + dt;
+            let next_frames: u32 = self.get_fps_window_frames().saturating_add(1);
+            if next_secs >= HUD_FPS_WINDOW_SECS {
+                let measured: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_smoothed_fps(rounded);
+                self.set_fps_window_secs(0.0);
+                self.set_fps_window_frames(0);
             } else {
-                prev * 0.85 + inst_fps * 0.15
-            };
-            self.set_smoothed_fps(next);
+                self.set_fps_window_secs(next_secs);
+                self.set_fps_window_frames(next_frames);
+                if self.get_smoothed_fps() <= 0.5
+                    && next_frames >= HUD_FPS_PROVISIONAL_MIN_FRAMES
+                    && next_secs >= HUD_FPS_PROVISIONAL_MIN_SECS
+                {
+                    let provisional: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                    let rounded: f32 = (provisional * 2.0).round() * 0.5;
+                    self.set_smoothed_fps(rounded);
+                }
+            }
         }
     }
 
@@ -5288,7 +5310,7 @@ impl GameScene for DemoPhysicsScene {
         }
         let hud_text: String = format!(
             "{:.0} FPS · W{} · {} pts · {} Ent · {} Part · DASH",
-            self.get_smoothed_fps().max(60.0),
+            self.get_smoothed_fps(),
             self.get_wave(),
             self.get_score(),
             drawn_entities,
@@ -5351,6 +5373,9 @@ impl DemoOpenWorld3DScene {
             bg_city_task: None,
             last_import_seq: 0,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             initialized: false,
             snapshots: DoubleBufferedSnapshot::new(World3DSnapshot::default()),
             frame_pool: RenderBufferPool::with_capacity(3),
@@ -5625,16 +5650,33 @@ impl GameScene for DemoOpenWorld3DScene {
     /// - `f32` - Real frame delta time in seconds.
     /// - `&InputState` - Current polled input snapshot.
     fn update(&mut self, dt: f32, _input: &InputState) {
-        if dt > 0.0001 {
-            let inst_fps: f32 = (1.0 / dt).clamp(1.0, 9999.0);
-            let prev: f32 = self.get_smoothed_fps();
-            let next: f32 = if prev <= 0.5 {
-                inst_fps
+        if dt > HUD_MIN_FRAME_DT_SECS {
+            if !self.get_fps_wake_discarded() {
+                self.set_fps_wake_discarded(true);
+                return;
+            }
+            let next_secs: f32 = self.get_fps_window_secs() + dt;
+            let next_frames: u32 = self.get_fps_window_frames().saturating_add(1);
+            if next_secs >= HUD_FPS_WINDOW_SECS {
+                let measured: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_smoothed_fps(rounded);
+                self.set_fps_window_secs(0.0);
+                self.set_fps_window_frames(0);
+                self.get_mut_gpu_target().mark_hud_dirty();
             } else {
-                prev * 0.85 + inst_fps * 0.15
-            };
-            self.set_smoothed_fps(next);
-            self.get_mut_gpu_target().mark_hud_dirty();
+                self.set_fps_window_secs(next_secs);
+                self.set_fps_window_frames(next_frames);
+                if self.get_smoothed_fps() <= 0.5
+                    && next_frames >= HUD_FPS_PROVISIONAL_MIN_FRAMES
+                    && next_secs >= HUD_FPS_PROVISIONAL_MIN_SECS
+                {
+                    let provisional: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                    let rounded: f32 = (provisional * 2.0).round() * 0.5;
+                    self.set_smoothed_fps(rounded);
+                    self.get_mut_gpu_target().mark_hud_dirty();
+                }
+            }
         }
     }
 
@@ -5669,6 +5711,20 @@ impl GameScene for DemoOpenWorld3DScene {
         }
         let signals: Engine3dSignals = self.active_signals();
         let mut quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
+        let direct_gpu_active: bool = ctx.is_direct_gpu_active();
+        if !direct_gpu_active {
+            quality.set_dynamic_resolution(true);
+            quality.set_reflection_bounces(
+                quality
+                    .get_reflection_bounces()
+                    .min(SOFTWARE_3D_MAX_REFLECTION_BOUNCES),
+            );
+            quality.set_draw_distance(
+                quality
+                    .get_draw_distance()
+                    .min(SOFTWARE_3D_MAX_DRAW_DISTANCE),
+            );
+        }
         let prev_render_ms: f32 = self.get_last_render_ms();
         if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
             let _: FramePacingTelemetry3D = self
@@ -5682,16 +5738,26 @@ impl GameScene for DemoOpenWorld3DScene {
             } else {
                 1.0
             };
+        let workload_scale: f32 = ctx.scene_workload_scale();
+        let effective_res_scale: f32 = (user_res_scale * workload_scale).clamp(0.35, 2.0);
         let phys_w: u32 = compute_lossless_physical_dim(
-            f64::from(size.get_width().max(64.0)) * f64::from(user_res_scale),
+            f64::from(size.get_width().max(64.0)) * f64::from(effective_res_scale),
             dpr,
         );
         let phys_h: u32 = compute_lossless_physical_dim(
-            f64::from(size.get_height().max(64.0)) * f64::from(user_res_scale),
+            f64::from(size.get_height().max(64.0)) * f64::from(effective_res_scale),
             dpr,
         );
-        let vw: u32 = phys_w.clamp(160, 16_384);
-        let vh: u32 = phys_h.clamp(160, 16_384);
+        let (mut vw, mut vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
+        if !direct_gpu_active {
+            let pixel_area: u64 = u64::from(vw).saturating_mul(u64::from(vh));
+            if pixel_area > SOFTWARE_3D_MAX_PIXELS {
+                let down_ratio: f64 =
+                    ((SOFTWARE_3D_MAX_PIXELS as f64) / (pixel_area as f64)).sqrt();
+                vw = (((vw as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
+                vh = (((vh as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
+            }
+        }
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);
         let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());
@@ -5705,7 +5771,7 @@ impl GameScene for DemoOpenWorld3DScene {
         let mut blitted_pooled: bool = false;
         let mut direct_gpu_submitted: bool = false;
         let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();
-        if ctx.is_direct_gpu_active() {
+        if direct_gpu_active {
             #[cfg(not(target_arch = "wasm32"))]
             let render_started: Instant = Instant::now();
             let mesh_lib_len: usize = self.get_world().get_mesh_library().len();
@@ -5724,7 +5790,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 self.set_gpu_mesh_buffer(Some(built_buf));
                 self.set_gpu_mesh_ranges(built_ranges);
             }
-            let scene_pass_opt: Option<GpuWorld3dScenePass> = {
+            let scene_pass_opt: Option<Box<GpuWorld3dScenePass>> = {
                 let Self {
                     world,
                     snapshots,
@@ -5735,13 +5801,17 @@ impl GameScene for DemoOpenWorld3DScene {
                 gpu_mesh_buffer
                     .as_ref()
                     .map(|mesh_buf: &Arc<GpuWorld3dMeshBuffer>| {
-                        world.build_gpu_scene_pass(
+                        let mut recycled_pass: Box<GpuWorld3dScenePass> =
+                            take_recycled_world3d_scene_pass();
+                        world.build_gpu_scene_pass_into(
                             snapshots,
                             alpha,
                             (vw, vh),
                             &quality,
                             (mesh_buf, gpu_mesh_ranges.as_slice()),
-                        )
+                            &mut recycled_pass,
+                        );
+                        recycled_pass
                     })
             };
             if let Some(scene_pass) = scene_pass_opt {
@@ -5755,10 +5825,7 @@ impl GameScene for DemoOpenWorld3DScene {
                             .saturating_mul(range.get_instance_count() as usize)
                     })
                     .sum();
-                ctx.submit_gpu_scene_pass(
-                    dst_rect,
-                    DirectGpuScenePass::World3d(Box::new(scene_pass)),
-                );
+                ctx.submit_gpu_scene_pass(dst_rect, DirectGpuScenePass::World3d(scene_pass));
                 #[cfg(not(target_arch = "wasm32"))]
                 let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
                 #[cfg(target_arch = "wasm32")]

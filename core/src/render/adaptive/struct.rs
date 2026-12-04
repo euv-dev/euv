@@ -749,3 +749,62 @@ pub struct AdaptiveExecutionRouter {
     #[get(type(copy))]
     pub(crate) last_observed_gpu_render_us: f64,
 }
+
+/// Hysteresis-guarded zero-allocation frame-budget stabilizer comparing EWMA and p95 frame times against live `1000.0 / device_max_hz`.
+///
+/// Defaults to `1.0` (`100%` maximum visual quality) and smoothly scales ONLY internal 3D/water offscreen shader/FBO workload under sustained frame-miss risk while keeping all UI, text, icons, borders, and vector art strictly `1:1` lossless physical pixels.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct FrameBudgetStabilizer {
+    /// Fixed sliding-window ring buffer storing recent wall-clock frame durations in milliseconds.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) window_wall_ms: [f32; FRAME_BUDGET_WINDOW_SAMPLES],
+    /// Fixed sliding-window ring buffer storing recent measured active CPU/GPU work durations in milliseconds (`0.0` when unobservable).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) window_work_ms: [f32; FRAME_BUDGET_WINDOW_SAMPLES],
+    /// Number of valid samples stored in the sliding ring (`<= FRAME_BUDGET_WINDOW_SAMPLES`).
+    #[get(type(copy))]
+    pub(crate) sample_count: u32,
+    /// Next circular ring write slot index.
+    #[get(type(copy))]
+    pub(crate) write_idx: u8,
+    /// Exponentially weighted moving average of observed wall-clock frame duration in milliseconds.
+    #[get(type(copy))]
+    pub(crate) ewma_frame_ms: f32,
+    /// Exact 95th-percentile wall-clock frame duration across the active sliding window in milliseconds.
+    #[get(type(copy))]
+    pub(crate) p95_frame_ms: f32,
+    /// Exponentially weighted moving average of observed active CPU/GPU execution duration in milliseconds (`0.0` when unobservable).
+    #[get(type(copy))]
+    pub(crate) ewma_work_ms: f32,
+    /// Exact 95th-percentile active CPU/GPU execution duration across the active sliding window in milliseconds.
+    #[get(type(copy))]
+    pub(crate) p95_work_ms: f32,
+    /// Latest live device maximum hardware refresh rate in Hertz (`1000.0 / target_hz` = frame budget).
+    #[get(type(copy))]
+    pub(crate) target_hz: f32,
+    /// Current offscreen 3D/water workload resolution scale in `[min_scale, 1.0]` (`1.0` = `100%` maximum visual quality).
+    #[get(type(copy))]
+    pub(crate) workload_scale: f32,
+    /// Minimum permitted offscreen workload scale floor (`0.50` GPU / `0.40` software fallback).
+    #[get(type(copy))]
+    pub(crate) min_scale: f32,
+    /// Consecutive frames exceeding the active refresh-rate frame budget.
+    #[get(type(copy))]
+    pub(crate) over_budget_streak: u32,
+    /// Consecutive frames meeting the active refresh-rate frame budget with recovery headroom.
+    #[get(type(copy))]
+    pub(crate) under_budget_streak: u32,
+    /// Remaining frames before the next scale adjustment is permitted.
+    #[get(type(copy))]
+    pub(crate) cooldown_frames: u32,
+    /// Recovery backoff multiplier preventing scale oscillation near a hardware bottleneck threshold.
+    #[get(type(copy))]
+    pub(crate) recovery_backoff: u32,
+    /// Total frames recorded by this stabilizer.
+    #[get(type(copy))]
+    pub(crate) total_frames: u64,
+}

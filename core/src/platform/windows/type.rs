@@ -201,6 +201,35 @@ pub(crate) type Win32D3d11SetStageBindingsVtableFn =
 pub(crate) type Win32D3d11RsSetScissorRectsVtableFn =
     unsafe extern "system" fn(*mut c_void, u32, *const Win32Rect);
 
+/// COM `ID3D11DeviceContext::Draw` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32D3d11ContextDrawVtableFn = unsafe extern "system" fn(*mut c_void, u32, u32);
+
+/// COM `ID3D11Device::CreateDepthStencilView` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32D3d11CreateDsvVtableFn =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, *mut *mut c_void) -> i32;
+
+/// COM `ID3D11Device::CreateDepthStencilState` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32D3d11CreateDepthStencilStateVtableFn =
+    unsafe extern "system" fn(*mut c_void, *const D3d11DepthStencilDesc, *mut *mut c_void) -> i32;
+
+/// COM `ID3D11DeviceContext::OMSetDepthStencilState` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32D3d11OmSetDepthStencilStateVtableFn =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, u32);
+
+/// COM `ID3D11DeviceContext::ClearDepthStencilView` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32D3d11ClearDepthStencilViewVtableFn =
+    unsafe extern "system" fn(*mut c_void, *mut c_void, u32, f32, u8);
+
+/// COM `IDXGIFactory5::CheckFeatureSupport` vtable method ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32DxgiFactory5CheckFeatureSupportVtableFn =
+    unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> i32;
+
 /// COM `ID3D11DeviceContext::DrawInstanced` vtable method ABI signature.
 #[cfg(target_os = "windows")]
 pub(crate) type Win32D3d11ContextDrawInstancedVtableFn =

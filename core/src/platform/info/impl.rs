@@ -111,6 +111,36 @@ impl PlatformKind {
         }
     }
 
+    /// Returns `true` when this platform and graphics backend execute hardware `DirectGpuScenePass` shaders (`World3d` / `OceanFluid`) natively on GPU.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    /// - `GraphicsBackend` - Active resolved graphics backend.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when hardware offscreen GPU scene passes are supported without CPU software fallback.
+    #[must_use]
+    pub const fn supports_direct_gpu_scene_pass(&self, backend: GraphicsBackend) -> bool {
+        matches!(
+            (*self, backend),
+            (
+                Self::MacOs | Self::Ios | Self::IpadOs,
+                GraphicsBackend::Metal
+            ) | (
+                Self::Web | Self::MiniApp | Self::QuickApp,
+                GraphicsBackend::WebGl2 | GraphicsBackend::WebGpu
+            ) | (
+                Self::Android | Self::Linux | Self::HarmonyOs | Self::Wearable,
+                GraphicsBackend::OpenGlEs | GraphicsBackend::Vulkan
+            ) | (
+                Self::Windows,
+                GraphicsBackend::Direct3D11 | GraphicsBackend::Direct3D12
+            )
+        )
+    }
+
     /// Returns the initial display refresh rate heuristic in Hertz before live OS display polling completes.
     ///
     /// # Arguments

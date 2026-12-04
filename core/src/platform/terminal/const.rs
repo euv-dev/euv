@@ -75,6 +75,10 @@ pub(crate) const ENV_COLUMNS: &str = "COLUMNS";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_LINES: &str = "LINES";
 
+/// Optional environment variable specifying the uncapped host terminal refresh rate in Hertz.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_REFRESH_RATE_HZ: &str = "EUV_REFRESH_RATE_HZ";
+
 /// Substring identifying 24-bit truecolor capability in `COLORTERM`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TERM_VAL_TRUECOLOR: &str = "truecolor";

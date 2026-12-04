@@ -1369,6 +1369,16 @@ fn mount_docs_footer_with_recorder(
             None
         };
         let click_url: String = target_url.clone();
+        let has_link: bool = !click_url.is_empty();
+        let seg_hov: Signal<bool> = Signal::new(false);
+        let on_seg_enter = move |_: &UiEvent| {
+            if has_link {
+                let _: bool = seg_hov.set_if_changed(true);
+            }
+        };
+        let on_seg_leave = move |_: &UiEvent| {
+            let _: bool = seg_hov.set_if_changed(false);
+        };
         let on_click_seg = move |_: &UiEvent| {
             if !click_url.is_empty() {
                 if let Some(sig) = opened_url_sig {
@@ -1378,16 +1388,34 @@ fn mount_docs_footer_with_recorder(
                 open_browser_url(&click_url, true);
             }
         };
-        let text_color: Color = palette.get_muted_foreground();
-        row_children.push({
-            let row_fourteenth_style: Style = style! {
+        let seg_row_style = move || -> Style {
+            let tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = tok.get_palette();
+            let lg: ThemeGeometry = tok.get_geometry();
+            let hovered: bool = has_link && seg_hov.get();
+            let bg: Color = if hovered {
+                lp.interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                    .get_bg()
+            } else {
+                COLOR_TRANSPARENT
+            };
+            style! {
+                FlexDirection::Row
                 AlignItems::Center
                 JustifyContent::Center
                 Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius(tokens.get_geometry().get_radius_sm())
+                Radius(lg.get_radius_sm())
+                Background(bg)
                 Gap(SPACE_XS)
-                CursorIcon::Pointer
-            };
+                if has_link {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Default
+                }
+            }
+        };
+        let text_color: Color = palette.get_muted_foreground();
+        row_children.push({
             let text_sixth_style: Style = style! {
                 FontSize(12.0)
                 FontWeight::Normal
@@ -1397,10 +1425,12 @@ fn mount_docs_footer_with_recorder(
             };
             view! {
                 row {
-                    style: row_fourteenth_style
-                    role: A11yRole::Link
+                    bind_style: seg_row_style
+                    role: if has_link { A11yRole::Link } else { A11yRole::Group }
                     a11y_label: a11y_txt
                     on_click: on_click_seg
+                    on_pointer_enter: on_seg_enter
+                    on_pointer_leave: on_seg_leave
                     if let Some(ic) = icon_node_opt {
                         { ic }
                     }
@@ -1635,8 +1665,13 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     let stat_grid: NodeId = stat_grid_builder.mount();
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     let geometry: ThemeGeometry = tokens.get_geometry();
+    let home_outer_style: Style = style! {
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+    };
     let column_eighteenth_style: Style = style! {
         Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(DOCS_HOME_MAX_WIDTH))
         Gap(SPACE_LG)
     };
     let row_eleventh_style: Style = style! {
@@ -1688,58 +1723,61 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     };
     view! {
         column {
-            style: column_eighteenth_style
-            EuvCard {
-                title: String::new()
-                tokens: tokens
-                row {
-                    style: row_eleventh_style
+            style: home_outer_style
+            column {
+                style: column_eighteenth_style
+                EuvCard {
+                    title: String::new()
+                    tokens: tokens
                     row {
-                        style: row_twelfth_style
-                        image {
-                            source: hero_brand_logo
-                            style: image_style
+                        style: row_eleventh_style
+                        row {
+                            style: row_twelfth_style
+                            image {
+                                source: hero_brand_logo
+                                style: image_style
+                            }
                         }
-                    }
-                    column {
-                        style: column_nineteenth_style
-                        text {
-                            style: text_tertiary_style
-                            { hero_title }
-                        }
-                        if !hero_sub.trim().is_empty() {
+                        column {
+                            style: column_nineteenth_style
                             text {
-                                style: text_quaternary_style
-                                { hero_sub }
+                                style: text_tertiary_style
+                                { hero_title }
+                            }
+                            if !hero_sub.trim().is_empty() {
+                                text {
+                                    style: text_quaternary_style
+                                    { hero_sub }
+                                }
                             }
                         }
                     }
-                }
-                if !page.get_actions().is_empty() {
-                    { action_bar }
-                }
-            }
-            if !page.get_stats().is_empty() {
-                { stat_grid }
-            }
-            if !feature_cards.is_empty() {
-                column {
-                    style: column_twentieth_style
-                    EuvHeader {
-                        title: DOCS_HOME_FEATURES_TITLE.to_string()
-                        subtitle: String::new()
-                        tokens: tokens
-                    }
-                    grid {
-                        style: grid_style
-                        ..feature_cards
+                    if !page.get_actions().is_empty() {
+                        { action_bar }
                     }
                 }
+                if !page.get_stats().is_empty() {
+                    { stat_grid }
+                }
+                if !feature_cards.is_empty() {
+                    column {
+                        style: column_twentieth_style
+                        EuvHeader {
+                            title: DOCS_HOME_FEATURES_TITLE.to_string()
+                            subtitle: String::new()
+                            tokens: tokens
+                        }
+                        grid {
+                            style: grid_style
+                            ..feature_cards
+                        }
+                    }
+                }
+                { md_body }
+                { catalog_node }
+                { pager_node }
+                { footer_node }
             }
-            { md_body }
-            { catalog_node }
-            { pager_node }
-            { footer_node }
         }
     }
 }
@@ -2927,6 +2965,7 @@ fn mount_unlocked_doc_article(
         FlexShrink(1.0)
         MinWidth(Length::Px(0.0))
         Width(if has_toc { Length::Auto } else { Length::Percent(100.0) })
+        MaxWidth(Length::Px(DOCS_ARTICLE_PROSE_MAX_WIDTH))
         Gap(SPACE_MD)
     };
     let doc_main_col: NodeId = view! {
@@ -2951,7 +2990,16 @@ fn mount_unlocked_doc_article(
         }
     };
     if !has_toc {
-        return doc_main_col;
+        let centered_no_toc_style: Style = style! {
+            Width(Length::Percent(100.0))
+            AlignItems::Center
+        };
+        return view! {
+            column {
+                style: centered_no_toc_style
+                { doc_main_col }
+            }
+        };
     }
     let ctx: Context = current_context();
     let toc_slug_sig: Signal<String> = state.get_active_toc_slug();
@@ -3036,7 +3084,8 @@ fn mount_unlocked_doc_article(
         - SHELL_DESKTOP_HEADER_HEIGHT
         - init_safe.get_top().max(0.0)
         - init_safe.get_bottom().max(0.0)
-        - 32.0)
+        - DOCS_STICKY_TOC_TOP_GAP
+        - SPACE_LG)
         .max(200.0);
     let mut wide_row_node: NodeId = NodeId::default();
     let mut inline_toc_host: NodeId = NodeId::default();
@@ -3044,16 +3093,20 @@ fn mount_unlocked_doc_article(
     let mut right_toc_scroll: NodeId = NodeId::default();
     let column_ninth_style: Style = style! {
         Width(Length::Percent(100.0))
+        AlignItems::Center
         Gap(SPACE_MD)
     };
     let column_tenth_style: Style = style! {
         Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(DOCS_ARTICLE_PROSE_MAX_WIDTH))
         if init_wide { Display::None } else { Display::Flex }
     };
     let row_eighth_style: Style = style! {
         Width(Length::Percent(100.0))
+        MaxWidth(Length::Px(DOCS_WIDE_CONTENT_MAX_WIDTH))
+        JustifyContent::Center
         AlignItems::Start
-        Gap(SPACE_LG)
+        Gap(SPACE_2XL)
     };
     let column_eleventh_style: Style = style! {
         Width(Length::Px(DOCS_RIGHT_TOC_WIDTH))
@@ -3105,7 +3158,8 @@ fn mount_unlocked_doc_article(
                 - SHELL_DESKTOP_HEADER_HEIGHT
                 - safe.get_top().max(0.0)
                 - safe.get_bottom().max(0.0)
-                - 32.0)
+                - DOCS_STICKY_TOC_TOP_GAP
+                - SPACE_LG)
                 .max(200.0);
             scene_toc.with_write(
                 |tree: &mut SceneTree| {
@@ -3169,6 +3223,7 @@ fn mount_unlocked_doc_article(
         Effect::new(move || {
             let _: u64 = scroll_tick_sig.get();
             let _: Size = vp_sig.get();
+            let safe_now: SafeAreaInsets = safe_sig.get();
             let cur_r: String = active_route_sig.get();
             let pending_anchor: Option<String> = pending_anchor_sig.get();
             let pending_restore: Option<(f32, Option<String>)> = pending_restore_sig.get();
@@ -3258,7 +3313,17 @@ fn mount_unlocked_doc_article(
                                 target_node.style_ref().get_layout().get_display() != Display::None
                             });
                     if is_wide {
-                        let avail_h: f32 = (scroll_rect.get_height() - 32.0).max(200.0);
+                        let safe_top: f32 = safe_now.get_top().max(0.0);
+                        let safe_bottom: f32 = safe_now.get_bottom().max(0.0);
+                        let navbar_bottom: f32 = scroll_rect
+                            .get_y()
+                            .max(SHELL_DESKTOP_HEADER_HEIGHT + safe_top);
+                        let pin_screen_y: f32 = navbar_bottom + DOCS_STICKY_TOC_TOP_GAP;
+                        let avail_h: f32 = ((scroll_rect.get_y() + scroll_rect.get_height())
+                            - pin_screen_y
+                            - safe_bottom
+                            - SPACE_LG)
+                            .max(200.0);
                         if let Some(sn) = tree.get_node_mut(right_toc_scroll) {
                             let cur_max: Length = sn.style_ref().get_layout().get_max_height();
                             let needs_max_update: bool = match cur_max {
@@ -3281,7 +3346,6 @@ fn mount_unlocked_doc_article(
                                 })
                                 .unwrap_or(0.0)
                                 .min(avail_h);
-                            let pin_screen_y: f32 = scroll_rect.get_y() + 16.0;
                             let max_sticky: f32 = (wide_rect.get_height() - toc_h).max(0.0);
                             let sticky_y: f32 =
                                 (pin_screen_y - wide_rect.get_y()).clamp(0.0, max_sticky);
@@ -5174,6 +5238,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let home_for_sync: String = home_route_path.clone();
     let home_for_brand: String = home_route_path;
     let vp_for_drawer: Signal<Size> = rctx.get_viewport_size();
+    let init_mobile_auto_hide: bool =
+        vp_for_drawer.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT;
+    let auto_hide_chrome_sig: Signal<bool> = Signal::new(init_mobile_auto_hide);
     let (bnav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let picked: String = bnav_route.get();
@@ -5207,7 +5274,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         });
         Effect::new(move || {
             let box_size: Size = vp_for_drawer.get();
-            if box_size.get_width() >= DESKTOP_LAYOUT_BREAKPOINT {
+            let is_desktop: bool = box_size.get_width() >= DESKTOP_LAYOUT_BREAKPOINT;
+            let _: bool = auto_hide_chrome_sig.set_if_changed(!is_desktop);
+            if is_desktop {
                 let _: bool = catalog_open.set_if_changed(false);
             }
         })
@@ -5245,7 +5314,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     .route(active_route)
     .drawer_open(catalog_open)
     .brand_logo(euv_brand_logo_image())
-    .auto_hide_chrome_on_scroll(true)
+    .auto_hide_chrome_on_scroll(init_mobile_auto_hide)
+    .auto_hide_chrome_signal(auto_hide_chrome_sig)
     .on_brand_click(on_brand_home)
     .top_bar_actions(top_actions)
     .mobile_header_actions(mobile_actions)
@@ -5381,7 +5451,9 @@ pub fn docs_default_render_config(headless: bool) -> RenderConfig {
     if headless {
         RenderConfig::software()
     } else {
-        RenderConfig::adaptive()
+        let mut config_spec: RenderConfig = RenderConfig::adaptive();
+        config_spec.set_max_fps(0);
+        config_spec
     }
 }
 
@@ -6204,21 +6276,11 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
         let scale: f32 = clamp_viewport_scale(dpr);
         let pw: u32 = phys_w.max(64);
         let ph: u32 = phys_h.max(64);
-        let metrics: ViewportMetrics = ViewportMetrics::from_physical(pw, ph, scale);
-        let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
         if let Some(win) = window()
             && let Some(doc) = win.document()
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
             && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
         {
-            if tile_plan.get_tiled() {
-                drop(canvas.set_attribute(
-                    WEB_ATTR_DATA_TILED,
-                    &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
-                ));
-            } else {
-                drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
-            }
             if canvas.width() != pw {
                 canvas.set_width(pw);
             }
@@ -6716,6 +6778,11 @@ pub fn wasm_docs_needs_frame() -> bool {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
+    let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
+        dt_secs
+    } else {
+        0.0
+    };
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -6728,9 +6795,32 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
         let dirty_flag: bool = WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false));
         let needs_post_sync: bool = state.get_pending_post_layout_sync().replace(false);
         let frame_requested: bool = take_frame_needed();
+        let active_step: bool = needs_post_sync
+            || had_inputs
+            || dirty_flag
+            || frame_requested
+            || app.has_active_animations();
+        if active_step && safe_dt > 0.0 && f64::from(safe_dt) <= WEB_DOCS_RAF_MAX_MEASURE_DT_SECS {
+            let next_secs: f64 = WEB_DOCS_RAF_ACCUM_SECS.with(Cell::get) + f64::from(safe_dt);
+            let next_frames: u32 = WEB_DOCS_RAF_ACCUM_FRAMES.with(Cell::get).saturating_add(1);
+            if next_secs >= WEB_DOCS_RAF_SAMPLE_WINDOW_SECS
+                && next_frames >= WEB_DOCS_RAF_MIN_SAMPLE_FRAMES
+            {
+                let measured_hz: f32 = (f64::from(next_frames) / next_secs) as f32;
+                WEB_DOCS_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
+                WEB_DOCS_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
+                app.report_host_refresh_rate(measured_hz);
+            } else {
+                WEB_DOCS_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(next_secs));
+                WEB_DOCS_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(next_frames));
+            }
+        } else if !active_step {
+            WEB_DOCS_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
+            WEB_DOCS_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
+        }
         if needs_post_sync {
             let hash: u64 = app
-                .step_game_frame(dt_secs.max(0.0))
+                .step_game_frame(safe_dt)
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
             let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
@@ -6741,14 +6831,9 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             }
             return hash;
         }
-        if had_inputs
-            || dirty_flag
-            || frame_requested
-            || dt_secs <= 0.0
-            || app.has_active_animations()
-        {
+        if active_step || dt_secs <= 0.0 {
             return app
-                .step_game_frame(dt_secs.max(0.0))
+                .step_game_frame(safe_dt)
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
         }

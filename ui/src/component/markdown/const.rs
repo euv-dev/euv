@@ -577,6 +577,10 @@ pub(crate) const MD_HTML_ENTITY_COPY: &str = "copy";
 pub(crate) const MD_HTML_ENTITY_MDASH: &str = "mdash";
 pub(crate) const MD_HTML_ENTITY_NDASH: &str = "ndash";
 pub(crate) const MD_HTML_ENTITY_HELLIP: &str = "hellip";
+/// Subtle hover background alpha applied uniformly across all segments of a hovered Markdown hyperlink.
+pub(crate) const MD_LINK_HOVER_ALPHA: u8 = 28;
+/// Maximum character count for rendering an inline highlight as a single cohesive pill before word-splitting across lines.
+pub(crate) const MD_HIGHLIGHT_SINGLE_SPAN_MAX_CHARS: usize = 24;
 
 pub(crate) const MD_INLINE_TRIGGER_LUT: [bool; 256] = {
     let mut lut: [bool; 256] = [false; 256];

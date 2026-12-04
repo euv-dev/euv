@@ -540,6 +540,201 @@ pub(crate) struct D3d11LayerUniforms {
     pub(crate) scroll_offset: [f32; 2],
 }
 
+/// D3D11 `D3D11_BOX` ABI struct specifying a 3D sub-region for incremental `UpdateSubresource`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11Box {
+    /// Left inclusive texel coordinate.
+    pub(crate) left: u32,
+    /// Top inclusive texel coordinate.
+    pub(crate) top: u32,
+    /// Front slice (`0`).
+    pub(crate) front: u32,
+    /// Right exclusive texel coordinate.
+    pub(crate) right: u32,
+    /// Bottom exclusive texel coordinate.
+    pub(crate) bottom: u32,
+    /// Back slice (`1`).
+    pub(crate) back: u32,
+}
+
+/// D3D11 `D3D11_DEPTH_STENCILOP_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11DepthStencilOpDesc {
+    /// Stencil fail operation.
+    pub(crate) stencil_fail_op: u32,
+    /// Stencil depth fail operation.
+    pub(crate) stencil_depth_fail_op: u32,
+    /// Stencil pass operation.
+    pub(crate) stencil_pass_op: u32,
+    /// Stencil comparison function.
+    pub(crate) stencil_func: u32,
+}
+
+/// D3D11 `D3D11_DEPTH_STENCIL_DESC` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11DepthStencilDesc {
+    /// Non-zero to enable depth testing.
+    pub(crate) depth_enable: i32,
+    /// Depth write mask (`D3D11_DEPTH_WRITE_MASK_ZERO` or `D3D11_DEPTH_WRITE_MASK_ALL`).
+    pub(crate) depth_write_mask: u32,
+    /// Depth comparison function (`D3D11_COMPARISON_LESS`).
+    pub(crate) depth_func: u32,
+    /// Non-zero to enable stencil testing.
+    pub(crate) stencil_enable: i32,
+    /// Stencil read mask.
+    pub(crate) stencil_read_mask: u8,
+    /// Stencil write mask.
+    pub(crate) stencil_write_mask: u8,
+    /// Front-facing stencil operation descriptor.
+    pub(crate) front_face: D3d11DepthStencilOpDesc,
+    /// Back-facing stencil operation descriptor.
+    pub(crate) back_face: D3d11DepthStencilOpDesc,
+}
+
+/// 64-byte `OceanUniforms` constant buffer uploaded to HLSL slot `b0` for `OceanPS`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11OceanUniforms {
+    /// `[sim_time, agitation, horizon_v, aspect]`.
+    pub(crate) time_agit_hor_aspect: [f32; 4],
+    /// `[roll_cos, roll_sin, boat_u, boat_v]`.
+    pub(crate) roll_boat_uv: [f32; 4],
+    /// `[sun_x, sun_y, sun_z, wake_active]`.
+    pub(crate) sun_dir_wake: [f32; 4],
+    /// Explicit 16-byte constant buffer padding.
+    pub(crate) pad0: [f32; 4],
+}
+
+/// 160-byte `World3dUniforms` constant buffer uploaded to HLSL slot `b0` for `Sky3dPS` and `Mesh3dVS`/`Mesh3dPS`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct D3d11World3dUniforms {
+    /// Column 0 of column-major view-projection matrix.
+    pub(crate) vp_c0: [f32; 4],
+    /// Column 1 of column-major view-projection matrix.
+    pub(crate) vp_c1: [f32; 4],
+    /// Column 2 of column-major view-projection matrix.
+    pub(crate) vp_c2: [f32; 4],
+    /// Column 3 of column-major view-projection matrix.
+    pub(crate) vp_c3: [f32; 4],
+    /// `[cam_x, cam_y, cam_z, exposure]`.
+    pub(crate) camera_pos: [f32; 4],
+    /// `[sun_x, sun_y, sun_z, fog_density]`.
+    pub(crate) sun_dir_fog: [f32; 4],
+    /// `[sun_r, sun_g, sun_b, ambient_strength]`.
+    pub(crate) sun_color_ambient: [f32; 4],
+    /// `[horizon_r, horizon_g, horizon_b, time_of_day]`.
+    pub(crate) sky_horizon_tod: [f32; 4],
+    /// `[zenith_r, zenith_g, zenith_b, aspect]`.
+    pub(crate) sky_zenith_aspect: [f32; 4],
+    /// `[vertex_start, instance_start, 0, 0]` offsetting `SV_VertexID`/`SV_InstanceID`.
+    pub(crate) draw_offsets: [u32; 4],
+}
+
+/// Lazily initialized Windows D3D11 offscreen scene pipeline executing `DirectGpuScenePass` (`OceanFluid` + `World3d`).
+#[derive(Data, Debug, Default)]
+pub(crate) struct Win32D3d11ScenePipeline {
+    /// Full-screen triangle `ID3D11VertexShader*` (`SceneFsVS`).
+    #[get(type(copy))]
+    pub(crate) fs_vs: usize,
+    /// Ocean optical `ID3D11PixelShader*` (`OceanPS`).
+    #[get(type(copy))]
+    pub(crate) ocean_ps: usize,
+    /// Origami boat `ID3D11VertexShader*` (`BoatVS`).
+    #[get(type(copy))]
+    pub(crate) boat_vs: usize,
+    /// Origami boat `ID3D11PixelShader*` (`BoatPS`).
+    #[get(type(copy))]
+    pub(crate) boat_ps: usize,
+    /// 3D atmospheric sky `ID3D11PixelShader*` (`Sky3dPS`).
+    #[get(type(copy))]
+    pub(crate) sky3d_ps: usize,
+    /// 3D PBR instanced `ID3D11VertexShader*` (`Mesh3dVS`).
+    #[get(type(copy))]
+    pub(crate) mesh3d_vs: usize,
+    /// 3D PBR instanced `ID3D11PixelShader*` (`Mesh3dPS`).
+    #[get(type(copy))]
+    pub(crate) mesh3d_ps: usize,
+    /// `ID3D11Buffer*` constant buffer for `D3d11OceanUniforms`.
+    #[get(type(copy))]
+    pub(crate) ocean_cb: usize,
+    /// `ID3D11Buffer*` constant buffer for `D3d11World3dUniforms`.
+    #[get(type(copy))]
+    pub(crate) world3d_cb: usize,
+    /// `ID3D11DepthStencilState*` with depth test/write enabled (`LESS`).
+    #[get(type(copy))]
+    pub(crate) depth_on_state: usize,
+    /// `ID3D11DepthStencilState*` with depth test/write disabled.
+    #[get(type(copy))]
+    pub(crate) depth_off_state: usize,
+    /// Offscreen RGBA8 scene color `ID3D11Texture2D*`.
+    #[get(type(copy))]
+    pub(crate) scene_color_tex: usize,
+    /// Offscreen scene color `ID3D11RenderTargetView*`.
+    #[get(type(copy))]
+    pub(crate) scene_color_rtv: usize,
+    /// Offscreen scene color `ID3D11ShaderResourceView*` bound to `t4` (`ExternalTex`).
+    #[get(type(copy))]
+    pub(crate) scene_color_srv: usize,
+    /// Offscreen `D24_UNORM_S8_UINT` depth `ID3D11Texture2D*`.
+    #[get(type(copy))]
+    pub(crate) scene_depth_tex: usize,
+    /// Offscreen depth `ID3D11DepthStencilView*`.
+    #[get(type(copy))]
+    pub(crate) scene_depth_dsv: usize,
+    /// Active offscreen scene width in pixels.
+    #[get(type(copy))]
+    pub(crate) scene_w: u32,
+    /// Active offscreen scene height in pixels.
+    #[get(type(copy))]
+    pub(crate) scene_h: u32,
+    /// Interactive PBF wake RGBA8 `ID3D11Texture2D*`.
+    #[get(type(copy))]
+    pub(crate) wake_tex: usize,
+    /// Wake `ID3D11ShaderResourceView*`.
+    #[get(type(copy))]
+    pub(crate) wake_srv: usize,
+    /// Active wake texture width.
+    #[get(type(copy))]
+    pub(crate) wake_w: u32,
+    /// Active wake texture height.
+    #[get(type(copy))]
+    pub(crate) wake_h: u32,
+    /// Dynamic structured `ID3D11Buffer*` for `GpuOceanBoatVertex`.
+    #[get(type(copy))]
+    pub(crate) boat_buf: usize,
+    /// SRV for `boat_buf`.
+    #[get(type(copy))]
+    pub(crate) boat_srv: usize,
+    /// Element capacity of `boat_buf`.
+    #[get(type(copy))]
+    pub(crate) boat_cap: usize,
+    /// Dynamic structured `ID3D11Buffer*` for `GpuWorld3dVertex`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_buf: usize,
+    /// SRV for `mesh3d_vert_buf`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_srv: usize,
+    /// Element capacity of `mesh3d_vert_buf`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_cap: usize,
+    /// Uploaded mesh vertex buffer revision.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_rev: u64,
+    /// Dynamic structured `ID3D11Buffer*` for `GpuWorld3dInstance`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_inst_buf: usize,
+    /// SRV for `mesh3d_inst_buf`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_inst_srv: usize,
+    /// Element capacity of `mesh3d_inst_buf`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_inst_cap: usize,
+}
+
 /// Live dynamic-loaded D3D11 + DXGI 1.6 waitable swapchain and instanced uber-shader presenter.
 #[derive(Data, Debug, Default)]
 pub(crate) struct Win32D3d11SwapChain {
@@ -582,6 +777,9 @@ pub(crate) struct Win32D3d11SwapChain {
     /// `ID3D11BlendState*` configured for straight/premultiplied UI alpha blending.
     #[get(type(copy))]
     pub(crate) blend_state: usize,
+    /// `ID3D11BlendState*` with blending disabled for opaque offscreen scene passes.
+    #[get(type(copy))]
+    pub(crate) opaque_blend_state: usize,
     /// `ID3D11RasterizerState*` with scissor clipping enabled.
     #[get(type(copy))]
     pub(crate) rasterizer_state: usize,
@@ -642,6 +840,21 @@ pub(crate) struct Win32D3d11SwapChain {
     /// Active `IDXGISwapChain::Present` flags.
     #[get(type(copy))]
     pub(crate) present_flags: u32,
+    /// Lazily initialized offscreen D3D11 scene pipeline (`OceanFluid` + `World3d`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scene: Option<Win32D3d11ScenePipeline>,
+    /// Reusable flat primitive staging buffer avoiding per-frame allocations on direct submission.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scratch_prims: Vec<GpuPrimitiveInstance>,
+    /// Reusable draw-range metadata buffer paired with `scratch_prims`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scratch_ranges: Vec<(u32, u32, Rect, [f32; 2])>,
 }
 
 /// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, fullscreen geometry, and GPU/GDI telemetry.

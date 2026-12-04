@@ -156,15 +156,7 @@ pub(crate) fn measure_text_simd_or_fallback(
         is_ascii && !raw_bytes.is_empty() && !raw_bytes.contains(&b'\n') && !has_edge_space;
     if single_raw_line {
         let is_mono: bool = sample_style.get_family() == FontFamily::Monospace;
-        let bold_factor: f32 = if is_mono {
-            1.0
-        } else if sample_style.get_weight().is_bold() {
-            1.08
-        } else if matches!(sample_style.get_weight(), FontWeight::Medium) {
-            1.03
-        } else {
-            1.0
-        };
+        let bold_factor: f32 = text_bold_advance_factor(sample_style);
         let unwrapped_w: f32 = simd_measure_ascii_advance(
             raw_bytes,
             sample_style.get_font_size(),

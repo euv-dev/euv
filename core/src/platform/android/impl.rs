@@ -35,15 +35,20 @@ impl AndroidPresentTelemetry {
     /// - `u64` - `frameTimeNanos` received from `Choreographer`.
     /// - `f32` - Active display refresh rate in Hertz.
     pub fn record_choreographer_frame(&mut self, frame_time_ns: u64, refresh_hz: f32) {
-        let pacing: FramePacingConfig = compute_frame_pacing(refresh_hz);
+        let effective_hz: f32 = if refresh_hz.is_finite() && refresh_hz >= MIN_REFRESH_RATE_HZ {
+            refresh_hz
+        } else {
+            compute_frame_pacing(refresh_hz).get_preferred_hz()
+        };
+        let frame_interval_ns: u64 =
+            ((1_000_000_000.0_f64 / f64::from(effective_hz)).round() as u64).max(1);
         let target_ns: Option<u64> = if frame_time_ns > 0 {
-            Some(frame_time_ns.saturating_add(pacing.get_frame_interval_nanos()))
+            Some(frame_time_ns.saturating_add(frame_interval_ns))
         } else {
             None
         };
         self.set_choreographer_frame_time_ns(frame_time_ns);
-        self.get_mut_base()
-            .set_display_mode_hz(pacing.get_preferred_hz());
+        self.get_mut_base().set_display_mode_hz(effective_hz);
         self.get_mut_base()
             .record_vsync_callback(frame_time_ns, target_ns);
     }
@@ -61,15 +66,41 @@ impl AndroidPresentTelemetry {
         egl_present_ns: Option<u64>,
         swap_us: u64,
     ) {
+        self.record_direct_gpu_submission_metrics(
+            batch.get_instance_upload_bytes() as u64,
+            batch.get_primitives().len() as u32,
+            batch.get_draw_ranges().len() as u32,
+            egl_present_ns,
+            swap_us,
+        );
+    }
+
+    /// Records zero-copy direct GLES 3.0 frame metrics without allocating an intermediate `DirectGpuFrameBatch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Total instance and incremental atlas bytes uploaded this frame.
+    /// - `u32` - Total 64-byte `GpuPrimitiveInstance` records submitted this frame.
+    /// - `u32` - Total GPU draw calls submitted this frame.
+    /// - `Option<u64>` - Real `eglPresentationTimeANDROID` / swap monotonic timestamp (`None` when unobservable).
+    /// - `u64` - Measured swap duration in microseconds.
+    pub fn record_direct_gpu_submission_metrics(
+        &mut self,
+        upload_bytes: u64,
+        primitive_count: u32,
+        draw_call_count: u32,
+        egl_present_ns: Option<u64>,
+        swap_us: u64,
+    ) {
         self.set_egl_presentation_time_ns(egl_present_ns);
         self.set_egl_swap_duration_us(swap_us);
         self.set_direct_gpu_frames(self.get_direct_gpu_frames().saturating_add(1));
         self.get_mut_base().record_presented_frame(
             MobilePresentPath::GpuDirect,
             MobileUploadStrategy::DirectGpu,
-            batch.get_instance_upload_bytes() as u64,
-            batch.get_primitives().len() as u32,
-            batch.get_draw_ranges().len() as u32,
+            upload_bytes,
+            primitive_count,
+            draw_call_count,
             egl_present_ns,
         );
     }
@@ -338,15 +369,18 @@ impl AndroidPlatform {
         self.get_mut_pending_events().clear();
     }
 
-    /// Updates the detected Android hardware display refresh rate (e.g. `90`/`120`/`144` Hz) and hints the attached surface.
+    /// Updates the detected Android hardware display refresh rate (e.g. `90`/`120`/`144`+ Hz) and hints the attached surface.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable Android platform.
     /// - `f32` - Active display refresh rate in Hertz.
     pub fn update_refresh_rate_hz(&mut self, hz: f32) {
-        let pacing: FramePacingConfig = compute_frame_pacing(hz);
-        let preferred_hz: f32 = pacing.get_preferred_hz();
+        let preferred_hz: f32 = if hz.is_finite() && hz >= MIN_REFRESH_RATE_HZ {
+            hz
+        } else {
+            compute_frame_pacing(hz).get_preferred_hz()
+        };
         self.set_refresh_rate_hz(preferred_hz);
         let rounded_hz: u32 = preferred_hz.round() as u32;
         for rec in self.get_mut_windows().values_mut() {

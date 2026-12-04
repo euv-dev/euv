@@ -34,7 +34,7 @@ Standard prose supports **bold emphasis**, _italic emphasis_, **_bold italic com
 Line breaks support both soft wrapping and explicit hard line breaks:
 This line starts directly beneath the previous sentence via a trailing two-space hard break.
 
-Hyperlinks work for [internal relative docs](./getting-started.md), [same-page anchors](#custom-anchor), [external links with hover titles](https://www.rust-lang.org 'The Rust Programming Language'), [reference links][euv-docs-ref], automatic URLs like <https://euv.ltpp.vip>, and inline footnotes[^euv-arch].
+Hyperlinks work for [internal relative docs](./getting-started.md), [same-page anchors](#custom-anchor), [external links with hover titles](https://www.rust-lang.org 'The Rust Programming Language'), [reference links][euv-docs-ref], automatic URLs like <https://euv-dev.github.io/euv/>, and inline footnotes[^euv-arch].
 
 ---
 
@@ -313,7 +313,7 @@ pie title Native Frame Budget
 
 ## Footnotes
 
-[euv-docs-ref]: https://euv.ltpp.vip/docs
+[euv-docs-ref]: https://euv-dev.github.io/euv/docs
 
 [^eva-theme]: Token colors extracted directly from VS Code `Eva Light Bold` (`#EBEEF5`) and `Eva Dark Bold` (`#282C34`).
 

@@ -182,7 +182,7 @@ pub(crate) fn web_webview_close() -> bool {
 ///
 /// - `(f64, f64)` - Live CSS viewport `(width, height)` in CSS pixels.
 #[must_use]
-fn web_query_viewport_css_size(
+pub(crate) fn web_query_viewport_css_size(
     win: &Window,
     doc: &Document,
     fallback_w: f64,
@@ -642,7 +642,7 @@ fn web_init_gl2_direct_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Dir
     })
 }
 
-/// Queries `GL_MAX_TEXTURE_SIZE` once when creating a WebGL2 context so hot frames never stall the GPU pipeline.
+/// Queries `GL_MAX_TEXTURE_SIZE` and `GL_MAX_RENDERBUFFER_SIZE` once when creating a WebGL2 context so hot frames never stall the GPU pipeline.
 ///
 /// # Arguments
 ///
@@ -650,14 +650,22 @@ fn web_init_gl2_direct_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Dir
 ///
 /// # Returns
 ///
-/// - `u32` - Supported maximum 2D texture edge length in physical pixels.
+/// - `u32` - Supported maximum 2D texture and renderbuffer edge length in physical pixels.
 #[must_use]
 fn web_query_gl2_max_texture_size(gl: &WebGl2RenderingContext) -> u32 {
-    gl.get_parameter(WebGl2RenderingContext::MAX_TEXTURE_SIZE)
+    let max_tex: u32 = gl
+        .get_parameter(WebGl2RenderingContext::MAX_TEXTURE_SIZE)
         .ok()
         .and_then(|val: JsValue| val.as_f64())
         .map(|val: f64| val.max(1024.0) as u32)
-        .unwrap_or(WEB_TILED_BLIT_CHUNK_DIM)
+        .unwrap_or(WEB_TILED_BLIT_CHUNK_DIM);
+    let max_rb: u32 = gl
+        .get_parameter(WebGl2RenderingContext::MAX_RENDERBUFFER_SIZE)
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .map(|val: f64| val.max(1024.0) as u32)
+        .unwrap_or(max_tex);
+    max_tex.min(max_rb).max(1024)
 }
 
 /// Probes whether `navigator.gpu` WebGPU capability is exposed in the current browser context.
@@ -1952,6 +1960,7 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         mesh3d_vert_cap: 0,
         mesh3d_inst_vbo,
         mesh3d_inst_cap: 0,
+        mesh3d_inst_base_off: 0,
         scene_fbo,
         scene_color_tex,
         scene_depth_rbo,
@@ -1961,7 +1970,146 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
     })
 }
 
-/// Executes a hardware WebGL2 `OceanFluid` or `World3d` offscreen scene pass into `scene.scene_color_tex` with zero CPU pixel rasterization.
+/// Computes the union normalized UV bounds `[u0, v0_top, u1, v1_bot]` of all `PrimKind::ExternalGpuSurface` primitives intersecting one tile surface slice, or `None` when the tile does not touch the scene viewport.
+///
+/// # Arguments
+///
+/// - `&GpuFrameSubmission` - Direct-GPU frame payload.
+/// - `(f32, f32)` - Physical pixel origin `(tile_origin_x, tile_origin_y)` of this surface slice.
+/// - `(i32, i32)` - Active drawing buffer `(draw_w, draw_h)` in physical pixels.
+///
+/// # Returns
+///
+/// - `Option<[f32; 4]>` - Normalized top-down UV sub-rect `[u0, v0_top, u1, v1_bot]` in `[0.0, 1.0]`, or `None` when this tile skips the scene pass.
+#[must_use]
+fn web_scene_pass_tile_uv_bounds(
+    submission: &GpuFrameSubmission,
+    tile_origin: (f32, f32),
+    draw_dims: (i32, i32),
+) -> Option<[f32; 4]> {
+    let tile_x0: f32 = tile_origin.0;
+    let tile_y0: f32 = tile_origin.1;
+    let tile_x1: f32 = tile_x0 + (draw_dims.0.max(1) as f32);
+    let tile_y1: f32 = tile_y0 + (draw_dims.1.max(1) as f32);
+    let mut found: bool = false;
+    let mut min_u: f32 = 1.0;
+    let mut min_v: f32 = 1.0;
+    let mut max_u: f32 = 0.0;
+    let mut max_v: f32 = 0.0;
+    for batch in submission.get_batches().iter() {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() != PrimKind::ExternalGpuSurface {
+                continue;
+            }
+            let rect: [f32; 4] = prim.get_rect();
+            let clip: [f32; 4] = prim.get_clip_rect();
+            let qw: f32 = rect[2];
+            let qh: f32 = rect[3];
+            if qw <= 0.0 || qh <= 0.0 {
+                continue;
+            }
+            let qx0: f32 = rect[0];
+            let qy0: f32 = rect[1];
+            let qx1: f32 = qx0 + qw;
+            let qy1: f32 = qy0 + qh;
+            let vx0: f32 = qx0.max(clip[0]).max(tile_x0);
+            let vy0: f32 = qy0.max(clip[1]).max(tile_y0);
+            let vx1: f32 = qx1.min(clip[2]).min(tile_x1);
+            let vy1: f32 = qy1.min(clip[3]).min(tile_y1);
+            if vx1 <= vx0 || vy1 <= vy0 {
+                continue;
+            }
+            let u0: f32 = ((vx0 - qx0) / qw).clamp(0.0, 1.0);
+            let v0: f32 = ((vy0 - qy0) / qh).clamp(0.0, 1.0);
+            let u1: f32 = ((vx1 - qx0) / qw).clamp(0.0, 1.0);
+            let v1: f32 = ((vy1 - qy0) / qh).clamp(0.0, 1.0);
+            if u1 <= u0 || v1 <= v0 {
+                continue;
+            }
+            min_u = min_u.min(u0);
+            min_v = min_v.min(v0);
+            max_u = max_u.max(u1);
+            max_v = max_v.max(v1);
+            found = true;
+        }
+    }
+    if found {
+        Some([min_u, min_v, max_u, max_v])
+    } else {
+        None
+    }
+}
+
+/// Returns whether any visible `PrimKind::BackdropBlur` primitive in `submission` intersects one tile surface slice.
+///
+/// # Arguments
+///
+/// - `&GpuFrameSubmission` - Direct-GPU frame payload.
+/// - `(f32, f32)` - Physical pixel origin `(tile_origin_x, tile_origin_y)` of this surface slice.
+/// - `(i32, i32)` - Active drawing buffer `(draw_w, draw_h)` in physical pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one `BackdropBlur` primitive intersects this tile.
+#[must_use]
+fn web_tile_has_backdrop_blur(
+    submission: &GpuFrameSubmission,
+    tile_origin: (f32, f32),
+    draw_dims: (i32, i32),
+) -> bool {
+    let tile_x0: f32 = tile_origin.0;
+    let tile_y0: f32 = tile_origin.1;
+    let tile_x1: f32 = tile_x0 + (draw_dims.0.max(1) as f32);
+    let tile_y1: f32 = tile_y0 + (draw_dims.1.max(1) as f32);
+    for batch in submission.get_batches().iter() {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() != PrimKind::BackdropBlur {
+                continue;
+            }
+            let rect: [f32; 4] = prim.get_rect();
+            let clip: [f32; 4] = prim.get_clip_rect();
+            let vx0: f32 = rect[0].max(clip[0]).max(tile_x0);
+            let vy0: f32 = rect[1].max(clip[1]).max(tile_y0);
+            let vx1: f32 = (rect[0] + rect[2]).min(clip[2]).min(tile_x1);
+            let vy1: f32 = (rect[1] + rect[3]).min(clip[3]).min(tile_y1);
+            if vx1 > vx0 && vy1 > vy0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Synchronizes the primary canvas `data-euv-tiled` DOM attribute only when the active tile grid `(columns, rows)` transitions, avoiding per-frame DOM writes.
+///
+/// # Arguments
+///
+/// - `Option<&HtmlCanvasElement>` - Primary foreground `<canvas>` element.
+/// - `&mut (u32, u32)` - Cached previously applied `(columns, rows)` grid state.
+/// - `u32` - Active tile column count (`1` when single-canvas untiled).
+/// - `u32` - Active tile row count (`1` when single-canvas untiled).
+pub(crate) fn web_sync_canvas_tiled_attr(
+    canvas: Option<&HtmlCanvasElement>,
+    active_tile_grid: &mut (u32, u32),
+    columns: u32,
+    rows: u32,
+) {
+    let next_grid: (u32, u32) = (columns.max(1), rows.max(1));
+    if *active_tile_grid == next_grid {
+        return;
+    }
+    if let Some(el) = canvas {
+        if next_grid.0 > 1 || next_grid.1 > 1 {
+            let label: String = format!("{}x{}", next_grid.0, next_grid.1);
+            drop(el.set_attribute(WEB_ATTR_DATA_TILED, &label));
+        } else {
+            drop(el.remove_attribute(WEB_ATTR_DATA_TILED));
+        }
+    }
+    *active_tile_grid = next_grid;
+}
+
+/// Executes a hardware WebGL2 `OceanFluid` or `World3d` offscreen scene pass into `scene.scene_color_tex` with optional partial-tile scissoring and zero CPU pixel rasterization.
 ///
 /// # Arguments
 ///
@@ -1969,13 +2117,15 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
 /// - `&mut WebGl2ScenePipeline` - Compiled hardware scene pipeline bundle.
 /// - `u32` - Active `GL_MAX_TEXTURE_SIZE`.
 /// - `&DirectGpuScenePass` - Hardware ocean or 3D scene pass payload.
+/// - `[f32; 4]` - Normalized top-down UV bounds `[u0, v0_top, u1, v1_bot]` needed by the active tile.
 fn web_execute_gl2_scene_pass(
     gl: &WebGl2RenderingContext,
     scene: &mut WebGl2ScenePipeline,
     max_tex_dim: u32,
     pass: &DirectGpuScenePass,
+    uv_bounds: [f32; 4],
 ) {
-    let max_dim: u32 = max_tex_dim.clamp(256, 4096);
+    let max_dim: u32 = max_tex_dim.clamp(256, WEB_GL2_MAX_SINGLE_SURFACE_DIM);
     let (req_w, req_h): (u32, u32) = match pass {
         DirectGpuScenePass::OceanFluid(ocean) => (
             ocean.get_target_width().clamp(64, max_dim),
@@ -2016,7 +2166,33 @@ fn web_execute_gl2_scene_pass(
         scene.scene_dims = (req_w, req_h);
     }
     gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(&scene.scene_fbo));
-    gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+    let [u0, v0_top, u1, v1_bot]: [f32; 4] = uv_bounds;
+    let has_full_uv: bool = u0 <= 0.0005 && v0_top <= 0.0005 && u1 >= 0.9995 && v1_bot >= 0.9995;
+    let use_scissor: bool = !has_full_uv;
+    if use_scissor {
+        let fbo_w_f: f32 = req_w as f32;
+        let fbo_h_f: f32 = req_h as f32;
+        let fbo_w_i: i32 = req_w as i32;
+        let fbo_h_i: i32 = req_h as i32;
+        let sc_x0: i32 =
+            ((u0 * fbo_w_f).floor() as i32 - WEB_GL2_SCENE_SCISSOR_PAD_PX).clamp(0, fbo_w_i);
+        let sc_x1: i32 =
+            ((u1 * fbo_w_f).ceil() as i32 + WEB_GL2_SCENE_SCISSOR_PAD_PX).clamp(0, fbo_w_i);
+        let sc_y0: i32 = (((1.0 - v1_bot) * fbo_h_f).floor() as i32 - WEB_GL2_SCENE_SCISSOR_PAD_PX)
+            .clamp(0, fbo_h_i);
+        let sc_y1: i32 = (((1.0 - v0_top) * fbo_h_f).ceil() as i32 + WEB_GL2_SCENE_SCISSOR_PAD_PX)
+            .clamp(0, fbo_h_i);
+        let sc_w: i32 = sc_x1 - sc_x0;
+        let sc_h: i32 = sc_y1 - sc_y0;
+        if sc_w <= 0 || sc_h <= 0 {
+            gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
+            return;
+        }
+        gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
+        gl.scissor(sc_x0, sc_y0, sc_w, sc_h);
+    } else {
+        gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+    }
     gl.viewport(0, 0, req_w as i32, req_h as i32);
     match pass {
         DirectGpuScenePass::OceanFluid(ocean) => {
@@ -2257,15 +2433,18 @@ fn web_execute_gl2_scene_pass(
                         continue;
                     }
                     let base_byte_off: i32 = (batch.get_instance_start() as i32).saturating_mul(96);
-                    for slot in 0u32..6u32 {
-                        gl.vertex_attrib_pointer_with_i32(
-                            3 + slot,
-                            4,
-                            WebGl2RenderingContext::FLOAT,
-                            false,
-                            96,
-                            base_byte_off + (slot as i32) * 16,
-                        );
+                    if scene.mesh3d_inst_base_off != base_byte_off {
+                        for slot in 0u32..6u32 {
+                            gl.vertex_attrib_pointer_with_i32(
+                                3 + slot,
+                                4,
+                                WebGl2RenderingContext::FLOAT,
+                                false,
+                                96,
+                                base_byte_off + (slot as i32) * 16,
+                            );
+                        }
+                        scene.mesh3d_inst_base_off = base_byte_off;
                     }
                     gl.draw_arrays_instanced(
                         WebGl2RenderingContext::TRIANGLES,
@@ -2278,6 +2457,9 @@ fn web_execute_gl2_scene_pass(
                 gl.disable(WebGl2RenderingContext::DEPTH_TEST);
             }
         }
+    }
+    if use_scissor {
+        gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
     }
     gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
 }
@@ -2323,6 +2505,7 @@ fn web_create_gl2_tile_canvas(
         canvas,
         gl2,
         instanced,
+        last_style_geom: (u32::MAX, u32::MAX, 0, 0, 0, 0),
     })
 }
 
@@ -2473,27 +2656,19 @@ fn web_draw_gl2_instanced_on_surface(
         pipe.synced_image_rgba8_rev = image_rev;
     }
     let mut active_scene_tex: Option<WebGlTexture> = None;
-    if let Some(scene_pass) = submission.gpu_scene_pass_ref() {
+    if let Some(scene_pass) = submission.gpu_scene_pass_ref()
+        && let Some(uv_bounds) = web_scene_pass_tile_uv_bounds(submission, tile_origin, draw_dims)
+    {
         if pipe.scene_gl.is_none() {
             pipe.scene_gl = web_init_gl2_scene_pipeline(gl);
         }
         if let Some(scene_gl) = pipe.scene_gl.as_mut() {
-            web_execute_gl2_scene_pass(gl, scene_gl, pipe.max_tex_dim, scene_pass);
+            web_execute_gl2_scene_pass(gl, scene_gl, pipe.max_tex_dim, scene_pass, uv_bounds);
             active_scene_tex = Some(scene_gl.scene_color_tex.clone());
         }
     }
     let has_blur_batches: bool = pipe.blur_program.is_some()
-        && submission
-            .get_batches()
-            .iter()
-            .any(|batch_item: &GpuBatch| {
-                batch_item
-                    .get_primitives()
-                    .iter()
-                    .any(|prim_item: &GpuPrimitiveInstance| {
-                        prim_item.prim_kind() == PrimKind::BackdropBlur
-                    })
-            });
+        && web_tile_has_backdrop_blur(submission, tile_origin, draw_dims);
     let use_blur_fbo: bool =
         has_blur_batches && web_ensure_gl2_blur_targets(gl, pipe, draw_w as u32, draw_h as u32);
     if use_blur_fbo {
@@ -2713,6 +2888,7 @@ pub(crate) fn web_draw_gl2_instanced_submission(
         gl2,
         gl2_instanced,
         tiled_canvases,
+        active_tile_grid,
         cached_glyph_r8_atlas,
         cached_glyph_r8_rev,
         cached_image_rgba8_atlas,
@@ -2744,9 +2920,12 @@ pub(crate) fn web_draw_gl2_instanced_submission(
     );
     let req_w: u32 = submission.get_width().max(1);
     let req_h: u32 = submission.get_height().max(1);
-    let max_single_dim: u32 = pipe.max_tex_dim.clamp(256, WEB_TILED_BLIT_CHUNK_DIM);
-    let mut tile_limit: Option<(u32, u32)> = if req_w > max_single_dim || req_h > max_single_dim {
-        Some((max_single_dim, max_single_dim))
+    let max_single_dim: u32 = pipe.max_tex_dim.clamp(256, WEB_GL2_MAX_SINGLE_SURFACE_DIM);
+    let max_single_area: u64 = u64::from(max_single_dim)
+        .saturating_mul(u64::from(max_single_dim))
+        .max(65_536);
+    let mut tile_limit: Option<(u32, u64)> = if req_w > max_single_dim || req_h > max_single_dim {
+        Some((max_single_dim, max_single_area))
     } else {
         None
     };
@@ -2767,6 +2946,7 @@ pub(crate) fn web_draw_gl2_instanced_submission(
                     tile_rec.canvas.remove();
                 }
             }
+            web_sync_canvas_tiled_attr(canvas.as_ref(), active_tile_grid, 1, 1);
             let (draws, prims): (usize, u32) = web_draw_gl2_instanced_on_surface(
                 gl,
                 pipe,
@@ -2778,15 +2958,26 @@ pub(crate) fn web_draw_gl2_instanced_submission(
             );
             return Ok(Some((draws, prims)));
         }
-        let safe_tw: u32 = (draw_w.max(256) as u32).min(max_single_dim);
-        let safe_th: u32 = (draw_h.max(256) as u32).min(max_single_dim);
-        tile_limit = Some((safe_tw, safe_th));
+        let actual_w: u32 = (draw_w.max(256) as u32).min(max_single_dim);
+        let actual_h: u32 = (draw_h.max(256) as u32).min(max_single_dim);
+        let clamped_w: bool = draw_w < (req_w as i32);
+        let clamped_h: bool = draw_h < (req_h as i32);
+        let safe_axis: u32 = if clamped_w && clamped_h {
+            actual_w.max(actual_h).min(max_single_dim).max(256)
+        } else if clamped_w {
+            actual_w.max(256)
+        } else if clamped_h {
+            actual_h.max(256)
+        } else {
+            actual_w.min(actual_h).max(256)
+        };
+        let safe_area: u64 = u64::from(actual_w)
+            .saturating_mul(u64::from(actual_h))
+            .max(65_536);
+        tile_limit = Some((safe_axis, safe_area));
     }
-    let (lim_w, lim_h): (u32, u32) = tile_limit.unwrap_or((max_single_dim, max_single_dim));
-    let max_tile_axis: u32 = lim_w.min(lim_h).max(256);
-    let max_tile_area: u64 = u64::from(lim_w)
-        .saturating_mul(u64::from(lim_h))
-        .max(65_536);
+    let (max_tile_axis, max_tile_area): (u32, u64) =
+        tile_limit.unwrap_or((max_single_dim, max_single_area));
     let plan: TiledSurfacePlan =
         ViewportMetrics::from_exact(f64::from(req_w), f64::from(req_h), req_w, req_h, 1.0)
             .plan_tiled_surface(SurfaceTileLimit::new(max_tile_axis, max_tile_area));
@@ -2808,10 +2999,17 @@ pub(crate) fn web_draw_gl2_instanced_submission(
             for existing in tiled_canvases.drain(..) {
                 existing.canvas.remove();
             }
+            web_sync_canvas_tiled_attr(canvas.as_ref(), active_tile_grid, 1, 1);
             return Ok(None);
         };
         tiled_canvases.push(created);
     }
+    web_sync_canvas_tiled_attr(
+        canvas.as_ref(),
+        active_tile_grid,
+        plan.get_columns(),
+        plan.get_rows(),
+    );
     let inv_req_w: f64 = 100.0 / f64::from(req_w);
     let inv_req_h: f64 = 100.0 / f64::from(req_h);
     let mut total_draws: usize = 0;
@@ -2825,14 +3023,25 @@ pub(crate) fn web_draw_gl2_instanced_submission(
         if tile_rec.canvas.height() != th {
             tile_rec.canvas.set_height(th);
         }
-        let left_pct: f64 = f64::from(tile.get_physical_x()) * inv_req_w;
-        let top_pct: f64 = f64::from(tile.get_physical_y()) * inv_req_h;
-        let width_pct: f64 = f64::from(tw) * inv_req_w;
-        let height_pct: f64 = f64::from(th) * inv_req_h;
-        let tile_style: String = format!(
-            "{WEB_TILE_CANVAS_STYLE_PREFIX}left:{left_pct:.4}%;top:{top_pct:.4}%;width:{width_pct:.4}%;height:{height_pct:.4}%;"
+        let tile_geom: (u32, u32, u32, u32, u32, u32) = (
+            tile.get_physical_x(),
+            tile.get_physical_y(),
+            tw,
+            th,
+            req_w,
+            req_h,
         );
-        drop(tile_rec.canvas.set_attribute(WEB_ATTR_STYLE, &tile_style));
+        if tile_rec.last_style_geom != tile_geom {
+            let left_pct: f64 = f64::from(tile.get_physical_x()) * inv_req_w;
+            let top_pct: f64 = f64::from(tile.get_physical_y()) * inv_req_h;
+            let width_pct: f64 = f64::from(tw) * inv_req_w;
+            let height_pct: f64 = f64::from(th) * inv_req_h;
+            let tile_style: String = format!(
+                "{WEB_TILE_CANVAS_STYLE_PREFIX}left:{left_pct:.4}%;top:{top_pct:.4}%;width:{width_pct:.4}%;height:{height_pct:.4}%;"
+            );
+            drop(tile_rec.canvas.set_attribute(WEB_ATTR_STYLE, &tile_style));
+            tile_rec.last_style_geom = tile_geom;
+        }
         let draw_w: i32 = tile_rec.gl2.drawing_buffer_width().max(1);
         let draw_h: i32 = tile_rec.gl2.drawing_buffer_height().max(1);
         let (draws, prims): (usize, u32) = web_draw_gl2_instanced_on_surface(
@@ -2911,6 +3120,7 @@ pub(crate) fn web_present_gl2_region(
         gl2_max_tex_dim,
         gl2_tex_width,
         gl2_tex_height,
+        active_tile_grid,
         ..
     } = rec;
     let (Some(gl), Some(program), Some(texture)) =
@@ -2950,6 +3160,7 @@ pub(crate) fn web_present_gl2_region(
     if gl.drawing_buffer_width() != (fb_w as i32) || gl.drawing_buffer_height() != (fb_h as i32) {
         return Ok(None);
     }
+    web_sync_canvas_tiled_attr(canvas.as_ref(), active_tile_grid, 1, 1);
     let tex_dims_changed: bool = *gl2_tex_width != fb_w || *gl2_tex_height != fb_h;
     let resolved_rect: Option<Rect> = damage.resolve(fb_w, fb_h);
     if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed {

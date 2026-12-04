@@ -2354,7 +2354,28 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
     }
 }
 
-/// Expands multi-word inline text spans into word-granularity spans so `FlexWrap::Wrap` rows wrap cleanly at word boundaries.
+/// Splits plain inline text into word-granularity / CJK wrap-friendly string segments preserving exact inter-word spaces.
+///
+/// # Arguments
+///
+/// - `&str` - Source inline text slice.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Wrap-friendly piece strings whose concatenation equals `text_value`.
+#[must_use]
+pub(crate) fn split_inline_wrap_pieces(text_value: &str) -> Vec<String> {
+    let mut raw: Vec<EuvMarkdownInline> = Vec::new();
+    push_word_split_inline(text_value, 0, &mut raw);
+    raw.into_iter()
+        .filter_map(|seg: EuvMarkdownInline| match seg {
+            EuvMarkdownInline::Text(piece) => Some(piece),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Expands multi-word inline text spans into word-granularity spans so `FlexWrap::Wrap` rows wrap cleanly at word boundaries while preserving whole-link identity.
 ///
 /// # Arguments
 ///
@@ -2362,7 +2383,7 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
 ///
 /// # Returns
 ///
-/// - `Vec<EuvMarkdownInline>` - Word-granularity inline spans preserving spaces and non-breakable chips.
+/// - `Vec<EuvMarkdownInline>` - Word-granularity inline spans preserving spaces, whole links, and non-breakable chips.
 #[must_use]
 pub(crate) fn expand_inline_words_for_wrap(
     inlines: &[EuvMarkdownInline],
@@ -2384,20 +2405,6 @@ pub(crate) fn expand_inline_words_for_wrap(
             }
             EuvMarkdownInline::Strike(source_val_primary) => {
                 push_word_split_inline(source_val_primary.as_str(), 4, &mut out)
-            }
-            EuvMarkdownInline::Link { label, url }
-                if !has_inline_markdown_trigger(label.as_str()) =>
-            {
-                let mut words: Vec<EuvMarkdownInline> = Vec::new();
-                push_word_split_inline(label.as_str(), 0, &mut words);
-                for word in words.into_iter() {
-                    if let EuvMarkdownInline::Text(piece) = word {
-                        out.push(EuvMarkdownInline::Link {
-                            label: piece,
-                            url: url.clone(),
-                        });
-                    }
-                }
             }
             other => out.push(other.clone()),
         }

@@ -2796,6 +2796,7 @@ impl EuvMarker {
         let dot_surf: SurfaceColors = palette.surface(tone_to_surface_role(self.get_tone()));
         let Self { code, label, .. } = self.clone();
         let row_tertiary_style: Style = style! {
+            AlignSelf::Start
             AlignItems::Center
             Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
             Gap(SPACE_XS)

@@ -337,6 +337,161 @@ pub(crate) struct LinuxEglGlesSyms {
     /// `glDrawArraysInstanced` address.
     #[get(type(copy))]
     pub(crate) gl_draw_arrays_instanced: usize,
+    /// `glDrawArrays` address.
+    #[get(type(copy))]
+    pub(crate) gl_draw_arrays: usize,
+    /// `glUniform4f` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform4f: usize,
+    /// `glUniformMatrix4fv` address.
+    #[get(type(copy))]
+    pub(crate) gl_uniform_matrix4fv: usize,
+    /// `glGetIntegerv` address.
+    #[get(type(copy))]
+    pub(crate) gl_get_integerv: usize,
+    /// `glGenFramebuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_gen_framebuffers: usize,
+    /// `glBindFramebuffer` address.
+    #[get(type(copy))]
+    pub(crate) gl_bind_framebuffer: usize,
+    /// `glFramebufferTexture2D` address.
+    #[get(type(copy))]
+    pub(crate) gl_framebuffer_texture_2d: usize,
+    /// `glDeleteFramebuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_framebuffers: usize,
+    /// `glGenRenderbuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_gen_renderbuffers: usize,
+    /// `glBindRenderbuffer` address.
+    #[get(type(copy))]
+    pub(crate) gl_bind_renderbuffer: usize,
+    /// `glRenderbufferStorage` address.
+    #[get(type(copy))]
+    pub(crate) gl_renderbuffer_storage: usize,
+    /// `glFramebufferRenderbuffer` address.
+    #[get(type(copy))]
+    pub(crate) gl_framebuffer_renderbuffer: usize,
+    /// `glDeleteRenderbuffers` address.
+    #[get(type(copy))]
+    pub(crate) gl_delete_renderbuffers: usize,
+    /// `glDepthMask` address.
+    #[get(type(copy))]
+    pub(crate) gl_depth_mask: usize,
+    /// `glDepthFunc` address.
+    #[get(type(copy))]
+    pub(crate) gl_depth_func: usize,
+    /// `glClearDepthf` address.
+    #[get(type(copy))]
+    pub(crate) gl_clear_depthf: usize,
+}
+
+/// Retained Linux GLES 3.0 offscreen GPU scene pipeline executing `DirectGpuScenePass` (`OceanFluid` + `World3d`).
+#[derive(Data, Debug, Default)]
+pub(crate) struct LinuxEglScenePipeline {
+    /// Offscreen scene framebuffer handle.
+    #[get(type(copy))]
+    pub(crate) scene_fbo: u32,
+    /// Offscreen RGBA8 scene color texture bound to `GL_TEXTURE3` (`u_external_tex`).
+    #[get(type(copy))]
+    pub(crate) scene_color_tex: u32,
+    /// Offscreen 24-bit depth renderbuffer handle for 3D Z-buffered rendering.
+    #[get(type(copy))]
+    pub(crate) scene_depth_rbo: u32,
+    /// Active offscreen scene width in pixels.
+    #[get(type(copy))]
+    pub(crate) scene_w: u32,
+    /// Active offscreen scene height in pixels.
+    #[get(type(copy))]
+    pub(crate) scene_h: u32,
+    /// Resident PBF interactive wake RGBA8 texture handle.
+    #[get(type(copy))]
+    pub(crate) wake_tex: u32,
+    /// Active wake texture width in texels.
+    #[get(type(copy))]
+    pub(crate) wake_w: u32,
+    /// Active wake texture height in texels.
+    #[get(type(copy))]
+    pub(crate) wake_h: u32,
+    /// Compiled Gerstner ocean + storm sky program ID.
+    #[get(type(copy))]
+    pub(crate) ocean_program: u32,
+    /// Cached ocean uniform `u_time_agit_hor_aspect`.
+    #[get(type(copy))]
+    pub(crate) ocean_time_loc: i32,
+    /// Cached ocean uniform `u_roll_boat_uv`.
+    #[get(type(copy))]
+    pub(crate) ocean_roll_loc: i32,
+    /// Cached ocean uniform `u_sun_dir_wake`.
+    #[get(type(copy))]
+    pub(crate) ocean_sun_loc: i32,
+    /// Compiled origami paper boat overlay program ID.
+    #[get(type(copy))]
+    pub(crate) boat_program: u32,
+    /// Boat vertex array object handle.
+    #[get(type(copy))]
+    pub(crate) boat_vao: u32,
+    /// Streaming boat vertex buffer handle.
+    #[get(type(copy))]
+    pub(crate) boat_vbo: u32,
+    /// Allocated byte capacity of `boat_vbo`.
+    #[get(type(copy))]
+    pub(crate) boat_vbo_cap: usize,
+    /// Compiled 3D atmospheric sky program ID.
+    #[get(type(copy))]
+    pub(crate) sky3d_program: u32,
+    /// Cached 3D sky uniform `u_camera_pos`.
+    #[get(type(copy))]
+    pub(crate) sky3d_cam_loc: i32,
+    /// Cached 3D sky uniform `u_sun_color_ambient`.
+    #[get(type(copy))]
+    pub(crate) sky3d_sun_loc: i32,
+    /// Cached 3D sky uniform `u_sky_horizon_tod`.
+    #[get(type(copy))]
+    pub(crate) sky3d_hor_loc: i32,
+    /// Cached 3D sky uniform `u_sky_zenith_aspect`.
+    #[get(type(copy))]
+    pub(crate) sky3d_zen_loc: i32,
+    /// Compiled instanced 3D PBR open-world program ID.
+    #[get(type(copy))]
+    pub(crate) mesh3d_program: u32,
+    /// Instanced 3D mesh vertex array object handle.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vao: u32,
+    /// Static 3D mesh vertex buffer handle.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_vbo: u32,
+    /// Allocated byte capacity of `mesh3d_vert_vbo`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_cap: usize,
+    /// Uploaded mesh vertex buffer revision.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vert_rev: u64,
+    /// Streaming 3D instance buffer handle.
+    #[get(type(copy))]
+    pub(crate) mesh3d_inst_vbo: u32,
+    /// Allocated byte capacity of `mesh3d_inst_vbo`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_inst_cap: usize,
+    /// Cached 3D mesh uniform `u_view_proj`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_vp_loc: i32,
+    /// Cached 3D mesh uniform `u_camera_pos`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_cam_loc: i32,
+    /// Cached 3D mesh uniform `u_sun_dir_fog`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_sun_fog_loc: i32,
+    /// Cached 3D mesh uniform `u_sun_color_ambient`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_sun_col_loc: i32,
+    /// Cached 3D mesh uniform `u_sky_horizon_tod`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_hor_loc: i32,
+    /// Cached 3D mesh uniform `u_sky_zenith_aspect`.
+    #[get(type(copy))]
+    pub(crate) mesh3d_zen_loc: i32,
 }
 
 /// Live dynamic EGL + GLES3 instanced uber-shader presentation surface over Wayland (`wl_egl_window`) or X11 (`Window`).
@@ -414,6 +569,24 @@ pub(crate) struct LinuxEglGlesSurface {
     /// True when backed by `wl_egl_window`; false when backed by X11 `Window`.
     #[get(type(copy))]
     pub(crate) is_wayland: bool,
+    /// Maximum supported GLES3 texture dimension queried via `GL_MAX_TEXTURE_SIZE`.
+    #[get(type(copy))]
+    pub(crate) max_tex_dim: u32,
+    /// Lazily initialized offscreen GLES3 scene pass pipeline (`OceanFluid` + `World3d`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scene: Option<LinuxEglScenePipeline>,
+    /// Reusable flat primitive staging buffer avoiding per-frame allocations on direct submission.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scratch_prims: Vec<GpuPrimitiveInstance>,
+    /// Reusable draw-range metadata buffer paired with `scratch_prims`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) scratch_ranges: Vec<(usize, usize, Rect, [f32; 2])>,
     /// Heap-stable atomic VSync latch cleared by `wl_surface.frame` callback on Wayland.
     #[get(skip)]
     #[get_mut(skip)]

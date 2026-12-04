@@ -474,7 +474,7 @@ impl AdaptiveFrameGovernor {
     #[must_use]
     pub fn for_target_hz(target_hz: f32) -> Self {
         let clamped_hz: f32 = if target_hz.is_finite() {
-            target_hz.clamp(30.0, 1000.0)
+            target_hz.max(30.0)
         } else {
             60.0
         };
@@ -554,7 +554,7 @@ impl AdaptiveFrameGovernor {
         } else {
             16.67
         };
-        let target_hz: f32 = self.get_target_hz().clamp(30.0, 1000.0);
+        let target_hz: f32 = self.get_target_hz().max(30.0);
         let budget_ms: f32 = 1000.0 / target_hz;
         let frames: u64 = self.get_total_frames();
         let next_ema: f32 = if frames == 0 {

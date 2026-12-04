@@ -85,4 +85,7 @@ pub struct QuickAppPlatform {
     /// When `true`, `present_framebuffer` retains a cloned RGBA snapshot for host readback or tests; disabled by default for zero-clone production rendering.
     #[get(type(copy))]
     pub(crate) capture_last_frame: bool,
+    /// Uncapped host display refresh rate in Hertz reported by the QuickApp runtime.
+    #[get(type(copy))]
+    pub(crate) refresh_rate_hz: f32,
 }

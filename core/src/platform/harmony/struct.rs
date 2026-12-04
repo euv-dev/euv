@@ -317,7 +317,7 @@ pub struct HarmonyDeviceProfile {
     /// Display density scaling `vp -> px`.
     #[get(type(copy))]
     pub(crate) density: f32,
-    /// Preferred hardware refresh rate in Hertz (`60.0` / `90.0` / `120.0`).
+    /// Uncapped hardware display refresh rate in Hertz reported by `OH_NativeVSync` or the device profile.
     #[get(type(copy))]
     pub(crate) refresh_rate_hz: f32,
     /// Preferred native graphics API (`Vulkan`, `OpenGlEs3`, or `SoftwareBuffer`).

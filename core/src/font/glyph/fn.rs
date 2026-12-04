@@ -8,17 +8,24 @@ use super::*;
 #[must_use]
 pub(crate) const fn build_ascii_advance_lut() -> [f32; 128] {
     let mut table: [f32; 128] = [PROPORTIONAL_ADVANCE_RATIO; 128];
-    let groups: [(&[u8], f32); 10] = [
-        (b"ilj!.,:;'", 0.29),
-        (b"Ifrt()[]/", 0.37),
-        (b"-\"", 0.40),
-        (b"*", 0.42),
-        (b"JLsczvx", 0.52),
-        (b"mw", 0.84),
-        (b"MW", 0.90),
-        (b"OQGDHNUABCKRVXY", 0.72),
-        (b"EFPSTZ", 0.64),
-        (b"0123456789", 0.58),
+    let groups: [(&[u8], f32); 17] = [
+        (b"ijl|", 0.26),
+        (b"I ", 0.27),
+        (b"'.,:;!", 0.29),
+        (b"/\\", 0.30),
+        (b"ft", 0.36),
+        (b"r()[]{}", 0.38),
+        (b"1*-\"", 0.46),
+        (b"`?sxJzvky", 0.53),
+        (b"acLeF", 0.56),
+        (b"gpqbd", 0.60),
+        (b"023456789#$+<=>^~TPS", 0.63),
+        (b"RYBKZAVX", 0.66),
+        (b"&CDUHNG", 0.73),
+        (b"OQw", 0.77),
+        (b"mM", 0.86),
+        (b"@%", 0.92),
+        (b"W", 0.96),
     ];
     let mut g_idx: usize = 0;
     while g_idx < groups.len() {
@@ -30,9 +37,28 @@ pub(crate) const fn build_ascii_advance_lut() -> [f32; 128] {
         }
         g_idx += 1;
     }
-    table[0x7C] = 0.29;
-    table[b' ' as usize] = 0.30;
     table
+}
+
+/// Resolves the deterministic proportional bold width multiplier matching native glyph rasterization.
+///
+/// # Arguments
+///
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `f32` - Width multiplier (`1.0` for monospace or non-bold weights, `BOLD_PROPORTIONAL_FACTOR` for bold proportional weights).
+#[inline(always)]
+#[must_use]
+pub fn text_bold_advance_factor(style: TextStyle) -> f32 {
+    if style.get_family() == FontFamily::Monospace {
+        1.0
+    } else if style.get_weight().is_bold() {
+        BOLD_PROPORTIONAL_FACTOR
+    } else {
+        1.0
+    }
 }
 
 /// Looks up the raw 5x7 bitmap rows for a Unicode character.
@@ -73,29 +99,29 @@ pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
         return 0.0;
     }
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
-    let bold_factor: f32 = if is_mono {
-        1.0
-    } else if style.get_weight().is_bold() {
-        1.08
-    } else if matches!(style.get_weight(), FontWeight::Medium) {
-        1.03
-    } else {
-        1.0
-    };
-    let base_ratio: f32 = if code < 128 {
-        if is_mono {
+    let bold_factor: f32 = text_bold_advance_factor(style);
+    if code < 128 {
+        let ratio: f32 = if is_mono {
             MONOSPACE_ADVANCE_RATIO
         } else {
             ASCII_ADVANCE_LUT[code as usize]
-        }
-    } else if is_wide_unicode(ch) {
-        1.10
-    } else if is_mono {
+        };
+        return style.get_font_size() * ratio * bold_factor + style.get_letter_spacing();
+    }
+    if is_wide_unicode(ch) {
+        let wide_ratio: f32 = if is_emoji_unicode(ch) {
+            WIDE_EMOJI_ADVANCE_RATIO
+        } else {
+            WIDE_CJK_ADVANCE_RATIO
+        };
+        return style.get_font_size() * wide_ratio + style.get_letter_spacing();
+    }
+    let ratio: f32 = if is_mono {
         MONOSPACE_ADVANCE_RATIO
     } else {
-        0.85
+        NON_ASCII_ADVANCE_RATIO
     };
-    style.get_font_size() * base_ratio * bold_factor + style.get_letter_spacing()
+    style.get_font_size() * ratio * bold_factor + style.get_letter_spacing()
 }
 
 /// Applies optional horizontal bold stroke dilation to a 5-bit glyph bitmap row mask.
@@ -402,7 +428,7 @@ pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         });
     let target_adv: f32 = measure_char_advance(key.get_codepoint(), prop_style);
     let out_h: u32 = (size_px * 0.86).round().max(7.0) as u32;
-    let advance: u32 = target_adv.ceil().max(4.0) as u32;
+    let advance: u32 = target_adv.round().max(3.0) as u32;
     let out_w: u32 = (target_adv * 0.86).round().max(3.0).min(advance as f32) as u32;
     let rows: [u8; BITMAP_GLYPH_HEIGHT] = glyph_bitmap_rows(key.get_codepoint());
     let out_w_usize: usize = out_w as usize;
