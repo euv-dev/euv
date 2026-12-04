@@ -55,6 +55,8 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) mesh3d_inst_vbo: WebGlBuffer,
     /// Allocated byte capacity of `mesh3d_inst_vbo`.
     pub(crate) mesh3d_inst_cap: usize,
+    /// Cached byte offset bound on instanced attribute slots `3..9` of `mesh3d_vao`.
+    pub(crate) mesh3d_inst_base_off: i32,
     /// Offscreen scene FBO rendering color + depth before UI compositing.
     pub(crate) scene_fbo: WebGlFramebuffer,
     /// Offscreen RGBA8 color texture attached to `scene_fbo` and bound on UI `TEXTURE3`.
@@ -78,6 +80,8 @@ pub(crate) struct WebGl2TileCanvas {
     pub(crate) gl2: WebGl2RenderingContext,
     /// Compiled instanced uber-shader pipeline for this tile canvas.
     pub(crate) instanced: WebGl2InstancedPipeline,
+    /// Last applied tile CSS geometry `(phys_x, phys_y, tile_w, tile_h, req_w, req_h)` avoiding per-frame DOM `style` attribute writes.
+    pub(crate) last_style_geom: (u32, u32, u32, u32, u32, u32),
 }
 
 /// Compiled WebGL2 64-byte instanced uber-shader pipeline drawing all `PrimKind` variants via `draw_arrays_instanced` with persistent glyph and image atlases.
@@ -450,6 +454,11 @@ pub struct WebWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) tiled_canvases: Vec<WebGl2TileCanvas>,
+    /// Last applied DOM `data-euv-tiled` grid `(columns, rows)` (`(0, 0)` unset, `(1, 1)` single-canvas untiled).
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    #[get_mut(skip)]
+    pub(crate) active_tile_grid: (u32, u32),
     /// Latest full R8 glyph atlas snapshot cached for seeding newly created tiled or returning main WebGL2 contexts.
     #[debug(skip)]
     #[get(skip)]

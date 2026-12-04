@@ -1229,3 +1229,287 @@ fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
         "docs desktop sidebar bottom gap {bottom_gap:.1}px must match SIDEBAR_BOTTOM_SPACER_PX ({SIDEBAR_BOTTOM_SPACER_PX:.1}px)"
     );
 }
+
+#[test]
+fn docs_pc_persistent_navbar_sticky_toc_and_ultrawide_centered_layout() {
+    let long_para: String = "Uncapped GPU layout verification paragraph covering persistent desktop top navigation, sticky right table of contents clearance, and balanced ultrawide centering. ".repeat(14);
+    let article_md: String = format!(
+        "---\ntitle: Ultrawide Layout Spec\norder: 1\n---\n## Overview\n\n{long_para}\n\n{long_para}\n\n## Architecture\n\n{long_para}\n\n{long_para}\n\n## Rendering\n\n{long_para}\n\n{long_para}\n\n## Verification\n\n{long_para}\n\n{long_para}\n"
+    );
+    let home_page: DocPage =
+        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome.\n");
+    let article_page: DocPage = parse_markdown_page("/guide/layout", "Guide", &article_md);
+    let site: DocSite = DocSite::new(
+        "Euv Docs".to_string(),
+        "Docs".to_string(),
+        vec![home_page, article_page],
+    );
+    let viewports: [(u32, u32); 4] = [(1440, 800), (1920, 1080), (2560, 1440), (3840, 2160)];
+    for &(vp_w, vp_h) in viewports.iter() {
+        reset_reactive_runtime();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        clear_provided_theme();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let state: DocsViewerState = DocsViewerState::new(
+            site.clone(),
+            Signal::new("/guide/layout".to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(WindowConfig::default().set_size(vp_w, vp_h).clone());
+        let mut app: App = App::headless(config_spec).expect("headless pc layout app");
+        let state_mount: DocsViewerState = state.clone();
+        let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&state_mount));
+        let _: FrameStats = app.step_frame().expect("frame 1");
+        state.sync_post_layout_positions(app.get_scene());
+        let _: FrameStats = app.step_frame().expect("frame 2");
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(vp_w as f32 * 0.5, vp_h as f32 * 0.5),
+        ));
+        for _ in 0..16 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 180.0)));
+            let _: FrameStats = app.step_frame().expect("scroll frame");
+        }
+        let (
+            search_btn_bounds,
+            toc_bounds_opt,
+            wide_row_bounds_opt,
+            prose_bounds_opt,
+            outlet_bounds,
+        ): (Option<Rect>, Option<Rect>, Option<Rect>, Option<Rect>, Rect) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut search_rect: Option<Rect> = None;
+                    let mut toc_rect: Option<Rect> = None;
+                    let mut wide_row_rect: Option<Rect> = None;
+                    let mut prose_rect: Option<Rect> = None;
+                    let outlet_rect: Rect = tree
+                        .node_screen_bounds(state.get_outlet_root().get())
+                        .unwrap_or_default();
+                    let mut stack: Vec<NodeId> = vec![root_id];
+                    while let Some(nid) = stack.pop() {
+                        let Some(node) = tree.get_node(nid) else {
+                            continue;
+                        };
+                        if let Some(a11y) = node.a11y_props_ref()
+                            && a11y.get_label() == BTN_SEARCH_A11Y
+                            && tree.is_node_visible(nid)
+                            && let Some(btn_r) = tree.node_screen_bounds(nid)
+                            && btn_r.get_width() > 8.0
+                        {
+                            search_rect = Some(btn_r);
+                        }
+                        let ty: f32 = node
+                            .style_ref()
+                            .get_paint()
+                            .get_transform()
+                            .get_translate_y();
+                        let w_val: f32 = node.get_layout_box().get_bounds().get_width();
+                        if (w_val - DOCS_RIGHT_TOC_WIDTH).abs() <= 2.0
+                            && ty > 50.0
+                            && let Some(sb) = tree.node_screen_bounds(nid)
+                        {
+                            toc_rect = Some(sb);
+                            if let Some(parent_id) = node.parent_id()
+                                && let Some(parent_sb) = tree.node_screen_bounds(parent_id)
+                            {
+                                wide_row_rect = Some(parent_sb);
+                                if let Some(article_id) = tree.children_iter(parent_id).next() {
+                                    prose_rect = tree.node_screen_bounds(article_id);
+                                }
+                            }
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                    (
+                        search_rect,
+                        toc_rect,
+                        wide_row_rect,
+                        prose_rect,
+                        outlet_rect,
+                    )
+                },
+                (None, None, None, None, Rect::default()),
+            );
+        let nav_btn: Rect =
+            search_btn_bounds.expect("desktop topbar search trigger must remain visible");
+        assert!(
+            nav_btn.get_y() >= 0.0 && nav_btn.bottom() <= SHELL_DESKTOP_HEADER_HEIGHT + 2.0,
+            "PC navbar at {vp_w}x{vp_h} must stay persistently pinned at top after scroll, search button={nav_btn:?}"
+        );
+        let toc_rect: Rect = toc_bounds_opt.expect("sticky right TOC must be pinned during scroll");
+        let min_toc_top: f32 = SHELL_DESKTOP_HEADER_HEIGHT + DOCS_STICKY_TOC_TOP_GAP - 2.0;
+        assert!(
+            toc_rect.get_y() >= min_toc_top && toc_rect.bottom() <= vp_h as f32 + 2.0,
+            "PC sticky TOC at {vp_w}x{vp_h} must stay below navbar (>= {min_toc_top:.1}) and inside viewport, got {toc_rect:?}"
+        );
+        if vp_w >= 1920 {
+            let wide_row: Rect = wide_row_bounds_opt.expect("wide article row bounds");
+            let prose_col: Rect = prose_bounds_opt.expect("article prose column bounds");
+            assert!(
+                wide_row.get_width() <= DOCS_WIDE_CONTENT_MAX_WIDTH + 2.0,
+                "wide/ultrawide article+TOC row width ({:.1}) at {vp_w}x{vp_h} must cap at DOCS_WIDE_CONTENT_MAX_WIDTH ({DOCS_WIDE_CONTENT_MAX_WIDTH:.1})",
+                wide_row.get_width()
+            );
+            assert!(
+                prose_col.get_width() <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0,
+                "wide/ultrawide prose column width ({:.1}) at {vp_w}x{vp_h} must cap at DOCS_ARTICLE_PROSE_MAX_WIDTH ({DOCS_ARTICLE_PROSE_MAX_WIDTH:.1})",
+                prose_col.get_width()
+            );
+            let left_gutter: f32 = wide_row.get_x() - outlet_bounds.get_x();
+            let right_gutter: f32 = (outlet_bounds.get_x() + outlet_bounds.get_width())
+                - (wide_row.get_x() + wide_row.get_width());
+            assert!(
+                left_gutter > 100.0
+                    && right_gutter > 100.0
+                    && (left_gutter - right_gutter).abs() <= 4.0,
+                "wide/ultrawide content at {vp_w}x{vp_h} must center symmetrically in outlet: left={left_gutter:.1}, right={right_gutter:.1}, row={wide_row:?}, outlet={outlet_bounds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn docs_static_html_generator_pc_layout_sticky_toc_logo_and_unified_link_hover() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|delta_val: Duration| delta_val.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv-docs-static-pc-src-{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv-docs-static-pc-out-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&src_dir);
+    let _: io::Result<()> = fs::write(
+        src_dir.join("README.md"),
+        "---\ntitle: Static PC Layout\n---\n## Unified Links\n\nRead [完整超链接统一高亮测试](https://example.com/unified) and ==连续高亮标记== today.\n\n## Sticky TOC\n\nSection body.\n",
+    );
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default())
+            .expect("build static docs");
+    let html: String = fs::read_to_string(out_dir.join("index.html")).expect("read index html");
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(html.contains(".topbar{position:sticky;top:0;"));
+    assert!(html.contains(".brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:4px 8px;"));
+    assert!(html.contains(".brand:hover{background:var(--muted);"));
+    assert!(html.contains(".shell{max-width:1440px;margin:0 auto;display:grid;"));
+    assert!(html.contains(
+        ".content{min-width:0;padding:28px 36px 56px;max-width:840px;width:100%;margin:0 auto;"
+    ));
+    assert!(html.contains(".toc{align-self:start;position:sticky;top:72px;max-height:calc(100vh - 88px);overflow-y:auto;"));
+    assert!(html.contains(".content a:not(.anchor):not(.pager-card):hover{background:color-mix(in srgb,var(--link) 12%,transparent);text-decoration:underline}"));
+    assert!(html.contains("<a href=\"https://example.com/unified\" target=\"_blank\" rel=\"noopener noreferrer\">完整超链接统一高亮测试</a>"));
+    assert!(html.contains("<mark>连续高亮标记</mark>"));
+}
+
+#[test]
+fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
+    reset_reactive_runtime();
+    let mut site: DocSite = DocSite::new("vshengbro".to_string(), "docs".to_string(), Vec::new());
+    site.set_footer("MIT 许可".to_string());
+    let icp: DocFooterItem = DocFooterItem::new(
+        "皖ICP备2026006804号".to_string(),
+        "https://beian.miit.gov.cn/".to_string(),
+        String::new(),
+        String::new(),
+    );
+    site.set_footer_items(vec![icp]);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
+    let mut app: App = App::headless(config_spec).expect("headless footer hover app");
+    let footer_root: NodeId = app.mount(move || mount_docs_footer(&site, tokens));
+    let _: FrameStats = app.step_frame().expect("initial footer frame");
+    let (link_node, link_bounds): (NodeId, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![footer_root];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_role() == A11yRole::Link
+                        && a11y.get_label().contains("皖ICP备2026006804号")
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                    {
+                        return (nid, bounds);
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            (NodeId::default(), Rect::default())
+        },
+        (NodeId::default(), Rect::default()),
+    );
+    assert_ne!(link_node, NodeId::default());
+    assert!(link_bounds.get_width() > 60.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    let rest_alpha: u8 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(link_node)
+                .and_then(|node_entry: &SceneNode| {
+                    node_entry.style_ref().get_paint().background_color()
+                })
+                .map(|color_val: Color| color_val.get_alpha())
+                .unwrap_or(0)
+        },
+        255,
+    );
+    assert_eq!(
+        rest_alpha, 0,
+        "footer link must have transparent background at rest"
+    );
+    for frac in [0.22_f32, 0.78_f32] {
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(
+                link_bounds.get_x() + link_bounds.get_width() * frac,
+                link_bounds.get_y() + link_bounds.get_height() * 0.5,
+            ),
+        ));
+        let _: FrameStats = app.step_frame().expect("hover footer frame");
+        let (hov_alpha, hov_bounds): (u8, Rect) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let alpha_val: u8 = tree
+                    .get_node(link_node)
+                    .and_then(|node_entry: &SceneNode| {
+                        node_entry.style_ref().get_paint().background_color()
+                    })
+                    .map(|color_val: Color| color_val.get_alpha())
+                    .unwrap_or(0);
+                let rect_val: Rect = tree.node_screen_bounds(link_node).unwrap_or_default();
+                (alpha_val, rect_val)
+            },
+            (0, Rect::default()),
+        );
+        assert!(
+            hov_alpha > 0,
+            "hovering footer link at frac={frac} must highlight the whole link container uniformly"
+        );
+        assert!(
+            (hov_bounds.get_width() - link_bounds.get_width()).abs() <= 0.5,
+            "hovering footer link must apply background across entire link width without layout shift"
+        );
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(10.0, 10.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("leave footer frame");
+    let leave_alpha: u8 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(link_node)
+                .and_then(|node_entry: &SceneNode| {
+                    node_entry.style_ref().get_paint().background_color()
+                })
+                .map(|color_val: Color| color_val.get_alpha())
+                .unwrap_or(0)
+        },
+        255,
+    );
+    assert_eq!(
+        leave_alpha, 0,
+        "moving pointer off footer link must clear hover background"
+    );
+}

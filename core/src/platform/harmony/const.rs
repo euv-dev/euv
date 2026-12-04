@@ -265,8 +265,8 @@ pub(crate) const HARMONY_DEFAULT_ROUTE: &str = "/";
 /// Default HarmonyOS XComponent surface identifier.
 pub(crate) const HARMONY_DEFAULT_XCOMPONENT_ID: &str = "euv_xcomponent";
 
-/// Minimum valid VSync frame interval in nanoseconds (`1 ms` / `1000 Hz`).
-pub(crate) const HARMONY_VSYNC_MIN_PERIOD_NS: i64 = 1_000_000;
+/// Minimum valid VSync frame interval in nanoseconds (`100 us` duplicate-timestamp floor; no artificial Hz ceiling).
+pub(crate) const HARMONY_VSYNC_MIN_PERIOD_NS: i64 = 100_000;
 
 /// Maximum valid VSync frame interval in nanoseconds (`100 ms` / `10 Hz`).
 pub(crate) const HARMONY_VSYNC_MAX_PERIOD_NS: i64 = 100_000_000;

@@ -1,16 +1,16 @@
 mod host_config;
 
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
+
 use euv::{
-    AdaptiveUploadPlan, App, DamageRegion, DeviceMotionSample, DirectGpuBatchRange,
-    DirectGpuFrameBatch, DisplayList, GpuPrimitiveInstance, ImeEvent, IosPresentTelemetry, KeyCode,
-    KeyEvent, MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MSL_UI_SHADER, MemoryPressure,
+    AdaptiveUploadPlan, App, Color, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
+    Framebuffer, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GraphicsBackend, ImeEvent,
+    IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
-    MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, PlatformKind,
-    PointerEvent, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
-    compile_display_list_direct_gpu_batch, damage_region_to_pixel_dirty_rects,
-    ios_is_simulator_target, is_frame_needed, register_frame_wakeup, register_native_action_bridge,
-    reset_reactive_runtime, select_adaptive_upload_plan,
+    MobileUploadStrategy, Modifiers, NativeGpuDriver, NetworkStatus, PixelDirtyRect, PlatformKind,
+    PointerEvent, PresentOutcome, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent,
+    WindowId, damage_region_to_pixel_dirty_rects, ios_is_simulator_target, register_frame_wakeup,
+    register_native_action_bridge, reset_reactive_runtime, select_adaptive_upload_plan,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -42,82 +42,19 @@ fn ios_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     unsafe { euv_ios_invoke_native_action(c_kind.as_ptr(), c_a1.as_ptr(), c_a2.as_ptr()) != 0 }
 }
 
-#[repr(C)]
-pub struct EuvIosDirectFrameDesc {
-    pub viewport_w: u32,
-    pub viewport_h: u32,
-    pub clear_rgba: [f32; 4],
-    pub primitives_ptr: *const GpuPrimitiveInstance,
-    pub primitives_len: usize,
-    pub ranges_ptr: *const DirectGpuBatchRange,
-    pub ranges_len: usize,
-    pub glyph_r8_ptr: *const u8,
-    pub glyph_r8_w: u32,
-    pub glyph_r8_h: u32,
-    pub glyph_r8_rev: u64,
-    pub glyph_r8_dirty_y: u32,
-    pub glyph_r8_dirty_h: u32,
-    pub image_rgba8_ptr: *const u8,
-    pub image_rgba8_w: u32,
-    pub image_rgba8_h: u32,
-    pub image_rgba8_rev: u64,
-    pub image_rgba8_dirty_y: u32,
-    pub image_rgba8_dirty_h: u32,
-    pub upload_bytes: u64,
+fn normalize_ios_refresh_hz(refresh_hz: f32) -> f32 {
+    if refresh_hz.is_finite() && refresh_hz >= MIN_REFRESH_RATE_HZ {
+        refresh_hz
+    } else {
+        60.0
+    }
 }
 
-fn compute_dirty_row_span(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    bytes_per_pixel: usize,
-    cached_w: &mut u32,
-    cached_h: &mut u32,
-    row_hashes: &mut Vec<u64>,
-) -> (u32, u32) {
-    if width == 0 || height == 0 {
-        return (0, 0);
-    }
-    let row_bytes: usize = (width as usize).saturating_mul(bytes_per_pixel);
-    if pixels.len() < row_bytes.saturating_mul(height as usize) {
-        return (0, 0);
-    }
-    let resized: bool = *cached_w != width || *cached_h != height || row_hashes.len() != (height as usize);
-    if resized {
-        *cached_w = width;
-        *cached_h = height;
-        row_hashes.clear();
-        row_hashes.resize(height as usize, 0);
-    }
-    let mut first_dirty: Option<u32> = None;
-    let mut last_dirty: u32 = 0;
-    for row in 0..(height as usize) {
-        let start: usize = row * row_bytes;
-        let slice: &[u8] = &pixels[start..start + row_bytes];
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325u64;
-        for chunk in slice.chunks_exact(8) {
-            let word: u64 = u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            hash = (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3u64);
-        }
-        for &byte in slice.chunks_exact(8).remainder() {
-            hash = (hash ^ (byte as u64)).wrapping_mul(0x0000_0100_0000_01b3u64);
-        }
-        if resized || row_hashes[row] != hash {
-            row_hashes[row] = hash;
-            if first_dirty.is_none() {
-                first_dirty = Some(row as u32);
-            }
-            last_dirty = row as u32;
-        }
-    }
-    if resized {
-        return (0, height);
-    }
-    match first_dirty {
-        Some(y0) => (y0, last_dirty.saturating_sub(y0).saturating_add(1)),
-        None => (0, 0),
+fn normalize_ios_dt(dt: f32) -> f32 {
+    if dt.is_finite() && dt > 0.0 {
+        dt.clamp(0.0001, 0.05)
+    } else {
+        1.0 / 60.0
     }
 }
 
@@ -127,20 +64,21 @@ pub struct EuvIosHandle {
     wid: WindowId,
     width: u32,
     height: u32,
-    font_provider: NativeSystemFont,
-    direct_batch: DirectGpuFrameBatch,
-    upload_plan: AdaptiveUploadPlan,
-    uploaded_glyph_revision: u64,
-    glyph_atlas_w: u32,
-    glyph_atlas_h: u32,
-    glyph_row_hashes: Vec<u64>,
+    scale: f32,
+    metal_layer: usize,
+    metal_driver: Option<NativeGpuDriver>,
+    uploaded_glyph_dims: (u32, u32),
+    uploaded_glyph_count: usize,
+    uploaded_glyph_cursor_x: u32,
+    uploaded_glyph_cursor_y: u32,
+    uploaded_glyph_shelf_h: u32,
+    uploaded_image_dims: (u32, u32),
     uploaded_image_revision: u64,
-    image_atlas_w: u32,
-    image_atlas_h: u32,
-    image_row_hashes: Vec<u64>,
+    uploaded_image_count: usize,
+    uploaded_image_cursor_y: u32,
+    upload_plan: AdaptiveUploadPlan,
     present_telemetry: IosPresentTelemetry,
     failover: MobileFailoverController,
-    msl_ui_shader_cstr: CString,
 }
 
 #[unsafe(no_mangle)]
@@ -168,11 +106,7 @@ pub extern "C" fn euv_ios_create(
     else {
         return std::ptr::null_mut();
     };
-    let font_provider: NativeSystemFont = NativeSystemFont::system();
-    app.get_mut_renderer()
-        .get_mut_software()
-        .set_font_provider(font_provider.clone());
-    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+    let hz: f32 = normalize_ios_refresh_hz(refresh_hz);
     app.update_display_refresh_rate_hz(hz);
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200);
@@ -188,38 +122,38 @@ pub extern "C" fn euv_ios_create(
             safe_left.max(0.0),
         ),
     ));
-    let preferred_path: MobilePresentPath = if host_config::HOST_RENDER_MODE == RenderMode::Software {
+    let preferred_path: MobilePresentPath = if host_config::HOST_RENDER_MODE == RenderMode::Software
+    {
         MobilePresentPath::Software
     } else {
         MobilePresentPath::GpuDirect
     };
     let is_sim: bool = ios_is_simulator_target();
-    let msl_ui_shader_cstr: CString =
-        CString::new(MSL_UI_SHADER).unwrap_or_else(|_| CString::new("").unwrap());
-    let handle = Box::new(EuvIosHandle {
+    let handle: Box<EuvIosHandle> = Box::new(EuvIosHandle {
         app,
         _state: state,
         wid,
         width: 0,
         height: 0,
-        font_provider,
-        direct_batch: DirectGpuFrameBatch::default(),
-        upload_plan: AdaptiveUploadPlan::default(),
-        uploaded_glyph_revision: 0,
-        glyph_atlas_w: 0,
-        glyph_atlas_h: 0,
-        glyph_row_hashes: Vec::new(),
+        scale: s,
+        metal_layer: 0,
+        metal_driver: None,
+        uploaded_glyph_dims: (0, 0),
+        uploaded_glyph_count: 0,
+        uploaded_glyph_cursor_x: 0,
+        uploaded_glyph_cursor_y: 0,
+        uploaded_glyph_shelf_h: 0,
+        uploaded_image_dims: (0, 0),
         uploaded_image_revision: 0,
-        image_atlas_w: 0,
-        image_atlas_h: 0,
-        image_row_hashes: Vec::new(),
+        uploaded_image_count: 0,
+        uploaded_image_cursor_y: 0,
+        upload_plan: AdaptiveUploadPlan::default(),
         present_telemetry: IosPresentTelemetry::for_host(preferred_path, hz, is_sim),
         failover: MobileFailoverController::for_preferred(
             preferred_path,
             preferred_path == MobilePresentPath::GpuDirect,
             preferred_path != MobilePresentPath::Software,
         ),
-        msl_ui_shader_cstr,
     });
     Box::into_raw(handle)
 }
@@ -250,7 +184,41 @@ pub unsafe extern "C" fn euv_ios_update_refresh_rate(handle: *mut EuvIosHandle, 
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     h.app
-        .update_display_refresh_rate_hz(refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+        .update_display_refresh_rate_hz(normalize_ios_refresh_hz(refresh_hz));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_attach_metal_layer(
+    handle: *mut EuvIosHandle,
+    metal_layer: *mut c_void,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let layer_ptr: usize = metal_layer as usize;
+    h.metal_layer = layer_ptr;
+    h.uploaded_glyph_dims = (0, 0);
+    h.uploaded_glyph_count = 0;
+    h.uploaded_glyph_cursor_x = 0;
+    h.uploaded_glyph_cursor_y = 0;
+    h.uploaded_glyph_shelf_h = 0;
+    h.uploaded_image_dims = (0, 0);
+    h.uploaded_image_revision = 0;
+    h.uploaded_image_count = 0;
+    h.uploaded_image_cursor_y = 0;
+    if layer_ptr == 0 || host_config::HOST_RENDER_MODE == RenderMode::Software {
+        h.metal_driver = None;
+        return 0;
+    }
+    let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    if drv.get_device_handle() == 0 || drv.get_pipeline_handle() == 0 {
+        h.metal_driver = None;
+        return 0;
+    }
+    drv.attach_metal_layer(layer_ptr);
+    h.metal_driver = Some(drv);
+    1
 }
 
 #[unsafe(no_mangle)]
@@ -439,6 +407,7 @@ pub unsafe extern "C" fn euv_ios_resize(
     let pw: u32 = phys_width.max(200);
     let ph: u32 = phys_height.max(200);
     let s: f32 = scale.clamp(0.25, 16.0);
+    h.scale = s;
     h.app.set_exact_physical_viewport(pw, ph, s);
 }
 
@@ -589,15 +558,14 @@ pub unsafe extern "C" fn euv_ios_step(
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    let Ok(stats) = h
-        .app
-        .step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
-    else {
+    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
     let prev_w: u32 = h.width;
     let prev_h: u32 = h.height;
-    let changed: bool = stats.get_pixels_shaded() > 0 || prev_w == 0;
+    let skipped: bool = stats.present_outcome() == PresentOutcome::SkippedNoDamage
+        || (stats.get_pixels_shaded() == 0 && stats.get_draw_batches() == 0);
+    let changed: bool = !skipped || prev_w == 0;
     let mut dx: u32 = 0;
     let mut dy: u32 = 0;
     let mut dw: u32 = 0;
@@ -613,7 +581,7 @@ pub unsafe extern "C" fn euv_ios_step(
         dw = w;
         dh = ht;
         if prev_w == w && prev_h == ht {
-            let dmg = h.app.last_frame_damage();
+            let dmg: DamageRegion = h.app.last_frame_damage();
             if !dmg.get_full_damage()
                 && let Some(r) = dmg.resolve(w, ht)
             {
@@ -654,15 +622,6 @@ pub unsafe extern "C" fn euv_ios_step(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn euv_ios_msl_ui_shader_source(handle: *mut EuvIosHandle) -> *const c_char {
-    if handle.is_null() {
-        return std::ptr::null();
-    }
-    let h: &EuvIosHandle = unsafe { &*handle };
-    h.msl_ui_shader_cstr.as_ptr()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ios_configure_metal_capabilities(
     handle: *mut EuvIosHandle,
     direct_gpu_ready: i32,
@@ -677,9 +636,13 @@ pub unsafe extern "C" fn euv_ios_configure_metal_capabilities(
     } else {
         MobilePresentPath::GpuDirect
     };
+    let driver_ready: bool = direct_gpu_ready != 0
+        && h.metal_driver.is_some()
+        && h.metal_layer != 0
+        && preferred == MobilePresentPath::GpuDirect;
     h.failover = MobileFailoverController::for_preferred(
         preferred,
-        direct_gpu_ready != 0 && preferred == MobilePresentPath::GpuDirect,
+        driver_ready,
         upload_ready != 0 && preferred != MobilePresentPath::Software,
     );
     h.failover.set_surface_valid(true);
@@ -690,11 +653,13 @@ pub unsafe extern "C" fn euv_ios_configure_metal_capabilities(
     h.present_telemetry
         .get_mut_base()
         .set_cpu_mirror_active(!use_direct);
-    h.present_telemetry.get_mut_base().set_upload_strategy(if use_direct {
-        MobileUploadStrategy::DirectGpu
-    } else {
-        MobileUploadStrategy::FullFrame
-    });
+    h.present_telemetry
+        .get_mut_base()
+        .set_upload_strategy(if use_direct {
+            MobileUploadStrategy::DirectGpu
+        } else {
+            MobileUploadStrategy::FullFrame
+        });
     active as i32
 }
 
@@ -751,7 +716,7 @@ pub unsafe extern "C" fn euv_ios_handle_metal_fault(
             .get_mut_renderer()
             .set_direct_gpu_present(next_path == MobilePresentPath::GpuDirect);
         if next_path != MobilePresentPath::GpuDirect {
-            let _ = h
+            let _: &Framebuffer = h
                 .app
                 .get_mut_renderer()
                 .capture_reference_framebuffer(DamageRegion::full());
@@ -775,7 +740,11 @@ pub unsafe extern "C" fn euv_ios_cpu_mirror_active(handle: *mut EuvIosHandle) ->
         return 1;
     }
     let h: &EuvIosHandle = unsafe { &*handle };
-    if h.present_telemetry.get_base().get_cpu_mirror_active() { 1 } else { 0 }
+    if h.present_telemetry.get_base().get_cpu_mirror_active() {
+        1
+    } else {
+        0
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -814,12 +783,7 @@ pub unsafe extern "C" fn euv_ios_needs_frame(handle: *mut EuvIosHandle) -> i32 {
     if !h.app.get_running() {
         return 0;
     }
-    if h.width == 0
-        || h.height == 0
-        || h.app.has_active_animations()
-        || is_frame_needed()
-        || !h.app.is_idle()
-    {
+    if h.width == 0 || h.height == 0 || h.app.has_pending_work() || !h.app.is_idle() {
         1
     } else {
         0
@@ -831,147 +795,262 @@ pub unsafe extern "C" fn euv_ios_step_direct_gpu(
     handle: *mut EuvIosHandle,
     dt: f32,
     force: i32,
-    out_desc: *mut EuvIosDirectFrameDesc,
+    out_w: *mut u32,
+    out_h: *mut u32,
 ) -> i32 {
-    if handle.is_null() || out_desc.is_null() {
+    if handle.is_null() {
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    if h.failover.get_active_path() != MobilePresentPath::GpuDirect {
+    if h.failover.get_active_path() != MobilePresentPath::GpuDirect || h.metal_layer == 0 {
         return 0;
     }
-    h.app.get_mut_renderer().set_direct_gpu_present(true);
-    let Ok(stats) = h
-        .app
-        .step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
-    else {
+    if h.metal_driver.is_none() {
+        return -1;
+    }
+    if !h.app.get_renderer().get_config().get_direct_gpu_present() {
+        h.app.get_mut_renderer().set_direct_gpu_present(true);
+    }
+    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
-    let changed: bool =
-        stats.get_pixels_shaded() > 0 || stats.get_draw_commands() > 0 || h.width == 0 || force != 0;
-    if !changed {
+    let skipped: bool = stats.present_outcome() == PresentOutcome::SkippedNoDamage
+        || (stats.get_pixels_shaded() == 0 && stats.get_draw_batches() == 0);
+    if skipped && h.width > 0 && force == 0 {
         return 0;
     }
-    h.direct_batch = {
-        let renderer = h.app.get_mut_renderer();
-        let display_list: DisplayList = std::mem::take(renderer.get_mut_display_list());
-        let glyph_atlas = renderer.get_mut_font_service().get_mut_glyph_atlas();
-        let batch: DirectGpuFrameBatch = compile_display_list_direct_gpu_batch(
-            &display_list,
-            Some(glyph_atlas),
-            Some(&h.font_provider),
-            h.uploaded_glyph_revision,
-        );
-        *renderer.get_mut_display_list() = display_list;
-        batch
-    };
-    h.width = h.direct_batch.get_viewport_width();
-    h.height = h.direct_batch.get_viewport_height();
-    let (glyph_ptr, glyph_w, glyph_h, glyph_rev, glyph_dirty_y, glyph_dirty_h): (
-        *const u8,
-        u32,
-        u32,
-        u64,
-        u32,
-        u32,
-    ) = match h.direct_batch.glyph_r8_atlas_ref() {
-        Some(a) if a.get_width() > 0 && a.get_height() > 0 => {
-            let (dy, dh): (u32, u32) = compute_dirty_row_span(
-                a.get_pixels(),
-                a.get_width(),
-                a.get_height(),
-                1,
-                &mut h.glyph_atlas_w,
-                &mut h.glyph_atlas_h,
-                &mut h.glyph_row_hashes,
-            );
-            (
-                a.get_pixels().as_ptr(),
-                a.get_width(),
-                a.get_height(),
-                a.get_revision(),
-                dy,
-                dh,
-            )
-        }
-        _ => (std::ptr::null(), 0, 0, h.uploaded_glyph_revision, 0, 0),
-    };
-    let (img_ptr, img_w, img_h, img_rev, img_dirty_y, img_dirty_h): (
-        *const u8,
-        u32,
-        u32,
-        u64,
-        u32,
-        u32,
-    ) = match h.direct_batch.image_rgba8_atlas_ref() {
-        Some(a) if a.get_width() > 0 && a.get_height() > 0 => {
-            let rev: u64 = a.get_revision();
-            let (dy, dh): (u32, u32) = if rev != 0
-                && rev == h.uploaded_image_revision
-                && h.image_atlas_w == a.get_width()
-                && h.image_atlas_h == a.get_height()
-            {
-                (0, 0)
-            } else {
-                h.uploaded_image_revision = rev;
-                compute_dirty_row_span(
-                    a.get_pixels(),
-                    a.get_width(),
-                    a.get_height(),
-                    4,
-                    &mut h.image_atlas_w,
-                    &mut h.image_atlas_h,
-                    &mut h.image_row_hashes,
-                )
-            };
-            (a.get_pixels().as_ptr(), a.get_width(), a.get_height(), rev, dy, dh)
-        }
-        _ => (std::ptr::null(), 0, 0, h.uploaded_image_revision, 0, 0),
-    };
-    unsafe {
-        *out_desc = EuvIosDirectFrameDesc {
-            viewport_w: h.direct_batch.get_viewport_width(),
-            viewport_h: h.direct_batch.get_viewport_height(),
-            clear_rgba: h.direct_batch.get_clear_rgba(),
-            primitives_ptr: h.direct_batch.get_primitives().as_ptr(),
-            primitives_len: h.direct_batch.get_primitives().len(),
-            ranges_ptr: h.direct_batch.get_draw_ranges().as_ptr(),
-            ranges_len: h.direct_batch.get_draw_ranges().len(),
-            glyph_r8_ptr: glyph_ptr,
-            glyph_r8_w: glyph_w,
-            glyph_r8_h: glyph_h,
-            glyph_r8_rev: glyph_rev,
-            glyph_r8_dirty_y: glyph_dirty_y,
-            glyph_r8_dirty_h: glyph_dirty_h,
-            image_rgba8_ptr: img_ptr,
-            image_rgba8_w: img_w,
-            image_rgba8_h: img_h,
-            image_rgba8_rev: img_rev,
-            image_rgba8_dirty_y: img_dirty_y,
-            image_rgba8_dirty_h: img_dirty_h,
-            upload_bytes: h.direct_batch.get_instance_upload_bytes() as u64,
+    let clear: Color = h.app.get_config().get_clear_color();
+    let phys_w: u32 = h.app.get_renderer().get_surface_width().max(1);
+    let phys_h: u32 = h.app.get_renderer().get_surface_height().max(1);
+    let mut atlas_upload_bytes: usize = 0;
+    let submit_outcome: Result<(usize, u32, u32, u64, u64, usize), ()> = {
+        let Some(drv) = h.metal_driver.as_mut() else {
+            return -1;
         };
+        if drv.get_surface_layer_handle() != h.metal_layer {
+            drv.attach_metal_layer(h.metal_layer);
+        }
+        if let Some(hw) = h.app.get_renderer().hardware() {
+            let glyph_atlas = hw.get_gpu_glyph_atlas();
+            let gw: u32 = glyph_atlas.get_width();
+            let gh: u32 = glyph_atlas.get_height();
+            let gcount: usize = glyph_atlas.get_placements().len();
+            let gcx: u32 = glyph_atlas.get_cursor_x();
+            let gcy: u32 = glyph_atlas.get_cursor_y();
+            let gsh: u32 = glyph_atlas.get_shelf_height();
+            if gw > 0
+                && gh > 0
+                && gcount > 0
+                && (h.uploaded_glyph_dims != (gw, gh)
+                    || h.uploaded_glyph_count != gcount
+                    || h.uploaded_glyph_cursor_x != gcx
+                    || h.uploaded_glyph_cursor_y != gcy
+                    || h.uploaded_glyph_shelf_h != gsh)
+            {
+                let full_upload: bool = h.uploaded_glyph_dims != (gw, gh)
+                    || gcount < h.uploaded_glyph_count
+                    || gcy < h.uploaded_glyph_cursor_y;
+                let used_h: u32 = gcy.saturating_add(gsh).saturating_add(1).min(gh).max(1);
+                let y0: u32 = if full_upload {
+                    0
+                } else {
+                    h.uploaded_glyph_cursor_y
+                        .saturating_sub(1)
+                        .min(used_h.saturating_sub(1))
+                };
+                let band_h: u32 = used_h.saturating_sub(y0).max(1);
+                let stride: usize = gw as usize;
+                let pixels: &[u8] = glyph_atlas.get_pixels().as_slice();
+                let off: usize = (y0 as usize).saturating_mul(stride);
+                if off < pixels.len() {
+                    let _: bool = drv.upload_texture_dirty_rect(
+                        GpuAtlasPixelFormat::R8Unorm,
+                        0,
+                        (gw, gh),
+                        (0, y0, gw, band_h),
+                        &pixels[off..],
+                        stride,
+                    );
+                    atlas_upload_bytes =
+                        atlas_upload_bytes.saturating_add((band_h as usize).saturating_mul(stride));
+                }
+                h.uploaded_glyph_dims = (gw, gh);
+                h.uploaded_glyph_count = gcount;
+                h.uploaded_glyph_cursor_x = gcx;
+                h.uploaded_glyph_cursor_y = gcy;
+                h.uploaded_glyph_shelf_h = gsh;
+            }
+            let img_atlas = hw.get_gpu_image_atlas();
+            let iw: u32 = img_atlas.get_width();
+            let ih: u32 = img_atlas.get_height();
+            let irev: u64 = img_atlas.get_revision();
+            let icount: usize = img_atlas.get_placements().len();
+            let icy: u32 = img_atlas.get_cursor_y();
+            let ish: u32 = img_atlas.get_shelf_height();
+            if iw > 0
+                && ih > 0
+                && icount > 0
+                && (h.uploaded_image_dims != (iw, ih)
+                    || h.uploaded_image_revision != irev
+                    || h.uploaded_image_count != icount)
+            {
+                let full_upload: bool = h.uploaded_image_dims != (iw, ih)
+                    || icount < h.uploaded_image_count
+                    || icy < h.uploaded_image_cursor_y;
+                let used_h: u32 = icy.saturating_add(ish).saturating_add(2).min(ih).max(1);
+                let y0: u32 = if full_upload {
+                    0
+                } else {
+                    h.uploaded_image_cursor_y
+                        .saturating_sub(1)
+                        .min(used_h.saturating_sub(1))
+                };
+                let band_h: u32 = used_h.saturating_sub(y0).max(1);
+                let stride: usize = (iw as usize).saturating_mul(4);
+                let pixels: &[u8] = img_atlas.get_pixels().as_slice();
+                let off: usize = (y0 as usize).saturating_mul(stride);
+                if off < pixels.len() {
+                    let _: bool = drv.upload_texture_dirty_rect(
+                        GpuAtlasPixelFormat::Rgba8Unorm,
+                        2,
+                        (iw, ih),
+                        (0, y0, iw, band_h),
+                        &pixels[off..],
+                        stride,
+                    );
+                    atlas_upload_bytes =
+                        atlas_upload_bytes.saturating_add((band_h as usize).saturating_mul(stride));
+                }
+                h.uploaded_image_dims = (iw, ih);
+                h.uploaded_image_revision = irev;
+                h.uploaded_image_count = icount;
+                h.uploaded_image_cursor_y = icy;
+            }
+            let ext_tex: usize = hw.get_driver().get_external_texture_handle();
+            if ext_tex != 0 {
+                drv.set_external_texture(ext_tex);
+            }
+            let scene_pass: Option<DirectGpuScenePass> =
+                h.app.get_renderer().get_display_list().gpu_scene_pass_clone();
+            drv.set_pending_gpu_scene_pass(scene_pass);
+            let batches: &[GpuBatch] = hw.active_batches_slice();
+            let blur_draws: usize = hw.get_blur_passes().len();
+            let prim_count: usize = batches
+                .iter()
+                .map(|b: &GpuBatch| b.get_primitives().len().max(b.get_instances().len()))
+                .sum();
+            match drv.submit_batches(phys_w, phys_h, clear, batches) {
+                Ok(ui_draws) => Ok((
+                    ui_draws.saturating_add(blur_draws.saturating_mul(2)),
+                    phys_w,
+                    phys_h,
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                    prim_count,
+                )),
+                Err(_) => Err(()),
+            }
+        } else if let Some(submission) = h.app.get_mut_renderer().build_direct_gpu_submission(clear)
+        {
+            if let Some(atlas) = submission.glyph_atlas_r8_ref()
+                && atlas.get_width() > 0
+                && atlas.get_height() > 0
+            {
+                let aw: u32 = atlas.get_width();
+                let ah: u32 = atlas.get_height();
+                let stride: usize = aw as usize;
+                let pixels: &[u8] = atlas.get_pixels().as_slice();
+                if submission.get_glyph_dirty_rects().is_empty() {
+                    let _: bool = drv.upload_texture_dirty_rect(
+                        GpuAtlasPixelFormat::R8Unorm,
+                        0,
+                        (aw, ah),
+                        (0, 0, aw, ah),
+                        pixels,
+                        stride,
+                    );
+                } else {
+                    for rect in submission.get_glyph_dirty_rects().iter() {
+                        if let Some(clamped) = rect.clamp_to(aw, ah) {
+                            let off: usize = (clamped.get_y() as usize)
+                                .saturating_mul(stride)
+                                .saturating_add(clamped.get_x() as usize);
+                            if off < pixels.len() {
+                                let _: bool = drv.upload_texture_dirty_rect(
+                                    GpuAtlasPixelFormat::R8Unorm,
+                                    0,
+                                    (aw, ah),
+                                    (
+                                        clamped.get_x(),
+                                        clamped.get_y(),
+                                        clamped.get_width(),
+                                        clamped.get_height(),
+                                    ),
+                                    &pixels[off..],
+                                    stride,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if submission.get_external_texture_handle() != 0 {
+                drv.set_external_texture(submission.get_external_texture_handle());
+            }
+            drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
+            let blur_draws: usize = submission.get_blur_passes().len();
+            match drv.submit_batches(
+                submission.get_width(),
+                submission.get_height(),
+                submission.get_clear_color(),
+                submission.get_batches().as_slice(),
+            ) {
+                Ok(ui_draws) => Ok((
+                    ui_draws.saturating_add(blur_draws.saturating_mul(2)),
+                    submission.get_width(),
+                    submission.get_height(),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                    submission.total_primitive_count(),
+                )),
+                Err(_) => Err(()),
+            }
+        } else {
+            Err(())
+        }
+    };
+    let Ok((draw_calls, out_width, out_height, presented_ns, gpu_exec_ns, prim_count)) =
+        submit_outcome
+    else {
+        return -1;
+    };
+    let inst_upload_bytes: usize = h
+        .metal_driver
+        .as_ref()
+        .map(NativeGpuDriver::get_last_upload_bytes)
+        .unwrap_or(0);
+    let total_upload_bytes: u64 = (inst_upload_bytes.saturating_add(atlas_upload_bytes)) as u64;
+    h.width = out_width;
+    h.height = out_height;
+    h.failover.mark_frame_presented();
+    h.present_telemetry.record_direct_metal_submission(
+        total_upload_bytes,
+        prim_count as u32,
+        draw_calls as u32,
+        gpu_exec_ns / 1_000,
+        if presented_ns > 0 {
+            Some(presented_ns)
+        } else {
+            None
+        },
+    );
+    if !out_w.is_null() {
+        unsafe { *out_w = out_width };
+    }
+    if !out_h.is_null() {
+        unsafe { *out_h = out_height };
     }
     1
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn euv_ios_commit_direct_gpu_present(
-    handle: *mut EuvIosHandle,
-    glyph_rev: u64,
-) {
-    if handle.is_null() {
-        return;
-    }
-    let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    if glyph_rev > 0 {
-        h.uploaded_glyph_revision = glyph_rev;
-    }
-    h.failover.mark_frame_presented();
-    let gpu_exec_us: u64 = h.present_telemetry.get_metal_gpu_exec_us();
-    let presented_ns: Option<u64> = h.present_telemetry.try_get_metal_presented_time_ns();
-    h.present_telemetry
-        .record_direct_metal_present(&h.direct_batch, gpu_exec_us, presented_ns);
 }
 
 #[unsafe(no_mangle)]
@@ -990,21 +1069,22 @@ pub unsafe extern "C" fn euv_ios_step_upload_plan(
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
-    h.app.get_mut_renderer().set_direct_gpu_present(false);
-    let Ok(stats) = h
-        .app
-        .step_game_frame(dt.clamp(1.0 / MAX_REFRESH_RATE_HZ, 0.05))
-    else {
+    if h.app.get_renderer().get_config().get_direct_gpu_present() {
+        h.app.get_mut_renderer().set_direct_gpu_present(false);
+    }
+    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
     let prev_w: u32 = h.width;
     let prev_h: u32 = h.height;
-    let changed: bool = stats.get_pixels_shaded() > 0 || prev_w == 0 || force != 0;
+    let skipped: bool = stats.present_outcome() == PresentOutcome::SkippedNoDamage
+        || (stats.get_pixels_shaded() == 0 && stats.get_draw_batches() == 0);
+    let changed: bool = !skipped || prev_w == 0 || force != 0;
     if !changed {
         return 0;
     }
     if h.app.get_renderer().framebuffer().is_none() {
-        let _ = h
+        let _: &Framebuffer = h
             .app
             .get_mut_renderer()
             .capture_reference_framebuffer(DamageRegion::full());
@@ -1016,7 +1096,7 @@ pub unsafe extern "C" fn euv_ios_step_upload_plan(
     let ht: u32 = fb.get_height();
     h.width = w;
     h.height = ht;
-    let dmg = h.app.last_frame_damage();
+    let dmg: DamageRegion = h.app.last_frame_damage();
     let dirty_rects: Vec<PixelDirtyRect> = damage_region_to_pixel_dirty_rects(dmg, w, ht);
     let force_full: bool = force != 0 || prev_w != w || prev_h != ht || dmg.get_full_damage();
     h.upload_plan = select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);

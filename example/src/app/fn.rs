@@ -1044,34 +1044,38 @@ pub fn euv_web_boot() {
                 WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
                 if !web_should_pump_frames() {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
-                    WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(0.0));
+                    WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
                     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
                     return;
                 }
                 let prev_ts: f64 =
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.replace(timestamp_val));
-                let mut dt: f32 = 1.0 / 60.0;
-                let mut valid_step: bool = false;
+                let known_hz: f32 = WEB_RAF_MEASURED_HZ.with(Cell::get).max(1.0);
+                let mut dt: f32 = 1.0 / known_hz;
                 if prev_ts > 0.0 {
-                    let raw_dt: f32 = ((timestamp_val - prev_ts) / 1000.0) as f32;
-                    if (0.001..=0.1).contains(&raw_dt) {
-                        valid_step = true;
-                    }
-                    dt = raw_dt.clamp(0.001, 0.05);
-                }
-                if valid_step {
-                    let next_secs: f32 = WEB_RAF_ACCUM_SECS.with(Cell::get) + dt;
-                    let next_frames: u32 = WEB_RAF_ACCUM_FRAMES.with(Cell::get).saturating_add(1);
-                    if next_secs >= 0.35 && next_frames >= 8 {
-                        let measured_hz: f32 = (next_frames as f32) / next_secs;
-                        WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(0.0));
-                        WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
-                        WEB_RAF_CALIBRATED
-                            .with(|char_item_primary: &Cell<bool>| char_item_primary.set(true));
-                        web_report_host_refresh_rate(measured_hz);
-                    } else {
-                        WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(next_secs));
-                        WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(next_frames));
+                    let raw_dt_f64: f64 = (timestamp_val - prev_ts) * 0.001;
+                    if raw_dt_f64.is_finite() && raw_dt_f64 > 0.0 {
+                        if raw_dt_f64 <= WEB_RAF_MAX_MEASURE_DT_SECS {
+                            let next_secs: f64 = WEB_RAF_ACCUM_SECS.with(Cell::get) + raw_dt_f64;
+                            let next_frames: u32 =
+                                WEB_RAF_ACCUM_FRAMES.with(Cell::get).saturating_add(1);
+                            if next_secs >= WEB_RAF_SAMPLE_WINDOW_SECS
+                                && next_frames >= WEB_RAF_MIN_SAMPLE_FRAMES
+                            {
+                                let measured_hz: f32 = (f64::from(next_frames) / next_secs) as f32;
+                                WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
+                                WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
+                                WEB_RAF_CALIBRATED.with(|flag: &Cell<bool>| flag.set(true));
+                                WEB_RAF_MEASURED_HZ
+                                    .with(|hz_cell: &Cell<f32>| hz_cell.set(measured_hz));
+                                web_report_host_refresh_rate(measured_hz);
+                            } else {
+                                WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(next_secs));
+                                WEB_RAF_ACCUM_FRAMES
+                                    .with(|f_cell: &Cell<u32>| f_cell.set(next_frames));
+                            }
+                        }
+                        dt = (raw_dt_f64 as f32).clamp(WEB_RAF_MIN_DT_SECS, WEB_RAF_MAX_STEP_SECS);
                     }
                 }
                 let live_dpr_raw: f64 = win_raf.device_pixel_ratio();
@@ -1132,6 +1136,8 @@ pub fn euv_web_boot() {
                     web_start_raf_pump(&win_raf);
                 } else {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
+                    WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
+                    WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
                 }
             }) as Box<dyn FnMut(f64)>));
         }
@@ -1289,7 +1295,7 @@ fn web_stop_raf_pump() {
         drop(win.cancel_animation_frame(req_id));
     }
     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
-    WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f32>| s_cell.set(0.0));
+    WEB_RAF_ACCUM_SECS.with(|s_cell: &Cell<f64>| s_cell.set(0.0));
     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
 }
 
@@ -2549,26 +2555,27 @@ fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
     } else {
         1.0
     };
+    let (win_w, win_h): (f64, f64) = web_read_window_css_viewport(&win);
     let mut left: f64 = 0.0;
     let mut top: f64 = 0.0;
-    let mut css_w: f64 = 0.0;
-    let mut css_h: f64 = 0.0;
-    if let Some(doc) = win.document()
+    let mut css_w: f64 = win_w;
+    let mut css_h: f64 = win_h;
+    let viewport_valid: bool =
+        css_w.is_finite() && css_w >= 64.0 && css_h.is_finite() && css_h >= 64.0;
+    if !viewport_valid
+        && let Some(doc) = win.document()
         && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
         && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
     {
         let rect: DomRect = canvas.get_bounding_client_rect();
         left = rect.left();
         top = rect.top();
-        css_w = rect.width();
-        css_h = rect.height();
-    }
-    let (win_w, win_h): (f64, f64) = web_read_window_css_viewport(&win);
-    if !css_w.is_finite() || css_w < 64.0 {
-        css_w = win_w;
-    }
-    if !css_h.is_finite() || css_h < 64.0 {
-        css_h = win_h;
+        if rect.width().is_finite() && rect.width() >= 64.0 {
+            css_w = rect.width();
+        }
+        if rect.height().is_finite() && rect.height() >= 64.0 {
+            css_h = rect.height();
+        }
     }
     (left, top, css_w, css_h, dpr)
 }
@@ -2585,20 +2592,24 @@ fn web_query_initial_viewport() -> (f64, f64, f64, f64, f32) {
 /// - `bool` - `true` when cached position, logical CSS dimensions, or DPR changed.
 #[cfg(target_arch = "wasm32")]
 fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
-    let rect: DomRect = canvas.get_bounding_client_rect();
-    let left: f64 = rect.left();
-    let top: f64 = rect.top();
     let (win_w, win_h): (f64, f64) = web_read_window_css_viewport(win);
-    let css_w: f64 = if rect.width().is_finite() && rect.width() >= 64.0 {
-        rect.width()
-    } else {
-        win_w
-    };
-    let css_h: f64 = if rect.height().is_finite() && rect.height() >= 64.0 {
-        rect.height()
-    } else {
-        win_h
-    };
+    let (left, top, css_w, css_h): (f64, f64, f64, f64) =
+        if win_w.is_finite() && win_w >= 64.0 && win_h.is_finite() && win_h >= 64.0 {
+            (0.0, 0.0, win_w, win_h)
+        } else {
+            let rect: DomRect = canvas.get_bounding_client_rect();
+            let rect_w: f64 = if rect.width().is_finite() && rect.width() >= 64.0 {
+                rect.width()
+            } else {
+                win_w
+            };
+            let rect_h: f64 = if rect.height().is_finite() && rect.height() >= 64.0 {
+                rect.height()
+            } else {
+                win_h
+            };
+            (rect.left(), rect.top(), rect_w, rect_h)
+        };
     let dpr_raw: f64 = win.device_pixel_ratio();
     let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
         (dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
@@ -2645,7 +2656,6 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     };
     let metrics: ViewportMetrics =
         ViewportMetrics::from_exact(css_w, css_h, phys_w, phys_h, safe_dpr);
-    let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
             return false;
@@ -2666,14 +2676,6 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             || canvas.height() != phys_h;
         if !size_diff {
             return false;
-        }
-        if tile_plan.get_tiled() {
-            drop(canvas.set_attribute(
-                WEB_ATTR_DATA_TILED,
-                &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
-            ));
-        } else {
-            drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -2829,20 +2831,11 @@ pub fn euv_example_web_start() -> u64 {
     let metrics: ViewportMetrics = ViewportMetrics::from_logical(css_w, css_h, dpr);
     let phys_w: u32 = metrics.get_physical_width();
     let phys_h: u32 = metrics.get_physical_height();
-    let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
     if let Some(win) = window()
         && let Some(doc) = win.document()
         && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
         && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
     {
-        if tile_plan.get_tiled() {
-            drop(canvas.set_attribute(
-                WEB_ATTR_DATA_TILED,
-                &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
-            ));
-        } else {
-            drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
-        }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
         }
@@ -3163,8 +3156,13 @@ pub fn euv_web_tick(dt_secs: f32) -> u64 {
         let on_game: bool =
             cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
         if on_game || app.has_active_animations() {
+            let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
+                dt_secs
+            } else {
+                0.0
+            };
             return app
-                .step_game_frame(dt_secs)
+                .step_game_frame(safe_dt)
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
         }
@@ -3201,7 +3199,6 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
             ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
         let phys_w: u32 = metrics.get_physical_width();
         let phys_h: u32 = metrics.get_physical_height();
-        let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
         WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
         let (prev_l, prev_t, _, _, _): (f64, f64, f64, f64, f32) =
             WEB_CACHED_VIEWPORT.with(Cell::get);
@@ -3220,14 +3217,6 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
             && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
             && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
         {
-            if tile_plan.get_tiled() {
-                drop(canvas.set_attribute(
-                    WEB_ATTR_DATA_TILED,
-                    &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
-                ));
-            } else {
-                drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
-            }
             if canvas.width() != phys_w {
                 canvas.set_width(phys_w);
             }
@@ -3706,9 +3695,9 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
             return 0;
         }
         let dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
-            dt_secs.clamp(0.001, 0.1)
+            dt_secs.clamp(WEB_RAF_MIN_DT_SECS, WEB_RAF_MAX_STEP_SECS)
         } else {
-            1.0 / 60.0
+            1.0 / WEB_RAF_MEASURED_HZ.with(Cell::get).max(1.0)
         };
         let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
         let on_2d_or_3d_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;

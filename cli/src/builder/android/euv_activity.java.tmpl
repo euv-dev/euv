@@ -143,7 +143,9 @@ public final class EuvActivity extends Activity {
             float lz = rLz;
             float roll = (float) Math.atan2(gx, gy);
             float pitch = (float) Math.atan2(-gz, Math.hypot(gx, gy));
-            canvasView.dispatchDeviceMotion(gx, gy, gz, lx, ly, lz, sWx, sWy, rWz, pitch, roll, 0.0f, event.timestamp);
+            if (canvasView != null && canvasView.isPumpActive()) {
+                canvasView.dispatchDeviceMotion(gx, gy, gz, lx, ly, lz, sWx, sWy, rWz, pitch, roll, 0.0f, event.timestamp);
+            }
         }
 
         @Override
@@ -308,6 +310,12 @@ public final class EuvActivity extends Activity {
                 ed.apply();
             }
         } catch (Throwable ignored) {}
+    }
+
+    public void wakeFramePump() {
+        if (canvasView != null) {
+            canvasView.wakeFromNative();
+        }
     }
 
     private void forwardIntentDeepLink(Intent intent) {
@@ -814,6 +822,9 @@ public final class EuvActivity extends Activity {
         private long lastNanos = 0;
         private boolean running = false;
         private boolean choreographerArmed = false;
+        private volatile boolean pumpActive = false;
+        private boolean surfaceFrameRateLocked = false;
+        private byte[] pendingDeepLinkUtf8 = null;
         private boolean pendingForcePresent = false;
         private long submitRetries = 0;
         private boolean imeWasVisible = false;
@@ -823,37 +834,80 @@ public final class EuvActivity extends Activity {
         private double accumBlitMs = 0.0;
         private double maxRenderMs = 0.0;
         private long droppedFrames = 0;
+
+        boolean isPumpActive() {
+            return pumpActive;
+        }
+
+        void wakeFromNative() {
+            if (destroyed) return;
+            renderHandler.post(() -> {
+                if (!destroyed) {
+                    scheduleNextFrameOnRenderThread(false);
+                }
+            });
+        }
+
+        private void ensureSurfaceFrameRateLocked(boolean active) {
+            if (surfaceFrameRateLocked == active) return;
+            SurfaceHolder holder = getHolder();
+            Surface surface = (holder != null) ? holder.getSurface() : null;
+            if (surface == null || !surface.isValid()) {
+                surfaceFrameRateLocked = false;
+                return;
+            }
+            surfaceFrameRateLocked = active;
+            if (active) {
+                applySurfaceFrameRate(surface);
+            } else {
+                releaseSurfaceFrameRate(surface);
+            }
+        }
+
         private final Choreographer.FrameCallback renderFrameCallback = new Choreographer.FrameCallback() {
             @Override
             public void doFrame(long frameTimeNanos) {
                 choreographerArmed = false;
-                if (!running || destroyed) return;
+                if (!running || destroyed) {
+                    pumpActive = false;
+                    return;
+                }
                 long gen = activeLoopGen;
                 float hz = targetFps > 24.0f ? targetFps : 60.0f;
                 float rawDt = (lastNanos > 0)
                     ? ((frameTimeNanos - lastNanos) / 1_000_000_000.0f)
                     : (1.0f / hz);
-                float dt = Math.max(1.0f / 1000.0f, Math.min(0.05f, rawDt));
+                float dt = Math.max(1.0e-5f, Math.min(0.05f, rawDt));
                 lastNanos = frameTimeNanos;
                 flushPendingMovesOnRenderThread();
-                if (!running || destroyed || activeLoopGen != gen) return;
+                if (!running || destroyed || activeLoopGen != gen) {
+                    pumpActive = false;
+                    return;
+                }
                 boolean forceNow = pendingForcePresent;
                 pendingForcePresent = false;
                 int presented = stepAndPresentOnRenderThread(dt, forceNow, frameTimeNanos);
-                if (!running || destroyed || activeLoopGen != gen) return;
+                if (!running || destroyed || activeLoopGen != gen) {
+                    pumpActive = false;
+                    return;
+                }
                 boolean moreMoves;
                 synchronized (moveLock) {
                     moreMoves = hasPendingMove;
                 }
-                boolean needsNext = (presented != 0)
+                boolean needsNext = (presented < 0)
                     || pendingForcePresent
                     || moreMoves
                     || (handle != 0 && EuvNativeBridge.nativeNeedsFrame(handle) != 0);
                 if (needsNext) {
+                    pumpActive = true;
+                    ensureSurfaceFrameRateLocked(true);
                     choreographerArmed = true;
                     Choreographer.getInstance().postFrameCallback(this);
                 } else {
+                    pumpActive = false;
                     lastNanos = 0;
+                    ensureSurfaceFrameRateLocked(false);
                 }
             }
         };
@@ -866,6 +920,8 @@ public final class EuvActivity extends Activity {
                 if (!running) {
                     startLoopOnRenderThread();
                 } else if (!choreographerArmed) {
+                    pumpActive = true;
+                    ensureSurfaceFrameRateLocked(true);
                     choreographerArmed = true;
                     lastNanos = 0;
                     Choreographer.getInstance().postFrameCallback(renderFrameCallback);
@@ -1092,11 +1148,12 @@ public final class EuvActivity extends Activity {
         }
 
         void updateTargetRefreshRate(float hz) {
-            float clamped = Math.max(60.0f, Math.min(1000.0f, hz));
+            float clamped = Math.max(24.0f, hz);
             targetFps = clamped;
             applyViewRequestedFrameRate(clamped);
             SurfaceHolder holder = getHolder();
             if (holder != null && holder.getSurface() != null && holder.getSurface().isValid()) {
+                surfaceFrameRateLocked = true;
                 applySurfaceFrameRate(holder.getSurface());
             }
             renderHandler.post(() -> {
@@ -1119,6 +1176,24 @@ public final class EuvActivity extends Activity {
             } else if (surface != null && Build.VERSION.SDK_INT >= 30) {
                 try {
                     surface.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        private void releaseSurfaceFrameRate(Surface surface) {
+            if (surface != null && Build.VERSION.SDK_INT >= 31) {
+                try {
+                    surface.setFrameRate(
+                        0.0f,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    );
+                } catch (Throwable ignored) {
+                }
+            } else if (surface != null && Build.VERSION.SDK_INT >= 30) {
+                try {
+                    surface.setFrameRate(0.0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
                 } catch (Throwable ignored) {
                 }
             }
@@ -1301,9 +1376,19 @@ public final class EuvActivity extends Activity {
                     initBottom,
                     initLeft
                 );
+                if (handle != 0 && pendingDeepLinkUtf8 != null) {
+                    byte[] queuedDeepLink = pendingDeepLinkUtf8;
+                    pendingDeepLinkUtf8 = null;
+                    EuvNativeBridge.nativeDeepLink(handle, queuedDeepLink);
+                }
             } else {
                 EuvNativeBridge.nativeUpdateRefreshRate(handle, targetFps);
                 EuvNativeBridge.nativeSetSafeArea(handle, initTop, initRight, initBottom, initLeft);
+                if (pendingDeepLinkUtf8 != null) {
+                    byte[] queuedDeepLink = pendingDeepLinkUtf8;
+                    pendingDeepLinkUtf8 = null;
+                    EuvNativeBridge.nativeDeepLink(handle, queuedDeepLink);
+                }
             }
         }
 
@@ -1474,8 +1559,11 @@ public final class EuvActivity extends Activity {
             if (utf8.length == 0) return;
             renderHandler.post(() -> {
                 if (handle != 0) {
+                    pendingDeepLinkUtf8 = null;
                     EuvNativeBridge.nativeDeepLink(handle, utf8);
                     scheduleNextFrameOnRenderThread(true);
+                } else {
+                    pendingDeepLinkUtf8 = utf8;
                 }
             });
         }
@@ -1518,6 +1606,8 @@ public final class EuvActivity extends Activity {
             if (destroyed) return;
             activeLoopGen += 1L;
             running = true;
+            pumpActive = true;
+            ensureSurfaceFrameRateLocked(true);
             choreographerArmed = true;
             lastNanos = 0;
             Choreographer ch = Choreographer.getInstance();
@@ -1528,7 +1618,9 @@ public final class EuvActivity extends Activity {
         private void stopLoopOnRenderThread() {
             activeLoopGen += 1L;
             running = false;
+            pumpActive = false;
             choreographerArmed = false;
+            ensureSurfaceFrameRateLocked(false);
             Choreographer.getInstance().removeFrameCallback(renderFrameCallback);
         }
 
@@ -1781,11 +1873,9 @@ public final class EuvActivity extends Activity {
                     }
                     renderHandler.post(() -> {
                         if (destroyed || handle == 0) return;
-                        if (activityResumed && !running) {
-                            startLoopOnRenderThread();
-                        }
                         EuvNativeBridge.nativeTouchSyncMask(handle, 0L);
                         EuvNativeBridge.nativeTouchDown(handle, pid, x, y);
+                        scheduleNextFrameOnRenderThread(false);
                     });
                     return true;
                 }
@@ -1800,12 +1890,14 @@ public final class EuvActivity extends Activity {
                         if (handle == 0) return;
                         EuvNativeBridge.nativeTouchDown(handle, pid, x, y);
                         EuvNativeBridge.nativeTouchSyncMask(handle, mask);
+                        scheduleNextFrameOnRenderThread(false);
                     });
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
                     int count = Math.min(TOUCH_BATCH_CAP, event.getPointerCount());
                     long mask = buildActiveTouchMask(event, -1);
+                    boolean needsWake;
                     synchronized (moveLock) {
                         touchRingStaging.clear();
                         for (int i = 0; i < count; i++) {
@@ -1817,7 +1909,15 @@ public final class EuvActivity extends Activity {
                         }
                         pendingMoveCount = count;
                         pendingMoveMask = mask;
+                        needsWake = !hasPendingMove && !pumpActive;
                         hasPendingMove = true;
+                    }
+                    if (needsWake) {
+                        renderHandler.post(() -> {
+                            if (!destroyed) {
+                                scheduleNextFrameOnRenderThread(false);
+                            }
+                        });
                     }
                     return true;
                 }
@@ -1832,6 +1932,7 @@ public final class EuvActivity extends Activity {
                         if (handle == 0) return;
                         EuvNativeBridge.nativeTouchUp(handle, pid, x, y);
                         EuvNativeBridge.nativeTouchSyncMask(handle, mask);
+                        scheduleNextFrameOnRenderThread(false);
                     });
                     return true;
                 }
@@ -1845,6 +1946,7 @@ public final class EuvActivity extends Activity {
                         if (handle == 0) return;
                         EuvNativeBridge.nativeTouchUp(handle, pid, x, y);
                         EuvNativeBridge.nativeTouchSyncMask(handle, 0L);
+                        scheduleNextFrameOnRenderThread(false);
                     });
                     return true;
                 }

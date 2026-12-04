@@ -17,6 +17,11 @@ pub struct LiquidOpticalRenderer {
     pub(crate) foam: Vec<f32>,
     /// Separable horizontal smoothing scratch buffer.
     pub(crate) wake_tmp: Vec<f32>,
+    /// Persistent packed RGBA8 PBF wake field (`field_w * field_h * 4`) eliminating per-frame heap allocation in `build_gpu_ocean_pass`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) wake_rgba8: Vec<u8>,
     /// Persistent linear HDR RGB frame scratch buffer (`len == out_w * out_h * 3`) feeding filmic tone-mapping and HDR sun/glitter bloom.
     pub(crate) hdr_rgb: Vec<f32>,
     /// Quarter-resolution HDR bloom extraction and vertical blur buffer.

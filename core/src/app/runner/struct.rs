@@ -412,6 +412,11 @@ pub struct App {
     pub(crate) last_dirty_strategy: DirtyRectStrategy,
     /// Bounded retained page/scroll layer registry preserving scroll offsets, focus, and animation timelines across route switches.
     pub(crate) retained_layers: RetainedLayerRegistry,
+    /// Boxed hysteresis-guarded EWMA + p95 frame-budget stabilizer scaling only internal 3D/water offscreen workload under sustained frame-miss risk while preserving 100% lossless UI/text/vector 1:1 physical pixels.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) frame_budget_stabilizer: Box<FrameBudgetStabilizer>,
 }
 
 /// Persistent reusable scratch vectors owned by `App` so steady-state frames allocate zero heap buffers.

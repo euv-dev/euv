@@ -10,6 +10,27 @@ pub const SHELL_DESKTOP_SIDEBAR_WIDTH: f32 = 256.0;
 /// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, `menu_btn_node`, and brand badge).
 pub const SHELL_TOPBAR_CONTROL_HEIGHT: f32 = 32.0;
 
+/// Uniform vertical padding in logical pixels around interactive top-bar and drawer brand targets (`SPACE_XS`).
+pub const SHELL_BRAND_PAD_V: f32 = 4.0;
+
+/// Uniform horizontal padding in logical pixels around interactive top-bar and drawer brand targets (`SPACE_SM`).
+pub const SHELL_BRAND_PAD_H: f32 = 8.0;
+
+/// Unified height in logical pixels of top-bar and sidebar/drawer brand interactive targets (`SHELL_TOPBAR_CONTROL_HEIGHT + SHELL_BRAND_PAD_V * 2.0`).
+pub const SHELL_BRAND_TARGET_HEIGHT: f32 = SHELL_TOPBAR_CONTROL_HEIGHT + SHELL_BRAND_PAD_V * 2.0;
+
+/// Ergonomic maximum content width in logical pixels for centered `EuvPage` layouts on PC, wide, and ultrawide viewports.
+pub const SHELL_CONTENT_MAX_WIDTH: f32 = 1240.0;
+
+/// Ergonomic reading prose column max width in logical pixels for documentation articles on PC/wide screens.
+pub const DOCS_PROSE_MAX_WIDTH: f32 = 820.0;
+
+/// Standard right-side sticky table-of-contents column width in logical pixels on wide PC viewports.
+pub const DOCS_TOC_WIDTH: f32 = 240.0;
+
+/// Combined centered max width in logical pixels for a documentation prose column paired with its sticky right TOC (`DOCS_PROSE_MAX_WIDTH + SPACE_LG + DOCS_TOC_WIDTH`).
+pub const DOCS_SHELL_MAX_WIDTH: f32 = DOCS_PROSE_MAX_WIDTH + 16.0 + DOCS_TOC_WIDTH;
+
 /// Desktop full-width top header bar height in logical pixels when `top_inset == 0.0`.
 pub const SHELL_DESKTOP_HEADER_HEIGHT: f32 = 52.0;
 

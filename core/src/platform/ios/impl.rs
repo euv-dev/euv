@@ -70,6 +70,32 @@ impl IosPresentTelemetry {
         gpu_exec_us: u64,
         presented_ns: Option<u64>,
     ) {
+        self.record_direct_metal_submission(
+            batch.get_instance_upload_bytes() as u64,
+            batch.get_primitives().len() as u32,
+            batch.get_draw_ranges().len() as u32,
+            gpu_exec_us,
+            presented_ns,
+        );
+    }
+
+    /// Records a direct `NativeGpuDriver` Metal submission without requiring a `DirectGpuFrameBatch` mirror (`cpu_mirror_active = false`, `upload_strategy = DirectGpu`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Uploaded instance and dirty-atlas byte count for the submitted frame.
+    /// - `u32` - Total 64-byte `GpuPrimitiveInstance` records submitted.
+    /// - `u32` - Number of GPU draw calls emitted for this frame.
+    /// - `u64` - Measured Metal GPU execution duration in microseconds.
+    /// - `Option<u64>` - Physical-device `MTLDrawable.presentedTime` in nanoseconds (`None` on simulator).
+    pub fn record_direct_metal_submission(
+        &mut self,
+        upload_bytes: u64,
+        primitive_count: u32,
+        draw_calls: u32,
+        gpu_exec_us: u64,
+        presented_ns: Option<u64>,
+    ) {
         let effective_ns: Option<u64> = if self.get_is_simulator() {
             None
         } else {
@@ -81,9 +107,9 @@ impl IosPresentTelemetry {
         self.get_mut_base().record_presented_frame(
             MobilePresentPath::GpuDirect,
             MobileUploadStrategy::DirectGpu,
-            batch.get_instance_upload_bytes() as u64,
-            batch.get_primitives().len() as u32,
-            batch.get_draw_ranges().len() as u32,
+            upload_bytes,
+            primitive_count,
+            draw_calls,
             effective_ns,
         );
     }

@@ -326,4 +326,7 @@ pub struct TerminalPlatform {
     /// Most recent non-GPU, non-Hz TUI/CLI telemetry report.
     #[get(type(copy))]
     pub(crate) last_telemetry: TerminalNonGpuTelemetry,
+    /// Uncapped host display refresh rate in Hertz (`HIGH_REFRESH_DEFAULT_HZ` unless overridden by host/environment).
+    #[get(type(copy))]
+    pub(crate) refresh_rate_hz: f32,
 }

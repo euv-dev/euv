@@ -21,3 +21,6 @@ pub(crate) const FLUID_KEY_CHAR_DOWN: char = 's';
 
 /// Printable character key resetting the liquid simulation.
 pub(crate) const FLUID_KEY_CHAR_RESET: char = 'r';
+
+/// Maximum CPU software-fallback ocean rasterization pixel budget (`1.1M` px, preserving lossless `1080×900` HiDPI while keeping 4K software mode smooth).
+pub(crate) const FLUID_SOFTWARE_FALLBACK_MAX_PIXELS: u64 = 1_100_000;

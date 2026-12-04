@@ -79,7 +79,7 @@ impl FrameClock {
     /// - `Self` - Configured integer-nanosecond frame clock.
     #[must_use]
     pub fn for_sim_hz(sim_hz: u32, max_substeps: u32) -> Self {
-        let clamped_hz: u64 = (sim_hz.clamp(1, 1000)) as u64;
+        let clamped_hz: u64 = (sim_hz.max(1)) as u64;
         let step_ns: u64 = (CLOCK_NS_PER_SEC + clamped_hz / 2) / clamped_hz;
         Self::from_fixed_step_ns(step_ns, max_substeps)
     }
@@ -211,7 +211,7 @@ impl FixedTimestep3DSession {
     #[must_use]
     pub fn new(sim_hz: u32, max_substeps: u32, present_hz: f32) -> Self {
         let safe_present_hz: f32 = if present_hz.is_finite() {
-            present_hz.clamp(1.0, 1000.0)
+            present_hz.max(1.0)
         } else {
             60.0
         };
@@ -235,7 +235,7 @@ impl FixedTimestep3DSession {
     /// - `f32` - New presentation cadence in Hertz (`1.0..=1000.0`).
     pub fn set_present_cadence_hz(&mut self, present_hz: f32) {
         if present_hz.is_finite() {
-            self.set_present_hz(present_hz.clamp(1.0, 1000.0));
+            self.set_present_hz(present_hz.max(1.0));
         }
     }
 

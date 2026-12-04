@@ -1016,15 +1016,11 @@ pub(crate) fn metal_create_offscreen_render_texture(
             mtl_sel_cstr(MTL_SEL_SET_USAGE),
             MTL_TEX_USAGE_SHADER_READ_RENDER_TARGET,
         );
-        let storage_mode: usize = if has_unified_memory {
-            MTL_STORAGE_MODE_SHARED
-        } else {
-            MTL_STORAGE_MODE_MANAGED
-        };
+        let _: bool = has_unified_memory;
         mtl_send_void_usize(
             desc,
             compute_sel.set_storage_mode as *mut c_void,
-            storage_mode,
+            MTL_STORAGE_MODE_PRIVATE_GPU,
         );
         let tex: *mut c_void = mtl_send_ptr1(
             device_handle as *mut c_void,
@@ -1595,6 +1591,9 @@ pub(crate) fn metal_execute_compute_layout_with_opts(
     } else {
         cmd_buf
     };
+    let mut readback_buf: *mut c_void = null_mut();
+    let mut readback_total_bytes: usize = 0;
+    let mut offscreen_storage_mode: usize = MTL_STORAGE_MODE_PRIVATE_GPU;
     if render_offscreen
         && offscreen_tex != 0
         && cache.ui_render_pso != 0
@@ -1759,16 +1758,89 @@ pub(crate) fn metal_execute_compute_layout_with_opts(
                 }
                 mtl_send_void0(render_enc, sel.end_encoding as *mut c_void);
             }
-            if readback && !cache.has_unified_memory {
-                let blit_enc: *mut c_void =
-                    mtl_send_ptr0(render_cmd_buf, compute_sel.blit_encoder as *mut c_void);
-                if !blit_enc.is_null() {
-                    mtl_send_void_ptr1(
-                        blit_enc,
-                        compute_sel.sync_resource as *mut c_void,
-                        offscreen_tex as *mut c_void,
-                    );
-                    mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
+            if readback && draw_calls > 0 {
+                offscreen_storage_mode = mtl_send_usize0(
+                    offscreen_tex as *mut c_void,
+                    mtl_sel_cstr(MTL_SEL_STORAGE_MODE),
+                );
+                if offscreen_storage_mode == MTL_STORAGE_MODE_PRIVATE_GPU {
+                    let row_bytes: usize = (tex_w as usize).saturating_mul(4);
+                    let total_bytes: usize = row_bytes.saturating_mul(tex_h as usize);
+                    if total_bytes > 0 {
+                        let tmp_buf: *mut c_void = unsafe {
+                            let send_new_len: unsafe extern "C" fn(
+                                *mut c_void,
+                                *mut c_void,
+                                usize,
+                                usize,
+                            )
+                                -> *mut c_void = transmute(objc_msgSend as *const c_void);
+                            send_new_len(
+                                cache.device as *mut c_void,
+                                sel.new_buffer_with_length as *mut c_void,
+                                total_bytes,
+                                MTL_STORAGE_MODE_SHARED,
+                            )
+                        };
+                        if !tmp_buf.is_null() {
+                            let blit_enc: *mut c_void = mtl_send_ptr0(
+                                render_cmd_buf,
+                                compute_sel.blit_encoder as *mut c_void,
+                            );
+                            if !blit_enc.is_null() {
+                                unsafe {
+                                    let send_copy: unsafe extern "C" fn(
+                                        *mut c_void,
+                                        *mut c_void,
+                                        *mut c_void,
+                                        usize,
+                                        usize,
+                                        MtlOrigin,
+                                        MtlSize,
+                                        *mut c_void,
+                                        usize,
+                                        usize,
+                                        usize,
+                                    ) = transmute(objc_msgSend as *const c_void);
+                                    send_copy(
+                                        blit_enc,
+                                        mtl_sel_cstr(MTL_SEL_COPY_FROM_TEX_TO_BUF),
+                                        offscreen_tex as *mut c_void,
+                                        0,
+                                        0,
+                                        MtlOrigin { x: 0, y: 0, z: 0 },
+                                        MtlSize {
+                                            width: tex_w as usize,
+                                            height: tex_h as usize,
+                                            depth: 1,
+                                        },
+                                        tmp_buf,
+                                        0,
+                                        row_bytes,
+                                        total_bytes,
+                                    );
+                                }
+                                mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
+                                readback_buf = tmp_buf;
+                                readback_total_bytes = total_bytes;
+                            } else {
+                                mtl_send_void0(tmp_buf, sel.release as *mut c_void);
+                            }
+                        }
+                    }
+                } else if offscreen_storage_mode == MTL_STORAGE_MODE_MANAGED
+                    && !cache.has_unified_memory
+                {
+                    let blit_enc: *mut c_void =
+                        mtl_send_ptr0(render_cmd_buf, compute_sel.blit_encoder as *mut c_void);
+                    if !blit_enc.is_null() {
+                        mtl_send_void_ptr1(
+                            blit_enc,
+                            compute_sel.sync_resource as *mut c_void,
+                            offscreen_tex as *mut c_void,
+                        );
+                        mtl_send_void0(blit_enc, sel.end_encoding as *mut c_void);
+                    }
                 }
             }
         }
@@ -1829,7 +1901,24 @@ pub(crate) fn metal_execute_compute_layout_with_opts(
     } else {
         raw_hit - 1
     };
-    let offscreen_non_zero_pixels: usize = if readback && render_offscreen && draw_calls > 0 {
+    let offscreen_non_zero_pixels: usize = if !readback_buf.is_null() && readback_total_bytes > 0 {
+        let ptr: *const u8 = mtl_send_ptr0(readback_buf, sel.contents as *mut c_void).cast::<u8>();
+        let mut non_zero: usize = 0;
+        if !ptr.is_null() {
+            let slice: &[u8] = unsafe { from_raw_parts(ptr, readback_total_bytes) };
+            for chunk in slice.as_chunks::<4>().0 {
+                if chunk[0] != 0 || chunk[1] != 0 || chunk[2] != 0 || chunk[3] != 0 {
+                    non_zero += 1;
+                }
+            }
+        }
+        mtl_send_void0(readback_buf, sel.release as *mut c_void);
+        non_zero
+    } else if readback
+        && render_offscreen
+        && draw_calls > 0
+        && offscreen_storage_mode != MTL_STORAGE_MODE_PRIVATE_GPU
+    {
         metal_count_non_zero_texture_pixels(offscreen_tex, tex_w, tex_h)
     } else {
         0

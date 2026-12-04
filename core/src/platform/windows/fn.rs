@@ -726,8 +726,7 @@ pub(crate) fn win32_display_refresh_rate_hz(hwnd: usize) -> f32 {
             queried_per_monitor = true;
         }
         if queried_per_monitor && dev_mode.dm_display_frequency >= 24 {
-            return (dev_mode.dm_display_frequency as f32)
-                .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            return (dev_mode.dm_display_frequency as f32).max(MIN_REFRESH_RATE_HZ);
         }
         let hdc: isize = GetDC(hwnd as isize);
         if hdc == 0 {
@@ -736,7 +735,7 @@ pub(crate) fn win32_display_refresh_rate_hz(hwnd: usize) -> f32 {
         let hz: i32 = GetDeviceCaps(hdc, GDI_VREFRESH);
         let _: i32 = ReleaseDC(hwnd as isize, hdc);
         if hz >= 24 {
-            (hz as f32).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
+            (hz as f32).max(MIN_REFRESH_RATE_HZ)
         } else {
             FALLBACK_REFRESH_RATE_HZ
         }
@@ -1462,8 +1461,25 @@ unsafe fn win32_com_query_interface(obj: *mut c_void, iid: &[u8; 16]) -> Option<
 /// # Returns
 ///
 /// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
-unsafe fn win32_compile_hlsl(d3d_compile: usize, entry: &str, target: &str) -> Option<Vec<u8>> {
-    if d3d_compile == 0 {
+/// Compiles an arbitrary HLSL SM 5.0 shader `source` (`entry` and `target`) via `d3dcompiler_47.dll!D3DCompile`.
+///
+/// # Arguments
+///
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&str` - HLSL source text to compile.
+/// - `&str` - Null-terminated HLSL entry-point symbol.
+/// - `&str` - Null-terminated shader profile (`vs_5_0\0` or `ps_5_0\0`).
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
+unsafe fn win32_compile_hlsl_source(
+    d3d_compile: usize,
+    source: &str,
+    entry: &str,
+    target: &str,
+) -> Option<Vec<u8>> {
+    if d3d_compile == 0 || source.is_empty() {
         return None;
     }
     let mut code_blob: *mut c_void = null_mut();
@@ -1472,8 +1488,8 @@ unsafe fn win32_compile_hlsl(d3d_compile: usize, entry: &str, target: &str) -> O
     let hr: i32 = unsafe {
         let compile_fn: Win32D3dCompileEntryPointFn = transmute(d3d_compile as *const c_void);
         compile_fn(
-            HLSL_UI_SHADER.as_ptr().cast::<c_void>(),
-            HLSL_UI_SHADER.len(),
+            source.as_ptr().cast::<c_void>(),
+            source.len(),
             null(),
             null(),
             null(),
@@ -1510,6 +1526,22 @@ unsafe fn win32_compile_hlsl(d3d_compile: usize, entry: &str, target: &str) -> O
     } else {
         Some(bytecode)
     }
+}
+
+/// Compiles `HLSL_UI_SHADER` (`entry` and `target`) via `d3dcompiler_47.dll!D3DCompile`.
+///
+/// # Arguments
+///
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&str` - Null-terminated HLSL entry-point symbol (`VSMain\0` or `PSMain\0`).
+/// - `&str` - Null-terminated shader profile (`vs_5_0\0` or `ps_5_0\0`).
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
+unsafe fn win32_compile_hlsl(d3d_compile: usize, entry: &str, target: &str) -> Option<Vec<u8>> {
+    // SAFETY: Delegates to `win32_compile_hlsl_source` with static `HLSL_UI_SHADER`.
+    unsafe { win32_compile_hlsl_source(d3d_compile, HLSL_UI_SHADER, entry, target) }
 }
 
 /// Creates a 2D D3D11 texture and matching `ID3D11ShaderResourceView` populated with initial `pixels`.
@@ -1676,15 +1708,13 @@ pub(crate) fn win32_d3d11_create_swapchain(
             win32_com_release(device as usize);
             return None;
         }
-        let mut swapchain_state: Win32D3d11SwapChain = Win32D3d11SwapChain {
-            device: device as usize,
-            context: context as usize,
-            width: w,
-            height: h,
-            swap_chain_flags: dxgi_cfg.get_swap_chain_flags(),
-            present_flags: dxgi_cfg.get_present_flags(),
-            ..Win32D3d11SwapChain::default()
-        };
+        let mut swapchain_state: Win32D3d11SwapChain = Win32D3d11SwapChain::default();
+        swapchain_state.set_device(device as usize);
+        swapchain_state.set_context(context as usize);
+        swapchain_state.set_width(w);
+        swapchain_state.set_height(h);
+        swapchain_state.set_swap_chain_flags(dxgi_cfg.get_swap_chain_flags());
+        swapchain_state.set_present_flags(dxgi_cfg.get_present_flags());
         let mut factory2: *mut c_void = null_mut();
         let create_factory: Win32CreateDxgiFactory1EntryPointFn =
             transmute(syms.get_create_dxgi_factory1() as *const c_void);
@@ -1692,8 +1722,34 @@ pub(crate) fn win32_d3d11_create_swapchain(
         if fac_hr < 0 || factory2.is_null() {
             return None;
         }
-        let mut sc_flags: u32 = dxgi_cfg.get_swap_chain_flags();
-        let mut present_flags: u32 = dxgi_cfg.get_present_flags();
+        let mut tearing_supported: bool =
+            (dxgi_cfg.get_swap_chain_flags() & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+        if let Some(factory5) = win32_com_query_interface(factory2, &IID_IDXGI_FACTORY5) {
+            let mut allow_tearing: u32 = 0;
+            let check_feat: Win32DxgiFactory5CheckFeatureSupportVtableFn =
+                transmute(win32_com_vtable_slot(factory5, 28));
+            if check_feat(
+                factory5,
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                (&mut allow_tearing as *mut u32).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            ) >= 0
+            {
+                tearing_supported = allow_tearing != 0;
+            }
+            win32_com_release(factory5 as usize);
+        }
+        let mut sc_flags: u32 = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+            | if tearing_supported {
+                DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
+            } else {
+                0
+            };
+        let mut present_flags: u32 = if tearing_supported {
+            DXGI_PRESENT_ALLOW_TEARING
+        } else {
+            0
+        };
         let mut desc: DxgiSwapChainDesc1 = DxgiSwapChainDesc1 {
             width: w,
             height: h,
@@ -1704,7 +1760,7 @@ pub(crate) fn win32_d3d11_create_swapchain(
                 quality: 0,
             },
             buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            buffer_count: 2,
+            buffer_count: 3,
             scaling: DXGI_SCALING_NONE,
             swap_effect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             alpha_mode: DXGI_ALPHA_MODE_IGNORE,
@@ -1747,7 +1803,7 @@ pub(crate) fn win32_d3d11_create_swapchain(
             swapchain_state.set_swap_chain2(sc2 as usize);
             let set_lat: Win32DxgiSetMaximumFrameLatencyVtableFn =
                 transmute(win32_com_vtable_slot(sc2, 31));
-            let _: i32 = set_lat(sc2, 1);
+            let _: i32 = set_lat(sc2, 2);
             let get_waitable: Win32DxgiGetFrameLatencyWaitableVtableFn =
                 transmute(win32_com_vtable_slot(sc2, 33));
             swapchain_state.set_waitable_handle(get_waitable(sc2));
@@ -1827,6 +1883,24 @@ pub(crate) fn win32_d3d11_create_swapchain(
             return None;
         }
         swapchain_state.set_blend_state(blend_state as usize);
+        let mut opaque_desc: D3d11BlendDesc = D3d11BlendDesc::default();
+        opaque_desc.render_target[0] = D3d11RenderTargetBlendDesc {
+            blend_enable: 0,
+            src_blend: D3D11_BLEND_ONE,
+            dest_blend: D3D11_BLEND_ONE,
+            blend_op: D3D11_BLEND_OP_ADD,
+            src_blend_alpha: D3D11_BLEND_ONE,
+            dest_blend_alpha: D3D11_BLEND_ONE,
+            blend_op_alpha: D3D11_BLEND_OP_ADD,
+            render_target_write_mask: D3D11_COLOR_WRITE_ENABLE_ALL,
+        };
+        let mut opaque_blend_state: *mut c_void = null_mut();
+        if create_blend(device, &opaque_desc, &mut opaque_blend_state) < 0
+            || opaque_blend_state.is_null()
+        {
+            return None;
+        }
+        swapchain_state.set_opaque_blend_state(opaque_blend_state as usize);
         let raster_desc: D3d11RasterizerDesc = D3d11RasterizerDesc {
             fill_mode: D3D11_FILL_SOLID,
             cull_mode: D3D11_CULL_NONE,
@@ -2053,7 +2127,7 @@ pub(crate) fn win32_d3d11_present_batch(
                 gw,
                 gh,
                 DXGI_FORMAT_R8_UNORM,
-                glyph_atlas.get_pixels().as_slice(),
+                &glyph_atlas.get_pixels()[..],
                 gw,
             ) {
                 win32_com_release(swapchain.get_glyph_r8_srv());
@@ -2088,7 +2162,7 @@ pub(crate) fn win32_d3d11_present_batch(
                 iw,
                 ih,
                 DXGI_FORMAT_R8G8B8A8_UNORM,
-                img_atlas.get_pixels().as_slice(),
+                &img_atlas.get_pixels()[..],
                 pitch,
             ) {
                 win32_com_release(swapchain.get_image_srv());
@@ -2247,7 +2321,14 @@ pub(crate) fn win32_d3d11_present_batch(
             }
         }
         let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
-        let pres_hr: i32 = present_fn(sc, 1, 0);
+        let pflags: u32 = swapchain.get_present_flags();
+        let mut pres_hr: i32 = present_fn(sc, 0, pflags);
+        if pres_hr < 0 && pflags != 0 {
+            pres_hr = present_fn(sc, 0, 0);
+        }
+        if pres_hr < 0 {
+            pres_hr = present_fn(sc, 1, 0);
+        }
         if pres_hr < 0 {
             return Err(PlatformError::SurfaceError(
                 ERR_WIN32_D3D11_PRESENT.to_string(),
@@ -2260,6 +2341,1263 @@ pub(crate) fn win32_d3d11_present_batch(
             Ok((stats.sync_qpc_time.max(0) as u64, stats.present_count))
         } else {
             Ok((0, 0))
+        }
+    }
+}
+
+/// Releases every D3D11 COM interface held by `scene` in reverse dependency order.
+///
+/// # Arguments
+///
+/// - `&Win32D3d11ScenePipeline` - Scene pipeline to release.
+pub(crate) fn win32_d3d11_release_scene_pipeline(scene: &Win32D3d11ScenePipeline) {
+    win32_com_release(scene.get_mesh3d_inst_srv());
+    win32_com_release(scene.get_mesh3d_inst_buf());
+    win32_com_release(scene.get_mesh3d_vert_srv());
+    win32_com_release(scene.get_mesh3d_vert_buf());
+    win32_com_release(scene.get_boat_srv());
+    win32_com_release(scene.get_boat_buf());
+    win32_com_release(scene.get_wake_srv());
+    win32_com_release(scene.get_wake_tex());
+    win32_com_release(scene.get_scene_depth_dsv());
+    win32_com_release(scene.get_scene_depth_tex());
+    win32_com_release(scene.get_scene_color_srv());
+    win32_com_release(scene.get_scene_color_rtv());
+    win32_com_release(scene.get_scene_color_tex());
+    win32_com_release(scene.get_depth_off_state());
+    win32_com_release(scene.get_depth_on_state());
+    win32_com_release(scene.get_world3d_cb());
+    win32_com_release(scene.get_ocean_cb());
+    win32_com_release(scene.get_mesh3d_ps());
+    win32_com_release(scene.get_mesh3d_vs());
+    win32_com_release(scene.get_sky3d_ps());
+    win32_com_release(scene.get_boat_ps());
+    win32_com_release(scene.get_boat_vs());
+    win32_com_release(scene.get_ocean_ps());
+    win32_com_release(scene.get_fs_vs());
+}
+
+/// Creates a dynamic `StructuredBuffer` and matching SRV of `cap` elements each `stride` bytes wide.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `usize` - Element count capacity.
+/// - `usize` - Element byte stride.
+///
+/// # Returns
+///
+/// - `Option<(usize, usize)>` - `(buffer, srv)` COM pointers stored as `usize`.
+unsafe fn win32_d3d11_create_structured_buffer(
+    device: *mut c_void,
+    cap: usize,
+    stride: usize,
+) -> Option<(usize, usize)> {
+    let desc: D3d11BufferDesc = D3d11BufferDesc {
+        byte_width: (cap.saturating_mul(stride)) as u32,
+        usage: D3D11_USAGE_DYNAMIC,
+        bind_flags: D3D11_BIND_SHADER_RESOURCE,
+        cpu_access_flags: D3D11_CPU_ACCESS_WRITE,
+        misc_flags: D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
+        structure_byte_stride: stride as u32,
+    };
+    let mut buf: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateBuffer` occupies vtable slot 3.
+    let buf_hr: i32 = unsafe {
+        let create_buf: Win32D3d11CreateBufferVtableFn =
+            transmute(win32_com_vtable_slot(device, 3));
+        create_buf(device, &desc, null(), &mut buf)
+    };
+    if buf_hr < 0 || buf.is_null() {
+        return None;
+    }
+    let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+        format: DXGI_FORMAT_UNKNOWN,
+        view_dimension: D3D11_SRV_DIMENSION_BUFFER,
+        union_first: 0,
+        union_second: cap as u32,
+        union_pad: [0; 2],
+    };
+    let mut srv: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateShaderResourceView` occupies vtable slot 7.
+    let srv_hr: i32 = unsafe {
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        create_srv(device, buf, &srv_desc, &mut srv)
+    };
+    if srv_hr < 0 || srv.is_null() {
+        win32_com_release(buf as usize);
+        return None;
+    }
+    Some((buf as usize, srv as usize))
+}
+
+/// Uploads raw bytes into a dynamic D3D11 structured buffer via `Map(WRITE_DISCARD)` + `Unmap`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `usize` - Dynamic `ID3D11Buffer*` handle.
+/// - `*const u8` - Source byte pointer.
+/// - `usize` - Exact byte length to upload.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the upload succeeded.
+unsafe fn win32_d3d11_upload_dynamic_bytes(
+    context: *mut c_void,
+    buffer: usize,
+    src_ptr: *const u8,
+    byte_len: usize,
+) -> bool {
+    if buffer == 0 || src_ptr.is_null() || byte_len == 0 {
+        return false;
+    }
+    let mut mapped: D3d11MappedSubresource = D3d11MappedSubresource {
+        data: null_mut(),
+        row_pitch: 0,
+        depth_pitch: 0,
+    };
+    // SAFETY: `ID3D11DeviceContext::Map` is vtable slot 14 and `Unmap` is slot 15.
+    unsafe {
+        let map_fn: Win32D3d11ContextMapVtableFn = transmute(win32_com_vtable_slot(context, 14));
+        if map_fn(
+            context,
+            buffer as *mut c_void,
+            0,
+            D3D11_MAP_WRITE_DISCARD,
+            0,
+            &mut mapped,
+        ) < 0
+            || mapped.data.is_null()
+        {
+            return false;
+        }
+        let src_bytes: &[u8] = from_raw_parts(src_ptr, byte_len);
+        let dst_bytes: &mut [u8] = from_raw_parts_mut(mapped.data.cast::<u8>(), byte_len);
+        dst_bytes.copy_from_slice(src_bytes);
+        let unmap_fn: Win32D3d11ContextUnmapResourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 15));
+        unmap_fn(context, buffer as *mut c_void, 0);
+        true
+    }
+}
+
+/// Lazily compiles HLSL SM 5.0 scene shaders and allocates constant buffers and depth states for `Win32D3d11ScenePipeline`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `usize` - Resolved `D3DCompile` function pointer.
+///
+/// # Returns
+///
+/// - `Option<Win32D3d11ScenePipeline>` - Ready D3D11 offscreen scene pipeline on success.
+unsafe fn win32_d3d11_init_scene_pipeline(
+    device: *mut c_void,
+    d3d_compile: usize,
+) -> Option<Win32D3d11ScenePipeline> {
+    // SAFETY: Compiles HLSL SM 5.0 shaders and initializes D3D11 COM objects, releasing on partial failure.
+    unsafe {
+        let mut pipe: Win32D3d11ScenePipeline = Win32D3d11ScenePipeline::default();
+        let create_vs: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 12));
+        let create_ps: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 15));
+        let create_buf: Win32D3d11CreateBufferVtableFn =
+            transmute(win32_com_vtable_slot(device, 3));
+        let create_ds: Win32D3d11CreateDepthStencilStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 21));
+        let fs_vs_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_OCEAN_SHADER,
+            WIN32_HLSL_ENTRY_SCENE_FS_VS,
+            WIN32_HLSL_TARGET_VS,
+        )?;
+        let ocean_ps_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_OCEAN_SHADER,
+            WIN32_HLSL_ENTRY_OCEAN_PS,
+            WIN32_HLSL_TARGET_PS,
+        )?;
+        let boat_vs_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_BOAT_SHADER,
+            WIN32_HLSL_ENTRY_BOAT_VS,
+            WIN32_HLSL_TARGET_VS,
+        )?;
+        let boat_ps_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_BOAT_SHADER,
+            WIN32_HLSL_ENTRY_BOAT_PS,
+            WIN32_HLSL_TARGET_PS,
+        )?;
+        let sky3d_ps_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_3D_SHADER,
+            WIN32_HLSL_ENTRY_SKY3D_PS,
+            WIN32_HLSL_TARGET_PS,
+        )?;
+        let mesh3d_vs_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_3D_SHADER,
+            WIN32_HLSL_ENTRY_MESH3D_VS,
+            WIN32_HLSL_TARGET_VS,
+        )?;
+        let mesh3d_ps_bc: Vec<u8> = win32_compile_hlsl_source(
+            d3d_compile,
+            HLSL_SCENE_3D_SHADER,
+            WIN32_HLSL_ENTRY_MESH3D_PS,
+            WIN32_HLSL_TARGET_PS,
+        )?;
+        let mut obj: *mut c_void = null_mut();
+        if create_vs(
+            device,
+            fs_vs_bc.as_ptr().cast::<c_void>(),
+            fs_vs_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_fs_vs(obj as usize);
+        obj = null_mut();
+        if create_ps(
+            device,
+            ocean_ps_bc.as_ptr().cast::<c_void>(),
+            ocean_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_ocean_ps(obj as usize);
+        obj = null_mut();
+        if create_vs(
+            device,
+            boat_vs_bc.as_ptr().cast::<c_void>(),
+            boat_vs_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_boat_vs(obj as usize);
+        obj = null_mut();
+        if create_ps(
+            device,
+            boat_ps_bc.as_ptr().cast::<c_void>(),
+            boat_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_boat_ps(obj as usize);
+        obj = null_mut();
+        if create_ps(
+            device,
+            sky3d_ps_bc.as_ptr().cast::<c_void>(),
+            sky3d_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_sky3d_ps(obj as usize);
+        obj = null_mut();
+        if create_vs(
+            device,
+            mesh3d_vs_bc.as_ptr().cast::<c_void>(),
+            mesh3d_vs_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_mesh3d_vs(obj as usize);
+        obj = null_mut();
+        if create_ps(
+            device,
+            mesh3d_ps_bc.as_ptr().cast::<c_void>(),
+            mesh3d_ps_bc.len(),
+            null_mut(),
+            &mut obj,
+        ) < 0
+            || obj.is_null()
+        {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_mesh3d_ps(obj as usize);
+        let ocean_cb_desc: D3d11BufferDesc = D3d11BufferDesc {
+            byte_width: size_of::<D3d11OceanUniforms>() as u32,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+            structure_byte_stride: 0,
+        };
+        obj = null_mut();
+        if create_buf(device, &ocean_cb_desc, null(), &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_ocean_cb(obj as usize);
+        let world_cb_desc: D3d11BufferDesc = D3d11BufferDesc {
+            byte_width: size_of::<D3d11World3dUniforms>() as u32,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+            structure_byte_stride: 0,
+        };
+        obj = null_mut();
+        if create_buf(device, &world_cb_desc, null(), &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_world3d_cb(obj as usize);
+        let stencil_keep: D3d11DepthStencilOpDesc = D3d11DepthStencilOpDesc {
+            stencil_fail_op: D3D11_STENCIL_OP_KEEP,
+            stencil_depth_fail_op: D3D11_STENCIL_OP_KEEP,
+            stencil_pass_op: D3D11_STENCIL_OP_KEEP,
+            stencil_func: D3D11_COMPARISON_ALWAYS,
+        };
+        let ds_on_desc: D3d11DepthStencilDesc = D3d11DepthStencilDesc {
+            depth_enable: 1,
+            depth_write_mask: D3D11_DEPTH_WRITE_MASK_ALL,
+            depth_func: D3D11_COMPARISON_LESS,
+            stencil_enable: 0,
+            stencil_read_mask: 0xFF,
+            stencil_write_mask: 0xFF,
+            front_face: stencil_keep,
+            back_face: stencil_keep,
+        };
+        obj = null_mut();
+        if create_ds(device, &ds_on_desc, &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_depth_on_state(obj as usize);
+        let ds_off_desc: D3d11DepthStencilDesc = D3d11DepthStencilDesc {
+            depth_enable: 0,
+            depth_write_mask: D3D11_DEPTH_WRITE_MASK_ZERO,
+            depth_func: D3D11_COMPARISON_ALWAYS,
+            stencil_enable: 0,
+            stencil_read_mask: 0xFF,
+            stencil_write_mask: 0xFF,
+            front_face: stencil_keep,
+            back_face: stencil_keep,
+        };
+        obj = null_mut();
+        if create_ds(device, &ds_off_desc, &mut obj) < 0 || obj.is_null() {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        pipe.set_depth_off_state(obj as usize);
+        let one_wake: [u8; 4] = [128, 128, 0, 255];
+        if let Some((wt, ws)) = win32_d3d11_create_texture_with_srv(
+            device,
+            1,
+            1,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            &one_wake,
+            4,
+        ) {
+            pipe.set_wake_tex(wt);
+            pipe.set_wake_srv(ws);
+            pipe.set_wake_w(1);
+            pipe.set_wake_h(1);
+        } else {
+            win32_d3d11_release_scene_pipeline(&pipe);
+            return None;
+        }
+        Some(pipe)
+    }
+}
+
+/// Allocates or resizes the offscreen RGBA8 color target (RTV + SRV) and D24S8 depth buffer (DSV) for `pipe`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `&mut Win32D3d11ScenePipeline` - Active D3D11 scene pipeline.
+/// - `u32` - Required offscreen target width in pixels.
+/// - `u32` - Required offscreen target height in pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` when offscreen color and depth targets are ready.
+unsafe fn win32_d3d11_ensure_scene_targets(
+    device: *mut c_void,
+    pipe: &mut Win32D3d11ScenePipeline,
+    req_w: u32,
+    req_h: u32,
+) -> bool {
+    if pipe.get_scene_w() == req_w
+        && pipe.get_scene_h() == req_h
+        && pipe.get_scene_color_rtv() != 0
+        && pipe.get_scene_color_srv() != 0
+        && pipe.get_scene_depth_dsv() != 0
+    {
+        return true;
+    }
+    // SAFETY: Standard D3D11 texture/view creation on validated `ID3D11Device*`.
+    unsafe {
+        let create_tex: Win32D3d11CreateTexture2dVtableFn =
+            transmute(win32_com_vtable_slot(device, 5));
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        let create_rtv: Win32D3d11CreateRtvVtableFn = transmute(win32_com_vtable_slot(device, 9));
+        let create_dsv: Win32D3d11CreateDsvVtableFn = transmute(win32_com_vtable_slot(device, 10));
+        let color_desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+            width: req_w,
+            height: req_h,
+            mip_levels: 1,
+            array_size: 1,
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let mut color_tex: *mut c_void = null_mut();
+        if create_tex(device, &color_desc, null(), &mut color_tex) < 0 || color_tex.is_null() {
+            return false;
+        }
+        let mut color_rtv: *mut c_void = null_mut();
+        if create_rtv(device, color_tex, null(), &mut color_rtv) < 0 || color_rtv.is_null() {
+            win32_com_release(color_tex as usize);
+            return false;
+        }
+        let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+            union_first: 0,
+            union_second: 1,
+            union_pad: [0; 2],
+        };
+        let mut color_srv: *mut c_void = null_mut();
+        if create_srv(device, color_tex, &srv_desc, &mut color_srv) < 0 || color_srv.is_null() {
+            win32_com_release(color_rtv as usize);
+            win32_com_release(color_tex as usize);
+            return false;
+        }
+        let depth_desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+            width: req_w,
+            height: req_h,
+            mip_levels: 1,
+            array_size: 1,
+            format: DXGI_FORMAT_D24_UNORM_S8_UINT,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_DEPTH_STENCIL,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+        };
+        let mut depth_tex: *mut c_void = null_mut();
+        if create_tex(device, &depth_desc, null(), &mut depth_tex) < 0 || depth_tex.is_null() {
+            win32_com_release(color_srv as usize);
+            win32_com_release(color_rtv as usize);
+            win32_com_release(color_tex as usize);
+            return false;
+        }
+        let mut depth_dsv: *mut c_void = null_mut();
+        if create_dsv(device, depth_tex, null(), &mut depth_dsv) < 0 || depth_dsv.is_null() {
+            win32_com_release(depth_tex as usize);
+            win32_com_release(color_srv as usize);
+            win32_com_release(color_rtv as usize);
+            win32_com_release(color_tex as usize);
+            return false;
+        }
+        win32_com_release(pipe.get_scene_depth_dsv());
+        win32_com_release(pipe.get_scene_depth_tex());
+        win32_com_release(pipe.get_scene_color_srv());
+        win32_com_release(pipe.get_scene_color_rtv());
+        win32_com_release(pipe.get_scene_color_tex());
+        pipe.set_scene_color_tex(color_tex as usize);
+        pipe.set_scene_color_rtv(color_rtv as usize);
+        pipe.set_scene_color_srv(color_srv as usize);
+        pipe.set_scene_depth_tex(depth_tex as usize);
+        pipe.set_scene_depth_dsv(depth_dsv as usize);
+        pipe.set_scene_w(req_w);
+        pipe.set_scene_h(req_h);
+        true
+    }
+}
+
+/// Executes a hardware HLSL SM 5.0 `DirectGpuScenePass` (`OceanFluid` or `World3d`) into `swapchain`'s offscreen RTV, returning the SRV to bind to `t4`.
+///
+/// # Arguments
+///
+/// - `&mut Win32D3d11SwapChain` - Active D3D11 swapchain presenter.
+/// - `&DirectGpuScenePass` - Hardware ocean or 3D scene pass payload.
+///
+/// # Returns
+///
+/// - `usize` - `ID3D11ShaderResourceView*` stored as `usize` for UI pixel shader slot `t4`.
+unsafe fn win32_d3d11_execute_scene_pass(
+    swapchain: &mut Win32D3d11SwapChain,
+    pass: &DirectGpuScenePass,
+) -> usize {
+    let fallback_srv: usize = swapchain.get_external_srv();
+    let device: *mut c_void = swapchain.get_device() as *mut c_void;
+    let context: *mut c_void = swapchain.get_context() as *mut c_void;
+    let alpha_blend: *mut c_void = swapchain.get_blend_state() as *mut c_void;
+    let opaque_blend: *mut c_void = swapchain.get_opaque_blend_state() as *mut c_void;
+    let raster_state: *mut c_void = swapchain.get_rasterizer_state() as *mut c_void;
+    let sampler_state: *mut c_void = swapchain.get_sampler_state() as *mut c_void;
+    let d3d_compile: usize = win32_d3d11_syms().get_d3d_compile();
+    let Win32D3d11SwapChain { scene, .. } = swapchain;
+    // SAFETY: Executes compiled HLSL SM 5.0 shaders into owned offscreen RTV/DSV with clean SRV/RTV unbinding.
+    unsafe {
+        if scene.is_none() {
+            *scene = win32_d3d11_init_scene_pipeline(device, d3d_compile);
+        }
+        let Some(pipe) = scene.as_mut() else {
+            return fallback_srv;
+        };
+        let (req_w, req_h): (u32, u32) = match pass {
+            DirectGpuScenePass::OceanFluid(ocean) => (
+                ocean.get_target_width().clamp(64, 4096),
+                ocean.get_target_height().clamp(64, 4096),
+            ),
+            DirectGpuScenePass::World3d(world) => (
+                world.get_target_width().clamp(64, 4096),
+                world.get_target_height().clamp(64, 4096),
+            ),
+        };
+        let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 8));
+        let null_t4: [*mut c_void; 1] = [null_mut()];
+        ps_set_srvs(context, 4, 1, null_t4.as_ptr());
+        if !win32_d3d11_ensure_scene_targets(device, pipe, req_w, req_h) {
+            return fallback_srv;
+        }
+        let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+            transmute(win32_com_vtable_slot(context, 33));
+        let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 35));
+        let om_set_ds: Win32D3d11OmSetDepthStencilStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 36));
+        let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
+            transmute(win32_com_vtable_slot(context, 43));
+        let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
+            transmute(win32_com_vtable_slot(context, 44));
+        let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
+            transmute(win32_com_vtable_slot(context, 45));
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        let clear_rtv: Win32D3d11ClearRenderTargetViewVtableFn =
+            transmute(win32_com_vtable_slot(context, 50));
+        let clear_dsv: Win32D3d11ClearDepthStencilViewVtableFn =
+            transmute(win32_com_vtable_slot(context, 53));
+        let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
+            transmute(win32_com_vtable_slot(context, 24));
+        let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 11));
+        let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
+            transmute(win32_com_vtable_slot(context, 9));
+        let vs_set_cb: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 7));
+        let ps_set_cb: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 16));
+        let vs_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 25));
+        let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
+            transmute(win32_com_vtable_slot(context, 10));
+        let draw_fn: Win32D3d11ContextDrawVtableFn = transmute(win32_com_vtable_slot(context, 13));
+        let draw_instanced: Win32D3d11ContextDrawInstancedVtableFn =
+            transmute(win32_com_vtable_slot(context, 21));
+        let rtv_ptr: *mut c_void = pipe.get_scene_color_rtv() as *mut c_void;
+        let dsv_ptr: *mut c_void = pipe.get_scene_depth_dsv() as *mut c_void;
+        let rtvs: [*mut c_void; 1] = [rtv_ptr];
+        let vp: D3d11Viewport = D3d11Viewport {
+            top_left_x: 0.0,
+            top_left_y: 0.0,
+            width: req_w as f32,
+            height: req_h as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        let full_scissor: Win32Rect = Win32Rect {
+            left: 0,
+            top: 0,
+            right: req_w as i32,
+            bottom: req_h as i32,
+        };
+        let blend_factor: [f32; 4] = [0.0; 4];
+        rs_set_state(context, raster_state);
+        rs_set_vp(context, 1, &vp);
+        rs_set_scissor(context, 1, &full_scissor);
+        ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        match pass {
+            DirectGpuScenePass::OceanFluid(ocean) => {
+                let wake_w: u32 = ocean.get_wake_width().max(1);
+                let wake_h: u32 = ocean.get_wake_height().max(1);
+                let wake_bytes: &[u8] = ocean.get_wake_rgba8().as_slice();
+                let req_wake: usize = (wake_w as usize)
+                    .saturating_mul(wake_h as usize)
+                    .saturating_mul(4);
+                if wake_bytes.len() >= req_wake
+                    && (pipe.get_wake_w() != wake_w
+                        || pipe.get_wake_h() != wake_h
+                        || ocean.get_has_active_wake())
+                {
+                    let pitch: u32 = wake_w.saturating_mul(4);
+                    if pipe.get_wake_w() == wake_w && pipe.get_wake_h() == wake_h {
+                        update_subresource(
+                            context,
+                            pipe.get_wake_tex() as *mut c_void,
+                            0,
+                            null(),
+                            wake_bytes.as_ptr().cast::<c_void>(),
+                            pitch,
+                            0,
+                        );
+                    } else if let Some((wt, ws)) = win32_d3d11_create_texture_with_srv(
+                        device,
+                        wake_w,
+                        wake_h,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        wake_bytes,
+                        pitch,
+                    ) {
+                        win32_com_release(pipe.get_wake_srv());
+                        win32_com_release(pipe.get_wake_tex());
+                        pipe.set_wake_tex(wt);
+                        pipe.set_wake_srv(ws);
+                        pipe.set_wake_w(wake_w);
+                        pipe.set_wake_h(wake_h);
+                    }
+                }
+                om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+                om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
+                om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                let boat_uv: [f32; 2] = ocean.get_boat_uv();
+                let sun: [f32; 3] = ocean.get_sun_dir();
+                let uniforms: D3d11OceanUniforms = D3d11OceanUniforms {
+                    time_agit_hor_aspect: [
+                        ocean.get_sim_time(),
+                        ocean.get_agitation(),
+                        ocean.get_horizon_v(),
+                        ocean.get_aspect(),
+                    ],
+                    roll_boat_uv: [
+                        ocean.get_roll_cos(),
+                        ocean.get_roll_sin(),
+                        boat_uv[0],
+                        boat_uv[1],
+                    ],
+                    sun_dir_wake: [
+                        sun[0],
+                        sun[1],
+                        sun[2],
+                        if ocean.get_has_active_wake() {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    ],
+                    pad0: [0.0; 4],
+                };
+                update_subresource(
+                    context,
+                    pipe.get_ocean_cb() as *mut c_void,
+                    0,
+                    null(),
+                    (&uniforms as *const D3d11OceanUniforms).cast::<c_void>(),
+                    0,
+                    0,
+                );
+                let cbs: [*mut c_void; 1] = [pipe.get_ocean_cb() as *mut c_void];
+                ps_set_cb(context, 0, 1, cbs.as_ptr());
+                let wake_srvs: [*mut c_void; 1] = [pipe.get_wake_srv() as *mut c_void];
+                ps_set_srvs(context, 0, 1, wake_srvs.as_ptr());
+                let samplers: [*mut c_void; 1] = [sampler_state];
+                ps_set_samplers(context, 0, 1, samplers.as_ptr());
+                vs_set_shader(context, pipe.get_fs_vs() as *mut c_void, null(), 0);
+                ps_set_shader(context, pipe.get_ocean_ps() as *mut c_void, null(), 0);
+                draw_fn(context, 3, 0);
+                let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+                if !boat_verts.is_empty() {
+                    let needed: usize = boat_verts.len();
+                    if needed > pipe.get_boat_cap() || pipe.get_boat_buf() == 0 {
+                        let cap: usize = needed.max(64).next_power_of_two();
+                        if let Some((buf, srv)) = win32_d3d11_create_structured_buffer(
+                            device,
+                            cap,
+                            size_of::<GpuOceanBoatVertex>(),
+                        ) {
+                            win32_com_release(pipe.get_boat_srv());
+                            win32_com_release(pipe.get_boat_buf());
+                            pipe.set_boat_buf(buf);
+                            pipe.set_boat_srv(srv);
+                            pipe.set_boat_cap(cap);
+                        }
+                    }
+                    let byte_len: usize = needed.saturating_mul(size_of::<GpuOceanBoatVertex>());
+                    if pipe.get_boat_srv() != 0
+                        && win32_d3d11_upload_dynamic_bytes(
+                            context,
+                            pipe.get_boat_buf(),
+                            boat_verts.as_ptr().cast::<u8>(),
+                            byte_len,
+                        )
+                    {
+                        om_set_blend(context, alpha_blend, &blend_factor, u32::MAX);
+                        let boat_srvs: [*mut c_void; 1] = [pipe.get_boat_srv() as *mut c_void];
+                        vs_set_srvs(context, 0, 1, boat_srvs.as_ptr());
+                        vs_set_shader(context, pipe.get_boat_vs() as *mut c_void, null(), 0);
+                        ps_set_shader(context, pipe.get_boat_ps() as *mut c_void, null(), 0);
+                        draw_fn(context, needed as u32, 0);
+                    }
+                }
+            }
+            DirectGpuScenePass::World3d(world) => {
+                om_set_rt(context, 1, rtvs.as_ptr(), dsv_ptr);
+                let clear_col: [f32; 4] = [0.04, 0.05, 0.09, 1.0];
+                clear_rtv(context, rtv_ptr, &clear_col);
+                clear_dsv(context, dsv_ptr, D3D11_CLEAR_DEPTH, 1.0, 0);
+                let vp_mat: [f32; 16] = world.get_view_proj();
+                let mut uniforms: D3d11World3dUniforms = D3d11World3dUniforms {
+                    vp_c0: [vp_mat[0], vp_mat[1], vp_mat[2], vp_mat[3]],
+                    vp_c1: [vp_mat[4], vp_mat[5], vp_mat[6], vp_mat[7]],
+                    vp_c2: [vp_mat[8], vp_mat[9], vp_mat[10], vp_mat[11]],
+                    vp_c3: [vp_mat[12], vp_mat[13], vp_mat[14], vp_mat[15]],
+                    camera_pos: world.get_camera_pos(),
+                    sun_dir_fog: world.get_sun_dir_fog(),
+                    sun_color_ambient: world.get_sun_color_ambient(),
+                    sky_horizon_tod: world.get_sky_horizon_tod(),
+                    sky_zenith_aspect: world.get_sky_zenith_aspect(),
+                    draw_offsets: [0, 0, 0, 0],
+                };
+                update_subresource(
+                    context,
+                    pipe.get_world3d_cb() as *mut c_void,
+                    0,
+                    null(),
+                    (&uniforms as *const D3d11World3dUniforms).cast::<c_void>(),
+                    0,
+                    0,
+                );
+                let cbs: [*mut c_void; 1] = [pipe.get_world3d_cb() as *mut c_void];
+                vs_set_cb(context, 0, 1, cbs.as_ptr());
+                ps_set_cb(context, 0, 1, cbs.as_ptr());
+                om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
+                om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
+                vs_set_shader(context, pipe.get_fs_vs() as *mut c_void, null(), 0);
+                ps_set_shader(context, pipe.get_sky3d_ps() as *mut c_void, null(), 0);
+                draw_fn(context, 3, 0);
+                let verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
+                let insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+                if !verts.is_empty() && !insts.is_empty() {
+                    let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
+                    if pipe.get_mesh3d_vert_rev() != mesh_rev || pipe.get_mesh3d_vert_buf() == 0 {
+                        let vneed: usize = verts.len();
+                        if vneed > pipe.get_mesh3d_vert_cap() || pipe.get_mesh3d_vert_buf() == 0 {
+                            let cap: usize = vneed.max(256).next_power_of_two();
+                            if let Some((buf, srv)) = win32_d3d11_create_structured_buffer(
+                                device,
+                                cap,
+                                size_of::<GpuWorld3dVertex>(),
+                            ) {
+                                win32_com_release(pipe.get_mesh3d_vert_srv());
+                                win32_com_release(pipe.get_mesh3d_vert_buf());
+                                pipe.set_mesh3d_vert_buf(buf);
+                                pipe.set_mesh3d_vert_srv(srv);
+                                pipe.set_mesh3d_vert_cap(cap);
+                            }
+                        }
+                        let vbytes: usize = vneed.saturating_mul(size_of::<GpuWorld3dVertex>());
+                        if win32_d3d11_upload_dynamic_bytes(
+                            context,
+                            pipe.get_mesh3d_vert_buf(),
+                            verts.as_ptr().cast::<u8>(),
+                            vbytes,
+                        ) {
+                            pipe.set_mesh3d_vert_rev(mesh_rev);
+                        }
+                    }
+                    let ineed: usize = insts.len();
+                    if ineed > pipe.get_mesh3d_inst_cap() || pipe.get_mesh3d_inst_buf() == 0 {
+                        let cap: usize = ineed.max(64).next_power_of_two();
+                        if let Some((buf, srv)) = win32_d3d11_create_structured_buffer(
+                            device,
+                            cap,
+                            size_of::<GpuWorld3dInstance>(),
+                        ) {
+                            win32_com_release(pipe.get_mesh3d_inst_srv());
+                            win32_com_release(pipe.get_mesh3d_inst_buf());
+                            pipe.set_mesh3d_inst_buf(buf);
+                            pipe.set_mesh3d_inst_srv(srv);
+                            pipe.set_mesh3d_inst_cap(cap);
+                        }
+                    }
+                    let ibytes: usize = ineed.saturating_mul(size_of::<GpuWorld3dInstance>());
+                    if pipe.get_mesh3d_vert_srv() != 0
+                        && pipe.get_mesh3d_inst_srv() != 0
+                        && win32_d3d11_upload_dynamic_bytes(
+                            context,
+                            pipe.get_mesh3d_inst_buf(),
+                            insts.as_ptr().cast::<u8>(),
+                            ibytes,
+                        )
+                    {
+                        om_set_ds(context, pipe.get_depth_on_state() as *mut c_void, 0);
+                        vs_set_shader(context, pipe.get_mesh3d_vs() as *mut c_void, null(), 0);
+                        ps_set_shader(context, pipe.get_mesh3d_ps() as *mut c_void, null(), 0);
+                        let mesh_srvs: [*mut c_void; 2] = [
+                            pipe.get_mesh3d_vert_srv() as *mut c_void,
+                            pipe.get_mesh3d_inst_srv() as *mut c_void,
+                        ];
+                        vs_set_srvs(context, 0, 2, mesh_srvs.as_ptr());
+                        for batch in world.get_draw_batches().iter() {
+                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            uniforms.draw_offsets =
+                                [batch.get_vertex_start(), batch.get_instance_start(), 0, 0];
+                            update_subresource(
+                                context,
+                                pipe.get_world3d_cb() as *mut c_void,
+                                0,
+                                null(),
+                                (&uniforms as *const D3d11World3dUniforms).cast::<c_void>(),
+                                0,
+                                0,
+                            );
+                            draw_instanced(
+                                context,
+                                batch.get_vertex_count(),
+                                batch.get_instance_count(),
+                                0,
+                                0,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let null_rtv: [*mut c_void; 1] = [null_mut()];
+        om_set_rt(context, 1, null_rtv.as_ptr(), null_mut());
+        om_set_ds(context, pipe.get_depth_off_state() as *mut c_void, 0);
+        let null_vs_srvs: [*mut c_void; 2] = [null_mut(), null_mut()];
+        vs_set_srvs(context, 0, 2, null_vs_srvs.as_ptr());
+        pipe.get_scene_color_srv()
+    }
+}
+
+/// Uploads dirty atlas sub-rectangles onto a D3D11 2D texture via `UpdateSubresource` with `D3D11_BOX`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11DeviceContext*`.
+/// - `*mut c_void` - Target `ID3D11Texture2D*`.
+/// - `u32` - Bytes per texel (`1` for R8, `4` for RGBA8).
+/// - `u32` - Backing texture width in texels.
+/// - `u32` - Backing texture height in texels.
+/// - `&[u8]` - Tightly packed backing texel payload.
+/// - `&[PixelDirtyRect]` - Dirty sub-rectangles to update (full upload when empty).
+unsafe fn win32_d3d11_upload_atlas_dirty_rects(
+    context: *mut c_void,
+    tex: *mut c_void,
+    bpp: u32,
+    atlas_w: u32,
+    atlas_h: u32,
+    pixels: &[u8],
+    dirty_rects: &[PixelDirtyRect],
+) {
+    let row_pitch: u32 = atlas_w.saturating_mul(bpp);
+    // SAFETY: `ID3D11DeviceContext::UpdateSubresource` occupies vtable slot 48; bounds are clamped to `(atlas_w, atlas_h)`.
+    unsafe {
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        if dirty_rects.is_empty() {
+            update_subresource(
+                context,
+                tex,
+                0,
+                null(),
+                pixels.as_ptr().cast::<c_void>(),
+                row_pitch,
+                0,
+            );
+            return;
+        }
+        for rect in dirty_rects.iter() {
+            let rx: u32 = rect.get_x().min(atlas_w);
+            let ry: u32 = rect.get_y().min(atlas_h);
+            let rw: u32 = rect.get_width().min(atlas_w.saturating_sub(rx));
+            let rh: u32 = rect.get_height().min(atlas_h.saturating_sub(ry));
+            if rw == 0 || rh == 0 {
+                continue;
+            }
+            let byte_off: usize = (ry as usize)
+                .saturating_mul(row_pitch as usize)
+                .saturating_add((rx as usize).saturating_mul(bpp as usize));
+            if byte_off >= pixels.len() {
+                continue;
+            }
+            let dst_box: D3d11Box = D3d11Box {
+                left: rx,
+                top: ry,
+                front: 0,
+                right: rx.saturating_add(rw),
+                bottom: ry.saturating_add(rh),
+                back: 1,
+            };
+            update_subresource(
+                context,
+                tex,
+                0,
+                (&dst_box as *const D3d11Box).cast::<c_void>(),
+                pixels.as_ptr().add(byte_off).cast::<c_void>(),
+                row_pitch,
+                0,
+            );
+        }
+    }
+}
+
+/// Uploads and renders a complete `GpuFrameSubmission` directly on D3D11/DXGI 1.6 including `DirectGpuScenePass` (`OceanFluid` + `World3d`), dirty-subrect atlas uploads, and uncapped tearing presentation.
+///
+/// # Arguments
+///
+/// - `&mut Win32D3d11SwapChain` - Active D3D11 + DXGI 1.6 swapchain presenter.
+/// - `&GpuFrameSubmission` - Direct-GPU UI batches, optional `DirectGpuScenePass`, and incremental atlas updates.
+///
+/// # Returns
+///
+/// - `Result<(u64, u32, usize, usize), PlatformError>` - `(sync_qpc_time, present_count, draw_calls, uploaded_instances)`.
+pub(crate) fn win32_d3d11_present_submission(
+    swapchain: &mut Win32D3d11SwapChain,
+    submission: &GpuFrameSubmission,
+) -> Result<(u64, u32, usize, usize), PlatformError> {
+    let device: *mut c_void = swapchain.get_device() as *mut c_void;
+    let context: *mut c_void = swapchain.get_context() as *mut c_void;
+    let sc: *mut c_void = swapchain.get_swap_chain() as *mut c_void;
+    if device.is_null() || context.is_null() || sc.is_null() {
+        return Err(PlatformError::SurfaceError(
+            ERR_WIN32_D3D11_PRESENT.to_string(),
+        ));
+    }
+    let vw: u32 = submission.get_width().max(1);
+    let vh: u32 = submission.get_height().max(1);
+    // SAFETY: All COM vtable slots follow the canonical D3D11 / DXGI 1.6 Windows SDK ABI.
+    unsafe {
+        if vw != swapchain.get_width() || vh != swapchain.get_height() {
+            let null_rtv: [*mut c_void; 1] = [null_mut()];
+            let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+                transmute(win32_com_vtable_slot(context, 33));
+            om_set_rt(context, 1, null_rtv.as_ptr(), null_mut());
+            win32_com_release(swapchain.get_rtv());
+            swapchain.set_rtv(0);
+            let resize_fn: Win32DxgiResizeBuffersVtableFn =
+                transmute(win32_com_vtable_slot(sc, 13));
+            let rz_hr: i32 = resize_fn(
+                sc,
+                0,
+                vw,
+                vh,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                swapchain.get_swap_chain_flags(),
+            );
+            if rz_hr < 0 {
+                return Err(PlatformError::SurfaceError(
+                    ERR_WIN32_D3D11_PRESENT.to_string(),
+                ));
+            }
+            let new_rtv: usize = win32_d3d11_create_backbuffer_rtv(device, sc)
+                .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            swapchain.set_rtv(new_rtv);
+            swapchain.set_width(vw);
+            swapchain.set_height(vh);
+        }
+        if let Some(glyph_atlas) = submission.glyph_atlas_r8_ref()
+            && glyph_atlas.get_width() > 0
+            && glyph_atlas.get_height() > 0
+        {
+            let gw: u32 = glyph_atlas.get_width();
+            let gh: u32 = glyph_atlas.get_height();
+            let pixels: &[u8] = &glyph_atlas.get_pixels()[..];
+            if pixels.len() >= (gw as usize).saturating_mul(gh as usize) {
+                if gw == swapchain.get_glyph_r8_w() && gh == swapchain.get_glyph_r8_h() {
+                    win32_d3d11_upload_atlas_dirty_rects(
+                        context,
+                        swapchain.get_glyph_r8_tex() as *mut c_void,
+                        1,
+                        gw,
+                        gh,
+                        pixels,
+                        submission.get_glyph_dirty_rects().as_slice(),
+                    );
+                } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
+                    device,
+                    gw,
+                    gh,
+                    DXGI_FORMAT_R8_UNORM,
+                    pixels,
+                    gw,
+                ) {
+                    win32_com_release(swapchain.get_glyph_r8_srv());
+                    win32_com_release(swapchain.get_glyph_r8_tex());
+                    swapchain.set_glyph_r8_tex(tex);
+                    swapchain.set_glyph_r8_srv(srv);
+                    swapchain.set_glyph_r8_w(gw);
+                    swapchain.set_glyph_r8_h(gh);
+                }
+                swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
+            }
+        }
+        if let Some(img_atlas) = submission.image_atlas_rgba8_ref()
+            && img_atlas.get_width() > 0
+            && img_atlas.get_height() > 0
+        {
+            let iw: u32 = img_atlas.get_width();
+            let ih: u32 = img_atlas.get_height();
+            let pitch: u32 = iw.saturating_mul(4);
+            let pixels: &[u8] = &img_atlas.get_pixels()[..];
+            if pixels.len() >= (iw as usize).saturating_mul(ih as usize).saturating_mul(4) {
+                if iw == swapchain.get_image_w() && ih == swapchain.get_image_h() {
+                    win32_d3d11_upload_atlas_dirty_rects(
+                        context,
+                        swapchain.get_image_tex() as *mut c_void,
+                        4,
+                        iw,
+                        ih,
+                        pixels,
+                        submission.get_image_dirty_rects().as_slice(),
+                    );
+                } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
+                    device,
+                    iw,
+                    ih,
+                    DXGI_FORMAT_R8G8B8A8_UNORM,
+                    pixels,
+                    pitch,
+                ) {
+                    win32_com_release(swapchain.get_image_srv());
+                    win32_com_release(swapchain.get_image_tex());
+                    swapchain.set_image_tex(tex);
+                    swapchain.set_image_srv(srv);
+                    swapchain.set_image_w(iw);
+                    swapchain.set_image_h(ih);
+                }
+                swapchain.set_image_rev(img_atlas.get_revision());
+            }
+        }
+        let active_ext_srv: usize = if let Some(pass) = submission.gpu_scene_pass_ref() {
+            win32_d3d11_execute_scene_pass(swapchain, pass)
+        } else {
+            swapchain.get_external_srv()
+        };
+        let (prim_count, range_count): (usize, usize) = {
+            let Win32D3d11SwapChain {
+                scratch_prims,
+                scratch_ranges,
+                ..
+            } = swapchain;
+            scratch_prims.clear();
+            scratch_ranges.clear();
+            for batch in submission.get_batches().iter() {
+                let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+                if prims.is_empty() {
+                    continue;
+                }
+                let base: u32 = scratch_prims.len() as u32;
+                scratch_prims.extend_from_slice(prims);
+                scratch_ranges.push((
+                    base,
+                    prims.len() as u32,
+                    batch.get_scissor(),
+                    batch.get_scroll_offset(),
+                ));
+            }
+            (scratch_prims.len(), scratch_ranges.len())
+        };
+        if prim_count > 0 && win32_d3d11_ensure_instance_buffer(swapchain, prim_count) {
+            let byte_len: usize = prim_count.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+            let prims_ptr: *const u8 = {
+                let Win32D3d11SwapChain { scratch_prims, .. } = swapchain;
+                scratch_prims.as_ptr().cast::<u8>()
+            };
+            let _: bool = win32_d3d11_upload_dynamic_bytes(
+                context,
+                swapchain.get_instance_buffer(),
+                prims_ptr,
+                byte_len,
+            );
+        }
+        let rtv_ptr: *mut c_void = swapchain.get_rtv() as *mut c_void;
+        let rtvs: [*mut c_void; 1] = [rtv_ptr];
+        let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+            transmute(win32_com_vtable_slot(context, 33));
+        om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+        let clear_color: [f32; 4] = submission.get_clear_color().to_f32_array();
+        let clear_rtv: Win32D3d11ClearRenderTargetViewVtableFn =
+            transmute(win32_com_vtable_slot(context, 50));
+        clear_rtv(context, rtv_ptr, &clear_color);
+        if prim_count > 0 && swapchain.get_instance_srv() != 0 {
+            let vp: D3d11Viewport = D3d11Viewport {
+                top_left_x: 0.0,
+                top_left_y: 0.0,
+                width: vw as f32,
+                height: vh as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
+                transmute(win32_com_vtable_slot(context, 44));
+            rs_set_vp(context, 1, &vp);
+            let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
+                transmute(win32_com_vtable_slot(context, 43));
+            rs_set_state(context, swapchain.get_rasterizer_state() as *mut c_void);
+            let blend_factor: [f32; 4] = [0.0; 4];
+            let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
+                transmute(win32_com_vtable_slot(context, 35));
+            om_set_blend(
+                context,
+                swapchain.get_blend_state() as *mut c_void,
+                &blend_factor,
+                u32::MAX,
+            );
+            let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
+                transmute(win32_com_vtable_slot(context, 24));
+            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
+                transmute(win32_com_vtable_slot(context, 11));
+            vs_set_shader(
+                context,
+                swapchain.get_vertex_shader() as *mut c_void,
+                null(),
+                0,
+            );
+            let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
+                transmute(win32_com_vtable_slot(context, 9));
+            ps_set_shader(
+                context,
+                swapchain.get_pixel_shader() as *mut c_void,
+                null(),
+                0,
+            );
+            let cbs: [*mut c_void; 1] = [swapchain.get_constant_buffer() as *mut c_void];
+            let vs_set_cb: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 7));
+            vs_set_cb(context, 0, 1, cbs.as_ptr());
+            let vs_srvs: [*mut c_void; 1] = [swapchain.get_instance_srv() as *mut c_void];
+            let vs_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 25));
+            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+            let ps_srvs: [*mut c_void; 4] = [
+                swapchain.get_glyph_r8_srv() as *mut c_void,
+                swapchain.get_glyph_rgba8_srv() as *mut c_void,
+                swapchain.get_image_srv() as *mut c_void,
+                active_ext_srv as *mut c_void,
+            ];
+            let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 8));
+            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
+            let samplers: [*mut c_void; 1] = [swapchain.get_sampler_state() as *mut c_void];
+            let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 10));
+            ps_set_samplers(context, 0, 1, samplers.as_ptr());
+            let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+                transmute(win32_com_vtable_slot(context, 48));
+            let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
+                transmute(win32_com_vtable_slot(context, 45));
+            let draw_instanced: Win32D3d11ContextDrawInstancedVtableFn =
+                transmute(win32_com_vtable_slot(context, 21));
+            let cb_ptr: *mut c_void = swapchain.get_constant_buffer() as *mut c_void;
+            let Win32D3d11SwapChain { scratch_ranges, .. } = swapchain;
+            for &(base, count, scissor_rect, scroll) in scratch_ranges.iter() {
+                if count == 0 || (base as usize) >= prim_count {
+                    continue;
+                }
+                let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
+                    viewport_size: [vw as f32, vh as f32],
+                    scroll_offset: scroll,
+                };
+                update_subresource(
+                    context,
+                    cb_ptr,
+                    0,
+                    null(),
+                    (&uniforms as *const D3d11LayerUniforms).cast::<c_void>(),
+                    0,
+                    0,
+                );
+                let sx_u: u32 = scissor_rect.get_x().max(0.0).floor() as u32;
+                let sy_u: u32 = scissor_rect.get_y().max(0.0).floor() as u32;
+                let sw_u: u32 = scissor_rect.get_width().max(1.0).ceil() as u32;
+                let sh_u: u32 = scissor_rect.get_height().max(1.0).ceil() as u32;
+                let sx: i32 = sx_u.min(vw) as i32;
+                let sy: i32 = sy_u.min(vh) as i32;
+                let sr: i32 = sx_u.saturating_add(sw_u).min(vw) as i32;
+                let sb: i32 = sy_u.saturating_add(sh_u).min(vh) as i32;
+                let scissor: Win32Rect = Win32Rect {
+                    left: sx,
+                    top: sy,
+                    right: sr.max(sx),
+                    bottom: sb.max(sy),
+                };
+                rs_set_scissor(context, 1, &scissor);
+                draw_instanced(context, 6, draw_count, 0, base);
+            }
+            let null_t4: [*mut c_void; 1] = [null_mut()];
+            ps_set_srvs(context, 4, 1, null_t4.as_ptr());
+        }
+        let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
+        let pflags: u32 = swapchain.get_present_flags();
+        let mut pres_hr: i32 = present_fn(sc, 0, pflags);
+        if pres_hr < 0 && pflags != 0 {
+            pres_hr = present_fn(sc, 0, 0);
+        }
+        if pres_hr < 0 {
+            pres_hr = present_fn(sc, 1, 0);
+        }
+        if pres_hr < 0 {
+            return Err(PlatformError::SurfaceError(
+                ERR_WIN32_D3D11_PRESENT.to_string(),
+            ));
+        }
+        let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
+        let get_stats: Win32DxgiGetFrameStatisticsVtableFn =
+            transmute(win32_com_vtable_slot(sc, 16));
+        if get_stats(sc, &mut stats) >= 0 {
+            Ok((
+                stats.sync_qpc_time.max(0) as u64,
+                stats.present_count,
+                range_count.max(1),
+                prim_count,
+            ))
+        } else {
+            Ok((0, 0, range_count.max(1), prim_count))
         }
     }
 }

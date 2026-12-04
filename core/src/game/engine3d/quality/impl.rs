@@ -183,7 +183,11 @@ impl RenderQualityConfig {
     /// - `Self` - Updated configuration with DRS enabled and target FPS configured.
     #[must_use]
     pub fn with_drs_target_hz(mut self, target_hz: f32) -> Self {
-        let clamped_hz: f32 = target_hz.clamp(30.0, 1000.0);
+        let clamped_hz: f32 = if target_hz.is_finite() {
+            target_hz.max(30.0)
+        } else {
+            60.0
+        };
         self.set_dynamic_resolution(true);
         self.set_target_fps(clamped_hz);
         self
@@ -199,7 +203,7 @@ impl RenderQualityConfig {
         if !self.get_dynamic_resolution() {
             return;
         }
-        let target: f32 = self.get_target_fps().clamp(30.0, 1000.0);
+        let target: f32 = self.get_target_fps().max(30.0);
         let budget_ms: f32 = 1000.0 / target;
         let cur: f32 = self.get_resolution_scale();
         let (down_step, up_step): (f32, f32) = if target >= 240.0 {

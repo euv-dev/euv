@@ -31,6 +31,7 @@ impl LiquidOpticalRenderer {
             flow_v: vec![0.0; len],
             foam: vec![0.0; len],
             wake_tmp: vec![0.0; len],
+            wake_rgba8: vec![0; len * 4],
             hdr_rgb: Vec::new(),
             bloom_a: Vec::new(),
             bloom_b: Vec::new(),
@@ -743,29 +744,28 @@ impl LiquidOpticalRenderer {
         Some(lease)
     }
 
-    /// Builds a self-contained hardware GPU ocean and origami paper boat scene pass descriptor with zero CPU per-pixel shading.
+    /// Populates `out` with a hardware GPU ocean and origami boat scene pass using persistent `wake_rgba8` and stack-sorted boat triangles with zero steady-state heap allocations.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Mutable liquid optical renderer.
     /// - `&FluidSimSnapshot` - Interpolated PBF simulation snapshot.
-    /// - `u32` - Target physical surface width in device pixels.
-    /// - `u32` - Target physical surface height in device pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `GpuOceanScenePass` - Ready GPU ocean pass containing wake RGBA8 texels and depth-sorted NDC boat vertices.
-    #[must_use]
-    pub fn build_gpu_ocean_pass(
+    /// - `u32` - Target physical surface width in pixels.
+    /// - `u32` - Target physical surface height in pixels.
+    /// - `&mut GpuOceanScenePass` - Recycled destination GPU ocean scene pass populated in-place.
+    pub fn build_gpu_ocean_pass_into(
         &mut self,
         snapshot: &FluidSimSnapshot,
         width: u32,
         height: u32,
-    ) -> GpuOceanScenePass {
+        out: &mut GpuOceanScenePass,
+    ) {
         let out_w: u32 = width.clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
         let out_h: u32 = height.clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
         let fw: usize = 96;
         let fh: usize = 72;
         let field_len: usize = fw * fh;
+        let wake_byte_len: usize = field_len * 4;
         self.set_field_w(fw);
         self.set_field_h(fh);
         {
@@ -774,6 +774,7 @@ impl LiquidOpticalRenderer {
                 flow_v,
                 foam,
                 wake_tmp,
+                wake_rgba8,
                 ..
             } = self;
             if flow_u.len() != field_len {
@@ -781,6 +782,9 @@ impl LiquidOpticalRenderer {
                 flow_v.resize(field_len, 0.0);
                 foam.resize(field_len, 0.0);
                 wake_tmp.resize(field_len, 0.0);
+            }
+            if wake_rgba8.len() != wake_byte_len {
+                wake_rgba8.resize(wake_byte_len, 0);
             }
         }
         let (agitation, fill_shift, has_active_wake): (f32, f32, bool) =
@@ -832,33 +836,42 @@ impl LiquidOpticalRenderer {
             (sway_x, sway_angle),
             &wave_time_phases,
         );
-        let mut wake_rgba8: Vec<u8> = vec![0; field_len * 4];
+        if out.wake_rgba8.len() != wake_byte_len {
+            out.wake_rgba8.resize(wake_byte_len, 0);
+        }
         {
             let Self {
                 flow_u,
                 flow_v,
                 foam,
+                wake_rgba8,
                 ..
             } = self;
             for idx in 0..field_len {
                 let off: usize = idx * 4;
-                wake_rgba8[off] = ((flow_u[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                wake_rgba8[off + 1] =
-                    ((flow_v[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                wake_rgba8[off + 2] = (foam[idx].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                let r_byte: u8 = ((flow_u[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                let g_byte: u8 = ((flow_v[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                let b_byte: u8 = (foam[idx].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                wake_rgba8[off] = r_byte;
+                wake_rgba8[off + 1] = g_byte;
+                wake_rgba8[off + 2] = b_byte;
                 wake_rgba8[off + 3] = 255;
             }
+            out.wake_rgba8.copy_from_slice(&wake_rgba8[..wake_byte_len]);
         }
-        let mut sorted_tris: Vec<(f32, ProjectedBoatTri)> = Vec::with_capacity(BOAT_TRI_COUNT);
+        let mut sorted_tris: [(f32, ProjectedBoatTri); BOAT_TRI_COUNT] =
+            [(0.0, ProjectedBoatTri::default()); BOAT_TRI_COUNT];
+        let mut valid_tris: usize = 0;
         for tri in boat_tris {
             if !tri.get_valid() {
                 continue;
             }
             let depths: [f32; 3] = tri.get_depth();
             let mean_depth: f32 = (depths[0] + depths[1] + depths[2]) * (1.0 / 3.0);
-            sorted_tris.push((mean_depth, tri));
+            sorted_tris[valid_tris] = (mean_depth, tri);
+            valid_tris += 1;
         }
-        sorted_tris.sort_by(
+        sorted_tris[..valid_tris].sort_unstable_by(
             |left: &(f32, ProjectedBoatTri), right: &(f32, ProjectedBoatTri)| {
                 right.0.total_cmp(&left.0)
             },
@@ -866,9 +879,9 @@ impl LiquidOpticalRenderer {
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;
         let aspect: f32 = (out_w_f / out_h_f).max(0.25);
-        let mut boat_vertices: Vec<GpuOceanBoatVertex> = Vec::with_capacity(sorted_tris.len() * 3);
+        out.boat_vertices.clear();
         let aces_slice: &[u8] = self.get_aces_lut().as_slice();
-        for (_, tri) in sorted_tris {
+        for &(_, tri) in sorted_tris[..valid_tris].iter() {
             let sx_arr: [f32; 3] = tri.get_sx();
             let sy_arr: [f32; 3] = tri.get_sy();
             let depth_arr: [f32; 3] = tri.get_depth();
@@ -889,7 +902,7 @@ impl LiquidOpticalRenderer {
                 let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
                 let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
                 let ndc_z: f32 = (depth_arr[corner] / 32.0).clamp(0.01, 0.99);
-                boat_vertices.push(GpuOceanBoatVertex::new(
+                out.boat_vertices.push(GpuOceanBoatVertex::new(
                     [ndc_x, ndc_y, ndc_z, 1.0],
                     [col_r, col_g, col_b, 1.0],
                 ));
@@ -897,22 +910,42 @@ impl LiquidOpticalRenderer {
         }
         self.set_last_width(out_w);
         self.set_last_height(out_h);
-        GpuOceanScenePass {
-            target_width: out_w,
-            target_height: out_h,
-            sim_time,
-            agitation,
-            horizon_v,
-            roll_cos,
-            roll_sin,
-            aspect,
-            sun_dir,
-            boat_uv: [boat_sx / out_w_f, boat_wl_y / out_h_f],
-            wake_width: fw as u32,
-            wake_height: fh as u32,
-            has_active_wake,
-            wake_rgba8,
-            boat_vertices,
-        }
+        out.target_width = out_w;
+        out.target_height = out_h;
+        out.sim_time = sim_time;
+        out.agitation = agitation;
+        out.horizon_v = horizon_v;
+        out.roll_cos = roll_cos;
+        out.roll_sin = roll_sin;
+        out.aspect = aspect;
+        out.sun_dir = sun_dir;
+        out.boat_uv = [boat_sx / out_w_f, boat_wl_y / out_h_f];
+        out.wake_width = fw as u32;
+        out.wake_height = fh as u32;
+        out.has_active_wake = has_active_wake;
+    }
+
+    /// Builds a hardware GPU ocean and origami boat scene pass descriptor from `snapshot` using persistent `wake_rgba8` storage and stack-sorted boat triangles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable liquid optical renderer.
+    /// - `&FluidSimSnapshot` - Interpolated PBF simulation snapshot.
+    /// - `u32` - Target physical surface width in pixels.
+    /// - `u32` - Target physical surface height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuOceanScenePass` - Ready GPU ocean pass containing wake RGBA8 texels and depth-sorted NDC boat vertices.
+    #[must_use]
+    pub fn build_gpu_ocean_pass(
+        &mut self,
+        snapshot: &FluidSimSnapshot,
+        width: u32,
+        height: u32,
+    ) -> GpuOceanScenePass {
+        let mut out: GpuOceanScenePass = GpuOceanScenePass::default();
+        self.build_gpu_ocean_pass_into(snapshot, width, height, &mut out);
+        out
     }
 }

@@ -18,9 +18,11 @@ thread_local! {
     /// Last browser rAF timestamp in milliseconds (`0.0` on boot or foreground resume to prevent dt spikes).
     pub(crate) static WEB_RAF_LAST_TS: Cell<f64> = const { Cell::new(0.0) };
     /// Accumulated seconds for host display refresh-rate detection in the browser rAF loop.
-    pub(crate) static WEB_RAF_ACCUM_SECS: Cell<f32> = const { Cell::new(0.0) };
+    pub(crate) static WEB_RAF_ACCUM_SECS: Cell<f64> = const { Cell::new(0.0) };
     /// Accumulated frame counter for host display refresh-rate detection in the browser rAF loop.
     pub(crate) static WEB_RAF_ACCUM_FRAMES: Cell<u32> = const { Cell::new(0) };
+    /// Most recently measured live browser display cadence in Hertz (used for smooth wake-from-idle `dt` on high-Hz/ProMotion displays).
+    pub(crate) static WEB_RAF_MEASURED_HZ: Cell<f32> = const { Cell::new(60.0) };
     /// Set once initial browser display refresh rate has been measured so idle pages can park rAF completely.
     pub(crate) static WEB_RAF_CALIBRATED: Cell<bool> = const { Cell::new(false) };
     /// Cached canvas geometry `(left, top, css_w, css_h, dpr)` maintained by `ResizeObserver` and DPR listeners to avoid per-rAF layout reflows.

@@ -48,7 +48,11 @@ impl FramePacingController {
         max_in_flight_frames: u32,
     ) -> Self {
         Self {
-            display_hz: display_hz.clamp(PACING_MIN_DISPLAY_HZ, PACING_MAX_DISPLAY_HZ),
+            display_hz: if display_hz.is_finite() {
+                display_hz.max(PACING_MIN_DISPLAY_HZ)
+            } else {
+                PACING_DEFAULT_DISPLAY_HZ
+            },
             native_vsync_active,
             user_fps_cap: user_fps_cap.filter(|cap: &u32| *cap > 0),
             max_in_flight_frames: max_in_flight_frames.clamp(1, 4),
@@ -110,9 +114,7 @@ impl FramePacingController {
     /// - `u64` - Nominal VSync period in nanoseconds.
     #[must_use]
     pub fn display_period_ns(&self) -> u64 {
-        let hz: f64 = self
-            .get_display_hz()
-            .clamp(PACING_MIN_DISPLAY_HZ, PACING_MAX_DISPLAY_HZ) as f64;
+        let hz: f64 = self.get_display_hz().max(PACING_MIN_DISPLAY_HZ) as f64;
         (NS_PER_SEC_F64 / hz).round() as u64
     }
 
@@ -124,7 +126,9 @@ impl FramePacingController {
     /// - `f32` - New active hardware refresh rate in Hertz.
     /// - `u64` - Current monotonic timestamp in nanoseconds.
     pub fn set_display_mode(&mut self, display_hz: f32, timestamp_ns: u64) {
-        self.set_display_hz(display_hz.clamp(PACING_MIN_DISPLAY_HZ, PACING_MAX_DISPLAY_HZ));
+        if display_hz.is_finite() {
+            self.set_display_hz(display_hz.max(PACING_MIN_DISPLAY_HZ));
+        }
         self.rebase_clock(timestamp_ns);
     }
 
@@ -135,7 +139,9 @@ impl FramePacingController {
     /// - `&Self` - Mutable pacing controller.
     /// - `f32` - Newly reported hardware display refresh rate in Hertz.
     pub fn on_display_mode_changed(&mut self, new_hz: f32) {
-        self.set_display_hz(new_hz.clamp(PACING_MIN_DISPLAY_HZ, PACING_MAX_DISPLAY_HZ));
+        if new_hz.is_finite() {
+            self.set_display_hz(new_hz.max(PACING_MIN_DISPLAY_HZ));
+        }
         self.rebase_clock(0);
     }
 

@@ -192,6 +192,42 @@ impl MacOsPlatform {
         true
     }
 
+    /// Configures `CAMetalLayer.displaySyncEnabled` for window `id` (`true` for tear-free native VRR sync; `false` for uncapped non-blocking hardware throughput).
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target macOS window identifier.
+    /// - `bool` - `true` to synchronize drawables to display VSync; `false` for uncapped non-blocking presentation.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PlatformError>` - Configuration status.
+    pub fn set_display_sync_enabled(
+        &mut self,
+        id: WindowId,
+        enabled: bool,
+    ) -> Result<(), PlatformError> {
+        let rec: &MacOsWindowRecord = self
+            .get_windows()
+            .get(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let layer_ptr: usize = rec.get_metal_layer();
+        if layer_ptr != 0 {
+            objc_send_void_bool(
+                layer_ptr as *mut c_void,
+                objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
+                enabled,
+            );
+        }
+        let MacOsWindowRecord { metal_driver, .. } = rec;
+        if let Some(driver_arc) = metal_driver.as_ref()
+            && let Ok(mut drv) = driver_arc.lock()
+        {
+            drv.set_display_sync_enabled(enabled);
+        }
+        Ok(())
+    }
+
     /// Presents `batches` directly onto the window's `CAMetalLayer` / `CAMetalDrawable` via Metal render pass (`cpu_mirror_active = false`) and captures `MTLDrawable.addPresentedHandler:` `presentedTime` telemetry.
     ///
     /// # Arguments

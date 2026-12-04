@@ -597,7 +597,7 @@ pub(crate) fn harmony_query_vsync_refresh_hz(vsync_handle: usize) -> Option<f32>
             && period_ns <= HARMONY_VSYNC_MAX_PERIOD_NS
         {
             let hz: f32 = (1_000_000_000.0_f64 / (period_ns as f64)) as f32;
-            return Some(hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ));
+            return Some(hz.max(MIN_REFRESH_RATE_HZ));
         }
         None
     }

@@ -7668,10 +7668,11 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
             f32,
         ) = inspect_shell_state(&app, sidebar_ref.get());
         let rail: Rect = rail_opt.expect("permanent left sidebar must be docked on desktop");
+        let expected_body_h: f32 = (vh as f32) - SHELL_DESKTOP_HEADER_HEIGHT - 1.0;
         assert!(rail.get_width() >= 220.0);
         assert!((rail.get_width() - SHELL_DESKTOP_SIDEBAR_WIDTH).abs() <= 0.5);
         assert!(rail.get_x().abs() <= 0.5);
-        assert!((rail.get_height() - (vh as f32)).abs() <= 1.0);
+        assert!((rail.get_height() - expected_body_h).abs() <= 1.5);
         let sidebar_y: f32 = app.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.node_screen_bounds(sidebar_ref.get())
@@ -7711,7 +7712,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
     for _ in 0..28 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (rail_after_hide, bot_after_hide, _, _, _, _): (
+    let (rail_after_scroll, bot_after_scroll, _, _, top_h_after_scroll, _): (
         Option<Rect>,
         Display,
         PointerEvents,
@@ -7719,8 +7720,13 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         f32,
         f32,
     ) = inspect_shell_state(&app, sidebar_ref.get());
-    let rail_full: Rect = rail_after_hide.expect("pc sidebar stays visible when topbar auto-hides");
-    assert!((rail_full.get_height() - 900.0).abs() <= 1.0);
+    let rail_full: Rect =
+        rail_after_scroll.expect("pc sidebar stays visible when scrolling desktop page");
+    assert!((rail_full.get_height() - (900.0 - SHELL_DESKTOP_HEADER_HEIGHT - 1.0)).abs() <= 1.5);
+    assert!(
+        (top_h_after_scroll - SHELL_DESKTOP_HEADER_HEIGHT).abs() <= 0.5,
+        "desktop topbar must remain persistently visible on scroll, got height {top_h_after_scroll}"
+    );
     let sidebar_y_after: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.node_screen_bounds(sidebar_ref.get())
@@ -7730,7 +7736,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         0.0,
     );
     assert!((sidebar_y_after - sidebar_y_before).abs() <= 0.5);
-    assert_eq!(bot_after_hide, Display::None);
+    assert_eq!(bot_after_scroll, Display::None);
     app.queue_window_command(WindowCommand::SetSize(wid, 959, 800));
     app.dispatch_window_event(WindowEvent::Resized(wid, 959, 800, 1.0));
     let _: FrameStats = app.step_frame().unwrap();

@@ -127,7 +127,7 @@ fn android_cached_frame_rate_syms() -> (usize, usize) {
 /// # Arguments
 ///
 /// - `usize` - Raw `ANativeWindow*` pointer.
-/// - `f32` - Desired hardware refresh rate in Hertz (`60.0`..`480.0`).
+/// - `f32` - Desired hardware refresh rate in Hertz (uncapped above `MIN_REFRESH_RATE_HZ`).
 ///
 /// # Returns
 ///
@@ -136,7 +136,7 @@ pub fn android_set_native_window_frame_rate(native_window: usize, refresh_hz: f3
     if native_window == 0 || !refresh_hz.is_finite() || refresh_hz < MIN_REFRESH_RATE_HZ {
         return false;
     }
-    let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+    let hz: f32 = refresh_hz.max(MIN_REFRESH_RATE_HZ);
     let (sym31, sym30): (usize, usize) = android_cached_frame_rate_syms();
     // SAFETY: Invokes cached optional API 30+/31+ NDK frame-rate symbols with exact C ABI.
     unsafe {

@@ -49,6 +49,8 @@ pub(crate) const CT_FONT_TRAIT_BOLD: u32 = 1 << 1;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_ORIENTATION_DEFAULT: u32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+pub(crate) const CT_FONT_OPTICAL_BASE_PT: f64 = 14.0;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FONT_CACHE_SLOTS: usize = 32;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FONT_INDEX_CAP: usize = 64;

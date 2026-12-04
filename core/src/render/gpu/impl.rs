@@ -52,8 +52,12 @@ impl NativeGpuDriver {
             scene_3d_vertex_capacity: 0,
             scene_3d_instance_buffer_handle: 0,
             scene_3d_instance_capacity: 0,
+            scene_3d_instance_buffer_handles: [0; GPU_DRIVER_RING_SLOTS],
+            scene_3d_instance_capacities: [0; GPU_DRIVER_RING_SLOTS],
             scene_boat_buffer_handle: 0,
             scene_boat_capacity: 0,
+            scene_boat_buffer_handles: [0; GPU_DRIVER_RING_SLOTS],
+            scene_boat_capacities: [0; GPU_DRIVER_RING_SLOTS],
             pending_gpu_scene_pass: None,
             surface_layer_handle: 0,
             glyph_r8_texture_handle: probed.dummy_r8_tex,
@@ -109,6 +113,18 @@ impl NativeGpuDriver {
         *surface_layer_handle = layer_handle;
         if dev != 0 && layer_handle != 0 {
             configure_native_metal_layer(dev, layer_handle);
+        }
+    }
+
+    /// Configures `CAMetalLayer.displaySyncEnabled` on macOS to switch between tear-free native VRR sync (`true`) and uncapped non-blocking hardware presentation (`false`).
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` for hardware display sync; `false` for uncapped non-blocking presentation.
+    pub fn set_display_sync_enabled(&mut self, enabled: bool) {
+        let layer_handle: usize = self.get_surface_layer_handle();
+        if layer_handle != 0 {
+            configure_native_metal_display_sync(layer_handle, enabled);
         }
     }
 
@@ -317,7 +333,11 @@ impl Drop for NativeGpuDriver {
             scene_wake_texture_handle,
             scene_3d_vertex_buffer_handle,
             scene_3d_instance_buffer_handle,
+            scene_3d_instance_buffer_handles,
+            scene_3d_instance_capacities,
             scene_boat_buffer_handle,
+            scene_boat_buffer_handles,
+            scene_boat_capacities,
             glyph_r8_texture_handle,
             glyph_rgba8_texture_handle,
             image_texture_handle,
@@ -347,6 +367,16 @@ impl Drop for NativeGpuDriver {
         *staging_buffer_handle = 0;
         *staging_contents_ptr = 0;
         *staging_buffer_capacity = 0;
+        for slot_idx in 0..GPU_DRIVER_RING_SLOTS {
+            release_native_gpu_object(scene_3d_instance_buffer_handles[slot_idx]);
+            scene_3d_instance_buffer_handles[slot_idx] = 0;
+            scene_3d_instance_capacities[slot_idx] = 0;
+            release_native_gpu_object(scene_boat_buffer_handles[slot_idx]);
+            scene_boat_buffer_handles[slot_idx] = 0;
+            scene_boat_capacities[slot_idx] = 0;
+        }
+        *scene_3d_instance_buffer_handle = 0;
+        *scene_boat_buffer_handle = 0;
         release_native_gpu_object(*blur_scene_texture_handle);
         release_native_gpu_object(*blur_half_texture_handle);
         release_native_gpu_object(*blur_full_texture_handle);
@@ -354,8 +384,6 @@ impl Drop for NativeGpuDriver {
         release_native_gpu_object(*scene_depth_texture_handle);
         release_native_gpu_object(*scene_wake_texture_handle);
         release_native_gpu_object(*scene_3d_vertex_buffer_handle);
-        release_native_gpu_object(*scene_3d_instance_buffer_handle);
-        release_native_gpu_object(*scene_boat_buffer_handle);
         release_native_gpu_object(*scene_depth_stencil_handle);
         release_native_gpu_object(*scene_3d_mesh_pipeline_handle);
         release_native_gpu_object(*scene_3d_sky_pipeline_handle);

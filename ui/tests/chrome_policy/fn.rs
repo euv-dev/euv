@@ -923,7 +923,8 @@ fn frameless_command_and_landscape_drawer_clear_curved_corners() {
             let mut dpad: Edges = Edges::all(0.0);
             let drawer_bw: f32 = tokens.get_geometry().get_border_width();
             let expected_left: f32 = CHROME_LANDSCAPE_CORNER_H_PAD - drawer_bw;
-            let expected_top: f32 = CHROME_LANDSCAPE_CORNER_TOP_PAD - drawer_bw;
+            let expected_top: f32 =
+                (CHROME_LANDSCAPE_CORNER_TOP_PAD - drawer_bw - SHELL_BRAND_PAD_V).max(0.0);
             for node in tree.get_nodes().iter() {
                 if node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView) {
                     let pad: Edges = node.style_ref().get_layout().get_padding();
@@ -971,7 +972,10 @@ fn frameless_command_and_landscape_drawer_clear_curved_corners() {
     let drawer_bw: f32 = tokens.get_geometry().get_border_width();
     assert!(
         (drawer_pad.get_left() + drawer_bw - CHROME_LANDSCAPE_CORNER_H_PAD).abs() <= 0.5
-            && (drawer_pad.get_top() + drawer_bw - CHROME_LANDSCAPE_CORNER_TOP_PAD).abs() <= 0.5,
+            && (drawer_pad.get_top() + drawer_bw + SHELL_BRAND_PAD_V
+                - CHROME_LANDSCAPE_CORNER_TOP_PAD)
+                .abs()
+                <= 0.5,
         "landscape drawer logo origin must match curved-corner top bar badge, got {:?}",
         drawer_pad
     );
@@ -1602,4 +1606,441 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
         }
     }
     set_reduced_motion(false);
+}
+
+#[test]
+fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_hides_on_scroll() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let pc_layout: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            1440.0,
+            900.0,
+            SafeAreaInsets::default(),
+            false,
+            false,
+            false,
+            false,
+        ));
+    assert_eq!(pc_layout.get_posture(), ChromePosture::Desktop);
+    assert!(
+        !pc_layout.get_top_bar_allow_auto_hide(),
+        "PC/Desktop top navbar must never auto-hide on scroll"
+    );
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let drawer_sig: Signal<bool> = Signal::new(false);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items, route_sig, tokens).mount();
+        let body_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Height(Length::Px(2600.0))
+        };
+        let body: NodeId = view! {
+            column {
+                style: body_st
+                text { "Tall Desktop Feed" }
+            }
+        };
+        EuvAppShell::new("Euv Studio".to_string(), sb, body, tokens)
+            .route(route_sig)
+            .drawer_open(drawer_sig)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(720.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 260.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..16 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_desktop_brand: bool = false;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Euv Studio")
+                    && let Some(row_id) = node.parent_id()
+                    && let Some(row_node) = tree.get_node(row_id)
+                {
+                    let badge_b: Rect = tree.node_screen_bounds(nid).unwrap();
+                    let row_b: Rect = tree.node_screen_bounds(row_id).unwrap();
+                    let pad: Edges = row_node.style_ref().get_layout().get_padding();
+                    let rad: f32 = row_node.style_ref().get_paint().get_radius().get_top_left();
+                    assert!((pad.get_left() - SHELL_BRAND_PAD_H).abs() <= 0.1);
+                    assert!((pad.get_right() - SHELL_BRAND_PAD_H).abs() <= 0.1);
+                    assert!((pad.get_top() - SHELL_BRAND_PAD_V).abs() <= 0.1);
+                    assert!((pad.get_bottom() - SHELL_BRAND_PAD_V).abs() <= 0.1);
+                    assert!((rad - geometry.get_radius_md()).abs() <= 0.1);
+                    let top_gap: f32 = badge_b.get_y() - row_b.get_y();
+                    let bot_gap: f32 = row_b.bottom() - badge_b.bottom();
+                    assert!(
+                        (top_gap - bot_gap).abs() <= 0.5,
+                        "desktop brand row must vertically center emblem: top={top_gap} bot={bot_gap}"
+                    );
+                    assert!(
+                        row_b.get_y() >= 0.0 && row_b.get_y() < SHELL_DESKTOP_HEADER_HEIGHT,
+                        "desktop topbar brand must remain persistently visible at top after scroll: {row_b:?}"
+                    );
+                    found_desktop_brand = true;
+                }
+            }
+            assert!(found_desktop_brand);
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = drawer_sig.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut checked_rows: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == "Euv Studio")
+                    && let Some(row_id) = node.parent_id()
+                    && let Some(row_node) = tree.get_node(row_id)
+                {
+                    let badge_b: Rect = tree.node_screen_bounds(nid).unwrap();
+                    let row_b: Rect = tree.node_screen_bounds(row_id).unwrap();
+                    let pad: Edges = row_node.style_ref().get_layout().get_padding();
+                    let rad: f32 = row_node.style_ref().get_paint().get_radius().get_top_left();
+                    assert!((pad.get_left() - SHELL_BRAND_PAD_H).abs() <= 0.1);
+                    assert!((pad.get_right() - SHELL_BRAND_PAD_H).abs() <= 0.1);
+                    assert!((pad.get_top() - SHELL_BRAND_PAD_V).abs() <= 0.1);
+                    assert!((pad.get_bottom() - SHELL_BRAND_PAD_V).abs() <= 0.1);
+                    assert!((rad - geometry.get_radius_md()).abs() <= 0.1);
+                    let top_gap: f32 = badge_b.get_y() - row_b.get_y();
+                    let bot_gap: f32 = row_b.bottom() - badge_b.bottom();
+                    assert!(
+                        (top_gap - bot_gap).abs() <= 0.5,
+                        "mobile/drawer brand row must vertically center emblem: top={top_gap} bot={bot_gap}"
+                    );
+                    checked_rows += 1;
+                }
+            }
+            assert_eq!(checked_rows, 2);
+        },
+        (),
+    );
+    set_reduced_motion(false);
+}
+
+#[test]
+fn pc_wide_and_ultrawide_euv_page_centers_within_max_width() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_write: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win
+        .set_size(1920, 1080)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let sb: NodeId = EuvSidebarNav::new(
+            vec![EuvNavItem::new("/".to_string(), "Home".to_string())],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        let page: NodeId = EuvPage::new("Overview".to_string(), "Wide".to_string(), tokens).mount();
+        page_write.set(page);
+        EuvAppShell::new("Euv Studio".to_string(), sb, page, tokens)
+            .route(route_sig)
+            .mount()
+    });
+    for (vw, vh) in [
+        (1920_u32, 1080_u32),
+        (2560_u32, 1440_u32),
+        (3840_u32, 2160_u32),
+    ]
+    .into_iter()
+    {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let page_id: NodeId = page_slot.get();
+        let (stage_rect, page_rect): (Rect, Rect) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let p_rect: Rect = tree.node_screen_bounds(page_id).unwrap();
+                let parent_id: NodeId = tree.get_node(page_id).unwrap().parent_id().unwrap();
+                let s_rect: Rect = tree.node_screen_bounds(parent_id).unwrap();
+                (s_rect, p_rect)
+            },
+            (Rect::default(), Rect::default()),
+        );
+        assert!(
+            (page_rect.get_width() - SHELL_CONTENT_MAX_WIDTH).abs() <= 1.0,
+            "at {vw}x{vh}, EuvPage must clamp to SHELL_CONTENT_MAX_WIDTH={SHELL_CONTENT_MAX_WIDTH}, got {}",
+            page_rect.get_width()
+        );
+        let left_gutter: f32 = page_rect.get_x() - stage_rect.get_x();
+        let right_gutter: f32 = stage_rect.right() - page_rect.right();
+        assert!(
+            left_gutter > 100.0 && (left_gutter - right_gutter).abs() <= 2.0,
+            "at {vw}x{vh}, EuvPage must be centered with balanced gutters: left={left_gutter} right={right_gutter}"
+        );
+    }
+}
+
+#[test]
+fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/markdown".to_string());
+    let active_slug: Signal<String> = Signal::new("intro".to_string());
+    let scroll_tick: Signal<u64> = Signal::new(0);
+    let toc_host_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let toc_host_write: Rc<Cell<NodeId>> = Rc::clone(&toc_host_slot);
+    let wide_row_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let wide_row_write: Rc<Cell<NodeId>> = Rc::clone(&wide_row_slot);
+    let prose_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let prose_write: Rc<Cell<NodeId>> = Rc::clone(&prose_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let sb: NodeId = EuvSidebarNav::new(
+            vec![EuvNavItem::new("/markdown".to_string(), "Docs".to_string())],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        let toc_items: Vec<EuvDocTocItem> = vec![
+            EuvDocTocItem::new(2, "intro".to_string(), "Introduction".to_string()),
+            EuvDocTocItem::new(2, "layout".to_string(), "Layout Spec".to_string()),
+            EuvDocTocItem::new(2, "tokens".to_string(), "Design Tokens".to_string()),
+        ];
+        let toc_widget: NodeId = EuvDocToc::new(toc_items, active_slug, tokens)
+            .title("On This Page")
+            .mount();
+        let mut wide_row: NodeId = NodeId::default();
+        let mut prose_col: NodeId = NodeId::default();
+        let mut toc_host: NodeId = NodeId::default();
+        let row_st: Style = style! {
+            Width(Length::Percent(100.0))
+            AlignItems::Start
+            Gap(SPACE_LG)
+        };
+        let prose_st: Style = style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            MaxWidth(Length::Px(DOCS_PROSE_MAX_WIDTH))
+            Height(Length::Px(2600.0))
+        };
+        let toc_host_st: Style = style! {
+            Width(Length::Px(DOCS_TOC_WIDTH))
+            FlexShrink(0.0)
+        };
+        let docs_body: NodeId = view! {
+            row {
+                node_ref: wide_row
+                style: row_st
+                column {
+                    node_ref: prose_col
+                    style: prose_st
+                    text { "Long Documentation Prose" }
+                }
+                column {
+                    node_ref: toc_host
+                    style: toc_host_st
+                    { toc_widget }
+                }
+            }
+        };
+        wide_row_write.set(wide_row);
+        prose_write.set(prose_col);
+        toc_host_write.set(toc_host);
+        let page_st: Style = style! {
+            MaxWidth(Length::Px(DOCS_SHELL_MAX_WIDTH))
+        };
+        let page: NodeId = EuvPage::new("Docs".to_string(), "Sticky TOC".to_string(), tokens)
+            .style(page_st)
+            .section(docs_body)
+            .mount();
+        let attached_scroll: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+        let enter_scene: SceneHandle = ctx.get_scene().clone();
+        ctx.on_pointer_enter(page, move |_: &UiEvent| {
+            if attached_scroll.get().is_some() {
+                return;
+            }
+            enter_scene.with_write(
+                |tree: &mut SceneTree| {
+                    let mut cur: Option<NodeId> =
+                        tree.get_node(page).and_then(SceneNode::parent_id);
+                    while let Some(nid) = cur {
+                        if let Some(n) = tree.get_node(nid) {
+                            if matches!(n.get_kind(), NodeKind::ScrollView) {
+                                let prev_opt: Option<UiEventHandler> = n
+                                    .get_handlers()
+                                    .handler_for(&UiEventKind::Scroll(Point::default()));
+                                let wrapped: UiEventHandler =
+                                    Rc::new(RefCell::new(move |ev: &UiEvent| {
+                                        if let Some(prev) = prev_opt.as_ref()
+                                            && let Ok(mut guard) = prev.try_borrow_mut()
+                                        {
+                                            guard(ev);
+                                        }
+                                        let next_t: u64 =
+                                            scroll_tick.get_untracked().wrapping_add(1);
+                                        let _: bool = scroll_tick.set(next_t);
+                                    }));
+                                if let Some(n_mut) = tree.get_node_mut(nid) {
+                                    n_mut.get_mut_handlers().set_on_scroll(Some(wrapped));
+                                    attached_scroll.set(Some(nid));
+                                }
+                                break;
+                            }
+                            cur = n.parent_id();
+                        } else {
+                            break;
+                        }
+                    }
+                },
+                (),
+            );
+        });
+        let scene_sticky: SceneHandle = ctx.get_scene().clone();
+        let (sticky_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let _: u64 = scroll_tick.get();
+                scene_sticky.with_write(
+                    |tree: &mut SceneTree| {
+                        let mut cur: Option<NodeId> =
+                            tree.get_node(page).and_then(SceneNode::parent_id);
+                        let mut scroll_id: Option<NodeId> = None;
+                        while let Some(nid) = cur {
+                            if let Some(n) = tree.get_node(nid) {
+                                if matches!(n.get_kind(), NodeKind::ScrollView) {
+                                    scroll_id = Some(nid);
+                                    break;
+                                }
+                                cur = n.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        if let Some(sid) = scroll_id
+                            && let Some(scroll_rect) = tree.node_screen_bounds(sid)
+                            && let Some(w_rect) = tree.node_screen_bounds(wide_row)
+                        {
+                            let toc_h: f32 = tree
+                                .get_node(toc_host)
+                                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                                .unwrap_or(0.0);
+                            let pin_y: f32 = scroll_rect.get_y() + SPACE_MD;
+                            let max_s: f32 = (w_rect.get_height() - toc_h).max(0.0);
+                            let sticky_y: f32 = (pin_y - w_rect.get_y()).clamp(0.0, max_s);
+                            if let Some(hn) = tree.get_node_mut(toc_host) {
+                                hn.get_mut_style()
+                                    .get_mut_paint()
+                                    .set_transform(Transform2D::new(0.0, sticky_y, 1.0, 1.0, 0.0));
+                                tree.mark_dirty(toc_host, DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(page, sticky_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, page, tokens)
+            .route(route_sig)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let toc_id: NodeId = toc_host_slot.get();
+    let prose_id: NodeId = prose_slot.get();
+    let wide_id: NodeId = wide_row_slot.get();
+    let prose_w: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(prose_id)
+                .map(|r: Rect| r.get_width())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        (640.0..=DOCS_PROSE_MAX_WIDTH + 0.5).contains(&prose_w),
+        "PC docs prose column must stay within ergonomic reading measure <= {DOCS_PROSE_MAX_WIDTH}, got {prose_w}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(700.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 520.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (toc_y_after, wide_y_after): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let ty: f32 = tree
+                .node_screen_bounds(toc_id)
+                .map(|r: Rect| r.get_y())
+                .unwrap_or(f32::NAN);
+            let wy: f32 = tree
+                .node_screen_bounds(wide_id)
+                .map(|r: Rect| r.get_y())
+                .unwrap_or(f32::NAN);
+            (ty, wy)
+        },
+        (f32::NAN, f32::NAN),
+    );
+    let expected_pin_y: f32 = SHELL_DESKTOP_HEADER_HEIGHT + 1.0 + SPACE_MD;
+    assert!(
+        wide_y_after < 0.0,
+        "article row must have scrolled upward off-top, got wide_y={wide_y_after}"
+    );
+    assert!(
+        (toc_y_after - expected_pin_y).abs() <= 1.5,
+        "sticky right TOC must remain pinned at navbar_height + SPACE_MD ({expected_pin_y}), got {toc_y_after}"
+    );
 }

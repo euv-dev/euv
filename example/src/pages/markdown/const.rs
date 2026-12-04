@@ -107,9 +107,7 @@ Second line starts directly beneath via trailing two-space break. :check:
 > Inactive showcase routes use `PageRetention::Freeze` — reactive effects, scroll offsets, and 3D engines persist at 0% CPU until resumed.
 
 > [!WARNING]
-> :warning: Always place each style statement inside `style! {
-    ...
-}` on its own line without semicolons.
+> :warning: Always place each style statement inside `style! { ... }` on its own line without semicolons.
 
 > [!CAUTION]
 > :fire: Legacy `Mountable` and `Style::empty()` APIs have been removed in favor of `Component`, `Lifecycle`, and `Style::default()`.
@@ -204,3 +202,13 @@ pub(crate) const MD_BTN_OPEN_BROWSER: &str = "Open Default Browser";
 pub(crate) const MD_WEBVIEW_SHEET_TITLE: &str = "Embedded WebView Preview";
 pub(crate) const MD_TEST_WEBVIEW_URL: &str = "https://euv.ltpp.vip/pages/docs/";
 pub(crate) const MD_TEST_BROWSER_URL: &str = "https://euv.ltpp.vip";
+pub(crate) const MD_TOC_TITLE: &str = "On This Page";
+pub(crate) const MD_TOC_SLUG_THEME: &str = "eva-bold-theme";
+pub(crate) const MD_TOC_SLUG_CODE: &str = "eva-codeblock-inspector";
+pub(crate) const MD_TOC_SLUG_LINKS: &str = "hyperlink-webview-bench";
+pub(crate) const MD_TOC_SLUG_TELEMETRY: &str = "live-document-telemetry";
+pub(crate) const MD_TOC_LABEL_THEME: &str = "Eva Bold Theme";
+pub(crate) const MD_TOC_LABEL_CODE: &str = "CodeBlock Inspector";
+pub(crate) const MD_TOC_LABEL_LINKS: &str = "Hyperlink Bench";
+pub(crate) const MD_TOC_LABEL_TELEMETRY: &str = "Live Telemetry";
+pub(crate) const MD_TOC_MIN_SCROLL_HEIGHT: f32 = 200.0;

@@ -303,6 +303,23 @@ pub(crate) fn configure_native_metal_layer(device_handle: usize, layer_handle: u
     }
 }
 
+/// Configures `CAMetalLayer.displaySyncEnabled` on Apple platforms (`false` unlocks uncapped non-blocking hardware presentation on macOS).
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CAMetalLayer*` pointer.
+/// - `bool` - `true` to enable hardware VRR display sync; `false` for uncapped non-blocking presentation.
+pub(crate) fn configure_native_metal_display_sync(layer_handle: usize, enabled: bool) {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        metal_set_layer_display_sync(layer_handle, enabled);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let _: (usize, bool) = (layer_handle, enabled);
+    }
+}
+
 /// Uploads a dirty sub-rectangle of R8 or RGBA8 texels into a resident native GPU texture without full-texture reallocation.
 ///
 /// # Arguments
@@ -767,7 +784,7 @@ pub(crate) fn mtl_retain_handle(handle: usize) -> usize {
 ///
 /// - `*mut c_void` - Global block pointer (unused).
 /// - `*mut c_void` - Presented `id<MTLDrawable>` pointer.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(target_abi = "sim")))]
 unsafe extern "C" fn metal_presented_handler_invoke(_block: *mut c_void, drawable: *mut c_void) {
     if drawable.is_null() {
         return;
@@ -807,7 +824,7 @@ unsafe extern "C" fn metal_completed_handler_invoke(_block: *mut c_void, cmd_buf
 /// # Returns
 ///
 /// - `*mut c_void` - Pointer to static `ObjcGlobalBlock`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(target_abi = "sim")))]
 fn metal_presented_block_ptr() -> *mut c_void {
     let addr: usize = *METAL_PRESENTED_BLOCK_ADDR.get_or_init(|| {
         let block: Box<ObjcGlobalBlock> = Box::new(ObjcGlobalBlock {
@@ -1823,8 +1840,10 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         draw_primitives_instanced: mtl_sel_cstr(MTL_SEL_DRAW_PRIMITIVES_INSTANCED) as usize,
         end_encoding: mtl_sel_cstr(MTL_SEL_END_ENCODING) as usize,
         present_drawable: mtl_sel_cstr(MTL_SEL_PRESENT_DRAWABLE) as usize,
+        #[cfg(not(target_abi = "sim"))]
         add_presented_handler: mtl_sel_cstr(MTL_SEL_ADD_PRESENTED_HANDLER) as usize,
         add_completed_handler: mtl_sel_cstr(MTL_SEL_ADD_COMPLETED_HANDLER) as usize,
+        #[cfg(not(target_abi = "sim"))]
         presented_time: mtl_sel_cstr(MTL_SEL_PRESENTED_TIME) as usize,
         responds_to_sel: mtl_sel_cstr(MTL_SEL_RESPONDS_TO_SEL) as usize,
         status: mtl_sel_cstr(MTL_SEL_STATUS) as usize,
@@ -1851,6 +1870,50 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         commit: mtl_sel_cstr(MTL_SEL_COMMIT) as usize,
         release: mtl_sel_cstr(MTL_SEL_RELEASE) as usize,
     })
+}
+
+/// Resolves whether macOS `CAMetalLayer.displaySyncEnabled` should be active by default (`false` when uncapped throughput env flags are set).
+///
+/// # Returns
+///
+/// - `bool` - `true` for tear-free native VRR sync; `false` when uncapped non-blocking presentation is requested.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[must_use]
+pub(crate) fn metal_preferred_display_sync_enabled() -> bool {
+    let uncapped_env: bool = env::var(ENV_UNCAPPED_PRESENT)
+        .map(|val: String| {
+            let trimmed: &str = val.trim();
+            trimmed == MTL_ENV_VALUE_ON || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_TRUE)
+        })
+        .unwrap_or(false);
+    if uncapped_env {
+        return false;
+    }
+    let sync_disabled: bool = env::var(ENV_METAL_DISPLAY_SYNC)
+        .map(|val: String| {
+            let trimmed: &str = val.trim();
+            trimmed == MTL_ENV_VALUE_OFF || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_FALSE)
+        })
+        .unwrap_or(false);
+    !sync_disabled
+}
+
+/// Applies `CAMetalLayer.displaySyncEnabled` when supported by the host Apple OS layer (macOS).
+///
+/// # Arguments
+///
+/// - `usize` - Target `CAMetalLayer*` pointer.
+/// - `bool` - `true` for hardware display sync; `false` for uncapped non-blocking throughput.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_set_layer_display_sync(layer_handle: usize, enabled: bool) {
+    if layer_handle == 0 {
+        return;
+    }
+    let layer: *mut c_void = layer_handle as *mut c_void;
+    let sel_sync: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_DISPLAY_SYNC);
+    if mtl_responds_to_sel(layer, sel_sync) {
+        mtl_send_void_bool(layer, sel_sync, enabled);
+    }
 }
 
 /// Configures a `CAMetalLayer*` for direct triple-buffered GPU draw (`BGRA8Unorm`, `framebufferOnly = YES`, `maximumDrawableCount = 3`).
@@ -1880,10 +1943,7 @@ fn metal_configure_layer(device_handle: usize, layer_handle: usize) {
     if mtl_responds_to_sel(layer, sel_max) {
         mtl_send_void_usize(layer, sel_max, GPU_DRIVER_RING_SLOTS);
     }
-    let sel_sync: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_DISPLAY_SYNC);
-    if mtl_responds_to_sel(layer, sel_sync) {
-        mtl_send_void_bool(layer, sel_sync, true);
-    }
+    metal_set_layer_display_sync(layer_handle, metal_preferred_display_sync_enabled());
 }
 
 /// Uploads a dirty R8 or RGBA8 sub-rectangle into a Metal `MTLTexture` via `replaceRegion:mipmapLevel:withBytes:bytesPerRow:`.
@@ -2065,8 +2125,12 @@ fn metal_submit_ring_frame(
         scene_3d_vertex_capacity,
         scene_3d_instance_buffer_handle,
         scene_3d_instance_capacity,
+        scene_3d_instance_buffer_handles,
+        scene_3d_instance_capacities,
         scene_boat_buffer_handle,
         scene_boat_capacity,
+        scene_boat_buffer_handles,
+        scene_boat_capacities,
         pending_gpu_scene_pass,
         ..
     } = driver;
@@ -2277,10 +2341,10 @@ fn metal_submit_ring_frame(
                         let mut scene_buf_handles: [usize; 6] = [
                             *scene_3d_vertex_buffer_handle,
                             *scene_3d_vertex_capacity,
-                            *scene_3d_instance_buffer_handle,
-                            *scene_3d_instance_capacity,
-                            *scene_boat_buffer_handle,
-                            *scene_boat_capacity,
+                            scene_3d_instance_buffer_handles[slot_idx],
+                            scene_3d_instance_capacities[slot_idx],
+                            scene_boat_buffer_handles[slot_idx],
+                            scene_boat_capacities[slot_idx],
                         ];
                         let maybe_scene_tex: Option<*mut c_void> = metal_encode_gpu_scene_pass(
                             cmd_buf,
@@ -2298,6 +2362,10 @@ fn metal_submit_ring_frame(
                         );
                         *scene_3d_vertex_buffer_handle = scene_buf_handles[0];
                         *scene_3d_vertex_capacity = scene_buf_handles[1];
+                        scene_3d_instance_buffer_handles[slot_idx] = scene_buf_handles[2];
+                        scene_3d_instance_capacities[slot_idx] = scene_buf_handles[3];
+                        scene_boat_buffer_handles[slot_idx] = scene_buf_handles[4];
+                        scene_boat_capacities[slot_idx] = scene_buf_handles[5];
                         *scene_3d_instance_buffer_handle = scene_buf_handles[2];
                         *scene_3d_instance_capacity = scene_buf_handles[3];
                         *scene_boat_buffer_handle = scene_buf_handles[4];
@@ -2490,9 +2558,12 @@ fn metal_submit_ring_frame(
                             mtl_send_void0(copy_enc, sel.end_encoding as *mut c_void);
                         }
                     }
-                    let sel_pres: *mut c_void = sel.add_presented_handler as *mut c_void;
-                    if mtl_responds_to_sel(drawable, sel_pres) {
-                        mtl_send_void_ptr1(drawable, sel_pres, metal_presented_block_ptr());
+                    #[cfg(not(target_abi = "sim"))]
+                    {
+                        let sel_pres: *mut c_void = sel.add_presented_handler as *mut c_void;
+                        if mtl_responds_to_sel(drawable, sel_pres) {
+                            mtl_send_void_ptr1(drawable, sel_pres, metal_presented_block_ptr());
+                        }
                     }
                     mtl_send_void_ptr1(cmd_buf, sel.present_drawable as *mut c_void, drawable);
                 }
@@ -2632,14 +2703,6 @@ fn metal_execute_dual_kawase_blur_passes(
     }
     let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
     mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
-    mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
-    let start_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
-    let end_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
-    if start_s.is_finite() && end_s.is_finite() && end_s >= start_s {
-        let exec_ns: u64 = ((end_s - start_s) * 1_000_000_000.0).round() as u64;
-        METAL_LAST_GPU_EXEC_NS.store(exec_ns, Ordering::Relaxed);
-        LAST_GPU_RENDER_NS.store(exec_ns, Ordering::Relaxed);
-    }
     unsafe { objc_autoreleasePoolPop(pool) };
     executed
 }

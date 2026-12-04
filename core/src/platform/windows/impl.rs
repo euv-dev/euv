@@ -8,6 +8,10 @@ impl Drop for Win32D3d11SwapChain {
     ///
     /// - `&Self` - Mutable swapchain being destroyed.
     fn drop(&mut self) {
+        let Self { scene, .. } = self;
+        if let Some(scene_pipe) = scene.take() {
+            win32_d3d11_release_scene_pipeline(&scene_pipe);
+        }
         win32_close_handle(self.get_waitable_handle());
         win32_com_release(self.get_external_srv());
         win32_com_release(self.get_external_tex());
@@ -19,6 +23,7 @@ impl Drop for Win32D3d11SwapChain {
         win32_com_release(self.get_glyph_r8_tex());
         win32_com_release(self.get_sampler_state());
         win32_com_release(self.get_rasterizer_state());
+        win32_com_release(self.get_opaque_blend_state());
         win32_com_release(self.get_blend_state());
         win32_com_release(self.get_instance_srv());
         win32_com_release(self.get_instance_buffer());
@@ -187,6 +192,67 @@ impl WindowsPlatform {
             win32_d3d11_present_batch(&mut guard, batch)?
         };
         self.present_gpu_direct(id, sync_qpc_time, present_count)
+    }
+
+    /// Presents a complete `GpuFrameSubmission` directly on D3D11 + DXGI 1.6 including `DirectGpuScenePass` (`OceanFluid` + `World3d`), dirty-subrect atlas uploads, and uncapped tearing presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Windows window identifier.
+    /// - `&GpuFrameSubmission` - Direct-GPU batches, optional scene pass, and incremental atlas updates.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(WindowsPresentTelemetry, usize, usize), PlatformError>` - Direct GPU telemetry plus `(draw_calls, uploaded_instances)`.
+    pub fn present_direct_gpu_submission(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<(WindowsPresentTelemetry, usize, usize), PlatformError> {
+        let (hwnd, dxgi_cfg, existing_sc): (
+            usize,
+            Win32DxgiSwapChainConfig,
+            Option<Arc<Mutex<Win32D3d11SwapChain>>>,
+        ) = {
+            let rec: &WindowsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let WindowsWindowRecord { d3d11, .. } = rec;
+            (rec.get_hwnd(), rec.get_dxgi_config(), d3d11.clone())
+        };
+        let swapchain_arc: Arc<Mutex<Win32D3d11SwapChain>> = match existing_sc {
+            Some(sc) => sc,
+            None => {
+                let created: Win32D3d11SwapChain = win32_d3d11_create_swapchain(
+                    hwnd,
+                    submission.get_width(),
+                    submission.get_height(),
+                    dxgi_cfg,
+                )
+                .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+                let wrapped: Arc<Mutex<Win32D3d11SwapChain>> = Arc::new(Mutex::new(created));
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let WindowsWindowRecord { d3d11, .. } = rec;
+                    *d3d11 = Some(wrapped.clone());
+                }
+                wrapped
+            }
+        };
+        let (sync_qpc_time, present_count, draw_calls, uploaded_instances): (
+            u64,
+            u32,
+            usize,
+            usize,
+        ) = {
+            let mut guard: MutexGuard<'_, Win32D3d11SwapChain> = swapchain_arc
+                .lock()
+                .map_err(|_| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            win32_d3d11_present_submission(&mut guard, submission)?
+        };
+        let telemetry: WindowsPresentTelemetry =
+            self.present_gpu_direct(id, sync_qpc_time, present_count)?;
+        Ok((telemetry, draw_calls, uploaded_instances))
     }
 
     /// Records a native DXGI/D3D11/D3D12 GPU swapchain direct present (`cpu_mirror_active = false`, `upload_bytes = 0`) with explicit DXGI timing telemetry.
@@ -621,7 +687,7 @@ impl PlatformBackend for WindowsPlatform {
         take(pending_events)
     }
 
-    /// Blocks via Win32 `MsgWaitForMultipleObjects` with zero CPU usage until an OS message, DXGI waitable swapchain, or explicit wakeup event arrives, then drains all messages.
+    /// Blocks via Win32 `MsgWaitForMultipleObjects` with zero CPU usage and zero idle wakeups until an OS message or explicit wakeup event arrives, then drains all messages.
     ///
     /// # Arguments
     ///
@@ -632,29 +698,12 @@ impl PlatformBackend for WindowsPlatform {
     /// - `Vec<WindowEvent>` - Events received upon wake.
     fn wait_for_events(&mut self) -> Vec<WindowEvent> {
         if self.get_pending_events().is_empty() && !self.get_windows().is_empty() {
-            let mut wait_handles: [isize; 16] = [0; 16];
+            let mut wait_handles: [isize; 1] = [0; 1];
             let mut handle_count: usize = 0;
             let wake_handle: isize = self.get_wake_event();
             if wake_handle != 0 {
-                wait_handles[handle_count] = wake_handle;
-                handle_count += 1;
-            }
-            if !self.get_pump_paused() {
-                for rec in self.get_windows().values() {
-                    if handle_count >= wait_handles.len() {
-                        break;
-                    }
-                    let WindowsWindowRecord { d3d11, .. } = rec;
-                    if let Some(sc_arc) = d3d11.as_ref()
-                        && let Ok(guard) = sc_arc.lock()
-                    {
-                        let wh: isize = guard.get_waitable_handle();
-                        if wh != 0 {
-                            wait_handles[handle_count] = wh;
-                            handle_count += 1;
-                        }
-                    }
-                }
+                wait_handles[0] = wake_handle;
+                handle_count = 1;
             }
             let _: u32 = win32_wait_for_events(&wait_handles[..handle_count], WIN32_WAIT_INFINITE);
         }
@@ -749,11 +798,8 @@ impl PlatformBackend for WindowsPlatform {
         if !has_hwnd {
             return Ok(GpuPresentReceipt::unsupported());
         }
-        let batch: DirectGpuFrameBatch = submission.to_direct_gpu_frame_batch();
-        let draw_calls: usize = batch.get_draw_ranges().len().max(1);
-        let uploaded_instances: usize = batch.get_primitives().len();
-        match self.present_direct_gpu_batch(id, &batch) {
-            Ok(telemetry) => Ok(GpuPresentReceipt::new(
+        match self.present_direct_gpu_submission(id, submission) {
+            Ok((telemetry, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
                 true,
                 draw_calls,
                 uploaded_instances,

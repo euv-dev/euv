@@ -334,6 +334,28 @@ pub struct LiquidFluidSolver {
     pub(crate) neighbor_indices: Vec<u16>,
     /// Flat pre-allocated per-particle cached neighbor counts (`<= FLUID_MAX_NEIGHBORS`).
     pub(crate) neighbor_counts: Vec<u8>,
+    /// Flat pre-allocated per-neighbor Poly6 weight cache shared between Jacobi density and position-correction loops (`FLUID_MAX_PARTICLES * FLUID_MAX_NEIGHBORS`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) neighbor_w: Vec<f32>,
+    /// Flat pre-allocated per-neighbor Spiky gradient factor cache eliminating duplicate `sqrt()` and division calls in Jacobi position correction.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) neighbor_gf: Vec<f32>,
+    /// Last gravity x-component observed during settled rest equilibrium so any tilt wakes the solver immediately.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) settled_gravity_x: f32,
+    /// Last gravity y-component observed during settled rest equilibrium so any tilt wakes the solver immediately.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) settled_gravity_y: f32,
+    /// Peak particle speed observed during the previous substep for CFL-adaptive substep selection.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_max_speed_mps: f32,
     /// Pre-allocated buoyant floating rigid bodies.
     pub(crate) buoyant_bodies: Vec<BuoyantBody>,
     /// Active buoyant body count.

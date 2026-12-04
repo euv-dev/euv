@@ -43,11 +43,20 @@ pub(crate) const UIKIT_SEL_LAYER: &str = "layer\0";
 /// Objective-C selector for `setContents:`.
 pub(crate) const UIKIT_SEL_SET_CONTENTS: &str = "setContents:\0";
 
+/// Objective-C selector for `contentsScale` on `CAMetalLayer`.
+pub(crate) const UIKIT_SEL_CONTENTS_SCALE: &str = "contentsScale\0";
+
 /// Objective-C selector for `setContentsScale:` on `CAMetalLayer`.
 pub(crate) const UIKIT_SEL_SET_CONTENTS_SCALE: &str = "setContentsScale:\0";
 
+/// Objective-C selector for `drawableSize` on `CAMetalLayer`.
+pub(crate) const UIKIT_SEL_DRAWABLE_SIZE: &str = "drawableSize\0";
+
 /// Objective-C selector for `setDrawableSize:` on `CAMetalLayer`.
 pub(crate) const UIKIT_SEL_SET_DRAWABLE_SIZE: &str = "setDrawableSize:\0";
+
+/// Objective-C selector for `setPresentsWithTransaction:` on `CAMetalLayer`.
+pub(crate) const UIKIT_SEL_SET_PRESENTS_WITH_TRANSACTION: &str = "setPresentsWithTransaction:\0";
 
 /// Objective-C selector for `setPaused:` on `CADisplayLink`.
 pub(crate) const UIKIT_SEL_SET_PAUSED: &str = "setPaused:\0";

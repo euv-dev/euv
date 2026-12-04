@@ -40,6 +40,24 @@ pub fn is_wide_unicode(ch: char) -> bool {
     (HANGUL_START..=HANGUL_END).contains(&cp)
 }
 
+/// Returns `true` when `ch` belongs to pictographic emoji, dingbat, or technical symbol blocks wider than a standard CJK em square.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to classify.
+///
+/// # Returns
+///
+/// - `bool` - True when the character occupies a wide emoji advance width.
+#[inline(always)]
+#[must_use]
+pub fn is_emoji_unicode(ch: char) -> bool {
+    let cp: u32 = ch as u32;
+    (0x2300..=0x27BF).contains(&cp)
+        || (0x2900..=0x2BFF).contains(&cp)
+        || (0x1F000..=0x1FAFF).contains(&cp)
+}
+
 /// Formats the canonical CSS `font` shorthand declaration for a quantized `GlyphKey`.
 ///
 /// # Arguments
@@ -514,6 +532,24 @@ unsafe extern "C" {
         sym_trait_value: u32,
         sym_trait_mask: u32,
     ) -> *mut c_void;
+    /// Derives a scaled variant `CTFontRef` preserving the source font's optical metrics via an affine transform matrix.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Base CoreText font handle.
+    /// - `f64` - Point size (`0.0` preserves base size).
+    /// - `*const CtAffineTransform` - Affine scaling transform matrix pointer.
+    /// - `*const c_void` - Optional font descriptor attributes (null to preserve base descriptor).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Derived `CTFontRef`, or null when unavailable.
+    fn CTFontCreateCopyWithAttributes(
+        font: *const c_void,
+        size: f64,
+        matrix: *const CtAffineTransform,
+        attributes: *const c_void,
+    ) -> *mut c_void;
     /// Resolves a fallback `CTFontRef` covering the UTF-16 `range` in `string`.
     ///
     /// # Arguments
@@ -923,7 +959,13 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
         } else {
             CT_FONT_UI_SYSTEM
         };
-        let raw_base: *mut c_void = CTFontCreateUIFontForLanguage(ui_font_kind, size_px, null());
+        let use_optical_scale: bool = !key.get_monospace() && size_px > CT_FONT_OPTICAL_BASE_PT;
+        let create_pt: f64 = if use_optical_scale {
+            CT_FONT_OPTICAL_BASE_PT
+        } else {
+            size_px
+        };
+        let raw_base: *mut c_void = CTFontCreateUIFontForLanguage(ui_font_kind, create_pt, null());
         if raw_base.is_null() {
             return None;
         }
@@ -934,19 +976,64 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
         if key.get_italic() {
             desired_traits |= CT_FONT_TRAIT_ITALIC;
         }
+        let scale_mat: CtAffineTransform = if use_optical_scale {
+            let ratio: f64 = size_px / CT_FONT_OPTICAL_BASE_PT;
+            CtAffineTransform {
+                a: ratio,
+                b: 0.0,
+                c: 0.0,
+                d: ratio,
+                tx: 0.0,
+                ty: 0.0,
+            }
+        } else {
+            CtAffineTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                tx: 0.0,
+                ty: 0.0,
+            }
+        };
+        let matrix_ptr: *const c_void = if use_optical_scale {
+            (&scale_mat as *const CtAffineTransform).cast::<c_void>()
+        } else {
+            null()
+        };
         let base_font: *mut c_void = if desired_traits != 0 {
             let styled: *mut c_void = CTFontCreateCopyWithSymbolicTraits(
                 raw_base,
                 0.0,
-                null(),
+                matrix_ptr,
                 desired_traits,
                 desired_traits,
             );
             if styled.is_null() {
-                raw_base
+                if use_optical_scale {
+                    let scaled: *mut c_void =
+                        CTFontCreateCopyWithAttributes(raw_base, 0.0, &scale_mat, null());
+                    if scaled.is_null() {
+                        raw_base
+                    } else {
+                        CFRelease(raw_base);
+                        scaled
+                    }
+                } else {
+                    raw_base
+                }
             } else {
                 CFRelease(raw_base);
                 styled
+            }
+        } else if use_optical_scale {
+            let scaled: *mut c_void =
+                CTFontCreateCopyWithAttributes(raw_base, 0.0, &scale_mat, null());
+            if scaled.is_null() {
+                raw_base
+            } else {
+                CFRelease(raw_base);
+                scaled
             }
         } else {
             raw_base

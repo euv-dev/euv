@@ -132,6 +132,18 @@ pub(crate) struct CtRect {
     pub(crate) size: CtSize,
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CtAffineTransform {
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) c: f64,
+    pub(crate) d: f64,
+    pub(crate) tx: f64,
+    pub(crate) ty: f64,
+}
+
 /// Cached Apple CoreText `CTFontRef` handle paired with pre-queried vertical metrics, Clock-LRU bit, and lazy cascaded fallbacks.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[derive(Clone, Copy)]

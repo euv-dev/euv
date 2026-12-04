@@ -150,6 +150,16 @@ impl<'a> GameRenderContext<'a> {
         display_list.get_direct_gpu_scene_enabled()
     }
 
+    /// Returns the hysteresis-stabilized offscreen 3D/water shader workload scale (`1.0` = `100%` maximum quality, never affecting UI/text/vector 1:1 physical pixels).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Stabilized offscreen workload resolution multiplier in `[0.35, 1.0]`.
+    #[must_use]
+    pub fn scene_workload_scale(&self) -> f32 {
+        active_scene_workload_scale()
+    }
+
     /// Submits a hardware GPU offscreen scene pass (`OceanFluid` or `World3d`) and emits a matching `DrawCommand::ExternalSurface` composite quad.
     ///
     /// # Arguments

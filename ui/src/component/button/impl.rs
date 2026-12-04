@@ -335,6 +335,8 @@ impl EuvButton {
                 .set_flex_shrink(1.0)
                 .set_flex_basis(Length::Px(0.0))
                 .set_min_width(Length::Px(72.0));
+        } else if variant == EuvButtonVariant::Link {
+            let _: &mut LayoutStyle = layout.set_align_self(AlignSelf::Start);
         }
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint

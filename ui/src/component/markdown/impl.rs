@@ -1443,7 +1443,13 @@ impl EuvMarkdownHeading {
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
             .set_padding(Edges::new(
-                if lvl <= 2 { SPACE_SM } else { SPACE_XS },
+                if lvl == 1 {
+                    0.0
+                } else if lvl == 2 {
+                    SPACE_SM
+                } else {
+                    SPACE_XS
+                },
                 0.0,
                 0.0,
                 0.0,
@@ -1593,21 +1599,51 @@ impl EuvMarkdownHeading {
                             } else {
                                 label
                             };
-                            let mut resolved_style: Style = Style::default();
-                            if let Some(mode) = *text_select {
-                                resolved_style = resolved_style.text_select(mode);
+                            let pieces: Vec<String> = split_inline_wrap_pieces(clean_lbl.as_str());
+                            if pieces.len() <= 1 {
+                                let piece: String = pieces.into_iter().next().unwrap_or(clean_lbl);
+                                let mut resolved_style: Style = Style::default();
+                                if let Some(mode) = *text_select {
+                                    resolved_style = resolved_style.text_select(mode);
+                                }
+                                resolved_style
+                                    .get_mut_layout()
+                                    .set_max_width(Length::Percent(100.0));
+                                resolved_style
+                                    .get_mut_text()
+                                    .set_font_size(size)
+                                    .set_weight(FontWeight::Bold)
+                                    .set_underline(true)
+                                    .set_overflow(inline_word_overflow(piece.as_str()))
+                                    .set_color(eva.get_link());
+                                tree.create_text(piece, resolved_style)
+                            } else {
+                                let mut last_id: NodeId = NodeId::default();
+                                let last_idx: usize = pieces.len() - 1;
+                                for (p_idx, piece) in pieces.into_iter().enumerate() {
+                                    let mut resolved_style: Style = Style::default();
+                                    if let Some(mode) = *text_select {
+                                        resolved_style = resolved_style.text_select(mode);
+                                    }
+                                    resolved_style
+                                        .get_mut_layout()
+                                        .set_max_width(Length::Percent(100.0));
+                                    resolved_style
+                                        .get_mut_text()
+                                        .set_font_size(size)
+                                        .set_weight(FontWeight::Bold)
+                                        .set_underline(true)
+                                        .set_overflow(inline_word_overflow(piece.as_str()))
+                                        .set_color(eva.get_link());
+                                    let nid: NodeId = tree.create_text(piece, resolved_style);
+                                    if p_idx == last_idx {
+                                        last_id = nid;
+                                    } else {
+                                        kids.push(nid);
+                                    }
+                                }
+                                last_id
                             }
-                            resolved_style
-                                .get_mut_layout()
-                                .set_max_width(Length::Percent(100.0));
-                            resolved_style
-                                .get_mut_text()
-                                .set_font_size(size)
-                                .set_weight(FontWeight::Bold)
-                                .set_underline(true)
-                                .set_overflow(inline_word_overflow(clean_lbl.as_str()))
-                                .set_color(eva.get_link());
-                            tree.create_text(clean_lbl, resolved_style)
                         }
                         EuvMarkdownInline::Text(token_val)
                         | EuvMarkdownInline::Bold(token_val)
@@ -1766,8 +1802,9 @@ impl EuvMarkdownInlineCode {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_align_self(AlignSelf::Start)
             .set_max_width(Length::Percent(100.0))
-            .set_padding(Edges::symmetric(1.0, 5.0))
+            .set_padding(Edges::symmetric(1.0, SPACE_XS))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
@@ -2482,9 +2519,11 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_self(AlignSelf::Start)
+                    .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(1.0, 5.0))
+                    .set_padding(Edges::symmetric(1.0, SPACE_XS))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
@@ -2498,6 +2537,8 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(13.5)
                     .set_weight(FontWeight::Medium)
+                    .set_align(TextAlign::Center)
+                    .set_overflow(inline_word_overflow(blend_factor_secondary.as_str()))
                     .set_color(hl_fg);
                 let row_id: NodeId = tree.create_view(row_st);
                 let txt_id: NodeId = tree.create_text(blend_factor_secondary.clone(), txt_st);
@@ -2546,8 +2587,11 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_self(AlignSelf::Start)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(1.0, 6.0))
+                    .set_padding(Edges::symmetric(1.0, SPACE_XS))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
@@ -2562,6 +2606,8 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(13.0)
                     .set_family(FontFamily::Monospace)
+                    .set_align(TextAlign::Center)
+                    .set_overflow(inline_word_overflow(expr.as_str()))
                     .set_color(eva.get_keyword());
                 let row_id: NodeId = tree.create_view(row_st);
                 let txt_id: NodeId = tree.create_text(expr.clone(), txt_st);
@@ -2578,7 +2624,11 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
-                    .set_padding(Edges::new(0.0, 4.0, 5.0, 4.0))
+                    .set_align_self(AlignSelf::Start)
+                    .set_justify_content(JustifyContent::Center)
+                    .set_align_items(AlignItems::Center)
+                    .set_padding(Edges::symmetric(1.0, SPACE_XS))
+                    .set_margin(Edges::new(0.0, 2.0, SPACE_XS, 2.0))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
@@ -2589,6 +2639,8 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(10.0)
                     .set_weight(FontWeight::Bold)
+                    .set_align(TextAlign::Center)
+                    .set_overflow(TextOverflow::Clip)
                     .set_color(fn_fg);
                 let row_id: NodeId = tree.create_view(row_st);
                 let txt_id: NodeId = tree.create_text(format!("[{id}]"), txt_st);
@@ -2656,6 +2708,7 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_self(AlignSelf::Start)
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_padding(Edges::symmetric(2.0, 6.0))
@@ -2695,14 +2748,19 @@ impl EuvMarkdownParagraph {
                 row_st
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
+                    .set_align_self(AlignSelf::Start)
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::symmetric(2.0, SPACE_XS));
+                    .set_padding(Edges::symmetric(2.0, SPACE_XS))
+                    .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
                     .set_radius(CornerRadius::all(geometry.get_radius_sm()))
                     .set_cursor(CursorIcon::Pointer);
+                let mut hover_paint: PaintStyle = row_st.get_paint();
+                let _: &mut PaintStyle = hover_paint
+                    .set_background(Some(eva.get_link().with_alpha(MD_LINK_HOVER_ALPHA)));
                 let mut link_st: Style = base_sel_st;
                 link_st
                     .get_mut_layout()
@@ -2711,12 +2769,14 @@ impl EuvMarkdownParagraph {
                     .get_mut_text()
                     .set_font_size(14.0)
                     .set_weight(FontWeight::SemiBold)
+                    .set_overflow(inline_word_overflow(label.as_str()))
                     .set_color(eva.get_link())
                     .set_underline(true);
                 let row_id: NodeId = tree.create_view(row_st);
                 if let Some(node) = tree.get_node_mut(row_id) {
                     node.get_mut_handlers().set_on_click(Some(click_handler));
                     node.get_mut_interaction().set_focusable(true);
+                    let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
                     let link_a11y_label: String = if label.trim().is_empty() {
                         url.clone()
                     } else {
@@ -2836,6 +2896,303 @@ impl EuvMarkdownParagraph {
         }
     }
 
+    /// Mounts a plain-text Markdown hyperlink as one or more wrap-friendly segments sharing a unified whole-link hover state, flush interior joins, and outer-only padding and corner radii.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&str` - Full link display label.
+    /// - `&str` - Link destination URL.
+    /// - `(ThemeTokens, CodeThemePalette)` - Active theme and Eva syntax palette.
+    /// - `Option<TextSelectMode>` - Optional inherited text selection mode.
+    /// - `Option<&MarkdownStrCallback>` - Optional link activation callback.
+    /// - `&mut Vec<NodeId>` - Output vector receiving all mounted segment nodes.
+    fn mount_plain_link_segments_in_tree(
+        tree: &mut SceneTree,
+        label: &str,
+        url: &str,
+        style_ctx: (ThemeTokens, CodeThemePalette),
+        text_select: Option<TextSelectMode>,
+        on_link: Option<&MarkdownStrCallback>,
+        out: &mut Vec<NodeId>,
+    ) {
+        let (tokens, eva): (ThemeTokens, CodeThemePalette) = style_ctx;
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let radius_px: f32 = geometry.get_radius_sm();
+        let mut pieces: Vec<String> = split_inline_wrap_pieces(label);
+        if pieces.is_empty() {
+            pieces.push(label.to_string());
+        }
+        let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
+        let url_owned: String = url.to_string();
+        let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            if let Some(handler_cb) = cb_opt.as_ref() {
+                handler_cb(&url_owned);
+            } else {
+                let _: bool = open_external_url(&url_owned);
+            }
+        }));
+        let base_sel_st: Style = match text_select {
+            Some(mode) => style! {
+                mode
+            },
+            None => Style::default(),
+        };
+        let link_a11y_label: String = if label.trim().is_empty() {
+            url.to_string()
+        } else {
+            label.to_string()
+        };
+        let hover_bg: Color = eva.get_link().with_alpha(MD_LINK_HOVER_ALPHA);
+        let piece_count: usize = pieces.len();
+        let mut group_ids: Vec<NodeId> = Vec::with_capacity(piece_count);
+        for (idx, piece) in pieces.into_iter().enumerate() {
+            let is_first: bool = idx == 0;
+            let is_last: bool = idx + 1 == piece_count;
+            let pad_left: f32 = if is_first { SPACE_XS } else { 0.0 };
+            let pad_right: f32 = if is_last { SPACE_XS } else { 0.0 };
+            let seg_radius: CornerRadius = match (is_first, is_last) {
+                (true, true) => CornerRadius::all(radius_px),
+                (true, false) => CornerRadius::new(radius_px, 0.0, 0.0, radius_px),
+                (false, true) => CornerRadius::new(0.0, radius_px, radius_px, 0.0),
+                (false, false) => CornerRadius::all(0.0),
+            };
+            let mut row_st: Style = Style::default();
+            row_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_align_self(AlignSelf::Start)
+                .set_align_items(AlignItems::Center)
+                .set_max_width(Length::Percent(100.0))
+                .set_padding(Edges::new(2.0, pad_right, 2.0, pad_left))
+                .set_overflow(Overflow::Hidden);
+            row_st
+                .get_mut_paint()
+                .set_radius(seg_radius)
+                .set_cursor(CursorIcon::Pointer);
+            let mut hover_paint: PaintStyle = row_st.get_paint();
+            let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+            let mut link_st: Style = base_sel_st;
+            link_st
+                .get_mut_layout()
+                .set_max_width(Length::Percent(100.0));
+            link_st
+                .get_mut_text()
+                .set_font_size(14.0)
+                .set_weight(FontWeight::SemiBold)
+                .set_overflow(inline_word_overflow(piece.as_str()))
+                .set_color(eva.get_link())
+                .set_underline(true);
+            let seg_id: NodeId = tree.create_view(row_st);
+            if let Some(node) = tree.get_node_mut(seg_id) {
+                node.get_mut_handlers()
+                    .set_on_click(Some(Rc::clone(&click_handler)));
+                node.get_mut_interaction().set_focusable(true);
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                *node.get_mut_a11y() =
+                    Some(A11yProps::new(A11yRole::Link, link_a11y_label.clone()));
+            }
+            let txt_id: NodeId = tree.create_text(piece, link_st);
+            tree.append_child(seg_id, txt_id);
+            group_ids.push(seg_id);
+        }
+        if group_ids.len() > 1 {
+            let scene_handle: SceneHandle = current_context().get_scene().clone();
+            let shared_ids: Rc<Vec<NodeId>> = Rc::new(group_ids.clone());
+            let hover_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+            for &seg_id in shared_ids.iter() {
+                let ids_enter: Rc<Vec<NodeId>> = Rc::clone(&shared_ids);
+                let cnt_enter: Rc<Cell<u32>> = Rc::clone(&hover_count);
+                let scene_enter: SceneHandle = scene_handle.clone();
+                let enter_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                    let next_cnt: u32 = cnt_enter.get().saturating_add(1);
+                    cnt_enter.set(next_cnt);
+                    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+                    let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+                    let live_bg: Color = live_eva.get_link().with_alpha(MD_LINK_HOVER_ALPHA);
+                    scene_enter.with_write(
+                        |scene_tree: &mut SceneTree| {
+                            for &member_id in ids_enter.iter() {
+                                if let Some(member) = scene_tree.get_node_mut(member_id) {
+                                    let _: &mut PaintStyle = member
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(live_bg));
+                                    let mut next_hover_p: PaintStyle =
+                                        member.style_ref().get_paint();
+                                    let _: &mut PaintStyle =
+                                        next_hover_p.set_background(Some(live_bg));
+                                    let _: &mut SceneNode =
+                                        member.set_hover_style(Some(next_hover_p));
+                                    scene_tree.mark_dirty(member_id, DIRTY_PAINT);
+                                }
+                            }
+                        },
+                        (),
+                    );
+                }));
+                let ids_leave: Rc<Vec<NodeId>> = Rc::clone(&shared_ids);
+                let cnt_leave: Rc<Cell<u32>> = Rc::clone(&hover_count);
+                let scene_leave: SceneHandle = scene_handle.clone();
+                let leave_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                    let next_cnt: u32 = cnt_leave.get().saturating_sub(1);
+                    cnt_leave.set(next_cnt);
+                    if next_cnt == 0 {
+                        scene_leave.with_write(
+                            |scene_tree: &mut SceneTree| {
+                                for &member_id in ids_leave.iter() {
+                                    if let Some(member) = scene_tree.get_node_mut(member_id) {
+                                        let _: &mut PaintStyle = member
+                                            .get_mut_style()
+                                            .get_mut_paint()
+                                            .set_background(None);
+                                        scene_tree.mark_dirty(member_id, DIRTY_PAINT);
+                                    }
+                                }
+                            },
+                            (),
+                        );
+                    }
+                }));
+                if let Some(node) = tree.get_node_mut(seg_id) {
+                    node.get_mut_handlers()
+                        .set_on_pointer_enter(Some(enter_handler))
+                        .set_on_pointer_leave(Some(leave_handler));
+                }
+            }
+        }
+        out.extend(group_ids);
+    }
+
+    /// Mounts a long Markdown inline highlight (`> MD_HIGHLIGHT_SINGLE_SPAN_MAX_CHARS`) as flush continuous wrap segments so wrapped lines never leave an empty trailing rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&str` - Highlighted text slice.
+    /// - `(ThemeTokens, (Color, Color))` - Active theme tokens and resolved `(bg, fg)` highlight colors.
+    /// - `Option<TextSelectMode>` - Optional inherited text selection mode.
+    /// - `&mut Vec<NodeId>` - Output vector receiving mounted highlight segment nodes.
+    fn mount_long_highlight_segments_in_tree(
+        tree: &mut SceneTree,
+        text_val: &str,
+        style_ctx: (ThemeTokens, (Color, Color)),
+        text_select: Option<TextSelectMode>,
+        out: &mut Vec<NodeId>,
+    ) {
+        let (tokens, (hl_bg, hl_fg)): (ThemeTokens, (Color, Color)) = style_ctx;
+        let radius_px: f32 = tokens.get_geometry().get_radius_sm();
+        let mut pieces: Vec<String> = split_inline_wrap_pieces(text_val);
+        if pieces.is_empty() {
+            pieces.push(text_val.to_string());
+        }
+        let base_sel_st: Style = match text_select {
+            Some(mode) => style! {
+                mode
+            },
+            None => Style::default(),
+        };
+        let piece_count: usize = pieces.len();
+        for (idx, piece) in pieces.into_iter().enumerate() {
+            let is_first: bool = idx == 0;
+            let is_last: bool = idx + 1 == piece_count;
+            let pad_left: f32 = if is_first { SPACE_XS } else { 0.0 };
+            let pad_right: f32 = if is_last { SPACE_XS } else { 0.0 };
+            let seg_radius: CornerRadius = match (is_first, is_last) {
+                (true, true) => CornerRadius::all(radius_px),
+                (true, false) => CornerRadius::new(radius_px, 0.0, 0.0, radius_px),
+                (false, true) => CornerRadius::new(0.0, radius_px, radius_px, 0.0),
+                (false, false) => CornerRadius::all(0.0),
+            };
+            let mut row_st: Style = Style::default();
+            row_st
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_align_self(AlignSelf::Start)
+                .set_align_items(AlignItems::Center)
+                .set_max_width(Length::Percent(100.0))
+                .set_padding(Edges::new(1.0, pad_right, 1.0, pad_left))
+                .set_overflow(Overflow::Hidden);
+            row_st
+                .get_mut_paint()
+                .set_radius(seg_radius)
+                .set_background(Some(hl_bg));
+            let mut txt_st: Style = base_sel_st;
+            txt_st
+                .get_mut_layout()
+                .set_max_width(Length::Percent(100.0));
+            txt_st
+                .get_mut_text()
+                .set_font_size(13.5)
+                .set_weight(FontWeight::Medium)
+                .set_overflow(inline_word_overflow(piece.as_str()))
+                .set_color(hl_fg);
+            let seg_id: NodeId = tree.create_view(row_st);
+            let txt_id: NodeId = tree.create_text(piece, txt_st);
+            tree.append_child(seg_id, txt_id);
+            out.push(seg_id);
+        }
+    }
+
+    /// Mounts one inline Markdown segment (or unified multi-segment link/highlight group) directly into `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `&EuvMarkdownInline` - Parsed inline segment.
+    /// - `(ThemeTokens, CodeThemePalette, (Color, Color))` - Active theme, Eva palette, and highlight `(bg, fg)`.
+    /// - `Option<TextSelectMode>` - Optional inherited text selection mode.
+    /// - `&str` - Asset base path for inline images.
+    /// - `Option<&MarkdownStrCallback>` - Optional link activation callback.
+    /// - `&mut Vec<NodeId>` - Output vector receiving mounted scene node handles.
+    fn push_inline_nodes_in_tree(
+        tree: &mut SceneTree,
+        seg: &EuvMarkdownInline,
+        style_ctx: (ThemeTokens, CodeThemePalette, (Color, Color)),
+        text_select: Option<TextSelectMode>,
+        asset_base: &str,
+        on_link: Option<&MarkdownStrCallback>,
+        out: &mut Vec<NodeId>,
+    ) {
+        let (tokens, eva, hl_colors): (ThemeTokens, CodeThemePalette, (Color, Color)) = style_ctx;
+        match seg {
+            EuvMarkdownInline::Link { label, url }
+                if !has_inline_markdown_trigger(label.as_str()) =>
+            {
+                Self::mount_plain_link_segments_in_tree(
+                    tree,
+                    label.as_str(),
+                    url.as_str(),
+                    (tokens, eva),
+                    text_select,
+                    on_link,
+                    out,
+                );
+            }
+            EuvMarkdownInline::Highlight(text_val)
+                if text_val.chars().count() > MD_HIGHLIGHT_SINGLE_SPAN_MAX_CHARS =>
+            {
+                Self::mount_long_highlight_segments_in_tree(
+                    tree,
+                    text_val.as_str(),
+                    (tokens, hl_colors),
+                    text_select,
+                    out,
+                );
+            }
+            other => {
+                out.push(Self::render_inline_in_tree(
+                    tree,
+                    other,
+                    style_ctx,
+                    text_select,
+                    asset_base,
+                    on_link,
+                ));
+            }
+        }
+    }
+
     /// Mounts this paragraph directly into an already-borrowed `SceneTree`.
     ///
     /// # Arguments
@@ -2935,14 +3292,15 @@ impl EuvMarkdownParagraph {
             };
             let mut nodes: Vec<NodeId> = Vec::with_capacity(iter_slice.len());
             for seg in iter_slice {
-                nodes.push(Self::render_inline_in_tree(
+                Self::push_inline_nodes_in_tree(
                     tree,
                     seg,
                     (tokens, eva, hl_colors),
                     para_select,
                     para_asset_base,
                     on_link_ref,
-                ));
+                    &mut nodes,
+                );
             }
             let row_id: NodeId = tree.create_view(wrap_row_st);
             if !nodes.is_empty() {
@@ -2965,14 +3323,15 @@ impl EuvMarkdownParagraph {
             line_nodes.clear();
             line_nodes.reserve(seg_slice.len());
             for seg in seg_slice {
-                line_nodes.push(Self::render_inline_in_tree(
+                Self::push_inline_nodes_in_tree(
                     tree,
                     seg,
                     (tokens, eva, hl_colors),
                     para_select,
                     para_asset_base,
                     on_link_ref,
-                ));
+                    &mut line_nodes,
+                );
             }
             let row_id: NodeId = tree.create_view(wrap_row_st);
             if !line_nodes.is_empty() {
@@ -3126,8 +3485,8 @@ impl EuvMarkdownQuote {
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
                 .set_align_items(AlignItems::Center)
-                .set_row_gap(6.0)
-                .set_column_gap(6.0);
+                .set_row_gap(SPACE_SM)
+                .set_column_gap(SPACE_SM);
             let mut dot_st: Style = Style::default();
             dot_st
                 .get_mut_layout()
@@ -3242,8 +3601,8 @@ impl EuvMarkdownQuote {
             .set_flex_shrink(1.0)
             .set_min_width(Length::Px(0.0))
             .set_padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_SM))
-            .set_row_gap(SPACE_XS)
-            .set_column_gap(SPACE_XS)
+            .set_row_gap(SPACE_SM)
+            .set_column_gap(SPACE_SM)
             .set_overflow(Overflow::Hidden);
         let root: NodeId = tree.create_view(root_st);
         let bar_id: NodeId = tree.create_view(bar_st);
@@ -3342,8 +3701,8 @@ impl EuvMarkdownQuote {
                         .set_flex_direction(FlexDirection::Row)
                         .set_align_items(AlignItems::Center)
                         .set_width(Length::Percent(100.0))
-                        .set_row_gap(6.0)
-                        .set_column_gap(6.0);
+                        .set_row_gap(SPACE_SM)
+                        .set_column_gap(SPACE_SM);
                     let mut dot_st: Style = Style::default();
                     dot_st
                         .get_mut_layout()
@@ -3683,7 +4042,7 @@ impl EuvMarkdownList {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_width(Length::Percent(100.0))
-                    .set_padding(Edges::new(2.0, 0.0, 2.0, indent))
+                    .set_padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, indent))
                     .set_align_items(AlignItems::Start)
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM);
@@ -4804,7 +5163,7 @@ impl EuvMarkdownDefList {
                     .collect();
                 let column_secondary_style: Style = style! {
                     Width(Length::Percent(100.0))
-                    Gap(3.0)
+                    Gap(SPACE_XS)
                 };
                 let row_tertiary_style: Style = style! {
                     Width(Length::Percent(100.0))
@@ -4820,7 +5179,7 @@ impl EuvMarkdownDefList {
                     FlexGrow(1.0)
                     FlexShrink(1.0)
                     MinWidth(Length::Px(0.0))
-                    Gap(3.0)
+                    Gap(SPACE_XS)
                 };
                 view! {
                     column {
@@ -4843,7 +5202,7 @@ impl EuvMarkdownDefList {
         let mut root_st: Style = style! {
             FlexDirection::Column
             Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Gap(SPACE_MD)
         };
         if let Some(mode) = def_select {
             root_st = root_st.text_select(mode);
@@ -4968,7 +5327,9 @@ impl EuvMarkdownFootnotes {
                     Gap(SPACE_SM)
                 };
                 let row_secondary_style: Style = style! {
-                    Padding(Edges::symmetric(2.0, 6.0))
+                    JustifyContent::Center
+                    AlignItems::Center
+                    Padding(Edges::symmetric(2.0, SPACE_XS))
                     Radius(geometry.get_radius_sm())
                     Overflow::Hidden
                     Background(fn_badge_bg)
@@ -4978,6 +5339,8 @@ impl EuvMarkdownFootnotes {
                     FontSize(11.0)
                     FontFamily::Monospace
                     FontWeight::Bold
+                    TextAlign::Center
+                    TextOverflow::Clip
                     TextColor(fn_badge_fg)
                 };
                 let column_style: Style = style! {
@@ -5007,8 +5370,8 @@ impl EuvMarkdownFootnotes {
         let mut root_st: Style = style! {
             FlexDirection::Column
             Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            Padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
+            Gap(SPACE_SM)
+            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         if let Some(mode) = fn_select {
             root_st = root_st.text_select(mode);
@@ -5058,7 +5421,7 @@ impl EuvMarkdownDivider {
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
             .set_height(Length::Px(1.0))
-            .set_margin(Edges::symmetric(SPACE_SM, 0.0));
+            .set_margin(Edges::symmetric(SPACE_XS, 0.0));
         computed_style
             .get_mut_paint()
             .set_background(Some(palette.get_border()));

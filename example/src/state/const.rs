@@ -227,3 +227,13 @@ pub(crate) const ADAPTIVE_UPLOAD_MULTI_RECT: &str = "Multi-Rect Dirty";
 pub(crate) const ADAPTIVE_UPLOAD_MERGED_BBOX: &str = "Merged BBox";
 pub(crate) const ADAPTIVE_UPLOAD_FULL_FRAME: &str = "Full Frame";
 pub(crate) const ADAPTIVE_UPLOAD_NONE: &str = "None (Cell Diff)";
+/// Minimum non-zero frame delta in seconds for honest uncapped HUD FPS measurement.
+pub(crate) const HUD_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
+/// Time-constant in seconds for frame-rate-independent HUD FPS exponential smoothing.
+pub(crate) const HUD_FPS_EMA_TAU_SECS: f32 = 0.25;
+/// Maximum offscreen pixel budget for CPU software 3D fallback (`1280x720`) so `--software` stays smooth without melting at 4K.
+pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 921_600;
+/// Maximum draw distance in meters applied locally during CPU software 3D fallback.
+pub(crate) const SOFTWARE_3D_MAX_DRAW_DISTANCE: f32 = 240.0;
+/// Maximum reflection bounce depth applied locally during CPU software 3D fallback.
+pub(crate) const SOFTWARE_3D_MAX_REFLECTION_BOUNCES: u8 = 1;

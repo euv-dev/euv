@@ -819,8 +819,7 @@ impl LinuxPlatform {
     pub fn on_wayland_output_mode(&mut self, id: WindowId, refresh_milli_hz: u32) {
         if let Some(rec) = self.get_mut_windows().get_mut(&id) {
             rec.set_wayland_output_refresh_milli_hz(refresh_milli_hz);
-            let hz: f32 = ((refresh_milli_hz as f32) / 1000.0)
-                .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            let hz: f32 = ((refresh_milli_hz as f32) / 1000.0).max(MIN_REFRESH_RATE_HZ);
             rec.get_mut_state()
                 .get_mut_display()
                 .set_refresh_rate_hz(hz.round() as u32);
@@ -1051,6 +1050,92 @@ impl LinuxPlatform {
         rec.set_cpu_mirror_active(false);
         rec.set_last_telemetry(telemetry);
         Ok(telemetry)
+    }
+
+    /// Presents a complete `GpuFrameSubmission` directly via Linux EGL/GLES3 including `DirectGpuScenePass` (`OceanFluid` + `World3d`) and dirty-subrect atlas uploads.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target Linux window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU batches, optional scene pass, and incremental atlas uploads.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(LinuxPresentTelemetry, usize, usize), PlatformError>` - Direct GPU telemetry plus `(draw_calls, uploaded_instances)`.
+    pub fn present_direct_gpu_submission(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<(LinuxPresentTelemetry, usize, usize), PlatformError> {
+        let (is_wayland, display, window, should_map, existing_egl): (
+            bool,
+            usize,
+            u64,
+            bool,
+            Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+        ) = {
+            let rec: &LinuxWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let LinuxWindowRecord { egl_gles, .. } = rec;
+            (
+                rec.get_is_wayland(),
+                rec.get_display(),
+                rec.get_window(),
+                !rec.get_is_wayland() && !rec.get_revealed() && rec.get_config().get_visible(),
+                egl_gles.clone(),
+            )
+        };
+        let egl_arc: Arc<Mutex<LinuxEglGlesSurface>> = match existing_egl {
+            Some(surf) => surf,
+            None => {
+                let created: LinuxEglGlesSurface = linux_egl_create_surface(
+                    is_wayland,
+                    display,
+                    window,
+                    submission.get_width(),
+                    submission.get_height(),
+                )
+                .ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string())
+                })?;
+                let wrapped: Arc<Mutex<LinuxEglGlesSurface>> = Arc::new(Mutex::new(created));
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let LinuxWindowRecord { egl_gles, .. } = rec;
+                    *egl_gles = Some(wrapped.clone());
+                }
+                wrapped
+            }
+        };
+        let wl_surface: usize = if is_wayland { window as usize } else { 0 };
+        let (draw_calls, uploaded_instances): (usize, usize) = {
+            let mut guard: MutexGuard<'_, LinuxEglGlesSurface> = egl_arc
+                .lock()
+                .map_err(|_| PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string()))?;
+            linux_egl_present_submission(&mut guard, wl_surface, submission)?
+        };
+        if should_map {
+            linux_x11_map_window(display, window);
+        }
+        let rec: &mut LinuxWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        if should_map {
+            rec.set_revealed(true);
+        }
+        let mut telemetry: LinuxPresentTelemetry = rec.get_last_telemetry();
+        telemetry.set_mode(LinuxPresentationMode::GpuDirect);
+        telemetry.set_outcome(LinuxPresentOutcome::Submitted);
+        telemetry.set_cpu_mirror_active(false);
+        telemetry.set_upload_bytes(0);
+        telemetry.set_dirty_rect_count(0);
+        telemetry.set_submitted_frames(telemetry.get_submitted_frames().saturating_add(1));
+        rec.set_presentation_mode(LinuxPresentationMode::GpuDirect);
+        rec.set_cpu_mirror_active(false);
+        rec.set_last_telemetry(telemetry);
+        Ok((telemetry, draw_calls, uploaded_instances))
     }
 
     /// Records a direct Vulkan WSI GPU presentation on Wayland (`VK_KHR_wayland_surface`) or X11 (`VK_KHR_xlib_surface`) with `cpu_mirror_active = false`.
@@ -1492,11 +1577,8 @@ impl PlatformBackend for LinuxPlatform {
         if !has_display {
             return Ok(GpuPresentReceipt::unsupported());
         }
-        let batch: DirectGpuFrameBatch = submission.to_direct_gpu_frame_batch();
-        let draw_calls: usize = batch.get_draw_ranges().len().max(1);
-        let uploaded_instances: usize = batch.get_primitives().len();
-        match self.present_direct_gpu_batch(id, &batch) {
-            Ok(_) => Ok(GpuPresentReceipt::new(
+        match self.present_direct_gpu_submission(id, submission) {
+            Ok((_, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
                 true,
                 draw_calls,
                 uploaded_instances,
@@ -1572,7 +1654,7 @@ impl PlatformBackend for LinuxPlatform {
             })
             .map(LinuxWindowRecord::get_wayland_output_refresh_milli_hz)
         {
-            return ((wl_milli_hz as f32) / 1000.0).clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+            return ((wl_milli_hz as f32) / 1000.0).max(MIN_REFRESH_RATE_HZ);
         }
         let (display, window): (*mut c_void, usize) = self
             .get_windows()

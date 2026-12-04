@@ -2514,3 +2514,265 @@ impl AdaptiveExecutionRouter {
         fallback_lane
     }
 }
+
+/// Default `100%` maximum-quality `FrameBudgetStabilizer`.
+impl Default for FrameBudgetStabilizer {
+    /// Creates a `FrameBudgetStabilizer` locked at `1.0` (`100%` maximum visual quality) with `FRAME_BUDGET_MIN_SCALE_GPU` floor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default frame-budget stabilizer.
+    fn default() -> Self {
+        Self::with_min_scale(FRAME_BUDGET_MIN_SCALE_GPU)
+    }
+}
+
+/// Hysteresis-guarded EWMA + p95 frame-budget stabilization for `FrameBudgetStabilizer`.
+impl FrameBudgetStabilizer {
+    /// Creates a `FrameBudgetStabilizer` initialized at `1.0` maximum quality with explicit `min_scale` floor.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Minimum allowed offscreen 3D/water resolution scale floor (`0.35..=1.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized frame-budget stabilizer.
+    #[must_use]
+    pub fn with_min_scale(min_scale: f32) -> Self {
+        let clamped_min: f32 = if min_scale.is_finite() {
+            min_scale.clamp(0.35, 1.0)
+        } else {
+            FRAME_BUDGET_MIN_SCALE_GPU
+        };
+        Self {
+            window_wall_ms: [0.0; FRAME_BUDGET_WINDOW_SAMPLES],
+            window_work_ms: [0.0; FRAME_BUDGET_WINDOW_SAMPLES],
+            sample_count: 0,
+            write_idx: 0,
+            ewma_frame_ms: 0.0,
+            p95_frame_ms: 0.0,
+            ewma_work_ms: 0.0,
+            p95_work_ms: 0.0,
+            target_hz: HIGH_REFRESH_DEFAULT_HZ,
+            workload_scale: 1.0,
+            min_scale: clamped_min,
+            over_budget_streak: 0,
+            under_budget_streak: 0,
+            cooldown_frames: 0,
+            recovery_backoff: 1,
+            total_frames: 0,
+        }
+    }
+
+    /// Quantizes `raw_scale` onto `FRAME_BUDGET_SCALE_STEP` (`5%`) increments clamped to `[min_scale, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Unquantized workload scale.
+    /// - `f32` - Minimum workload scale floor.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Quantized scale within `[min_scale, 1.0]`.
+    #[must_use]
+    fn quantize_scale(raw_scale: f32, min_scale: f32) -> f32 {
+        let stepped: f32 = (raw_scale / FRAME_BUDGET_SCALE_STEP).round() * FRAME_BUDGET_SCALE_STEP;
+        stepped.clamp(min_scale, 1.0)
+    }
+
+    /// Computes exact 95th-percentile value from the first `count` entries of `samples` on the stack with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[f32; FRAME_BUDGET_WINDOW_SAMPLES]` - Fixed ring sample array.
+    /// - `usize` - Number of valid populated entries (`1..=FRAME_BUDGET_WINDOW_SAMPLES`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact 95th-percentile sample in milliseconds.
+    #[must_use]
+    fn compute_window_p95(samples: &[f32; FRAME_BUDGET_WINDOW_SAMPLES], count: usize) -> f32 {
+        let active: usize = count.min(FRAME_BUDGET_WINDOW_SAMPLES);
+        if active == 0 {
+            return 0.0;
+        }
+        let mut sorted: [f32; FRAME_BUDGET_WINDOW_SAMPLES] = *samples;
+        let slice: &mut [f32] = &mut sorted[..active];
+        slice.sort_unstable_by(f32::total_cmp);
+        let p95_idx: usize = ((active.saturating_sub(1)).saturating_mul(95) + 50) / 100;
+        slice[p95_idx.min(active.saturating_sub(1))]
+    }
+
+    /// Resets transient streak and cooldown counters after a major viewport resize or route transition so quality recovers immediately when load drops.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable frame-budget stabilizer.
+    pub fn on_viewport_or_route_changed(&mut self) {
+        self.set_over_budget_streak(0);
+        self.set_under_budget_streak(0);
+        self.set_cooldown_frames(0);
+        self.set_recovery_backoff(1);
+    }
+
+    /// Restores full `1.0` (`100%` maximum visual quality) and clears sliding-window telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable frame-budget stabilizer.
+    pub fn reset_to_max_quality(&mut self) {
+        let Self {
+            window_wall_ms,
+            window_work_ms,
+            ..
+        } = self;
+        window_wall_ms.fill(0.0);
+        window_work_ms.fill(0.0);
+        self.set_sample_count(0);
+        self.set_write_idx(0);
+        self.set_ewma_frame_ms(0.0);
+        self.set_p95_frame_ms(0.0);
+        self.set_ewma_work_ms(0.0);
+        self.set_p95_work_ms(0.0);
+        self.set_workload_scale(1.0);
+        self.set_over_budget_streak(0);
+        self.set_under_budget_streak(0);
+        self.set_cooldown_frames(0);
+        self.set_recovery_backoff(1);
+    }
+
+    /// Observes completed frame wall-clock duration `wall_ms` and active CPU/GPU execution duration `work_ms` against live `device_max_hz` and returns the stabilized offscreen 3D/water workload scale in `[min_scale, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable frame-budget stabilizer.
+    /// - `f32` - Real wall-clock frame interval in milliseconds (`dt * 1000.0`).
+    /// - `f32` - Observed active CPU/GPU execution time in milliseconds (`0.0` when unobservable).
+    /// - `f32` - Live maximum hardware display refresh rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Stabilized offscreen workload resolution scale (`1.0` whenever within budget).
+    pub fn record_frame(&mut self, wall_ms: f32, work_ms: f32, device_max_hz: f32) -> f32 {
+        let safe_hz: f32 = if device_max_hz.is_finite() && device_max_hz >= MIN_REFRESH_RATE_HZ {
+            device_max_hz
+        } else {
+            self.get_target_hz().max(MIN_REFRESH_RATE_HZ)
+        };
+        let budget_ms: f32 = 1000.0 / safe_hz;
+        let safe_wall: f32 = if wall_ms.is_finite() && wall_ms > 0.0 {
+            wall_ms.clamp(0.01, 250.0)
+        } else {
+            budget_ms
+        };
+        let safe_work: f32 = if work_ms.is_finite() && work_ms > 0.0 {
+            work_ms.clamp(0.01, 250.0)
+        } else {
+            0.0
+        };
+        let idx: usize = (self.get_write_idx() as usize) % FRAME_BUDGET_WINDOW_SAMPLES;
+        let next_count: u32 = self
+            .get_sample_count()
+            .saturating_add(1)
+            .min(FRAME_BUDGET_WINDOW_SAMPLES as u32);
+        let (p95_wall, p95_work): (f32, f32) = {
+            let Self {
+                window_wall_ms,
+                window_work_ms,
+                ..
+            } = self;
+            window_wall_ms[idx] = safe_wall;
+            window_work_ms[idx] = safe_work;
+            (
+                Self::compute_window_p95(window_wall_ms, next_count as usize),
+                Self::compute_window_p95(window_work_ms, next_count as usize),
+            )
+        };
+        let prev_total: u64 = self.get_total_frames();
+        let next_ewma_wall: f32 = if prev_total == 0 {
+            safe_wall
+        } else {
+            self.get_ewma_frame_ms() * (1.0 - FRAME_BUDGET_EWMA_ALPHA)
+                + safe_wall * FRAME_BUDGET_EWMA_ALPHA
+        };
+        let next_ewma_work: f32 = if safe_work <= 0.0 {
+            self.get_ewma_work_ms() * (1.0 - FRAME_BUDGET_EWMA_ALPHA)
+        } else if prev_total == 0 || self.get_ewma_work_ms() <= 0.0 {
+            safe_work
+        } else {
+            self.get_ewma_work_ms() * (1.0 - FRAME_BUDGET_EWMA_ALPHA)
+                + safe_work * FRAME_BUDGET_EWMA_ALPHA
+        };
+        self.set_sample_count(next_count);
+        self.set_write_idx(((idx + 1) % FRAME_BUDGET_WINDOW_SAMPLES) as u8);
+        self.set_ewma_frame_ms(next_ewma_wall);
+        self.set_p95_frame_ms(p95_wall);
+        self.set_ewma_work_ms(next_ewma_work);
+        self.set_p95_work_ms(p95_work);
+        self.set_target_hz(safe_hz);
+        self.set_total_frames(prev_total.saturating_add(1));
+        if self.get_cooldown_frames() > 0 {
+            self.set_cooldown_frames(self.get_cooldown_frames().saturating_sub(1));
+        }
+        let has_work_signal: bool = next_ewma_work > 0.05;
+        let over_wall: bool = next_ewma_wall > budget_ms * FRAME_BUDGET_WALL_OVER_RATIO
+            || p95_wall > budget_ms * FRAME_BUDGET_P95_OVER_RATIO;
+        let over_work: bool = has_work_signal
+            && (next_ewma_work > budget_ms * FRAME_BUDGET_WORK_OVER_RATIO
+                || p95_work > budget_ms * FRAME_BUDGET_WALL_OVER_RATIO);
+        let under_wall: bool = next_ewma_wall <= budget_ms * FRAME_BUDGET_WALL_RECOVER_RATIO
+            && p95_wall <= budget_ms * FRAME_BUDGET_P95_RECOVER_RATIO;
+        let under_work: bool = !has_work_signal
+            || (next_ewma_work <= budget_ms * FRAME_BUDGET_WORK_RECOVER_RATIO
+                && p95_work <= budget_ms * FRAME_BUDGET_WORK_OVER_RATIO);
+        let cur_scale: f32 = self.get_workload_scale();
+        let min_scale: f32 = self.get_min_scale();
+        if over_wall || over_work {
+            let next_over: u32 = self.get_over_budget_streak().saturating_add(1);
+            self.set_over_budget_streak(next_over);
+            self.set_under_budget_streak(0);
+            if next_over >= FRAME_BUDGET_DOWN_STREAK
+                && self.get_cooldown_frames() == 0
+                && cur_scale > min_scale + 0.001
+            {
+                let wall_ratio: f32 = (next_ewma_wall / budget_ms).max(1.0);
+                let work_ratio: f32 = if has_work_signal {
+                    (next_ewma_work / (budget_ms * FRAME_BUDGET_WORK_OVER_RATIO)).max(1.0)
+                } else {
+                    1.0
+                };
+                let worst_ratio: f32 = wall_ratio.max(work_ratio);
+                let raw_drop: f32 =
+                    ((worst_ratio - 1.0) * 0.45).clamp(FRAME_BUDGET_SCALE_STEP, 0.15);
+                let next_scale: f32 = Self::quantize_scale(cur_scale - raw_drop, min_scale);
+                self.set_workload_scale(next_scale);
+                self.set_over_budget_streak(0);
+                self.set_cooldown_frames(FRAME_BUDGET_DOWN_COOLDOWN);
+                self.set_recovery_backoff(self.get_recovery_backoff().saturating_mul(2).min(8));
+            }
+        } else if cur_scale < 0.999 && under_wall && under_work {
+            let next_under: u32 = self.get_under_budget_streak().saturating_add(1);
+            self.set_under_budget_streak(next_under);
+            self.set_over_budget_streak(0);
+            let required_up: u32 =
+                FRAME_BUDGET_UP_STREAK.saturating_mul(self.get_recovery_backoff().max(1));
+            if next_under >= required_up && self.get_cooldown_frames() == 0 {
+                let next_scale: f32 =
+                    Self::quantize_scale(cur_scale + FRAME_BUDGET_SCALE_STEP, min_scale);
+                self.set_workload_scale(next_scale);
+                self.set_under_budget_streak(0);
+                self.set_cooldown_frames(FRAME_BUDGET_UP_COOLDOWN);
+                let next_backoff: u32 = if next_scale >= 0.999 {
+                    1
+                } else {
+                    (self.get_recovery_backoff() / 2).max(1)
+                };
+                self.set_recovery_backoff(next_backoff);
+            }
+        } else {
+            self.set_over_budget_streak(0);
+        }
+        self.get_workload_scale()
+    }
+}

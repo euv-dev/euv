@@ -31,7 +31,7 @@ pub(crate) static METAL_BLOCK_DESCRIPTOR: ObjcBlockDescriptor = ObjcBlockDescrip
 };
 
 /// Process-lifetime pinned `ObjcGlobalBlock` address for `-[MTLDrawable addPresentedHandler:]`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(target_abi = "sim")))]
 pub(crate) static METAL_PRESENTED_BLOCK_ADDR: OnceLock<usize> = OnceLock::new();
 
 /// Process-lifetime pinned `ObjcGlobalBlock` address for `-[MTLCommandBuffer addCompletedHandler:]`.

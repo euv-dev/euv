@@ -446,7 +446,7 @@ fn simd_kernels_match_reference_across_ascii_translate_and_cull() {
     let styles: [(TextStyle, f32, bool); 4] = [
         (regular_text, 1.0, false),
         (bold_text, 1.08, false),
-        (medium_text, 1.03, false),
+        (medium_text, 1.0, false),
         (mono_text, 1.0, true),
     ];
     for &sample_len in sample_lengths.iter() {

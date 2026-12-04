@@ -40,7 +40,26 @@ pub const EXEC_BACKOFF_MAX_MS: u64 = 4_000;
 pub const EXEC_PROBE_HEADROOM_RATIO: f64 = 0.35;
 /// Consecutive deadline misses (`3`) permitting immediate execution-lane probing even with low headroom.
 pub const EXEC_PROBE_MISS_STREAK: u32 = 3;
+/// Sliding-window sample count for exact p95 frame-time computation inside `FrameBudgetStabilizer`.
+pub const FRAME_BUDGET_WINDOW_SAMPLES: usize = 32;
+/// Default minimum internal offscreen 3D/water shader resolution scale floor for GPU direct rendering (`50%`).
+pub const FRAME_BUDGET_MIN_SCALE_GPU: f32 = 0.50;
+/// Minimum internal offscreen 3D/water resolution scale floor for CPU software fallback rendering (`40%`).
+pub const FRAME_BUDGET_MIN_SCALE_SOFTWARE: f32 = 0.40;
+/// Quantized offscreen resolution scale increment (`5%`) preventing per-frame FBO reallocation churn.
+pub const FRAME_BUDGET_SCALE_STEP: f32 = 0.05;
 
+pub(crate) const FRAME_BUDGET_EWMA_ALPHA: f32 = 0.16;
+pub(crate) const FRAME_BUDGET_WALL_OVER_RATIO: f32 = 1.08;
+pub(crate) const FRAME_BUDGET_P95_OVER_RATIO: f32 = 1.24;
+pub(crate) const FRAME_BUDGET_WORK_OVER_RATIO: f32 = 0.88;
+pub(crate) const FRAME_BUDGET_WALL_RECOVER_RATIO: f32 = 1.03;
+pub(crate) const FRAME_BUDGET_P95_RECOVER_RATIO: f32 = 1.08;
+pub(crate) const FRAME_BUDGET_WORK_RECOVER_RATIO: f32 = 0.78;
+pub(crate) const FRAME_BUDGET_DOWN_STREAK: u32 = 6;
+pub(crate) const FRAME_BUDGET_UP_STREAK: u32 = 48;
+pub(crate) const FRAME_BUDGET_DOWN_COOLDOWN: u32 = 8;
+pub(crate) const FRAME_BUDGET_UP_COOLDOWN: u32 = 24;
 pub(crate) const REASON_SINGLE_CHANNEL_LOCKED: &str =
     "host supports a single render channel; probing disabled";
 pub(crate) const REASON_CACHE_HIT_VERIFIED: &str =

@@ -289,8 +289,8 @@ impl HarmonyPlatform {
         if prev_ns > 0 && timestamp_ns > prev_ns {
             let delta_ns: i64 = timestamp_ns.saturating_sub(prev_ns);
             if (HARMONY_VSYNC_MIN_PERIOD_NS..=HARMONY_VSYNC_MAX_PERIOD_NS).contains(&delta_ns) {
-                let measured_hz: f32 = ((1_000_000_000.0_f64 / (delta_ns as f64)) as f32)
-                    .clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
+                let measured_hz: f32 =
+                    ((1_000_000_000.0_f64 / (delta_ns as f64)) as f32).max(MIN_REFRESH_RATE_HZ);
                 self.get_mut_profile().set_refresh_rate_hz(measured_hz);
                 let rounded_hz: u32 = measured_hz.round() as u32;
                 for rec in self.get_mut_windows().values_mut() {
@@ -307,6 +307,25 @@ impl HarmonyPlatform {
                 .push(WindowEvent::RedrawRequested(wid));
         }
         self.get_profile().get_refresh_rate_hz()
+    }
+
+    /// Updates the HarmonyOS hardware display refresh rate without imposing any artificial upper ceiling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform backend.
+    /// - `f32` - Reported hardware display refresh rate in Hertz.
+    pub fn update_refresh_rate_hz(&mut self, hz: f32) {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
+            return;
+        }
+        self.get_mut_profile().set_refresh_rate_hz(hz);
+        let rounded_hz: u32 = hz.round() as u32;
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(rounded_hz);
+        }
     }
 
     /// Schedules the next native `OH_NativeVSync` frame callback using `callback` and opaque `user_data`.

@@ -347,9 +347,21 @@ pub(crate) const WEB_DPR_MIN: f32 = 0.25;
 /// Maximum supported Web `devicePixelRatio` multiplier (`16.0x`, covering 4x Retina displays at up to 400% zoom).
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_DPR_MAX: f32 = 16.0;
-/// DOM `data-euv-tiled` attribute recording active lossless tile grid geometry when exceeding single-surface GPU ceilings.
+/// Minimum non-zero Web rAF simulation delta in seconds allowing uncapped 120Hz/240Hz/360Hz/480Hz/1000Hz+ displays without artificial floor clamping.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_ATTR_DATA_TILED: &str = "data-euv-tiled";
+pub(crate) const WEB_RAF_MIN_DT_SECS: f32 = 1.0e-5;
+/// Maximum Web simulation step in seconds guarding physics stability after tab-suspend resume pauses.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_MAX_STEP_SECS: f32 = 0.1;
+/// Maximum real wall-clock rAF interval in seconds included in truthful browser FPS measurement (excludes multi-second suspend pauses).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_MAX_MEASURE_DT_SECS: f64 = 1.0;
+/// Minimum sampling window duration in seconds before updating reported browser refresh cadence.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_SAMPLE_WINDOW_SECS: f64 = 0.35;
+/// Minimum frame sample count required before updating reported browser refresh cadence.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_RAF_MIN_SAMPLE_FRAMES: u32 = 4;
 /// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;

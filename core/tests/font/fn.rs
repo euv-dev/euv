@@ -446,3 +446,71 @@ fn web_glyph_strip_packer_produces_non_overlapping_shelves_within_budget() {
     assert_eq!(empty_batch.get_strip_height(), 0);
     assert!(empty_batch.get_placements().is_empty());
 }
+
+#[test]
+fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr_and_scripts() {
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let regular_14: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let medium_14: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_weight(FontWeight::Medium);
+    let bold_14: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_weight(FontWeight::SemiBold);
+    assert_eq!(text_bold_advance_factor(medium_14), 1.0);
+    assert_eq!(
+        measure_char_advance('a', medium_14),
+        measure_char_advance('a', regular_14)
+    );
+    assert_eq!(
+        measure_char_advance('文', bold_14),
+        measure_char_advance('文', regular_14)
+    );
+    assert!(measure_char_advance('🚀', regular_14) >= 14.0);
+    assert!(measure_char_advance('α', regular_14) < measure_char_advance('文', regular_14));
+    let samples: [(&str, TextStyle); 6] = [
+        (
+            "highlighted callouts",
+            *TextStyle::default()
+                .set_font_size(13.5)
+                .set_weight(FontWeight::Medium),
+        ),
+        ("https://euv.ltpp.vip", bold_14),
+        ("Documentation Links", bold_14),
+        ("0% CPU", regular_14),
+        ("查看完整文档链接", bold_14),
+        ("高亮标签与超链接", medium_14),
+    ];
+    for (sample_text, style) in samples.into_iter() {
+        let measured_w: f32 = measurer.measure_size(sample_text, style, None).get_width();
+        let mut widths_by_dpr: [f32; 3] = [0.0; 3];
+        for (dpr_idx, scale) in [1.0_f32, 2.0_f32, 3.0_f32].into_iter().enumerate() {
+            let mut total_phys: f32 = 0.0;
+            for ch in sample_text.chars() {
+                if ch == ' ' {
+                    total_phys += measure_char_advance(' ', style) * scale;
+                } else {
+                    let key: GlyphKey =
+                        GlyphKey::from_text_style(ch, style.get_font_size() * scale, style);
+                    let glyph: RasterizedGlyph =
+                        font.rasterize(key).unwrap_or_else(|| rasterize_glyph(key));
+                    total_phys += glyph.get_advance() as f32;
+                }
+            }
+            widths_by_dpr[dpr_idx] = total_phys / scale;
+        }
+        assert!(
+            (widths_by_dpr[1] - widths_by_dpr[0]).abs() <= 5.0
+                && (widths_by_dpr[2] - widths_by_dpr[1]).abs() <= 3.0,
+            "DPR optical advance drift for {sample_text:?}: dpr_widths={widths_by_dpr:?}"
+        );
+        for (dpr_idx, rendered_w) in widths_by_dpr.into_iter().enumerate() {
+            let delta: f32 = measured_w - rendered_w;
+            assert!(
+                (-5.0..=10.0).contains(&delta),
+                "excess width mismatch for {sample_text:?} at dpr_idx={dpr_idx}: measured={measured_w} rendered={rendered_w} delta={delta}"
+            );
+        }
+    }
+}

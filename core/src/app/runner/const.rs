@@ -34,8 +34,11 @@ pub(crate) const TEXT_MULTI_CLICK_MAX_SECS: f32 = 0.45;
 /// Maximum pointer drift in logical pixels allowed between consecutive clicks for double/triple-click selection.
 pub(crate) const TEXT_MULTI_CLICK_MAX_DIST_DP: f32 = 16.0;
 
-/// Uncapped upper display refresh ceiling in Hertz enforced by the app runner pacing and telemetry math.
-pub(crate) const RUNNER_MAX_REFRESH_RATE_HZ: f32 = 1000.0;
+/// Minimum finite frame delta in seconds (`1 us`), allowing uncapped GPU frame rates well beyond `1000Hz` without inflating `dt`.
+pub(crate) const RUNNER_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
+
+/// Relative VSync-alignment tolerance window (`±6%`) smoothing minor OS timer jitter for animation/scroll progression without altering raw FPS telemetry.
+pub(crate) const RUNNER_VSYNC_DT_SNAP_RATIO: f32 = 0.06;
 
 /// Maximum inter-event gap in nanoseconds for classifying consecutive scroll deltas as a precision trackpad/touch stream (28 ms).
 pub(crate) const PRECISION_SCROLL_STREAM_MAX_GAP_NS: u64 = 28_000_000;

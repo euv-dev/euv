@@ -2057,9 +2057,14 @@ impl HardwareRenderer {
                 }
             }
         };
-        let _: usize = gpu_glyph_atlas.flush_to_driver(driver);
-        if !blur_passes.is_empty() && driver.supports_backdrop_blur_pass() {
-            let _: usize = driver.execute_dual_kawase_blur_passes(phys_w, phys_h, blur_passes);
+        if driver.get_surface_layer_handle() != 0 {
+            let _: usize = gpu_glyph_atlas.flush_to_driver(driver);
+            if !blur_passes.is_empty() && driver.supports_backdrop_blur_pass() {
+                let _: usize = driver.execute_dual_kawase_blur_passes(phys_w, phys_h, blur_passes);
+            }
+        } else {
+            gpu_glyph_atlas.get_mut_pending_dirty_rects().clear();
+            gpu_glyph_atlas.set_needs_full_upload(false);
         }
         let active_slice: &[GpuBatch] = &batches[..(*active_batches).min(batches.len())];
         let submitted: usize = driver.submit_batches(phys_w, phys_h, clear_color, active_slice)?;

@@ -81,7 +81,7 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
             dock_frameless: false,
             dock_allow_auto_hide: false,
             top_bar_in_safe_area: top_in_safe,
-            top_bar_allow_auto_hide: !top_in_safe,
+            top_bar_allow_auto_hide: false,
             show_dock: false,
             dock_left: 0.0,
             dock_top: None,

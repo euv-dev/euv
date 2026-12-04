@@ -670,6 +670,14 @@ impl TerminalPlatform {
         renderer.set_sync_output_mode(
             resolved == TerminalHostMode::InteractiveTui && probe.allows_ansi(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let refresh_rate_hz: f32 = env::var(ENV_REFRESH_RATE_HZ)
+            .ok()
+            .and_then(|value_str: String| value_str.trim().parse::<f32>().ok())
+            .filter(|hz_val: &f32| hz_val.is_finite() && *hz_val >= MIN_REFRESH_RATE_HZ)
+            .unwrap_or(HIGH_REFRESH_DEFAULT_HZ);
+        #[cfg(target_arch = "wasm32")]
+        let refresh_rate_hz: f32 = HIGH_REFRESH_DEFAULT_HZ;
         Self {
             requested_mode: mode,
             resolved_mode: resolved,
@@ -715,6 +723,26 @@ impl TerminalPlatform {
                 backpressure_events: 0,
                 batched_flush_count: 0,
             },
+            refresh_rate_hz,
+        }
+    }
+
+    /// Updates the terminal host display refresh rate without imposing any artificial upper ceiling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `f32` - Reported host hardware display refresh rate in Hertz.
+    pub fn update_refresh_rate_hz(&mut self, hz: f32) {
+        if !hz.is_finite() || hz < MIN_REFRESH_RATE_HZ {
+            return;
+        }
+        self.set_refresh_rate_hz(hz);
+        let rounded_hz: u32 = hz.round() as u32;
+        for rec in self.get_mut_windows().values_mut() {
+            rec.get_mut_state()
+                .get_mut_display()
+                .set_refresh_rate_hz(rounded_hz);
         }
     }
 
@@ -1233,6 +1261,9 @@ impl PlatformBackend for TerminalPlatform {
         adjusted.set_size(metrics.logical_width(), metrics.logical_height());
         let mut state: WindowState = WindowState::from_config(id, &adjusted, 1.0);
         state.set_system_theme(self.get_theme());
+        state
+            .get_mut_display()
+            .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
         let record: TerminalWindowRecord = TerminalWindowRecord {
             config: adjusted,
             state,
@@ -1431,6 +1462,19 @@ impl PlatformBackend for TerminalPlatform {
     /// - `ThemeMode` - Active terminal theme mode.
     fn system_theme(&self) -> ThemeMode {
         self.get_theme()
+    }
+
+    /// Returns the uncapped terminal host display refresh rate in Hertz while keeping `poll(-1)` zero-wakeup idle semantics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Terminal platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active host display refresh rate in Hertz.
+    fn display_refresh_rate_hz(&self) -> f32 {
+        self.get_refresh_rate_hz()
     }
 }
 
