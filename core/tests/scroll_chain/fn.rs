@@ -1059,3 +1059,118 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
     assert!(read_scroll_offset(&desk_app, desk_sc).get_y() > 100.0);
     reset_reactive_runtime();
 }
+
+#[test]
+fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibling_route() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let page_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_a_w: Rc<Cell<NodeId>> = Rc::clone(&page_a_cell);
+    let page_b_w: Rc<Cell<NodeId>> = Rc::clone(&page_b_cell);
+    let _: NodeId = app.mount(move || {
+        fn make_page(ctx_ref: &mut Context, hidden: bool) -> NodeId {
+            let mut st: Style = Style::default().column();
+            st.get_mut_layout()
+                .set_position(Position::Absolute)
+                .set_top(Some(0.0))
+                .set_right(Some(0.0))
+                .set_bottom(Some(0.0))
+                .set_left(Some(0.0))
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Percent(100.0))
+                .set_overflow(Overflow::Scroll)
+                .set_display(if hidden { Display::None } else { Display::Flex });
+            let sc: NodeId = ctx_ref.scroll_view(st);
+            let mut body_st: Style = Style::default().column();
+            body_st
+                .get_mut_layout()
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Px(3200.0));
+            let body: NodeId = ctx_ref.view(body_st);
+            ctx_ref.append(sc, body);
+            sc
+        }
+        let mut ctx: Context = current_context();
+        let mut host_st: Style = Style::default().column();
+        host_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Percent(100.0));
+        let host: NodeId = ctx.view(host_st);
+        let page_a: NodeId = make_page(&mut ctx, true);
+        let page_b: NodeId = make_page(&mut ctx, false);
+        ctx.append(host, page_a);
+        ctx.append(host, page_b);
+        page_a_w.set(page_a);
+        page_b_w.set(page_b);
+        host
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let page_a: NodeId = page_a_cell.get();
+    let page_b: NodeId = page_b_cell.get();
+    let mut touch_y: f32 = 660.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(55, 195.0, touch_y),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..10usize {
+        touch_y -= 26.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(55, 195.0, touch_y),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(55, 195.0, touch_y),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(
+        app.get_scroll_velocity()
+            .get_x()
+            .hypot(app.get_scroll_velocity().get_y())
+            > 100.0
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node_b) = tree.get_node_mut(page_b) {
+                node_b
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None);
+            }
+            if let Some(node_a) = tree.get_node_mut(page_a) {
+                node_a
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            tree.mark_dirty(page_b, DIRTY_PAINT);
+            tree.mark_dirty(page_a, dirty_layout | DIRTY_PAINT);
+        },
+        (),
+    );
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(
+        read_scroll_offset(&app, page_a).get_y() <= 0.01,
+        "page A must not receive leaked fling inertia when departing page B becomes PointerEvents::None"
+    );
+    assert!(
+        app.get_scroll_velocity()
+            .get_x()
+            .hypot(app.get_scroll_velocity().get_y())
+            <= 0.01
+    );
+    reset_reactive_runtime();
+}

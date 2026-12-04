@@ -63,8 +63,9 @@ pub fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
     shell_chrome_reveal_signal()
 }
 
-/// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars and re-anchor scroll auto-hide tracking.
+/// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars, cancel residual scroll inertia, and re-anchor scroll auto-hide tracking.
 pub fn request_shell_chrome_reveal() {
+    request_cancel_scroll_inertia();
     let sig: Signal<u64> = shell_chrome_reveal_signal();
     let next_epoch: u64 = untracked(|| sig.try_get()).unwrap_or(0).wrapping_add(1);
     let _: bool = sig.set(next_epoch);

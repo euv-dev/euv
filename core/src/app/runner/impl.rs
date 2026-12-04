@@ -1221,12 +1221,27 @@ impl App {
         SafeAreaInsets::new(top, right, bottom, left)
     }
 
+    /// Immediately cancels active touch-fling inertia and smooth-scroll momentum without altering active pointer gestures.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    fn clear_scroll_momentum(&mut self) {
+        self.set_scroll_velocity(Point::default());
+        self.set_touch_scroll_target(None);
+        self.set_smooth_scroll_pending(Point::default());
+        self.set_smooth_scroll_target(None);
+    }
+
     /// Clears or re-anchors gesture capture, pressed nodes, and active scroll targets if their scene nodes were disposed or hidden.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable application.
     fn prune_dead_or_hidden_gesture_targets(&mut self) {
+        if take_cancel_scroll_inertia_request() {
+            self.clear_scroll_momentum();
+        }
         let active_gesture: ActiveGesture = self.get_gesture_arena().get_active();
         let primary_device: PointerDevice = self.get_gesture_arena().get_primary_device();
         let origin_hit_opt: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
@@ -1270,112 +1285,110 @@ impl App {
             bool,
             u8,
             u8,
-        ) =
-            self.get_scene().with_read(
-                |tree: &SceneTree| {
-                    let barrier_dismissed: bool =
-                        barrier_opt.is_some_and(|id: NodeId| !tree.is_node_visible(id));
-                    let anchor_live: Option<NodeId> =
-                        origin_anchor_opt.filter(|id: &NodeId| tree.is_node_visible(*id));
-                    let origin_disposed: bool =
-                        origin_hit_opt.is_some_and(|id: NodeId| tree.get_node(id).is_none());
-                    let repaired_origin_hit: Option<NodeId> =
-                        if origin_disposed { anchor_live } else { None };
-                    let mut next_gesture: Option<ActiveGesture> = None;
-                    let mut clear_sel: bool = false;
-                    let mut demote_drag: bool = false;
-                    let mut should_cancel: bool = false;
-                    match active_gesture {
-                        ActiveGesture::VerticalScroll(id) if !tree.is_node_visible(id) => {
-                            if tree.get_node(id).is_none() && !barrier_dismissed {
-                                let fallback: Option<NodeId> = anchor_live.or_else(|| {
-                                    GestureArena::find_vertical_scroll_winner(
-                                        tree,
-                                        hit_test(tree, last_pos),
-                                        0.0,
-                                    )
-                                });
-                                if let Some(reanchored) = fallback {
-                                    next_gesture = Some(ActiveGesture::VerticalScroll(reanchored));
-                                } else {
-                                    should_cancel = true;
-                                }
+        ) = self.get_scene().with_read(
+            |tree: &SceneTree| {
+                let barrier_dismissed: bool =
+                    barrier_opt.is_some_and(|id: NodeId| !tree.is_node_visible(id));
+                let anchor_live: Option<NodeId> =
+                    origin_anchor_opt.filter(|id: &NodeId| tree.is_node_visible(*id));
+                let origin_disposed: bool =
+                    origin_hit_opt.is_some_and(|id: NodeId| tree.get_node(id).is_none());
+                let repaired_origin_hit: Option<NodeId> =
+                    if origin_disposed { anchor_live } else { None };
+                let mut next_gesture: Option<ActiveGesture> = None;
+                let mut clear_sel: bool = false;
+                let mut demote_drag: bool = false;
+                let mut should_cancel: bool = false;
+                match active_gesture {
+                    ActiveGesture::VerticalScroll(id) if !tree.is_node_interactive(id) => {
+                        if tree.get_node(id).is_none() && !barrier_dismissed {
+                            let fallback: Option<NodeId> = anchor_live.or_else(|| {
+                                GestureArena::find_vertical_scroll_winner(
+                                    tree,
+                                    hit_test(tree, last_pos),
+                                    0.0,
+                                )
+                            });
+                            if let Some(reanchored) = fallback {
+                                next_gesture = Some(ActiveGesture::VerticalScroll(reanchored));
                             } else {
                                 should_cancel = true;
                             }
-                        }
-                        ActiveGesture::HorizontalScroll(id) if !tree.is_node_visible(id) => {
-                            if tree.get_node(id).is_none() && !barrier_dismissed {
-                                let fallback: Option<NodeId> = anchor_live.or_else(|| {
-                                    GestureArena::find_horizontal_scroll_winner(
-                                        tree,
-                                        hit_test(tree, last_pos),
-                                        0.0,
-                                    )
-                                });
-                                if let Some(reanchored) = fallback {
-                                    next_gesture =
-                                        Some(ActiveGesture::HorizontalScroll(reanchored));
-                                } else {
-                                    should_cancel = true;
-                                }
-                            } else {
-                                should_cancel = true;
-                            }
-                        }
-                        ActiveGesture::TextSelection(id) if !tree.is_node_visible(id) => {
-                            clear_sel = true;
-                        }
-                        ActiveGesture::DirectDrag(id) if !tree.is_node_visible(id) => {
-                            if tree.get_node(id).is_none()
-                                && !barrier_dismissed
-                                && anchor_live.is_some()
-                                && primary_device != PointerDevice::Mouse
-                            {
-                                demote_drag = true;
-                            } else {
-                                should_cancel = true;
-                            }
-                        }
-                        ActiveGesture::ScrollbarDrag(id) if !tree.is_node_visible(id) => {
+                        } else {
                             should_cancel = true;
                         }
-                        _ => {}
                     }
-                    let p_bad: bool = tree
-                        .get_focus()
-                        .pressed_node()
-                        .is_some_and(|id: NodeId| !tree.is_node_visible(id));
-                    let f_act: u8 = match fling_target_opt {
-                        Some(fid) if !tree.is_node_visible(fid) => {
-                            if tree.get_node(fid).is_none() && !barrier_dismissed {
-                                2
+                    ActiveGesture::HorizontalScroll(id) if !tree.is_node_interactive(id) => {
+                        if tree.get_node(id).is_none() && !barrier_dismissed {
+                            let fallback: Option<NodeId> = anchor_live.or_else(|| {
+                                GestureArena::find_horizontal_scroll_winner(
+                                    tree,
+                                    hit_test(tree, last_pos),
+                                    0.0,
+                                )
+                            });
+                            if let Some(reanchored) = fallback {
+                                next_gesture = Some(ActiveGesture::HorizontalScroll(reanchored));
                             } else {
-                                1
+                                should_cancel = true;
                             }
+                        } else {
+                            should_cancel = true;
+                        }
+                    }
+                    ActiveGesture::TextSelection(id) if !tree.is_node_visible(id) => {
+                        clear_sel = true;
+                    }
+                    ActiveGesture::DirectDrag(id) if !tree.is_node_visible(id) => {
+                        if tree.get_node(id).is_none()
+                            && !barrier_dismissed
+                            && anchor_live.is_some()
+                            && primary_device != PointerDevice::Mouse
+                        {
+                            demote_drag = true;
+                        } else {
+                            should_cancel = true;
+                        }
+                    }
+                    ActiveGesture::ScrollbarDrag(id) if !tree.is_node_visible(id) => {
+                        should_cancel = true;
+                    }
+                    _ => {}
+                }
+                let p_bad: bool = tree
+                    .get_focus()
+                    .pressed_node()
+                    .is_some_and(|id: NodeId| !tree.is_node_visible(id));
+                let f_act: u8 = match fling_target_opt {
+                    Some(fid) if !tree.is_node_interactive(fid) => {
+                        if tree.get_node(fid).is_none() && !barrier_dismissed {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                    _ => 0,
+                };
+                let s_act: u8 =
+                    match smooth_target_opt {
+                        Some(sid) if !tree.is_node_interactive(sid) => {
+                            if tree.get_node(sid).is_none() { 2 } else { 1 }
                         }
                         _ => 0,
                     };
-                    let s_act: u8 =
-                        match smooth_target_opt {
-                            Some(sid) if !tree.is_node_visible(sid) => {
-                                if tree.get_node(sid).is_none() { 2 } else { 1 }
-                            }
-                            _ => 0,
-                        };
-                    (
-                        repaired_origin_hit,
-                        next_gesture,
-                        clear_sel,
-                        demote_drag,
-                        should_cancel,
-                        p_bad,
-                        f_act,
-                        s_act,
-                    )
-                },
-                (None, None, false, false, false, false, 0, 0),
-            );
+                (
+                    repaired_origin_hit,
+                    next_gesture,
+                    clear_sel,
+                    demote_drag,
+                    should_cancel,
+                    p_bad,
+                    f_act,
+                    s_act,
+                )
+            },
+            (None, None, false, false, false, false, 0, 0),
+        );
         if let Some(next_origin) = repaired_origin {
             self.get_mut_gesture_arena()
                 .set_origin_hit(Some(next_origin));
@@ -3140,6 +3153,11 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::Close(wid));
             self.set_running(false);
+        }
+        if anim_ticked {
+            self.prune_dead_or_hidden_gesture_targets();
+        } else if take_cancel_scroll_inertia_request() {
+            self.clear_scroll_momentum();
         }
         self.tick_gesture_timers(step_dt);
         self.sample_touch_drag_velocity(step_dt);
@@ -4964,17 +4982,31 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `f32` - Elapsed frame delta in seconds.
     fn tick_smooth_scroll(&mut self, dt_secs: f32) {
+        if take_cancel_scroll_inertia_request() {
+            self.clear_scroll_momentum();
+            return;
+        }
         let pending: Point = self.get_smooth_scroll_pending();
         let mag: f32 = pending.get_x().hypot(pending.get_y());
+        let locked: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
+        if let Some(tid) = locked {
+            let target_interactive: bool = self
+                .get_scene()
+                .with_read(|tree: &SceneTree| tree.is_node_interactive(tid), false);
+            if !target_interactive {
+                self.set_smooth_scroll_pending(Point::default());
+                self.set_smooth_scroll_target(None);
+                return;
+            }
+        }
         if mag <= 0.05 {
             if mag > 0.0 {
-                let locked: Option<NodeId> = {
-                    let Self {
-                        smooth_scroll_target,
-                        ..
-                    } = self;
-                    *smooth_scroll_target
-                };
                 let prev_ptr: Point = self.get_input_state().get_pointer_position();
                 let target_pos: Point = self.get_smooth_scroll_pos();
                 self.get_mut_input_state().set_pointer_position(target_pos);
@@ -4988,13 +5020,6 @@ impl App {
         let frac: f32 = (1.0 - (-15.0 * dt_secs).exp()).clamp(0.001, 1.0);
         let step_dx: f32 = pending.get_x() * frac;
         let step_dy: f32 = pending.get_y() * frac;
-        let locked: Option<NodeId> = {
-            let Self {
-                smooth_scroll_target,
-                ..
-            } = self;
-            *smooth_scroll_target
-        };
         let prev_ptr: Point = self.get_input_state().get_pointer_position();
         let target_pos: Point = self.get_smooth_scroll_pos();
         self.get_mut_input_state().set_pointer_position(target_pos);
@@ -5024,6 +5049,10 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `f32` - Elapsed frame delta in seconds.
     fn tick_scroll_inertia(&mut self, dt_secs: f32) {
+        if take_cancel_scroll_inertia_request() {
+            self.clear_scroll_momentum();
+            return;
+        }
         if self.get_touch_dragging() {
             return;
         }
@@ -5036,13 +5065,6 @@ impl App {
             }
             return;
         }
-        let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
-        let effective_dt: f32 = dt_secs.clamp(0.0, (nominal_dt * 1.85).min(0.032));
-        let drag_k: f32 = SCROLL_INERTIA_DECAY_RATE;
-        let decay: f32 = (-drag_k * effective_dt).exp();
-        let integral_scale: f32 = (1.0 - decay) / drag_k;
-        let dx: f32 = vel.get_x() * integral_scale;
-        let dy: f32 = vel.get_y() * integral_scale;
         let locked_target: Option<NodeId> = {
             let Self {
                 touch_scroll_target,
@@ -5050,6 +5072,23 @@ impl App {
             } = self;
             *touch_scroll_target
         };
+        if let Some(tid) = locked_target {
+            let target_interactive: bool = self
+                .get_scene()
+                .with_read(|tree: &SceneTree| tree.is_node_interactive(tid), false);
+            if !target_interactive {
+                self.set_scroll_velocity(Point::default());
+                self.set_touch_scroll_target(None);
+                return;
+            }
+        }
+        let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
+        let effective_dt: f32 = dt_secs.clamp(0.0, (nominal_dt * 1.85).min(0.032));
+        let drag_k: f32 = SCROLL_INERTIA_DECAY_RATE;
+        let decay: f32 = (-drag_k * effective_dt).exp();
+        let integral_scale: f32 = (1.0 - decay) / drag_k;
+        let dx: f32 = vel.get_x() * integral_scale;
+        let dy: f32 = vel.get_y() * integral_scale;
         if self.get_last_pointer_device() != PointerDevice::Mouse || locked_target.is_some() {
             self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
         }
@@ -7215,9 +7254,14 @@ impl App {
             let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    let live_locked: Option<NodeId> = locked_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                    });
+                    if let Some(tid) = locked_target
+                        && tree.get_node(tid).is_some()
+                        && !tree.is_node_interactive(tid)
+                    {
+                        return ScrollDispatchOutcome::default();
+                    }
+                    let live_locked: Option<NodeId> =
+                        locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked
                         .or_else(|| {
                             let hit: Option<NodeId> = hit_test(tree, pointer_pos);

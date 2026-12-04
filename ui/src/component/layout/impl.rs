@@ -232,7 +232,8 @@ impl ChromeScrollObserver {
             |tree: &SceneTree| {
                 tree.get_node(scroll_node)
                     .map(|scene_node: &SceneNode| {
-                        let vis: bool = scene_node.get_alive() && tree.is_node_visible(scroll_node);
+                        let vis: bool =
+                            scene_node.get_alive() && tree.is_node_interactive(scroll_node);
                         (vis, scene_node.get_layout_box().get_scroll_offset().get_y())
                     })
                     .unwrap_or((false, 0.0))
@@ -642,7 +643,7 @@ impl EuvAppShell {
         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
         let mask_all: u16 = dirty_l | DIRTY_PAINT;
         if !active {
-            tree.cancel_subtree_transitions(chrome_node);
+            tree.cancel_node_transitions(chrome_node);
             let mut changed: bool = false;
             if let Some(node_mut) = tree.get_node_mut(chrome_node) {
                 let st: &mut Style = node_mut.get_mut_style();
@@ -667,7 +668,7 @@ impl EuvAppShell {
         }
         if hidden {
             if toggled {
-                tree.cancel_subtree_transitions(chrome_node);
+                tree.cancel_node_transitions(chrome_node);
                 if let Some(n) = tree.get_node_mut(chrome_node) {
                     let st: &mut Style = n.get_mut_style();
                     st.get_mut_layout()
@@ -696,7 +697,7 @@ impl EuvAppShell {
                     .with_easing(MOTION_EASE_EXIT),
                 );
             } else {
-                tree.cancel_subtree_transitions(chrome_node);
+                tree.cancel_node_transitions(chrome_node);
                 if let Some(n) = tree.get_node_mut(chrome_node) {
                     let st: &mut Style = n.get_mut_style();
                     st.get_mut_layout()
@@ -715,7 +716,7 @@ impl EuvAppShell {
             }
             return;
         }
-        tree.cancel_subtree_transitions(chrome_node);
+        tree.cancel_node_transitions(chrome_node);
         if let Some(n) = tree.get_node_mut(chrome_node) {
             let st: &mut Style = n.get_mut_style();
             st.get_mut_layout()
@@ -1160,7 +1161,7 @@ impl EuvAppShell {
                         if let Some(kn) = tree.get_node(kid)
                             && kn.get_alive()
                             && matches!(kn.get_kind(), NodeKind::ScrollView)
-                            && kn.style_ref().get_layout().get_display() != Display::None
+                            && tree.is_node_interactive(kid)
                         {
                             return (kid, kn.get_layout_box().get_scroll_offset().get_y());
                         }
@@ -1198,6 +1199,7 @@ impl EuvAppShell {
         chrome_hidden: Signal<bool>,
     ) {
         let (has_managed_outlet, main_content, main_area): (bool, NodeId, NodeId) = scroll_host;
+        request_cancel_scroll_inertia();
         let _: bool = chrome_hidden.set_if_changed(false);
         if has_managed_outlet {
             Self::attach_outlet_scroll_observers(
@@ -2988,7 +2990,7 @@ impl EuvAppShell {
                             }
                         }
                         if !show_bottom_nav {
-                            tree.cancel_subtree_transitions(bottom_bar_host);
+                            tree.cancel_node_transitions(bottom_bar_host);
                             let mut dock_changed: bool = false;
                             if let Some(item_count_21) = tree.get_node_mut(bottom_bar_host) {
                                 let computed_style_local: &mut Style =
@@ -3013,7 +3015,7 @@ impl EuvAppShell {
                             }
                         } else if dock_hidden {
                             if dock_toggled {
-                                tree.cancel_subtree_transitions(bottom_bar_host);
+                                tree.cancel_node_transitions(bottom_bar_host);
                                 if let Some(item_count_22) = tree.get_node_mut(bottom_bar_host) {
                                     let computed_style_cur: &mut Style =
                                         item_count_22.get_mut_style();
@@ -3052,7 +3054,7 @@ impl EuvAppShell {
                                     .with_easing(MOTION_EASE_EXIT),
                                 );
                             } else {
-                                tree.cancel_subtree_transitions(bottom_bar_host);
+                                tree.cancel_node_transitions(bottom_bar_host);
                                 let mut dock_changed: bool = false;
                                 if let Some(item_count_23) = tree.get_node_mut(bottom_bar_host) {
                                     let computed_style_slot: &mut Style =
@@ -3095,7 +3097,7 @@ impl EuvAppShell {
                                 }
                             }
                         } else {
-                            tree.cancel_subtree_transitions(bottom_bar_host);
+                            tree.cancel_node_transitions(bottom_bar_host);
                             if let Some(item_count_24) = tree.get_node_mut(bottom_bar_host) {
                                 let computed_style_2: &mut Style = item_count_24.get_mut_style();
                                 computed_style_2

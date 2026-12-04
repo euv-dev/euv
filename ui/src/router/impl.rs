@@ -2127,6 +2127,7 @@ impl EuvRouterOutlet {
                                 Vec::new()
                             };
                             if has_trans {
+                                request_cancel_scroll_inertia();
                                 tree.cancel_node_transitions(hit.wrapper);
                             }
                             if let Some(item_count_2) = tree.get_node_mut(hit.wrapper) {
@@ -2419,6 +2420,7 @@ impl EuvRouterOutlet {
                     let page_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = scene.with_write(
                         |tree: &mut SceneTree| {
                             if route_changed {
+                                request_cancel_scroll_inertia();
                                 tree.cancel_node_transitions(hit.wrapper);
                                 if let Some(item_count_5) = tree.get_node_mut(hit.wrapper) {
                                     let computed_style_slot: &mut Style =

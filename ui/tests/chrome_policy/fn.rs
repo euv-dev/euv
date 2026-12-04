@@ -2428,3 +2428,371 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
     assert_eq!(tracker.on_scroll(probe_node, 0.0, 0.0, true), Some(false));
     set_reduced_motion(false);
 }
+
+#[test]
+fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
+    let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let router_for_app: EuvRouter = router.clone();
+    let router_sync: EuvRouter = router.clone();
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/markdown".to_string(), "Docs".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        let r_push: EuvRouter = router_sync.clone();
+        let r_path: Signal<String> = router_sync.get_current_path();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let target: String = route_sig.get();
+                if r_push.get_current_path().get_untracked() != target {
+                    r_push.push(&target);
+                }
+            });
+            Effect::new(move || {
+                let rp: String = r_path.get();
+                if route_sig.get_untracked() != rp {
+                    let _: bool = route_sig.set_if_changed(rp);
+                }
+            })
+        });
+        let outlet: NodeId = router_for_app
+            .outlet(move |matched: &EuvRouteMatch| {
+                let label: String = format!("Route {}", matched.get_path());
+                let body_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(3200.0))
+                };
+                view! {
+                    column {
+                        style: body_st
+                        text { { label } }
+                    }
+                }
+            })
+            .with_page_padding(page_pad)
+            .mount();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outlet, sync_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, outlet, tokens)
+            .route(route_sig)
+            .page_padding(page_pad)
+            .bottom_nav(bnav)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..4usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: bool = route_sig.set_if_changed("/markdown".to_string());
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let mut touch_y: f32 = 680.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(41, 195.0, touch_y),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..12usize {
+        touch_y -= 28.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(41, 195.0, touch_y),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(41, 195.0, touch_y),
+    ));
+    for _ in 0..3usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let fling_speed_before_switch: f32 = app
+        .get_scroll_velocity()
+        .get_x()
+        .hypot(app.get_scroll_velocity().get_y());
+    assert!(
+        fling_speed_before_switch > 100.0,
+        "expected active touch fling before route switch, got speed={fling_speed_before_switch}"
+    );
+    let _: bool = route_sig.set_if_changed("/".to_string());
+    for _ in 0..45usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (top_vis, bot_vis, active_scroll_y): (bool, bool, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut top_ok: bool = false;
+            let mut bot_ok: bool = false;
+            let mut scroll_y: f32 = -1.0;
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let lay: LayoutStyle = n.style_ref().get_layout();
+                let paint: PaintStyle = n.style_ref().get_paint();
+                if lay.get_z_index() == Z_INDEX_CHROME
+                    && lay.get_display() == Display::Flex
+                    && paint.get_pointer_events() == PointerEvents::Auto
+                    && paint.get_opacity() > 0.85
+                    && tree.is_node_interactive(nid)
+                {
+                    if tree.node_screen_bounds(nid).is_some_and(|b: Rect| {
+                        b.get_y() <= 1.0
+                            && b.get_height() >= MOBILE_HEADER_HEIGHT - 1.0
+                            && b.get_height() <= 120.0
+                    }) {
+                        top_ok = true;
+                    }
+                    if lay.get_position() == Position::Fixed
+                        && tree
+                            .node_screen_bounds(nid)
+                            .is_some_and(|b: Rect| b.get_y() > 500.0 && b.get_height() >= 48.0)
+                    {
+                        bot_ok = true;
+                    }
+                }
+                if matches!(n.get_kind(), NodeKind::ScrollView)
+                    && lay.get_z_index() != Z_INDEX_CHROME
+                    && tree.is_node_interactive(nid)
+                {
+                    scroll_y = n.get_layout_box().get_scroll_offset().get_y();
+                }
+            }
+            (top_ok, bot_ok, scroll_y)
+        },
+        (false, false, -1.0),
+    );
+    let fling_speed_after: f32 = app
+        .get_scroll_velocity()
+        .get_x()
+        .hypot(app.get_scroll_velocity().get_y());
+    assert!(
+        fling_speed_after <= 0.01,
+        "route switch must immediately cancel departing fling inertia, got speed={fling_speed_after}"
+    );
+    assert!(
+        (0.0..=0.5).contains(&active_scroll_y),
+        "destination route / must stay at scroll_y=0 with zero leaked inertia, got {active_scroll_y}"
+    );
+    assert!(
+        top_vis && bot_vis,
+        "both top and bottom navbars must remain permanently visible after mid-fling route switch: top={top_vis} bot={bot_vis}"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
+    reset_reactive_runtime();
+    set_reduced_motion(false);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
+    let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(0.0, 82.0, 21.0, 0.0),
+    ));
+    let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
+    let router_for_app: EuvRouter = router.clone();
+    let router_sync: EuvRouter = router.clone();
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/markdown".to_string(), "Docs".to_string()),
+            EuvNavItem::new("/charts".to_string(), "Charts".to_string()),
+        ];
+        let sb: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bnav: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        bnav_write.set(bnav);
+        let r_push: EuvRouter = router_sync.clone();
+        let r_path: Signal<String> = router_sync.get_current_path();
+        let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let target: String = route_sig.get();
+                if r_push.get_current_path().get_untracked() != target {
+                    r_push.push(&target);
+                }
+            });
+            Effect::new(move || {
+                let rp: String = r_path.get();
+                if route_sig.get_untracked() != rp {
+                    let _: bool = route_sig.set_if_changed(rp);
+                }
+            })
+        });
+        let outlet: NodeId = router_for_app
+            .outlet(move |matched: &EuvRouteMatch| {
+                let label: String = format!("Route {}", matched.get_path());
+                let body_st: Style = style! {
+                    Width(Length::Percent(100.0))
+                    Height(Length::Px(2800.0))
+                };
+                view! {
+                    column {
+                        style: body_st
+                        text { { label } }
+                    }
+                }
+            })
+            .with_page_padding(page_pad)
+            .mount();
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outlet, sync_scope);
+            },
+            (),
+        );
+        EuvAppShell::new("Euv Studio".to_string(), sb, outlet, tokens)
+            .route(route_sig)
+            .page_padding(page_pad)
+            .bottom_nav(bnav)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    for _ in 0..4usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: bool = route_sig.set_if_changed("/markdown".to_string());
+    for _ in 0..35usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(500.0, 340.0),
+    ));
+    for _ in 0..6usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let top_hidden_before_switch: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                let lay: LayoutStyle = n.style_ref().get_layout();
+                let paint: PaintStyle = n.style_ref().get_paint();
+                if lay.get_z_index() == Z_INDEX_CHROME
+                    && lay.get_display() == Display::Flex
+                    && paint.get_pointer_events() == PointerEvents::Auto
+                    && paint.get_opacity() > 0.5
+                    && tree.is_node_interactive(nid)
+                    && tree.node_screen_bounds(nid).is_some_and(|b: Rect| {
+                        b.get_y() <= 1.0
+                            && b.get_height() >= MOBILE_HEADER_HEIGHT - 1.0
+                            && b.get_height() <= 120.0
+                    })
+                {
+                    return false;
+                }
+            }
+            true
+        },
+        false,
+    );
+    assert!(
+        top_hidden_before_switch,
+        "scrolling /markdown must auto-hide topbar before testing chrome-reveal pill transition"
+    );
+    let _: bool = route_sig.set_if_changed("/".to_string());
+    for _ in 0..45usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let bnav_id: NodeId = bnav_cell.get();
+    let (ind_tx, ind_ty, ind_y, home_y, docs_y, top_vis): (f32, f32, f32, f32, f32, bool) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut children: Vec<NodeId> = Vec::new();
+                children.extend(tree.children_iter(bnav_id));
+                let track: NodeId = children[0];
+                let home_slot: NodeId = children[1];
+                let docs_slot: NodeId = children[2];
+                let mut track_kids: Vec<NodeId> = Vec::new();
+                track_kids.extend(tree.children_iter(track));
+                let slot_anchor: NodeId = track_kids[1];
+                let indicator: NodeId = tree.children_iter(slot_anchor).next().unwrap();
+                let tr: Transform2D = tree
+                    .get_node(indicator)
+                    .map(|n: &SceneNode| n.style_ref().get_paint().get_transform())
+                    .unwrap_or_default();
+                let ind_rect: Rect = tree.node_screen_bounds(indicator).unwrap_or_default();
+                let home_rect: Rect = tree.node_screen_bounds(home_slot).unwrap_or_default();
+                let docs_rect: Rect = tree.node_screen_bounds(docs_slot).unwrap_or_default();
+                let mut top_ok: bool = false;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    let paint: PaintStyle = n.style_ref().get_paint();
+                    if lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.get_display() == Display::Flex
+                        && paint.get_pointer_events() == PointerEvents::Auto
+                        && paint.get_opacity() > 0.85
+                        && tree.is_node_interactive(nid)
+                        && tree.node_screen_bounds(nid).is_some_and(|b: Rect| {
+                            b.get_y() <= 1.0
+                                && b.get_height() >= MOBILE_HEADER_HEIGHT - 1.0
+                                && b.get_height() <= 120.0
+                        })
+                    {
+                        top_ok = true;
+                    }
+                }
+                (
+                    tr.get_translate_x(),
+                    tr.get_translate_y(),
+                    ind_rect.get_y(),
+                    home_rect.get_y(),
+                    docs_rect.get_y(),
+                    top_ok,
+                )
+            },
+            (999.0, 999.0, -1.0, -1.0, -1.0, false),
+        );
+    assert!(
+        top_vis,
+        "topbar must reveal cleanly after scrolled /markdown -> / switch on iPhone Duo posture"
+    );
+    assert!(
+        ind_tx.abs() <= 0.5 && ind_ty.abs() <= 0.5,
+        "EuvBottomNav active indicator must finish sliding to (0, 0) instead of freezing: tx={ind_tx} ty={ind_ty}"
+    );
+    assert!(
+        (ind_y - home_y).abs() <= 6.0 && (ind_y - docs_y).abs() > 20.0,
+        "indicator pill must align over Home ({home_y}) and never stay stranded on Docs ({docs_y}): ind_y={ind_y}"
+    );
+    reset_reactive_runtime();
+}

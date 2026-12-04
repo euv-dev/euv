@@ -3429,6 +3429,39 @@ impl SceneTree {
         false
     }
 
+    /// Returns `true` when `id` and every ancestor up to the scene root are alive, visible, and accept pointer events (`PointerEvents != None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the node can actively participate in pointer and scroll interaction.
+    #[must_use]
+    pub fn is_node_interactive(&self, id: NodeId) -> bool {
+        let root: NodeId = self.get_root();
+        let mut cursor: Option<NodeId> = Some(id);
+        while let Some(cur) = cursor {
+            let Some(node) = self.get_node(cur) else {
+                return false;
+            };
+            let style: &Style = node.style_ref();
+            if style.get_layout().get_display() == Display::None
+                || style.get_paint().get_opacity() <= 0.001
+                || style.get_paint().get_pointer_events() == PointerEvents::None
+            {
+                return false;
+            }
+            if cur == root {
+                return true;
+            }
+            cursor = node.parent_id();
+        }
+        false
+    }
+
     /// Collects the tight physical damage region from dirty paint/scroll nodes in O(dirty) and clears paint dirty flags.
     ///
     /// # Arguments
@@ -4922,6 +4955,7 @@ impl SceneHandle {
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Subtree root handle to freeze.
     pub fn freeze_subtree(&self, root: NodeId) {
+        request_cancel_scroll_inertia();
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self.with_write(
             |tree: &mut SceneTree| {
                 let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = tree.collect_subtree_lifecycles(root);
@@ -4956,6 +4990,7 @@ impl SceneHandle {
     /// - `NodeId` - Subtree root handle to freeze and animate out.
     /// - `NodeTransition` - Exit transition specification (`hide_on_complete` is enforced).
     pub fn freeze_subtree_animated(&self, root: NodeId, exit_transition: NodeTransition) {
+        request_cancel_scroll_inertia();
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self.with_write(
             |tree: &mut SceneTree| {
                 let obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = tree.collect_subtree_lifecycles(root);
