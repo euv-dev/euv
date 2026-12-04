@@ -76,7 +76,7 @@ pub(crate) const BENCH_TABLE_TEAMS: [&str; 4] = ["Alpha", "Beta", "Gamma", "Delt
 pub(crate) const BENCH_TABLE_STATUSES: [&str; 4] = ["Healthy", "Active", "Cached", "Optimal"];
 pub(crate) const BENCH_MARKDOWN_DOC: &str = r##"# Euv Performance Benchmark Markdown Document
 
-This document exercises **GFM parsing**, *inline emphasis*, ~~legacy pipelines~~, `inline_code_tokens`, and [Native Documentation](https://euv.ltpp.vip/docs/guide).
+This document exercises **GFM parsing**, *inline emphasis*, ~~legacy pipelines~~, `inline_code_tokens`, and [Native Documentation](https://euv-dev.github.io/euv/docs/guide).
 
 ## Subsystem Matrix
 

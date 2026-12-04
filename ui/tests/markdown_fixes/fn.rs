@@ -2169,7 +2169,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
                 let marker_n: NodeId = EuvMarker::new("1".to_string(), "Marker".to_string(), EuvTone::Primary, tokens).mount();
                 let ext_link_n: NodeId = EuvExternalLink::new(
                     "Open Docs".to_string(),
-                    "https://euv.ltpp.vip".to_string(),
+                    "https://euv-dev.github.io/euv/".to_string(),
                     tokens,
                 )
                 .mount();
@@ -2178,7 +2178,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
                     .mount();
                 let code_n: NodeId = EuvMarkdownInlineCode::new("style!".to_string(), tokens).mount();
                 let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
-                    "See ==highlighted callouts==, ==中文高亮==, <https://euv.ltpp.vip>, and [查看文档](https://euv.ltpp.vip).",
+                    "See ==highlighted callouts==, ==中文高亮==, <https://euv-dev.github.io/euv/>, and [查看文档](https://euv-dev.github.io/euv/).",
                 );
                 let para_n: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
                 *ids_write.borrow_mut() = vec![
@@ -2261,7 +2261,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
     let para_write: Rc<Cell<NodeId>> = Rc::clone(&para_slot);
     let _: NodeId = app.mount(move || {
         let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
-            "Visit [Documentation Links](https://euv.ltpp.vip/pages/docs/) or [查看完整文档](https://euv.ltpp.vip) now.",
+            "Visit [Documentation Links](https://euv-dev.github.io/euv/) or [查看完整文档](https://euv-dev.github.io/euv/) now.",
         );
         let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
         para_write.set(p_node);

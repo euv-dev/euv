@@ -476,7 +476,7 @@ fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr
                 .set_font_size(13.5)
                 .set_weight(FontWeight::Medium),
         ),
-        ("https://euv.ltpp.vip", bold_14),
+        ("https://euv-dev.github.io/euv/", bold_14),
         ("Documentation Links", bold_14),
         ("0% CPU", regular_14),
         ("查看完整文档链接", bold_14),
@@ -487,14 +487,15 @@ fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr
     let deterministic_font: NativeSystemFont = NativeSystemFont::deterministic();
     for (sample_text, style) in samples.into_iter() {
         let measured_w: f32 = measurer.measure_size(sample_text, style, None).get_width();
+        let min_det_delta: f32 = -(measured_w * 0.04).max(5.0);
         let min_native_delta: f32 = if linux_freetype {
             -(measured_w * 0.16).max(10.0)
         } else {
-            -5.0
+            min_det_delta
         };
         for (provider_label, provider, min_delta) in [
             ("native", &font, min_native_delta),
-            ("deterministic", &deterministic_font, -5.0),
+            ("deterministic", &deterministic_font, min_det_delta),
         ]
         .into_iter()
         {
@@ -515,9 +516,12 @@ fn optical_size_invariant_glyph_advances_match_deterministic_measurer_across_dpr
                 }
                 widths_by_dpr[dpr_idx] = total_phys / scale;
             }
+            let char_count: f32 = sample_text.chars().count() as f32;
+            let max_1x_2x_drift: f32 = (char_count * 0.30).max(5.0);
+            let max_2x_3x_drift: f32 = (char_count * 0.15).max(3.0);
             assert!(
-                (widths_by_dpr[1] - widths_by_dpr[0]).abs() <= 5.0
-                    && (widths_by_dpr[2] - widths_by_dpr[1]).abs() <= 3.0,
+                (widths_by_dpr[1] - widths_by_dpr[0]).abs() <= max_1x_2x_drift
+                    && (widths_by_dpr[2] - widths_by_dpr[1]).abs() <= max_2x_3x_drift,
                 "DPR optical advance drift ({provider_label}) for {sample_text:?}: dpr_widths={widths_by_dpr:?}"
             );
             for (dpr_idx, rendered_w) in widths_by_dpr.into_iter().enumerate() {

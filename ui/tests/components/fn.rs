@@ -2092,7 +2092,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
 fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
     reset_reactive_runtime();
     let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
-        "**bold** *italic* ***both*** ~~del~~ ==mark== ^2^ ~2~ `code` $x^2 + \\alpha$ [^1] <kbd>K</kbd> :rocket: <https://euv.ltpp.vip>",
+        "**bold** *italic* ***both*** ~~del~~ ==mark== ^2^ ~2~ `code` $x^2 + \\alpha$ [^1] <kbd>K</kbd> :rocket: <https://euv-dev.github.io/euv/>",
     );
     assert!(
         inlines
@@ -2213,7 +2213,7 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
         parse_mermaid_diagram("gantt\ntitle Plan\nsection Core\nTask A :done, 2026-01-01, 10d"),
         MermaidDiagram::Gantt { .. }
     ));
-    let full_doc: &str = "# Title {#custom}\n\nParagraph with [Ref][r] and [^1].\n\n> [!NOTE]\n> Note line\n\n> [!WARNING]\n> Warn line\n\n$$\\sum_{k=1}^{\\infty} \\frac{1}{k^2} = \\frac{\\pi^2}{6}$$\n\nTerm\n: Definition line\n\n```mermaid\nflowchart TD\nA[Input] --> B[Output]\n```\n\n```mermaid\npie title Share\n\"A\" : 40\n\"B\" : 60\n```\n\n[r]: https://euv.ltpp.vip\n[^1]: Footnote body.\n";
+    let full_doc: &str = "# Title {#custom}\n\nParagraph with [Ref][r] and [^1].\n\n> [!NOTE]\n> Note line\n\n> [!WARNING]\n> Warn line\n\n$$\\sum_{k=1}^{\\infty} \\frac{1}{k^2} = \\frac{\\pi^2}{6}$$\n\nTerm\n: Definition line\n\n```mermaid\nflowchart TD\nA[Input] --> B[Output]\n```\n\n```mermaid\npie title Share\n\"A\" : 40\n\"B\" : 60\n```\n\n[r]: https://euv-dev.github.io/euv/\n[^1]: Footnote body.\n";
     let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(full_doc);
     assert!(
         blocks
@@ -8362,7 +8362,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     let mut app: App = App::with_platform(cfg, backend).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let open_sig: Signal<bool> = Signal::new(false);
-    let url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
     let scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let scrim_out: Rc<Cell<NodeId>> = Rc::clone(&scrim_cell);
     let _: NodeId = app.mount(move || {
@@ -8441,7 +8441,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     assert!(active_wv_node.is_some());
     assert_eq!(
         active_webview_sheet_target().map(|pair: (String, String)| pair.0),
-        Some("https://euv.ltpp.vip/pages/docs/".to_string())
+        Some("https://euv-dev.github.io/euv/".to_string())
     );
     let enter_frame_opt: Option<(Rect, f32)> = last_webview_sheet_frame();
     assert!(
@@ -8598,7 +8598,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     let mut lazy_app: App = App::headless(lazy_cfg).unwrap();
     let lazy_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let lazy_open_sig: Signal<bool> = Signal::new(true);
-    let lazy_url_sig: Signal<String> = Signal::new("https://euv.ltpp.vip/pages/docs/".to_string());
+    let lazy_url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
     let lazy_scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let lazy_scrim_out: Rc<Cell<NodeId>> = Rc::clone(&lazy_scrim_cell);
     let _: NodeId = lazy_app.mount(move || {
