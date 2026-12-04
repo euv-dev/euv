@@ -97,6 +97,12 @@ pub(crate) const FLUID_SENSOR_LIN_DEADZONE_MPS2: f32 = 0.30;
 /// Stationary hardware gyroscope angular velocity deadzone in `rad/s`.
 pub(crate) const FLUID_SENSOR_GYRO_DEADZONE_RAD_S: f32 = 0.045;
 
+/// Stationary hardware gravity vector micro-tremor deadzone in `m/s²` preventing idle IMU noise from shaking the camera horizon.
+pub(crate) const FLUID_SENSOR_GRAVITY_DEADZONE_MPS2: f32 = 0.05;
+
+/// Small-angle dt-invariant gravity low-pass damping rate in Hertz for smooth handheld IMU tracking.
+pub(crate) const FLUID_SENSOR_GRAVITY_DAMP_HZ: f32 = 8.5;
+
 /// Maximum clamped particle speed in `m/s` preventing tunneling on extreme impulses.
 pub(crate) const FLUID_MAX_PARTICLE_SPEED_MPS: f32 = 2.85;
 

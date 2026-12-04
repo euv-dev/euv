@@ -1,7 +1,7 @@
 use super::*;
 
 /// Default window title for the interactive documentation viewer.
-pub const DOCS_WINDOW_TITLE: &str = "euv Documentation Viewer";
+pub const DOCS_WINDOW_TITLE: &str = "Euv Documentation Viewer";
 /// Default logical window width for the docs viewer.
 pub const DOCS_WINDOW_WIDTH: u32 = 1200;
 /// Default logical window height for the docs viewer.

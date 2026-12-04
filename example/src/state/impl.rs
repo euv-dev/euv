@@ -4163,6 +4163,9 @@ impl DemoPhysicsScene {
             wave: 1,
             show_colliders: false,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: false,
@@ -4333,6 +4336,9 @@ impl DemoPhysicsScene {
             wave: 1,
             show_colliders: false,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             ticks: 0,
             viewport_size: Size::new(820.0, 340.0),
             initialized: true,
@@ -5132,15 +5138,30 @@ impl GameScene for DemoPhysicsScene {
     /// - `&InputState` - Current polled input snapshot.
     fn update(&mut self, dt: f32, _input: &InputState) {
         if dt > HUD_MIN_FRAME_DT_SECS {
-            let inst_fps: f32 = (1.0 / dt).max(0.1);
-            let prev: f32 = self.get_smoothed_fps();
-            let next: f32 = if prev <= 0.5 {
-                inst_fps
+            if !self.get_fps_wake_discarded() {
+                self.set_fps_wake_discarded(true);
+                return;
+            }
+            let next_secs: f32 = self.get_fps_window_secs() + dt;
+            let next_frames: u32 = self.get_fps_window_frames().saturating_add(1);
+            if next_secs >= HUD_FPS_WINDOW_SECS {
+                let measured: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_smoothed_fps(rounded);
+                self.set_fps_window_secs(0.0);
+                self.set_fps_window_frames(0);
             } else {
-                let ema_alpha: f32 = (1.0 - (-dt / HUD_FPS_EMA_TAU_SECS).exp()).clamp(0.02, 0.5);
-                prev + (inst_fps - prev) * ema_alpha
-            };
-            self.set_smoothed_fps(next);
+                self.set_fps_window_secs(next_secs);
+                self.set_fps_window_frames(next_frames);
+                if self.get_smoothed_fps() <= 0.5
+                    && next_frames >= HUD_FPS_PROVISIONAL_MIN_FRAMES
+                    && next_secs >= HUD_FPS_PROVISIONAL_MIN_SECS
+                {
+                    let provisional: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                    let rounded: f32 = (provisional * 2.0).round() * 0.5;
+                    self.set_smoothed_fps(rounded);
+                }
+            }
         }
     }
 
@@ -5352,6 +5373,9 @@ impl DemoOpenWorld3DScene {
             bg_city_task: None,
             last_import_seq: 0,
             smoothed_fps: 0.0,
+            fps_window_secs: 0.0,
+            fps_window_frames: 0,
+            fps_wake_discarded: false,
             initialized: false,
             snapshots: DoubleBufferedSnapshot::new(World3DSnapshot::default()),
             frame_pool: RenderBufferPool::with_capacity(3),
@@ -5627,16 +5651,32 @@ impl GameScene for DemoOpenWorld3DScene {
     /// - `&InputState` - Current polled input snapshot.
     fn update(&mut self, dt: f32, _input: &InputState) {
         if dt > HUD_MIN_FRAME_DT_SECS {
-            let inst_fps: f32 = (1.0 / dt).max(0.1);
-            let prev: f32 = self.get_smoothed_fps();
-            let next: f32 = if prev <= 0.5 {
-                inst_fps
+            if !self.get_fps_wake_discarded() {
+                self.set_fps_wake_discarded(true);
+                return;
+            }
+            let next_secs: f32 = self.get_fps_window_secs() + dt;
+            let next_frames: u32 = self.get_fps_window_frames().saturating_add(1);
+            if next_secs >= HUD_FPS_WINDOW_SECS {
+                let measured: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_smoothed_fps(rounded);
+                self.set_fps_window_secs(0.0);
+                self.set_fps_window_frames(0);
+                self.get_mut_gpu_target().mark_hud_dirty();
             } else {
-                let ema_alpha: f32 = (1.0 - (-dt / HUD_FPS_EMA_TAU_SECS).exp()).clamp(0.02, 0.5);
-                prev + (inst_fps - prev) * ema_alpha
-            };
-            self.set_smoothed_fps(next);
-            self.get_mut_gpu_target().mark_hud_dirty();
+                self.set_fps_window_secs(next_secs);
+                self.set_fps_window_frames(next_frames);
+                if self.get_smoothed_fps() <= 0.5
+                    && next_frames >= HUD_FPS_PROVISIONAL_MIN_FRAMES
+                    && next_secs >= HUD_FPS_PROVISIONAL_MIN_SECS
+                {
+                    let provisional: f32 = ((next_frames as f32) / next_secs).max(0.1);
+                    let rounded: f32 = (provisional * 2.0).round() * 0.5;
+                    self.set_smoothed_fps(rounded);
+                    self.get_mut_gpu_target().mark_hud_dirty();
+                }
+            }
         }
     }
 

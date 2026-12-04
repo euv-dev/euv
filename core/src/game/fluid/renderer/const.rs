@@ -134,3 +134,21 @@ pub(crate) const BOAT_TRIANGLES: [(usize, usize, usize, u8); BOAT_TRI_COUNT] = [
 
 /// Luminance threshold above which HDR sun and wave glitter radiance enters the quarter-res optical bloom buffer.
 pub(crate) const OCEAN_BLOOM_THRESHOLD: f32 = 1.35;
+
+/// Camera horizon vertical damping rate in Hertz decoupling ocean horizon pitch from transient PBF particle slosh.
+pub(crate) const FLUID_CAM_HORIZON_DAMP_HZ: f32 = 2.5;
+
+/// Maximum gentle steady-state fill-level horizon offset (`±0.012` normalized height) preventing particle bounce from shaking the horizon.
+pub(crate) const FLUID_CAM_MAX_FILL_SHIFT: f32 = 0.012;
+
+/// Camera horizon roll damping rate in Hertz for smooth dt-invariant gyroscope and virtual-tilt horizon tracking.
+pub(crate) const FLUID_CAM_ROLL_DAMP_HZ: f32 = 7.5;
+
+/// Camera roll angular deadband in radians suppressing handheld MEMS accelerometer micro-tremor on the horizon.
+pub(crate) const FLUID_CAM_ROLL_DEADBAND_RAD: f32 = 0.0015;
+
+/// Ocean wave agitation damping rate in Hertz preventing transient PBF velocity spikes from twitching wave heights and boat heave.
+pub(crate) const FLUID_CAM_AGITATION_DAMP_HZ: f32 = 3.5;
+
+/// Sailboat horizontal and angular sway damping rate in Hertz isolating the rendered boat from 60Hz PBF particle impact jitter.
+pub(crate) const FLUID_CAM_BOAT_SWAY_DAMP_HZ: f32 = 6.0;

@@ -41,6 +41,13 @@ impl LiquidOpticalRenderer {
             last_sky_lut_time: -1.0e9,
             last_width: 0,
             last_height: 0,
+            cam_initialized: false,
+            cam_last_sim_time: 0.0,
+            cam_roll_rad: 0.0,
+            cam_horizon_v: OCEAN_HORIZON_V,
+            cam_agitation: 1.0,
+            cam_sway_x: 0.0,
+            cam_sway_angle: 0.0,
         }
     }
 
@@ -339,8 +346,98 @@ impl LiquidOpticalRenderer {
             0.75
         };
         let agitation: f32 = (1.0 + avg_speed * 1.85).clamp(1.0, 2.35);
-        let fill_shift: f32 = ((avg_y - 0.74) * 0.14).clamp(-0.04, 0.04);
+        let fill_shift: f32 =
+            ((avg_y - 0.74) * 0.08).clamp(-FLUID_CAM_MAX_FILL_SHIFT, FLUID_CAM_MAX_FILL_SHIFT);
         (agitation, fill_shift, max_wake > 0.06)
+    }
+
+    /// Applies dt-invariant exponential damping to camera horizon pitch, horizon roll, ocean agitation, and sailboat sway so high-frequency PBF particle slosh and IMU noise never jitter the camera across 60/120/180Hz+ renders.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable liquid optical renderer.
+    /// - `f32` - Interpolated snapshot simulation timestamp in seconds.
+    /// - `f32` - Raw target camera roll angle in radians derived from interpolated gravity.
+    /// - `f32` - Raw target normalized screen horizon Y coordinate.
+    /// - `f32` - Raw target wave agitation multiplier.
+    /// - `(f32, f32)` - Raw target sailboat sway `(sway_x, sway_angle)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32, f32, f32, f32)` - Damped `(roll_cos, roll_sin, horizon_v, agitation, sway_x, sway_angle)`.
+    fn resolve_damped_camera_state(
+        &mut self,
+        sim_time: f32,
+        raw_roll_rad: f32,
+        raw_horizon_v: f32,
+        raw_agitation: f32,
+        raw_sway: (f32, f32),
+    ) -> (f32, f32, f32, f32, f32, f32) {
+        let target_roll: f32 = if raw_roll_rad.is_finite() {
+            raw_roll_rad
+        } else {
+            0.0
+        };
+        let target_horizon: f32 = raw_horizon_v.clamp(0.46, 0.62);
+        let target_agitation: f32 = raw_agitation.clamp(1.0, 2.35);
+        let (target_sway_x, target_sway_angle): (f32, f32) = raw_sway;
+        if !self.get_cam_initialized() || sim_time < self.get_cam_last_sim_time() - 0.05 {
+            self.set_cam_initialized(true);
+            self.set_cam_last_sim_time(sim_time);
+            self.set_cam_roll_rad(target_roll);
+            self.set_cam_horizon_v(target_horizon);
+            self.set_cam_agitation(target_agitation);
+            self.set_cam_sway_x(target_sway_x);
+            self.set_cam_sway_angle(target_sway_angle);
+        } else {
+            let dt: f32 = (sim_time - self.get_cam_last_sim_time()).clamp(0.0, 0.05);
+            if dt > 1.0e-6 {
+                let mut d_roll: f32 = target_roll - self.get_cam_roll_rad();
+                let full_turn: f32 = PI * 2.0;
+                while d_roll > PI {
+                    d_roll -= full_turn;
+                }
+                while d_roll < -PI {
+                    d_roll += full_turn;
+                }
+                if d_roll.abs() > FLUID_CAM_ROLL_DEADBAND_RAD {
+                    let alpha_roll: f32 = 1.0 - (-FLUID_CAM_ROLL_DAMP_HZ * dt).exp();
+                    let mut next_roll: f32 = self.get_cam_roll_rad() + d_roll * alpha_roll;
+                    while next_roll > PI {
+                        next_roll -= full_turn;
+                    }
+                    while next_roll < -PI {
+                        next_roll += full_turn;
+                    }
+                    self.set_cam_roll_rad(next_roll);
+                }
+                let alpha_horizon: f32 = 1.0 - (-FLUID_CAM_HORIZON_DAMP_HZ * dt).exp();
+                let next_horizon: f32 = self.get_cam_horizon_v()
+                    + (target_horizon - self.get_cam_horizon_v()) * alpha_horizon;
+                self.set_cam_horizon_v(next_horizon.clamp(0.46, 0.62));
+                let alpha_agit: f32 = 1.0 - (-FLUID_CAM_AGITATION_DAMP_HZ * dt).exp();
+                let next_agit: f32 = self.get_cam_agitation()
+                    + (target_agitation - self.get_cam_agitation()) * alpha_agit;
+                self.set_cam_agitation(next_agit.clamp(1.0, 2.35));
+                let alpha_boat: f32 = 1.0 - (-FLUID_CAM_BOAT_SWAY_DAMP_HZ * dt).exp();
+                let next_sway_x: f32 =
+                    self.get_cam_sway_x() + (target_sway_x - self.get_cam_sway_x()) * alpha_boat;
+                let next_sway_angle: f32 = self.get_cam_sway_angle()
+                    + (target_sway_angle - self.get_cam_sway_angle()) * alpha_boat;
+                self.set_cam_sway_x(next_sway_x);
+                self.set_cam_sway_angle(next_sway_angle);
+                self.set_cam_last_sim_time(sim_time);
+            }
+        }
+        let (roll_sin, roll_cos): (f32, f32) = self.get_cam_roll_rad().sin_cos();
+        (
+            roll_cos,
+            roll_sin,
+            self.get_cam_horizon_v(),
+            self.get_cam_agitation(),
+            self.get_cam_sway_x(),
+            self.get_cam_sway_angle(),
+        )
     }
 
     /// Projects a single world-space origami boat vertex onto rolled viewport pixel space `(sx, sy, depth)`.
@@ -570,16 +667,12 @@ impl LiquidOpticalRenderer {
         let bloom_w: usize = out_w.div_ceil(4);
         let bloom_h: usize = out_h.div_ceil(4);
         self.ensure_buffers(fw, fh, out_w, out_h);
-        let (agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+        let (raw_agitation, fill_shift, has_active_wake): (f32, f32, bool) =
             self.build_wake_fields(snapshot);
         let gx: f32 = snapshot.get_gravity_x();
         let gy: f32 = snapshot.get_gravity_y();
         let g_mag: f32 = gx.hypot(gy);
-        let (roll_cos, roll_sin): (f32, f32) = if g_mag > 0.25 {
-            (gy / g_mag, gx / g_mag)
-        } else {
-            (1.0, 0.0)
-        };
+        let raw_roll_rad: f32 = if g_mag > 0.25 { gx.atan2(gy) } else { 0.0 };
         let sun_len: f32 = (OCEAN_SUN_RAW_X * OCEAN_SUN_RAW_X
             + OCEAN_SUN_RAW_Y * OCEAN_SUN_RAW_Y
             + OCEAN_SUN_RAW_Z * OCEAN_SUN_RAW_Z)
@@ -595,8 +688,8 @@ impl LiquidOpticalRenderer {
         for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
             wave_time_phases[slot] = sim_time * wave[4];
         }
-        let horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
-        let (sway_x, sway_angle): (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
+        let raw_horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
+        let raw_sway: (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
             let lead: BuoyantBody = snapshot.get_buoyant_bodies()[0];
             let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
             (
@@ -606,6 +699,20 @@ impl LiquidOpticalRenderer {
         } else {
             (0.0, 0.0)
         };
+        let (roll_cos, roll_sin, horizon_v, agitation, sway_x, sway_angle): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = self.resolve_damped_camera_state(
+            sim_time,
+            raw_roll_rad,
+            raw_horizon_v,
+            raw_agitation,
+            raw_sway,
+        );
         let (boat_sx, boat_wl_y, _, boat_bbox, boat_tris): (
             f32,
             f32,
@@ -787,16 +894,12 @@ impl LiquidOpticalRenderer {
                 wake_rgba8.resize(wake_byte_len, 0);
             }
         }
-        let (agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+        let (raw_agitation, fill_shift, has_active_wake): (f32, f32, bool) =
             self.build_wake_fields(snapshot);
         let gx: f32 = snapshot.get_gravity_x();
         let gy: f32 = snapshot.get_gravity_y();
         let g_mag: f32 = gx.hypot(gy);
-        let (roll_cos, roll_sin): (f32, f32) = if g_mag > 0.25 {
-            (gy / g_mag, gx / g_mag)
-        } else {
-            (1.0, 0.0)
-        };
+        let raw_roll_rad: f32 = if g_mag > 0.25 { gx.atan2(gy) } else { 0.0 };
         let sun_len: f32 = (OCEAN_SUN_RAW_X * OCEAN_SUN_RAW_X
             + OCEAN_SUN_RAW_Y * OCEAN_SUN_RAW_Y
             + OCEAN_SUN_RAW_Z * OCEAN_SUN_RAW_Z)
@@ -811,8 +914,8 @@ impl LiquidOpticalRenderer {
         for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
             wave_time_phases[slot] = sim_time * wave[4];
         }
-        let horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
-        let (sway_x, sway_angle): (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
+        let raw_horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
+        let raw_sway: (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
             let lead: BuoyantBody = snapshot.get_buoyant_bodies()[0];
             let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
             (
@@ -822,6 +925,20 @@ impl LiquidOpticalRenderer {
         } else {
             (0.0, 0.0)
         };
+        let (roll_cos, roll_sin, horizon_v, agitation, sway_x, sway_angle): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = self.resolve_damped_camera_state(
+            sim_time,
+            raw_roll_rad,
+            raw_horizon_v,
+            raw_agitation,
+            raw_sway,
+        );
         let (boat_sx, boat_wl_y, _, _, boat_tris): (
             f32,
             f32,

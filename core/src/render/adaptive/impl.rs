@@ -2716,13 +2716,18 @@ impl FrameBudgetStabilizer {
             self.set_cooldown_frames(self.get_cooldown_frames().saturating_sub(1));
         }
         let has_work_signal: bool = next_ewma_work > 0.05;
-        let over_wall: bool = next_ewma_wall > budget_ms * FRAME_BUDGET_WALL_OVER_RATIO
-            || p95_wall > budget_ms * FRAME_BUDGET_P95_OVER_RATIO;
+        let work_healthy: bool = has_work_signal
+            && next_ewma_work <= budget_ms * FRAME_BUDGET_WORK_RECOVER_RATIO
+            && p95_work <= budget_ms * FRAME_BUDGET_WORK_OVER_RATIO;
+        let over_wall: bool = !work_healthy
+            && (next_ewma_wall > budget_ms * FRAME_BUDGET_WALL_OVER_RATIO
+                || p95_wall > budget_ms * FRAME_BUDGET_P95_OVER_RATIO);
         let over_work: bool = has_work_signal
             && (next_ewma_work > budget_ms * FRAME_BUDGET_WORK_OVER_RATIO
                 || p95_work > budget_ms * FRAME_BUDGET_WALL_OVER_RATIO);
-        let under_wall: bool = next_ewma_wall <= budget_ms * FRAME_BUDGET_WALL_RECOVER_RATIO
-            && p95_wall <= budget_ms * FRAME_BUDGET_P95_RECOVER_RATIO;
+        let under_wall: bool = work_healthy
+            || (next_ewma_wall <= budget_ms * FRAME_BUDGET_WALL_RECOVER_RATIO
+                && p95_wall <= budget_ms * FRAME_BUDGET_P95_RECOVER_RATIO);
         let under_work: bool = !has_work_signal
             || (next_ewma_work <= budget_ms * FRAME_BUDGET_WORK_RECOVER_RATIO
                 && p95_work <= budget_ms * FRAME_BUDGET_WORK_OVER_RATIO);

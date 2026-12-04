@@ -426,6 +426,10 @@ pub(crate) fn mount_native_app_shell(
         mount_topbar_actions(state_shell, scheme_menu_open, tokens, true);
     let (mobile_actions, palette_btn_mob): (NodeId, NodeId) =
         mount_topbar_actions(state_shell, scheme_menu_open, tokens, false);
+    let brand_route_sig: Signal<String> = state_shell.get_route();
+    let on_brand_home = move |_: &UiEvent| {
+        let _: bool = brand_route_sig.set_if_changed(ROUTE_OVERVIEW.to_string());
+    };
     let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -436,6 +440,7 @@ pub(crate) fn mount_native_app_shell(
             page_padding: page_pad_sig
             route: state_shell.get_route()
             breadcrumb: breadcrumb_sig
+            on_brand_click: on_brand_home
             top_bar_actions: top_actions
             mobile_header_actions: mobile_actions
             bottom_nav: bottom_nav

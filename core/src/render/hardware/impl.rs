@@ -1354,7 +1354,10 @@ impl HardwareRenderer {
                         continue;
                     }
                     if *per_glyph_atlas {
-                        let wrap_w: Option<f32> = if style.get_overflow() == TextOverflow::Wrap {
+                        let wrap_w: Option<f32> = if matches!(
+                            style.get_overflow(),
+                            TextOverflow::Wrap | TextOverflow::Ellipsis
+                        ) {
                             Some(rect.get_width().max(1.0))
                         } else {
                             None

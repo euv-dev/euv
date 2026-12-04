@@ -3683,8 +3683,17 @@ impl App {
             if has_active_game && raw_wall_dt > RUNNER_MIN_FRAME_DT_SECS {
                 let wall_ms: f32 = raw_wall_dt * 1000.0;
                 let gpu_ms: f32 = (gpu_exec_ns as f32) * 1.0e-6;
+                let active_cpu_ms: f32 = if frame_stats.get_gpu_direct_draw() {
+                    (input_us
+                        .saturating_add(reactive_us)
+                        .saturating_add(layout_us)
+                        .saturating_add(raster_us) as f32)
+                        * 0.001
+                } else {
+                    frame_work_ms
+                };
                 let work_ms: f32 = if telemetry_on || gpu_ms > 0.0 {
-                    frame_work_ms.max(gpu_ms)
+                    active_cpu_ms.max(gpu_ms)
                 } else {
                     0.0
                 };
@@ -3696,7 +3705,7 @@ impl App {
                 let stabilizer: &mut FrameBudgetStabilizer =
                     self.get_mut_frame_budget_stabilizer().as_mut();
                 stabilizer.set_min_scale(min_floor);
-                let _: f32 = stabilizer.record_frame(wall_ms, work_ms, native_hz);
+                let _: f32 = stabilizer.record_frame(wall_ms, work_ms, target_hz);
             } else if !has_active_game && self.scene_workload_scale() < 0.999 {
                 self.get_mut_frame_budget_stabilizer()
                     .reset_to_max_quality();

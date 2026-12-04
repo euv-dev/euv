@@ -790,3 +790,111 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
     assert!(tel.get_dirty_area_ratio() < 0.99);
     reset_reactive_runtime();
 }
+
+#[test]
+fn set_direct_gpu_present_post_init_enables_per_glyph_atlas_and_emits_glyphs() {
+    reset_reactive_runtime();
+    let mut render_cfg: RenderConfig = RenderConfig::default();
+    render_cfg.set_mode(RenderMode::Hardware);
+    render_cfg.set_direct_gpu_present(false);
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    win_cfg.set_width(400);
+    win_cfg.set_height(240);
+    win_cfg.set_render(render_cfg);
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).expect("hardware app");
+    {
+        let hw: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
+        assert!(!hw.get_per_glyph_atlas());
+        assert!(hw.get_enable_readback());
+    }
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let mut root_style: Style = Style::default().column();
+            root_style.get_mut_layout().set_width(Length::Px(400.0));
+            root_style.get_mut_layout().set_height(Length::Px(240.0));
+            tree.set_style(root, root_style);
+            let mut text_style: Style = Style::default();
+            text_style.get_mut_text().set_font_size(16.0);
+            text_style.get_mut_text().set_color(Color::rgb(15, 23, 42));
+            let label: NodeId = tree.create_text("euv 0.52 direct".to_string(), text_style);
+            tree.append_child(root, label);
+        },
+        (),
+    );
+    app.get_mut_renderer().set_direct_gpu_present(true);
+    {
+        let hw: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
+        assert!(hw.get_per_glyph_atlas());
+        assert!(!hw.get_enable_readback());
+    }
+    let _: FrameStats = app.step_frame().expect("direct gpu frame");
+    let hw: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
+    assert!(hw.get_gpu_glyph_atlas().get_placements().len() >= 10);
+    let mut glyph_prims: usize = 0;
+    for batch in hw.active_batches_slice().iter() {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() == PrimKind::GlyphAlpha8 {
+                let uv: [u16; 4] = prim.get_uv_rect();
+                assert!(uv[2] > uv[0]);
+                assert!(uv[3] > uv[1]);
+                glyph_prims += 1;
+            }
+        }
+    }
+    assert!(glyph_prims >= 10);
+    app.get_mut_renderer().set_direct_gpu_present(false);
+    let hw_after: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
+    assert!(!hw_after.get_per_glyph_atlas());
+    assert!(hw_after.get_enable_readback());
+    reset_reactive_runtime();
+}
+
+#[test]
+fn hardware_renderer_per_glyph_atlas_emits_ellipsis_for_overflowing_single_line_text() {
+    let mut style: TextStyle = TextStyle::default();
+    style.set_font_size(14.0);
+    style.set_overflow(TextOverflow::Ellipsis);
+    let long_label: &str = "Cross-Platform Target Matrix (No-Ellipsis Fullscreen Stress Test)";
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 120.0), 2.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 96.0, 24.0),
+        text: long_label.to_string(),
+        style,
+    });
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Headless,
+        640,
+        240,
+        RenderConfig::hardware_direct(),
+        false,
+    );
+    let (batches, _): (usize, usize) = hw
+        .render_with_physical_size(&dl, DamageRegion::full(), Some((640, 240)))
+        .expect("hw render ellipsis");
+    assert!(batches >= 1);
+    let mut glyph_count: usize = 0;
+    let mut max_glyph_right: f32 = 0.0;
+    for batch in hw.active_batches_slice().iter() {
+        for prim in batch.get_primitives().iter() {
+            if prim.prim_kind() == PrimKind::GlyphAlpha8 {
+                let r: [f32; 4] = prim.get_rect();
+                max_glyph_right = max_glyph_right.max(r[0] + r[2]);
+                glyph_count += 1;
+            }
+        }
+    }
+    let dot_glyph_present: bool = hw
+        .get_gpu_glyph_atlas()
+        .get_placements()
+        .keys()
+        .any(|key: &GlyphKey| key.get_codepoint() == '.');
+    assert!(dot_glyph_present);
+    assert!(glyph_count >= 4);
+    assert!(glyph_count < 30);
+    assert!(max_glyph_right <= (8.0 + 96.0) * 2.0 + 8.0);
+}

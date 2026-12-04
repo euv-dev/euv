@@ -562,8 +562,11 @@ impl Renderer {
         } = self;
         if let ActiveRenderBackend::Hardware(hw) = active_backend_impl {
             hw.set_enable_readback(!enabled);
+            hw.set_per_glyph_atlas(enabled);
             if enabled {
                 hw.get_mut_readback().release_framebuffer();
+                hw.get_mut_gpu_glyph_atlas()
+                    .set_submission_needs_full_upload(true);
             }
         }
         *last_hashed_mode = None;

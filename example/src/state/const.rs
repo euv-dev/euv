@@ -229,8 +229,12 @@ pub(crate) const ADAPTIVE_UPLOAD_FULL_FRAME: &str = "Full Frame";
 pub(crate) const ADAPTIVE_UPLOAD_NONE: &str = "None (Cell Diff)";
 /// Minimum non-zero frame delta in seconds for honest uncapped HUD FPS measurement.
 pub(crate) const HUD_MIN_FRAME_DT_SECS: f32 = 1.0e-6;
-/// Time-constant in seconds for frame-rate-independent HUD FPS exponential smoothing.
-pub(crate) const HUD_FPS_EMA_TAU_SECS: f32 = 0.25;
+/// Sampling window duration in seconds for honest wake-spike-free HUD FPS averaging (`>= 0.20s`).
+pub(crate) const HUD_FPS_WINDOW_SECS: f32 = 0.25;
+/// Minimum elapsed window duration in seconds before publishing an initial provisional HUD FPS reading.
+pub(crate) const HUD_FPS_PROVISIONAL_MIN_SECS: f32 = 0.025;
+/// Minimum accumulated frames before publishing an initial provisional HUD FPS reading.
+pub(crate) const HUD_FPS_PROVISIONAL_MIN_FRAMES: u32 = 3;
 /// Maximum offscreen pixel budget for CPU software 3D fallback (`1280x720`) so `--software` stays smooth without melting at 4K.
 pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 921_600;
 /// Maximum draw distance in meters applied locally during CPU software 3D fallback.

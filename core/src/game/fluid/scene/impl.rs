@@ -309,6 +309,7 @@ impl GyroLiquidGameScene {
             node_style.get_mut_solver().set_virtual_tilt(0.0, 0.0);
             node_style.get_mut_solver().set_prev_virtual_roll_rad(0.0);
             node_style.get_mut_solver().reset_water();
+            node_style.get_mut_renderer().set_cam_initialized(false);
             let GyroLiquidSceneState {
                 solver, snapshots, ..
             } = &mut *node_style;

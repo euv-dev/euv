@@ -2749,3 +2749,120 @@ fn platform_direct_gpu_scene_pass_capability_and_frame_budget_stabilizer() {
     }
     assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-4);
 }
+
+#[test]
+fn frame_budget_stabilizer_keeps_full_resolution_on_vsync_paced_direct_gpu_frames() {
+    let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::default();
+    for wall_ms in [5.56_f32, 8.33_f32, 16.67_f32] {
+        for _ in 0..64_usize {
+            let scale: f32 = stab.record_frame(wall_ms, 2.5, 180.0);
+            assert!(
+                (scale - 1.0).abs() < 1.0e-5,
+                "healthy direct GPU work ({wall_ms}ms wall, 2.5ms work @ 180Hz) must stay at 1.0x, got {scale}"
+            );
+        }
+    }
+    for _ in 0..40_usize {
+        let _: f32 = stab.record_frame(8.33, 5.4, 180.0);
+    }
+    assert!(stab.get_workload_scale() < 1.0);
+    for _ in 0..1_200_usize {
+        let _: f32 = stab.record_frame(8.33, 2.5, 180.0);
+    }
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn water_sailboat_camera_remains_smooth_across_60hz_and_180hz_with_active_waves_and_motion() {
+    for subframes_per_tick in [1_usize, 3_usize] {
+        let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+        let mut init_snap: FluidSimSnapshot = FluidSimSnapshot::default();
+        solver.capture_snapshot_into(&mut init_snap);
+        let mut snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
+            DoubleBufferedSnapshot::new(init_snap);
+        let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+        let mut pass: GpuOceanScenePass = GpuOceanScenePass::default();
+        let fixed_dt: f32 = 1.0 / 60.0;
+        let mut prev_horizon: Option<f32> = None;
+        let mut prev_d_horizon: Option<f32> = None;
+        let mut prev_roll: Option<f32> = None;
+        let mut prev_d_roll: Option<f32> = None;
+        let mut prev_boat_x: Option<f32> = None;
+        let mut prev_d_boat_x: Option<f32> = None;
+        let mut max_d_horizon: f32 = 0.0;
+        let mut max_dd_horizon: f32 = 0.0;
+        let mut max_dd_roll: f32 = 0.0;
+        let mut max_dd_boat_x: f32 = 0.0;
+        for tick in 0..90_usize {
+            if tick == 10 {
+                solver.apply_shake_impulse(14.0, -7.0);
+                solver.apply_stir_impulse(0.55, 0.72, 1.3, -0.5);
+            }
+            let t_sec: f32 = (tick as f32) * fixed_dt;
+            let noise_sign: f32 = if (tick & 1) == 0 { 1.0 } else { -1.0 };
+            let roll_target: f32 = if tick < 30 {
+                0.0
+            } else {
+                0.22 * ((t_sec - 0.5) * 1.4).sin()
+            };
+            let gx: f32 = STANDARD_GRAVITY_MPS2 * roll_target.sin() + noise_sign * 0.03;
+            let gy: f32 = STANDARD_GRAVITY_MPS2 * roll_target.cos() - noise_sign * 0.02;
+            let sample: DeviceMotionSample = DeviceMotionSample::from_gravity(gx, gy, 0.0);
+            solver.apply_device_motion(sample, fixed_dt);
+            solver.step(fixed_dt);
+            snapshots.capture_into(|dst: &mut FluidSimSnapshot| {
+                solver.capture_snapshot_into(dst);
+            });
+            for sub in 0..subframes_per_tick {
+                let alpha: f32 = ((sub + 1) as f32) / (subframes_per_tick as f32);
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.build_gpu_ocean_pass_into(snap, 1280, 720, &mut pass);
+                let hv: f32 = pass.get_horizon_v();
+                let roll_rad: f32 = pass.get_roll_sin().atan2(pass.get_roll_cos());
+                let bx: f32 = pass.get_boat_uv()[0];
+                assert!(hv.is_finite() && roll_rad.is_finite() && bx.is_finite());
+                if let Some(ph) = prev_horizon {
+                    let dh: f32 = hv - ph;
+                    max_d_horizon = max_d_horizon.max(dh.abs());
+                    if let Some(pdh) = prev_d_horizon {
+                        max_dd_horizon = max_dd_horizon.max((dh - pdh).abs());
+                    }
+                    prev_d_horizon = Some(dh);
+                }
+                if let Some(pr) = prev_roll {
+                    let dr: f32 = roll_rad - pr;
+                    if let Some(pdr) = prev_d_roll {
+                        max_dd_roll = max_dd_roll.max((dr - pdr).abs());
+                    }
+                    prev_d_roll = Some(dr);
+                }
+                if let Some(pb) = prev_boat_x {
+                    let db: f32 = bx - pb;
+                    if let Some(pdb) = prev_d_boat_x {
+                        max_dd_boat_x = max_dd_boat_x.max((db - pdb).abs());
+                    }
+                    prev_d_boat_x = Some(db);
+                }
+                prev_horizon = Some(hv);
+                prev_roll = Some(roll_rad);
+                prev_boat_x = Some(bx);
+            }
+        }
+        assert!(
+            max_d_horizon < 0.002,
+            "subframes={subframes_per_tick}: horizon step too large ({max_d_horizon})"
+        );
+        assert!(
+            max_dd_horizon < 0.001,
+            "subframes={subframes_per_tick}: horizon jitter too large ({max_dd_horizon})"
+        );
+        assert!(
+            max_dd_roll < 0.015,
+            "subframes={subframes_per_tick}: roll camera jitter too large ({max_dd_roll})"
+        );
+        assert!(
+            max_dd_boat_x < 0.015,
+            "subframes={subframes_per_tick}: boat X jitter too large ({max_dd_boat_x})"
+        );
+    }
+}

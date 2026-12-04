@@ -1068,12 +1068,16 @@ impl LiquidFluidSolver {
         let dg: f32 =
             ((raw_gx - cur_gx).powi(2) + (raw_gy - cur_gy).powi(2) + (raw_gz - cur_gz).powi(2))
                 .sqrt();
-        let g_blend: f32 = if dg <= 0.16 {
-            0.14
+        let g_blend: f32 = if dg <= FLUID_SENSOR_GRAVITY_DEADZONE_MPS2 {
+            0.0
         } else if dg >= 1.25 {
             1.0
         } else {
-            0.14 + 0.86 * ((dg - 0.16) / (1.25 - 0.16))
+            let base_blend: f32 = 1.0 - (-FLUID_SENSOR_GRAVITY_DAMP_HZ * safe_dt).exp();
+            let ramp: f32 = ((dg - FLUID_SENSOR_GRAVITY_DEADZONE_MPS2)
+                / (1.25 - FLUID_SENSOR_GRAVITY_DEADZONE_MPS2))
+                .clamp(0.0, 1.0);
+            base_blend + (1.0 - base_blend) * ramp
         };
         let gx: f32 = cur_gx + (raw_gx - cur_gx) * g_blend;
         let gy: f32 = cur_gy + (raw_gy - cur_gy) * g_blend;
