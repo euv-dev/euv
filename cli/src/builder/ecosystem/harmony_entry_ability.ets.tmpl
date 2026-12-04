@@ -32,7 +32,7 @@ export default class EntryAbility extends UIAbility {
   private runtimeDeviceType: string = DEFAULT_DEVICE_TYPE;
   private density: number = 3.0;
   private mainWindow: window.Window | null = null;
-  private commandTimer: number = -1;
+  private commandHandlerAttached: boolean = false;
   private motionActive: boolean = false;
   private gravDev: number[] = [0.0, 9.80665, 0.0];
   private linDev: number[] = [0.0, 0.0, 0.0];
@@ -45,7 +45,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     this.runtimeDeviceType = resolveRuntimeDeviceType();
     const defaultDisplay = display.getDefaultDisplaySync();
-    this.density = Math.max(1.0, defaultDisplay.densityPixels || (this.isPcDesktop() ? 2.0 : 3.0));
+    this.density = Math.min(16.0, Math.max(0.25, defaultDisplay.densityPixels || (this.isPcDesktop() ? 2.0 : 3.0)));
     const initW: number = this.isPcDesktop()
       ? Math.min(defaultDisplay.width, Math.round(1440 * this.density))
       : defaultDisplay.width;
@@ -123,17 +123,18 @@ export default class EntryAbility extends UIAbility {
   }
 
   private startHostCommandPump(): void {
-    if (this.commandTimer >= 0) return;
-    this.commandTimer = setInterval(() => {
+    if (this.commandHandlerAttached || this.nativeHandle === 0) return;
+    this.commandHandlerAttached = true;
+    euvNative.euvHarmonySetCommandHandler(() => {
       this.drainHostCommands();
-    }, 32);
+    });
+    this.drainHostCommands();
   }
 
   private stopHostCommandPump(): void {
-    if (this.commandTimer >= 0) {
-      clearInterval(this.commandTimer);
-      this.commandTimer = -1;
-    }
+    if (!this.commandHandlerAttached) return;
+    this.commandHandlerAttached = false;
+    euvNative.euvHarmonySetCommandHandler(null);
   }
 
   private drainHostCommands(): void {

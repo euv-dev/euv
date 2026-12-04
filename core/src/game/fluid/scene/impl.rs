@@ -46,6 +46,7 @@ impl GyroLiquidSceneState {
             last_sim_ms: 0.0,
             last_render_ms: 0.0,
             stats: GyroLiquidStats::default(),
+            resolution_scale: FLUID_DEFAULT_RESOLUTION_SCALE,
         };
         state.refresh_stats();
         state
@@ -393,6 +394,40 @@ impl GyroLiquidGameScene {
             .unwrap_or(false)
     }
 
+    /// Returns the active explicit optical resolution scale multiplier (`1.0` default = lossless 1:1 physical pixels).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Liquid game scene handle.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active resolution scale multiplier in `[FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE]`.
+    #[must_use]
+    pub fn resolution_scale(&self) -> f32 {
+        self.get_inner()
+            .try_borrow()
+            .map(|state_guard: Ref<'_, GyroLiquidSceneState>| state_guard.get_resolution_scale())
+            .unwrap_or(FLUID_DEFAULT_RESOLUTION_SCALE)
+    }
+
+    /// Configures an explicit user optical resolution scale multiplier (`1.0` = lossless native 1:1 physical pixels).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Liquid game scene handle.
+    /// - `f32` - Desired quality scale multiplier clamped to `[FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE]`.
+    pub fn set_resolution_scale(&self, scale: f32) {
+        let safe_scale: f32 = if scale.is_finite() && scale > 0.0 {
+            scale.clamp(FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE)
+        } else {
+            FLUID_DEFAULT_RESOLUTION_SCALE
+        };
+        if let Ok(mut state_guard) = self.get_inner().try_borrow_mut() {
+            state_guard.set_resolution_scale(safe_scale);
+        }
+    }
+
     /// Renders the interpolated liquid scene directly into the internal `RenderBufferPool` for offscreen inspection or custom blitting.
     ///
     /// # Arguments
@@ -557,9 +592,14 @@ impl GameScene for GyroLiquidGameScene {
         let bounds: Rect = ctx.bounds;
         let vp_w: f32 = bounds.get_width().max(64.0);
         let vp_h: f32 = bounds.get_height().max(64.0);
-        let dpr: f32 = ctx.scale_factor().clamp(1.0, 3.0);
-        let target_phys_w: u32 = (vp_w * dpr).round().max(64.0) as u32;
-        let target_phys_h: u32 = (vp_h * dpr).round().max(64.0) as u32;
+        let dpr: f32 = clamp_viewport_scale(ctx.scale_factor());
+        let raw_phys_w: u32 = compute_lossless_physical_dim(f64::from(vp_w), dpr);
+        let raw_phys_h: u32 = compute_lossless_physical_dim(f64::from(vp_h), dpr);
+        let res_scale: f32 = node_style.get_resolution_scale();
+        let (target_phys_w, target_phys_h): (u32, u32) =
+            LiquidOpticalRenderer::resolve_render_dimensions_with_scale(
+                raw_phys_w, raw_phys_h, res_scale,
+            );
         node_style.set_last_viewport_bounds(bounds);
         if node_style
             .get_mut_solver()
@@ -576,27 +616,44 @@ impl GameScene for GyroLiquidGameScene {
         node_style.set_frame_fence(next_fence);
         #[cfg(not(target_arch = "wasm32"))]
         let t0: Instant = Instant::now();
-        let lease_opt: Option<PooledFrameLease> = {
-            let GyroLiquidSceneState {
-                snapshots,
-                renderer,
-                frame_pool,
-                ..
-            } = &mut *node_style;
-            let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
-            renderer.render_snapshot_into_pool(
-                snap,
-                target_phys_w,
-                target_phys_h,
-                frame_pool,
-                next_fence,
-            )
-        };
-        if let Some(lease) = lease_opt {
+        if ctx.is_direct_gpu_active() {
+            let ocean_pass: GpuOceanScenePass = {
+                let GyroLiquidSceneState {
+                    snapshots,
+                    renderer,
+                    ..
+                } = &mut *node_style;
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.build_gpu_ocean_pass(snap, target_phys_w, target_phys_h)
+            };
             let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
-            ctx.blit_pooled_frame(dst_rect, &lease);
-            lease.submit_in_flight();
-            let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+            ctx.submit_gpu_scene_pass(
+                dst_rect,
+                DirectGpuScenePass::OceanFluid(Box::new(ocean_pass)),
+            );
+        } else {
+            let lease_opt: Option<PooledFrameLease> = {
+                let GyroLiquidSceneState {
+                    snapshots,
+                    renderer,
+                    frame_pool,
+                    ..
+                } = &mut *node_style;
+                let snap: &FluidSimSnapshot = snapshots.sample_cached(alpha);
+                renderer.render_snapshot_into_pool(
+                    snap,
+                    target_phys_w,
+                    target_phys_h,
+                    frame_pool,
+                    next_fence,
+                )
+            };
+            if let Some(lease) = lease_opt {
+                let dst_rect: Rect = Rect::new(0.0, 0.0, vp_w, vp_h);
+                ctx.blit_pooled_frame(dst_rect, &lease);
+                lease.submit_in_flight();
+                let _: usize = node_style.get_frame_pool().retire_fence(next_fence);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

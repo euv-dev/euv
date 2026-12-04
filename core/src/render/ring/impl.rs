@@ -598,4 +598,18 @@ impl GpuResourceRing {
     pub fn drain_texture_uploads(&mut self) -> Vec<GpuTextureUploadRect> {
         take(self.get_mut_pending_texture_uploads())
     }
+
+    /// Synchronizes retired ring slots and deferred reclamations against the real hardware GPU completion fence (`completed_gpu_fence()`).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of deferred GPU resources reclaimed.
+    pub fn sync_hardware_completed_fence(&mut self) -> usize {
+        let hw_completed: u64 = completed_gpu_fence();
+        if hw_completed > self.get_completed_fence_id() {
+            self.complete_fence(hw_completed)
+        } else {
+            0
+        }
+    }
 }

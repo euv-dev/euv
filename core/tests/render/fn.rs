@@ -2828,8 +2828,9 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
             DamageRegion::full(),
         )
         .unwrap();
-    assert_eq!(fallback_stats.get_active_mode(), RenderMode::Software);
-    assert_eq!(hw_renderer.get_cpu_fallback_frames(), 1);
+    assert_eq!(fallback_stats.get_active_mode(), RenderMode::Hardware);
+    assert!(fallback_stats.get_gpu_direct_draw());
+    assert_eq!(hw_renderer.get_cpu_fallback_frames(), 0);
     assert!(
         hw_renderer
             .get_fallback_policy()

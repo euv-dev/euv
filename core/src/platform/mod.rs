@@ -13,6 +13,7 @@ mod macos;
 mod miniapp;
 mod quickapp;
 mod terminal;
+pub mod viewport;
 mod wearable;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -32,7 +33,8 @@ pub use web::*;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 pub use {
-    backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*, wearable::*,
+    backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*,
+    viewport::*, wearable::*,
 };
 
 use super::*;

@@ -133,6 +133,13 @@ pub enum DrawCommand {
         /// Multiplicative tint color (`COLOR_WHITE` for untinted).
         tint: Color,
     },
+    /// Composites the hardware GPU offscreen scene render target (`external_tex`) directly into `rect`.
+    ExternalSurface {
+        /// Destination bounds in logical pixels.
+        rect: Rect,
+        /// Corner radii mask in logical pixels.
+        radius: CornerRadius,
+    },
     /// Pushes an axis-aligned clip rectangle onto the clip stack.
     PushClip(Rect),
     /// Pushes a rounded-rectangle clip mask onto the clip stack, balanced by `PopClip`.
@@ -282,6 +289,13 @@ pub(crate) enum CachedDrawCommand {
         src_rect: Rect,
         /// Multiplicative tint color.
         tint: Color,
+    },
+    /// Composites the hardware GPU offscreen scene render target (`external_tex`) directly into `rect`.
+    ExternalSurface {
+        /// Destination bounds in logical pixels.
+        rect: Rect,
+        /// Corner radii mask in logical pixels.
+        radius: CornerRadius,
     },
     /// Pushes an axis-aligned clip rectangle onto the clip stack.
     PushClip(Rect),

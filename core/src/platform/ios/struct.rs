@@ -12,6 +12,16 @@ pub(crate) struct CaFrameRateRange {
     pub(crate) preferred: f32,
 }
 
+/// CoreGraphics `CGSize` 2D extent ABI struct passed to `CAMetalLayer.setDrawableSize:`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IosCgSize {
+    /// Physical surface width in pixels.
+    pub(crate) width: f64,
+    /// Physical surface height in pixels.
+    pub(crate) height: f64,
+}
+
 /// Native iOS / iPadOS UIKit window record supporting iPhone safe areas and iPadOS Stage Manager multi-window.
 #[derive(Clone, Data, Debug)]
 pub struct IosWindowRecord {
@@ -101,6 +111,11 @@ pub struct IosPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) cached_color_space: usize,
+    /// Shared hardware Apple Metal GPU driver used for direct `CAMetalLayer` presentation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) metal_driver: Option<Arc<Mutex<NativeGpuDriver>>>,
     /// Live `CADisplayLink`, Metal `presentedTime`, upload strategy, and failover telemetry.
     #[get(type(copy))]
     pub(crate) present_telemetry: IosPresentTelemetry,

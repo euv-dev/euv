@@ -30,7 +30,7 @@ pub extern "C" fn euv_watchos_create(
     let w: u32 = logical_w.max(120);
     let h: u32 = logical_h.max(120);
     let dpr: f32 = if scale.is_finite() && scale > 0.0 {
-        scale.clamp(1.0, 3.0)
+        scale.clamp(0.25, 16.0)
     } else {
         2.0
     };
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn euv_watchos_resize(
     let w: u32 = logical_w.max(120);
     let h: u32 = logical_h.max(120);
     let dpr: f32 = if scale.is_finite() && scale > 0.0 {
-        scale.clamp(1.0, 3.0)
+        scale.clamp(0.25, 16.0)
     } else {
         host.scale
     };

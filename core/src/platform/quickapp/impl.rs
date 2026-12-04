@@ -243,7 +243,44 @@ impl QuickAppPlatform {
             route_stack: vec![QUICKAPP_DEFAULT_ROUTE.to_string()],
             clipboard: None,
             pump_paused: false,
+            capture_last_frame: false,
         }
+    }
+
+    /// Enables or disables retaining a cloned snapshot of the last presented framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - QuickApp platform value.
+    /// - `bool` - `true` to capture snapshots on each present; `false` for zero-clone production mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated QuickApp platform backend.
+    #[must_use]
+    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
+        self.set_capture_last_frame(enabled);
+        self
+    }
+
+    /// Returns the last presented framebuffer snapshot for `id` when `capture_last_frame` is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - QuickApp platform reference.
+    /// - `WindowId` - Canvas window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Framebuffer>` - Cloned framebuffer reference when capture is enabled and `id` exists.
+    #[must_use]
+    pub fn last_framebuffer(&self, id: WindowId) -> Option<&Framebuffer> {
+        if !self.get_capture_last_frame() {
+            return None;
+        }
+        self.get_windows()
+            .get(&id)
+            .map(QuickAppWindowRecord::get_last_frame)
     }
 
     /// Returns the primary QuickApp canvas `WindowId`, if created.
@@ -345,32 +382,31 @@ impl QuickAppPlatform {
     /// - `f32` - Updated screen density scale factor.
     pub fn handle_resize(&mut self, width_px: u32, height_px: u32, density: f32) {
         let wid: WindowId = self.primary_window_id().unwrap_or(WindowId::new(1));
-        let delta_val: f32 = if density.is_finite() {
-            density.clamp(0.75, 4.5)
-        } else {
-            1.0
-        };
+        let delta_val: f32 = clamp_viewport_scale(density);
+        let pw: u32 = width_px.max(1);
+        let ph: u32 = height_px.max(1);
         self.get_mut_device_metrics()
-            .set_screen_width_px(width_px.max(1))
-            .set_screen_height_px(height_px.max(1))
+            .set_screen_width_px(pw)
+            .set_screen_height_px(ph)
             .set_screen_density(delta_val);
-        let metrics: QuickAppDeviceMetrics = self.get_device_metrics();
-        let lw: u32 = metrics.logical_width();
-        let lh: u32 = metrics.logical_height();
+        let exact_lw: f32 = ((pw as f32) / delta_val).max(1.0);
+        let exact_lh: f32 = ((ph as f32) / delta_val).max(1.0);
+        let lw: u32 = exact_lw.round().max(1.0) as u32;
+        let lh: u32 = exact_lh.round().max(1.0) as u32;
         for rec in self.get_mut_windows().values_mut() {
             rec.get_mut_state()
-                .set_logical_width(lw as f32)
-                .set_logical_height(lh as f32)
-                .set_physical_width(width_px.max(1))
-                .set_physical_height(height_px.max(1))
+                .set_logical_width(exact_lw)
+                .set_logical_height(exact_lh)
+                .set_physical_width(pw)
+                .set_physical_height(ph)
                 .set_scale_factor(delta_val);
         }
         self.get_mut_pending_events()
             .push(WindowEvent::Resized(wid, lw, lh, delta_val));
         self.get_mut_pending_events()
             .push(WindowEvent::System(SystemEvent::Resize {
-                width: lw as f32,
-                height: lh as f32,
+                width: exact_lw,
+                height: exact_lh,
                 scale_factor: delta_val,
             }));
     }
@@ -584,10 +620,7 @@ impl PlatformBackend for QuickAppPlatform {
             config: qa_cfg,
             state,
             canvas_id: id.get_value() as u32,
-            last_frame: Framebuffer::allocate(
-                state.get_physical_width(),
-                state.get_physical_height(),
-            ),
+            last_frame: Framebuffer::allocate(1, 1),
             present_count: 0,
         };
         self.get_mut_windows().insert(id, record);
@@ -685,11 +718,14 @@ impl PlatformBackend for QuickAppPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
         let rec: &mut QuickAppWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        rec.set_last_frame(framebuffer.clone());
+        if capture {
+            rec.set_last_frame(framebuffer.clone());
+        }
         rec.set_present_count(rec.get_present_count().wrapping_add(1));
         self.get_mut_outbound_commands()
             .push(QuickAppHostCommand::PresentCanvas {

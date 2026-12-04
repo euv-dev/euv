@@ -1645,6 +1645,31 @@ impl Camera3D {
         }
     }
 
+    /// Computes the aspect-aware vertical field of view in radians, clamping horizontal half-tangent on ultrawide viewports to prevent edge fisheye stretching.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Base vertical field of view in degrees.
+    /// - `f32` - Viewport aspect ratio `width / height`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective vertical field of view in radians.
+    #[must_use]
+    pub fn effective_vertical_fov_rad(base_fov_deg: f32, aspect: f32) -> f32 {
+        let base_rad: f32 = base_fov_deg.clamp(15.0, 115.0).to_radians();
+        let safe_aspect: f32 = aspect.max(0.1);
+        let base_tan_half_v: f32 = (base_rad * 0.5).tan();
+        let min_tan_half_v: f32 = (42.0_f32.to_radians() * 0.5).tan().min(base_tan_half_v);
+        let max_tan_half_h: f32 = 1.65;
+        let effective_tan_half_v: f32 = if base_tan_half_v * safe_aspect > max_tan_half_h {
+            (max_tan_half_h / safe_aspect).max(min_tan_half_v)
+        } else {
+            base_tan_half_v
+        };
+        2.0 * effective_tan_half_v.atan()
+    }
+
     /// Computes the combined `projection * view` matrix for viewport `aspect`.
     ///
     /// # Arguments
@@ -1659,12 +1684,1161 @@ impl Camera3D {
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let pos: Vec3 = self.get_position();
         let view: Mat4 = Mat4::look_at(pos, pos.add(self.forward()), Vec3::new(0.0, 1.0, 0.0));
+        let eff_fov_rad: f32 = Self::effective_vertical_fov_rad(self.get_fov_deg(), aspect);
         let proj: Mat4 = Mat4::perspective(
-            self.get_fov_deg().to_radians(),
+            eff_fov_rad,
             aspect.max(0.1),
             self.get_near().max(0.05),
             self.get_far().max(10.0),
         );
         proj.mul(view)
+    }
+}
+
+/// Coordinate-space conversions and array helpers for `Vec3`.
+impl Vec3 {
+    /// Constructs a `Vec3` from a `[f32; 3]` array.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 3]` - Array `[x, y, z]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed 3D vector.
+    #[must_use]
+    pub const fn from_array(values: [f32; 3]) -> Self {
+        Self {
+            x: values[0],
+            y: values[1],
+            z: values[2],
+        }
+    }
+
+    /// Packs this vector into `[x, y, z]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source vector reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 3]` - Component array `[x, y, z]`.
+    #[must_use]
+    pub fn to_array(&self) -> [f32; 3] {
+        [self.get_x(), self.get_y(), self.get_z()]
+    }
+
+    /// Converts a Blender Z-up right-handed vector `(X right, Y forward, Z up)` into Engine/glTF Y-up `(X right, Y up, -Z forward)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Vector in Blender Z-up space.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent vector in Engine Y-up space.
+    #[must_use]
+    pub fn blender_z_up_to_y_up(self) -> Self {
+        Self::new(self.get_x(), self.get_z(), -self.get_y())
+    }
+
+    /// Converts an Engine/glTF Y-up right-handed vector `(X right, Y up, -Z forward)` into Blender Z-up `(X right, Y forward, Z up)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Vector in Engine Y-up space.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent vector in Blender Z-up space.
+    #[must_use]
+    pub fn y_up_to_blender_z_up(self) -> Self {
+        Self::new(self.get_x(), -self.get_z(), self.get_y())
+    }
+}
+
+/// Arithmetic and interpolation helpers for `Vec2`.
+impl Vec2 {
+    /// Returns the zero 2D vector `(0.0, 0.0)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero `Vec2`.
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self { x: 0.0, y: 0.0 }
+    }
+
+    /// Creates a `Vec2` with both components set to `scalar`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Component value.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Uniform 2D vector.
+    #[must_use]
+    pub const fn splat(scalar: f32) -> Self {
+        Self {
+            x: scalar,
+            y: scalar,
+        }
+    }
+
+    /// Constructs a `Vec2` from `[x, y]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 2]` - Component array.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed `Vec2`.
+    #[must_use]
+    pub const fn from_array(values: [f32; 2]) -> Self {
+        Self {
+            x: values[0],
+            y: values[1],
+        }
+    }
+
+    /// Converts this `Vec2` into `[x, y]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Vector reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 2]` - Component array.
+    #[must_use]
+    pub fn to_array(&self) -> [f32; 2] {
+        [self.get_x(), self.get_y()]
+    }
+
+    /// Computes component-wise dot product `self · rhs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Left vector.
+    /// - `Self` - Right vector.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Scalar dot product.
+    #[must_use]
+    pub fn dot(self, rhs: Self) -> f32 {
+        self.get_x()
+            .mul_add(rhs.get_x(), self.get_y() * rhs.get_y())
+    }
+
+    /// Linearly interpolates between `self` and `other` by `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Start vector.
+    /// - `Self` - End vector.
+    /// - `f32` - Interpolation factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interpolated vector.
+    #[must_use]
+    pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        Self::new(
+            (other.get_x() - self.get_x()).mul_add(alpha, self.get_x()),
+            (other.get_y() - self.get_y()).mul_add(alpha, self.get_y()),
+        )
+    }
+}
+
+/// Arithmetic and conversion helpers for `Vec4`.
+impl Vec4 {
+    /// Returns the zero 4D vector `(0, 0, 0, 0)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Zero `Vec4`.
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        }
+    }
+
+    /// Constructs a `Vec4` from `[x, y, z, w]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Component array.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed `Vec4`.
+    #[must_use]
+    pub const fn from_array(values: [f32; 4]) -> Self {
+        Self {
+            x: values[0],
+            y: values[1],
+            z: values[2],
+            w: values[3],
+        }
+    }
+
+    /// Converts this `Vec4` into `[x, y, z, w]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Vector reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 4]` - Component array.
+    #[must_use]
+    pub fn to_array(&self) -> [f32; 4] {
+        [self.get_x(), self.get_y(), self.get_z(), self.get_w()]
+    }
+
+    /// Extracts the leading three components `(x, y, z)` as a `Vec3`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Vector reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Three-component vector.
+    #[must_use]
+    pub fn xyz(&self) -> Vec3 {
+        Vec3::new(self.get_x(), self.get_y(), self.get_z())
+    }
+
+    /// Linearly interpolates between `self` and `other` by `alpha`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Start vector.
+    /// - `Self` - End vector.
+    /// - `f32` - Interpolation factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interpolated vector.
+    #[must_use]
+    pub fn lerp(self, other: Self, alpha: f32) -> Self {
+        Self::new(
+            (other.get_x() - self.get_x()).mul_add(alpha, self.get_x()),
+            (other.get_y() - self.get_y()).mul_add(alpha, self.get_y()),
+            (other.get_z() - self.get_z()).mul_add(alpha, self.get_z()),
+            (other.get_w() - self.get_w()).mul_add(alpha, self.get_w()),
+        )
+    }
+}
+
+/// Default identity quaternion for `Quat`.
+impl Default for Quat {
+    /// Returns the identity rotation quaternion `(0, 0, 0, 1)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Identity quaternion.
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
+/// Hamilton quaternion algebra, Euler/matrix conversions, SLERP/NLERP, and Blender basis conversion for `Quat`.
+impl Quat {
+    /// Returns the identity quaternion `(0, 0, 0, 1)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Identity quaternion.
+    #[must_use]
+    pub const fn identity() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 1.0,
+        }
+    }
+
+    /// Constructs a quaternion from raw `(x, y, z, w)` components.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Imaginary X component.
+    /// - `f32` - Imaginary Y component.
+    /// - `f32` - Imaginary Z component.
+    /// - `f32` - Real W component.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed quaternion.
+    #[must_use]
+    pub const fn from_xyzw(x: f32, y: f32, z: f32, w: f32) -> Self {
+        Self { x, y, z, w }
+    }
+
+    /// Constructs a quaternion from glTF `[x, y, z, w]` ordering.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 4]` - Array `[x, y, z, w]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed quaternion.
+    #[must_use]
+    pub const fn from_array(values: [f32; 4]) -> Self {
+        Self {
+            x: values[0],
+            y: values[1],
+            z: values[2],
+            w: values[3],
+        }
+    }
+
+    /// Packs this quaternion into glTF `[x, y, z, w]` ordering.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Quaternion reference.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 4]` - Component array `[x, y, z, w]`.
+    #[must_use]
+    pub fn to_array(&self) -> [f32; 4] {
+        [self.get_x(), self.get_y(), self.get_z(), self.get_w()]
+    }
+
+    /// Computes the 4D dot product between two quaternions.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Left quaternion.
+    /// - `Self` - Right quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Dot product scalar.
+    #[must_use]
+    pub fn dot(self, rhs: Self) -> f32 {
+        self.get_x() * rhs.get_x()
+            + self.get_y() * rhs.get_y()
+            + self.get_z() * rhs.get_z()
+            + self.get_w() * rhs.get_w()
+    }
+
+    /// Returns the unit-length normalized quaternion (or identity when degenerate).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized unit quaternion.
+    #[must_use]
+    pub fn normalize(self) -> Self {
+        let len_sq: f32 = self.dot(self);
+        if len_sq > 1e-12 {
+            let inv: f32 = 1.0 / len_sq.sqrt();
+            Self::from_xyzw(
+                self.get_x() * inv,
+                self.get_y() * inv,
+                self.get_z() * inv,
+                self.get_w() * inv,
+            )
+        } else {
+            Self::identity()
+        }
+    }
+
+    /// Returns the quaternion conjugate `(-x, -y, -z, w)` (inverse for unit quaternions).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Conjugated quaternion.
+    #[must_use]
+    pub fn conjugate(self) -> Self {
+        Self::from_xyzw(-self.get_x(), -self.get_y(), -self.get_z(), self.get_w())
+    }
+
+    /// Composes two rotations via Hamilton multiplication `self * rhs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Outer rotation quaternion.
+    /// - `Self` - Inner rotation quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Product quaternion.
+    #[must_use]
+    pub fn mul_quat(self, rhs: Self) -> Self {
+        let ax: f32 = self.get_x();
+        let ay: f32 = self.get_y();
+        let az: f32 = self.get_z();
+        let aw: f32 = self.get_w();
+        let bx: f32 = rhs.get_x();
+        let by: f32 = rhs.get_y();
+        let bz: f32 = rhs.get_z();
+        let bw: f32 = rhs.get_w();
+        Self::from_xyzw(
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz,
+        )
+    }
+
+    /// Rotates a 3D vector by this unit quaternion (`q * v * q^-1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Unit rotation quaternion.
+    /// - `Vec3` - Input 3D vector.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Rotated 3D vector.
+    #[must_use]
+    pub fn rotate_vec3(self, vec_val: Vec3) -> Vec3 {
+        let qv: Vec3 = Vec3::new(self.get_x(), self.get_y(), self.get_z());
+        let uv: Vec3 = qv.cross(vec_val);
+        let uuv: Vec3 = qv.cross(uv);
+        vec_val
+            .add(uv.scale(2.0 * self.get_w()))
+            .add(uuv.scale(2.0))
+    }
+
+    /// Builds a unit quaternion rotating by `angle_rad` around `axis`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Rotation axis (normalized internally).
+    /// - `f32` - Right-handed rotation angle in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unit axis-angle quaternion.
+    #[must_use]
+    pub fn from_axis_angle(axis: Vec3, angle_rad: f32) -> Self {
+        let unit: Vec3 = axis.normalize();
+        let half: f32 = angle_rad * 0.5;
+        let sin_h: f32 = half.sin();
+        let cos_h: f32 = half.cos();
+        Self::from_xyzw(
+            unit.get_x() * sin_h,
+            unit.get_y() * sin_h,
+            unit.get_z() * sin_h,
+            cos_h,
+        )
+        .normalize()
+    }
+
+    /// Builds a unit quaternion from Euler angles `rotate_y(yaw) * rotate_x(pitch) * rotate_z(roll)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Y-axis yaw in radians.
+    /// - `f32` - X-axis pitch in radians.
+    /// - `f32` - Z-axis roll in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unit rotation quaternion matching `Mat4::from_trs_euler`.
+    #[must_use]
+    pub fn from_euler_yxz(yaw_rad: f32, pitch_rad: f32, roll_rad: f32) -> Self {
+        let qy: Self = Self::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), yaw_rad);
+        let qx: Self = Self::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), pitch_rad);
+        let qz: Self = Self::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll_rad);
+        qy.mul_quat(qx).mul_quat(qz).normalize()
+    }
+
+    /// Extracts a unit quaternion from an orthonormal 3x3 rotation basis `[col0, col1, col2]` using Shepperd's method.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - First basis column (X axis).
+    /// - `Vec3` - Second basis column (Y axis).
+    /// - `Vec3` - Third basis column (Z axis).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent unit quaternion.
+    #[must_use]
+    pub fn from_mat3(col0: Vec3, col1: Vec3, col2: Vec3) -> Self {
+        let m00: f32 = col0.get_x();
+        let m10: f32 = col0.get_y();
+        let m20: f32 = col0.get_z();
+        let m01: f32 = col1.get_x();
+        let m11: f32 = col1.get_y();
+        let m21: f32 = col1.get_z();
+        let m02: f32 = col2.get_x();
+        let m12: f32 = col2.get_y();
+        let m22: f32 = col2.get_z();
+        let trace: f32 = m00 + m11 + m22;
+        if trace > 0.0 {
+            let s: f32 = (trace + 1.0).sqrt() * 2.0;
+            Self::from_xyzw((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s).normalize()
+        } else if m00 > m11 && m00 > m22 {
+            let s: f32 = (1.0 + m00 - m11 - m22).max(1e-12).sqrt() * 2.0;
+            Self::from_xyzw(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s).normalize()
+        } else if m11 > m22 {
+            let s: f32 = (1.0 + m11 - m00 - m22).max(1e-12).sqrt() * 2.0;
+            Self::from_xyzw((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s).normalize()
+        } else {
+            let s: f32 = (1.0 + m22 - m00 - m11).max(1e-12).sqrt() * 2.0;
+            Self::from_xyzw((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s).normalize()
+        }
+    }
+
+    /// Converts this unit quaternion to a column-major 4x4 rotation matrix.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Unit rotation quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Equivalent 4x4 rotation matrix.
+    #[must_use]
+    pub fn to_mat4(self) -> Mat4 {
+        let q: Self = self.normalize();
+        let x: f32 = q.get_x();
+        let y: f32 = q.get_y();
+        let z: f32 = q.get_z();
+        let w: f32 = q.get_w();
+        let xx: f32 = x * x;
+        let yy: f32 = y * y;
+        let zz: f32 = z * z;
+        let xy: f32 = x * y;
+        let xz: f32 = x * z;
+        let yz: f32 = y * z;
+        let wx: f32 = w * x;
+        let wy: f32 = w * y;
+        let wz: f32 = w * z;
+        Mat4 {
+            elements: [
+                1.0 - 2.0 * (yy + zz),
+                2.0 * (xy + wz),
+                2.0 * (xz - wy),
+                0.0,
+                2.0 * (xy - wz),
+                1.0 - 2.0 * (xx + zz),
+                2.0 * (yz + wx),
+                0.0,
+                2.0 * (xz + wy),
+                2.0 * (yz - wx),
+                1.0 - 2.0 * (xx + yy),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ],
+        }
+    }
+
+    /// Normalized shortest-arc linear interpolation (NLERP) between `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Start unit quaternion.
+    /// - `Self` - End unit quaternion.
+    /// - `f32` - Interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized interpolated quaternion.
+    #[must_use]
+    pub fn nlerp(self, other: Self, alpha: f32) -> Self {
+        let t: f32 = alpha.clamp(0.0, 1.0);
+        let sign: f32 = if self.dot(other) < 0.0 { -1.0 } else { 1.0 };
+        let inv_t: f32 = 1.0 - t;
+        Self::from_xyzw(
+            self.get_x() * inv_t + other.get_x() * sign * t,
+            self.get_y() * inv_t + other.get_y() * sign * t,
+            self.get_z() * inv_t + other.get_z() * sign * t,
+            self.get_w() * inv_t + other.get_w() * sign * t,
+        )
+        .normalize()
+    }
+
+    /// Shortest-arc spherical linear interpolation (SLERP) between `self` and `other`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Start unit quaternion.
+    /// - `Self` - End unit quaternion.
+    /// - `f32` - Interpolation factor in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constant-angular-velocity interpolated unit quaternion.
+    #[must_use]
+    pub fn slerp(self, other: Self, alpha: f32) -> Self {
+        let t: f32 = alpha.clamp(0.0, 1.0);
+        let mut dot_val: f32 = self.dot(other);
+        let mut target: Self = other;
+        if dot_val < 0.0 {
+            dot_val = -dot_val;
+            target = Self::from_xyzw(
+                -other.get_x(),
+                -other.get_y(),
+                -other.get_z(),
+                -other.get_w(),
+            );
+        }
+        if dot_val > 0.9995 {
+            return self.nlerp(target, t);
+        }
+        let theta: f32 = dot_val.clamp(-1.0, 1.0).acos();
+        let sin_theta: f32 = theta.sin().max(1e-6);
+        let w0: f32 = ((1.0 - t) * theta).sin() / sin_theta;
+        let w1: f32 = (t * theta).sin() / sin_theta;
+        Self::from_xyzw(
+            self.get_x() * w0 + target.get_x() * w1,
+            self.get_y() * w0 + target.get_y() * w1,
+            self.get_z() * w0 + target.get_z() * w1,
+            self.get_w() * w0 + target.get_w() * w1,
+        )
+        .normalize()
+    }
+
+    /// Converts a Blender Z-up quaternion `(x, y, z, w)` into Engine/glTF Y-up space via basis conjugation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Quaternion in Blender Z-up space.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent unit quaternion in Engine Y-up space.
+    #[must_use]
+    pub fn blender_z_up_to_y_up(self) -> Self {
+        Self::from_xyzw(self.get_x(), self.get_z(), -self.get_y(), self.get_w()).normalize()
+    }
+
+    /// Converts an Engine/glTF Y-up quaternion into Blender Z-up space via basis conjugation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Quaternion in Engine Y-up space.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Equivalent unit quaternion in Blender Z-up space.
+    #[must_use]
+    pub fn y_up_to_blender_z_up(self) -> Self {
+        Self::from_xyzw(self.get_x(), -self.get_z(), self.get_y(), self.get_w()).normalize()
+    }
+}
+
+/// Default identity dual quaternion for `DualQuat`.
+impl Default for DualQuat {
+    /// Returns the identity rigid dual quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Identity `DualQuat`.
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
+/// Rigid-body dual-quaternion algebra and hemisphere-aligned blending for `DualQuat`.
+impl DualQuat {
+    /// Returns the identity dual quaternion (no rotation, zero translation).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Identity `DualQuat`.
+    #[must_use]
+    pub const fn identity() -> Self {
+        Self {
+            real: Quat::identity(),
+            dual: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+        }
+    }
+
+    /// Builds a unit dual quaternion from rotation `rotation` and translation `translation`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Quat` - Unit rotation quaternion.
+    /// - `Vec3` - Translation vector.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Unit rigid dual quaternion.
+    #[must_use]
+    pub fn from_rotation_translation(rotation: Quat, translation: Vec3) -> Self {
+        let real: Quat = rotation.normalize();
+        let t_quat: Quat = Quat::from_xyzw(
+            translation.get_x(),
+            translation.get_y(),
+            translation.get_z(),
+            0.0,
+        );
+        let prod: Quat = t_quat.mul_quat(real);
+        let dual: Quat = Quat::from_xyzw(
+            prod.get_x() * 0.5,
+            prod.get_y() * 0.5,
+            prod.get_z() * 0.5,
+            prod.get_w() * 0.5,
+        );
+        Self { real, dual }
+    }
+
+    /// Normalizes this dual quaternion so `|real| == 1` and `real · dual == 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Input dual quaternion.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized unit dual quaternion.
+    #[must_use]
+    pub fn normalize(self) -> Self {
+        let r: Quat = self.get_real();
+        let d: Quat = self.get_dual();
+        let norm_sq: f32 = r.dot(r);
+        if norm_sq <= 1e-12 {
+            return Self::identity();
+        }
+        let inv_norm: f32 = 1.0 / norm_sq.sqrt();
+        let real_unit: Quat = Quat::from_xyzw(
+            r.get_x() * inv_norm,
+            r.get_y() * inv_norm,
+            r.get_z() * inv_norm,
+            r.get_w() * inv_norm,
+        );
+        let dual_scaled: Quat = Quat::from_xyzw(
+            d.get_x() * inv_norm,
+            d.get_y() * inv_norm,
+            d.get_z() * inv_norm,
+            d.get_w() * inv_norm,
+        );
+        let proj: f32 = real_unit.dot(dual_scaled);
+        let dual_ortho: Quat = Quat::from_xyzw(
+            dual_scaled.get_x() - real_unit.get_x() * proj,
+            dual_scaled.get_y() - real_unit.get_y() * proj,
+            dual_scaled.get_z() - real_unit.get_z() * proj,
+            dual_scaled.get_w() - real_unit.get_w() * proj,
+        );
+        Self {
+            real: real_unit,
+            dual: dual_ortho,
+        }
+    }
+
+    /// Extracts the rigid translation vector `2 * dual * conjugate(real)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Unit dual quaternion reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Extracted translation vector.
+    #[must_use]
+    pub fn translation(&self) -> Vec3 {
+        let prod: Quat = self.get_dual().mul_quat(self.get_real().conjugate());
+        Vec3::new(prod.get_x() * 2.0, prod.get_y() * 2.0, prod.get_z() * 2.0)
+    }
+
+    /// Blends up to arbitrary weighted dual quaternions with shortest-hemisphere sign alignment (DLB).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Self]` - Influencing bone dual quaternions.
+    /// - `&[f32]` - Corresponding skinning weights.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized blended dual quaternion.
+    #[must_use]
+    pub fn blend_weighted(duals: &[Self], weights: &[f32]) -> Self {
+        let count: usize = duals.len().min(weights.len());
+        if count == 0 {
+            return Self::identity();
+        }
+        let mut pivot: Option<Quat> = None;
+        let mut sum_rx: f32 = 0.0;
+        let mut sum_ry: f32 = 0.0;
+        let mut sum_rz: f32 = 0.0;
+        let mut sum_rw: f32 = 0.0;
+        let mut sum_dx: f32 = 0.0;
+        let mut sum_dy: f32 = 0.0;
+        let mut sum_dz: f32 = 0.0;
+        let mut sum_dw: f32 = 0.0;
+        for idx in 0..count {
+            let weight: f32 = weights[idx];
+            if weight.abs() <= 1e-6 {
+                continue;
+            }
+            let r: Quat = duals[idx].get_real();
+            let d: Quat = duals[idx].get_dual();
+            let sign: f32 = match pivot {
+                Some(ref_q) => {
+                    if ref_q.dot(r) < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                }
+                None => {
+                    pivot = Some(r);
+                    1.0
+                }
+            };
+            let sw: f32 = weight * sign;
+            sum_rx += r.get_x() * sw;
+            sum_ry += r.get_y() * sw;
+            sum_rz += r.get_z() * sw;
+            sum_rw += r.get_w() * sw;
+            sum_dx += d.get_x() * sw;
+            sum_dy += d.get_y() * sw;
+            sum_dz += d.get_z() * sw;
+            sum_dw += d.get_w() * sw;
+        }
+        Self {
+            real: Quat::from_xyzw(sum_rx, sum_ry, sum_rz, sum_rw),
+            dual: Quat::from_xyzw(sum_dx, sum_dy, sum_dz, sum_dw),
+        }
+        .normalize()
+    }
+
+    /// Transforms a 3D point by this unit dual quaternion.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Unit dual quaternion.
+    /// - `Vec3` - Input 3D position.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Transformed 3D position.
+    #[must_use]
+    pub fn transform_point(self, point: Vec3) -> Vec3 {
+        self.get_real().rotate_vec3(point).add(self.translation())
+    }
+
+    /// Transforms a 3D direction/normal vector by the rotational component of this dual quaternion.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Unit dual quaternion.
+    /// - `Vec3` - Input 3D direction or normal.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Rotated 3D vector.
+    #[must_use]
+    pub fn transform_vector(self, vector: Vec3) -> Vec3 {
+        self.get_real().rotate_vec3(vector)
+    }
+}
+
+/// Extended quaternion TRS, orthographic projection, full 4x4 inversion, decomposition, and Blender basis conversions for `Mat4`.
+impl Mat4 {
+    /// Constructs a column-major `Mat4` directly from 16 elements.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 16]` - Column-major elements.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed 4x4 matrix.
+    #[must_use]
+    pub const fn from_cols_array(elements: [f32; 16]) -> Self {
+        Self { elements }
+    }
+
+    /// Returns the matrix transpose `M^T`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source matrix.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Transposed matrix.
+    #[must_use]
+    pub fn transpose(&self) -> Self {
+        let e: [f32; 16] = self.get_elements();
+        Self {
+            elements: [
+                e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14], e[3],
+                e[7], e[11], e[15],
+            ],
+        }
+    }
+
+    /// Builds a right-handed orthographic projection matrix matching OpenGL/glTF clip depth `[-1, 1]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Left frustum bound.
+    /// - `f32` - Right frustum bound.
+    /// - `f32` - Bottom frustum bound.
+    /// - `f32` - Top frustum bound.
+    /// - `f32` - Near clipping plane distance.
+    /// - `f32` - Far clipping plane distance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Orthographic projection matrix.
+    #[must_use]
+    pub fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Self {
+        let rl: f32 = (right - left).max(1e-5);
+        let tb: f32 = (top - bottom).max(1e-5);
+        let fn_span: f32 = (far - near).max(1e-5);
+        Self {
+            elements: [
+                2.0 / rl,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                2.0 / tb,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -2.0 / fn_span,
+                0.0,
+                -(right + left) / rl,
+                -(top + bottom) / tb,
+                -(far + near) / fn_span,
+                1.0,
+            ],
+        }
+    }
+
+    /// Builds a symmetric glTF 2.0 orthographic projection matrix from half-extents `(xmag, ymag)` and `(near, far)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Horizontal magnification half-width.
+    /// - `f32` - Vertical magnification half-height.
+    /// - `f32` - Near clipping distance.
+    /// - `f32` - Far clipping distance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Symmetric orthographic projection matrix.
+    #[must_use]
+    pub fn orthographic_mag(xmag: f32, ymag: f32, near: f32, far: f32) -> Self {
+        let xm: f32 = xmag.abs().max(1e-4);
+        let ym: f32 = ymag.abs().max(1e-4);
+        Self::orthographic(-xm, xm, -ym, ym, near, far)
+    }
+
+    /// Composes a column-major TRS model matrix `T * R(quat) * S`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Translation vector.
+    /// - `Quat` - Unit rotation quaternion.
+    /// - `Vec3` - Non-uniform scale vector.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Composed 4x4 transformation matrix.
+    #[must_use]
+    pub fn from_trs_quat(translation: Vec3, rotation: Quat, scale: Vec3) -> Self {
+        let rot_elems: [f32; 16] = rotation.to_mat4().get_elements();
+        let sx: f32 = scale.get_x();
+        let sy: f32 = scale.get_y();
+        let sz: f32 = scale.get_z();
+        Self {
+            elements: [
+                rot_elems[0] * sx,
+                rot_elems[1] * sx,
+                rot_elems[2] * sx,
+                0.0,
+                rot_elems[4] * sy,
+                rot_elems[5] * sy,
+                rot_elems[6] * sy,
+                0.0,
+                rot_elems[8] * sz,
+                rot_elems[9] * sz,
+                rot_elems[10] * sz,
+                0.0,
+                translation.get_x(),
+                translation.get_y(),
+                translation.get_z(),
+                1.0,
+            ],
+        }
+    }
+
+    /// Decomposes an affine 4x4 transformation matrix into `(translation, rotation, scale)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Affine 4x4 matrix reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec3, Quat, Vec3)` - Extracted translation, unit rotation quaternion, and signed scale.
+    #[must_use]
+    pub fn decompose_trs(&self) -> (Vec3, Quat, Vec3) {
+        let e: [f32; 16] = self.get_elements();
+        let translation: Vec3 = Vec3::new(e[12], e[13], e[14]);
+        let col0: Vec3 = Vec3::new(e[0], e[1], e[2]);
+        let col1: Vec3 = Vec3::new(e[4], e[5], e[6]);
+        let col2: Vec3 = Vec3::new(e[8], e[9], e[10]);
+        let mut sx: f32 = col0.length();
+        let sy: f32 = col1.length();
+        let sz: f32 = col2.length();
+        let det3: f32 = col0.dot(col1.cross(col2));
+        if det3 < 0.0 {
+            sx = -sx;
+        }
+        let r0: Vec3 = if sx.abs() > 1e-6 {
+            col0.scale(1.0 / sx)
+        } else {
+            Vec3::new(1.0, 0.0, 0.0)
+        };
+        let r1: Vec3 = if sy.abs() > 1e-6 {
+            col1.scale(1.0 / sy)
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        let r2: Vec3 = if sz.abs() > 1e-6 {
+            col2.scale(1.0 / sz)
+        } else {
+            Vec3::new(0.0, 0.0, 1.0)
+        };
+        let rotation: Quat = Quat::from_mat3(r0, r1, r2);
+        (translation, rotation, Vec3::new(sx, sy, sz))
+    }
+
+    /// Computes the exact general 4x4 matrix inverse via cofactor expansion, returning `None` if singular.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Matrix to invert.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Exact inverse matrix, or `None` when determinant is near zero.
+    #[must_use]
+    pub fn inverse(&self) -> Option<Self> {
+        let m: [f32; 16] = self.get_elements();
+        let s0: f32 = m[0] * m[5] - m[4] * m[1];
+        let s1: f32 = m[0] * m[6] - m[4] * m[2];
+        let s2: f32 = m[0] * m[7] - m[4] * m[3];
+        let s3: f32 = m[1] * m[6] - m[5] * m[2];
+        let s4: f32 = m[1] * m[7] - m[5] * m[3];
+        let s5: f32 = m[2] * m[7] - m[6] * m[3];
+        let c5: f32 = m[10] * m[15] - m[14] * m[11];
+        let c4: f32 = m[9] * m[15] - m[13] * m[11];
+        let c3: f32 = m[9] * m[14] - m[13] * m[10];
+        let c2: f32 = m[8] * m[15] - m[12] * m[11];
+        let c1: f32 = m[8] * m[14] - m[12] * m[10];
+        let c0: f32 = m[8] * m[13] - m[12] * m[9];
+        let det: f32 = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let inv_det: f32 = 1.0 / det;
+        Some(Self {
+            elements: [
+                (m[5] * c5 - m[6] * c4 + m[7] * c3) * inv_det,
+                (-m[1] * c5 + m[2] * c4 - m[3] * c3) * inv_det,
+                (m[13] * s5 - m[14] * s4 + m[15] * s3) * inv_det,
+                (-m[9] * s5 + m[10] * s4 - m[11] * s3) * inv_det,
+                (-m[4] * c5 + m[6] * c2 - m[7] * c1) * inv_det,
+                (m[0] * c5 - m[2] * c2 + m[3] * c1) * inv_det,
+                (-m[12] * s5 + m[14] * s2 - m[15] * s1) * inv_det,
+                (m[8] * s5 - m[10] * s2 + m[11] * s1) * inv_det,
+                (m[4] * c4 - m[5] * c2 + m[7] * c0) * inv_det,
+                (-m[0] * c4 + m[1] * c2 - m[3] * c0) * inv_det,
+                (m[12] * s4 - m[13] * s2 + m[15] * s0) * inv_det,
+                (-m[8] * s4 + m[9] * s2 - m[11] * s0) * inv_det,
+                (-m[4] * c3 + m[5] * c1 - m[6] * c0) * inv_det,
+                (m[0] * c3 - m[1] * c1 + m[2] * c0) * inv_det,
+                (-m[12] * s3 + m[13] * s1 - m[14] * s0) * inv_det,
+                (m[8] * s3 - m[9] * s1 + m[10] * s0) * inv_det,
+            ],
+        })
+    }
+
+    /// Computes the exact cofactor-transpose 3x3 normal matrix `[col0, col1, col2]` valid under non-uniform scale, shear, and reflections.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source model matrix.
+    ///
+    /// # Returns
+    ///
+    /// - `[Vec3; 3]` - Column vectors transforming local normals into world space.
+    #[must_use]
+    pub fn normal_matrix_3x3(&self) -> [Vec3; 3] {
+        let e: [f32; 16] = self.get_elements();
+        let c0: Vec3 = Vec3::new(e[0], e[1], e[2]);
+        let c1: Vec3 = Vec3::new(e[4], e[5], e[6]);
+        let c2: Vec3 = Vec3::new(e[8], e[9], e[10]);
+        let n0: Vec3 = c1.cross(c2);
+        let n1: Vec3 = c2.cross(c0);
+        let n2: Vec3 = c0.cross(c1);
+        let det: f32 = c0.dot(n0);
+        if det.abs() > 1e-10 {
+            let inv_det: f32 = 1.0 / det;
+            [n0.scale(inv_det), n1.scale(inv_det), n2.scale(inv_det)]
+        } else {
+            [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ]
+        }
+    }
+
+    /// Returns the orthogonal change-of-basis matrix mapping Blender Z-up coordinates to Engine/glTF Y-up coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Basis conversion matrix `(x, y, z) -> (x, z, -y)`.
+    #[must_use]
+    pub const fn blender_z_up_to_y_up() -> Self {
+        Self {
+            elements: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        }
+    }
+
+    /// Returns the inverse basis matrix mapping Engine/glTF Y-up coordinates back to Blender Z-up coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Basis conversion matrix `(x, y, z) -> (x, -z, y)`.
+    #[must_use]
+    pub const fn y_up_to_blender_z_up() -> Self {
+        Self {
+            elements: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        }
     }
 }

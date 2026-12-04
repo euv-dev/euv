@@ -545,15 +545,87 @@ pub(crate) fn compute_data_view_col_widths(table: &EuvChartDataViewTable) -> (Ve
     (widths, total_w)
 }
 
+/// Returns the cumulative number of `EuvEChart` DataView subtree builds on the current thread.
+///
+/// # Returns
+///
+/// - `u64` - Total DataView build count observed since thread start.
+#[must_use]
+pub fn euv_chart_data_view_build_count() -> u64 {
+    ECHART_DATA_VIEW_BUILD_COUNT.with(Cell::get)
+}
+
+/// Increments the thread-local `EuvEChart` DataView subtree build counter by one.
+pub(crate) fn record_chart_data_view_build() {
+    ECHART_DATA_VIEW_BUILD_COUNT.with(|counter: &Cell<u64>| {
+        counter.set(counter.get().wrapping_add(1));
+    });
+}
+
+/// Returns the cumulative number of lazy `EuvEChart` `option_loader` materializations on the current thread.
+///
+/// # Returns
+///
+/// - `u64` - Total lazy option materializations observed since thread start.
+#[must_use]
+pub fn euv_chart_lazy_materialize_count() -> u64 {
+    ECHART_LAZY_MATERIALIZE_COUNT.with(Cell::get)
+}
+
+/// Increments the thread-local lazy chart option materialization counter by one.
+pub(crate) fn record_chart_lazy_materialize() {
+    ECHART_LAZY_MATERIALIZE_COUNT.with(|counter: &Cell<u64>| {
+        counter.set(counter.get().wrapping_add(1));
+    });
+}
+
+/// Returns the cumulative number of `EuvEChart` base paint-cache tessellations on the current thread.
+///
+/// # Returns
+///
+/// - `u64` - Total chart base paint builds observed since thread start.
+#[must_use]
+pub fn euv_chart_paint_build_count() -> u64 {
+    ECHART_PAINT_BUILD_COUNT.with(Cell::get)
+}
+
+/// Increments the thread-local chart base paint-build counter by one.
+pub(crate) fn record_chart_paint_build() {
+    ECHART_PAINT_BUILD_COUNT.with(|counter: &Cell<u64>| {
+        counter.set(counter.get().wrapping_add(1));
+    });
+}
+
+/// Checks whether a chart canvas rect intersects the active display-list viewport (returns `true` when the viewport is uninitialized).
+///
+/// # Arguments
+///
+/// - `Rect` - Canvas screen-space bounds.
+/// - `Size` - Active display-list viewport dimensions.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least part of the chart canvas is visible in `viewport`.
+#[must_use]
+pub(crate) fn is_chart_rect_in_viewport(bounds: Rect, viewport: Size) -> bool {
+    let vp_w: f32 = viewport.get_width();
+    let vp_h: f32 = viewport.get_height();
+    if vp_w <= 0.0 || vp_h <= 0.0 {
+        return true;
+    }
+    bounds.right() > 0.0 && bounds.get_x() < vp_w && bounds.bottom() > 0.0 && bounds.get_y() < vp_h
+}
+
 /// Attaches pointer hover, click, drag, and wheel DataZoom listeners onto the `EuvEChart` canvas node.
 ///
 /// # Arguments
 ///
 /// - `&mut Context` - Active framework context.
-/// - `ChartPointerWiring` - Bundled canvas node, state signal, hit caches, and user callbacks.
+/// - `ChartPointerWiring` - Bundled canvas node, state signal, hover signal, hit caches, and user callbacks.
 pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPointerWiring) {
     let canvas_node: NodeId = width_val.get_canvas_node();
     let state_sig: Signal<EuvChartState> = width_val.get_state_sig();
+    let hover_pos_sig: Signal<Option<Point>> = width_val.get_hover_pos_sig();
     let opt_sig: Option<Signal<EuvChartOption>> = *width_val.try_get_opt_sig();
     if width_val.get_enable_drag() {
         let scene_down: SceneHandle = ctx.get_scene().clone();
@@ -561,7 +633,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         let b_down: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
         let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
             Rc::clone(width_val.get_drag_state());
-        let opt_down: Rc<EuvChartOption> = Rc::clone(width_val.get_static_opt());
+        let opt_down: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
         let z_cb_down: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
         ctx.on_pointer_down(canvas_node, move |ui_event: &UiEvent| {
             let UiEventKind::PointerDown(raw_pt) = ui_event.get_kind() else {
@@ -574,7 +646,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
             let cur_st: EuvChartState = state_sig.get_untracked();
             let cur_opt: EuvChartOption = match opt_sig {
                 Some(sig) => sig.get_untracked(),
-                None => (*opt_down).clone(),
+                None => opt_down.resolve_clone(),
             };
             let min_span: f32 = cur_opt
                 .get_data_zoom()
@@ -709,7 +781,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     let b_move: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
     let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
-    let opt_move: Rc<EuvChartOption> = Rc::clone(width_val.get_static_opt());
+    let opt_move: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
     ctx.on_pointer_move(canvas_node, move |interaction_event: &UiEvent| {
         let UiEventKind::PointerMove(raw_pt) = interaction_event.get_kind() else {
@@ -724,7 +796,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         {
             let cur_opt: EuvChartOption = match opt_sig {
                 Some(sig) => sig.get_untracked(),
-                None => (*opt_move).clone(),
+                None => opt_move.resolve_clone(),
             };
             let min_span: f32 = cur_opt
                 .get_data_zoom()
@@ -807,7 +879,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
                 return;
             }
         }
-        let prev_hover: Option<Point> = state_sig.get_untracked().hover_pos_opt();
+        let prev_hover: Option<Point> = hover_pos_sig.get_untracked();
         let moved_enough: bool = match prev_hover {
             Some(prev) => {
                 (prev.get_x() - target_point.get_x()).abs() > 0.25
@@ -816,17 +888,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
             None => true,
         };
         if moved_enough {
-            let _: bool = {
-                if let Some(mut updated_value) = state_sig.try_get_untracked() {
-                    {
-                        let state_val: &mut EuvChartState = &mut updated_value;
-                        state_val.set_hover_pos(Some(target_point));
-                    }
-                    state_sig.set(updated_value)
-                } else {
-                    false
-                }
-            };
+            let _: bool = hover_pos_sig.set(Some(target_point));
             scene_move.mark_dirty(canvas_node, DIRTY_PAINT);
         }
     });
@@ -836,41 +898,25 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     });
     let drag_cancel: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
+    let scene_cancel: SceneHandle = ctx.get_scene().clone();
     ctx.on_pointer_cancel(canvas_node, move |_: &UiEvent| {
         drag_cancel.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
-        let _: bool = {
-            if let Some(mut updated_value) = state_sig.try_get_untracked() {
-                {
-                    let node_style_primary: &mut EuvChartState = &mut updated_value;
-                    node_style_primary.set_hover_pos(None);
-                }
-                state_sig.set(updated_value)
-            } else {
-                false
-            }
-        };
+        if hover_pos_sig.set_if_changed(None) {
+            scene_cancel.mark_dirty(canvas_node, DIRTY_PAINT);
+        }
     });
     let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
+    let scene_leave: SceneHandle = ctx.get_scene().clone();
     ctx.on_pointer_leave(canvas_node, move |_: &UiEvent| {
-        if drag_leave.get().0 == ChartDragTarget::None {
-            let _: bool = {
-                if let Some(mut updated_value) = state_sig.try_get_untracked() {
-                    {
-                        let node_style_secondary: &mut EuvChartState = &mut updated_value;
-                        node_style_secondary.set_hover_pos(None);
-                    }
-                    state_sig.set(updated_value)
-                } else {
-                    false
-                }
-            };
+        if drag_leave.get().0 == ChartDragTarget::None && hover_pos_sig.set_if_changed(None) {
+            scene_leave.mark_dirty(canvas_node, DIRTY_PAINT);
         }
     });
     let scene_click: SceneHandle = ctx.get_scene().clone();
     let res_click: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
     let b_click: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
-    let opt_click: Rc<EuvChartOption> = Rc::clone(width_val.get_static_opt());
+    let opt_click: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let click_cb: Option<EuvChartHitCallback> = width_val.try_get_on_point_click().clone();
     let legend_cb: Option<EuvChartLegendCallback> = width_val.try_get_on_legend_change().clone();
     ctx.on_click(canvas_node, move |event_payload: &UiEvent| {
@@ -914,7 +960,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         if let Some(hit) = matched.first() {
             let cur_opt: EuvChartOption = match opt_sig {
                 Some(sig) => sig.get_untracked(),
-                None => (*opt_click).clone(),
+                None => opt_click.resolve_clone(),
             };
             if let Some(source_val) = cur_opt.get_series().get(hit.get_series_index())
                 && matches!(source_val.get_data(), EuvChartSeriesData::Pie(_))
@@ -938,7 +984,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
             }
         }
     });
-    let opt_scroll: Rc<EuvChartOption> = Rc::clone(width_val.get_static_opt());
+    let opt_scroll: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
     let scene_scroll: SceneHandle = ctx.get_scene().clone();
     let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
@@ -951,7 +997,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         }
         let cur_opt: EuvChartOption = match opt_sig {
             Some(sig) => sig.get_untracked(),
-            None => (*opt_scroll).clone(),
+            None => opt_scroll.resolve_clone(),
         };
         if cur_opt.get_data_zoom().is_empty() {
             return;

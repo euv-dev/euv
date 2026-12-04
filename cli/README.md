@@ -62,6 +62,7 @@ Official CLI for the `euv` native Rust UI framework: pure-Rust 38-target paralle
 
 ## Responsibilities & Module Layout
 
+- `blender` — Complete Blender 4.x/5.x 3D asset pipeline (`euv blender doctor|inspect|import|bake|watch|live-sync|addon-install`): zero-Blender `.blend`/glTF/GLB/`.euv3d`/OBJ inspection, headless Blender export with `extras.euv` preservation, offline QEM LOD/meshlet/BVH4 `.euv3d` baking, Hyperlane HTTP+SSE Live-Link daemon (port `9877`), and Blender Live-Link add-on installer
 - `builder` (`archive`, `icon`, `web`, `desktop`, `android`, `apple`, `ecosystem`, `pipeline`) — Zero-Python, pure-Rust multi-platform build, native packaging, icon encoding, `.tar.gz`/`.zip` archiving, release manifest verification, AI-schema stripping gates, and bounded `--parallel` / `--skip-unavailable` orchestration
 - `config` & `platform` — Zero-dependency `euv.toml` manifest parser, dynamic `Cargo.toml`/`Cargo.lock` metadata resolver, 38-target `HostCapabilityProbe` readiness matrix, and target group expansion (`desktop`, `mobile`, `apple`, `terminal`, `harmony-all`, `wearables`, `miniapps`, `quickapps`, `all`)
 - `hot` & `update_server` — Unified v1 OTA + SSE hot-reload dev server (`--hot-ota`, `--watch-ota`, `--coop-coep`, build-before-swap, error overlay, LAN URLs) and Hyperlane HTTP + SSE update lifecycle (`init`, `keygen`, `build`, `dev`, `serve`, `stage`, `publish`, `push`, `watch`, `verify`, `diff`, `gc`, `rollback`, `status`, `/healthz`, `If-None-Match` `304`)
@@ -77,6 +78,8 @@ euv targets
 euv build --target all --skip-unavailable --parallel
 euv build --target web --release --verify
 euv dev --target web --hot-ota
+euv blender doctor
+euv blender live-sync --port 9877
 euv completions zsh
 euv fmt --check
 ```

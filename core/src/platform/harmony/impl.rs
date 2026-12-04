@@ -373,11 +373,13 @@ impl HarmonyPlatform {
         self.set_attached_native_window(native_window);
         self.set_attached_xcomponent(xcomponent);
         self.get_mut_lifecycle().on_surface_created();
-        let scale: f32 = self.get_profile().get_density().max(0.75);
+        let scale: f32 = clamp_viewport_scale(self.get_profile().get_density());
         let pw: u32 = phys_width.max(1);
         let ph: u32 = phys_height.max(1);
-        let lw: u32 = ((pw as f32) / scale).round().max(1.0) as u32;
-        let lh: u32 = ((ph as f32) / scale).round().max(1.0) as u32;
+        let exact_lw: f32 = ((pw as f32) / scale).max(1.0);
+        let exact_lh: f32 = ((ph as f32) / scale).max(1.0);
+        let lw: u32 = exact_lw.round().max(1.0) as u32;
+        let lh: u32 = exact_lh.round().max(1.0) as u32;
         let mut resized: Vec<WindowId> = Vec::with_capacity(self.get_windows().len());
         for (&wid, rec) in self.get_mut_windows().iter_mut() {
             rec.set_native_window(native_window);
@@ -387,8 +389,8 @@ impl HarmonyPlatform {
             rec.get_mut_state()
                 .set_physical_width(pw)
                 .set_physical_height(ph)
-                .set_logical_width(lw as f32)
-                .set_logical_height(lh as f32)
+                .set_logical_width(exact_lw)
+                .set_logical_height(exact_lh)
                 .set_scale_factor(scale);
             resized.push(wid);
         }
@@ -557,10 +559,10 @@ impl HarmonyPlatform {
                 fold_state,
             } => {
                 self.set_theme(theme);
-                let safe_density: f32 = if density.is_finite() {
-                    density.clamp(0.75, 4.5)
+                let safe_density: f32 = if density.is_finite() && density > 0.0 {
+                    clamp_viewport_scale(density)
                 } else {
-                    self.get_profile().get_density()
+                    clamp_viewport_scale(self.get_profile().get_density())
                 };
                 self.get_mut_profile().set_density(safe_density);
                 emitted.push(WindowEvent::ThemeChanged(wid, theme));

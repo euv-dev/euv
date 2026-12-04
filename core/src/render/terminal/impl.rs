@@ -1006,9 +1006,41 @@ impl Drop for TerminalSessionGuard {
     }
 }
 
+/// Default `TerminalRenderer` enabling DEC Mode 2026 synchronized frame updates for flicker-free differential TUI presentation.
+impl Default for TerminalRenderer {
+    /// Creates a fresh `TerminalRenderer` with DEC Mode 2026 synchronized output enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized terminal renderer.
+    fn default() -> Self {
+        Self {
+            previous: TerminalCellGrid::default(),
+            previous_valid: false,
+            current: TerminalCellGrid::default(),
+            last_fingerprint: None,
+            tracked_scroll_nodes: Vec::new(),
+            ansi_scratch: String::new(),
+            last_cols: 0,
+            last_rows: 0,
+            frames_rendered: 0,
+            skipped_idle_frames: 0,
+            last_projected_rows: 0,
+            sync_output_mode: true,
+            exit_requested: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_input_at: None,
+            total_bytes_written: 0,
+            backpressure_events: 0,
+            batched_flush_count: 0,
+            last_telemetry: TerminalNonGpuTelemetry::default(),
+        }
+    }
+}
+
 /// Double-buffered semantic scene projection, zero-work idle short-circuit, virtualized scroll projection, and coalesced ANSI diff encoding for `TerminalRenderer`.
 impl TerminalRenderer {
-    /// Creates a fresh `TerminalRenderer` with empty diff history.
+    /// Creates a fresh `TerminalRenderer` with empty diff history and DEC Mode 2026 synchronized output enabled.
     ///
     /// # Returns
     ///
@@ -1016,6 +1048,22 @@ impl TerminalRenderer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a fresh `TerminalRenderer` with explicit DEC Mode 2026 synchronized output toggle.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether DEC Mode 2026 begin/end sequences wrap non-empty interactive frames.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured terminal renderer.
+    #[must_use]
+    pub fn with_sync_output(enabled: bool) -> Self {
+        let mut renderer: Self = Self::default();
+        renderer.set_sync_output_mode(enabled);
+        renderer
     }
 
     /// Returns `true` when the persistent previous-frame back buffer has been allocated and holds a committed interactive frame.

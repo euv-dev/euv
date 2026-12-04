@@ -2152,7 +2152,9 @@ impl UiAnomalyAuditor {
                 ))
             }
             DrawCommand::Image { rect, .. } => Some((*rect, CMD_LABEL_IMAGE)),
-            DrawCommand::SharedImage { rect, .. } => Some((*rect, CMD_LABEL_SHARED_IMAGE)),
+            DrawCommand::SharedImage { rect, .. } | DrawCommand::ExternalSurface { rect, .. } => {
+                Some((*rect, CMD_LABEL_SHARED_IMAGE))
+            }
             DrawCommand::SpriteRegion { rect, .. } => Some((*rect, CMD_LABEL_SPRITE_REGION)),
             _ => None,
         }

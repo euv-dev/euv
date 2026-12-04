@@ -2674,7 +2674,9 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
                         NodeKind::Text(txt) if txt == "USD Millions" => {
                             s_rect = tree.node_screen_bounds(nid);
                         }
-                        NodeKind::Canvas(CanvasCaching::DynamicPerFrame) => {
+                        NodeKind::Canvas(CanvasCaching::RetainedStatic)
+                            if item_count.get_layout_box().get_bounds().get_height() >= 100.0 =>
+                        {
                             c_rect = tree.node_screen_bounds(nid);
                         }
                         _ => {}

@@ -25,9 +25,13 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
     assert_eq!(state.get_counter().get_untracked(), 0);
     let f_render_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_RENDER);
     assert_eq!(state.get_route().get_untracked(), ROUTE_RENDER);
-    let f_render_hw: FrameStats = click_label(&mut app, "Hardware");
     assert_eq!(state.get_render_mode_index().get_untracked(), 2);
-    assert_ne!(f_render_hw.get_frame_hash(), f_render_0.get_frame_hash());
+    let f_render_hy: FrameStats = click_label(&mut app, "Hybrid");
+    assert_eq!(state.get_render_mode_index().get_untracked(), 3);
+    assert_ne!(f_render_hy.get_frame_hash(), f_render_0.get_frame_hash());
+    let f_render_hw: FrameStats = click_label(&mut app, "GPU");
+    assert_eq!(state.get_render_mode_index().get_untracked(), 2);
+    assert_ne!(f_render_hw.get_frame_hash(), f_render_hy.get_frame_hash());
     let f_win_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_WINDOW);
     assert_eq!(state.get_route().get_untracked(), ROUTE_WINDOW);
     let f_island: FrameStats = click_label(&mut app, "Toggle Dynamic Island");
@@ -102,7 +106,15 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
     assert!(state.get_list_scroll_y().get_untracked().abs() < 0.01);
     let f_game_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_GAME);
     assert_eq!(state.get_route().get_untracked(), ROUTE_GAME);
-    let f_game_1: FrameStats = click_label(&mut app, "Step Physics (+3 Frames)");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
+    let f_game_1: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('d'), Modifiers::default(), false),
+    ));
     assert_ne!(f_game_1.get_frame_hash(), f_game_0.get_frame_hash());
     let f_ov_0: FrameStats = open_nav_and_click(&mut app, NAV_LABEL_OVERLAYS);
     assert_eq!(state.get_route().get_untracked(), ROUTE_OVERLAYS);
@@ -582,20 +594,33 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     let f3d_before: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    let _: FrameStats = click_label(&mut app, "Switch Camera");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+    ));
     let f3d_hood: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+    ));
     assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 1);
     assert_ne!(f3d_before.get_frame_hash(), f3d_hood.get_frame_hash());
-    let _: FrameStats = click_label(&mut app, "Switch Camera");
-    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 2);
-    let _: FrameStats = click_label(&mut app, "Switch Camera");
-    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 3);
-    let _: FrameStats = click_label(&mut app, "Switch Camera");
-    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 0);
-    let _: FrameStats = click_label(&mut app, "Import .OBJ Monument");
+    for expected_cam in [2_u8, 3, 0] {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+        ));
+        assert_eq!(
+            state.get_engine3d_camera_mode().get_untracked(),
+            expected_cam
+        );
+    }
+    let _: bool = state.get_engine3d_import_queue().set_if_changed(1);
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     assert!(
         state
@@ -603,10 +628,8 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
             .get_untracked()
             .contains("Imported")
     );
-    let _: FrameStats = click_label(&mut app, "Import .glTF Tower");
+    let _: bool = state.get_engine3d_import_queue().set_if_changed(2);
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    let _: FrameStats = scroll_and_click_label(&mut app, "RT Full GI");
-    let _: FrameStats = scroll_and_click_label(&mut app, "Ultra");
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
         KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),

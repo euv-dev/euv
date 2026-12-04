@@ -835,8 +835,30 @@ impl PlatformBackend for MacOsPlatform {
             }
             let id: WindowId = WindowId::new(self.get_next_id());
             self.set_next_id(self.get_next_id().wrapping_add(1));
-            let scale: f32 = macos_backing_scale_factor();
             let win_ptr: *mut c_void = ns_window as *mut c_void;
+            let scale: f32 = if !win_ptr.is_null() {
+                macos_window_backing_scale(win_ptr)
+            } else {
+                macos_backing_scale_factor()
+            };
+            if metal_layer != 0 {
+                let (log_w, log_h): (f64, f64) =
+                    macos_view_logical_size_f64(ns_view as *mut c_void)
+                        .unwrap_or((config.get_width() as f64, config.get_height() as f64));
+                objc_send_void_f64(
+                    metal_layer as *mut c_void,
+                    objc_sel(OBJC_SEL_SET_CONTENTS_SCALE),
+                    scale as f64,
+                );
+                objc_send_void_size(
+                    metal_layer as *mut c_void,
+                    objc_sel(OBJC_SEL_SET_DRAWABLE_SIZE),
+                    CgSize {
+                        width: (log_w * (scale as f64)).round().max(1.0),
+                        height: (log_h * (scale as f64)).round().max(1.0),
+                    },
+                );
+            }
             let screen_ptr: usize = macos_window_screen_ptr(win_ptr);
             let hz: f32 = macos_display_link_refresh_hz(self.get_display_link())
                 .unwrap_or_else(|| macos_window_refresh_rate_hz(win_ptr))
@@ -1181,6 +1203,161 @@ impl PlatformBackend for MacOsPlatform {
     ) -> Result<(), PlatformError> {
         let _: MacOsPresentTelemetry = self.present_software_fallback(id, framebuffer)?;
         Ok(())
+    }
+
+    /// Presents compiled 64-byte GPU primitive batches directly onto `CAMetalLayer` with incremental glyph atlas upload and Dual-Kawase blur.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&GpuFrameSubmission` - Direct-GPU frame payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Direct Metal presentation telemetry receipt.
+    fn present_gpu_frame(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        let needs_attach: bool = {
+            let rec: &MacOsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            rec.metal_driver.is_none()
+        };
+        if needs_attach && !self.attach_metal_direct_driver(id) {
+            return Ok(GpuPresentReceipt::unsupported());
+        }
+        let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
+            let rec: &MacOsWindowRecord = self
+                .get_windows()
+                .get(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let MacOsWindowRecord { metal_driver, .. } = rec;
+            let Some(arc) = metal_driver.clone() else {
+                return Ok(GpuPresentReceipt::unsupported());
+            };
+            arc
+        };
+        let blur_draws: usize = match driver_arc.lock() {
+            Ok(mut drv) => {
+                if let Some(atlas) = submission.glyph_atlas_r8_ref()
+                    && atlas.get_width() > 0
+                    && atlas.get_height() > 0
+                {
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let stride: usize = atlas_w as usize;
+                    let pixels: &[u8] = atlas.get_pixels().as_slice();
+                    if submission.get_glyph_dirty_rects().is_empty() {
+                        let _: bool = drv.upload_texture_dirty_rect(
+                            GpuAtlasPixelFormat::R8Unorm,
+                            0,
+                            (atlas_w, atlas_h),
+                            (0, 0, atlas_w, atlas_h),
+                            pixels,
+                            stride,
+                        );
+                    } else {
+                        for rect in submission.get_glyph_dirty_rects().iter() {
+                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                                let off: usize = (clamped.get_y() as usize)
+                                    .saturating_mul(stride)
+                                    .saturating_add(clamped.get_x() as usize);
+                                if off < pixels.len() {
+                                    let _: bool = drv.upload_texture_dirty_rect(
+                                        GpuAtlasPixelFormat::R8Unorm,
+                                        0,
+                                        (atlas_w, atlas_h),
+                                        (
+                                            clamped.get_x(),
+                                            clamped.get_y(),
+                                            clamped.get_width(),
+                                            clamped.get_height(),
+                                        ),
+                                        &pixels[off..],
+                                        stride,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(atlas) = submission.image_atlas_rgba8_ref()
+                    && atlas.get_width() > 0
+                    && atlas.get_height() > 0
+                {
+                    let atlas_w: u32 = atlas.get_width();
+                    let atlas_h: u32 = atlas.get_height();
+                    let stride: usize = (atlas_w as usize).saturating_mul(4);
+                    let pixels: &[u8] = atlas.get_pixels().as_slice();
+                    if submission.get_image_dirty_rects().is_empty() {
+                        let _: bool = drv.upload_texture_dirty_rect(
+                            GpuAtlasPixelFormat::Rgba8Unorm,
+                            2,
+                            (atlas_w, atlas_h),
+                            (0, 0, atlas_w, atlas_h),
+                            pixels,
+                            stride,
+                        );
+                    } else {
+                        for rect in submission.get_image_dirty_rects().iter() {
+                            if let Some(clamped) = rect.clamp_to(atlas_w, atlas_h) {
+                                let off: usize = (clamped.get_y() as usize)
+                                    .saturating_mul(stride)
+                                    .saturating_add((clamped.get_x() as usize).saturating_mul(4));
+                                if off < pixels.len() {
+                                    let _: bool = drv.upload_texture_dirty_rect(
+                                        GpuAtlasPixelFormat::Rgba8Unorm,
+                                        2,
+                                        (atlas_w, atlas_h),
+                                        (
+                                            clamped.get_x(),
+                                            clamped.get_y(),
+                                            clamped.get_width(),
+                                            clamped.get_height(),
+                                        ),
+                                        &pixels[off..],
+                                        stride,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if submission.get_external_texture_handle() != 0 {
+                    drv.set_external_texture(submission.get_external_texture_handle());
+                }
+                drv.set_pending_gpu_scene_pass(submission.gpu_scene_pass_ref().cloned());
+                submission.get_blur_passes().len()
+            }
+            Err(_) => {
+                return Err(PlatformError::SurfaceError(
+                    ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
+                ));
+            }
+        };
+        let tel: MacOsPresentTelemetry = self.present_metal_direct(
+            id,
+            submission.get_width(),
+            submission.get_height(),
+            submission.get_clear_color(),
+            submission.get_batches().as_slice(),
+        )?;
+        Ok(GpuPresentReceipt::new(
+            true,
+            submission
+                .get_batches()
+                .len()
+                .saturating_add(blur_draws.saturating_mul(2)),
+            submission.total_primitive_count(),
+            tel.get_presented_time_ns(),
+            tel.get_gpu_exec_ns(),
+            false,
+        ))
     }
 
     /// Reads cached clipboard text.

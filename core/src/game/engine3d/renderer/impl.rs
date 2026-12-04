@@ -1773,6 +1773,11 @@ impl Default for Renderer3D {
             g_tri_idx: Vec::new(),
             luma_buffer: Vec::new(),
             shaded_tris: Vec::new(),
+            smooth_tris: Vec::new(),
+            nanite_dags_cache: Vec::new(),
+            cached_rdg_schedule: RenderGraphSchedule3D::default(),
+            cached_rdg_key: 0,
+            last_executed_rdg_passes: 0,
             rgba_scratch: Vec::new(),
             rt_probes: RtProbeGridSoa::default(),
             prev_rt_probes: RtProbeGridSoa::default(),
@@ -7153,6 +7158,7 @@ impl Renderer3D {
                         && g_row[px + 1] == tid
                         && g_row[px + 2] == tid
                         && g_row[px + 3] == tid
+                        && shaded_tris[tid as usize].smooth_idx == u32::MAX
                     {
                         let tri: &GShadeTri = &shaded_tris[tid as usize];
                         let prev_px: usize = px;
@@ -7197,6 +7203,31 @@ impl Renderer3D {
                     let tri: &GShadeTri = &shaded_tris[tid as usize];
                     let depth: f32 = 1.0 / d_row[px].max(1e-6);
                     let world_p_px: Vec3 = frame_context.camera_position.add(raw_ray.scale(depth));
+                    if tri.smooth_idx != u32::MAX
+                        && let Some(smooth_tri) = inputs.smooth_tris.get(tri.smooth_idx as usize)
+                    {
+                        let smooth_rgba: [u8; 4] = Self::shade_pixel_principled_smooth(
+                            frame_context,
+                            inputs,
+                            tri,
+                            smooth_tri,
+                            (px, py),
+                            (world_p_px, raw_ray, depth),
+                        );
+                        c_row[cidx..(cidx + 4)].copy_from_slice(&smooth_rgba);
+                        l_row[px] = (((smooth_rgba[0] as u32) * 77
+                            + (smooth_rgba[1] as u32) * 150
+                            + (smooth_rgba[2] as u32) * 29)
+                            >> 8) as u8;
+                        raw_ray = raw_ray.add(ray_dx);
+                        sub_x += 2;
+                        if sub_x >= step2_i32 {
+                            sub_x -= step2_i32;
+                            gx_cur += 1;
+                        }
+                        px += 1;
+                        continue;
+                    }
                     let mut shadow: f32 = 1.0;
                     let mut refl: Vec3 = sky_horizon;
                     let mut gi_col: Vec3 = Vec3::zero();
@@ -8699,8 +8730,13 @@ impl Renderer3D {
         }
         let dist: f32 = dist_sq.sqrt();
         let obj_radius: f32 = obj.get_world_bounds().radius();
-        let (mesh, lod_idx): (&Mesh3D, usize) =
-            chain.select_screen_error(dist, obj_radius, ctx.focal_px, ctx.lod_bias);
+        let deformed_mesh: Option<&Mesh3D> =
+            ctx.deformed_meshes.get(obj_idx).and_then(Option::as_ref);
+        let (mesh, lod_idx): (&Mesh3D, usize) = if let Some(deformed) = deformed_mesh {
+            (deformed, 0)
+        } else {
+            chain.select_screen_error(dist, obj_radius, ctx.focal_px, ctx.lod_bias)
+        };
         if lod_idx > 0 {
             out.lod_simplified_objects += 1;
         }
@@ -8710,7 +8746,11 @@ impl Renderer3D {
         let normal_mat3: [Vec3; 3] = transform_val.normal_mat3();
         let tr_scale: Vec3 = transform_val.get_scale();
         let det_scale: f32 = tr_scale.get_x() * tr_scale.get_y() * tr_scale.get_z();
-        let cull_backface: bool = mesh.get_is_closed() && det_scale > 0.0;
+        let principled_id: Option<u32> = obj.try_get_principled_material_id();
+        let double_sided: bool = principled_id
+            .and_then(|mat_idx: u32| ctx.principled_materials.get(mat_idx as usize))
+            .is_some_and(PrincipledMaterial3D::get_double_sided);
+        let cull_backface: bool = mesh.get_is_closed() && det_scale > 0.0 && !double_sided;
         let obj_mat: PbrMaterial = obj.get_material();
         let has_sub_mats: bool = !mesh.get_tri_materials().is_empty();
         let base_mat_base: Vec3 = obj_mat.get_base_color();
@@ -8727,7 +8767,42 @@ impl Renderer3D {
         let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
         let meshlets: &[Meshlet3D] = mesh.get_meshlets().as_slice();
         out.cluster_ranges.clear();
-        if meshlets.len() > 1 && ctx.frustum_on {
+        if deformed_mesh.is_none()
+            && lod_idx == 0
+            && ctx.frustum_on
+            && let Some(nanite_dag) = ctx
+                .nanite_dags
+                .get(obj.get_mesh_id())
+                .and_then(Option::as_ref)
+        {
+            let hiz_opt: Option<&HiZPyramid> =
+                if ctx.hiz_active && ctx.hiz_occluder_flags[vis_slot] == 0 {
+                    Some(ctx.hiz_pyramid)
+                } else {
+                    None
+                };
+            let cut_ctx: NaniteCutContext<'_> = NaniteCutContext {
+                camera_position: ctx.cam_pos,
+                model_matrix: model_mat4,
+                view_projection: ctx.view_proj,
+                normal_basis: normal_mat3,
+                frustum: ctx.frustum,
+                hiz_pyramid: hiz_opt,
+                cull_backface,
+                focal_px: ctx.focal_px,
+                error_threshold_px: (1.5 * ctx.lod_bias.max(0.25)).clamp(0.5, 8.0),
+                near_plane: ctx.near_plane,
+                viewport_width: ctx.w_f,
+                viewport_height: ctx.h_f,
+                total_triangles: indices.len(),
+            };
+            let cut_stats: NaniteCutStats = nanite_dag.select_cut(&cut_ctx, out.cluster_ranges);
+            out.meshlets_drawn += cut_stats.get_clusters_drawn();
+            out.meshlets_culled += cut_stats.get_clusters_frustum_culled()
+                + cut_stats.get_clusters_cone_culled()
+                + cut_stats.get_clusters_micro_culled()
+                + cut_stats.get_clusters_hiz_culled();
+        } else if deformed_mesh.is_none() && meshlets.len() > 1 && ctx.frustum_on {
             for mlet in meshlets.iter() {
                 let wb: AxisAlignedBox3D = model_mat4.transform_bounds(mlet.get_bounds());
                 if !ctx.frustum.intersects_bounds(&wb) {
@@ -8800,34 +8875,67 @@ impl Renderer3D {
                 if out_x || out_y {
                     continue;
                 }
-                let (clipped_tris, clipped_count): ([([f32; 4], Vec3); 6], usize) = if c0[3]
+                let (clipped_tris, clipped_count): ([ClippedBaryVert; 6], usize) = if c0[3]
                     >= ctx.near_plane
                     && c1[3] >= ctx.near_plane
                     && c2[3] >= ctx.near_plane
                 {
+                    let zero_clip: ClippedBaryVert = ClippedBaryVert {
+                        clip_pos: [0.0; 4],
+                        world_pos: Vec3::zero(),
+                        bary: [0.0; 3],
+                    };
                     (
                         [
-                            (c0, wp0),
-                            (c1, wp1),
-                            (c2, wp2),
-                            ([0.0; 4], Vec3::zero()),
-                            ([0.0; 4], Vec3::zero()),
-                            ([0.0; 4], Vec3::zero()),
+                            ClippedBaryVert {
+                                clip_pos: c0,
+                                world_pos: wp0,
+                                bary: [1.0, 0.0, 0.0],
+                            },
+                            ClippedBaryVert {
+                                clip_pos: c1,
+                                world_pos: wp1,
+                                bary: [0.0, 1.0, 0.0],
+                            },
+                            ClippedBaryVert {
+                                clip_pos: c2,
+                                world_pos: wp2,
+                                bary: [0.0, 0.0, 1.0],
+                            },
+                            zero_clip,
+                            zero_clip,
+                            zero_clip,
                         ],
                         1,
                     )
                 } else {
-                    Self::clip_triangle_near((c0, wp0), (c1, wp1), (c2, wp2), ctx.near_plane)
+                    Self::clip_triangle_near_bary((c0, wp0), (c1, wp1), (c2, wp2), ctx.near_plane)
                 };
                 if clipped_count == 0 {
                     continue;
                 }
+                let vert0: Vertex3D = verts[i0];
+                let vert1: Vertex3D = verts[i1];
+                let vert2: Vertex3D = verts[i2];
+                let local_n0: Vec3 = vert0.get_normal();
+                let local_n1: Vec3 = vert1.get_normal();
+                let local_n2: Vec3 = vert2.get_normal();
+                let has_varied_normals: bool = local_n0.sub(local_n1).length_sq() > 1.0e-4
+                    || local_n0.sub(local_n2).length_sq() > 1.0e-4;
+                let has_extra_attrs: bool =
+                    ((vert0.get_flags() | vert1.get_flags() | vert2.get_flags()) & 9) != 0;
                 let mut cached_wn: Option<Vec3> = None;
                 for ci in 0..clipped_count {
                     let base_ci: usize = ci * 3;
-                    let (tc0, tw0): ([f32; 4], Vec3) = clipped_tris[base_ci];
-                    let (tc1, tw1): ([f32; 4], Vec3) = clipped_tris[base_ci + 1];
-                    let (tc2, tw2): ([f32; 4], Vec3) = clipped_tris[base_ci + 2];
+                    let cv0: ClippedBaryVert = clipped_tris[base_ci];
+                    let cv1: ClippedBaryVert = clipped_tris[base_ci + 1];
+                    let cv2: ClippedBaryVert = clipped_tris[base_ci + 2];
+                    let (tc0, tw0, tb0): ([f32; 4], Vec3, [f32; 3]) =
+                        (cv0.clip_pos, cv0.world_pos, cv0.bary);
+                    let (tc1, tw1, tb1): ([f32; 4], Vec3, [f32; 3]) =
+                        (cv1.clip_pos, cv1.world_pos, cv1.bary);
+                    let (tc2, tw2, tb2): ([f32; 4], Vec3, [f32; 3]) =
+                        (cv2.clip_pos, cv2.world_pos, cv2.bary);
                     let inv_w0: f32 = 1.0 / tc0[3];
                     let inv_w1: f32 = 1.0 / tc1[3];
                     let inv_w2: f32 = 1.0 / tc2[3];
@@ -8855,14 +8963,11 @@ impl Renderer3D {
                     let wn: Vec3 = match cached_wn {
                         Some(item_count) => item_count,
                         None => {
-                            let n_avg_local: Vec3 = verts[i0]
-                                .get_normal()
-                                .add(verts[i1].get_normal())
-                                .add(verts[i2].get_normal());
+                            let n_avg_local: Vec3 = local_n0.add(local_n1).add(local_n2);
                             let n_local: Vec3 = if n_avg_local.length_sq() > 1.0e-6 {
                                 n_avg_local.normalize()
                             } else {
-                                verts[i0].get_normal()
+                                local_n0
                             };
                             let computed: Vec3 =
                                 Mat4::transform_normal_with_basis(n_local, normal_mat3);
@@ -8939,6 +9044,124 @@ impl Renderer3D {
                             resolved.get_surface_detail(),
                         )
                     };
+                    let inv_area: f32 = 1.0 / area;
+                    let smooth_attrs: bool = has_varied_normals || has_extra_attrs;
+                    let smooth_legacy: bool = smooth_attrs || ctx.use_agx_tonemap;
+                    let use_smooth: bool = principled_id.is_some()
+                        || (tri_surface_detail == SurfaceDetailMode::None && smooth_legacy);
+                    let smooth_idx: u32 = if use_smooth {
+                        let world_n0: Vec3 =
+                            Mat4::transform_normal_with_basis(local_n0, normal_mat3);
+                        let world_n1: Vec3 =
+                            Mat4::transform_normal_with_basis(local_n1, normal_mat3);
+                        let world_n2: Vec3 =
+                            Mat4::transform_normal_with_basis(local_n2, normal_mat3);
+                        let tan_raw0: [f32; 4] = vert0.get_tangent();
+                        let tan_raw1: [f32; 4] = vert1.get_tangent();
+                        let tan_raw2: [f32; 4] = vert2.get_tangent();
+                        let world_t0_v: Vec3 = Mat4::transform_normal_with_basis(
+                            Vec3::new(tan_raw0[0], tan_raw0[1], tan_raw0[2]),
+                            normal_mat3,
+                        );
+                        let world_t1_v: Vec3 = Mat4::transform_normal_with_basis(
+                            Vec3::new(tan_raw1[0], tan_raw1[1], tan_raw1[2]),
+                            normal_mat3,
+                        );
+                        let world_t2_v: Vec3 = Mat4::transform_normal_with_basis(
+                            Vec3::new(tan_raw2[0], tan_raw2[1], tan_raw2[2]),
+                            normal_mat3,
+                        );
+                        let uv0_orig: [[f32; 2]; 3] =
+                            [vert0.get_uv0(), vert1.get_uv0(), vert2.get_uv0()];
+                        let uv1_orig: [[f32; 2]; 3] =
+                            [vert0.get_uv1(), vert1.get_uv1(), vert2.get_uv1()];
+                        let unpack_col: fn([u8; 4]) -> [f32; 4] = |rgba_u8: [u8; 4]| -> [f32; 4] {
+                            [
+                                srgb_u8_to_linear(rgba_u8[0]),
+                                srgb_u8_to_linear(rgba_u8[1]),
+                                srgb_u8_to_linear(rgba_u8[2]),
+                                f32::from(rgba_u8[3]) / 255.0,
+                            ]
+                        };
+                        let col_orig: [[f32; 4]; 3] = [
+                            unpack_col(vert0.get_color0()),
+                            unpack_col(vert1.get_color0()),
+                            unpack_col(vert2.get_color0()),
+                        ];
+                        let bary_list: [[f32; 3]; 3] = [tb0, tb1, tb2];
+                        let mut interp_normals: [Vec3; 3] = [Vec3::zero(); 3];
+                        let mut interp_tangents: [[f32; 4]; 3] = [[1.0, 0.0, 0.0, 1.0]; 3];
+                        let mut interp_uv0: [[f32; 2]; 3] = [[0.0; 2]; 3];
+                        let mut interp_uv1: [[f32; 2]; 3] = [[0.0; 2]; 3];
+                        let mut interp_col: [[f32; 4]; 3] = [[1.0; 4]; 3];
+                        for corner_idx in 0..3usize {
+                            let b_w: [f32; 3] = bary_list[corner_idx];
+                            let n_mix: Vec3 = world_n0
+                                .scale(b_w[0])
+                                .add(world_n1.scale(b_w[1]))
+                                .add(world_n2.scale(b_w[2]));
+                            interp_normals[corner_idx] = if n_mix.length_sq() > 1.0e-8 {
+                                n_mix.normalize()
+                            } else {
+                                shade_n
+                            };
+                            let t_mix: Vec3 = world_t0_v
+                                .scale(b_w[0])
+                                .add(world_t1_v.scale(b_w[1]))
+                                .add(world_t2_v.scale(b_w[2]));
+                            let t_unit: Vec3 = if t_mix.length_sq() > 1.0e-8 {
+                                t_mix.normalize()
+                            } else {
+                                Vec3::new(1.0, 0.0, 0.0)
+                            };
+                            let t_hand: f32 =
+                                tan_raw0[3] * b_w[0] + tan_raw1[3] * b_w[1] + tan_raw2[3] * b_w[2];
+                            interp_tangents[corner_idx] = [
+                                t_unit.get_x(),
+                                t_unit.get_y(),
+                                t_unit.get_z(),
+                                if t_hand < 0.0 { -1.0 } else { 1.0 },
+                            ];
+                            interp_uv0[corner_idx] = [
+                                uv0_orig[0][0] * b_w[0]
+                                    + uv0_orig[1][0] * b_w[1]
+                                    + uv0_orig[2][0] * b_w[2],
+                                uv0_orig[0][1] * b_w[0]
+                                    + uv0_orig[1][1] * b_w[1]
+                                    + uv0_orig[2][1] * b_w[2],
+                            ];
+                            interp_uv1[corner_idx] = [
+                                uv1_orig[0][0] * b_w[0]
+                                    + uv1_orig[1][0] * b_w[1]
+                                    + uv1_orig[2][0] * b_w[2],
+                                uv1_orig[0][1] * b_w[0]
+                                    + uv1_orig[1][1] * b_w[1]
+                                    + uv1_orig[2][1] * b_w[2],
+                            ];
+                            for ch_idx in 0..4usize {
+                                interp_col[corner_idx][ch_idx] = col_orig[0][ch_idx] * b_w[0]
+                                    + col_orig[1][ch_idx] * b_w[1]
+                                    + col_orig[2][ch_idx] * b_w[2];
+                            }
+                        }
+                        let new_smooth_id: u32 = out.smooth_tris.len() as u32;
+                        out.smooth_tris.push(GSmoothTri {
+                            screen_x: [sx0, sx1, sx2],
+                            screen_y: [sy0, sy1, sy2],
+                            inv_w: [inv_w0, inv_w1, inv_w2],
+                            inv_area,
+                            normals: interp_normals,
+                            tangents: interp_tangents,
+                            uv0: interp_uv0,
+                            uv1: interp_uv1,
+                            color0: interp_col,
+                            principled_material_id: principled_id.unwrap_or(u32::MAX),
+                            double_sided: !cull_backface,
+                        });
+                        new_smooth_id
+                    } else {
+                        u32::MAX
+                    };
                     out.shaded_tris.push(GShadeTri {
                         shade_n,
                         mat_base: tri_base,
@@ -8952,8 +9175,8 @@ impl Renderer3D {
                         metallic: tri_metallic,
                         do_refl: tri_do_refl,
                         surface_detail: tri_surface_detail,
+                        smooth_idx,
                     });
-                    let inv_area: f32 = 1.0 / area;
                     let dw0_dx: f32 = (sy1 - sy2) * inv_area;
                     let dw1_dx: f32 = (sy2 - sy0) * inv_area;
                     let dw2_dx: f32 = -(dw0_dx + dw1_dx);
@@ -9033,26 +9256,10 @@ impl Renderer3D {
         out_pixels: &mut Vec<u8>,
     ) -> (u32, u32) {
         let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
-        #[cfg(target_arch = "wasm32")]
-        let (span_width, span_height): (u32, u32) = {
-            let raw_w: f32 = (viewport_w as f32).max(160.0) * scale;
-            let raw_h: f32 = (viewport_h as f32).max(144.0) * scale;
-            let max_pixels: f32 = if scale > 1.05 {
-                960.0 * 540.0
-            } else {
-                720.0 * 405.0
-            };
-            let area_scale: f32 = (max_pixels / (raw_w * raw_h).max(1.0)).sqrt().min(1.0);
-            (
-                ((raw_w * area_scale).round() as u32).clamp(240, 960),
-                ((raw_h * area_scale).round() as u32).clamp(144, 540),
-            )
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let (span_width, span_height): (u32, u32) = (
-            (((viewport_w as f32) * scale).round() as u32).clamp(240, 3840),
-            (((viewport_h as f32) * scale).round() as u32).clamp(144, 2160),
-        );
+        let min_width: u32 = viewport_w.clamp(1, 240);
+        let min_height: u32 = viewport_h.clamp(1, 144);
+        let span_width: u32 = (((viewport_w as f32) * scale).round() as u32).max(min_width);
+        let span_height: u32 = (((viewport_h as f32) * scale).round() as u32).max(min_height);
         let w_usize: usize = span_width as usize;
         let h_usize: usize = span_height as usize;
         let pixel_count: usize = w_usize * h_usize;
@@ -9106,12 +9313,13 @@ impl Renderer3D {
         self.ensure_sky_lut(&sun);
         let cam: Camera3D = world.get_camera();
         let aspect: f32 = (span_width as f32) / (span_height as f32).max(1.0);
-        let matrix_value: Mat4 = cam.view_projection(aspect);
+        let matrix_value: Mat4 = world.active_view_projection(aspect);
         let frustum: Frustum3D = Frustum3D::from_view_proj(&matrix_value);
         let cam_fwd: Vec3 = cam.forward();
         let cam_right: Vec3 = cam.right();
         let cam_up: Vec3 = cam_right.cross(cam_fwd).normalize();
-        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan();
+        let eff_fov_rad: f32 = Camera3D::effective_vertical_fov_rad(cam.get_fov_deg(), aspect);
+        let half_h: f32 = (eff_fov_rad * 0.5).tan();
         let half_w: f32 = half_h * aspect;
         let focal_px: f32 = (span_height as f32) * 0.5 / half_h.max(0.05);
         let draw_dist_sq: f32 = quality.get_draw_distance() * quality.get_draw_distance();
@@ -9125,7 +9333,8 @@ impl Renderer3D {
         let mut meshlets_drawn: usize = 0;
         let mut meshlets_culled: usize = 0;
         let mut hiz_culled_objects: usize = 0;
-        let use_vsm: bool = quality.get_virtual_shadow_maps() && rt_mode == RayTracingMode::Off;
+        let use_vsm: bool = quality.get_virtual_shadow_maps()
+            && (rt_mode == RayTracingMode::Off || !world.get_principled_materials().is_empty());
         if use_vsm {
             let Self {
                 virtual_shadow_map, ..
@@ -9153,8 +9362,36 @@ impl Renderer3D {
         let total_bvh_nodes: usize = world.total_bvh_nodes();
         let world_rev: u64 = world.get_world_revision();
         let quality_fp: u64 = Self::quality_fingerprint(viewport_w, viewport_h, quality);
+        {
+            let Self {
+                render_graph,
+                cached_rdg_schedule,
+                cached_rdg_key,
+                last_executed_rdg_passes,
+                ..
+            } = self;
+            if *cached_rdg_key != quality_fp || cached_rdg_schedule.get_ordered_passes().is_empty()
+            {
+                *render_graph =
+                    RenderGraph3D::build_ue5_frame_graph(span_width, span_height, quality);
+                *cached_rdg_schedule = render_graph.compile();
+                *cached_rdg_key = quality_fp;
+            }
+            let executed_count: usize = render_graph.execute(
+                cached_rdg_schedule,
+                |_pass_kind: RenderPassKind3D, _pass_name: &str| -> u64 { 0 },
+            );
+            *last_executed_rdg_passes = executed_count;
+        }
         let objects: &[SceneObject3D] = world.get_objects().as_slice();
         let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
+        let deformed_meshes_slice: &[Option<Mesh3D>] = world.deformed_meshes.as_slice();
+        let principled_mats_slice: &[PrincipledMaterial3D] =
+            world.get_principled_materials().as_slice();
+        let textures_slice: &[Texture2D3D] = world.get_textures().as_slice();
+        let area_lights_slice: &[AreaLight3D] = world.get_area_lights().as_slice();
+        let environment_ibl_ref: Option<&EnvironmentIbl3D> = world.environment_ibl();
+        let use_agx_tonemap: bool = world.get_use_agx_tonemap();
         let cam_pos: Vec3 = cam.get_position();
         let sun_dir: Vec3 = sun.get_direction();
         let sky_horizon: Vec3 = sun.get_sky_horizon();
@@ -9214,6 +9451,8 @@ impl Renderer3D {
             g_tri_idx,
             luma_buffer,
             shaded_tris,
+            smooth_tris,
+            nanite_dags_cache,
             rt_probes,
             prev_rt_probes,
             has_probe_history,
@@ -9257,6 +9496,17 @@ impl Renderer3D {
             reserved_mesh_cap,
             ..
         } = self;
+        if nanite_dags_cache.len() < mesh_lib.len() {
+            let start_dag_idx: usize = nanite_dags_cache.len();
+            for chain_item in mesh_lib[start_dag_idx..].iter() {
+                let dag_entry: Option<NaniteClusterDag> = chain_item
+                    .get_levels()
+                    .first()
+                    .filter(|lod0: &&Mesh3D| lod0.get_meshlets().len() > 1)
+                    .map(NaniteClusterDag::from_mesh);
+                nanite_dags_cache.push(dag_entry);
+            }
+        }
         let cur_frame_idx: usize = *frame_index as usize;
         let (jitter_x, jitter_y): (f32, f32) = if aa_mode == AntiAliasingMode::Tsr {
             HALTON_JITTER_8[cur_frame_idx & 7]
@@ -9304,6 +9554,9 @@ impl Renderer3D {
             if shaded_tris.capacity() < max_scene_tris {
                 shaded_tris.reserve(max_scene_tris.saturating_sub(shaded_tris.len()));
             }
+            if smooth_tris.capacity() < max_scene_tris {
+                smooth_tris.reserve(max_scene_tris.saturating_sub(smooth_tris.len()));
+            }
             if raster_tris_scratch.capacity() < max_scene_tris {
                 raster_tris_scratch
                     .reserve(max_scene_tris.saturating_sub(raster_tris_scratch.len()));
@@ -9324,6 +9577,11 @@ impl Renderer3D {
                     chunk_buf
                         .shaded_tris
                         .reserve(chunk_tri_cap.saturating_sub(chunk_buf.shaded_tris.len()));
+                }
+                if chunk_buf.smooth_tris.capacity() < chunk_tri_cap {
+                    chunk_buf
+                        .smooth_tris
+                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.smooth_tris.len()));
                 }
                 if chunk_buf.raster_tris.capacity() < chunk_tri_cap {
                     chunk_buf
@@ -9369,6 +9627,10 @@ impl Renderer3D {
                 .reserve(min_tile_indices.saturating_sub(tile_tri_indices_scratch.len()));
         }
         for (obj_idx, obj) in objects.iter().enumerate() {
+            if !world.is_object_visible(obj_idx) {
+                culled_objects += 1;
+                continue;
+            }
             let bounds: AxisAlignedBox3D = obj.get_world_bounds();
             let dist_sq: f32 = bounds.center().sub(cam_pos).length_sq();
             if chunk_on {
@@ -9396,6 +9658,7 @@ impl Renderer3D {
                 .then_with(|| alpha_val.1.cmp(&blue_val.1))
         });
         shaded_tris.clear();
+        smooth_tris.clear();
         raster_tris_scratch.clear();
         let near_plane: f32 = cam.get_near().max(0.15);
         let w_f: f32 = span_width as f32;
@@ -9482,6 +9745,9 @@ impl Renderer3D {
         let geom_ctx: GeomPassContext<'_> = GeomPassContext {
             objects,
             mesh_lib,
+            deformed_meshes: deformed_meshes_slice,
+            principled_materials: principled_mats_slice,
+            nanite_dags: nanite_dags_cache.as_slice(),
             hiz_pyramid: &*hiz_pyramid,
             hiz_occluder_flags: hiz_occluder_flags_scratch.as_slice(),
             frustum,
@@ -9502,12 +9768,14 @@ impl Renderer3D {
             frustum_on,
             hiz_active,
             use_rt_refl,
+            use_agx_tonemap,
         };
         let vis_len: usize = visible_scratch.len();
         if vis_len >= GEOM_PARALLEL_MIN_OBJECTS {
             if geom_chunks_scratch.len() != GEOM_PARALLEL_CHUNKS {
                 geom_chunks_scratch.resize_with(GEOM_PARALLEL_CHUNKS, || GeomChunkScratch {
                     shaded_tris: Vec::with_capacity(512),
+                    smooth_tris: Vec::with_capacity(512),
                     raster_tris: Vec::with_capacity(512),
                     mesh_ids: Vec::with_capacity(64),
                     projected_verts: Vec::with_capacity(512),
@@ -9527,6 +9795,7 @@ impl Renderer3D {
                     let chunk: &mut GeomChunkScratch =
                         unsafe { &mut *(chunks_base as *mut GeomChunkScratch).add(ci) };
                     chunk.shaded_tris.clear();
+                    chunk.smooth_tris.clear();
                     chunk.raster_tris.clear();
                     chunk.mesh_ids.clear();
                     chunk.visible_objects = 0;
@@ -9536,6 +9805,7 @@ impl Renderer3D {
                     chunk.meshlets_culled = 0;
                     let mut out_view: GeomPassOut<'_> = GeomPassOut {
                         shaded_tris: &mut chunk.shaded_tris,
+                        smooth_tris: &mut chunk.smooth_tris,
                         raster_tris: &mut chunk.raster_tris,
                         projected_verts: &mut chunk.projected_verts,
                         cluster_ranges: &mut chunk.cluster_ranges,
@@ -9569,18 +9839,31 @@ impl Renderer3D {
                 }
             });
             let mut total_chunk_tris: usize = 0;
+            let mut total_chunk_smooth: usize = 0;
             for chunk in geom_chunks_scratch.iter() {
                 total_chunk_tris += chunk.shaded_tris.len();
+                total_chunk_smooth += chunk.smooth_tris.len();
             }
             if shaded_tris.capacity() < total_chunk_tris {
                 shaded_tris.reserve(total_chunk_tris - shaded_tris.capacity());
+            }
+            if smooth_tris.capacity() < total_chunk_smooth {
+                smooth_tris.reserve(total_chunk_smooth - smooth_tris.capacity());
             }
             if raster_tris_scratch.capacity() < total_chunk_tris {
                 raster_tris_scratch.reserve(total_chunk_tris - raster_tris_scratch.capacity());
             }
             for chunk in geom_chunks_scratch.iter() {
                 let base_tri_id: u32 = shaded_tris.len() as u32;
-                shaded_tris.extend_from_slice(chunk.shaded_tris.as_slice());
+                let base_smooth_id: u32 = smooth_tris.len() as u32;
+                smooth_tris.extend_from_slice(chunk.smooth_tris.as_slice());
+                for &shaded_rec in chunk.shaded_tris.iter() {
+                    let mut shifted_tri: GShadeTri = shaded_rec;
+                    if shifted_tri.smooth_idx != u32::MAX {
+                        shifted_tri.smooth_idx += base_smooth_id;
+                    }
+                    shaded_tris.push(shifted_tri);
+                }
                 for &rt in chunk.raster_tris.iter() {
                     let mut shifted: RasterTri2D = rt;
                     shifted.tri_id += base_tri_id;
@@ -9599,6 +9882,7 @@ impl Renderer3D {
         } else {
             let mut seq_out: GeomPassOut<'_> = GeomPassOut {
                 shaded_tris,
+                smooth_tris,
                 raster_tris: raster_tris_scratch,
                 projected_verts: projected_verts_scratch,
                 cluster_ranges: cluster_ranges_scratch,
@@ -9867,10 +10151,28 @@ impl Renderer3D {
         let bloom_any_atom: AtomicUsize = AtomicUsize::new(0);
         let bloom_row_bits: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
         {
+            let clusters_shade_ref: Option<&LightClusterGrid3D> = if active_local_lights > 0 {
+                Some(&*light_clusters)
+            } else {
+                None
+            };
+            let vsm_shade_ref: Option<&VirtualShadowMap> = if use_vsm {
+                Some(&*virtual_shadow_map)
+            } else {
+                None
+            };
             let shade_inputs: ShadeBandInputs<'_> = ShadeBandInputs {
                 depth_buf: depth_buffer.as_slice(),
                 g_tri_idx: g_tri_idx.as_slice(),
                 shaded_tris: shaded_tris.as_slice(),
+                smooth_tris: smooth_tris.as_slice(),
+                principled_materials: principled_mats_slice,
+                textures: textures_slice,
+                area_lights: area_lights_slice,
+                light_clusters: clusters_shade_ref,
+                vsm: vsm_shade_ref,
+                environment_ibl: environment_ibl_ref,
+                use_agx_tonemap,
                 raw_probes: rt_probes,
                 wide_denoised_probes: rt_probes_wide_denoised,
                 denoise_probes,
@@ -10345,8 +10647,10 @@ impl Renderer3D {
         fence_id: u64,
     ) -> Option<PooledFrameLease> {
         let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
-        let width_val: u32 = ((viewport_w as f32 * scale).round() as u32).clamp(240, 3840);
-        let height_val: u32 = ((viewport_h as f32 * scale).round() as u32).clamp(144, 2160);
+        let min_width: u32 = viewport_w.clamp(1, 240);
+        let min_height: u32 = viewport_h.clamp(1, 144);
+        let width_val: u32 = ((viewport_w as f32 * scale).round() as u32).max(min_width);
+        let height_val: u32 = ((viewport_h as f32 * scale).round() as u32).max(min_height);
         let mut lease: PooledFrameLease = pool.acquire(width_val, height_val, fence_id)?;
         let (rw, rh): (u32, u32) = self.render_world_into_vec(
             world,
@@ -10571,8 +10875,8 @@ impl Renderer3D {
         quality: &RenderQualityConfig,
         out_pixels: &mut Vec<u8>,
     ) -> (u32, u32) {
-        let dst_w: u32 = viewport_w.clamp(240, 3840);
-        let dst_h: u32 = viewport_h.clamp(144, 2160);
+        let dst_w: u32 = viewport_w.max(1);
+        let dst_h: u32 = viewport_h.max(1);
         let mut internal_quality: RenderQualityConfig = *quality;
         internal_quality.set_anti_aliasing(AntiAliasingMode::Off);
         let mut internal_buf: Vec<u8> = {
@@ -10590,7 +10894,8 @@ impl Renderer3D {
         let cam_fwd: Vec3 = cam.forward();
         let cam_right: Vec3 = cam.right();
         let cam_up: Vec3 = cam_right.cross(cam_fwd).normalize();
-        let half_h: f32 = (cam.get_fov_deg().to_radians() * 0.5).tan();
+        let eff_fov_rad: f32 = Camera3D::effective_vertical_fov_rad(cam.get_fov_deg(), aspect);
+        let half_h: f32 = (eff_fov_rad * 0.5).tan();
         let half_w: f32 = half_h * aspect;
         let tsr_params: TsrFrameParams = TsrFrameParams {
             src_width: src_w as usize,
@@ -10673,8 +10978,8 @@ impl Renderer3D {
     ) -> Option<PooledFrameLease> {
         let (viewport_w, viewport_h): (u32, u32) = viewport;
         let (pool, fence_id): (&RenderBufferPool, u64) = target_pool;
-        let dst_w: u32 = viewport_w.clamp(240, 3840);
-        let dst_h: u32 = viewport_h.clamp(144, 2160);
+        let dst_w: u32 = viewport_w.max(1);
+        let dst_h: u32 = viewport_h.max(1);
         let mut lease: PooledFrameLease = pool.acquire(dst_w, dst_h, fence_id)?;
         let (rw, rh): (u32, u32) =
             self.render_world_tsr_into_vec(world, dst_w, dst_h, quality, lease.get_mut_pixels());
@@ -10736,7 +11041,7 @@ impl Renderer3D {
         schedule
     }
 
-    /// Clips a triangle against the camera near plane `w >= near_w` (Sutherland-Hodgman), returning 0, 1, or 2 triangles packed into 6 clip vertices.
+    /// Clips a triangle against the camera near plane `w >= near_w` (Sutherland-Hodgman) while tracking original barycentric weights for exact attribute interpolation.
     ///
     /// # Arguments
     ///
@@ -10747,43 +11052,72 @@ impl Renderer3D {
     ///
     /// # Returns
     ///
-    /// - `([([f32; 4], Vec3); 6], usize)` - Packed output triangles (`0..3`, `3..6`) and valid triangle count (`0..=2`).
+    /// - `([ClippedBaryVert; 6], usize)` - Packed output triangles with barycentric weights and valid triangle count (`0..=2`).
     #[must_use]
-    fn clip_triangle_near(
-        v0: ([f32; 4], Vec3),
-        v1: ([f32; 4], Vec3),
-        v2: ([f32; 4], Vec3),
+    fn clip_triangle_near_bary(
+        vert0: ([f32; 4], Vec3),
+        vert1: ([f32; 4], Vec3),
+        vert2: ([f32; 4], Vec3),
         near_w: f32,
-    ) -> ([([f32; 4], Vec3); 6], usize) {
-        let zero_v: ([f32; 4], Vec3) = ([0.0; 4], Vec3::zero());
-        let mut out_tris: [([f32; 4], Vec3); 6] = [zero_v; 6];
-        let input: [([f32; 4], Vec3); 3] = [v0, v1, v2];
-        let mut poly: [([f32; 4], Vec3); 4] = [zero_v; 4];
+    ) -> ([ClippedBaryVert; 6], usize) {
+        let zero_vert: ClippedBaryVert = ClippedBaryVert {
+            clip_pos: [0.0; 4],
+            world_pos: Vec3::zero(),
+            bary: [0.0; 3],
+        };
+        let mut out_tris: [ClippedBaryVert; 6] = [zero_vert; 6];
+        let input: [ClippedBaryVert; 3] = [
+            ClippedBaryVert {
+                clip_pos: vert0.0,
+                world_pos: vert0.1,
+                bary: [1.0, 0.0, 0.0],
+            },
+            ClippedBaryVert {
+                clip_pos: vert1.0,
+                world_pos: vert1.1,
+                bary: [0.0, 1.0, 0.0],
+            },
+            ClippedBaryVert {
+                clip_pos: vert2.0,
+                world_pos: vert2.1,
+                bary: [0.0, 0.0, 1.0],
+            },
+        ];
+        let mut poly: [ClippedBaryVert; 4] = [zero_vert; 4];
         let mut count: usize = 0;
-        for item_index in 0..3 {
-            let cur: ([f32; 4], Vec3) = input[item_index];
-            let nxt: ([f32; 4], Vec3) = input[(item_index + 1) % 3];
-            let cur_in: bool = cur.0[3] >= near_w;
-            let nxt_in: bool = nxt.0[3] >= near_w;
+        for edge_idx in 0..3usize {
+            let cur: ClippedBaryVert = input[edge_idx];
+            let nxt: ClippedBaryVert = input[(edge_idx + 1) % 3];
+            let cur_in: bool = cur.clip_pos[3] >= near_w;
+            let nxt_in: bool = nxt.clip_pos[3] >= near_w;
             if cur_in && count < 4 {
                 poly[count] = cur;
                 count += 1;
             }
             if cur_in != nxt_in && count < 4 {
-                let denom: f32 = nxt.0[3] - cur.0[3];
-                let blend_factor: f32 = if denom.abs() > 1e-6 {
-                    ((near_w - cur.0[3]) / denom).clamp(0.0, 1.0)
+                let denom: f32 = nxt.clip_pos[3] - cur.clip_pos[3];
+                let blend_factor: f32 = if denom.abs() > 1.0e-6 {
+                    ((near_w - cur.clip_pos[3]) / denom).clamp(0.0, 1.0)
                 } else {
                     0.5
                 };
-                let ic: [f32; 4] = [
-                    cur.0[0] + (nxt.0[0] - cur.0[0]) * blend_factor,
-                    cur.0[1] + (nxt.0[1] - cur.0[1]) * blend_factor,
-                    cur.0[2] + (nxt.0[2] - cur.0[2]) * blend_factor,
+                let interp_clip: [f32; 4] = [
+                    cur.clip_pos[0] + (nxt.clip_pos[0] - cur.clip_pos[0]) * blend_factor,
+                    cur.clip_pos[1] + (nxt.clip_pos[1] - cur.clip_pos[1]) * blend_factor,
+                    cur.clip_pos[2] + (nxt.clip_pos[2] - cur.clip_pos[2]) * blend_factor,
                     near_w,
                 ];
-                let iw: Vec3 = cur.1.lerp(nxt.1, blend_factor);
-                poly[count] = (ic, iw);
+                let interp_world: Vec3 = cur.world_pos.lerp(nxt.world_pos, blend_factor);
+                let interp_bary: [f32; 3] = [
+                    cur.bary[0] + (nxt.bary[0] - cur.bary[0]) * blend_factor,
+                    cur.bary[1] + (nxt.bary[1] - cur.bary[1]) * blend_factor,
+                    cur.bary[2] + (nxt.bary[2] - cur.bary[2]) * blend_factor,
+                ];
+                poly[count] = ClippedBaryVert {
+                    clip_pos: interp_clip,
+                    world_pos: interp_world,
+                    bary: interp_bary,
+                };
                 count += 1;
             }
         }
@@ -10801,5 +11135,678 @@ impl Renderer3D {
         } else {
             (out_tris, 1)
         }
+    }
+
+    /// Samples an optional `TextureSlot3D` with `KHR_texture_transform` and isotropic trilinear mip selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<TextureSlot3D>` - Optional texture binding slot.
+    /// - `([f32; 2], [f32; 2])` - Interpolated `(uv0, uv1)` coordinates.
+    /// - `(f32, f32, f32)` - `(uv0_area, uv1_area, screen_area_px)` for mip LOD estimation.
+    /// - `&[Texture2D3D]` - Scene texture pool.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<[f32; 4]>` - Linear RGBA sample when the slot references a valid texture.
+    #[must_use]
+    fn sample_principled_slot(
+        slot_opt: Option<TextureSlot3D>,
+        uv_pair: ([f32; 2], [f32; 2]),
+        area_terms: (f32, f32, f32),
+        textures: &[Texture2D3D],
+    ) -> Option<[f32; 4]> {
+        let slot: TextureSlot3D = slot_opt?;
+        let texture: &Texture2D3D = textures.get(slot.get_texture_index() as usize)?;
+        let (uv0_coord, uv1_coord): ([f32; 2], [f32; 2]) = uv_pair;
+        let (uv0_area, uv1_area, screen_area): (f32, f32, f32) = area_terms;
+        let (raw_uv, uv_area): ([f32; 2], f32) = if slot.get_tex_coord() == 1 {
+            (uv1_coord, uv1_area)
+        } else {
+            (uv0_coord, uv0_area)
+        };
+        let transformed_uv: Vec2 = slot
+            .get_transform()
+            .apply_uv(Vec2::new(raw_uv[0], raw_uv[1]));
+        let tex_scale: Vec2 = slot.get_transform().get_scale();
+        let scale_area: f32 = (tex_scale.get_x() * tex_scale.get_y()).abs().max(1.0e-4);
+        let tex_pixels: f32 =
+            (texture.get_width().max(1) as f32) * (texture.get_height().max(1) as f32);
+        let texels_per_px: f32 = (uv_area * scale_area * tex_pixels) / screen_area.max(1.0);
+        let mip_lod: f32 = if texels_per_px > 1.0 {
+            0.5 * texels_per_px.log2()
+        } else {
+            0.0
+        };
+        Some(texture.sample_trilinear(transformed_uv.get_x(), transformed_uv.get_y(), mip_lod))
+    }
+
+    /// Evaluates the Estevez-Kulla Charlie sheen microfacet NDF and Ashikhmin visibility term.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Perceptual sheen roughness in `[0.07, 1.0]`.
+    /// - `f32` - Clamped `N·H` cosine.
+    /// - `f32` - Clamped `N·V` cosine.
+    /// - `f32` - Clamped `N·L` cosine.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Scalar Charlie sheen BRDF factor.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    fn eval_charlie_sheen(sheen_rough: f32, n_dot_h: f32, n_dot_v: f32, n_dot_l: f32) -> f32 {
+        let clamped_r: f32 = sheen_rough.clamp(0.07, 1.0);
+        let alpha_g: f32 = clamped_r * clamped_r;
+        let inv_r: f32 = 1.0 / alpha_g.max(1.0e-4);
+        let sin2_h: f32 = (1.0 - n_dot_h * n_dot_h).max(1.0e-4);
+        let ndf_charlie: f32 = (2.0 + inv_r) * sin2_h.powf(inv_r * 0.5) / (2.0 * PI);
+        let vis_ashikhmin: f32 = 1.0 / (4.0 * (n_dot_l + n_dot_v - n_dot_l * n_dot_v)).max(1.0e-3);
+        (ndf_charlie * vis_ashikhmin).min(8.0)
+    }
+
+    /// Computes Snell refraction direction for unit incident vector `incident` and outward unit `normal` at IOR ratio `eta`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Unit incident vector pointing toward surface (`-view_dir`).
+    /// - `Vec3` - Unit outward surface normal.
+    /// - `f32` - Refractive index ratio `eta_i / eta_t`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Unit refracted direction (falls back to reflection on total internal reflection).
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    fn refract_unit_ray(incident: Vec3, normal: Vec3, eta: f32) -> Vec3 {
+        let cos_i: f32 = (-incident.dot(normal)).clamp(-1.0, 1.0);
+        let sin2_t: f32 = eta * eta * (1.0 - cos_i * cos_i).max(0.0);
+        if sin2_t >= 1.0 {
+            return incident.reflect(normal).normalize();
+        }
+        let cos_t: f32 = (1.0 - sin2_t).sqrt();
+        incident
+            .scale(eta)
+            .add(normal.scale(eta * cos_i - cos_t))
+            .normalize()
+    }
+
+    /// Encodes a display-referred linear RGB `[0..1]` color into exact sRGB `[u8; 4]` RGBA bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Linear RGB color in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `[u8; 4]` - Opaque sRGB RGBA8 pixel.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    fn encode_srgb_rgba8(linear_rgb: Vec3) -> [u8; 4] {
+        let to_srgb: fn(f32) -> u8 = |chan: f32| -> u8 {
+            let clamped: f32 = chan.clamp(0.0, 1.0);
+            let encoded: f32 = if clamped <= 0.003_130_8 {
+                clamped * 12.92
+            } else {
+                1.055 * clamped.powf(1.0 / 2.4) - 0.055
+            };
+            (encoded * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+        };
+        [
+            to_srgb(linear_rgb.get_x()),
+            to_srgb(linear_rgb.get_y()),
+            to_srgb(linear_rgb.get_z()),
+            255,
+        ]
+    }
+
+    /// Shades a single deferred pixel with perspective-correct barycentric attribute interpolation and full Blender Principled BSDF parity (IOR/specular, clearcoat, Charlie sheen, transmission+volume, normal maps, 4-cascade CSM, clustered/area lights, IBL, AgX/ACES).
+    ///
+    /// # Arguments
+    ///
+    /// - `&DeferredFrameContext` - Per-frame camera, sun, exposure, and ray-tracing settings.
+    /// - `&ShadeBandInputs<'_>` - Read-only scene textures, Principled materials, lights, CSM, IBL, and BVH references.
+    /// - `&GShadeTri` - Precomputed legacy fallback material record.
+    /// - `&GSmoothTri` - Perspective-correct per-vertex normal, tangent, UV, and color record.
+    /// - `(usize, usize)` - Pixel coordinates `(pixel_x, pixel_y)`.
+    /// - `(Vec3, Vec3, f32)` - `(world_pos, raw_ray, linear_depth)` pixel geometry sample.
+    ///
+    /// # Returns
+    ///
+    /// - `[u8; 4]` - Tone-mapped sRGB RGBA8 output pixel.
+    #[must_use]
+    fn shade_pixel_principled_smooth(
+        frame_context: &DeferredFrameContext,
+        inputs: &ShadeBandInputs<'_>,
+        tri: &GShadeTri,
+        smooth_tri: &GSmoothTri,
+        pixel_coords: (usize, usize),
+        geom_sample: (Vec3, Vec3, f32),
+    ) -> [u8; 4] {
+        let (pixel_x, pixel_y): (usize, usize) = pixel_coords;
+        let (world_pos, raw_ray, linear_depth): (Vec3, Vec3, f32) = geom_sample;
+        let sample_x: f32 = (pixel_x as f32) + 0.5;
+        let sample_y: f32 = (pixel_y as f32) + 0.5;
+        let sx: [f32; 3] = smooth_tri.screen_x;
+        let sy: [f32; 3] = smooth_tri.screen_y;
+        let inv_area: f32 = smooth_tri.inv_area;
+        let screen_w0: f32 = ((sx[1] - sample_x) * (sy[2] - sample_y)
+            - (sy[1] - sample_y) * (sx[2] - sample_x))
+            * inv_area;
+        let screen_w1: f32 = ((sx[2] - sample_x) * (sy[0] - sample_y)
+            - (sy[2] - sample_y) * (sx[0] - sample_x))
+            * inv_area;
+        let screen_w2: f32 = 1.0 - screen_w0 - screen_w1;
+        let persp_0: f32 = screen_w0.max(0.0) * smooth_tri.inv_w[0];
+        let persp_1: f32 = screen_w1.max(0.0) * smooth_tri.inv_w[1];
+        let persp_2: f32 = screen_w2.max(0.0) * smooth_tri.inv_w[2];
+        let inv_persp_sum: f32 = 1.0 / (persp_0 + persp_1 + persp_2).max(1.0e-9);
+        let bary_0: f32 = persp_0 * inv_persp_sum;
+        let bary_1: f32 = persp_1 * inv_persp_sum;
+        let bary_2: f32 = persp_2 * inv_persp_sum;
+        let view_dir: Vec3 = raw_ray.normalize().scale(-1.0);
+        let raw_normal: Vec3 = smooth_tri.normals[0]
+            .scale(bary_0)
+            .add(smooth_tri.normals[1].scale(bary_1))
+            .add(smooth_tri.normals[2].scale(bary_2));
+        let mut geom_normal: Vec3 = if raw_normal.length_sq() > 1.0e-8 {
+            raw_normal.normalize()
+        } else {
+            tri.shade_n
+        };
+        if smooth_tri.double_sided && geom_normal.dot(view_dir) < 0.0 {
+            geom_normal = geom_normal.scale(-1.0);
+        }
+        let raw_tangent: Vec3 = Vec3::new(
+            smooth_tri.tangents[0][0] * bary_0
+                + smooth_tri.tangents[1][0] * bary_1
+                + smooth_tri.tangents[2][0] * bary_2,
+            smooth_tri.tangents[0][1] * bary_0
+                + smooth_tri.tangents[1][1] * bary_1
+                + smooth_tri.tangents[2][1] * bary_2,
+            smooth_tri.tangents[0][2] * bary_0
+                + smooth_tri.tangents[1][2] * bary_1
+                + smooth_tri.tangents[2][2] * bary_2,
+        );
+        let ortho_tangent: Vec3 = raw_tangent.sub(geom_normal.scale(raw_tangent.dot(geom_normal)));
+        let tangent_dir: Vec3 = if ortho_tangent.length_sq() > 1.0e-6 {
+            ortho_tangent.normalize()
+        } else {
+            let helper_axis: Vec3 = if geom_normal.get_y().abs() < 0.9 {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                Vec3::new(1.0, 0.0, 0.0)
+            };
+            helper_axis.cross(geom_normal).normalize()
+        };
+        let tan_sign: f32 = if smooth_tri.tangents[0][3] < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let bitangent_dir: Vec3 = geom_normal.cross(tangent_dir).scale(tan_sign);
+        let uv0_interp: [f32; 2] = [
+            smooth_tri.uv0[0][0] * bary_0
+                + smooth_tri.uv0[1][0] * bary_1
+                + smooth_tri.uv0[2][0] * bary_2,
+            smooth_tri.uv0[0][1] * bary_0
+                + smooth_tri.uv0[1][1] * bary_1
+                + smooth_tri.uv0[2][1] * bary_2,
+        ];
+        let uv1_interp: [f32; 2] = [
+            smooth_tri.uv1[0][0] * bary_0
+                + smooth_tri.uv1[1][0] * bary_1
+                + smooth_tri.uv1[2][0] * bary_2,
+            smooth_tri.uv1[0][1] * bary_0
+                + smooth_tri.uv1[1][1] * bary_1
+                + smooth_tri.uv1[2][1] * bary_2,
+        ];
+        let vcol_r: f32 = smooth_tri.color0[0][0] * bary_0
+            + smooth_tri.color0[1][0] * bary_1
+            + smooth_tri.color0[2][0] * bary_2;
+        let vcol_g: f32 = smooth_tri.color0[0][1] * bary_0
+            + smooth_tri.color0[1][1] * bary_1
+            + smooth_tri.color0[2][1] * bary_2;
+        let vcol_b: f32 = smooth_tri.color0[0][2] * bary_0
+            + smooth_tri.color0[1][2] * bary_1
+            + smooth_tri.color0[2][2] * bary_2;
+        let vcol_a: f32 = smooth_tri.color0[0][3] * bary_0
+            + smooth_tri.color0[1][3] * bary_1
+            + smooth_tri.color0[2][3] * bary_2;
+        let screen_area_px: f32 = 0.5 / inv_area.abs().max(1.0e-8);
+        let uv0_area: f32 = ((smooth_tri.uv0[1][0] - smooth_tri.uv0[0][0])
+            * (smooth_tri.uv0[2][1] - smooth_tri.uv0[0][1])
+            - (smooth_tri.uv0[1][1] - smooth_tri.uv0[0][1])
+                * (smooth_tri.uv0[2][0] - smooth_tri.uv0[0][0]))
+            .abs()
+            * 0.5;
+        let uv1_area: f32 = ((smooth_tri.uv1[1][0] - smooth_tri.uv1[0][0])
+            * (smooth_tri.uv1[2][1] - smooth_tri.uv1[0][1])
+            - (smooth_tri.uv1[1][1] - smooth_tri.uv1[0][1])
+                * (smooth_tri.uv1[2][0] - smooth_tri.uv1[0][0]))
+            .abs()
+            * 0.5;
+        let area_terms: (f32, f32, f32) = (uv0_area, uv1_area, screen_area_px);
+        let uv_pair: ([f32; 2], [f32; 2]) = (uv0_interp, uv1_interp);
+        let mat_opt: Option<&PrincipledMaterial3D> =
+            if smooth_tri.principled_material_id != u32::MAX {
+                inputs
+                    .principled_materials
+                    .get(smooth_tri.principled_material_id as usize)
+            } else {
+                None
+            };
+        let mut albedo: Vec3 = Vec3::new(
+            tri.mat_base.get_x() * vcol_r,
+            tri.mat_base.get_y() * vcol_g,
+            tri.mat_base.get_z() * vcol_b,
+        );
+        let mut alpha_val: f32 = vcol_a;
+        let mut metallic: f32 = tri.metallic.clamp(0.0, 1.0);
+        let mut roughness: f32 = tri.alpha2.sqrt().sqrt().clamp(0.04, 1.0);
+        let mut shade_normal: Vec3 = geom_normal;
+        let mut coat_normal: Vec3 = geom_normal;
+        let mut ao_factor: f32 = 1.0;
+        let mut emissive_rgb: Vec3 = tri.mat_emissive;
+        let mut ior_val: f32 = 1.5;
+        let mut spec_factor: f32 = 1.0;
+        let mut spec_color: Vec3 = Vec3::splat(1.0);
+        let mut coat_weight: f32 = 0.0;
+        let mut coat_rough: f32 = 0.04;
+        let mut sheen_color: Vec3 = Vec3::zero();
+        let mut sheen_rough: f32 = 0.5;
+        let mut transmission: f32 = 0.0;
+        let mut thickness: f32 = 0.0;
+        let mut atten_dist: f32 = f32::INFINITY;
+        let mut atten_color: Vec3 = Vec3::splat(1.0);
+        let mut is_unlit: bool = false;
+        let mut alpha_masked: bool = false;
+        if let Some(pmat) = mat_opt {
+            let base_fac: [f32; 4] = pmat.get_base_color_factor();
+            let base_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_base_color_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            albedo = Vec3::new(
+                base_fac[0] * base_tex[0] * vcol_r,
+                base_fac[1] * base_tex[1] * vcol_g,
+                base_fac[2] * base_tex[2] * vcol_b,
+            );
+            alpha_val = base_fac[3] * base_tex[3] * vcol_a;
+            if pmat.get_alpha_mode() == AlphaMode3D::Mask && alpha_val < pmat.get_alpha_cutoff() {
+                alpha_masked = true;
+            }
+            is_unlit = pmat.get_unlit();
+            let mr_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_metallic_roughness_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            metallic = (pmat.get_metallic_factor() * mr_tex[2]).clamp(0.0, 1.0);
+            roughness = (pmat.get_roughness_factor() * mr_tex[1]).clamp(0.04, 1.0);
+            if let Some(norm_tex) = Self::sample_principled_slot(
+                pmat.try_get_normal_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            ) {
+                let nscale: f32 = pmat.get_normal_scale();
+                let ts_x: f32 = (norm_tex[0] * 2.0 - 1.0) * nscale;
+                let ts_y: f32 = (norm_tex[1] * 2.0 - 1.0) * nscale;
+                let ts_z: f32 = (norm_tex[2] * 2.0 - 1.0).max(0.05);
+                let perturbed: Vec3 = tangent_dir
+                    .scale(ts_x)
+                    .add(bitangent_dir.scale(ts_y))
+                    .add(geom_normal.scale(ts_z));
+                if perturbed.length_sq() > 1.0e-8 {
+                    shade_normal = perturbed.normalize();
+                }
+            }
+            if let Some(occ_tex) = Self::sample_principled_slot(
+                pmat.try_get_occlusion_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            ) {
+                ao_factor =
+                    (1.0 + pmat.get_occlusion_strength() * (occ_tex[0] - 1.0)).clamp(0.0, 1.0);
+            }
+            let em_fac: [f32; 3] = pmat.get_emissive_factor();
+            let em_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_emissive_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            let em_str: f32 = pmat.get_emissive_strength().max(0.0);
+            emissive_rgb = Vec3::new(
+                em_fac[0] * em_tex[0] * em_str,
+                em_fac[1] * em_tex[1] * em_str,
+                em_fac[2] * em_tex[2] * em_str,
+            );
+            ior_val = pmat.get_ior().max(1.0);
+            let sp_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_specular_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            spec_factor = (pmat.get_specular_factor() * sp_tex[3]).clamp(0.0, 1.0);
+            let sp_col_fac: [f32; 3] = pmat.get_specular_color_factor();
+            let sp_col_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_specular_color_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            spec_color = Vec3::new(
+                sp_col_fac[0] * sp_col_tex[0],
+                sp_col_fac[1] * sp_col_tex[1],
+                sp_col_fac[2] * sp_col_tex[2],
+            );
+            let cc_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_clearcoat_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            coat_weight = (pmat.get_clearcoat_factor() * cc_tex[0]).clamp(0.0, 1.0);
+            let cc_r_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_clearcoat_roughness_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            coat_rough = (pmat.get_clearcoat_roughness_factor() * cc_r_tex[1]).clamp(0.04, 1.0);
+            if let Some(cc_norm_tex) = Self::sample_principled_slot(
+                pmat.try_get_clearcoat_normal_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            ) {
+                let cc_x: f32 = cc_norm_tex[0] * 2.0 - 1.0;
+                let cc_y: f32 = cc_norm_tex[1] * 2.0 - 1.0;
+                let cc_z: f32 = (cc_norm_tex[2] * 2.0 - 1.0).max(0.05);
+                let cc_pert: Vec3 = tangent_dir
+                    .scale(cc_x)
+                    .add(bitangent_dir.scale(cc_y))
+                    .add(geom_normal.scale(cc_z));
+                if cc_pert.length_sq() > 1.0e-8 {
+                    coat_normal = cc_pert.normalize();
+                }
+            }
+            let sh_col_fac: [f32; 3] = pmat.get_sheen_color_factor();
+            let sh_col_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_sheen_color_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            sheen_color = Vec3::new(
+                sh_col_fac[0] * sh_col_tex[0],
+                sh_col_fac[1] * sh_col_tex[1],
+                sh_col_fac[2] * sh_col_tex[2],
+            );
+            let sh_r_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_sheen_roughness_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            sheen_rough = (pmat.get_sheen_roughness_factor() * sh_r_tex[3]).clamp(0.07, 1.0);
+            let tr_tex: [f32; 4] = Self::sample_principled_slot(
+                pmat.try_get_transmission_texture(),
+                uv_pair,
+                area_terms,
+                inputs.textures,
+            )
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            transmission =
+                (pmat.get_transmission_factor() * tr_tex[0]).clamp(0.0, 1.0) * (1.0 - metallic);
+            thickness = pmat.get_thickness_factor().max(0.0);
+            atten_dist = pmat.get_attenuation_distance();
+            atten_color = Vec3::from_array(pmat.get_attenuation_color());
+        }
+        if alpha_masked {
+            let sky_hdr: Vec3 =
+                Self::sample_sky_lut(inputs.sky_lut, raw_ray.normalize(), &frame_context.sun)
+                    .scale(frame_context.exposure_scale);
+            let sky_ldr: Vec3 = if inputs.use_agx_tonemap {
+                agx_tonemap(sky_hdr)
+            } else {
+                aces_filmic_tonemap(sky_hdr)
+            };
+            return Self::encode_srgb_rgba8(sky_ldr);
+        }
+        if is_unlit {
+            let unlit_hdr: Vec3 = albedo.scale(frame_context.exposure_scale);
+            let unlit_ldr: Vec3 = if inputs.use_agx_tonemap {
+                agx_tonemap(unlit_hdr)
+            } else {
+                aces_filmic_tonemap(unlit_hdr)
+            };
+            return Self::encode_srgb_rgba8(unlit_ldr);
+        }
+        let dielectric_f0_s: f32 = dielectric_f0_from_ior(ior_val);
+        let dielectric_f0: Vec3 = Vec3::new(
+            (dielectric_f0_s * spec_color.get_x()).min(1.0) * spec_factor,
+            (dielectric_f0_s * spec_color.get_y()).min(1.0) * spec_factor,
+            (dielectric_f0_s * spec_color.get_z()).min(1.0) * spec_factor,
+        );
+        let f0: Vec3 = dielectric_f0.lerp(albedo, metallic);
+        let diffuse_albedo: Vec3 = albedo.scale((1.0 - metallic) * (1.0 - transmission));
+        let alpha_rough: f32 = roughness * roughness;
+        let alpha2: f32 = (alpha_rough * alpha_rough).max(1.0e-4);
+        let n_dot_v: f32 = shade_normal.dot(view_dir).max(0.001);
+        let sun_dir: Vec3 = frame_context.sun.get_direction();
+        let sun_color: Vec3 = frame_context.sun.get_color();
+        let sun_vis: f32 = if let Some(vsm) = inputs.vsm {
+            vsm.sample_visibility(world_pos, shade_normal, sun_dir)
+        } else if frame_context.raytrace_mode != RayTracingMode::Off {
+            let shadow_origin: Vec3 = world_pos.add(shade_normal.scale(0.05));
+            let mut static_hint: u32 = u32::MAX;
+            let mut dyn_hint: u32 = u32::MAX;
+            if World3D::trace_any_shadow_with_instances(
+                inputs.static_bvh,
+                inputs.dyn_instances,
+                inputs.local_bvhs,
+                (shadow_origin, sun_dir, frame_context.inv_sun_dir),
+                (0.04, 140.0),
+                (&mut static_hint, &mut dyn_hint),
+            ) {
+                0.15
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        };
+        let brdf_lut_sample: [f32; 2] = inputs
+            .environment_ibl
+            .map_or([0.82, 0.08], |ibl: &EnvironmentIbl3D| {
+                ibl.sample_brdf_lut(n_dot_v, roughness)
+            });
+        let multi_scatter: Vec3 =
+            kulla_conty_multiscatter_factor(f0, brdf_lut_sample[0] + brdf_lut_sample[1]);
+        let n_dot_l: f32 = shade_normal.dot(sun_dir).max(0.0);
+        let mut direct_rgb: Vec3 = Vec3::zero();
+        if n_dot_l > 0.0 && sun_vis > 0.0 {
+            let half_vec: Vec3 = sun_dir.add(view_dir).normalize();
+            let n_dot_h: f32 = shade_normal.dot(half_vec).max(0.0);
+            let v_dot_h: f32 = view_dir.dot(half_vec).clamp(0.0, 1.0);
+            let ggx_den: f32 = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+            let ggx_d: f32 = alpha2 / (PI * ggx_den * ggx_den).max(1.0e-5);
+            let vis_v: f32 = n_dot_l * (n_dot_v * (n_dot_v - n_dot_v * alpha2) + alpha2).sqrt();
+            let vis_l: f32 = n_dot_v * (n_dot_l * (n_dot_l - n_dot_l * alpha2) + alpha2).sqrt();
+            let smith_vis: f32 = 0.5 / (vis_v + vis_l).max(1.0e-4);
+            let om_vh: f32 = 1.0 - v_dot_h;
+            let pow5_vh: f32 = om_vh * om_vh * om_vh * om_vh * om_vh;
+            let fresnel_base: Vec3 = f0.add(Vec3::splat(1.0).sub(f0).scale(pow5_vh));
+            let base_spec: Vec3 = fresnel_base.mul(multi_scatter).scale(ggx_d * smith_vis);
+            let base_diff: Vec3 = diffuse_albedo
+                .mul(Vec3::splat(1.0).sub(fresnel_base))
+                .scale(1.0 / PI);
+            let mut layer_brdf: Vec3 = base_diff.add(base_spec);
+            let max_sheen: f32 = sheen_color
+                .get_x()
+                .max(sheen_color.get_y())
+                .max(sheen_color.get_z());
+            if max_sheen > 1.0e-4 {
+                let sheen_brdf: f32 =
+                    Self::eval_charlie_sheen(sheen_rough, n_dot_h, n_dot_v, n_dot_l);
+                let sheen_atten: f32 = (1.0 - max_sheen * 0.25).clamp(0.25, 1.0);
+                layer_brdf = layer_brdf
+                    .scale(sheen_atten)
+                    .add(sheen_color.scale(sheen_brdf));
+            }
+            if coat_weight > 1.0e-4 {
+                let cc_nl: f32 = coat_normal.dot(sun_dir).max(0.0);
+                let cc_nh: f32 = coat_normal.dot(half_vec).max(0.0);
+                let cc_a: f32 = coat_rough * coat_rough;
+                let cc_a2: f32 = (cc_a * cc_a).max(1.0e-4);
+                let cc_den: f32 = cc_nh * cc_nh * (cc_a2 - 1.0) + 1.0;
+                let cc_d: f32 = cc_a2 / (PI * cc_den * cc_den).max(1.0e-5);
+                let cc_vis: f32 = 0.25 / (v_dot_h * v_dot_h).max(0.04);
+                let f_coat: f32 = 0.04 + 0.96 * pow5_vh;
+                let coat_spec: f32 = (cc_d * cc_vis * f_coat * coat_weight).min(12.0);
+                let coat_atten: f32 = (1.0 - coat_weight * f_coat).clamp(0.0, 1.0);
+                layer_brdf = layer_brdf.scale(coat_atten).add(Vec3::splat(
+                    coat_spec * (cc_nl / n_dot_l.max(1.0e-4)).min(1.5),
+                ));
+            }
+            direct_rgb = layer_brdf.mul(sun_color).scale(n_dot_l * sun_vis);
+        }
+        let mut local_rgb: Vec3 = Vec3::zero();
+        if let Some(clusters) = inputs.light_clusters {
+            let screen_u: f32 = sample_x * frame_context.inv_width;
+            let screen_v: f32 = sample_y * frame_context.inv_height;
+            local_rgb = clusters.evaluate_pixel(
+                world_pos,
+                shade_normal,
+                view_dir,
+                (albedo, f0, alpha2, (1.0 - metallic) * (1.0 - transmission)),
+                (screen_u, screen_v, linear_depth),
+            );
+        }
+        for area_light in inputs.area_lights.iter() {
+            local_rgb = local_rgb.add(area_light.evaluate_pbr(
+                world_pos,
+                shade_normal,
+                view_dir,
+                (
+                    albedo,
+                    f0,
+                    roughness,
+                    (1.0 - metallic) * (1.0 - transmission),
+                ),
+            ));
+        }
+        let refl_dir: Vec3 = view_dir.scale(-1.0).reflect(shade_normal).normalize();
+        let om_nv: f32 = (1.0 - n_dot_v).clamp(0.0, 1.0);
+        let pow5_nv: f32 = om_nv * om_nv * om_nv * om_nv * om_nv;
+        let max_smooth_f0: Vec3 = Vec3::new(
+            (1.0 - roughness).max(f0.get_x()),
+            (1.0 - roughness).max(f0.get_y()),
+            (1.0 - roughness).max(f0.get_z()),
+        );
+        let fresnel_ibl: Vec3 = f0.add(max_smooth_f0.sub(f0).scale(pow5_nv));
+        let mut ibl_rgb: Vec3 = if let Some(ibl) = inputs.environment_ibl {
+            let irradiance: Vec3 = ibl.evaluate_sh_diffuse(shade_normal);
+            let prefiltered: Vec3 = ibl.sample_specular_octahedral(refl_dir, roughness);
+            let ibl_diff: Vec3 = irradiance
+                .mul(diffuse_albedo)
+                .mul(Vec3::splat(1.0).sub(fresnel_ibl));
+            let ibl_spec: Vec3 = prefiltered
+                .mul(
+                    f0.scale(brdf_lut_sample[0])
+                        .add(Vec3::splat(brdf_lut_sample[1])),
+                )
+                .mul(multi_scatter);
+            let mut combined_ibl: Vec3 = ibl_diff.add(ibl_spec);
+            if coat_weight > 1.0e-4 {
+                let cc_nv: f32 = coat_normal.dot(view_dir).max(0.001);
+                let cc_om: f32 = (1.0 - cc_nv).clamp(0.0, 1.0);
+                let f_coat_v: f32 = 0.04 + 0.96 * cc_om * cc_om * cc_om * cc_om * cc_om;
+                let cc_refl: Vec3 = view_dir.scale(-1.0).reflect(coat_normal).normalize();
+                let cc_pref: Vec3 = ibl.sample_specular_octahedral(cc_refl, coat_rough);
+                combined_ibl = combined_ibl
+                    .scale(1.0 - coat_weight * f_coat_v)
+                    .add(cc_pref.scale(coat_weight * f_coat_v));
+            }
+            combined_ibl.scale(ao_factor)
+        } else {
+            let sky_hemi: Vec3 = frame_context.sun.get_sky_horizon().lerp(
+                frame_context.sun.get_sky_zenith(),
+                (shade_normal.get_y() * 0.5 + 0.5).clamp(0.0, 1.0),
+            );
+            let sky_spec: Vec3 = Self::sample_sky_lut(inputs.sky_lut, refl_dir, &frame_context.sun);
+            let hemi_diff: Vec3 = sky_hemi
+                .mul(diffuse_albedo)
+                .mul(Vec3::splat(1.0).sub(fresnel_ibl))
+                .scale(0.45);
+            let hemi_spec: Vec3 = sky_spec
+                .mul(fresnel_ibl)
+                .mul(multi_scatter)
+                .scale((1.0 - roughness * 0.65).clamp(0.15, 1.0));
+            hemi_diff.add(hemi_spec).scale(ao_factor)
+        };
+        if sheen_color.length_sq() > 1.0e-6 {
+            let sheen_grazing: f32 = pow5_nv * (0.35 + 0.65 * sheen_rough);
+            ibl_rgb = ibl_rgb.add(sheen_color.scale(sheen_grazing * 0.45 * ao_factor));
+        }
+        let transmitted_rgb: Vec3 = if transmission > 1.0e-4 {
+            let refr_dir: Vec3 =
+                Self::refract_unit_ray(view_dir.scale(-1.0), shade_normal, 1.0 / ior_val);
+            let bg_radiance: Vec3 = if let Some(ibl) = inputs.environment_ibl {
+                ibl.sample_specular_octahedral(refr_dir, roughness)
+            } else {
+                Self::sample_sky_lut(inputs.sky_lut, refr_dir, &frame_context.sun)
+            };
+            let beer_atten: Vec3 =
+                if thickness > 1.0e-4 && atten_dist.is_finite() && atten_dist > 1.0e-4 {
+                    let sigma_r: f32 = -(atten_color.get_x().clamp(1.0e-4, 1.0)).ln() / atten_dist;
+                    let sigma_g: f32 = -(atten_color.get_y().clamp(1.0e-4, 1.0)).ln() / atten_dist;
+                    let sigma_b: f32 = -(atten_color.get_z().clamp(1.0e-4, 1.0)).ln() / atten_dist;
+                    Vec3::new(
+                        (-sigma_r * thickness).exp(),
+                        (-sigma_g * thickness).exp(),
+                        (-sigma_b * thickness).exp(),
+                    )
+                } else {
+                    Vec3::splat(1.0)
+                };
+            bg_radiance
+                .mul(albedo)
+                .mul(beer_atten)
+                .mul(Vec3::splat(1.0).sub(fresnel_ibl))
+                .scale(transmission)
+        } else {
+            Vec3::zero()
+        };
+        let _alpha_blend_guard: f32 = alpha_val;
+        let hdr_rgb: Vec3 = direct_rgb
+            .add(local_rgb)
+            .add(ibl_rgb)
+            .add(transmitted_rgb)
+            .add(emissive_rgb)
+            .scale(frame_context.exposure_scale);
+        let ldr_linear: Vec3 = if inputs.use_agx_tonemap {
+            agx_tonemap(hdr_rgb)
+        } else {
+            aces_filmic_tonemap(hdr_rgb)
+        };
+        Self::encode_srgb_rgba8(ldr_linear)
     }
 }

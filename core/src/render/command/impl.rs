@@ -131,8 +131,11 @@ impl DisplayList {
             viewport: view_proj,
             scale_factor: sf,
             portal_split_index,
+            gpu_scene_pass,
             arena,
+            ..
         } = self;
+        *gpu_scene_pass = None;
         if arena.string_pool.capacity() < DISPLAY_LIST_STRING_POOL_CAP {
             arena
                 .string_pool
@@ -165,6 +168,27 @@ impl DisplayList {
         arena.cur_base_digest = seed;
         arena.running_fast_hash = seed;
         arena.base_layer_finalized = false;
+    }
+
+    /// Attaches an optional hardware GPU offscreen scene pass (`OceanFluid` or `World3d`) to this frame's display list.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<DirectGpuScenePass>` - Offscreen GPU scene pass executed before UI compositing.
+    pub fn set_gpu_scene_pass(&mut self, pass: Option<DirectGpuScenePass>) {
+        let Self { gpu_scene_pass, .. } = self;
+        *gpu_scene_pass = pass;
+    }
+
+    /// Returns a cloned copy of this frame's optional hardware GPU offscreen scene pass.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DirectGpuScenePass>` - Cloned GPU scene pass when present.
+    #[must_use]
+    pub fn gpu_scene_pass_clone(&self) -> Option<DirectGpuScenePass> {
+        let Self { gpu_scene_pass, .. } = self;
+        gpu_scene_pass.clone()
     }
 
     /// Allocates or reuses a pooled `String` filled with `src` so steady-state text emission performs zero heap allocations.
@@ -344,6 +368,7 @@ impl DisplayList {
                 DrawCommand::BackdropBlur { .. }
                 | DrawCommand::Image { .. }
                 | DrawCommand::SharedImage { .. }
+                | DrawCommand::ExternalSurface { .. }
                 | DrawCommand::PushClip(_)
                 | DrawCommand::PushRoundedClip { .. }
                 | DrawCommand::PopClip => {}
@@ -566,6 +591,14 @@ impl DisplayList {
                 Self::mix_hash(hash, rect.get_x().to_bits() as u64);
                 Self::mix_hash(hash, src_rect.get_x().to_bits() as u64);
                 Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
+            }
+            DrawCommand::ExternalSurface { rect, radius } => {
+                Self::mix_hash(hash, 15);
+                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_width().to_bits() as u64);
+                Self::mix_hash(hash, rect.get_height().to_bits() as u64);
+                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
             }
             DrawCommand::PushClip(red_val) => {
                 Self::mix_hash(hash, 11);
@@ -897,6 +930,19 @@ impl DisplayList {
                 );
                 Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
             }
+            DrawCommand::ExternalSurface { rect, radius } => {
+                Self::mix_hash(hash, 15);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+            }
             DrawCommand::PushClip(red_val) => {
                 Self::mix_hash(hash, 11);
                 Self::mix_hash(
@@ -1207,6 +1253,10 @@ impl PaintFragmentCache {
                 src_rect: *src_rect,
                 tint: *tint,
             },
+            DrawCommand::ExternalSurface { rect, radius } => CachedDrawCommand::ExternalSurface {
+                rect: *rect,
+                radius: *radius,
+            },
             DrawCommand::PushClip(rect) => CachedDrawCommand::PushClip(*rect),
             DrawCommand::PushRoundedClip { rect, radius } => CachedDrawCommand::PushRoundedClip {
                 rect: *rect,
@@ -1376,6 +1426,7 @@ impl PaintFragmentCache {
                 DrawCommand::Image { .. }
                     | DrawCommand::SharedImage { .. }
                     | DrawCommand::SpriteRegion { .. }
+                    | DrawCommand::ExternalSurface { .. }
             ) {
                 has_raster = true;
                 break;
@@ -2071,6 +2122,10 @@ impl PaintPass {
                 buffer: buffer.clone(),
                 src_rect: *src_rect,
                 tint: *tint,
+            },
+            CachedDrawCommand::ExternalSurface { rect, radius } => DrawCommand::ExternalSurface {
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                radius: *radius,
             },
             CachedDrawCommand::PushClip(rect) => DrawCommand::PushClip(Self::translate_rect(
                 *rect, dx_phys, dy_phys, scale, inv_scale, dyadic,

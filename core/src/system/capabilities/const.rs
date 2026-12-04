@@ -63,3 +63,98 @@ pub(crate) const SHARE_API_MINIAPP: &str = "miniapp.onShareAppMessage";
 pub(crate) const SHARE_API_QUICKAPP: &str = "@system.share";
 /// Native Terminal stdout/OSC52 share descriptor.
 pub(crate) const SHARE_API_TERMINAL: &str = "terminal.stdout";
+/// Case-insensitive dark appearance substring matched against Linux desktop theme hints.
+pub(crate) const THEME_HINT_DARK_MARKER: &str = "dark";
+/// Case-insensitive light appearance substring matched against Linux desktop theme hints.
+pub(crate) const THEME_HINT_LIGHT_MARKER: &str = "light";
+/// Objective-C class name for `NSPasteboard` used for bidirectional macOS clipboard reads.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_OBJC_CLS_NS_PASTEBOARD: &str = "NSPasteboard\0";
+/// Objective-C selector for `generalPasteboard` on `NSPasteboard`.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_OBJC_SEL_GENERAL_PASTEBOARD: &str = "generalPasteboard\0";
+/// Objective-C selector for `stringForType:` on `NSPasteboard`.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_OBJC_SEL_STRING_FOR_TYPE: &str = "stringForType:\0";
+/// Objective-C selector for `UTF8String` on `NSString`.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_OBJC_SEL_UTF8_STRING: &str = "UTF8String\0";
+/// Modern UTI identifier for UTF-8 plain text on macOS `NSPasteboard`.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_PASTEBOARD_TYPE_UTF8: &str = "public.utf8-plain-text";
+/// Legacy `NSStringPboardType` identifier fallback for macOS `NSPasteboard` reads.
+#[cfg(target_os = "macos")]
+pub(crate) const CAP_PASTEBOARD_TYPE_LEGACY: &str = "NSStringPboardType";
+/// Win32 clipboard format identifier `CF_UNICODETEXT` (`13`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_CF_UNICODETEXT: u32 = 13;
+/// Win32 global memory allocation flag `GMEM_MOVEABLE` (`0x0002`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_GMEM_MOVEABLE: u32 = 0x0002;
+/// Win32 registry root key `HKEY_CURRENT_USER` (`0x80000001`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as isize;
+/// Win32 registry flag `RRF_RT_REG_DWORD` (`0x00000010`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+/// Win32 registry subkey storing Windows light/dark theme preferences.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_REG_THEME_SUBKEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+/// Win32 registry DWORD value indicating whether Windows apps use light theme (`0` = Dark).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN32_REG_APPS_USE_LIGHT_THEME: &str = "AppsUseLightTheme";
+/// Linux Wayland display environment variable.
+#[cfg(target_os = "linux")]
+pub(crate) const ENV_WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
+/// Linux X11 display environment variable.
+#[cfg(target_os = "linux")]
+pub(crate) const ENV_X11_DISPLAY: &str = "DISPLAY";
+/// Linux GTK theme override environment variable.
+#[cfg(target_os = "linux")]
+pub(crate) const ENV_GTK_THEME: &str = "GTK_THEME";
+/// Terminal/desktop color foreground-background hint environment variable.
+#[cfg(target_os = "linux")]
+pub(crate) const ENV_COLORFGBG: &str = "COLORFGBG";
+/// Wayland clipboard write executable.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_CMD_WL_COPY: &str = "wl-copy";
+/// Wayland clipboard read executable.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_CMD_WL_PASTE: &str = "wl-paste";
+/// Wayland clipboard paste flag avoiding trailing newline injection.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_NO_NEWLINE: &str = "--no-newline";
+/// X11 clipboard utility `xclip`.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_CMD_XCLIP: &str = "xclip";
+/// X11 `xclip` selection flag.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_SELECTION: &str = "-selection";
+/// X11 `xclip` selection target `clipboard`.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_CLIPBOARD: &str = "clipboard";
+/// X11 clipboard utility `xsel`.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_CMD_XSEL: &str = "xsel";
+/// X11 `xsel` clipboard flag.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_XSEL_CLIPBOARD: &str = "--clipboard";
+/// X11 `xsel` input flag.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_XSEL_INPUT: &str = "--input";
+/// X11 `xsel` output flag.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_ARG_XSEL_OUTPUT: &str = "--output";
+/// GNOME desktop settings query command.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_CMD_GSETTINGS: &str = "gsettings";
+/// GNOME interface schema queried for system dark-mode preference.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_GSETTINGS_SCHEMA: &str = "org.gnome.desktop.interface";
+/// GNOME color-scheme key (`prefer-dark` / `default`).
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_GSETTINGS_COLOR_SCHEME: &str = "color-scheme";
+/// GNOME gtk-theme fallback key.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_GSETTINGS_GTK_THEME: &str = "gtk-theme";

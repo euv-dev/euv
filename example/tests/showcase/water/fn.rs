@@ -137,25 +137,32 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
     let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
     let _: FrameStats = step_water_frames(&mut app, 8);
     assert!(!scene_contains_text_fragment(&app, "Shake"));
-    let _: FrameStats = scroll_and_click_label(&mut app, "Rotate 90°");
+    assert!(!scene_contains_text_fragment(&app, "Rotate 90° CW"));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('e'), Modifiers::default(), false),
+    ));
     let _: FrameStats = step_water_frames(&mut app, 8);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('e'), Modifiers::default(), false),
+    ));
     let rot_stats: GyroLiquidStats = state.get_water_stats().get_untracked();
     assert!(
         rot_stats.get_gravity_x() > 8.0 && (rot_stats.get_tilt_angle_deg() - 90.0).abs() < 5.0,
-        "expected Rotate 90° button to tilt gravity to +90deg, got gx={} tilt={}",
+        "expected E keyboard rotate to tilt gravity to +90deg, got gx={} tilt={}",
         rot_stats.get_gravity_x(),
         rot_stats.get_tilt_angle_deg()
     );
     assert!(
         rot_stats.get_kinetic_energy_mj() > 0.01,
-        "expected Rotate 90° slosh to raise kinetic energy, got {}",
+        "expected keyboard rotate slosh to raise kinetic energy, got {}",
         rot_stats.get_kinetic_energy_mj()
     );
     assert!(state.get_water_buoyant_enabled().get_untracked());
     assert!(rot_stats.get_buoyant_body_count() > 0);
-    let _: FrameStats = scroll_and_click_label(&mut app, "Buoyant Objects (Orb & Ice Cube)");
+    let _: bool = state.get_water_buoyant_enabled().set_if_changed(false);
     let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(!state.get_water_buoyant_enabled().get_untracked());
     assert_eq!(
         state
             .get_water_stats()
@@ -163,9 +170,8 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
             .get_buoyant_body_count(),
         0
     );
-    let _: FrameStats = scroll_and_click_label(&mut app, "Buoyant Objects (Orb & Ice Cube)");
+    let _: bool = state.get_water_buoyant_enabled().set_if_changed(true);
     let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(state.get_water_buoyant_enabled().get_untracked());
     assert!(
         state
             .get_water_stats()
@@ -178,12 +184,20 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
     assert!(state.get_water_fullscreen_open().get_untracked());
     assert!(is_fullscreen_active());
     assert_ne!(fs_stats.get_frame_hash(), 0);
-    let _: FrameStats = click_label(&mut app, "Exit Fullscreen");
+    let exit_pt: Point = find_a11y_center(&app, "Exit Fullscreen");
+    let _: FrameStats = click_at(&mut app, exit_pt);
     let _: FrameStats = step_water_frames(&mut app, 4);
     assert!(!state.get_water_fullscreen_open().get_untracked());
     assert!(!is_fullscreen_active());
-    let _: FrameStats = scroll_and_click_label(&mut app, "Fullscreen");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+    ));
     let _: FrameStats = step_water_frames(&mut app, 3);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+    ));
     assert!(state.get_water_fullscreen_open().get_untracked());
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
@@ -191,8 +205,15 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
     ));
     let _: FrameStats = step_water_frames(&mut app, 3);
     assert!(!state.get_water_fullscreen_open().get_untracked());
-    let _: FrameStats = scroll_and_click_label(&mut app, "Reset Water");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+    ));
     let _: FrameStats = step_water_frames(&mut app, 4);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('r'), Modifiers::default(), false),
+    ));
     let reset_stats: GyroLiquidStats = state.get_water_stats().get_untracked();
     assert!(reset_stats.get_tilt_angle_deg().abs() < 3.0);
     let scene: GyroLiquidGameScene = state.get_or_init_water_scene();
@@ -269,14 +290,6 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
     }
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
     let _: FrameStats = step_water_frames(&mut app, 8);
-    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
-    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
-    let _: FrameStats = step_water_frames(&mut app, 4);
-    let _: FrameStats = scroll_and_click_label(&mut app, "TSR 67%");
-    let _: FrameStats = scroll_and_click_label(&mut app, "Rainy Night");
-    let _: FrameStats = step_water_frames(&mut app, 6);
-    assert_eq!(state.get_engine3d_tsr_idx().get_untracked(), 1);
-    assert_eq!(state.get_engine3d_atmosphere_idx().get_untracked(), 1);
     app.dispatch_window_event(WindowEvent::Resized(wid, 852, 393, 1.0));
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -298,8 +311,15 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
     let _: FrameStats = click_label(&mut app, "Fullscreen 3D");
     let _: FrameStats = step_water_frames(&mut app, 4);
     assert!(is_fullscreen_active());
-    let _: FrameStats = click_label(&mut app, "Camera");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+    ));
     let _: FrameStats = step_water_frames(&mut app, 4);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
+    ));
     assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 1);
     let exit_3d: Point = find_a11y_center(&app, "Exit Fullscreen");
     assert!(
@@ -337,20 +357,15 @@ fn shader_precompilation_ui_cards_on_render_game3d_and_water_are_interactive() {
     assert!(scene_contains_text_fragment(&app, "PSO 4/4"));
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
     let _: FrameStats = step_water_frames(&mut app, 6);
-    assert!(scene_contains_text_fragment(
-        &app,
-        "3D PBR Shader Precompilation"
-    ));
-    let _: FrameStats = scroll_and_click_label(&mut app, "Precompile 3D PSO");
-    let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(scene_contains_text_fragment(&app, "PSO 4/4"));
+    assert!(!scene_contains_text_fragment(&app, "Precompile 3D PSO"));
+    assert!(scene_contains_text_fragment(&app, "Fullscreen 3D"));
     let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
     let _: FrameStats = step_water_frames(&mut app, 6);
     assert!(!scene_contains_text_fragment(&app, "Shake"));
-    let _: FrameStats = scroll_and_click_label(&mut app, "Precompile Ocean PSO");
-    let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(scene_contains_text_fragment(&app, "Ocean PSO"));
-    assert!(scene_contains_text_fragment(&app, "(4/4)"));
+    assert!(!scene_contains_text_fragment(&app, "Precompile Ocean PSO"));
+    assert!(scene_contains_text_fragment(&app, "Fullscreen"));
+    let report: Option<ShaderPrecompileReport> = shader_precompile_status();
+    assert!(report.is_some_and(|rep: ShaderPrecompileReport| rep.get_ready_programs() == 4));
 }
 
 #[test]
@@ -435,4 +450,193 @@ fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
         );
         assert!(!is_fullscreen_active());
     }
+}
+
+fn visible_content_button_labels(app: &App) -> Vec<String> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut labels: Vec<String> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                let Some(props) = node.a11y_props_ref() else {
+                    continue;
+                };
+                if props.get_role() != A11yRole::Button {
+                    continue;
+                }
+                let label: &str = props.get_label().as_str();
+                if matches!(
+                    label,
+                    "Search"
+                        | "Switch Theme Color"
+                        | "Toggle Theme Mode"
+                        | "Open Settings"
+                        | "Menu"
+                        | "Close Navigation"
+                ) {
+                    continue;
+                }
+                let bounds: Rect = tree
+                    .node_screen_bounds(nid)
+                    .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                if !is_fullscreen_active()
+                    && (bounds.get_x() < SHELL_DESKTOP_SIDEBAR_WIDTH
+                        || bounds.get_y() < MOBILE_HEADER_HEIGHT + SPACE_SM)
+                {
+                    continue;
+                }
+                if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                    labels.push(label.to_string());
+                }
+            }
+            labels
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_defaults() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    let render_cfg: RenderConfig = default_showcase_render_config(RenderMode::Auto, true);
+    assert!(render_cfg.get_hdr());
+    assert_eq!(
+        render_cfg.get_antialiasing(),
+        AntialiasingMode::AnalyticalSdf
+    );
+    assert!(render_cfg.get_dirty_rect_optimization());
+    assert_eq!(render_cfg.get_max_fps(), 0);
+    assert_eq!(state.get_render_mode_index().get_untracked(), 2);
+    assert_eq!(state.selected_render_mode(), RenderMode::Hardware);
+    let q3d: RenderQualityConfig = state.get_engine3d_quality().get_untracked();
+    assert_eq!(q3d.get_preset(), QualityPreset::Cinematic);
+    assert_eq!(q3d.get_resolution_preset(), ResolutionPreset::Uhd4k);
+    assert!((q3d.get_resolution_scale() - 1.0).abs() < 0.001);
+    assert!(!q3d.get_dynamic_resolution());
+    assert!((q3d.get_target_fps() - 480.0).abs() < 0.1);
+    assert_eq!(q3d.get_ray_tracing(), RayTracingMode::FullPathTracedGi);
+    assert_eq!(q3d.get_reflection_bounces(), 3);
+    assert_eq!(q3d.get_upscaler(), UpscalerMode::Native);
+    assert_eq!(q3d.get_anti_aliasing(), AntiAliasingMode::Tsr);
+    assert!((q3d.get_draw_distance() - 640.0).abs() < 0.1);
+    assert!((q3d.get_lod_bias() - 0.5).abs() < 0.01);
+    assert!(q3d.get_volumetric_fog());
+    assert!(q3d.get_virtual_shadow_maps());
+    assert!(q3d.get_clustered_lighting());
+    assert!(q3d.get_lumen_radiance_cache());
+    let arena_2d: DemoPhysicsScene = DemoPhysicsScene::create_arena();
+    assert_eq!(arena_2d.get_particles().get_capacity(), 4096);
+    assert_eq!(arena_2d.get_shockwaves().len(), 16);
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let cases: [(&str, &str); 3] = [
+        (ROUTE_GAME, "Fullscreen"),
+        (ROUTE_GAME_3D, "Fullscreen 3D"),
+        (ROUTE_WATER, "Fullscreen"),
+    ];
+    for &(route_path, fs_label) in cases.iter() {
+        let _: bool = state.get_route().set_if_changed(route_path.to_string());
+        let _: FrameStats = step_water_frames(&mut app, 24);
+        let windowed_buttons: Vec<String> = visible_content_button_labels(&app);
+        assert_eq!(
+            windowed_buttons,
+            vec![fs_label.to_string()],
+            "route {route_path} must show ONLY one fullscreen button in windowed mode, got {windowed_buttons:?}"
+        );
+        let audit_win: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        let win_errors: Vec<String> = audit_win
+            .get_findings()
+            .iter()
+            .filter(|finding: &&UiAnomalyFinding| {
+                finding.get_severity() == UiAnomalySeverity::Error
+            })
+            .map(|finding: &UiAnomalyFinding| finding.get_message().to_string())
+            .collect();
+        assert!(
+            win_errors.is_empty(),
+            "route {route_path} windowed audit errors: {win_errors:?}"
+        );
+        let fs_enter_pt: Point = find_a11y_center(&app, fs_label);
+        let _: FrameStats = click_at(&mut app, fs_enter_pt);
+        let _: FrameStats = step_water_frames(&mut app, 4);
+        assert!(
+            is_fullscreen_active(),
+            "route {route_path} failed to enter fullscreen"
+        );
+        let fs_buttons: Vec<String> = visible_content_button_labels(&app);
+        assert_eq!(
+            fs_buttons,
+            vec!["Exit Fullscreen".to_string()],
+            "route {route_path} must show ONLY one exit fullscreen button in fullscreen mode, got {fs_buttons:?}"
+        );
+        let fs_exit_pt: Point = find_a11y_center(&app, "Exit Fullscreen");
+        let _: FrameStats = click_at(&mut app, fs_exit_pt);
+        let _: FrameStats = step_water_frames(&mut app, 4);
+        assert!(
+            !is_fullscreen_active(),
+            "route {route_path} failed to exit fullscreen"
+        );
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+        ));
+        let _: FrameStats = step_water_frames(&mut app, 3);
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+        ));
+        assert!(
+            is_fullscreen_active(),
+            "route {route_path} F key must enter fullscreen"
+        );
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+        ));
+        let _: FrameStats = step_water_frames(&mut app, 3);
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
+        ));
+        assert!(
+            !is_fullscreen_active(),
+            "route {route_path} F key must exit fullscreen"
+        );
+    }
+    let water_stats: GyroLiquidStats = state.get_water_stats().get_untracked();
+    assert!(
+        water_stats.get_particle_count() >= 900,
+        "expected maxed water particle density (>=900), got {}",
+        water_stats.get_particle_count()
+    );
+    assert!(water_stats.get_buoyant_body_count() > 0);
+    let water_frame_before: FrameStats = step_water_frames(&mut app, 2);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(640.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(780.0, 380.0),
+    ));
+    let water_frame_after: FrameStats = step_water_frames(&mut app, 4);
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(780.0, 380.0),
+    ));
+    assert_ne!(
+        water_frame_before.get_frame_hash(),
+        water_frame_after.get_frame_hash()
+    );
 }

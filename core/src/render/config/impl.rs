@@ -72,6 +72,7 @@ impl RenderConfig {
     pub fn hardware_direct() -> Self {
         let mut config_spec: Self = Self::hardware();
         config_spec.set_direct_gpu_present(true);
+        config_spec.set_max_frames_in_flight(PIPELINED_MAX_FRAMES_IN_FLIGHT);
         config_spec
     }
 
@@ -160,6 +161,7 @@ impl RenderConfig {
         let mut config_spec: Self = Self::default();
         config_spec.set_mode(RenderMode::Auto);
         config_spec.set_direct_gpu_present(true);
+        config_spec.set_max_frames_in_flight(PIPELINED_MAX_FRAMES_IN_FLIGHT);
         config_spec.set_adaptive_switch_mode(AdaptiveSwitchMode::RecommendOnly);
         config_spec
     }

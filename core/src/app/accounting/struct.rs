@@ -164,4 +164,9 @@ pub struct ResourceAccountant {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) total_releases: u64,
+    /// Monotonic handle allocator shared across runtime subsystems to guarantee unique resource handle identifiers.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) next_handle_id: u64,
 }

@@ -1,23 +1,36 @@
 use super::*;
 
-/// 3D world-space transform (translation, yaw/pitch/roll Euler rotation, and non-uniform scale).
+/// Gimbal-lock-free 3D world-space transform backed by a unit Hamilton quaternion (`position`, `rotation`, `scale`).
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct Transform3D {
     /// World-space translation `(x, y, z)`.
     #[get(type(copy))]
     pub(crate) position: Vec3,
-    /// Horizontal Y-axis yaw rotation in radians.
+    /// Unit Hamilton quaternion orientation `(x, y, z, w)`.
     #[get(type(copy))]
-    pub(crate) yaw_rad: f32,
-    /// Vertical X-axis pitch rotation in radians.
-    #[get(type(copy))]
-    pub(crate) pitch_rad: f32,
-    /// Longitudinal Z-axis roll rotation in radians.
-    #[get(type(copy))]
-    pub(crate) roll_rad: f32,
+    pub(crate) rotation: Quat,
     /// Scale multiplier along `(x, y, z)`.
     #[get(type(copy))]
     pub(crate) scale: Vec3,
+}
+
+/// Multi-camera scene registry entry supporting both Perspective and Orthographic Blender/glTF cameras.
+#[derive(Clone, Data, Debug, PartialEq)]
+pub struct SceneCamera3D {
+    /// Human-readable camera label.
+    pub(crate) name: String,
+    /// Optional owning node index inside `World3D::scene_graph`.
+    #[get(type(copy))]
+    pub(crate) node_id: Option<u32>,
+    /// World-space camera eye position.
+    #[get(type(copy))]
+    pub(crate) position: Vec3,
+    /// World-space camera orientation quaternion (glTF camera looks along local `-Z`, up `+Y`).
+    #[get(type(copy))]
+    pub(crate) rotation: Quat,
+    /// Perspective or orthographic projection parameters.
+    #[get(type(copy))]
+    pub(crate) projection: GltfCameraProjection,
 }
 
 /// Fluent descriptor for spawning a `SceneObject3D` into `World3D`.
@@ -96,6 +109,15 @@ pub struct SceneObject3D {
     /// Discontinuity counter incremented on teleports so snapshot interpolation snaps cleanly.
     #[get(type(copy))]
     pub(crate) teleport_epoch: u32,
+    /// Optional owning hierarchical node index inside `World3D::scene_graph`.
+    #[get(type(copy))]
+    pub(crate) node_id: Option<u32>,
+    /// Optional index into `World3D::principled_materials` for full Principled BSDF shading.
+    #[get(type(copy))]
+    pub(crate) principled_material_id: Option<u32>,
+    /// Optional index into `World3D::skins` for armature LBS/DQS vertex deformation.
+    #[get(type(copy))]
+    pub(crate) skin_id: Option<u32>,
 }
 
 /// Primary sun/moon directional light and atmospheric sky parameters.
@@ -251,4 +273,46 @@ pub struct World3D {
     /// Monotonic simulation clock in seconds driving continuous animated ocean waves, caustics, and shoreline foam.
     #[get(type(copy))]
     pub(crate) world_time_secs: f32,
+    /// Hierarchical Blender/glTF scene graph with topological propagation and 64-bit Collections visibility.
+    pub(crate) scene_graph: SceneGraph3D,
+    /// Full 1:1 Blender Principled BSDF materials referenced by `SceneObject3D::principled_material_id`.
+    pub(crate) principled_materials: Vec<PrincipledMaterial3D>,
+    /// Mipmapped 2D texture pool referenced by `PrincipledMaterial3D` slots.
+    pub(crate) textures: Vec<Texture2D3D>,
+    /// Active armature skins evaluated against `scene_graph` joint world matrices.
+    pub(crate) skins: Vec<Skin3D>,
+    /// Multi-layer glTF/NLA animation mixer ticking directly into `scene_graph`.
+    pub(crate) animation_mixer: AnimationMixer3D,
+    /// Optional precomputed SH9 + octahedral specular + BRDF LUT IBL environment.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) environment_ibl: Option<EnvironmentIbl3D>,
+    /// Physically based rectangular and disk Blender area lights.
+    pub(crate) area_lights: Vec<AreaLight3D>,
+    /// Imported and user-registered multi-camera list supporting Perspective and Orthographic projections.
+    pub(crate) scene_cameras: Vec<SceneCamera3D>,
+    /// Optional active camera index inside `scene_cameras` (`None` uses primary `camera`).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) active_scene_camera: Option<usize>,
+    /// Mapping from `scene_graph` node index to spawned `World3D::objects` index for O(1) transform synchronization.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) node_object_map: Vec<Option<usize>>,
+    /// Reusable pre-allocated skinning and shape-key scratch arena for zero steady-state heap allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) skin_scratch: SkinPaletteScratch3D,
+    /// Per-object deformed mesh cache aligned with `objects` holding live morphed and skinned vertices.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) deformed_meshes: Vec<Option<Mesh3D>>,
+    /// Selects Blender AgX filmic view transform (`true`) or ACES Filmic (`false`) during CPU/GPU tonemapping.
+    #[get(type(copy))]
+    pub(crate) use_agx_tonemap: bool,
 }

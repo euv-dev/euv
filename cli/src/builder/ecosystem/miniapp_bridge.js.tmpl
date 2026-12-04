@@ -23,12 +23,25 @@ try {
 let activePage = null;
 let activeCanvas = null;
 let activeCtx = null;
+let activeGl = null;
+let glProgram = null;
+let glVao = null;
+let glTexture = null;
+let glTexW = 0;
+let glTexH = 0;
 let cachedImageData = null;
 let cachedImgW = 0;
 let cachedImgH = 0;
+let cachedRgbaBuf = null;
+let cachedRgbaPtr = 0;
+let cachedRgbaLen = 0;
+let cachedRgbaView = null;
+let cachedU8View = null;
 let wasmApi = null;
 let wasmMemory = null;
 let running = false;
+let rafArmed = false;
+let lastTickTs = 0;
 let rafId = 0;
 let rafIsTimeout = false;
 let readyResolve = null;
@@ -80,7 +93,7 @@ function readSystemMetrics() {
     : { top: 48, right: 368, bottom: 80, left: 281, width: 87, height: 32 };
   const windowWidth = Math.max(120, Math.round(Number(sys.windowWidth || 390)));
   const windowHeight = Math.max(120, Math.round(Number(sys.windowHeight || 844)));
-  const pixelRatio = Math.min(4.5, Math.max(0.5, Number(sys.pixelRatio || 2)));
+  const pixelRatio = Math.min(16.0, Math.max(0.25, Number(sys.pixelRatio || 2)));
   const statusBarHeight = Number(sys.statusBarHeight || 44);
   const capsuleBottom = Number((capsule && capsule.bottom) || 80);
   const safeTop = Math.max(statusBarHeight, capsuleBottom + 6);
@@ -205,6 +218,110 @@ function drainCommands() {
   return [];
 }
 
+function getCachedRgbaView(ptr, len) {
+  const buf = wasmMemory.buffer;
+  if (cachedRgbaView && cachedRgbaBuf === buf && cachedRgbaPtr === ptr && cachedRgbaLen === len) {
+    return cachedRgbaView;
+  }
+  cachedRgbaBuf = buf;
+  cachedRgbaPtr = ptr;
+  cachedRgbaLen = len;
+  cachedRgbaView = new Uint8ClampedArray(buf, ptr, len);
+  cachedU8View = new Uint8Array(buf, ptr, len);
+  return cachedRgbaView;
+}
+
+function initWebGl2(canvas) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false
+    });
+  } catch (_e) {
+    gl = null;
+  }
+  if (!gl || typeof gl.drawArraysInstanced !== 'function' || typeof gl.texStorage2D !== 'function') {
+    return false;
+  }
+  const vsSrc = '#version 300 es\nconst vec2 P[6]=vec2[6](vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(-1.0,1.0),vec2(1.0,-1.0),vec2(1.0,1.0),vec2(-1.0,1.0));\nout vec2 v_uv;\nvoid main(){vec2 p=P[gl_VertexID];v_uv=vec2(p.x*0.5+0.5,0.5-p.y*0.5);gl_Position=vec4(p,0.0,1.0);}';
+  const fsSrc = '#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 o_col;\nvoid main(){o_col=texture(u_tex,v_uv);}';
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(vs, vsSrc);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, fsSrc);
+  gl.compileShader(fs);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    gl.deleteProgram(prog);
+    return false;
+  }
+  const vao = gl.createVertexArray();
+  activeGl = gl;
+  glProgram = prog;
+  glVao = vao;
+  glTexture = null;
+  glTexW = 0;
+  glTexH = 0;
+  return true;
+}
+
+function blitFrameWebGl2(pw, ph, dx, dy, dw, dh) {
+  const gl = activeGl;
+  if (!gl || !glProgram || !cachedU8View) return false;
+  if (!glTexture || glTexW !== pw || glTexH !== ph) {
+    if (glTexture) gl.deleteTexture(glTexture);
+    glTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, glTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, pw, ph);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, cachedU8View);
+    glTexW = pw;
+    glTexH = ph;
+  } else {
+    gl.bindTexture(gl.TEXTURE_2D, glTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, cachedU8View);
+    } else {
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, pw);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, dx);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, dy);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, dx, dy, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, cachedU8View);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    }
+  }
+  gl.viewport(0, 0, pw, ph);
+  gl.useProgram(glProgram);
+  gl.bindVertexArray(glVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, glTexture);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+  return true;
+}
+
 function ensureImageData(pw, ph) {
   if (cachedImageData && cachedImgW === pw && cachedImgH === ph) {
     return cachedImageData;
@@ -222,7 +339,7 @@ function ensureImageData(pw, ph) {
 }
 
 function blitFrame(forceFull) {
-  if (!wasmApi || !wasmMemory || !activeCtx || !activeCanvas) return false;
+  if (!wasmApi || !wasmMemory || !activeCanvas || (!activeGl && !activeCtx)) return false;
   const ptr = wasmApi.euv_host_framebuffer_ptr();
   const len = wasmApi.euv_host_framebuffer_len();
   const pw = wasmApi.euv_host_framebuffer_width();
@@ -235,7 +352,10 @@ function blitFrame(forceFull) {
   const dw = forceFull ? pw : wasmApi.euv_host_dirty_w();
   const dh = forceFull ? ph : wasmApi.euv_host_dirty_h();
   if (!dw || !dh) return false;
-  const rgba = new Uint8ClampedArray(wasmMemory.buffer, ptr, len);
+  const rgba = getCachedRgbaView(ptr, len);
+  if (activeGl) {
+    return blitFrameWebGl2(pw, ph, dx, dy, dw, dh);
+  }
   const imgData = ensureImageData(pw, ph);
   if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
     imgData.data.set(rgba);
@@ -267,6 +387,7 @@ function scheduleNextFrame(cb) {
 }
 
 function cancelScheduledFrame() {
+  rafArmed = false;
   if (!rafId) return;
   if (rafIsTimeout) {
     clearTimeout(rafId);
@@ -276,6 +397,14 @@ function cancelScheduledFrame() {
     cancelAnimationFrame(rafId);
   }
   rafId = 0;
+}
+
+function hostNeedsFrame() {
+  if (!wasmApi) return false;
+  if (typeof wasmApi.euv_host_needs_frame === 'function') {
+    return Boolean(wasmApi.euv_host_needs_frame());
+  }
+  return false;
 }
 
 function stepNow(dtSecs, forceRender) {
@@ -288,25 +417,38 @@ function stepNow(dtSecs, forceRender) {
   return false;
 }
 
+function frameTick(ts) {
+  rafArmed = false;
+  rafId = 0;
+  if (!running) return;
+  const now = typeof ts === 'number' && ts > 0 ? ts : Date.now();
+  const dt = lastTickTs > 0 ? Math.min(0.05, Math.max(0.002, (now - lastTickTs) / 1000)) : (1 / 60);
+  lastTickTs = now;
+  const rendered = stepNow(dt, false);
+  if (running && (rendered || hostNeedsFrame())) {
+    rafArmed = true;
+    scheduleNextFrame(frameTick);
+  } else {
+    lastTickTs = 0;
+  }
+}
+
+function wakeLoop() {
+  if (!running || !activeCanvas || rafArmed) return;
+  rafArmed = true;
+  lastTickTs = 0;
+  scheduleNextFrame(frameTick);
+}
+
 function startLoop() {
-  if (running || !activeCanvas) return;
+  if (!activeCanvas) return;
   running = true;
-  let lastTs = 0;
-  const tick = (ts) => {
-    if (!running) return;
-    const now = typeof ts === 'number' && ts > 0 ? ts : Date.now();
-    const dt = lastTs > 0 ? Math.min(0.05, Math.max(0.002, (now - lastTs) / 1000)) : (1 / 60);
-    lastTs = now;
-    stepNow(dt, false);
-    if (running) {
-      scheduleNextFrame(tick);
-    }
-  };
-  scheduleNextFrame(tick);
+  wakeLoop();
 }
 
 function stopLoop() {
   running = false;
+  lastTickTs = 0;
   cancelScheduledFrame();
 }
 
@@ -415,7 +557,8 @@ function mountPage(page, selector) {
     activeCanvas = entry.node;
     activeCanvas.width = Math.max(1, Math.round(latestMetrics.windowWidth * latestMetrics.pixelRatio));
     activeCanvas.height = Math.max(1, Math.round(latestMetrics.windowHeight * latestMetrics.pixelRatio));
-    activeCtx = activeCanvas.getContext('2d');
+    activeGl = null;
+    activeCtx = initWebGl2(activeCanvas) ? null : activeCanvas.getContext('2d');
     initWasmIfPresent(latestMetrics);
   };
   if (typeof sel.fields === 'function') {
@@ -432,9 +575,18 @@ function unmountPage() {
   }
   activeCanvas = null;
   activeCtx = null;
+  activeGl = null;
+  glProgram = null;
+  glVao = null;
+  glTexture = null;
+  glTexW = 0;
+  glTexH = 0;
   cachedImageData = null;
   cachedImgW = 0;
   cachedImgH = 0;
+  cachedRgbaBuf = null;
+  cachedRgbaView = null;
+  cachedU8View = null;
   activePage = null;
 }
 
@@ -449,6 +601,7 @@ function dispatchLifecycle(hook, payload) {
     wasmApi.euv_host_lifecycle(tag, String(payload || ''));
     if (hook === 'onShow') {
       stepNow(1 / 60, true);
+      wakeLoop();
     }
   }
 }
@@ -463,6 +616,7 @@ function dispatchResize(width, height, pixelRatio) {
   if (wasmApi && typeof wasmApi.euv_host_resize === 'function') {
     wasmApi.euv_host_resize(width, height, dpr);
     stepNow(1 / 60, true);
+    wakeLoop();
   }
 }
 
@@ -477,6 +631,7 @@ function dispatchTouch(phase, event) {
       wasmApi.euv_host_touch(phaseTag, Number(t.identifier || 0), lx, ly);
     }
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 }
 
@@ -484,6 +639,7 @@ function dispatchIme(text, confirmed) {
   if (wasmApi && typeof wasmApi.euv_host_ime === 'function') {
     wasmApi.euv_host_ime(String(text || ''), Boolean(confirmed));
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 }
 
@@ -491,6 +647,7 @@ function dispatchTheme(isDark) {
   if (wasmApi && typeof wasmApi.euv_host_theme === 'function') {
     wasmApi.euv_host_theme(Boolean(isDark));
     stepNow(1 / 60, true);
+    wakeLoop();
   }
 }
 
@@ -504,6 +661,7 @@ function dispatchKeyboardHeight(height) {
   if (wasmApi && typeof wasmApi.euv_host_keyboard_height === 'function') {
     wasmApi.euv_host_keyboard_height(Number(height || 0));
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 }
 
@@ -518,6 +676,7 @@ function navigate(route) {
   const hash = wasmApi.euv_host_navigate(String(route || '/'));
   blitFrame(true);
   drainCommands();
+  wakeLoop();
   return hash;
 }
 

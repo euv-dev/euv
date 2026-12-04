@@ -706,13 +706,18 @@ impl WindowController for WearablePlatform {
                         .get_mut_windows()
                         .get_mut(&id)
                         .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let source_val: f32 = rec.get_state().get_scale_factor();
+                    let source_val: f32 = clamp_viewport_scale(rec.get_state().get_scale_factor());
+                    let phys_w: u32 =
+                        compute_lossless_physical_dim(f64::from(width.max(1)), source_val);
+                    let phys_h: u32 =
+                        compute_lossless_physical_dim(f64::from(height.max(1)), source_val);
                     rec.get_mut_config().set_size(width.max(1), height.max(1));
                     rec.get_mut_state()
                         .set_logical_width(width.max(1) as f32)
                         .set_logical_height(height.max(1) as f32)
-                        .set_physical_width(((width.max(1) as f32) * source_val).round() as u32)
-                        .set_physical_height(((height.max(1) as f32) * source_val).round() as u32)
+                        .set_physical_width(phys_w)
+                        .set_physical_height(phys_h)
+                        .set_scale_factor(source_val)
                         .set_safe_area(safe);
                     source_val
                 };

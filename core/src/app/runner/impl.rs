@@ -322,6 +322,7 @@ impl App {
             active_present_fps: 0.0,
             idle_secs_since_present: 0.0,
             is_idle_frame: true,
+            idle_badge_paint_pending: false,
             partial_layout_damage: true,
             mount_scope: None,
             background_frozen: false,
@@ -1248,6 +1249,114 @@ impl App {
         self.get_running() && !self.get_background_frozen()
     }
 
+    /// Returns `true` when inertial scroll fling, smooth scroll interpolation, or scrollbar dragging is actively moving.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether scroll motion requires continuous frame stepping.
+    #[must_use]
+    pub fn has_active_scroll_motion(&self) -> bool {
+        let vel: Point = self.get_scroll_velocity();
+        if vel.get_x().hypot(vel.get_y()) > 1.5 {
+            return true;
+        }
+        let smooth: Point = self.get_smooth_scroll_pending();
+        if smooth.get_x().hypot(smooth.get_y()) > 0.05 {
+            return true;
+        }
+        self.get_scrollbar_dragging()
+    }
+
+    /// Returns `true` when the retained `SceneTree` has unrendered revision changes, pending damage, or dirty layout/paint nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the scene requires a layout or paint pass.
+    #[must_use]
+    pub fn has_dirty_scene(&self) -> bool {
+        if !self.get_command_queue().is_empty()
+            || self.get_pending_damage().get_full_damage()
+            || self.get_pending_damage().bounds_rect().is_some()
+            || self.get_resume_zero_dt_pending()
+        {
+            return true;
+        }
+        let prev_rev: u64 = self.get_last_rendered_revision();
+        self.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_revision() != prev_rev
+                    || tree.get_full_damage_pending()
+                    || !tree.get_dirty_paint_nodes().is_empty()
+                    || tree.root_has_layout_dirty()
+            },
+            false,
+        )
+    }
+
+    /// Returns `true` when any mounted real-time game/simulation host currently has a visible active viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether an interactive game viewport requires continuous stepping.
+    #[must_use]
+    fn has_active_game_viewport(&self) -> bool {
+        let Self {
+            scene, game_hosts, ..
+        } = self;
+        if game_hosts.is_empty() {
+            return false;
+        }
+        scene.with_read(
+            |tree: &SceneTree| {
+                let mut probe_rects: Vec<Rect> = Vec::new();
+                for host in game_hosts.iter() {
+                    probe_rects.clear();
+                    if host.collect_active_viewport_bounds(tree, &mut probe_rects) {
+                        return true;
+                    }
+                }
+                false
+            },
+            false,
+        )
+    }
+
+    /// Returns `true` when foreground rendering has active animations, scroll motion, dirty scene nodes, active game viewports, or a global redraw signal.
+    ///
+    /// Host run loops park on kernel OS events (`wait_for_events`) whenever this returns `false`, achieving zero idle wakeups per second.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` when the app is completely static and safe to park on OS events.
+    #[must_use]
+    pub fn has_pending_work(&self) -> bool {
+        if !self.get_running() || self.get_background_frozen() {
+            return false;
+        }
+        self.has_active_animations()
+            || self.has_active_scroll_motion()
+            || self.has_dirty_scene()
+            || is_frame_needed()
+            || !self.get_active_pointers().is_empty()
+            || self.has_active_game_viewport()
+    }
+
     /// Returns whether the underlying platform backend's frame pump is currently paused for background freeze.
     ///
     /// # Arguments
@@ -1551,20 +1660,25 @@ impl App {
                     height,
                     scale_factor,
                 } => {
+                    let safe_scale: f32 = if scale_factor.is_finite() {
+                        scale_factor.clamp(0.25, 16.0)
+                    } else {
+                        1.0
+                    };
+                    let next_pw: u32 = ((*width) * safe_scale).round().max(1.0) as u32;
+                    let next_ph: u32 = ((*height) * safe_scale).round().max(1.0) as u32;
                     let prev_ws: WindowState = self.get_window_state();
-                    if (prev_ws.get_logical_width() - *width).abs() > 0.5
-                        || (prev_ws.get_logical_height() - *height).abs() > 0.5
-                        || (prev_ws.get_scale_factor() - *scale_factor).abs() > 0.01
+                    if prev_ws.get_physical_width() != next_pw
+                        || prev_ws.get_physical_height() != next_ph
+                        || prev_ws.get_scale_factor().to_bits() != safe_scale.to_bits()
+                        || (prev_ws.get_logical_width() - *width).abs() > 1e-3
+                        || (prev_ws.get_logical_height() - *height).abs() > 1e-3
                     {
                         self.get_mut_window_state().set_logical_width(*width);
                         self.get_mut_window_state().set_logical_height(*height);
-                        self.get_mut_window_state().set_scale_factor(*scale_factor);
-                        self.get_mut_window_state().set_physical_width(
-                            ((*width) * (*scale_factor)).round().max(1.0) as u32,
-                        );
-                        self.get_mut_window_state().set_physical_height(
-                            ((*height) * (*scale_factor)).round().max(1.0) as u32,
-                        );
+                        self.get_mut_window_state().set_scale_factor(safe_scale);
+                        self.get_mut_window_state().set_physical_width(next_pw);
+                        self.get_mut_window_state().set_physical_height(next_ph);
                     }
                     let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
                     let logical_size: Size = Size::new(*width, *height);
@@ -2216,21 +2330,18 @@ impl App {
     /// - `u32` - Exact physical surface height in device pixels.
     /// - `f32` - Active display DPI scale factor.
     pub fn set_exact_physical_viewport(&mut self, phys_w: u32, phys_h: u32, scale: f32) {
-        let safe_scale: f32 = if scale.is_finite() {
-            scale.clamp(0.5, 6.0)
-        } else {
-            1.0
-        };
-        let pw: u32 = phys_w.max(1);
-        let ph: u32 = phys_h.max(1);
-        let lw: f32 = ((pw as f32) / safe_scale).max(1.0);
-        let lh: f32 = ((ph as f32) / safe_scale).max(1.0);
+        let metrics: ViewportMetrics = ViewportMetrics::from_physical(phys_w, phys_h, scale);
+        let safe_scale: f32 = metrics.get_scale_factor();
+        let pw: u32 = metrics.get_physical_width();
+        let ph: u32 = metrics.get_physical_height();
+        let lw: f32 = metrics.get_logical_width() as f32;
+        let lh: f32 = metrics.get_logical_height() as f32;
         let cur_ws: WindowState = self.get_window_state();
         if cur_ws.get_physical_width() == pw
             && cur_ws.get_physical_height() == ph
             && cur_ws.get_scale_factor().to_bits() == safe_scale.to_bits()
-            && (cur_ws.get_logical_width() - lw).abs() < 0.01
-            && (cur_ws.get_logical_height() - lh).abs() < 0.01
+            && (cur_ws.get_logical_width() - lw).abs() < 1e-3
+            && (cur_ws.get_logical_height() - lh).abs() < 1e-3
         {
             return;
         }
@@ -2274,6 +2385,37 @@ impl App {
             scale_factor: safe_scale,
         });
         notify_frame_needed();
+    }
+
+    /// Returns the authoritative lossless `ViewportMetrics` for the active window.
+    ///
+    /// # Returns
+    ///
+    /// - `ViewportMetrics` - Exact logical, physical, and scale metrics for this app.
+    #[must_use]
+    pub fn viewport_metrics(&self) -> ViewportMetrics {
+        let ws: WindowState = self.get_window_state();
+        ViewportMetrics::from_exact(
+            f64::from(ws.get_logical_width()),
+            f64::from(ws.get_logical_height()),
+            ws.get_physical_width(),
+            ws.get_physical_height(),
+            ws.get_scale_factor(),
+        )
+    }
+
+    /// Computes a lossless `TiledSurfacePlan` for the active window obeying `limits` without DPR reduction.
+    ///
+    /// # Arguments
+    ///
+    /// - `SurfaceTileLimit` - Maximum backing texture dimension and surface area supported by the target GPU.
+    ///
+    /// # Returns
+    ///
+    /// - `TiledSurfacePlan` - Single-surface or tiled 1:1 physical surface plan.
+    #[must_use]
+    pub fn plan_tiled_surface(&self, limits: SurfaceTileLimit) -> TiledSurfacePlan {
+        self.viewport_metrics().plan_tiled_surface(limits)
     }
 
     /// Processes a single incoming `WindowEvent`, updating state, hit-testing, and dispatching UI callbacks.
@@ -2671,18 +2813,21 @@ impl App {
                         for &nid in registered_portals {
                             if let Some(item_count) = tree.get_node(nid)
                                 && tree.is_node_visible(nid)
+                                && tree.node_effective_opacity(nid) > 0.001
                             {
-                                let is_dirty: bool =
-                                    item_count.get_dirty().get_bits() != DIRTY_NONE;
                                 let bounds: Rect = tree
                                     .node_screen_bounds(nid)
                                     .unwrap_or_else(|| item_count.get_layout_box().get_bounds());
-                                let blur_radius: f32 = tree.backdrop_blur_radius(nid);
-                                frame_arena.visible_portals.push(PortalBackdropRegion::new(
-                                    bounds,
-                                    blur_radius,
-                                    is_dirty,
-                                ));
+                                if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                                    let is_dirty: bool =
+                                        item_count.get_dirty().get_bits() != DIRTY_NONE;
+                                    let blur_radius: f32 = tree.backdrop_blur_radius(nid);
+                                    frame_arena.visible_portals.push(PortalBackdropRegion::new(
+                                        bounds,
+                                        blur_radius,
+                                        is_dirty,
+                                    ));
+                                }
                             }
                         }
                     }
@@ -2786,15 +2931,28 @@ impl App {
                 full_reason = FullRedrawReason::Forced;
             }
         }
+        let ws_now: WindowState = self.get_window_state();
+        let phys_w: u32 = if ws_now.get_physical_width() > 0 {
+            ws_now.get_physical_width()
+        } else {
+            ((viewport.get_width() * scale).round() as u32).max(1)
+        };
+        let phys_h: u32 = if ws_now.get_physical_height() > 0 {
+            ws_now.get_physical_height()
+        } else {
+            ((viewport.get_height() * scale).round() as u32).max(1)
+        };
         let prev_rev: u64 = self.get_last_rendered_revision();
         if prev_rev == 0 {
             damage = DamageRegion::full();
             full_reason = FullRedrawReason::FirstFrame;
         } else if self.get_last_rendered_scale() > 0.0 {
             let prev_vp: Size = self.get_last_rendered_viewport();
-            let scale_changed: bool = (scale - self.get_last_rendered_scale()).abs() > 0.001;
-            let width_changed: bool = (viewport.get_width() - prev_vp.get_width()).abs() > 0.5;
-            let height_changed: bool = (viewport.get_height() - prev_vp.get_height()).abs() > 0.5;
+            let scale_changed: bool = scale.to_bits() != self.get_last_rendered_scale().to_bits();
+            let width_changed: bool = (viewport.get_width() - prev_vp.get_width()).abs() > 1e-3
+                || phys_w != self.get_renderer().get_surface_width();
+            let height_changed: bool = (viewport.get_height() - prev_vp.get_height()).abs() > 1e-3
+                || phys_h != self.get_renderer().get_surface_height();
             if scale_changed {
                 let theme: ThemeMode = self.get_window_state().get_system_theme();
                 let cur_ctx: PrewarmContextKey = self.get_route_prewarmer().get_active_context();
@@ -2818,8 +2976,6 @@ impl App {
             .get_renderer()
             .get_config()
             .get_dirty_rect_optimization();
-        let phys_w: u32 = ((viewport.get_width() * scale).round() as u32).max(1);
-        let phys_h: u32 = ((viewport.get_height() * scale).round() as u32).max(1);
         let clamp_after_resize: bool = matches!(
             full_reason,
             FullRedrawReason::Resize | FullRedrawReason::DpiChange
@@ -2876,8 +3032,29 @@ impl App {
                                 }
                             }
                         }
+                        let has_intersecting_visible_portal: bool =
+                            tree.portal_nodes().iter().copied().any(|pid: NodeId| {
+                                if !tree.is_node_visible(pid)
+                                    || tree.node_effective_opacity(pid) <= 0.001
+                                {
+                                    return false;
+                                }
+                                let Some(portal_bounds) = tree.node_screen_bounds(pid) else {
+                                    return false;
+                                };
+                                if portal_bounds.get_width() <= 0.0
+                                    || portal_bounds.get_height() <= 0.0
+                                {
+                                    return false;
+                                }
+                                frame_arena.stashed_scroll_nodes.iter().any(
+                                    |&(_, scroll_bounds): &(NodeId, Rect)| {
+                                        portal_bounds.intersect(scroll_bounds).is_some()
+                                    },
+                                )
+                            });
                         if !frame_arena.stashed_scroll_nodes.is_empty()
-                            && tree.portal_nodes().is_empty()
+                            && !has_intersecting_visible_portal
                         {
                             all_dirty_in_clipped_scroll = true;
                             for idx in 0..dirty_len {
@@ -3115,12 +3292,16 @@ impl App {
             let idle_secs: f32 = self.get_idle_secs_since_present() + anim_dt;
             self.set_idle_secs_since_present(idle_secs);
             self.set_is_idle_frame(true);
-            let _: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let mut fps_changed: bool = false;
             if idle_secs >= 0.35 || self.get_fps_accum_frames() == 0 {
                 self.set_fps_accum_secs(0.0);
                 self.set_fps_accum_frames(0);
                 self.set_active_present_fps(0.0);
-                let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
+                fps_changed = self.get_context().get_present_fps().set_if_changed(0.0);
+            }
+            if idle_changed || fps_changed {
+                self.set_idle_badge_paint_pending(true);
             }
             if prev_rev > 0
                 && !self.get_was_animating()
@@ -3236,6 +3417,7 @@ impl App {
                         && !damage.get_full_damage();
                     let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
                         .with_scale(scale)
+                        .with_physical_size(phys_w, phys_h)
                         .with_clear(clear)
                         .with_layout_stats(layout_stats)
                         .with_damage(damage);
@@ -3258,11 +3440,74 @@ impl App {
         self.set_last_dirty_strategy(frame_dirty_strategy);
         let raster_us: u64 = Self::phase_lap_us(&mut phase_mark);
         let window_id: WindowId = self.get_window_state().get_id();
+        let mut gpu_presented_ts_ns: u64 = 0;
         let present_res: Result<(), PlatformError> = {
             let Self {
                 platform, renderer, ..
             } = self;
-            if let Some(frame_pixels) = renderer.framebuffer() {
+            let try_direct_gpu: bool =
+                frame_stats.get_gpu_direct_draw() || renderer.framebuffer().is_none();
+            if try_direct_gpu {
+                if let Some(submission) = renderer.build_direct_gpu_submission(clear) {
+                    match platform.present_gpu_frame(window_id, &submission) {
+                        Ok(receipt) if receipt.get_presented() && !receipt.get_device_lost() => {
+                            gpu_presented_ts_ns = receipt.get_presented_time_ns();
+                            Ok(())
+                        }
+                        Ok(receipt) if receipt.get_device_lost() => {
+                            let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
+                            frame_stats.set_active_mode(RenderMode::Software);
+                            frame_stats.set_gpu_direct_draw(false);
+                            if let Some(fb) = renderer.framebuffer() {
+                                platform.present_framebuffer_region(
+                                    window_id,
+                                    fb,
+                                    DamageRegion::full(),
+                                )
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        Ok(_) => {
+                            if let Some(fb) = renderer.framebuffer() {
+                                platform.present_framebuffer_region(window_id, fb, damage)
+                            } else {
+                                let _: bool =
+                                    renderer.recover_gpu_present_fault(DamageRegion::full());
+                                frame_stats.set_gpu_direct_draw(false);
+                                if let Some(fb) = renderer.framebuffer() {
+                                    platform.present_framebuffer_region(
+                                        window_id,
+                                        fb,
+                                        DamageRegion::full(),
+                                    )
+                                } else {
+                                    Ok(())
+                                }
+                            }
+                        }
+                        Err(PlatformError::SurfaceError(_)) => {
+                            let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
+                            frame_stats.set_active_mode(RenderMode::Software);
+                            frame_stats.set_gpu_direct_draw(false);
+                            if let Some(fb) = renderer.framebuffer() {
+                                platform.present_framebuffer_region(
+                                    window_id,
+                                    fb,
+                                    DamageRegion::full(),
+                                )
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        Err(other_err) => Err(other_err),
+                    }
+                } else if let Some(frame_pixels) = renderer.framebuffer() {
+                    platform.present_framebuffer_region(window_id, frame_pixels, damage)
+                } else {
+                    Ok(())
+                }
+            } else if let Some(frame_pixels) = renderer.framebuffer() {
                 platform.present_framebuffer_region(window_id, frame_pixels, damage)
             } else {
                 Ok(())
@@ -3306,10 +3551,21 @@ impl App {
             });
             return Err(err);
         }
-        let present_ts_ns: u64 = self.get_monotonic_clock_ns();
+        let present_ts_ns: u64 = if gpu_presented_ts_ns > 0 {
+            gpu_presented_ts_ns
+        } else {
+            self.get_monotonic_clock_ns()
+        };
         self.get_mut_surface_present()
             .record_submitted(Some(present_ts_ns));
         frame_stats.set_submit_outcome(FrameSubmitOutcome::Submitted);
+        let was_idle_badge_paint: bool = self.get_idle_badge_paint_pending()
+            && !had_input_events
+            && !active_anim_after
+            && !active_scroll_after
+            && viewport == self.get_last_rendered_viewport()
+            && scale.to_bits() == self.get_last_rendered_scale().to_bits();
+        self.set_idle_badge_paint_pending(false);
         self.set_last_frame_damage(damage);
         self.set_last_rendered_revision(scene_rev);
         self.set_last_rendered_viewport(viewport);
@@ -3322,35 +3578,40 @@ impl App {
         if post_rev != scene_rev {
             notify_frame_needed();
         }
-        self.set_idle_secs_since_present(0.0);
-        self.set_is_idle_frame(false);
-        let _: bool = self.get_context().get_is_idle().set_if_changed(false);
-        let next_fps_secs: f32 = self.get_fps_accum_secs() + anim_dt;
-        let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
-        if next_fps_secs >= 0.35 {
-            let measured: f32 =
-                ((next_fps_frames as f32) / next_fps_secs).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
-            let rounded: f32 = (measured * 2.0).round() * 0.5;
-            self.set_active_present_fps(rounded);
-            let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
-            let _: bool = self.get_context().get_live_fps().set_if_changed(rounded);
-            self.set_fps_accum_secs(0.0);
-            self.set_fps_accum_frames(0);
+        if was_idle_badge_paint {
+            self.set_is_idle_frame(true);
         } else {
-            self.set_fps_accum_secs(next_fps_secs);
-            self.set_fps_accum_frames(next_fps_frames);
-            if self.get_active_present_fps() <= 0.0 {
-                let instant_fps: f32 = if anim_dt > 0.0001 {
-                    (((1.0 / anim_dt).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ) * 2.0).round() * 0.5)
-                        .min(target_hz)
-                } else {
-                    target_hz
-                };
-                self.set_active_present_fps(instant_fps);
-                let _: bool = self
-                    .get_context()
-                    .get_present_fps()
-                    .set_if_changed(instant_fps);
+            self.set_idle_secs_since_present(0.0);
+            self.set_is_idle_frame(false);
+            let _: bool = self.get_context().get_is_idle().set_if_changed(false);
+            let next_fps_secs: f32 = self.get_fps_accum_secs() + anim_dt;
+            let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
+            if next_fps_secs >= 0.35 {
+                let measured: f32 = ((next_fps_frames as f32) / next_fps_secs)
+                    .clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ);
+                let rounded: f32 = (measured * 2.0).round() * 0.5;
+                self.set_active_present_fps(rounded);
+                let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
+                let _: bool = self.get_context().get_live_fps().set_if_changed(rounded);
+                self.set_fps_accum_secs(0.0);
+                self.set_fps_accum_frames(0);
+            } else {
+                self.set_fps_accum_secs(next_fps_secs);
+                self.set_fps_accum_frames(next_fps_frames);
+                if self.get_active_present_fps() <= 0.0 {
+                    let instant_fps: f32 = if anim_dt > 0.0001 {
+                        (((1.0 / anim_dt).clamp(1.0, RUNNER_MAX_REFRESH_RATE_HZ) * 2.0).round()
+                            * 0.5)
+                            .min(target_hz)
+                    } else {
+                        target_hz
+                    };
+                    self.set_active_present_fps(instant_fps);
+                    let _: bool = self
+                        .get_context()
+                        .get_present_fps()
+                        .set_if_changed(instant_fps);
+                }
             }
         }
         let active_completed_hz: f32 = self.get_active_present_fps();
@@ -3396,7 +3657,7 @@ impl App {
             full_redraw_reason: full_reason,
             target_hz,
             present_fps: active_completed_hz,
-            is_idle: false,
+            is_idle: was_idle_badge_paint,
             layout_nodes: frame_stats.get_layout_nodes(),
             draw_commands: frame_stats.get_draw_commands(),
             pixels_shaded: frame_stats.get_pixels_shaded(),
@@ -3435,7 +3696,7 @@ impl App {
         Ok(stats)
     }
 
-    /// CoreFoundation run-loop timer callback keeping macOS live window border dragging repainting smoothly at 60Hz.
+    /// CoreFoundation run-loop timer callback keeping macOS live window border dragging repainting smoothly at native refresh rate.
     ///
     /// # Arguments
     ///
@@ -3456,7 +3717,51 @@ impl App {
         app.set_in_step_frame(false);
     }
 
+    /// CoreFoundation `CFRunLoopSource` callback signaled directly by hardware `CVDisplayLink` on `kCFRunLoopCommonModes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Pointer to the active `App`.
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" fn macos_vsync_source_perform(info: *mut c_void) {
+        // SAFETY: Delegates to `macos_live_resize_tick` with the same main-thread `App` pointer lifetime.
+        unsafe {
+            Self::macos_live_resize_tick(null_mut(), info);
+        }
+    }
+
+    /// Blocks on OS events while foreground-idle with zero wakeups per second and dispatches waking events immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<bool, PlatformError>` - `Ok(true)` when one or more OS events arrived upon waking.
+    pub fn wait_idle_events(&mut self) -> Result<bool, PlatformError> {
+        if !self.get_command_queue().is_empty() {
+            let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
+            for cmd in commands.into_iter() {
+                let Self { platform, .. } = self;
+                platform.apply_command(cmd)?;
+            }
+        }
+        let events: Vec<WindowEvent> = {
+            let Self { platform, .. } = self;
+            platform.wait_for_events()
+        };
+        let received: bool = !events.is_empty();
+        if received {
+            self.dispatch_coalesced_events(events);
+        }
+        Ok(received)
+    }
+
     /// Runs the interactive frame loop until `max_frames` is reached or the window closes.
+    ///
+    /// Parks cleanly on kernel OS events (`wait_for_events`) with zero wakeups per second whenever the foreground
+    /// scene is completely static (`!has_pending_work()`), waking immediately on OS input or hardware `CVDisplayLink`.
     ///
     /// # Arguments
     ///
@@ -3478,7 +3783,18 @@ impl App {
                 null_mut()
             };
         #[cfg(target_os = "macos")]
+        let vsync_source: *mut c_void =
+            if max_frames.is_none() && self.platform_kind() == PlatformKind::MacOs {
+                macos_install_vsync_runloop_source(
+                    Self::macos_vsync_source_perform,
+                    (self as *mut Self).cast(),
+                )
+            } else {
+                null_mut()
+            };
+        #[cfg(target_os = "macos")]
         let mut live_timer_paused: bool = false;
+        let mut idle_pump_paused: bool = false;
         let mut last_stats: FrameStats = FrameStats::default();
         let mut rendered: u64 = 0;
         let mut loop_err: Option<PlatformError> = None;
@@ -3489,8 +3805,11 @@ impl App {
         while self.get_running() {
             if self.get_background_frozen() && max_frames.is_none() {
                 #[cfg(target_os = "macos")]
-                if !live_timer.is_null() && !live_timer_paused {
-                    macos_set_live_resize_timer_paused(live_timer, true);
+                if !live_timer_paused {
+                    if !live_timer.is_null() {
+                        macos_set_live_resize_timer_paused(live_timer, true);
+                    }
+                    macos_set_vsync_runloop_source_active(false);
                     live_timer_paused = true;
                 }
                 self.set_in_step_frame(true);
@@ -3510,11 +3829,66 @@ impl App {
                     next_deadline = resume_now;
                 }
                 #[cfg(target_os = "macos")]
-                if !self.get_background_frozen() && !live_timer.is_null() && live_timer_paused {
-                    macos_set_live_resize_timer_paused(live_timer, false);
+                if !self.get_background_frozen() && live_timer_paused {
+                    if !live_timer.is_null() {
+                        macos_set_live_resize_timer_paused(live_timer, false);
+                    }
+                    macos_set_vsync_runloop_source_active(true);
                     live_timer_paused = false;
                 }
                 continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if max_frames.is_none()
+                && rendered > 0
+                && self.platform_kind() != PlatformKind::Headless
+                && !self.has_pending_work()
+            {
+                if !idle_pump_paused {
+                    let Self { platform, .. } = self;
+                    platform.set_frame_pump_paused(true);
+                    idle_pump_paused = true;
+                }
+                #[cfg(target_os = "macos")]
+                if !live_timer_paused {
+                    if !live_timer.is_null() {
+                        macos_set_live_resize_timer_paused(live_timer, true);
+                    }
+                    macos_set_vsync_runloop_source_active(false);
+                    live_timer_paused = true;
+                }
+                let idle_res: Result<bool, PlatformError> = self.wait_idle_events();
+                match idle_res {
+                    Ok(_) => {}
+                    Err(err) => {
+                        loop_err = Some(err);
+                        break;
+                    }
+                }
+                let wake_now: Instant = Instant::now();
+                prev_instant = wake_now;
+                next_deadline = wake_now;
+                if self.get_running() && !self.get_background_frozen() {
+                    if idle_pump_paused {
+                        let Self { platform, .. } = self;
+                        platform.set_frame_pump_paused(false);
+                        idle_pump_paused = false;
+                    }
+                    #[cfg(target_os = "macos")]
+                    if live_timer_paused {
+                        if !live_timer.is_null() {
+                            macos_set_live_resize_timer_paused(live_timer, false);
+                        }
+                        macos_set_vsync_runloop_source_active(true);
+                        live_timer_paused = false;
+                    }
+                }
+                continue;
+            }
+            if idle_pump_paused && !self.get_background_frozen() {
+                let Self { platform, .. } = self;
+                platform.set_frame_pump_paused(false);
+                idle_pump_paused = false;
             }
             #[cfg(not(target_arch = "wasm32"))]
             let frame_start: Instant = Instant::now();
@@ -3553,8 +3927,11 @@ impl App {
             }
             if self.get_background_frozen() && max_frames.is_none() {
                 #[cfg(target_os = "macos")]
-                if !live_timer.is_null() && !live_timer_paused {
-                    macos_set_live_resize_timer_paused(live_timer, true);
+                if !live_timer_paused {
+                    if !live_timer.is_null() {
+                        macos_set_live_resize_timer_paused(live_timer, true);
+                    }
+                    macos_set_vsync_runloop_source_active(false);
                     live_timer_paused = true;
                 }
                 continue;
@@ -3583,6 +3960,14 @@ impl App {
                     sleep(next_deadline.duration_since(now));
                 }
             }
+        }
+        if idle_pump_paused && !self.get_background_frozen() {
+            let Self { platform, .. } = self;
+            platform.set_frame_pump_paused(false);
+        }
+        #[cfg(target_os = "macos")]
+        if !vsync_source.is_null() {
+            macos_remove_vsync_runloop_source(vsync_source);
         }
         #[cfg(target_os = "macos")]
         if !live_timer.is_null() {
@@ -4417,7 +4802,81 @@ impl App {
         false
     }
 
-    /// Synchronizes hovered state across old and new ancestor chains, preventing stuck hover backgrounds on clicked items.
+    /// Returns `true` only when hovering `node` produces an actual visual style or scrollbar thumb change.
+    ///
+    /// Passive `Overflow::Scroll` containers without overflow, `CursorIcon::Pointer`, and `Click`-only nodes
+    /// without explicit `hover_paint()` never trigger redundant `DIRTY_PAINT` invalidations on mouse motion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate hovered scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether entering or leaving `node` requires repainting `node`.
+    #[must_use]
+    fn node_has_visual_hover_change(node: &SceneNode) -> bool {
+        if node.hover_paint().is_some() {
+            return true;
+        }
+        if node.get_style().get_layout().get_overflow() == Overflow::Scroll {
+            let computed_box: LayoutBox = node.get_layout_box();
+            let view_h: f32 = computed_box.get_content_bounds().get_height().max(1.0);
+            let view_w: f32 = computed_box.get_content_bounds().get_width().max(1.0);
+            let total_h: f32 = match node.virtual_scroll_metrics() {
+                Some((_, virtual_h)) => virtual_h,
+                None => computed_box.get_content_size().get_height(),
+            };
+            let total_w: f32 = computed_box.get_content_size().get_width();
+            let has_v_bar: bool = (total_h - view_h) > 1.0;
+            let has_h_bar: bool =
+                (total_w - view_w) > 1.0 && computed_box.get_bounds().get_width() > 24.0;
+            if has_v_bar || has_h_bar {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Resolves the single innermost interactive leaf eligible for automatic hover tinting, mirroring `PaintPass::resolve_active_hover_target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Option<NodeId>` - Starting hovered leaf node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Innermost interactive node that actually receives automatic hover tinting.
+    #[must_use]
+    fn resolve_hover_tint_target(tree: &SceneTree, start: Option<NodeId>) -> Option<NodeId> {
+        let mut cursor: Option<NodeId> = start;
+        while let Some(id) = cursor {
+            let Some(node) = tree.get_node(id) else {
+                break;
+            };
+            let style: &Style = node.style_ref();
+            let paint: &PaintStyle = style.paint_ref();
+            let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || style.layout_ref().get_position() == Position::Fixed;
+            let is_transparent_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_))
+                && paint.background_color().is_none();
+            if !is_scrim && !is_transparent_canvas {
+                let is_interactive: bool = paint.get_cursor() == CursorIcon::Pointer
+                    || node
+                        .get_handlers()
+                        .handler_for(&UiEventKind::Click(Point::default()))
+                        .is_some();
+                if is_interactive {
+                    return Some(id);
+                }
+            }
+            cursor = node.parent_id();
+        }
+        None
+    }
+
+    /// Synchronizes hovered state across old and new ancestor chains, marking `DIRTY_PAINT` only for nodes whose pixels genuinely change.
     ///
     /// # Arguments
     ///
@@ -4433,6 +4892,8 @@ impl App {
         if prev == next_hit {
             return;
         }
+        let prev_tint_target: Option<NodeId> = Self::resolve_hover_tint_target(tree, prev);
+        let next_tint_target: Option<NodeId> = Self::resolve_hover_tint_target(tree, next_hit);
         let old_chain: AncestorChain = AncestorChain::from_tree(tree, prev);
         let new_chain: AncestorChain = AncestorChain::from_tree(tree, next_hit);
         for old_id in old_chain.as_slice().iter().copied() {
@@ -4442,13 +4903,7 @@ impl App {
             let mut visual_hover: bool = false;
             if let Some(node) = tree.get_node_mut(old_id) {
                 node.get_mut_interaction().set_hovered(false);
-                visual_hover = node.hover_paint().is_some()
-                    || node.get_style().get_paint().get_cursor() == CursorIcon::Pointer
-                    || node.get_style().get_layout().get_overflow() == Overflow::Scroll
-                    || node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                        .is_some();
+                visual_hover = Self::node_has_visual_hover_change(node);
                 if let Some(height_val) =
                     node.get_handlers().handler_for(&UiEventKind::PointerLeave)
                 {
@@ -4467,13 +4922,7 @@ impl App {
             let mut visual_hover: bool = false;
             if let Some(node) = tree.get_node_mut(new_id) {
                 node.get_mut_interaction().set_hovered(true);
-                visual_hover = node.hover_paint().is_some()
-                    || node.get_style().get_paint().get_cursor() == CursorIcon::Pointer
-                    || node.get_style().get_layout().get_overflow() == Overflow::Scroll
-                    || node
-                        .get_handlers()
-                        .handler_for(&UiEventKind::Click(Point::default()))
-                        .is_some();
+                visual_hover = Self::node_has_visual_hover_change(node);
                 if let Some(span_height) =
                     node.get_handlers().handler_for(&UiEventKind::PointerEnter)
                 {
@@ -4482,6 +4931,14 @@ impl App {
             }
             if visual_hover {
                 tree.mark_dirty(new_id, DIRTY_PAINT);
+            }
+        }
+        if prev_tint_target != next_tint_target {
+            if let Some(old_tint_id) = prev_tint_target {
+                tree.mark_dirty(old_tint_id, DIRTY_PAINT);
+            }
+            if let Some(new_tint_id) = next_tint_target {
+                tree.mark_dirty(new_tint_id, DIRTY_PAINT);
             }
         }
     }

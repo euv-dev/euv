@@ -510,7 +510,7 @@ impl AdaptiveFrameGovernor {
     #[must_use]
     pub fn with_scale_bounds(mut self, min_scale: f32, max_scale: f32) -> Self {
         let lo: f32 = min_scale.clamp(0.40, 1.0);
-        let hi: f32 = max_scale.clamp(lo, 1.25);
+        let hi: f32 = max_scale.clamp(lo, 4.0);
         self.set_min_scale(lo);
         self.set_max_scale(hi);
         self.set_current_scale(self.get_current_scale().clamp(lo, hi));

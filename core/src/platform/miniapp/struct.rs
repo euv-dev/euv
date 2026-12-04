@@ -112,4 +112,7 @@ pub struct MiniAppPlatform {
     /// Whether the host `requestAnimationFrame` pump is paused (`onHide`/`onUnload`).
     #[get(type(copy))]
     pub(crate) pump_paused: bool,
+    /// When `true`, `present_framebuffer` retains a cloned RGBA snapshot for host readback or tests; disabled by default for zero-clone production rendering.
+    #[get(type(copy))]
+    pub(crate) capture_last_frame: bool,
 }

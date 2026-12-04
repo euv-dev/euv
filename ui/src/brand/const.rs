@@ -10,6 +10,12 @@ pub const EUV_BRAND_LOGO_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAA
 /// High-bit flag marking a PackBits-style repeated-index run in `EUV_BRAND_LOGO_RLE`.
 pub(crate) const EUV_BRAND_LOGO_RLE_RUN_FLAG: u8 = 0x80;
 
+/// Maximum number of live-DPR scaled brand logo buffers retained in the thread-local cache.
+pub(crate) const EUV_BRAND_LOGO_SCALED_CACHE_MAX: usize = 8;
+
+/// Maximum physical dimension in pixels for dynamically supersampled brand logo `ImageBuffer` synthesis.
+pub(crate) const EUV_BRAND_LOGO_MAX_RASTER_DIM: u32 = 2048;
+
 /// Low 7-bit mask extracting run or literal counts from an RLE control byte.
 pub(crate) const EUV_BRAND_LOGO_RLE_RUN_MASK: u8 = 0x7F;
 

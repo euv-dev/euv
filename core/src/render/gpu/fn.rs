@@ -39,15 +39,47 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
+            scene_ocean_pipeline_handle: 0,
+            scene_boat_pipeline_handle: 0,
+            scene_3d_sky_pipeline_handle: 0,
+            scene_3d_mesh_pipeline_handle: 0,
+            scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         };
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        probe_apple_metal_full(backend)
+        if backend == GraphicsBackend::Metal {
+            probe_apple_metal_full(backend)
+        } else {
+            NativeGpuProbeOutput {
+                adapter: GpuAdapterInfo::new(
+                    backend,
+                    GPU_DEVICE_FALLBACK.to_string(),
+                    false,
+                    false,
+                ),
+                device_handle: 0,
+                queue_handle: 0,
+                library_handle: 0,
+                pipeline_handle: 0,
+                blur_pipeline_handle: 0,
+                blur_up_pipeline_handle: 0,
+                engine3d_pipeline_handle: 0,
+                ocean_pipeline_handle: 0,
+                scene_ocean_pipeline_handle: 0,
+                scene_boat_pipeline_handle: 0,
+                scene_3d_sky_pipeline_handle: 0,
+                scene_3d_mesh_pipeline_handle: 0,
+                scene_depth_stencil_handle: 0,
+                dummy_r8_tex: 0,
+                dummy_rgba8_tex: 0,
+            }
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -64,8 +96,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
+            scene_ocean_pipeline_handle: 0,
+            scene_boat_pipeline_handle: 0,
+            scene_3d_sky_pipeline_handle: 0,
+            scene_3d_mesh_pipeline_handle: 0,
+            scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -85,8 +123,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
+            scene_ocean_pipeline_handle: 0,
+            scene_boat_pipeline_handle: 0,
+            scene_3d_sky_pipeline_handle: 0,
+            scene_3d_mesh_pipeline_handle: 0,
+            scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -100,8 +144,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
+            scene_ocean_pipeline_handle: 0,
+            scene_boat_pipeline_handle: 0,
+            scene_3d_sky_pipeline_handle: 0,
+            scene_3d_mesh_pipeline_handle: 0,
+            scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -116,8 +166,14 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             library_handle: 0,
             pipeline_handle: 0,
             blur_pipeline_handle: 0,
+            blur_up_pipeline_handle: 0,
             engine3d_pipeline_handle: 0,
             ocean_pipeline_handle: 0,
+            scene_ocean_pipeline_handle: 0,
+            scene_boat_pipeline_handle: 0,
+            scene_3d_sky_pipeline_handle: 0,
+            scene_3d_mesh_pipeline_handle: 0,
+            scene_depth_stencil_handle: 0,
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
         }
@@ -195,6 +251,38 @@ pub(crate) fn submit_native_gpu_ring_frame(
                     .max(blue_val.get_instances().len())
             })
             .sum()
+    }
+}
+
+/// Executes Pass 3 Dual-Kawase `blur_down` + `blur_up` ping-pong passes on the active hardware GPU.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Mutable hardware GPU driver owning both blur pipelines and ping-pong textures.
+/// - `u32` - Physical surface width in pixels.
+/// - `u32` - Physical surface height in pixels.
+/// - `&[GpuBackdropBlurPass]` - Active Dual-Kawase backdrop blur regions.
+///
+/// # Returns
+///
+/// - `usize` - Number of blur regions executed on hardware GPU (`0` when unsupported).
+pub(crate) fn execute_native_dual_kawase_blur_passes(
+    driver: &mut NativeGpuDriver,
+    width: u32,
+    height: u32,
+    blur_passes: &[GpuBackdropBlurPass],
+) -> usize {
+    if blur_passes.is_empty() || !driver.supports_backdrop_blur_pass() {
+        return 0;
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        metal_execute_dual_kawase_blur_passes(driver, width, height, blur_passes)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        let _: (&mut NativeGpuDriver, u32, u32) = (driver, width, height);
+        0
     }
 }
 
@@ -398,21 +486,21 @@ unsafe extern "C" {
     /// # Returns
     ///
     /// - `*mut c_void` - Autorelease pool token to pop via `objc_autoreleasePoolPop`.
-    fn objc_autoreleasePoolPush() -> *mut c_void;
+    pub(crate) fn objc_autoreleasePoolPush() -> *mut c_void;
     /// Pops and drains a scoped Objective-C autorelease pool frame.
     ///
     /// # Arguments
     ///
     /// - `*mut c_void` - Pool token returned by `objc_autoreleasePoolPush`.
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    pub(crate) fn objc_autoreleasePoolPop(pool: *mut c_void);
     /// Objective-C dynamic message dispatch entry point.
-    fn objc_msgSend();
+    pub(crate) fn objc_msgSend();
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 unsafe extern "C" {
     /// Standard Apple `libSystem` class symbol identifying static global Objective-C blocks.
-    static _NSConcreteGlobalBlock: c_void;
+    pub(crate) static _NSConcreteGlobalBlock: c_void;
 }
 
 /// Registers an Objective-C selector from a static null-terminated string literal.
@@ -425,7 +513,7 @@ unsafe extern "C" {
 ///
 /// - `*mut c_void` - Registered Objective-C selector pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
+pub(crate) fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
     unsafe { sel_registerName(name.as_ptr().cast::<c_char>()) }
 }
 
@@ -439,7 +527,7 @@ fn mtl_sel_cstr(name: &'static str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Objective-C class pointer or null.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
+pub(crate) fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
     unsafe { objc_getClass(name.as_ptr().cast::<c_char>()) }
 }
 
@@ -453,7 +541,7 @@ fn mtl_cls_cstr(name: &'static str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Objective-C `NSString` pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_ns_string(text: &str) -> *mut c_void {
+pub(crate) fn mtl_ns_string(text: &str) -> *mut c_void {
     let Ok(c_text) = CString::new(text) else {
         return null_mut();
     };
@@ -479,7 +567,7 @@ fn mtl_ns_string(text: &str) -> *mut c_void {
 ///
 /// - `*mut c_void` - Returned Objective-C object pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
+pub(crate) fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
     if obj.is_null() || sel.is_null() {
         return null_mut();
     }
@@ -502,7 +590,7 @@ fn mtl_send_ptr0(obj: *mut c_void, sel: *mut c_void) -> *mut c_void {
 ///
 /// - `*mut c_void` - Returned Objective-C object pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut c_void {
+pub(crate) fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut c_void {
     if obj.is_null() || sel.is_null() {
         return null_mut();
     }
@@ -520,7 +608,7 @@ fn mtl_send_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) -> *mut 
 /// - `*mut c_void` - Target Objective-C object.
 /// - `*mut c_void` - Selector pointer.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
+pub(crate) fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -539,7 +627,7 @@ fn mtl_send_void0(obj: *mut c_void, sel: *mut c_void) {
 /// - `*mut c_void` - Selector pointer.
 /// - `*mut c_void` - Pointer argument.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
+pub(crate) fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -558,7 +646,7 @@ fn mtl_send_void_ptr1(obj: *mut c_void, sel: *mut c_void, arg0: *mut c_void) {
 /// - `*mut c_void` - Selector pointer.
 /// - `usize` - Unsigned integer argument (`NSUInteger`).
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
+pub(crate) fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -577,7 +665,7 @@ fn mtl_send_void_usize(obj: *mut c_void, sel: *mut c_void, val: usize) {
 /// - `*mut c_void` - Selector pointer.
 /// - `bool` - Boolean flag converted to Objective-C `BOOL`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
+pub(crate) fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
     if obj.is_null() || sel.is_null() {
         return;
     }
@@ -599,7 +687,7 @@ fn mtl_send_void_bool(obj: *mut c_void, sel: *mut c_void, val: bool) {
 ///
 /// - `usize` - Returned `NSUInteger`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
+pub(crate) fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
     if obj.is_null() || sel.is_null() {
         return 0;
     }
@@ -621,7 +709,7 @@ fn mtl_send_usize0(obj: *mut c_void, sel: *mut c_void) -> usize {
 ///
 /// - `f64` - Returned floating-point timestamp or duration in seconds.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
+pub(crate) fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
     if obj.is_null() || sel.is_null() {
         return 0.0;
     }
@@ -643,7 +731,7 @@ fn mtl_send_f64_0(obj: *mut c_void, sel: *mut c_void) -> f64 {
 ///
 /// - `bool` - `true` when the object implements `sel`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
+pub(crate) fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
     if obj.is_null() || sel.is_null() {
         return false;
     }
@@ -665,7 +753,7 @@ fn mtl_responds_to_sel(obj: *mut c_void, sel: *mut c_void) -> bool {
 ///
 /// - `usize` - Retained handle.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn mtl_retain_handle(handle: usize) -> usize {
+pub(crate) fn mtl_retain_handle(handle: usize) -> usize {
     if handle == 0 {
         return 0;
     }
@@ -709,7 +797,9 @@ unsafe extern "C" fn metal_completed_handler_invoke(_block: *mut c_void, cmd_buf
     if start_s.is_finite() && end_s.is_finite() && end_s >= start_s {
         let exec_ns: u64 = ((end_s - start_s) * 1_000_000_000.0).round() as u64;
         METAL_LAST_GPU_EXEC_NS.store(exec_ns, Ordering::Relaxed);
+        LAST_GPU_RENDER_NS.store(exec_ns, Ordering::Relaxed);
     }
+    let _: u64 = COMPLETED_GPU_FENCE.fetch_add(1, Ordering::Release);
 }
 
 /// Returns the process-lifetime pinned global Objective-C block pointer for `addPresentedHandler:`.
@@ -770,6 +860,7 @@ fn metal_pipeline_cache_hash(device_name: &str) -> u64 {
         MSL_BACKDROP_BLUR_SHADER.as_bytes(),
         MSL_ENGINE3D_PBR_SHADER.as_bytes(),
         MSL_FLUID_OCEAN_SHADER.as_bytes(),
+        MSL_GPU_SCENE_SHADER.as_bytes(),
     ]
     .iter()
     {
@@ -860,6 +951,42 @@ fn metal_build_render_pipeline(
     archive: *mut c_void,
     enable_blend: bool,
 ) -> (usize, bool) {
+    metal_build_render_pipeline_with_depth(
+        device,
+        library,
+        vs_name,
+        fs_name,
+        archive,
+        enable_blend,
+        0,
+    )
+}
+
+/// Builds a Metal `MTLRenderPipelineState` with optional alpha blending and optional depth attachment format (`0` = no depth attachment).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `*mut c_void` - Compiled `id<MTLLibrary>` handle.
+/// - `&str` - Vertex shader entry function name.
+/// - `&str` - Fragment shader entry function name.
+/// - `*mut c_void` - Optional `id<MTLBinaryArchive>` handle.
+/// - `bool` - Whether alpha blending should be enabled on color attachment `0`.
+/// - `usize` - Metal depth attachment pixel format (`0` for none, `MTL_PIXEL_FORMAT_DEPTH32_FLOAT` for 3D Z-buffer).
+///
+/// # Returns
+///
+/// - `(usize, bool)` - Tuple `(pipeline_state_handle, functions_found)`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_build_render_pipeline_with_depth(
+    device: *mut c_void,
+    library: *mut c_void,
+    vs_name: &str,
+    fs_name: &str,
+    archive: *mut c_void,
+    enable_blend: bool,
+    depth_pixel_format: usize,
+) -> (usize, bool) {
     if device.is_null() || library.is_null() {
         return (0, false);
     }
@@ -931,6 +1058,13 @@ fn metal_build_render_pipeline(
                 MTL_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             );
         }
+    }
+    if depth_pixel_format != 0 {
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_DEPTH_ATTACHMENT_PIXEL_FORMAT),
+            depth_pixel_format,
+        );
     }
     if !archive.is_null() && mtl_responds_to_sel(desc, mtl_sel_cstr(MTL_SEL_SET_BINARY_ARCHIVES)) {
         let arr_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_NS_ARRAY);
@@ -1130,6 +1264,157 @@ fn metal_build_render_pipeline_3d(
     (pipeline as usize, functions_ok)
 }
 
+/// Creates a Metal `MTLDepthStencilState` configured with `MTLCompareFunctionLess` and `depthWriteEnabled = YES`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+///
+/// # Returns
+///
+/// - `usize` - Retained `id<MTLDepthStencilState>` pointer, or `0` on failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_create_depth_stencil_state(device: *mut c_void) -> usize {
+    if device.is_null() {
+        return 0;
+    }
+    let cls: *mut c_void = mtl_cls_cstr(MTL_CLS_DEPTH_STENCIL_DESC);
+    if cls.is_null() {
+        return 0;
+    }
+    let alloc: *mut c_void = mtl_send_ptr0(cls, mtl_sel_cstr(MTL_SEL_ALLOC));
+    let desc: *mut c_void = mtl_send_ptr0(alloc, mtl_sel_cstr(MTL_SEL_INIT));
+    if desc.is_null() {
+        return 0;
+    }
+    mtl_send_void_usize(
+        desc,
+        mtl_sel_cstr(MTL_SEL_SET_DEPTH_COMPARE_FN),
+        MTL_COMPARE_FUNC_LESS,
+    );
+    mtl_send_void_bool(desc, mtl_sel_cstr(MTL_SEL_SET_DEPTH_WRITE_ENABLED), true);
+    let state: *mut c_void =
+        mtl_send_ptr1(device, mtl_sel_cstr(MTL_SEL_NEW_DEPTH_STENCIL_STATE), desc);
+    mtl_send_void0(desc, mtl_sel_cstr(MTL_SEL_RELEASE));
+    state as usize
+}
+
+/// Allocates a private `Depth32Float` render-target `MTLTexture` sized `(width, height)`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `u32` - Width in physical pixels.
+/// - `u32` - Height in physical pixels.
+///
+/// # Returns
+///
+/// - `usize` - Retained `id<MTLTexture>` pointer, or `0` on failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_create_depth_texture(device: *mut c_void, width: u32, height: u32) -> usize {
+    if device.is_null() {
+        return 0;
+    }
+    let cls_desc: *mut c_void = mtl_cls_cstr(MTL_CLS_TEX_DESC);
+    if cls_desc.is_null() {
+        return 0;
+    }
+    unsafe {
+        let send_desc: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            bool,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        let desc: *mut c_void = send_desc(
+            cls_desc,
+            mtl_sel_cstr(MTL_SEL_TEX_2D_DESC),
+            MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+            width.max(1) as usize,
+            height.max(1) as usize,
+            false,
+        );
+        if desc.is_null() {
+            return 0;
+        }
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_USAGE),
+            MTL_TEX_USAGE_RENDER_TARGET_GPU,
+        );
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_STORAGE_MODE_GPU),
+            MTL_STORAGE_MODE_PRIVATE_GPU,
+        );
+        mtl_send_ptr1(device, mtl_sel_cstr(MTL_SEL_NEW_TEXTURE), desc) as usize
+    }
+}
+
+/// Ensures a grow-only shared-memory Metal buffer can store `bytes.len()` bytes and copies `bytes` into it.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `&mut usize` - Resident `id<MTLBuffer>` handle.
+/// - `&mut usize` - Resident buffer byte capacity.
+/// - `&[u8]` - Source byte payload to upload.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Valid `id<MTLBuffer>` pointer, or null on allocation failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_ensure_and_upload_shared_buffer(
+    device: *mut c_void,
+    buf_handle: &mut usize,
+    buf_capacity: &mut usize,
+    bytes: &[u8],
+) -> *mut c_void {
+    if device.is_null() || bytes.is_empty() {
+        return *buf_handle as *mut c_void;
+    }
+    let sel: &MetalSelectors = cached_metal_selectors();
+    if *buf_handle == 0 || *buf_capacity < bytes.len() {
+        if *buf_handle != 0 {
+            mtl_send_void0(*buf_handle as *mut c_void, sel.release as *mut c_void);
+            *buf_handle = 0;
+            *buf_capacity = 0;
+        }
+        let alloc_bytes: usize = bytes.len().max(1024).next_power_of_two();
+        unsafe {
+            let send_new_len: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                usize,
+                usize,
+            ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+            let new_buf: *mut c_void = send_new_len(
+                device,
+                sel.new_buffer_with_length as *mut c_void,
+                alloc_bytes,
+                0,
+            );
+            if !new_buf.is_null() {
+                *buf_handle = new_buf as usize;
+                *buf_capacity = alloc_bytes;
+            }
+        }
+    }
+    if *buf_handle == 0 {
+        return null_mut();
+    }
+    let ptr: *mut c_void = mtl_send_ptr0(*buf_handle as *mut c_void, sel.contents as *mut c_void);
+    if !ptr.is_null() {
+        unsafe {
+            ptr.cast::<u8>()
+                .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        }
+    }
+    *buf_handle as *mut c_void
+}
+
 /// Returns whether disk-backed `MTLBinaryArchive` caching is safe for the active Metal device.
 ///
 /// # Arguments
@@ -1222,7 +1507,9 @@ fn metal_open_binary_archive(
 ///
 /// - `&'static MetalSharedPipelineCache` - Reference to the process-wide shared Metal PSO cache.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalSharedPipelineCache {
+pub(crate) fn init_apple_metal_shared_cache(
+    backend: GraphicsBackend,
+) -> &'static MetalSharedPipelineCache {
     METAL_SHARED_PIPELINE.get_or_init(|| {
         let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
         let total_start: Instant = Instant::now();
@@ -1241,8 +1528,14 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     library: 0,
                     pipeline: 0,
                     blur_pipeline: 0,
+                    blur_up_pipeline: 0,
                     engine3d_pipeline: 0,
                     ocean_pipeline: 0,
+                    scene_ocean_pipeline: 0,
+                    scene_boat_pipeline: 0,
+                    scene_3d_sky_pipeline: 0,
+                    scene_3d_mesh_pipeline: 0,
+                    scene_depth_stencil: 0,
                     binary_archive_enabled: false,
                     binary_archive_hit: false,
                     ui_compile_us: 0,
@@ -1316,12 +1609,6 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     archive,
                     false,
                 );
-                if blur_up_pipeline != 0 {
-                    mtl_send_void0(
-                        blur_up_pipeline as *mut c_void,
-                        mtl_sel_cstr(MTL_SEL_RELEASE),
-                    );
-                }
                 if !blur_lib.is_null() {
                     mtl_send_void0(blur_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
@@ -1362,6 +1649,58 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     mtl_send_void0(ocean_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
                 let ocean_compile_us: u64 = ocean_start.elapsed().as_micros() as u64;
+                let mut scene_err: *mut c_void = null_mut();
+                let scene_lib: *mut c_void = send_lib(
+                    device,
+                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                    mtl_ns_string(MSL_GPU_SCENE_SHADER),
+                    null_mut(),
+                    &mut scene_err,
+                );
+                let (scene_ocean_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_OCEAN_VERT,
+                        MTL_FN_SCENE_OCEAN_FRAG,
+                        archive,
+                        false,
+                        0,
+                    );
+                let (scene_boat_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_BOAT_VERT,
+                        MTL_FN_SCENE_BOAT_FRAG,
+                        archive,
+                        true,
+                        0,
+                    );
+                let (scene_3d_sky_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_3D_SKY_VERT,
+                        MTL_FN_SCENE_3D_SKY_FRAG,
+                        archive,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                let (scene_3d_mesh_pipeline, _): (usize, bool) =
+                    metal_build_render_pipeline_with_depth(
+                        device,
+                        scene_lib,
+                        MTL_FN_SCENE_3D_MESH_VERT,
+                        MTL_FN_SCENE_3D_MESH_FRAG,
+                        archive,
+                        false,
+                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    );
+                if !scene_lib.is_null() {
+                    mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+                }
+                let scene_depth_stencil: usize = metal_create_depth_stencil_state(device);
                 if !archive.is_null() {
                     if !archive_existed
                         && !archive_url.is_null()
@@ -1403,8 +1742,14 @@ fn init_apple_metal_shared_cache(backend: GraphicsBackend) -> &'static MetalShar
                     library: library as usize,
                     pipeline,
                     blur_pipeline,
+                    blur_up_pipeline,
                     engine3d_pipeline,
                     ocean_pipeline,
+                    scene_ocean_pipeline,
+                    scene_boat_pipeline,
+                    scene_3d_sky_pipeline,
+                    scene_3d_mesh_pipeline,
+                    scene_depth_stencil,
                     binary_archive_enabled: archive_enabled,
                     binary_archive_hit: archive_enabled && archive_existed,
                     ui_compile_us,
@@ -1441,8 +1786,14 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         library_handle: mtl_retain_handle(cached.library),
         pipeline_handle: mtl_retain_handle(cached.pipeline),
         blur_pipeline_handle: mtl_retain_handle(cached.blur_pipeline),
+        blur_up_pipeline_handle: mtl_retain_handle(cached.blur_up_pipeline),
         engine3d_pipeline_handle: mtl_retain_handle(cached.engine3d_pipeline),
         ocean_pipeline_handle: mtl_retain_handle(cached.ocean_pipeline),
+        scene_ocean_pipeline_handle: mtl_retain_handle(cached.scene_ocean_pipeline),
+        scene_boat_pipeline_handle: mtl_retain_handle(cached.scene_boat_pipeline),
+        scene_3d_sky_pipeline_handle: mtl_retain_handle(cached.scene_3d_sky_pipeline),
+        scene_3d_mesh_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_pipeline),
+        scene_depth_stencil_handle: mtl_retain_handle(cached.scene_depth_stencil),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
         dummy_rgba8_tex: mtl_retain_handle(cached.dummy_rgba8_tex),
     }
@@ -1454,7 +1805,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
 ///
 /// - `&'static MetalSelectors` - Cached Metal selector addresses.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn cached_metal_selectors() -> &'static MetalSelectors {
+pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
     METAL_SELECTORS.get_or_init(|| MetalSelectors {
         retain: mtl_sel_cstr(MTL_SEL_RETAIN) as usize,
         new_buffer_with_bytes: mtl_sel_cstr(MTL_SEL_NEW_BUFFER) as usize,
@@ -1466,7 +1817,9 @@ fn cached_metal_selectors() -> &'static MetalSelectors {
         set_vertex_buffer: mtl_sel_cstr(MTL_SEL_SET_VERTEX_BUFFER) as usize,
         set_vertex_bytes: mtl_sel_cstr(MTL_SEL_SET_VERTEX_BYTES) as usize,
         set_fragment_texture: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_TEXTURE) as usize,
+        set_fragment_bytes: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_BYTES) as usize,
         set_scissor_rect: mtl_sel_cstr(MTL_SEL_SET_SCISSOR_RECT) as usize,
+        set_viewport: mtl_sel_cstr(MTL_SEL_SET_VIEWPORT) as usize,
         draw_primitives_instanced: mtl_sel_cstr(MTL_SEL_DRAW_PRIMITIVES_INSTANCED) as usize,
         end_encoding: mtl_sel_cstr(MTL_SEL_END_ENCODING) as usize,
         present_drawable: mtl_sel_cstr(MTL_SEL_PRESENT_DRAWABLE) as usize,
@@ -1491,6 +1844,9 @@ fn cached_metal_selectors() -> &'static MetalSelectors {
         set_load_action: mtl_sel_cstr(MTL_SEL_SET_LOAD_ACTION) as usize,
         set_store_action: mtl_sel_cstr(MTL_SEL_SET_STORE_ACTION) as usize,
         set_clear_color: mtl_sel_cstr(MTL_SEL_SET_CLEAR_COLOR) as usize,
+        depth_attachment: mtl_sel_cstr(MTL_SEL_DEPTH_ATTACHMENT) as usize,
+        set_clear_depth: mtl_sel_cstr(MTL_SEL_SET_CLEAR_DEPTH) as usize,
+        set_depth_stencil_state: mtl_sel_cstr(MTL_SEL_SET_DEPTH_STENCIL_STATE) as usize,
         replace_region: mtl_sel_cstr(MTL_SEL_REPLACE_REGION) as usize,
         commit: mtl_sel_cstr(MTL_SEL_COMMIT) as usize,
         release: mtl_sel_cstr(MTL_SEL_RELEASE) as usize,
@@ -1647,7 +2003,8 @@ fn metal_submit_ring_frame(
         .sum();
     let device_handle: usize = driver.get_device_handle();
     let queue_handle: usize = driver.get_queue_handle();
-    if device_handle == 0 || queue_handle == 0 {
+    let layer_handle: usize = driver.get_surface_layer_handle();
+    if device_handle == 0 || queue_handle == 0 || layer_handle == 0 {
         return total_instances;
     }
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
@@ -1657,16 +2014,35 @@ fn metal_submit_ring_frame(
     let device: *mut c_void = device_handle as *mut c_void;
     let queue: *mut c_void = queue_handle as *mut c_void;
     let pipeline: *mut c_void = driver.get_pipeline_handle() as *mut c_void;
-    let layer_ptr: *mut c_void = driver.get_surface_layer_handle() as *mut c_void;
+    let blur_down_pso: *mut c_void = driver.get_blur_pipeline_handle() as *mut c_void;
+    let blur_up_pso: *mut c_void = driver.get_blur_up_pipeline_handle() as *mut c_void;
+    let scene_pipelines: [*mut c_void; 5] = [
+        driver.get_scene_ocean_pipeline_handle() as *mut c_void,
+        driver.get_scene_boat_pipeline_handle() as *mut c_void,
+        driver.get_scene_3d_sky_pipeline_handle() as *mut c_void,
+        driver.get_scene_3d_mesh_pipeline_handle() as *mut c_void,
+        driver.get_scene_depth_stencil_handle() as *mut c_void,
+    ];
+    let layer_ptr: *mut c_void = layer_handle as *mut c_void;
     let tex_r8: *mut c_void = driver.get_glyph_r8_texture_handle() as *mut c_void;
     let tex_rgba8: *mut c_void = driver.get_glyph_rgba8_texture_handle() as *mut c_void;
     let tex_img: *mut c_void = driver.get_image_texture_handle() as *mut c_void;
     let raw_ext: usize = driver.get_external_texture_handle();
-    let tex_ext: *mut c_void = if raw_ext != 0 {
+    let mut tex_ext: *mut c_void = if raw_ext != 0 {
         raw_ext as *mut c_void
     } else {
         tex_rgba8
     };
+    let has_blur_batches: bool = !blur_down_pso.is_null()
+        && !blur_up_pso.is_null()
+        && batches.iter().any(|batch_item: &GpuBatch| {
+            batch_item
+                .get_primitives()
+                .iter()
+                .any(|prim_item: &GpuPrimitiveInstance| {
+                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                })
+        });
     let total_bytes: usize = total_instances.saturating_mul(size_of::<GpuPrimitiveInstance>());
     let NativeGpuDriver {
         ring_slots,
@@ -1676,8 +2052,25 @@ fn metal_submit_ring_frame(
         staging_buffer_capacity,
         staging_reallocations,
         scratch_primitives,
+        blur_scene_texture_handle,
+        blur_half_texture_handle,
+        blur_full_texture_handle,
+        blur_texture_dims,
+        scene_color_texture_handle,
+        scene_depth_texture_handle,
+        scene_wake_texture_handle,
+        scene_texture_dims,
+        scene_3d_vertex_buffer_handle,
+        scene_3d_vertex_revision,
+        scene_3d_vertex_capacity,
+        scene_3d_instance_buffer_handle,
+        scene_3d_instance_capacity,
+        scene_boat_buffer_handle,
+        scene_boat_capacity,
+        pending_gpu_scene_pass,
         ..
     } = driver;
+    let frame_scene_pass: Option<DirectGpuScenePass> = pending_gpu_scene_pass.take();
     let slot: &mut NativeGpuRingSlot = &mut ring_slots[slot_idx];
     let prev_cmd: usize = slot.get_in_flight_cmd_buffer();
     if prev_cmd != 0 {
@@ -1811,191 +2204,291 @@ fn metal_submit_ring_frame(
             if !drawable.is_null() {
                 let drawable_tex: *mut c_void = mtl_send_ptr0(drawable, sel.texture as *mut c_void);
                 let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
-                let pass_desc: *mut c_void =
-                    mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
-                if !drawable_tex.is_null() && !pass_desc.is_null() {
-                    let draw_w: usize = mtl_send_usize0(drawable_tex, sel.width as *mut c_void)
-                        .max(width.max(1) as usize);
-                    let draw_h: usize = mtl_send_usize0(drawable_tex, sel.height as *mut c_void)
-                        .max(height.max(1) as usize);
-                    let color_atts: *mut c_void =
-                        mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
-                    let att0: *mut c_void = unsafe {
-                        let send_idx: unsafe extern "C" fn(
-                            *mut c_void,
-                            *mut c_void,
-                            usize,
-                        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
-                        send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+                if !drawable_tex.is_null() && !pass_cls.is_null() {
+                    let tex_w: usize = mtl_send_usize0(drawable_tex, sel.width as *mut c_void);
+                    let tex_h: usize = mtl_send_usize0(drawable_tex, sel.height as *mut c_void);
+                    let draw_w: usize = if tex_w > 0 {
+                        tex_w
+                    } else {
+                        width.max(1) as usize
                     };
-                    if !att0.is_null() {
-                        mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, drawable_tex);
-                        mtl_send_void_usize(
-                            att0,
-                            sel.set_load_action as *mut c_void,
-                            MTL_LOAD_ACTION_CLEAR,
+                    let draw_h: usize = if tex_h > 0 {
+                        tex_h
+                    } else {
+                        height.max(1) as usize
+                    };
+                    let clear_rgba: [f32; 4] = clear_color.to_f32_array();
+                    let mtl_clear: MtlClearColor = MtlClearColor {
+                        red: clear_rgba[0] as f64,
+                        green: clear_rgba[1] as f64,
+                        blue: clear_rgba[2] as f64,
+                        alpha: clear_rgba[3] as f64,
+                    };
+                    let mut use_blur_offscreen: bool = false;
+                    let mut scene_tex_ptr: *mut c_void = null_mut();
+                    let mut half_tex_ptr: *mut c_void = null_mut();
+                    let mut full_tex_ptr: *mut c_void = null_mut();
+                    let half_w_u32: u32 = ((draw_w as u32) / 2).max(1);
+                    let half_h_u32: u32 = ((draw_h as u32) / 2).max(1);
+                    if has_blur_batches {
+                        let target_dims: (u32, u32) = (draw_w as u32, draw_h as u32);
+                        if *blur_scene_texture_handle == 0
+                            || *blur_half_texture_handle == 0
+                            || *blur_full_texture_handle == 0
+                            || *blur_texture_dims != target_dims
+                        {
+                            release_native_gpu_object(*blur_scene_texture_handle);
+                            release_native_gpu_object(*blur_half_texture_handle);
+                            release_native_gpu_object(*blur_full_texture_handle);
+                            let unified_mem: bool = cfg!(target_arch = "aarch64");
+                            *blur_scene_texture_handle = metal_create_offscreen_render_texture(
+                                device_handle,
+                                target_dims.0,
+                                target_dims.1,
+                                unified_mem,
+                            );
+                            *blur_half_texture_handle = metal_create_offscreen_render_texture(
+                                device_handle,
+                                half_w_u32,
+                                half_h_u32,
+                                unified_mem,
+                            );
+                            *blur_full_texture_handle = metal_create_offscreen_render_texture(
+                                device_handle,
+                                target_dims.0,
+                                target_dims.1,
+                                unified_mem,
+                            );
+                            *blur_texture_dims = target_dims;
+                        }
+                        scene_tex_ptr = *blur_scene_texture_handle as *mut c_void;
+                        half_tex_ptr = *blur_half_texture_handle as *mut c_void;
+                        full_tex_ptr = *blur_full_texture_handle as *mut c_void;
+                        use_blur_offscreen = !scene_tex_ptr.is_null()
+                            && !half_tex_ptr.is_null()
+                            && !full_tex_ptr.is_null();
+                    }
+                    let primary_target: *mut c_void = if use_blur_offscreen {
+                        scene_tex_ptr
+                    } else {
+                        drawable_tex
+                    };
+                    if let Some(scene_pass) = frame_scene_pass.as_ref() {
+                        let mut scene_buf_handles: [usize; 6] = [
+                            *scene_3d_vertex_buffer_handle,
+                            *scene_3d_vertex_capacity,
+                            *scene_3d_instance_buffer_handle,
+                            *scene_3d_instance_capacity,
+                            *scene_boat_buffer_handle,
+                            *scene_boat_capacity,
+                        ];
+                        let maybe_scene_tex: Option<*mut c_void> = metal_encode_gpu_scene_pass(
+                            cmd_buf,
+                            pass_cls,
+                            device,
+                            scene_pipelines,
+                            (
+                                scene_color_texture_handle,
+                                scene_depth_texture_handle,
+                                scene_wake_texture_handle,
+                                scene_texture_dims,
+                            ),
+                            (&mut scene_buf_handles, scene_3d_vertex_revision),
+                            scene_pass,
                         );
-                        mtl_send_void_usize(
-                            att0,
-                            sel.set_store_action as *mut c_void,
-                            MTL_STORE_ACTION_STORE,
-                        );
-                        let clear_rgba: [f32; 4] = clear_color.to_f32_array();
-                        let mtl_clear: MtlClearColor = MtlClearColor {
-                            red: clear_rgba[0] as f64,
-                            green: clear_rgba[1] as f64,
-                            blue: clear_rgba[2] as f64,
-                            alpha: clear_rgba[3] as f64,
-                        };
-                        unsafe {
-                            let send_clear: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                MtlClearColor,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            send_clear(att0, sel.set_clear_color as *mut c_void, mtl_clear);
+                        *scene_3d_vertex_buffer_handle = scene_buf_handles[0];
+                        *scene_3d_vertex_capacity = scene_buf_handles[1];
+                        *scene_3d_instance_buffer_handle = scene_buf_handles[2];
+                        *scene_3d_instance_capacity = scene_buf_handles[3];
+                        *scene_boat_buffer_handle = scene_buf_handles[4];
+                        *scene_boat_capacity = scene_buf_handles[5];
+                        if let Some(rendered_scene_tex) = maybe_scene_tex {
+                            tex_ext = rendered_scene_tex;
                         }
                     }
-                    let encoder: *mut c_void =
-                        mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
-                    if !encoder.is_null() {
-                        mtl_send_void_ptr1(
-                            encoder,
-                            sel.set_pipeline_state as *mut c_void,
-                            pipeline,
-                        );
-                        unsafe {
-                            let send_vbuf: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                *mut c_void,
-                                usize,
-                                usize,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            let send_vbytes: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                *const c_void,
-                                usize,
-                                usize,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            let send_ftex: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                *mut c_void,
-                                usize,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            let send_scissor: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                MtlScissorRect,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            let send_draw: unsafe extern "C" fn(
-                                *mut c_void,
-                                *mut c_void,
-                                usize,
-                                usize,
-                                usize,
-                                usize,
-                                usize,
-                            ) = transmute(objc_msgSend as *const c_void);
-                            if buf_handle != 0 {
-                                send_vbuf(
-                                    encoder,
-                                    sel.set_vertex_buffer as *mut c_void,
-                                    buf_handle as *mut c_void,
-                                    0,
-                                    0,
-                                );
+                    let mut active_encoder: *mut c_void = metal_begin_ui_render_encoder(
+                        cmd_buf,
+                        pass_cls,
+                        primary_target,
+                        (MTL_LOAD_ACTION_CLEAR, mtl_clear),
+                        (draw_w, draw_h),
+                        (pipeline, buf_handle as *mut c_void),
+                        [tex_r8, tex_rgba8, tex_img, tex_ext],
+                    );
+                    let mut base_instance: usize = 0;
+                    for batch in batches.iter() {
+                        let count: usize = batch
+                            .get_primitives()
+                            .len()
+                            .max(batch.get_instances().len());
+                        if count == 0 || buf_handle == 0 {
+                            continue;
+                        }
+                        let is_blur_batch: bool = use_blur_offscreen
+                            && batch.get_primitives().iter().any(
+                                |prim_item: &GpuPrimitiveInstance| {
+                                    prim_item.prim_kind() == PrimKind::BackdropBlur
+                                },
+                            );
+                        if is_blur_batch {
+                            if !active_encoder.is_null() {
+                                mtl_send_void0(active_encoder, sel.end_encoding as *mut c_void);
                             }
-                            if !tex_r8.is_null() {
-                                send_ftex(
-                                    encoder,
-                                    sel.set_fragment_texture as *mut c_void,
-                                    tex_r8,
-                                    0,
-                                );
-                            }
-                            if !tex_rgba8.is_null() {
-                                send_ftex(
-                                    encoder,
-                                    sel.set_fragment_texture as *mut c_void,
-                                    tex_rgba8,
-                                    1,
-                                );
-                            }
-                            if !tex_img.is_null() {
-                                send_ftex(
-                                    encoder,
-                                    sel.set_fragment_texture as *mut c_void,
-                                    tex_img,
-                                    2,
-                                );
-                            }
-                            if !tex_ext.is_null() {
-                                send_ftex(
-                                    encoder,
-                                    sel.set_fragment_texture as *mut c_void,
-                                    tex_ext,
-                                    3,
-                                );
-                            }
-                            let mut base_instance: usize = 0;
-                            for batch in batches.iter() {
-                                let count: usize = batch
-                                    .get_primitives()
-                                    .len()
-                                    .max(batch.get_instances().len());
-                                if count == 0 || buf_handle == 0 {
-                                    continue;
+                            let blur_offset: f32 = 2.5;
+                            let down_uniform: [f32; 4] = [
+                                1.0 / (draw_w.max(1) as f32),
+                                1.0 / (draw_h.max(1) as f32),
+                                blur_offset,
+                                0.0,
+                            ];
+                            let up_uniform: [f32; 4] = [
+                                1.0 / (half_w_u32 as f32),
+                                1.0 / (half_h_u32 as f32),
+                                blur_offset,
+                                1.0,
+                            ];
+                            let _: bool = metal_encode_fullscreen_blur_pass(
+                                cmd_buf,
+                                pass_cls,
+                                half_tex_ptr,
+                                blur_down_pso,
+                                scene_tex_ptr,
+                                &down_uniform,
+                            );
+                            let _: bool = metal_encode_fullscreen_blur_pass(
+                                cmd_buf,
+                                pass_cls,
+                                full_tex_ptr,
+                                blur_up_pso,
+                                half_tex_ptr,
+                                &up_uniform,
+                            );
+                            active_encoder = metal_begin_ui_render_encoder(
+                                cmd_buf,
+                                pass_cls,
+                                scene_tex_ptr,
+                                (MTL_LOAD_ACTION_LOAD, mtl_clear),
+                                (draw_w, draw_h),
+                                (pipeline, buf_handle as *mut c_void),
+                                [tex_r8, tex_rgba8, tex_img, full_tex_ptr],
+                            );
+                        }
+                        if !active_encoder.is_null() {
+                            metal_encode_ui_batch_draw(
+                                active_encoder,
+                                (draw_w, draw_h),
+                                batch,
+                                count,
+                                base_instance,
+                            );
+                            if is_blur_batch && !tex_ext.is_null() {
+                                unsafe {
+                                    let send_ftex: unsafe extern "C" fn(
+                                        *mut c_void,
+                                        *mut c_void,
+                                        *mut c_void,
+                                        usize,
+                                    ) = transmute(objc_msgSend as *const c_void);
+                                    send_ftex(
+                                        active_encoder,
+                                        sel.set_fragment_texture as *mut c_void,
+                                        tex_ext,
+                                        3,
+                                    );
                                 }
-                                let uniform: GpuLayerUniform = GpuLayerUniform::new(
-                                    draw_w as f32,
-                                    draw_h as f32,
-                                    batch.get_scroll_offset(),
+                            }
+                        }
+                        base_instance = base_instance.saturating_add(count);
+                    }
+                    if !active_encoder.is_null() {
+                        mtl_send_void0(active_encoder, sel.end_encoding as *mut c_void);
+                    }
+                    if use_blur_offscreen {
+                        let copy_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                            rect: [0.0, 0.0, draw_w as f32, draw_h as f32],
+                            clip_rect: [0.0, 0.0, draw_w as f32, draw_h as f32],
+                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                            aux_color_rgba: 0,
+                            uv_rect: [0, 0, u16::MAX, u16::MAX],
+                            radii_border: [0; 4],
+                            kind_flags: GpuPrimitiveInstance::pack_kind_flags(
+                                PrimKind::ExternalGpuSurface,
+                                0,
+                                0,
+                                0,
+                            ),
+                            extra_param: 0,
+                        };
+                        let copy_enc: *mut c_void = metal_begin_ui_render_encoder(
+                            cmd_buf,
+                            pass_cls,
+                            drawable_tex,
+                            (MTL_LOAD_ACTION_CLEAR, mtl_clear),
+                            (draw_w, draw_h),
+                            (pipeline, null_mut()),
+                            [tex_r8, tex_rgba8, tex_img, scene_tex_ptr],
+                        );
+                        if !copy_enc.is_null() {
+                            let uniform: GpuLayerUniform =
+                                GpuLayerUniform::new(draw_w as f32, draw_h as f32, [0.0, 0.0]);
+                            unsafe {
+                                let send_vbytes: unsafe extern "C" fn(
+                                    *mut c_void,
+                                    *mut c_void,
+                                    *const c_void,
+                                    usize,
+                                    usize,
+                                ) = transmute(objc_msgSend as *const c_void);
+                                let send_scissor: unsafe extern "C" fn(
+                                    *mut c_void,
+                                    *mut c_void,
+                                    MtlScissorRect,
+                                ) = transmute(objc_msgSend as *const c_void);
+                                let send_draw: unsafe extern "C" fn(
+                                    *mut c_void,
+                                    *mut c_void,
+                                    usize,
+                                    usize,
+                                    usize,
+                                    usize,
+                                    usize,
+                                ) = transmute(objc_msgSend as *const c_void);
+                                send_vbytes(
+                                    copy_enc,
+                                    sel.set_vertex_bytes as *mut c_void,
+                                    (&copy_prim as *const GpuPrimitiveInstance).cast::<c_void>(),
+                                    size_of::<GpuPrimitiveInstance>(),
+                                    0,
                                 );
                                 send_vbytes(
-                                    encoder,
+                                    copy_enc,
                                     sel.set_vertex_bytes as *mut c_void,
                                     (&uniform as *const GpuLayerUniform).cast::<c_void>(),
                                     size_of::<GpuLayerUniform>(),
                                     1,
                                 );
-                                let rect_bounds: Rect = batch.get_scissor();
-                                let sx: usize = (rect_bounds.get_x().max(0.0).floor() as usize)
-                                    .min(draw_w.saturating_sub(1));
-                                let sy: usize = (rect_bounds.get_y().max(0.0).floor() as usize)
-                                    .min(draw_h.saturating_sub(1));
-                                let stroke_width: usize = (rect_bounds.get_width().max(1.0).ceil()
-                                    as usize)
-                                    .min(draw_w.saturating_sub(sx))
-                                    .max(1);
-                                let sh: usize = (rect_bounds.get_height().max(1.0).ceil() as usize)
-                                    .min(draw_h.saturating_sub(sy))
-                                    .max(1);
                                 send_scissor(
-                                    encoder,
+                                    copy_enc,
                                     sel.set_scissor_rect as *mut c_void,
                                     MtlScissorRect {
-                                        x: sx,
-                                        y: sy,
-                                        width: stroke_width,
-                                        height: sh,
+                                        x: 0,
+                                        y: 0,
+                                        width: draw_w,
+                                        height: draw_h,
                                     },
                                 );
                                 send_draw(
-                                    encoder,
+                                    copy_enc,
                                     sel.draw_primitives_instanced as *mut c_void,
                                     MTL_PRIMITIVE_TYPE_TRIANGLE,
                                     0,
                                     6,
-                                    count,
-                                    base_instance,
+                                    1,
+                                    0,
                                 );
-                                base_instance = base_instance.saturating_add(count);
                             }
+                            mtl_send_void0(copy_enc, sel.end_encoding as *mut c_void);
                         }
-                        mtl_send_void0(encoder, sel.end_encoding as *mut c_void);
                     }
                     let sel_pres: *mut c_void = sel.add_presented_handler as *mut c_void;
                     if mtl_responds_to_sel(drawable, sel_pres) {
@@ -2007,11 +2500,847 @@ fn metal_submit_ring_frame(
         }
         let retained_cmd: usize = mtl_retain_handle(cmd_buf as usize);
         slot.set_in_flight_cmd_buffer(retained_cmd);
+        let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
         mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
     }
     *ring_cursor = (slot_idx + 1) % GPU_DRIVER_RING_SLOTS;
     unsafe { objc_autoreleasePoolPop(pool) };
     total_instances
+}
+
+/// Executes Dual-Kawase `blur_down` and `blur_up` ping-pong passes on Apple Metal into persistent offscreen textures.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Mutable Apple Metal GPU driver retaining both `blur_pipeline` and `blur_up_pipeline`.
+/// - `u32` - Physical surface width in pixels.
+/// - `u32` - Physical surface height in pixels.
+/// - `&[GpuBackdropBlurPass]` - Active Dual-Kawase blur regions.
+///
+/// # Returns
+///
+/// - `usize` - Number of Dual-Kawase blur regions executed on hardware Metal (`0` when unsupported).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_execute_dual_kawase_blur_passes(
+    driver: &mut NativeGpuDriver,
+    width: u32,
+    height: u32,
+    blur_passes: &[GpuBackdropBlurPass],
+) -> usize {
+    let device_handle: usize = driver.get_device_handle();
+    let queue_handle: usize = driver.get_queue_handle();
+    let blur_down_pso: usize = driver.get_blur_pipeline_handle();
+    let blur_up_pso: usize = driver.get_blur_up_pipeline_handle();
+    if device_handle == 0
+        || queue_handle == 0
+        || blur_down_pso == 0
+        || blur_up_pso == 0
+        || blur_passes.is_empty()
+    {
+        return 0;
+    }
+    let full_w: u32 = width.max(2);
+    let full_h: u32 = height.max(2);
+    let half_w: u32 = (full_w / 2).max(1);
+    let half_h: u32 = (full_h / 2).max(1);
+    let src_tex_handle: usize = if driver.get_external_texture_handle() != 0 {
+        driver.get_external_texture_handle()
+    } else if driver.get_image_texture_handle() != 0 {
+        driver.get_image_texture_handle()
+    } else {
+        driver.get_glyph_rgba8_texture_handle()
+    };
+    if src_tex_handle == 0 {
+        return 0;
+    }
+    let NativeGpuDriver {
+        blur_half_texture_handle,
+        blur_full_texture_handle,
+        blur_texture_dims,
+        ..
+    } = driver;
+    if *blur_half_texture_handle == 0
+        || *blur_full_texture_handle == 0
+        || *blur_texture_dims != (full_w, full_h)
+    {
+        release_native_gpu_object(*blur_half_texture_handle);
+        release_native_gpu_object(*blur_full_texture_handle);
+        let unified_mem: bool = cfg!(target_arch = "aarch64");
+        *blur_half_texture_handle =
+            metal_create_offscreen_render_texture(device_handle, half_w, half_h, unified_mem);
+        *blur_full_texture_handle =
+            metal_create_offscreen_render_texture(device_handle, full_w, full_h, unified_mem);
+        *blur_texture_dims = (full_w, full_h);
+    }
+    let half_tex: *mut c_void = *blur_half_texture_handle as *mut c_void;
+    let full_tex: *mut c_void = *blur_full_texture_handle as *mut c_void;
+    if half_tex.is_null() || full_tex.is_null() {
+        return 0;
+    }
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let queue: *mut c_void = queue_handle as *mut c_void;
+    let cmd_buf: *mut c_void = mtl_send_ptr0(queue, sel.command_buffer as *mut c_void);
+    if cmd_buf.is_null() {
+        unsafe { objc_autoreleasePoolPop(pool) };
+        return 0;
+    }
+    let sel_completed: *mut c_void = sel.add_completed_handler as *mut c_void;
+    if mtl_responds_to_sel(cmd_buf, sel_completed) {
+        mtl_send_void_ptr1(cmd_buf, sel_completed, metal_completed_block_ptr());
+    }
+    let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
+    let mut executed: usize = 0;
+    let max_regions: usize = blur_passes.len().min(RENDER_GRAPH_MAX_BLUR_PASSES);
+    for pass in blur_passes.iter().take(max_regions) {
+        let blur_offset: f32 = (pass.get_blur_radius() * 0.25).clamp(0.5, 8.0);
+        let down_uniform: [f32; 4] = [
+            1.0 / (full_w as f32),
+            1.0 / (full_h as f32),
+            blur_offset,
+            0.0,
+        ];
+        let up_uniform: [f32; 4] = [
+            1.0 / (half_w as f32),
+            1.0 / (half_h as f32),
+            blur_offset,
+            1.0,
+        ];
+        let down_ok: bool = metal_encode_fullscreen_blur_pass(
+            cmd_buf,
+            pass_cls,
+            half_tex,
+            blur_down_pso as *mut c_void,
+            src_tex_handle as *mut c_void,
+            &down_uniform,
+        );
+        let up_ok: bool = if down_ok {
+            metal_encode_fullscreen_blur_pass(
+                cmd_buf,
+                pass_cls,
+                full_tex,
+                blur_up_pso as *mut c_void,
+                half_tex,
+                &up_uniform,
+            )
+        } else {
+            false
+        };
+        if down_ok && up_ok {
+            executed = executed.saturating_add(1);
+        }
+    }
+    let _: u64 = SUBMITTED_GPU_FENCE.fetch_add(1, Ordering::AcqRel);
+    mtl_send_void0(cmd_buf, sel.commit as *mut c_void);
+    mtl_send_void0(cmd_buf, sel.wait_until_completed as *mut c_void);
+    let start_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_start_time as *mut c_void);
+    let end_s: f64 = mtl_send_f64_0(cmd_buf, sel.gpu_end_time as *mut c_void);
+    if start_s.is_finite() && end_s.is_finite() && end_s >= start_s {
+        let exec_ns: u64 = ((end_s - start_s) * 1_000_000_000.0).round() as u64;
+        METAL_LAST_GPU_EXEC_NS.store(exec_ns, Ordering::Relaxed);
+        LAST_GPU_RENDER_NS.store(exec_ns, Ordering::Relaxed);
+    }
+    unsafe { objc_autoreleasePoolPop(pool) };
+    executed
+}
+
+/// Encodes one fullscreen triangle Dual-Kawase blur render pass (`blur_down` or `blur_up`) into `dst_tex`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `id<MTLCommandBuffer>`.
+/// - `*mut c_void` - `MTLRenderPassDescriptor` class pointer.
+/// - `*mut c_void` - Destination `id<MTLTexture>` render target.
+/// - `*mut c_void` - Compiled Dual-Kawase `id<MTLRenderPipelineState>`.
+/// - `*mut c_void` - Source `id<MTLTexture>` sampled at fragment texture index `0`.
+/// - `&[f32; 4]` - 16-byte `BlurUniforms` payload bound at fragment buffer index `0`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the render pass encoded cleanly.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_encode_fullscreen_blur_pass(
+    cmd_buf: *mut c_void,
+    pass_cls: *mut c_void,
+    dst_tex: *mut c_void,
+    pso: *mut c_void,
+    src_tex: *mut c_void,
+    uniform: &[f32; 4],
+) -> bool {
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+    if pass_desc.is_null() {
+        return false;
+    }
+    let color_atts: *mut c_void = mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
+    let att0: *mut c_void = unsafe {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+    };
+    if att0.is_null() {
+        return false;
+    }
+    mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, dst_tex);
+    mtl_send_void_usize(
+        att0,
+        sel.set_load_action as *mut c_void,
+        MTL_LOAD_ACTION_CLEAR,
+    );
+    mtl_send_void_usize(
+        att0,
+        sel.set_store_action as *mut c_void,
+        MTL_STORE_ACTION_STORE,
+    );
+    let encoder: *mut c_void = mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
+    if encoder.is_null() {
+        return false;
+    }
+    mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, pso);
+    unsafe {
+        let send_fbytes: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_void,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        let send_ftex: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, usize) =
+            transmute(objc_msgSend as *const c_void);
+        let send_draw: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        send_fbytes(
+            encoder,
+            sel.set_fragment_bytes as *mut c_void,
+            uniform.as_ptr().cast::<c_void>(),
+            size_of::<[f32; 4]>(),
+            0,
+        );
+        send_ftex(encoder, sel.set_fragment_texture as *mut c_void, src_tex, 0);
+        send_draw(
+            encoder,
+            sel.draw_primitives_instanced as *mut c_void,
+            MTL_PRIMITIVE_TYPE_TRIANGLE,
+            0,
+            3,
+            1,
+            0,
+        );
+    }
+    mtl_send_void0(encoder, sel.end_encoding as *mut c_void);
+    true
+}
+
+/// Encodes a hardware Metal offscreen `OceanFluid` or `World3d` scene pass into `scene_color_tex` on the active command buffer with zero CPU pixel rasterization.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `id<MTLCommandBuffer>`.
+/// - `*mut c_void` - `MTLRenderPassDescriptor` class pointer.
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `[*mut c_void; 5]` - Pipeline and depth handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil]`.
+/// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Resident texture handles `(color_tex, depth_tex, wake_tex, dims)`.
+/// - `(&mut [usize; 6], &mut u64)` - Resident vertex/instance/boat buffer handles, capacities, and mesh revision.
+/// - `&DirectGpuScenePass` - Hardware scene pass descriptor for this frame.
+///
+/// # Returns
+///
+/// - `Option<*mut c_void>` - Rendered `id<MTLTexture>` pointer ready to bind at UI slot `3`, or `None` on setup failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_encode_gpu_scene_pass(
+    cmd_buf: *mut c_void,
+    pass_cls: *mut c_void,
+    device: *mut c_void,
+    pipelines: [*mut c_void; 5],
+    textures: (&mut usize, &mut usize, &mut usize, &mut (u32, u32)),
+    buffers: (&mut [usize; 6], &mut u64),
+    scene_pass: &DirectGpuScenePass,
+) -> Option<*mut c_void> {
+    let (color_tex_h, depth_tex_h, wake_tex_h, tex_dims): (
+        &mut usize,
+        &mut usize,
+        &mut usize,
+        &mut (u32, u32),
+    ) = textures;
+    let (buf_arr, v3d_rev): (&mut [usize; 6], &mut u64) = buffers;
+    let [v3d_buf_h, v3d_cap, i3d_buf_h, i3d_cap, boat_buf_h, boat_cap]: &mut [usize; 6] = buf_arr;
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let (req_w, req_h, needs_depth): (u32, u32, bool) = match scene_pass {
+        DirectGpuScenePass::OceanFluid(ocean) => (
+            ocean.get_target_width().clamp(64, 16384),
+            ocean.get_target_height().clamp(64, 16384),
+            false,
+        ),
+        DirectGpuScenePass::World3d(world) => (
+            world.get_target_width().clamp(64, 16384),
+            world.get_target_height().clamp(64, 16384),
+            true,
+        ),
+    };
+    if *color_tex_h == 0 || *tex_dims != (req_w, req_h) || (needs_depth && *depth_tex_h == 0) {
+        release_native_gpu_object(*color_tex_h);
+        release_native_gpu_object(*depth_tex_h);
+        let unified_mem: bool = cfg!(target_arch = "aarch64");
+        *color_tex_h =
+            metal_create_offscreen_render_texture(device as usize, req_w, req_h, unified_mem);
+        *depth_tex_h = if needs_depth {
+            metal_create_depth_texture(device, req_w, req_h)
+        } else {
+            0
+        };
+        *tex_dims = (req_w, req_h);
+    }
+    let color_tex: *mut c_void = *color_tex_h as *mut c_void;
+    if color_tex.is_null() {
+        return None;
+    }
+    let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+    if pass_desc.is_null() {
+        return None;
+    }
+    let color_atts: *mut c_void = mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
+    let att0: *mut c_void = unsafe {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+    };
+    if att0.is_null() {
+        return None;
+    }
+    mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, color_tex);
+    mtl_send_void_usize(
+        att0,
+        sel.set_load_action as *mut c_void,
+        MTL_LOAD_ACTION_CLEAR,
+    );
+    mtl_send_void_usize(
+        att0,
+        sel.set_store_action as *mut c_void,
+        MTL_STORE_ACTION_STORE,
+    );
+    if needs_depth {
+        let depth_tex: *mut c_void = *depth_tex_h as *mut c_void;
+        if depth_tex.is_null() {
+            return None;
+        }
+        let depth_att: *mut c_void = mtl_send_ptr0(pass_desc, sel.depth_attachment as *mut c_void);
+        if depth_att.is_null() {
+            return None;
+        }
+        mtl_send_void_ptr1(depth_att, sel.set_texture as *mut c_void, depth_tex);
+        mtl_send_void_usize(
+            depth_att,
+            sel.set_load_action as *mut c_void,
+            MTL_LOAD_ACTION_CLEAR,
+        );
+        mtl_send_void_usize(
+            depth_att,
+            sel.set_store_action as *mut c_void,
+            MTL_STORE_ACTION_DONT_CARE,
+        );
+        unsafe {
+            let send_clear_d: unsafe extern "C" fn(*mut c_void, *mut c_void, f64) =
+                transmute(objc_msgSend as *const c_void);
+            send_clear_d(depth_att, sel.set_clear_depth as *mut c_void, 1.0);
+        }
+    }
+    let encoder: *mut c_void = mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
+    if encoder.is_null() {
+        return None;
+    }
+    let viewport: MtlViewport = MtlViewport {
+        origin_x: 0.0,
+        origin_y: 0.0,
+        width: f64::from(req_w),
+        height: f64::from(req_h),
+        znear: 0.0,
+        zfar: 1.0,
+    };
+    unsafe {
+        let send_vp: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlViewport) =
+            transmute(objc_msgSend as *const c_void);
+        send_vp(encoder, sel.set_viewport as *mut c_void, viewport);
+    }
+    match scene_pass {
+        DirectGpuScenePass::OceanFluid(ocean) => {
+            let ocean_pso: *mut c_void = pipelines[0];
+            let boat_pso: *mut c_void = pipelines[1];
+            if !ocean_pso.is_null() {
+                let wake_w: u32 = ocean.get_wake_width().max(1);
+                let wake_h: u32 = ocean.get_wake_height().max(1);
+                if (*wake_tex_h == 0 || ocean.get_has_active_wake())
+                    && ocean.get_wake_rgba8().len() >= (wake_w as usize) * (wake_h as usize) * 4
+                {
+                    let _: bool = metal_upload_texture_dirty_rect(
+                        device as usize,
+                        wake_tex_h,
+                        GpuAtlasPixelFormat::Rgba8Unorm,
+                        (wake_w, wake_h),
+                        (0, 0, wake_w, wake_h),
+                        ocean.get_wake_rgba8().as_slice(),
+                        (wake_w as usize) * 4,
+                    );
+                }
+                let sun: [f32; 3] = ocean.get_sun_dir();
+                let boat_uv: [f32; 2] = ocean.get_boat_uv();
+                let wf: f32 = req_w as f32;
+                let hf: f32 = req_h as f32;
+                let ocean_uniform: [f32; 16] = [
+                    ocean.get_sim_time(),
+                    ocean.get_agitation(),
+                    ocean.get_horizon_v(),
+                    ocean.get_aspect(),
+                    ocean.get_roll_cos(),
+                    ocean.get_roll_sin(),
+                    boat_uv[0],
+                    boat_uv[1],
+                    sun[0],
+                    sun[1],
+                    sun[2],
+                    if ocean.get_has_active_wake() && *wake_tex_h != 0 {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    wf,
+                    hf,
+                    1.0 / wf.max(1.0),
+                    1.0 / hf.max(1.0),
+                ];
+                mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, ocean_pso);
+                unsafe {
+                    let send_fbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_ftex: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_draw: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_fbytes(
+                        encoder,
+                        sel.set_fragment_bytes as *mut c_void,
+                        ocean_uniform.as_ptr().cast::<c_void>(),
+                        size_of::<[f32; 16]>(),
+                        0,
+                    );
+                    if *wake_tex_h != 0 {
+                        send_ftex(
+                            encoder,
+                            sel.set_fragment_texture as *mut c_void,
+                            *wake_tex_h as *mut c_void,
+                            0,
+                        );
+                    }
+                    send_draw(
+                        encoder,
+                        sel.draw_primitives_instanced as *mut c_void,
+                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                        0,
+                        3,
+                        1,
+                        0,
+                    );
+                }
+            }
+            let boat_verts: &[GpuOceanBoatVertex] = ocean.get_boat_vertices().as_slice();
+            if !boat_pso.is_null() && !boat_verts.is_empty() {
+                let boat_bytes: &[u8] = unsafe {
+                    from_raw_parts(boat_verts.as_ptr().cast::<u8>(), size_of_val(boat_verts))
+                };
+                let boat_buf: *mut c_void =
+                    metal_ensure_and_upload_shared_buffer(device, boat_buf_h, boat_cap, boat_bytes);
+                if !boat_buf.is_null() {
+                    mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, boat_pso);
+                    unsafe {
+                        let send_vbuf: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_draw: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        send_vbuf(
+                            encoder,
+                            sel.set_vertex_buffer as *mut c_void,
+                            boat_buf,
+                            0,
+                            0,
+                        );
+                        send_draw(
+                            encoder,
+                            sel.draw_primitives_instanced as *mut c_void,
+                            MTL_PRIMITIVE_TYPE_TRIANGLE,
+                            0,
+                            boat_verts.len(),
+                            1,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        DirectGpuScenePass::World3d(world) => {
+            let sky_pso: *mut c_void = pipelines[2];
+            let mesh_pso: *mut c_void = pipelines[3];
+            let depth_state: *mut c_void = pipelines[4];
+            let mut uniform: [f32; 36] = [0.0; 36];
+            uniform[0..16].copy_from_slice(&world.get_view_proj());
+            uniform[16..20].copy_from_slice(&world.get_camera_pos());
+            uniform[20..24].copy_from_slice(&world.get_sun_dir_fog());
+            uniform[24..28].copy_from_slice(&world.get_sun_color_ambient());
+            uniform[28..32].copy_from_slice(&world.get_sky_horizon_tod());
+            uniform[32..36].copy_from_slice(&world.get_sky_zenith_aspect());
+            if !sky_pso.is_null() {
+                mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, sky_pso);
+                unsafe {
+                    let send_fbytes: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const c_void,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    let send_draw: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                        usize,
+                    ) = transmute(objc_msgSend as *const c_void);
+                    send_fbytes(
+                        encoder,
+                        sel.set_fragment_bytes as *mut c_void,
+                        uniform.as_ptr().cast::<c_void>(),
+                        size_of::<[f32; 36]>(),
+                        0,
+                    );
+                    send_draw(
+                        encoder,
+                        sel.draw_primitives_instanced as *mut c_void,
+                        MTL_PRIMITIVE_TYPE_TRIANGLE,
+                        0,
+                        3,
+                        1,
+                        0,
+                    );
+                }
+            }
+            let mesh_verts: &[GpuWorld3dVertex] = world.get_mesh_buffer().get_vertices().as_slice();
+            let mesh_insts: &[GpuWorld3dInstance] = world.get_instances().as_slice();
+            if !mesh_pso.is_null() && !mesh_verts.is_empty() && !mesh_insts.is_empty() {
+                let mesh_rev: u64 = world.get_mesh_buffer().get_revision();
+                let vbuf: *mut c_void = if *v3d_buf_h == 0 || *v3d_rev != mesh_rev {
+                    let vert_bytes: &[u8] = unsafe {
+                        from_raw_parts(mesh_verts.as_ptr().cast::<u8>(), size_of_val(mesh_verts))
+                    };
+                    let uploaded: *mut c_void = metal_ensure_and_upload_shared_buffer(
+                        device, v3d_buf_h, v3d_cap, vert_bytes,
+                    );
+                    if !uploaded.is_null() {
+                        *v3d_rev = mesh_rev;
+                    }
+                    uploaded
+                } else {
+                    *v3d_buf_h as *mut c_void
+                };
+                let inst_bytes: &[u8] = unsafe {
+                    from_raw_parts(mesh_insts.as_ptr().cast::<u8>(), size_of_val(mesh_insts))
+                };
+                let ibuf: *mut c_void =
+                    metal_ensure_and_upload_shared_buffer(device, i3d_buf_h, i3d_cap, inst_bytes);
+                if !vbuf.is_null() && !ibuf.is_null() {
+                    mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, mesh_pso);
+                    if !depth_state.is_null() {
+                        mtl_send_void_ptr1(
+                            encoder,
+                            sel.set_depth_stencil_state as *mut c_void,
+                            depth_state,
+                        );
+                    }
+                    unsafe {
+                        let send_vbytes: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *const c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_fbytes: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *const c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_vbuf: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        let send_draw: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                        ) = transmute(objc_msgSend as *const c_void);
+                        send_vbytes(
+                            encoder,
+                            sel.set_vertex_bytes as *mut c_void,
+                            uniform.as_ptr().cast::<c_void>(),
+                            size_of::<[f32; 36]>(),
+                            0,
+                        );
+                        send_fbytes(
+                            encoder,
+                            sel.set_fragment_bytes as *mut c_void,
+                            uniform.as_ptr().cast::<c_void>(),
+                            size_of::<[f32; 36]>(),
+                            0,
+                        );
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, vbuf, 0, 1);
+                        send_vbuf(encoder, sel.set_vertex_buffer as *mut c_void, ibuf, 0, 2);
+                        for batch in world.get_draw_batches().iter() {
+                            if batch.get_vertex_count() == 0 || batch.get_instance_count() == 0 {
+                                continue;
+                            }
+                            send_draw(
+                                encoder,
+                                sel.draw_primitives_instanced as *mut c_void,
+                                MTL_PRIMITIVE_TYPE_TRIANGLE,
+                                batch.get_vertex_start() as usize,
+                                batch.get_vertex_count() as usize,
+                                batch.get_instance_count() as usize,
+                                batch.get_instance_start() as usize,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mtl_send_void0(encoder, sel.end_encoding as *mut c_void);
+    Some(color_tex)
+}
+
+/// Begins a Metal UI uber-shader `MTLRenderCommandEncoder` targeting `target_tex` with viewport, vertex buffer, and 4 texture slots bound.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `id<MTLCommandBuffer>`.
+/// - `*mut c_void` - `MTLRenderPassDescriptor` class pointer.
+/// - `*mut c_void` - Destination color attachment `id<MTLTexture>`.
+/// - `(usize, MtlClearColor)` - Tuple of `(load_action, clear_color)`.
+/// - `(usize, usize)` - Viewport dimensions `(draw_w, draw_h)`.
+/// - `(*mut c_void, *mut c_void)` - Tuple of `(pipeline_state, vertex_instance_buffer)`.
+/// - `[*mut c_void; 4]` - Fragment texture bindings `[glyph_r8, glyph_rgba8, image_atlas, external_or_blur]`.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Active `id<MTLRenderCommandEncoder>` pointer, or null on failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_begin_ui_render_encoder(
+    cmd_buf: *mut c_void,
+    pass_cls: *mut c_void,
+    target_tex: *mut c_void,
+    load_spec: (usize, MtlClearColor),
+    draw_dims: (usize, usize),
+    pipe_buf: (*mut c_void, *mut c_void),
+    textures: [*mut c_void; 4],
+) -> *mut c_void {
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
+    if pass_desc.is_null() {
+        return null_mut();
+    }
+    let color_atts: *mut c_void = mtl_send_ptr0(pass_desc, sel.color_attachments as *mut c_void);
+    let att0: *mut c_void = unsafe {
+        let send_idx: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const c_void);
+        send_idx(color_atts, sel.object_at_index as *mut c_void, 0)
+    };
+    if att0.is_null() {
+        return null_mut();
+    }
+    mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, target_tex);
+    mtl_send_void_usize(att0, sel.set_load_action as *mut c_void, load_spec.0);
+    mtl_send_void_usize(
+        att0,
+        sel.set_store_action as *mut c_void,
+        MTL_STORE_ACTION_STORE,
+    );
+    if load_spec.0 == MTL_LOAD_ACTION_CLEAR {
+        unsafe {
+            let send_clear: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlClearColor) =
+                transmute(objc_msgSend as *const c_void);
+            send_clear(att0, sel.set_clear_color as *mut c_void, load_spec.1);
+        }
+    }
+    let encoder: *mut c_void = mtl_send_ptr1(cmd_buf, sel.render_encoder as *mut c_void, pass_desc);
+    if encoder.is_null() {
+        return null_mut();
+    }
+    mtl_send_void_ptr1(encoder, sel.set_pipeline_state as *mut c_void, pipe_buf.0);
+    unsafe {
+        let send_viewport: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlViewport) =
+            transmute(objc_msgSend as *const c_void);
+        send_viewport(
+            encoder,
+            sel.set_viewport as *mut c_void,
+            MtlViewport {
+                origin_x: 0.0,
+                origin_y: 0.0,
+                width: draw_dims.0 as f64,
+                height: draw_dims.1 as f64,
+                znear: 0.0,
+                zfar: 1.0,
+            },
+        );
+        if !pipe_buf.1.is_null() {
+            let send_vbuf: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                usize,
+                usize,
+            ) = transmute(objc_msgSend as *const c_void);
+            send_vbuf(
+                encoder,
+                sel.set_vertex_buffer as *mut c_void,
+                pipe_buf.1,
+                0,
+                0,
+            );
+        }
+        let send_ftex: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, usize) =
+            transmute(objc_msgSend as *const c_void);
+        for (slot_idx, tex_ptr) in textures.iter().enumerate() {
+            if !tex_ptr.is_null() {
+                send_ftex(
+                    encoder,
+                    sel.set_fragment_texture as *mut c_void,
+                    *tex_ptr,
+                    slot_idx,
+                );
+            }
+        }
+    }
+    encoder
+}
+
+/// Encodes one instanced `GpuBatch` draw call onto an active Metal UI `MTLRenderCommandEncoder`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Active `id<MTLRenderCommandEncoder>`.
+/// - `(usize, usize)` - Active render target dimensions `(draw_w, draw_h)`.
+/// - `&GpuBatch` - Source GPU draw batch.
+/// - `usize` - Instance count inside the bound vertex buffer.
+/// - `usize` - Starting base instance index inside the bound vertex buffer.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_encode_ui_batch_draw(
+    encoder: *mut c_void,
+    draw_dims: (usize, usize),
+    batch: &GpuBatch,
+    count: usize,
+    base_instance: usize,
+) {
+    let sel: &MetalSelectors = cached_metal_selectors();
+    let (draw_w, draw_h): (usize, usize) = draw_dims;
+    let uniform: GpuLayerUniform =
+        GpuLayerUniform::new(draw_w as f32, draw_h as f32, batch.get_scroll_offset());
+    let rect_bounds: Rect = batch.get_scissor();
+    let sx: usize = (rect_bounds.get_x().max(0.0).floor() as usize).min(draw_w.saturating_sub(1));
+    let sy: usize = (rect_bounds.get_y().max(0.0).floor() as usize).min(draw_h.saturating_sub(1));
+    let sw: usize = (rect_bounds.get_width().max(1.0).ceil() as usize)
+        .min(draw_w.saturating_sub(sx))
+        .max(1);
+    let sh: usize = (rect_bounds.get_height().max(1.0).ceil() as usize)
+        .min(draw_h.saturating_sub(sy))
+        .max(1);
+    unsafe {
+        let send_vbytes: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const c_void,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        let send_scissor: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlScissorRect) =
+            transmute(objc_msgSend as *const c_void);
+        let send_draw: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+        ) = transmute(objc_msgSend as *const c_void);
+        send_vbytes(
+            encoder,
+            sel.set_vertex_bytes as *mut c_void,
+            (&uniform as *const GpuLayerUniform).cast::<c_void>(),
+            size_of::<GpuLayerUniform>(),
+            1,
+        );
+        send_scissor(
+            encoder,
+            sel.set_scissor_rect as *mut c_void,
+            MtlScissorRect {
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+            },
+        );
+        send_draw(
+            encoder,
+            sel.draw_primitives_instanced as *mut c_void,
+            MTL_PRIMITIVE_TYPE_TRIANGLE,
+            0,
+            6,
+            count,
+            base_instance,
+        );
+    }
 }
 
 /// Uploads `GpuPrimitiveInstance` buffers to Metal GPU memory and commits a command buffer.
@@ -2170,18 +3499,14 @@ fn probe_windows_d3d12(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usiz
             has_compiler,
         }
     });
+    let has_runtime: bool = cached.has_d3d12 && cached.has_compiler;
     let label: &str = if cached.has_d3d12 {
         GPU_DEVICE_D3D12
     } else {
         GPU_DEVICE_FALLBACK
     };
     (
-        GpuAdapterInfo::new(
-            backend,
-            label.to_string(),
-            cached.has_d3d12,
-            cached.has_compiler,
-        ),
+        GpuAdapterInfo::new(backend, label.to_string(), has_runtime, false),
         0,
         0,
         0,
@@ -2267,12 +3592,7 @@ fn probe_vulkan_runtime(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usi
         GPU_DEVICE_FALLBACK
     };
     (
-        GpuAdapterInfo::new(
-            backend,
-            name.to_string(),
-            cached.available,
-            cached.available,
-        ),
+        GpuAdapterInfo::new(backend, name.to_string(), cached.available, false),
         cached.lib_handle,
         0,
         0,
@@ -2747,7 +4067,7 @@ fn pack_frame_image_atlas(
         .clamp(64, 2048)
         .max(max_w)
         .next_power_of_two()
-        .min(4096);
+        .min(16384);
     let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(images.len());
     let mut cx: u32 = 1;
     let mut cy: u32 = 1;
@@ -3435,6 +4755,41 @@ pub fn compile_display_list_direct_gpu_batch(
                 );
                 image_fixups.push((prim_idx, img_idx));
             }
+            DrawCommand::ExternalSurface { rect, radius } => {
+                let snapped: Rect = snap_physical_rect(*rect, scale);
+                if snapped.get_width() <= 0.0 || snapped.get_height() <= 0.0 {
+                    continue;
+                }
+                let ext_quad: GpuQuadInstance = GpuQuadInstance {
+                    rect: [
+                        snapped.get_x(),
+                        snapped.get_y(),
+                        snapped.get_width(),
+                        snapped.get_height(),
+                    ],
+                    clip: clip_arr,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    secondary_color: [0.0; 4],
+                    radii: [
+                        radius.get_top_left() * scale,
+                        radius.get_top_right() * scale,
+                        radius.get_bottom_right() * scale,
+                        radius.get_bottom_left() * scale,
+                    ],
+                    stroke_or_blur: 0.0,
+                    angle_rad: 0.0,
+                    kind: GpuPrimitiveKind::ExternalSurface as u32,
+                    reserved: 0,
+                };
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&ext_quad, 3, active_layer_id),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
             DrawCommand::Circle {
                 center,
                 radius,
@@ -3713,7 +5068,11 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
             ),
             (
                 ShaderProgramId::BackdropBlur,
-                cached.blur_pipeline,
+                if cached.blur_pipeline != 0 && cached.blur_up_pipeline != 0 {
+                    cached.blur_pipeline
+                } else {
+                    0
+                },
                 cached.blur_compile_us,
             ),
             (
@@ -3780,10 +5139,12 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
     let device_name: String = probed.adapter.get_device_name().clone();
     let hardware_gpu: bool = probed.adapter.get_hardware_verified();
     let hw_shader_ok: bool = probed.adapter.get_shader_compiled();
+    let has_compiled_pso: bool = probed.device_handle != 0 && probed.pipeline_handle != 0;
     release_native_gpu_object(probed.dummy_r8_tex);
     release_native_gpu_object(probed.dummy_rgba8_tex);
     release_native_gpu_object(probed.ocean_pipeline_handle);
     release_native_gpu_object(probed.engine3d_pipeline_handle);
+    release_native_gpu_object(probed.blur_up_pipeline_handle);
     release_native_gpu_object(probed.blur_pipeline_handle);
     release_native_gpu_object(probed.pipeline_handle);
     release_native_gpu_handles(
@@ -3802,16 +5163,17 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
         let src_bytes: usize = src_a.len().saturating_add(src_b.len());
         let src_hash: u64 = shader_program_cache_hash(&device_name, src_a, src_b);
         let is_valid: bool = !src_a.is_empty();
-        let state: ShaderCompileState = if hardware_gpu && hw_shader_ok && is_valid {
-            hw_compiled += 1;
-            ready_count += 1;
-            ShaderCompileState::CompiledHardware
-        } else if is_valid {
-            ready_count += 1;
-            ShaderCompileState::ValidatedFallback
-        } else {
-            ShaderCompileState::Failed
-        };
+        let state: ShaderCompileState =
+            if has_compiled_pso && hardware_gpu && hw_shader_ok && is_valid {
+                hw_compiled += 1;
+                ready_count += 1;
+                ShaderCompileState::CompiledHardware
+            } else if is_valid {
+                ready_count += 1;
+                ShaderCompileState::ValidatedFallback
+            } else {
+                ShaderCompileState::Failed
+            };
         #[cfg(not(target_arch = "wasm32"))]
         let item_us: u64 = item_start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]

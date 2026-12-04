@@ -360,7 +360,44 @@ impl MiniAppPlatform {
             route_stack: vec![MINIAPP_DEFAULT_ROUTE.to_string()],
             clipboard: None,
             pump_paused: false,
+            capture_last_frame: false,
         }
+    }
+
+    /// Enables or disables retaining a cloned snapshot of the last presented framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Mini-program platform value.
+    /// - `bool` - `true` to capture snapshots on each present; `false` for zero-clone production mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Mini-Program platform backend.
+    #[must_use]
+    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
+        self.set_capture_last_frame(enabled);
+        self
+    }
+
+    /// Returns the last presented framebuffer snapshot for `id` when `capture_last_frame` is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mini-program platform reference.
+    /// - `WindowId` - Canvas window identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Framebuffer>` - Cloned framebuffer reference when capture is enabled and `id` exists.
+    #[must_use]
+    pub fn last_framebuffer(&self, id: WindowId) -> Option<&Framebuffer> {
+        if !self.get_capture_last_frame() {
+            return None;
+        }
+        self.get_windows()
+            .get(&id)
+            .map(MiniAppWindowRecord::get_last_frame)
     }
 
     /// Returns the primary Mini-Program canvas window identifier, if created.
@@ -402,7 +439,7 @@ impl MiniAppPlatform {
         let safe: SafeAreaInsets = resolve_miniapp_safe_area(&info, true);
         let width_val: u32 = info.get_window_width().max(1);
         let height_val: u32 = info.get_window_height().max(1);
-        let dpr: f32 = info.get_pixel_ratio().clamp(0.5, 4.5);
+        let dpr: f32 = clamp_viewport_scale(info.get_pixel_ratio());
         self.set_system_info(info);
         self.set_resolved_safe_area(safe);
         for rec in self.get_mut_windows().values_mut() {
@@ -550,11 +587,7 @@ impl MiniAppPlatform {
             } => {
                 let width_val: u32 = width.max(1);
                 let height_val: u32 = height.max(1);
-                let dpr: f32 = if pixel_ratio.is_finite() {
-                    pixel_ratio.clamp(0.5, 4.5)
-                } else {
-                    1.0
-                };
+                let dpr: f32 = clamp_viewport_scale(pixel_ratio);
                 self.get_mut_system_info()
                     .set_window_width(width_val)
                     .set_window_height(height_val)
@@ -741,10 +774,7 @@ impl PlatformBackend for MiniAppPlatform {
             state,
             canvas_id: id.get_value() as u32,
             canvas_mode: self.get_system_info().get_canvas_mode(),
-            last_frame: Framebuffer::allocate(
-                state.get_physical_width(),
-                state.get_physical_height(),
-            ),
+            last_frame: Framebuffer::allocate(1, 1),
             present_count: 0,
         };
         self.get_mut_windows().insert(id, record);
@@ -842,12 +872,15 @@ impl PlatformBackend for MiniAppPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
         let mode: MiniAppCanvasMode = {
             let rec: &mut MiniAppWindowRecord = self
                 .get_mut_windows()
                 .get_mut(&id)
                 .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-            rec.set_last_frame(framebuffer.clone());
+            if capture {
+                rec.set_last_frame(framebuffer.clone());
+            }
             rec.set_present_count(rec.get_present_count().wrapping_add(1));
             rec.get_canvas_mode()
         };

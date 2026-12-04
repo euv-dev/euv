@@ -15,19 +15,23 @@ pub enum GpuShaderLanguage3D {
 /// Canonical pass category inside UE5-style `RenderGraph3D`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum RenderPassKind3D {
-    /// Virtual Shadow Map directional shadow cascade rasterization.
+    /// GPU/CPU compute shape-key morphing and skeletal skinning pre-pass.
+    ComputeMorphSkin,
+    /// Virtual Shadow Map 4-cascade Practical-Split directional shadow rasterization.
     VirtualShadowMap,
     /// Same-frame conservative reverse-Z Hi-Z occluder pre-pass.
     HiZPrePass,
     /// Nanite cluster DAG culling, projection, and tile binning.
     NaniteVisibility,
-    /// Deferred G-Buffer rasterization and GGX PBR material shading.
+    /// Deferred G-Buffer rasterization and Principled BSDF PBR shading.
     #[default]
     DeferredGBufferPbr,
-    /// Clustered 3D froxel point and spot light evaluation.
+    /// Clustered 3D froxel point, spot, and area light evaluation.
     ClusteredLighting,
     /// Lumen world-space radiance cache and coherent ray-traced probes.
     LumenGlobalIllumination,
+    /// Refractive transmission and back-to-front alpha-blended surface pass.
+    TransmissionAlphaBlend,
     /// Niagara 3D depth-tested particle rasterization.
     NiagaraParticles,
     /// Temporal Super Resolution (TSR) motion-vector upscaling and RCAS sharpening.

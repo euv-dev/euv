@@ -22,13 +22,28 @@ function createWearableBridge(services, wasmGlue) {
   const state = {
     canvas: null,
     ctx: null,
+    gl: null,
+    glProgram: null,
+    glVao: null,
+    glTexture: null,
+    glTexW: 0,
+    glTexH: 0,
     imgData: null,
     imgW: 0,
     imgH: 0,
+    rgbaBuf: null,
+    rgbaPtr: 0,
+    rgbaLen: 0,
+    rgbaView: null,
+    u8View: null,
     wasmApi: null,
     wasmMemory: null,
     running: false,
     ambient: false,
+    rafArmed: false,
+    rafIsTimeout: false,
+    lastTickTs: 0,
+    rafId: 0,
     timerId: 0,
     logicalW: Math.round(DEFAULT_PHYS_W / DEFAULT_DPR),
     logicalH: Math.round(DEFAULT_PHYS_H / DEFAULT_DPR),
@@ -95,6 +110,109 @@ function createWearableBridge(services, wasmGlue) {
     return [];
   }
 
+  function getCachedRgbaView(ptr, len) {
+    const buf = state.wasmMemory.buffer;
+    if (state.rgbaView && state.rgbaBuf === buf && state.rgbaPtr === ptr && state.rgbaLen === len) {
+      return state.rgbaView;
+    }
+    state.rgbaBuf = buf;
+    state.rgbaPtr = ptr;
+    state.rgbaLen = len;
+    state.rgbaView = new Uint8ClampedArray(buf, ptr, len);
+    state.u8View = new Uint8Array(buf, ptr, len);
+    return state.rgbaView;
+  }
+
+  function initWebGl2(canvas) {
+    if (!canvas || typeof canvas.getContext !== 'function') return false;
+    let gl = null;
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false
+      });
+    } catch (_e) {
+      gl = null;
+    }
+    if (!gl || typeof gl.drawArraysInstanced !== 'function' || typeof gl.texStorage2D !== 'function') {
+      return false;
+    }
+    const vsSrc = '#version 300 es\nconst vec2 P[6]=vec2[6](vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(-1.0,1.0),vec2(1.0,-1.0),vec2(1.0,1.0),vec2(-1.0,1.0));\nout vec2 v_uv;\nvoid main(){vec2 p=P[gl_VertexID];v_uv=vec2(p.x*0.5+0.5,0.5-p.y*0.5);gl_Position=vec4(p,0.0,1.0);}';
+    const fsSrc = '#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 o_col;\nvoid main(){o_col=texture(u_tex,v_uv);}';
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(vs, vsSrc);
+    gl.compileShader(vs);
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return false;
+    }
+    state.gl = gl;
+    state.glProgram = prog;
+    state.glVao = gl.createVertexArray();
+    state.glTexture = null;
+    state.glTexW = 0;
+    state.glTexH = 0;
+    return true;
+  }
+
+  function blitFrameWebGl2(pw, ph, dx, dy, dw, dh) {
+    const gl = state.gl;
+    if (!gl || !state.glProgram || !state.u8View) return false;
+    if (!state.glTexture || state.glTexW !== pw || state.glTexH !== ph) {
+      if (state.glTexture) gl.deleteTexture(state.glTexture);
+      state.glTexture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, pw, ph);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+      state.glTexW = pw;
+      state.glTexH = ph;
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+      } else {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, pw);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, dx);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, dy);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, dx, dy, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, state.u8View);
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      }
+    }
+    gl.viewport(0, 0, pw, ph);
+    gl.useProgram(state.glProgram);
+    gl.bindVertexArray(state.glVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, state.glTexture);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1);
+    return true;
+  }
+
   function ensureImageData(pw, ph) {
     if (state.imgData && state.imgW === pw && state.imgH === ph) return state.imgData;
     if (state.ctx && typeof state.ctx.createImageData === 'function') {
@@ -110,7 +228,7 @@ function createWearableBridge(services, wasmGlue) {
   }
 
   function blitFrame(forceFull) {
-    if (!state.wasmApi || !state.wasmMemory || !state.ctx || !state.canvas) return false;
+    if (!state.wasmApi || !state.wasmMemory || !state.canvas || (!state.gl && !state.ctx)) return false;
     const ptr = state.wasmApi.euv_host_framebuffer_ptr();
     const len = state.wasmApi.euv_host_framebuffer_len();
     const pw = state.wasmApi.euv_host_framebuffer_width();
@@ -123,7 +241,10 @@ function createWearableBridge(services, wasmGlue) {
     const dw = forceFull ? pw : state.wasmApi.euv_host_dirty_w();
     const dh = forceFull ? ph : state.wasmApi.euv_host_dirty_h();
     if (!dw || !dh) return false;
-    const rgba = new Uint8ClampedArray(state.wasmMemory.buffer, ptr, len);
+    const rgba = getCachedRgbaView(ptr, len);
+    if (state.gl) {
+      return blitFrameWebGl2(pw, ph, dx, dy, dw, dh);
+    }
     const imgData = ensureImageData(pw, ph);
     if (dx === 0 && dy === 0 && dw === pw && dh === ph) {
       imgData.data.set(rgba);
@@ -141,6 +262,14 @@ function createWearableBridge(services, wasmGlue) {
     return true;
   }
 
+  function hostNeedsFrame() {
+    if (!state.wasmApi) return false;
+    if (typeof state.wasmApi.euv_host_needs_frame === 'function') {
+      return Boolean(state.wasmApi.euv_host_needs_frame());
+    }
+    return false;
+  }
+
   function stepNow(dtSecs, forceRender) {
     if (!state.wasmApi) return false;
     const rendered = state.wasmApi.euv_host_step(dtSecs, Boolean(forceRender));
@@ -149,18 +278,63 @@ function createWearableBridge(services, wasmGlue) {
     return false;
   }
 
+  function scheduleInteractiveFrame(cb) {
+    if (typeof requestAnimationFrame === 'function') {
+      state.rafIsTimeout = false;
+      state.rafId = requestAnimationFrame(cb);
+    } else {
+      state.rafIsTimeout = true;
+      state.rafId = setTimeout(() => cb(Date.now()), 16);
+    }
+  }
+
+  function frameTick(ts) {
+    state.rafArmed = false;
+    state.rafId = 0;
+    if (!state.running || state.ambient) return;
+    const now = typeof ts === 'number' && ts > 0 ? ts : Date.now();
+    const dt = state.lastTickTs > 0 ? Math.min(0.05, Math.max(0.002, (now - state.lastTickTs) / 1000)) : (1 / 60);
+    state.lastTickTs = now;
+    const rendered = stepNow(dt, false);
+    if (state.running && !state.ambient && (rendered || hostNeedsFrame())) {
+      state.rafArmed = true;
+      scheduleInteractiveFrame(frameTick);
+    } else {
+      state.lastTickTs = 0;
+    }
+  }
+
+  function wakeLoop() {
+    if (!state.running || state.ambient || !state.canvas || state.rafArmed) return;
+    state.rafArmed = true;
+    state.lastTickTs = 0;
+    scheduleInteractiveFrame(frameTick);
+  }
+
   function startLoop() {
-    if (state.running || !state.canvas) return;
+    if (!state.canvas) return;
     state.running = true;
-    const intervalMs = state.ambient ? 1000 : 16;
-    state.timerId = setInterval(() => {
-      if (!state.running) return;
-      stepNow(state.ambient ? 1.0 : (1 / 60), state.ambient);
-    }, intervalMs);
+    if (state.ambient) {
+      if (!state.timerId) {
+        state.timerId = setInterval(() => {
+          if (!state.running || !state.ambient) return;
+          stepNow(1.0, true);
+        }, 1000);
+      }
+      return;
+    }
+    wakeLoop();
   }
 
   function stopLoop() {
     state.running = false;
+    state.rafArmed = false;
+    state.lastTickTs = 0;
+    if (state.rafId) {
+      if (state.rafIsTimeout) clearTimeout(state.rafId);
+      else if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId);
+      state.rafId = 0;
+    }
     if (state.timerId) {
       clearInterval(state.timerId);
       state.timerId = 0;
@@ -169,9 +343,12 @@ function createWearableBridge(services, wasmGlue) {
 
   async function mount(canvas, profile) {
     state.canvas = canvas;
-    state.ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    state.gl = null;
+    state.ctx = initWebGl2(canvas)
+      ? null
+      : (canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null);
     if (profile) {
-      state.dpr = Math.max(1.0, Number(profile.dpr || DEFAULT_DPR));
+      state.dpr = Math.min(16.0, Math.max(0.25, Number(profile.dpr || DEFAULT_DPR)));
       state.logicalW = Math.max(120, Math.round(Number(profile.width || DEFAULT_PHYS_W) / state.dpr));
       state.logicalH = Math.max(120, Math.round(Number(profile.height || DEFAULT_PHYS_H) / state.dpr));
       if (profile.shape) state.shape = profile.shape;
@@ -208,6 +385,7 @@ function createWearableBridge(services, wasmGlue) {
       state.wasmApi.euv_host_touch(phase, Number(t.identifier || 0), lx, ly);
     }
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 
   function dispatchCrown(delta, mode) {
@@ -218,6 +396,7 @@ function createWearableBridge(services, wasmGlue) {
       s.vibrator.vibrate({ mode: 'short' });
     }
     stepNow(1 / 60, false);
+    wakeLoop();
   }
 
   function setAmbient(isAmbient) {
@@ -236,6 +415,7 @@ function createWearableBridge(services, wasmGlue) {
     if (!state.wasmApi || typeof state.wasmApi.euv_host_hardware_gesture !== 'function') return;
     state.wasmApi.euv_host_hardware_gesture(Number(tag));
     stepNow(1 / 60, true);
+    wakeLoop();
   }
 
   function dispatchLifecycle(tag) {
@@ -243,7 +423,10 @@ function createWearableBridge(services, wasmGlue) {
     else if (tag === 2 && state.canvas && state.wasmApi) startLoop();
     if (state.wasmApi && typeof state.wasmApi.euv_host_lifecycle === 'function') {
       state.wasmApi.euv_host_lifecycle(tag, '');
-      if (tag === 2) stepNow(1 / 60, true);
+      if (tag === 2) {
+        stepNow(1 / 60, true);
+        wakeLoop();
+      }
     }
   }
 
@@ -251,6 +434,7 @@ function createWearableBridge(services, wasmGlue) {
     if (!state.wasmApi || typeof state.wasmApi.euv_host_navigate !== 'function') return 0;
     const hash = state.wasmApi.euv_host_navigate(String(route || '/'));
     blitFrame(true);
+    wakeLoop();
     return hash;
   }
 
@@ -270,6 +454,16 @@ function createWearableBridge(services, wasmGlue) {
     }
     state.canvas = null;
     state.ctx = null;
+    state.gl = null;
+    state.glProgram = null;
+    state.glVao = null;
+    state.glTexture = null;
+    state.glTexW = 0;
+    state.glTexH = 0;
+    state.imgData = null;
+    state.rgbaBuf = null;
+    state.rgbaView = null;
+    state.u8View = null;
   }
 
   return {

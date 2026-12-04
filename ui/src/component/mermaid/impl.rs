@@ -99,28 +99,39 @@ impl EuvMermaid {
             let _: bool = fs_open.set_if_changed(true);
         };
         let diag_inline: Rc<MermaidDiagram> = Rc::clone(&diagram);
-        let inline_cache: RefCell<Option<(Rect, ThemeTokens, Vec<DrawCommand>)>> =
-            RefCell::new(None);
+        let inline_cache: RefCell<Option<MermaidInlinePaintEntry>> = RefCell::new(None);
         let paint_inline = move |bounds: Rect, draw_commands: &mut DisplayList| {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_scale: f32 = clamp_viewport_scale(draw_commands.get_scale_factor());
+            let scale_bits: u32 = cur_scale.to_bits();
             if let Ok(guard) = inline_cache.try_borrow()
-                && let Some((cached_bounds, cached_tok, cached_cmds)) = guard.as_ref()
-                && *cached_bounds == bounds
-                && *cached_tok == live_tok
+                && let Some(cached) = guard.as_ref()
+                && cached.bounds == bounds
+                && cached.tokens == live_tok
+                && cached.scale_bits == scale_bits
             {
                 draw_commands
                     .get_mut_commands()
-                    .extend_from_slice(cached_cmds.as_slice());
+                    .extend_from_slice(cached.commands.as_slice());
                 return;
             }
             let mut scratch: DisplayList = DisplayList::default();
+            scratch.reset(
+                Size::new(bounds.get_width(), bounds.get_height()),
+                cur_scale,
+            );
             draw_mermaid_diagram(&diag_inline, bounds, &mut scratch, live_tok);
             let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
             draw_commands
                 .get_mut_commands()
                 .extend_from_slice(cmds.as_slice());
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
-                *guard = Some((bounds, live_tok, cmds));
+                *guard = Some(MermaidInlinePaintEntry {
+                    bounds,
+                    tokens: live_tok,
+                    scale_bits,
+                    commands: cmds,
+                });
             }
         };
         let paint_fs_icon = move |bounds: Rect, command_list: &mut DisplayList| {
@@ -149,11 +160,14 @@ impl EuvMermaid {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_zoom: f32 = zoom_sig.get_untracked();
                 let zoom_bits: u32 = cur_zoom.to_bits();
+                let cur_scale: f32 = clamp_viewport_scale(display_list_primary.get_scale_factor());
+                let scale_bits: u32 = cur_scale.to_bits();
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
                     && cached.bounds == bounds
                     && cached.tokens == cur_tok
                     && cached.zoom_bits == zoom_bits
+                    && cached.scale_bits == scale_bits
                 {
                     display_list_primary
                         .get_mut_commands()
@@ -161,6 +175,7 @@ impl EuvMermaid {
                     return;
                 }
                 let mut scratch: DisplayList = DisplayList::default();
+                scratch.reset(Size::new(modal_base_w, modal_base_h), cur_scale);
                 let base_rect: Rect =
                     Rect::new(bounds.get_x(), bounds.get_y(), modal_base_w, modal_base_h);
                 draw_mermaid_diagram(&diag_modal, base_rect, &mut scratch, cur_tok);
@@ -178,6 +193,7 @@ impl EuvMermaid {
                         bounds,
                         tokens: cur_tok,
                         zoom_bits,
+                        scale_bits,
                         commands: cmds,
                     });
                 }

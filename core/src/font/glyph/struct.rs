@@ -37,3 +37,25 @@ pub struct RasterizedGlyph {
     /// Alpha coverage values in row-major order (`0..=255`).
     pub(crate) coverage: Vec<u8>,
 }
+
+/// Resolution-independent Euclidean signed-distance field for crisp gigantic-scale glyph reconstruction (`> 512px`).
+#[derive(Clone, Debug, Default, Getter, New, PartialEq)]
+pub struct SdfGlyphField {
+    /// Field width in canonical texels (including SDF spread padding).
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Field height in canonical texels (including SDF spread padding).
+    #[get(type(copy))]
+    pub(crate) height: u32,
+    /// Canonical glyph raster size in pixels from which the SDF was extracted.
+    #[get(type(copy))]
+    pub(crate) canonical_size_px: f32,
+    /// Signed-distance spread radius in canonical pixels.
+    #[get(type(copy))]
+    pub(crate) spread_px: f32,
+    /// Horizontal advance ratio (`canonical_advance / canonical_size_px`).
+    #[get(type(copy))]
+    pub(crate) advance_ratio: f32,
+    /// Signed Euclidean distances in canonical pixel units (negative inside glyph, positive outside).
+    pub(crate) distances: Vec<f32>,
+}

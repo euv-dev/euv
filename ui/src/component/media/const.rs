@@ -66,3 +66,42 @@ pub(crate) const LABEL_ZOOM_OUT: &str = "Zoom -";
 
 /// Button label increasing PDF viewer zoom.
 pub(crate) const LABEL_ZOOM_IN: &str = "Zoom +";
+
+/// SVG element prefix for rectangle vector primitives.
+pub(crate) const SVG_TAG_RECT: &str = "rect";
+
+/// SVG element prefix for circle vector primitives.
+pub(crate) const SVG_TAG_CIRCLE: &str = "circle";
+
+/// SVG element prefix for line vector primitives.
+pub(crate) const SVG_TAG_LINE: &str = "line";
+
+/// SVG attribute name for explicit viewBox coordinates.
+pub(crate) const SVG_ATTR_VIEW_BOX: &str = "viewBox";
+
+/// SVG attribute name for rectangle width.
+pub(crate) const SVG_ATTR_WIDTH: &str = "width";
+
+/// SVG attribute name for rectangle height.
+pub(crate) const SVG_ATTR_HEIGHT: &str = "height";
+
+/// SVG attribute name for fill paint color.
+pub(crate) const SVG_ATTR_FILL: &str = "fill";
+
+/// SVG attribute name for stroke paint color.
+pub(crate) const SVG_ATTR_STROKE: &str = "stroke";
+
+/// SVG attribute name for stroke thickness.
+pub(crate) const SVG_ATTR_STROKE_WIDTH: &str = "stroke-width";
+
+/// SVG attribute value marking a transparent non-filled primitive.
+pub(crate) const SVG_PAINT_NONE: &str = "none";
+
+/// Default SVG rectangle fill color when `fill` is omitted.
+pub(crate) const SVG_DEFAULT_RECT_FILL: &str = "#0F172A";
+
+/// Default SVG circle fill color when `fill` is omitted.
+pub(crate) const SVG_DEFAULT_CIRCLE_FILL: &str = "#38BDF8";
+
+/// Default SVG line stroke color when `stroke` is omitted.
+pub(crate) const SVG_DEFAULT_LINE_STROKE: &str = "#FFFFFF";

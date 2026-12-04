@@ -24,6 +24,52 @@ impl PointLight3D {
             cast_shadows: false,
         }
     }
+
+    /// Creates a physically based 3D point light from linear HDR RGB `color`, `intensity`, and `range`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space center position.
+    /// - `Vec3` - Linear HDR RGB emission color.
+    /// - `f32` - Luminous intensity in candela.
+    /// - `f32` - Smooth `KHR_lights_punctual` attenuation cutoff range in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured point light.
+    #[must_use]
+    pub fn from_linear(position: Vec3, color: Vec3, intensity: f32, range: f32) -> Self {
+        Self {
+            position,
+            color,
+            intensity: intensity.max(0.0),
+            radius: range.max(0.25),
+            cast_shadows: false,
+        }
+    }
+
+    /// Evaluates the exact Khronos `KHR_lights_punctual` windowed inverse-square range attenuation factor.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Squared distance from shading point to light in square meters.
+    /// - `f32` - Maximum influence range in meters (`<= 0.0` disables range cutoff).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Physical attenuation scalar in `[0.0, 1.0 / 1e-4]`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub fn khr_attenuation(distance_sq: f32, range: f32) -> f32 {
+        let safe_dist_sq: f32 = distance_sq.max(1.0e-4);
+        if range <= 0.0 || !range.is_finite() {
+            return 1.0 / safe_dist_sq;
+        }
+        let inv_range_sq: f32 = 1.0 / (range * range).max(1.0e-4);
+        let ratio_sq: f32 = safe_dist_sq * inv_range_sq;
+        let window: f32 = (1.0 - ratio_sq * ratio_sq).clamp(0.0, 1.0);
+        (window * window) / safe_dist_sq
+    }
 }
 
 /// Constructors for `SpotLight3D`.
@@ -63,6 +109,250 @@ impl SpotLight3D {
             inner_cos: clamped_inner.to_radians().cos(),
             outer_cos: clamped_outer.to_radians().cos(),
         }
+    }
+
+    /// Creates a physically based 3D spotlight directly from linear RGB `color` and radian cone angles (`KHR_lights_punctual`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space emitter origin.
+    /// - `Vec3` - Beam direction vector.
+    /// - `Vec3` - Linear HDR RGB emission color.
+    /// - `f32` - Luminous intensity in candela.
+    /// - `f32` - Maximum attenuation range in meters.
+    /// - `(f32, f32)` - `(inner_cone_rad, outer_cone_rad)` half-angles in radians.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured spotlight.
+    #[must_use]
+    pub fn from_linear(
+        position: Vec3,
+        direction: Vec3,
+        color: Vec3,
+        intensity: f32,
+        range: f32,
+        cone_rad: (f32, f32),
+    ) -> Self {
+        let (inner_rad, outer_rad): (f32, f32) = cone_rad;
+        let clamped_inner: f32 = inner_rad.clamp(0.0, FRAC_PI_2 - 0.02);
+        let clamped_outer: f32 = outer_rad.clamp(clamped_inner + 0.005, FRAC_PI_2 - 0.01);
+        Self {
+            position,
+            direction: direction.normalize(),
+            color,
+            intensity: intensity.max(0.0),
+            range: range.max(0.5),
+            inner_cos: clamped_inner.cos(),
+            outer_cos: clamped_outer.cos(),
+        }
+    }
+}
+
+/// Construction and representative-point GGX / LTC-aligned evaluation for `AreaLight3D`.
+impl AreaLight3D {
+    /// Constructs a rectangular Blender `AreaLight3D` oriented along `direction`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space emitter center.
+    /// - `Vec3` - Unit emitting normal pointing from emitter into scene.
+    /// - `Vec3` - Linear HDR RGB emission color.
+    /// - `f32` - Luminous intensity multiplier.
+    /// - `(f32, f32)` - Aperture `(width, height)` in meters.
+    /// - `f32` - Maximum attenuation cutoff range in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured rectangular area light.
+    #[must_use]
+    pub fn new_rect(
+        position: Vec3,
+        direction: Vec3,
+        color: Vec3,
+        intensity: f32,
+        dimensions: (f32, f32),
+        range: f32,
+    ) -> Self {
+        let dir_unit: Vec3 = direction.normalize();
+        let ref_up: Vec3 = if dir_unit.get_y().abs() > 0.95 {
+            Vec3::new(0.0, 0.0, 1.0)
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        let right: Vec3 = ref_up.cross(dir_unit).normalize();
+        let up: Vec3 = dir_unit.cross(right).normalize();
+        Self {
+            position,
+            direction: dir_unit,
+            right,
+            up,
+            color,
+            intensity: intensity.max(0.0),
+            width: dimensions.0.max(0.05),
+            height: dimensions.1.max(0.05),
+            range: range.max(1.0),
+            shape: AreaLightShape3D::Rectangle,
+            two_sided: false,
+        }
+    }
+
+    /// Constructs a disk Blender `AreaLight3D` oriented along `direction`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space emitter center.
+    /// - `Vec3` - Unit emitting normal pointing from emitter into scene.
+    /// - `Vec3` - Linear HDR RGB emission color.
+    /// - `f32` - Luminous intensity multiplier.
+    /// - `f32` - Disk emitter diameter in meters.
+    /// - `f32` - Maximum attenuation cutoff range in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured disk area light.
+    #[must_use]
+    pub fn new_disk(
+        position: Vec3,
+        direction: Vec3,
+        color: Vec3,
+        intensity: f32,
+        diameter: f32,
+        range: f32,
+    ) -> Self {
+        let mut light: Self = Self::new_rect(
+            position,
+            direction,
+            color,
+            intensity,
+            (diameter, diameter),
+            range,
+        );
+        light.set_shape(AreaLightShape3D::Disk);
+        light
+    }
+
+    /// Evaluates physically based diffuse irradiance and Karis representative-point GGX specular contribution for this rectangular or disk area light.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Area light reference.
+    /// - `Vec3` - World-space surface shading position.
+    /// - `Vec3` - Unit outward surface normal.
+    /// - `Vec3` - Unit view direction pointing from surface toward camera.
+    /// - `(Vec3, Vec3, f32, f32)` - `(albedo, f0_specular, perceptual_roughness, diffuse_scale)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Linear HDR direct radiance contributed by this area light.
+    #[must_use]
+    pub fn evaluate_pbr(
+        &self,
+        world_pos: Vec3,
+        normal: Vec3,
+        view_dir: Vec3,
+        material_terms: (Vec3, Vec3, f32, f32),
+    ) -> Vec3 {
+        let intensity: f32 = self.get_intensity();
+        if intensity <= 1.0e-5 {
+            return Vec3::zero();
+        }
+        let light_pos: Vec3 = self.get_position();
+        let light_dir: Vec3 = self.get_direction();
+        let light_right: Vec3 = self.get_right();
+        let light_up: Vec3 = self.get_up();
+        let half_w: f32 = self.get_width() * 0.5;
+        let half_h: f32 = self.get_height() * 0.5;
+        let from_light: Vec3 = world_pos.sub(light_pos);
+        let plane_dist: f32 = from_light.dot(light_dir);
+        if !self.get_two_sided() && plane_dist <= 0.0 {
+            return Vec3::zero();
+        }
+        let center_dist_sq: f32 = from_light.length_sq();
+        let range_val: f32 = self.get_range();
+        if center_dist_sq >= range_val * range_val {
+            return Vec3::zero();
+        }
+        let (albedo, f0, roughness, diffuse_scale): (Vec3, Vec3, f32, f32) = material_terms;
+        let clamped_rough: f32 = roughness.clamp(0.04, 1.0);
+        let alpha: f32 = clamped_rough * clamped_rough;
+        let refl_dir: Vec3 = view_dir.scale(-1.0).reflect(normal).normalize();
+        let r_dot_ldir: f32 = refl_dir.dot(light_dir);
+        let hit_local: Vec3 = if r_dot_ldir.abs() > 1.0e-4 {
+            let ray_t: f32 = (-plane_dist / r_dot_ldir).max(0.0);
+            let plane_hit: Vec3 = world_pos.add(refl_dir.scale(ray_t));
+            plane_hit.sub(light_pos)
+        } else {
+            from_light
+        };
+        let raw_u: f32 = hit_local.dot(light_right);
+        let raw_v: f32 = hit_local.dot(light_up);
+        let (clamped_u, clamped_v): (f32, f32) = match self.get_shape() {
+            AreaLightShape3D::Rectangle => {
+                (raw_u.clamp(-half_w, half_w), raw_v.clamp(-half_h, half_h))
+            }
+            AreaLightShape3D::Disk => {
+                let norm_u: f32 = raw_u / half_w.max(1.0e-4);
+                let norm_v: f32 = raw_v / half_h.max(1.0e-4);
+                let rad_sq: f32 = norm_u * norm_u + norm_v * norm_v;
+                if rad_sq > 1.0 {
+                    let inv_rad: f32 = 1.0 / rad_sq.sqrt();
+                    (raw_u * inv_rad, raw_v * inv_rad)
+                } else {
+                    (raw_u, raw_v)
+                }
+            }
+        };
+        let rep_point: Vec3 = light_pos
+            .add(light_right.scale(clamped_u))
+            .add(light_up.scale(clamped_v));
+        let to_rep: Vec3 = rep_point.sub(world_pos);
+        let rep_dist_sq: f32 = to_rep.length_sq().max(1.0e-4);
+        let rep_dist: f32 = rep_dist_sq.sqrt();
+        let spec_l: Vec3 = to_rep.scale(1.0 / rep_dist);
+        let n_dot_l_spec: f32 = normal.dot(spec_l).max(0.0);
+        let to_center: Vec3 = light_pos.sub(world_pos);
+        let center_dist: f32 = center_dist_sq.max(1.0e-4).sqrt();
+        let diff_l: Vec3 = to_center.scale(1.0 / center_dist);
+        let emitter_facing: f32 = if self.get_two_sided() {
+            diff_l.dot(light_dir).abs()
+        } else {
+            (-diff_l.dot(light_dir)).max(0.0)
+        };
+        let n_dot_l_diff: f32 = normal.dot(diff_l).max(0.0);
+        let emitter_area: f32 = match self.get_shape() {
+            AreaLightShape3D::Rectangle => self.get_width() * self.get_height(),
+            AreaLightShape3D::Disk => PI * half_w * half_h,
+        };
+        let solid_angle: f32 =
+            (emitter_area * emitter_facing) / (center_dist_sq + emitter_area / PI).max(1.0e-4);
+        let range_ratio_sq: f32 = center_dist_sq / (range_val * range_val).max(1.0e-4);
+        let range_win: f32 = (1.0 - range_ratio_sq * range_ratio_sq).clamp(0.0, 1.0);
+        let window_sq: f32 = range_win * range_win;
+        let diffuse_rgb: Vec3 =
+            albedo.scale((diffuse_scale / PI) * n_dot_l_diff * solid_angle.min(PI) * window_sq);
+        let spec_rgb: Vec3 = if n_dot_l_spec > 0.0 {
+            let equiv_rad: f32 = (emitter_area / PI).sqrt();
+            let alpha_prime: f32 = (alpha + equiv_rad / (2.0 * rep_dist)).clamp(0.04, 1.0);
+            let alpha_p2: f32 = alpha_prime * alpha_prime;
+            let energy_norm: f32 = (alpha / alpha_prime) * (alpha / alpha_prime);
+            let half_vec: Vec3 = spec_l.add(view_dir).normalize();
+            let n_dot_h: f32 = normal.dot(half_vec).max(0.0);
+            let n_dot_v: f32 = normal.dot(view_dir).max(0.04);
+            let v_dot_h: f32 = view_dir.dot(half_vec).clamp(0.0, 1.0);
+            let ggx_den: f32 = n_dot_h * n_dot_h * (alpha_p2 - 1.0) + 1.0;
+            let ggx_d: f32 = (alpha_p2 * energy_norm) / (PI * ggx_den * ggx_den).max(1.0e-4);
+            let om_vh: f32 = 1.0 - v_dot_h;
+            let pow5: f32 = om_vh * om_vh * om_vh * om_vh * om_vh;
+            let fresnel: Vec3 = f0.add(Vec3::splat(1.0).sub(f0).scale(pow5));
+            let spec_atten: f32 = PointLight3D::khr_attenuation(rep_dist_sq, range_val);
+            let spec_scalar: f32 = ((ggx_d * 0.25) / (n_dot_l_spec.max(0.08) + n_dot_v)).min(6.0);
+            fresnel.scale(spec_scalar * n_dot_l_spec * spec_atten * emitter_area.max(0.1))
+        } else {
+            Vec3::zero()
+        };
+        let radiance: Vec3 = self.get_color().scale(intensity);
+        diffuse_rgb.add(spec_rgb).mul(radiance)
     }
 }
 
@@ -418,8 +708,8 @@ impl LightClusterGrid3D {
                     ((cos_theta - light.dir_outer_cos[3]) * light.inv_cone_span[0]).clamp(0.0, 1.0);
                 spot_factor = raw_spot * raw_spot;
             }
-            let window: f32 = (1.0 - ratio_sq * ratio_sq).max(0.0);
-            let atten: f32 = (window * window * spot_factor) / (dist_sq + 1.0);
+            let window: f32 = (1.0 - ratio_sq * ratio_sq).clamp(0.0, 1.0);
+            let atten: f32 = (window * window * spot_factor) / dist_sq.max(1.0e-4);
             let half_vec: Vec3 = light_dir.add(view_dir).normalize();
             let n_dot_h: f32 = normal.dot(half_vec).max(0.0);
             let v_dot_h: f32 = view_dir.dot(half_vec).clamp(0.0, 1.0);
@@ -619,7 +909,7 @@ impl VsmCascade {
         let right: Vec3 = ref_up.cross(fwd).normalize();
         let up: Vec3 = fwd.cross(right).normalize();
         let texel_world: f32 = (self.get_half_extent_m() * 2.0) / (self.get_resolution() as f32);
-        let snap_step: f32 = (texel_world * 16.0).max(2.0);
+        let snap_step: f32 = (texel_world * 4.0).max(0.25);
         let proj_r: f32 = (focus_pos.dot(right) / snap_step).floor() * snap_step;
         let proj_u: f32 = (focus_pos.dot(up) / snap_step).floor() * snap_step;
         let proj_f: f32 = (focus_pos.dot(fwd) / snap_step).floor() * snap_step;
@@ -628,6 +918,41 @@ impl VsmCascade {
             .add(up.scale(proj_u))
             .add(fwd.scale(proj_f));
         (snapped, right, up, fwd)
+    }
+
+    /// Builds the column-major orthographic light view-projection matrix matching `project_world_point` for GPU CSM shader lookups.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cascade reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Column-major light-space orthographic projection matrix mapping world points to `[-1, 1]` XY and `[0, 1]` Z.
+    #[must_use]
+    pub fn light_view_proj(&self) -> Mat4 {
+        let right: Vec3 = self.get_light_right();
+        let up: Vec3 = self.get_light_up();
+        let fwd: Vec3 = self.get_light_forward();
+        let center: Vec3 = self.get_snapped_center();
+        let inv_extent: f32 = 1.0 / self.get_half_extent_m().max(1.0);
+        let depth_max: f32 = self.get_depth_max();
+        let inv_depth_span: f32 = 1.0 / (depth_max - self.get_depth_min()).max(1.0);
+        let rx: f32 = right.get_x() * inv_extent;
+        let ry: f32 = right.get_y() * inv_extent;
+        let rz: f32 = right.get_z() * inv_extent;
+        let ux: f32 = up.get_x() * inv_extent;
+        let uy: f32 = up.get_y() * inv_extent;
+        let uz: f32 = up.get_z() * inv_extent;
+        let zx: f32 = -fwd.get_x() * inv_depth_span;
+        let zy: f32 = -fwd.get_y() * inv_depth_span;
+        let zz: f32 = -fwd.get_z() * inv_depth_span;
+        let tx: f32 = -center.dot(right) * inv_extent;
+        let ty: f32 = -center.dot(up) * inv_extent;
+        let tz: f32 = (depth_max + center.dot(fwd)) * inv_depth_span;
+        Mat4::from_cols_array([
+            rx, ux, zx, 0.0, ry, uy, zy, 0.0, rz, uz, zz, 0.0, tx, ty, tz, 1.0,
+        ])
     }
 
     /// Projects a world-space point into normalized cascade UV coordinates and linear shadow depth `[0.0, 1.0]`.
@@ -703,13 +1028,14 @@ impl VsmCascade {
         }
     }
 
-    /// Rebuilds the cached static shadow map buffer for all static shadow-casting objects inside this cascade's bounds.
+    /// Rebuilds the cached static shadow map buffer for all static shadow-casting objects inside this cascade's bounds using real `LOD0` mesh geometry.
     ///
     /// # Arguments
     ///
-    /// - `&[SceneObject3D]` - World scene objects.
-    /// - `&[MeshLodChain]` - Shared world mesh library.
-    fn rebuild_static_depth(&mut self, objects: &[SceneObject3D], mesh_lib: &[MeshLodChain]) {
+    /// - `&World3D` - Active world supplying objects, mesh library, visibility, and deformed meshes.
+    fn rebuild_static_depth(&mut self, world: &World3D) {
+        let objects: &[SceneObject3D] = world.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let res: usize = self.get_resolution();
         let center: Vec3 = self.get_snapped_center();
         let reach: f32 = self.get_half_extent_m() * 1.5;
@@ -722,8 +1048,11 @@ impl VsmCascade {
         {
             let Self { static_depth, .. } = self;
             static_depth.fill(1.0);
-            for obj in objects.iter() {
-                if !obj.get_ray_trace_caster() || obj.get_is_dynamic() {
+            for (obj_idx, obj) in objects.iter().enumerate() {
+                if !obj.get_ray_trace_caster()
+                    || obj.get_is_dynamic()
+                    || !world.is_object_visible(obj_idx)
+                {
                     continue;
                 }
                 let wb: AxisAlignedBox3D = obj.get_world_bounds();
@@ -733,10 +1062,11 @@ impl VsmCascade {
                 if rel_c.get_x().abs() > limit && rel_c.get_z().abs() > limit {
                     continue;
                 }
-                let Some(mesh) = mesh_lib
-                    .get(obj.get_mesh_id())
-                    .and_then(|chain: &MeshLodChain| chain.get_levels().last())
-                else {
+                let Some(mesh) = world.deformed_mesh_for_object(obj_idx).or_else(|| {
+                    mesh_lib
+                        .get(obj.get_mesh_id())
+                        .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+                }) else {
                     continue;
                 };
                 let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
@@ -774,13 +1104,14 @@ impl VsmCascade {
         self.set_static_valid(true);
     }
 
-    /// Copies the cached static shadow depth into `active_depth` and overlays dynamic shadow casters.
+    /// Copies the cached static shadow depth into `active_depth` and overlays dynamic shadow casters using real `LOD0` or live deformed mesh geometry.
     ///
     /// # Arguments
     ///
-    /// - `&[SceneObject3D]` - World scene objects.
-    /// - `&[MeshLodChain]` - Shared world mesh library.
-    fn overlay_dynamic_depth(&mut self, objects: &[SceneObject3D], mesh_lib: &[MeshLodChain]) {
+    /// - `&World3D` - Active world supplying objects, mesh library, visibility, and deformed meshes.
+    fn overlay_dynamic_depth(&mut self, world: &World3D) {
+        let objects: &[SceneObject3D] = world.get_objects().as_slice();
+        let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let res: usize = self.get_resolution();
         let center: Vec3 = self.get_snapped_center();
         let right: Vec3 = self.get_light_right();
@@ -795,14 +1126,18 @@ impl VsmCascade {
             ..
         } = self;
         active_depth.copy_from_slice(static_depth.as_slice());
-        for obj in objects.iter() {
-            if !obj.get_ray_trace_caster() || !obj.get_is_dynamic() {
+        for (obj_idx, obj) in objects.iter().enumerate() {
+            if !obj.get_ray_trace_caster()
+                || !obj.get_is_dynamic()
+                || !world.is_object_visible(obj_idx)
+            {
                 continue;
             }
-            let Some(mesh) = mesh_lib
-                .get(obj.get_mesh_id())
-                .and_then(|chain: &MeshLodChain| chain.get_levels().last())
-            else {
+            let Some(mesh) = world.deformed_mesh_for_object(obj_idx).or_else(|| {
+                mesh_lib
+                    .get(obj.get_mesh_id())
+                    .and_then(|chain: &MeshLodChain| chain.get_levels().first())
+            }) else {
                 continue;
             };
             let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
@@ -838,7 +1173,7 @@ impl VsmCascade {
         }
     }
 
-    /// Evaluates 4-tap rotated Poisson PCF shadow visibility at `world_pos` if inside this cascade's bounds.
+    /// Evaluates rotated 16-tap Vogel-disk PCF shadow visibility at `world_pos` if inside this cascade's bounds.
     ///
     /// # Arguments
     ///
@@ -872,34 +1207,76 @@ impl VsmCascade {
         let cmp_depth: f32 = depth_norm - slope_bias;
         let base_tx: f32 = coord_u * res_f;
         let base_ty: f32 = coord_v * res_f;
+        let hash_seed: f32 = world_pos.get_x().mul_add(
+            12.9898,
+            world_pos
+                .get_z()
+                .mul_add(78.233, world_pos.get_y() * 37.719),
+        );
+        let rot_angle: f32 = (hash_seed.sin() * 43_758.547).fract() * TAU;
+        let cos_rot: f32 = rot_angle.cos() * VSM_VOGEL_FILTER_RADIUS_TEXELS;
+        let sin_rot: f32 = rot_angle.sin() * VSM_VOGEL_FILTER_RADIUS_TEXELS;
         let Self { active_depth, .. } = self;
         let mut lit_taps: f32 = 0.0;
-        for &(ox, oy) in VSM_PCF_OFFSETS_4.iter() {
-            let tx: usize = ((base_tx + ox).floor().max(0.0) as usize).min(max_idx);
-            let ty: usize = ((base_ty + oy).floor().max(0.0) as usize).min(max_idx);
+        for &(tap_x, tap_y) in VSM_VOGEL_TAPS_16.iter() {
+            let rot_x: f32 = tap_x * cos_rot - tap_y * sin_rot;
+            let rot_y: f32 = tap_x * sin_rot + tap_y * cos_rot;
+            let tx: usize = ((base_tx + rot_x).floor().max(0.0) as usize).min(max_idx);
+            let ty: usize = ((base_ty + rot_y).floor().max(0.0) as usize).min(max_idx);
             if cmp_depth <= active_depth[ty * res + tx] {
-                lit_taps += 0.25;
+                lit_taps += 1.0 / 16.0;
             }
         }
         Some(VSM_SHADOW_FLOOR + (1.0 - VSM_SHADOW_FLOOR) * lit_taps)
     }
 }
 
-/// Default 2-cascade `VirtualShadowMap`.
+/// Default 4-cascade Practical Split `VirtualShadowMap`.
 impl Default for VirtualShadowMap {
-    /// Creates a `VirtualShadowMap` with 256x256 near (`36m`) and far (`120m`) cascades.
+    /// Creates a 4-cascade Practical Split `VirtualShadowMap` sized to `VSM_DEFAULT_CASCADE_RES`.
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready two-cascade virtual shadow map.
+    /// - `Self` - Ready four-cascade virtual shadow map.
     fn default() -> Self {
         Self::with_resolution(VSM_DEFAULT_CASCADE_RES)
     }
 }
 
-/// Static page cache management and multi-cascade PCF sampling for `VirtualShadowMap`.
+/// Static page cache management, Practical Split cascade fitting, and 16-tap Vogel-disk PCF sampling for `VirtualShadowMap`.
 impl VirtualShadowMap {
-    /// Constructs a `VirtualShadowMap` with both cascades sized to `resolution x resolution`.
+    /// Computes the 4 Practical Split Scheme cascade split depths `[d0, d1, d2, d3]` between `near_plane` and `far_plane`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Camera near plane distance in meters.
+    /// - `f32` - Maximum directional shadow distance in meters.
+    /// - `f32` - Practical Split lambda in `[0.0, 1.0]` (`0.0` uniform, `1.0` logarithmic).
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; VSM_CASCADE_COUNT]` - Strictly increasing far split distances for cascades `0..4`.
+    #[must_use]
+    pub fn compute_practical_splits(
+        near_plane: f32,
+        far_plane: f32,
+        lambda: f32,
+    ) -> [f32; VSM_CASCADE_COUNT] {
+        let near_val: f32 = near_plane.max(0.1);
+        let far_val: f32 = far_plane.max(near_val + 4.0);
+        let blend_lambda: f32 = lambda.clamp(0.0, 1.0);
+        let ratio: f32 = far_val / near_val;
+        let mut splits: [f32; VSM_CASCADE_COUNT] = [0.0; VSM_CASCADE_COUNT];
+        for (cascade_idx, split_slot) in splits.iter_mut().enumerate().take(VSM_CASCADE_COUNT) {
+            let frac: f32 = ((cascade_idx + 1) as f32) / (VSM_CASCADE_COUNT as f32);
+            let log_split: f32 = near_val * ratio.powf(frac);
+            let lin_split: f32 = near_val + (far_val - near_val) * frac;
+            *split_slot = lin_split + (log_split - lin_split) * blend_lambda;
+        }
+        splits
+    }
+
+    /// Constructs a 4-cascade `VirtualShadowMap` with all cascades sized to `resolution x resolution`.
     ///
     /// # Arguments
     ///
@@ -907,12 +1284,25 @@ impl VirtualShadowMap {
     ///
     /// # Returns
     ///
-    /// - `Self` - Pre-allocated two-cascade virtual shadow map.
+    /// - `Self` - Pre-allocated four-cascade virtual shadow map.
     #[must_use]
     pub fn with_resolution(resolution: usize) -> Self {
+        let splits: [f32; VSM_CASCADE_COUNT] =
+            Self::compute_practical_splits(0.25, VSM_CSM_MAX_DISTANCE_M, VSM_CSM_LAMBDA);
+        let extents: [f32; VSM_CASCADE_COUNT] = [
+            VSM_CASCADE_NEAR_EXTENT_M,
+            (splits[1] * 0.72).max(28.0),
+            (splits[2] * 0.78).max(64.0),
+            VSM_CASCADE_FAR_EXTENT_M,
+        ];
         Self {
-            cascade_near: VsmCascade::new(resolution, VSM_CASCADE_NEAR_EXTENT_M),
-            cascade_far: VsmCascade::new(resolution, VSM_CASCADE_FAR_EXTENT_M),
+            cascades: [
+                VsmCascade::new(resolution, extents[0]),
+                VsmCascade::new(resolution, extents[1]),
+                VsmCascade::new(resolution, extents[2]),
+                VsmCascade::new(resolution, extents[3]),
+            ],
+            cascade_split_depths: splits,
             cached_sun_dir: Vec3::zero(),
             cached_static_epoch: u64::MAX,
             static_cache_hits: 0,
@@ -920,13 +1310,50 @@ impl VirtualShadowMap {
         }
     }
 
-    /// Invalidates both static shadow cascades so the next update re-rasterizes static geometry cleanly.
-    pub fn invalidate(&mut self) {
-        self.get_mut_cascade_near().set_static_valid(false);
-        self.get_mut_cascade_far().set_static_valid(false);
+    /// Returns a reference to the finest near contact cascade (`cascades[0]`).
+    ///
+    /// # Returns
+    ///
+    /// - `&VsmCascade` - Near shadow cascade reference.
+    #[must_use]
+    pub fn get_cascade_near(&self) -> &VsmCascade {
+        &self.get_cascades()[0]
     }
 
-    /// Synchronizes both shadow cascades with `world`, reusing cached static shadow pages whenever sun, static epoch, and snapped cascade centers are unchanged.
+    /// Returns a reference to the farthest skyline cascade (`cascades[3]`).
+    ///
+    /// # Returns
+    ///
+    /// - `&VsmCascade` - Far shadow cascade reference.
+    #[must_use]
+    pub fn get_cascade_far(&self) -> &VsmCascade {
+        &self.get_cascades()[VSM_CASCADE_COUNT - 1]
+    }
+
+    /// Returns the column-major orthographic light view-projection matrix for cascade `cascade_idx`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Virtual shadow map reference.
+    /// - `usize` - Cascade index in `0..4`.
+    ///
+    /// # Returns
+    ///
+    /// - `Mat4` - Orthographic light view-projection matrix for the requested cascade.
+    #[must_use]
+    pub fn cascade_light_view_proj(&self, cascade_idx: usize) -> Mat4 {
+        let clamped_idx: usize = cascade_idx.min(VSM_CASCADE_COUNT - 1);
+        self.get_cascades()[clamped_idx].light_view_proj()
+    }
+
+    /// Invalidates all four static shadow cascades so the next update re-rasterizes static geometry cleanly.
+    pub fn invalidate(&mut self) {
+        for cascade in self.get_mut_cascades().iter_mut() {
+            cascade.set_static_valid(false);
+        }
+    }
+
+    /// Synchronizes all four Practical-Split shadow cascades with `world`, reusing cached static pages whenever sun, static epoch, and snapped centers are unchanged.
     ///
     /// # Arguments
     ///
@@ -934,52 +1361,40 @@ impl VirtualShadowMap {
     pub fn update_from_world(&mut self, world: &World3D) {
         let sun_dir: Vec3 = world.get_sun().get_direction().normalize();
         let cam: Camera3D = world.get_camera();
-        let focus_near: Vec3 = cam.get_position().add(cam.forward().scale(18.0));
-        let focus_far: Vec3 = cam.get_position().add(cam.forward().scale(48.0));
+        let cam_pos: Vec3 = cam.get_position();
+        let cam_fwd: Vec3 = cam.forward();
+        let near_p: f32 = cam.get_near().max(0.15);
+        let far_p: f32 = cam.get_far().min(VSM_CSM_MAX_DISTANCE_M).max(near_p + 12.0);
+        let splits: [f32; VSM_CASCADE_COUNT] =
+            Self::compute_practical_splits(near_p, far_p, VSM_CSM_LAMBDA);
+        self.set_cascade_split_depths(splits);
         let static_epoch: u64 = world.get_static_bvh_rebuilds();
         let sun_changed: bool = self.get_cached_sun_dir().dot(sun_dir) < 0.9998;
         let epoch_changed: bool = self.get_cached_static_epoch() != static_epoch;
-        let objects: &[SceneObject3D] = world.get_objects().as_slice();
-        let mesh_lib: &[MeshLodChain] = world.get_mesh_library().as_slice();
         let mut rebuilt_any: bool = false;
         let mut hit_any: bool = false;
-        {
-            let near_c: &mut VsmCascade = self.get_mut_cascade_near();
+        let mut prev_split: f32 = near_p;
+        for (cascade_idx, &split_far) in splits.iter().enumerate().take(VSM_CASCADE_COUNT) {
+            let mid_dist: f32 = (prev_split + split_far) * 0.5;
+            let focus_pt: Vec3 = cam_pos.add(cam_fwd.scale(mid_dist));
+            prev_split = split_far;
+            let cascade: &mut VsmCascade = &mut self.get_mut_cascades()[cascade_idx];
             let (snap_c, r_b, u_b, f_b): (Vec3, Vec3, Vec3, Vec3) =
-                near_c.compute_snapped_basis(focus_near, sun_dir);
-            let moved: bool = near_c.get_snapped_center().sub(snap_c).length_sq() > 1.0e-3;
-            let dirty_light: bool = !near_c.get_static_valid() || sun_changed;
+                cascade.compute_snapped_basis(focus_pt, sun_dir);
+            let moved: bool = cascade.get_snapped_center().sub(snap_c).length_sq() > 1.0e-3;
+            let dirty_light: bool = !cascade.get_static_valid() || sun_changed;
             let dirty_world: bool = epoch_changed || moved;
             if dirty_light || dirty_world {
-                near_c.set_snapped_center(snap_c);
-                near_c.set_light_right(r_b);
-                near_c.set_light_up(u_b);
-                near_c.set_light_forward(f_b);
-                near_c.rebuild_static_depth(objects, mesh_lib);
+                cascade.set_snapped_center(snap_c);
+                cascade.set_light_right(r_b);
+                cascade.set_light_up(u_b);
+                cascade.set_light_forward(f_b);
+                cascade.rebuild_static_depth(world);
                 rebuilt_any = true;
             } else {
                 hit_any = true;
             }
-            near_c.overlay_dynamic_depth(objects, mesh_lib);
-        }
-        {
-            let far_c: &mut VsmCascade = self.get_mut_cascade_far();
-            let (snap_c, r_b, u_b, f_b): (Vec3, Vec3, Vec3, Vec3) =
-                far_c.compute_snapped_basis(focus_far, sun_dir);
-            let moved: bool = far_c.get_snapped_center().sub(snap_c).length_sq() > 1.0e-3;
-            let dirty_light: bool = !far_c.get_static_valid() || sun_changed;
-            let dirty_world: bool = epoch_changed || moved;
-            if dirty_light || dirty_world {
-                far_c.set_snapped_center(snap_c);
-                far_c.set_light_right(r_b);
-                far_c.set_light_up(u_b);
-                far_c.set_light_forward(f_b);
-                far_c.rebuild_static_depth(objects, mesh_lib);
-                rebuilt_any = true;
-            } else {
-                hit_any = true;
-            }
-            far_c.overlay_dynamic_depth(objects, mesh_lib);
+            cascade.overlay_dynamic_depth(world);
         }
         self.set_cached_sun_dir(sun_dir);
         self.set_cached_static_epoch(static_epoch);
@@ -990,7 +1405,7 @@ impl VirtualShadowMap {
         }
     }
 
-    /// Samples multi-cascade 4-tap PCF shadow visibility at `world_pos`, preferring the high-resolution near cascade and falling back to the far cascade.
+    /// Samples multi-cascade rotated 16-tap Vogel-disk PCF shadow visibility at `world_pos` across all 4 cascades with smooth inter-cascade boundary blending.
     ///
     /// # Arguments
     ///
@@ -1000,21 +1415,28 @@ impl VirtualShadowMap {
     ///
     /// # Returns
     ///
-    /// - `f32` - Smooth sun visibility in `[0.22, 1.0]` (`1.0` outside both cascades).
+    /// - `f32` - Smooth sun visibility in `[0.22, 1.0]` (`1.0` outside all four cascades).
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[must_use]
     pub fn sample_visibility(&self, world_pos: Vec3, normal: Vec3, sun_dir: Vec3) -> f32 {
-        if let Some(near_vis) = self
-            .get_cascade_near()
-            .sample_pcf(world_pos, normal, sun_dir)
-        {
-            return near_vis;
-        }
-        if let Some(far_vis) = self
-            .get_cascade_far()
-            .sample_pcf(world_pos, normal, sun_dir)
-        {
-            return far_vis;
+        let cascades: &[VsmCascade; VSM_CASCADE_COUNT] = self.get_cascades();
+        for cascade_idx in 0..VSM_CASCADE_COUNT {
+            let cascade: &VsmCascade = &cascades[cascade_idx];
+            if let Some(vis_cur) = cascade.sample_pcf(world_pos, normal, sun_dir) {
+                if cascade_idx + 1 < VSM_CASCADE_COUNT {
+                    let (coord_u, coord_v, _): (f32, f32, f32) =
+                        cascade.project_world_point(world_pos);
+                    let edge_dist: f32 = coord_u.min(1.0 - coord_u).min(coord_v.min(1.0 - coord_v));
+                    if edge_dist < 0.08
+                        && let Some(vis_next) =
+                            cascades[cascade_idx + 1].sample_pcf(world_pos, normal, sun_dir)
+                    {
+                        let blend_t: f32 = ((0.08 - edge_dist) / 0.06).clamp(0.0, 1.0);
+                        return vis_cur + (vis_next - vis_cur) * blend_t;
+                    }
+                }
+                return vis_cur;
+            }
         }
         1.0
     }

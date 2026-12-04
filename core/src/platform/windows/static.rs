@@ -6,6 +6,9 @@ pub(crate) static WIN32_HIGH_RES_TIMER_INIT: OnceLock<bool> = OnceLock::new();
 /// Process-wide cached D3D12 / DXGI waitable swapchain & tearing capability probe.
 pub(crate) static WIN32_DXGI_SWAPCHAIN_CONFIG: OnceLock<Win32DxgiSwapChainConfig> = OnceLock::new();
 
+/// Process-wide dynamically loaded `dxgi.dll`, `d3d11.dll`, and `d3dcompiler_47.dll` symbol table.
+pub(crate) static WIN32_D3D11_SYMS: OnceLock<Win32D3d11Syms> = OnceLock::new();
+
 thread_local! {
     /// Thread-local Win32 event queue populated synchronously by `win32_wnd_proc`.
     pub(crate) static WIN32_EVENT_QUEUE: RefCell<Vec<Win32QueuedEvent>> = const { RefCell::new(Vec::new()) };

@@ -5,10 +5,10 @@ pub enum QualityPreset {
     Low,
     /// Balanced performance and fidelity (medium draw distance, RT shadows optional).
     Medium,
-    /// High-resolution desktop & flagship mobile default (PBR + RT shadows).
-    #[default]
+    /// High-resolution desktop & flagship mobile tier (PBR + RT shadows + optional DRS).
     High,
-    /// Ultra open-world fidelity (RT shadows + reflections, volumetric fog, extended LOD).
+    /// Ultra lossless native-resolution fidelity default (native 1:1 pixels, RT shadows + reflections, VSM, Lumen, volumetric fog).
+    #[default]
     Ultra,
     /// Showcase cinematic path-traced GI + full resolution + max draw distance.
     Cinematic,
@@ -20,11 +20,11 @@ pub enum ResolutionPreset {
     /// 1280x720 HD target.
     Hd720,
     /// 1920x1080 Full HD target.
-    #[default]
     Fhd1080,
     /// 2560x1440 QHD target.
     Qhd1440,
     /// 3840x2160 4K UHD target.
+    #[default]
     Uhd4k,
 }
 
@@ -45,10 +45,10 @@ pub enum RayTracingMode {
 /// Spatial or temporal upscaling mode for maintaining high FPS at 4K output.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum UpscalerMode {
-    /// Native 1:1 pixel shading without upscaling.
+    /// Native 1:1 lossless physical-pixel shading without downscaling.
+    #[default]
     Native,
     /// Edge-preserving spatial upscaling (FSR-style sharpening).
-    #[default]
     SpatialFsr,
     /// Temporal accumulation upscaling (TAAU/DLSS-style pipeline).
     TemporalTaa,

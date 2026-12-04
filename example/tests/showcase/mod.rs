@@ -1,6 +1,7 @@
 mod components;
 mod content;
 mod e2e;
+mod perf_charts;
 mod platform;
 mod platform_web;
 mod redesign;

@@ -24,6 +24,22 @@ pub const DEFAULT_HANDOFF_PER_FRAME_BUDGET_MS: f64 = 1.5;
 pub const DEFAULT_HANDOFF_TIMEOUT_MS: u64 = 500;
 /// Default number of confirmed post-handoff fence frames before releasing old backend resources.
 pub const DEFAULT_POST_COMMIT_FENCE_FRAMES: u32 = 2;
+/// EWMA smoothing factor (`alpha = 0.15`) for online `AdaptiveExecutionRouter` cost calibration.
+pub const EXEC_EWMA_ALPHA: f64 = 0.15;
+/// Relative cost ratio (`0.85`, i.e. 15% improvement required) gating `AdaptiveExecutionRouter` lane switches.
+pub const EXEC_SWITCH_GAIN_RATIO: f64 = 0.85;
+/// Consecutive matching winning evaluations required before switching execution lanes (`K = 5`).
+pub const EXEC_REQUIRED_STREAK: u32 = 5;
+/// Minimum dwell interval in milliseconds (`300 ms`) between non-fault execution lane switches.
+pub const EXEC_MIN_DWELL_MS: u64 = 300;
+/// Base exponential backoff duration in milliseconds (`1000 ms`) after a post-switch regression.
+pub const EXEC_BACKOFF_BASE_MS: u64 = 1_000;
+/// Maximum exponential backoff duration in milliseconds (`4000 ms`) for repeated switch regressions.
+pub const EXEC_BACKOFF_MAX_MS: u64 = 4_000;
+/// Minimum frame headroom ratio (`35%`) permitting background execution-lane probing without deadline misses.
+pub const EXEC_PROBE_HEADROOM_RATIO: f64 = 0.35;
+/// Consecutive deadline misses (`3`) permitting immediate execution-lane probing even with low headroom.
+pub const EXEC_PROBE_MISS_STREAK: u32 = 3;
 
 pub(crate) const REASON_SINGLE_CHANNEL_LOCKED: &str =
     "host supports a single render channel; probing disabled";

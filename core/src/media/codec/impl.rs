@@ -305,6 +305,116 @@ impl MediaCodecRegistry {
         })
     }
 
+    /// Decodes a real PNG byte stream into an `ImageAsset` using the pure-Rust PNG codec.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.png` file bytes.
+    /// - `&str` - Accessibility alt text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or parse/decompression error.
+    pub fn decode_png(bytes: &[u8], alt_text: &str) -> Result<ImageAsset, String> {
+        let decoded: DecodedRgbaImage = decode_png_rgba(bytes)?;
+        let width: u32 = decoded.get_width();
+        let height: u32 = decoded.get_height();
+        let meta: MediaMetadata = MediaMetadata {
+            title: alt_text.to_string(),
+            width,
+            height,
+            duration_secs: 0.0,
+            page_count: 1,
+            frame_count: 1,
+            sample_rate_hz: 0,
+            channels: 0,
+            format_label: FORMAT_LABEL_PNG.to_string(),
+        };
+        Ok(ImageAsset {
+            format: ImageFormat::Png,
+            buffer: decoded.into_image_buffer(),
+            alt_text: alt_text.to_string(),
+            metadata: meta,
+        })
+    }
+
+    /// Decodes a real Baseline JPEG byte stream into an `ImageAsset` using the pure-Rust JPEG codec.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.jpg` / `.jpeg` file bytes.
+    /// - `&str` - Accessibility alt text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or parse/decode error.
+    pub fn decode_jpeg(bytes: &[u8], alt_text: &str) -> Result<ImageAsset, String> {
+        let decoded: DecodedRgbaImage = decode_jpeg_rgba(bytes)?;
+        let width: u32 = decoded.get_width();
+        let height: u32 = decoded.get_height();
+        let meta: MediaMetadata = MediaMetadata {
+            title: alt_text.to_string(),
+            width,
+            height,
+            duration_secs: 0.0,
+            page_count: 1,
+            frame_count: 1,
+            sample_rate_hz: 0,
+            channels: 0,
+            format_label: FORMAT_LABEL_JPEG.to_string(),
+        };
+        Ok(ImageAsset {
+            format: ImageFormat::Jpeg,
+            buffer: decoded.into_image_buffer(),
+            alt_text: alt_text.to_string(),
+            metadata: meta,
+        })
+    }
+
+    /// Auto-detects and decodes PNG, JPEG, BMP, Radiance HDR, or OpenEXR bytes into an `ImageAsset`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw image file bytes.
+    /// - `&str` - Accessibility alt text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or format error.
+    pub fn decode_image(bytes: &[u8], alt_text: &str) -> Result<ImageAsset, String> {
+        if bytes.starts_with(MAGIC_PNG) {
+            return Self::decode_png(bytes, alt_text);
+        }
+        if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+            return Self::decode_jpeg(bytes, alt_text);
+        }
+        if bytes.starts_with(MAGIC_BMP) {
+            return Self::decode_bmp(bytes, alt_text);
+        }
+        if let Ok(decoded) = decode_raster_image_rgba(bytes) {
+            let width: u32 = decoded.get_width();
+            let height: u32 = decoded.get_height();
+            let meta: MediaMetadata = MediaMetadata {
+                title: alt_text.to_string(),
+                width,
+                height,
+                duration_secs: 0.0,
+                page_count: 1,
+                frame_count: 1,
+                sample_rate_hz: 0,
+                channels: 0,
+                format_label: FORMAT_LABEL_HDR.to_string(),
+            };
+            return Ok(ImageAsset {
+                format: ImageFormat::Png,
+                buffer: decoded.into_image_buffer(),
+                alt_text: alt_text.to_string(),
+                metadata: meta,
+            });
+        }
+        Err(ERR_DECODE_IMAGE_UNSUPPORTED.to_string())
+    }
+
     /// Decodes a real GIF87a/GIF89a byte stream using full LZW decompression, palettes, de-interlacing, transparency, and all 4 disposal methods.
     ///
     /// # Arguments

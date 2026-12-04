@@ -11,6 +11,11 @@ pub struct EuvEChart {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) option_signal: Option<Signal<EuvChartOption>>,
+    /// Optional lazy chart option factory invoked once on first visible paint or interactive query.
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) option_loader: Option<EuvChartOptionLoader>,
     /// Active UI theme tokens.
     #[get(type(copy))]
     #[prop(custom)]
@@ -45,17 +50,20 @@ pub(crate) struct ChartPointerWiring {
     /// Mounted chart canvas node handle.
     #[get(type(copy))]
     pub(crate) canvas_node: NodeId,
-    /// Reactive interactive chart state signal.
+    /// Reactive structural interactive chart state signal (excludes pointer hover).
     #[get(type(copy))]
     pub(crate) state_sig: Signal<EuvChartState>,
+    /// Reactive pointer hover position signal isolated from structural chart state.
+    #[get(type(copy))]
+    pub(crate) hover_pos_sig: Signal<Option<Point>>,
     /// Latest painted chart hit-testing snapshot.
     pub(crate) last_render: Rc<RefCell<EuvChartRenderResult>>,
     /// Latest painted logical canvas rect.
     pub(crate) last_bounds: Rc<RefCell<Rect>>,
     /// Active drag gesture cell `(target, start_x, orig_start_pct, orig_end_pct)`.
     pub(crate) drag_state: Rc<Cell<(ChartDragTarget, f32, f32, f32)>>,
-    /// Static declarative option fallback.
-    pub(crate) static_opt: Rc<EuvChartOption>,
+    /// Static or lazy declarative chart option holder.
+    pub(crate) static_opt: Rc<LazyChartOption>,
     /// Optional reactive option signal.
     #[debug(skip)]
     #[new(skip)]
@@ -102,4 +110,16 @@ pub(crate) struct ChartPaintCache {
     pub(crate) base_commands: Vec<DrawCommand>,
     /// Cached static base-layer render result holding datum and legend hit boxes.
     pub(crate) base_result: EuvChartRenderResult,
+}
+
+/// Shared declarative chart option holder supporting deferred on-demand materialization for off-screen cards.
+#[derive(Clone, CustomDebug)]
+pub(crate) struct LazyChartOption {
+    /// Static shell or fallback option available immediately on mount without allocating series data.
+    pub(crate) fallback: EuvChartOption,
+    /// Optional deferred builder invoked at most once when the chart enters the viewport or is inspected.
+    #[debug(skip)]
+    pub(crate) loader: Option<EuvChartOptionLoader>,
+    /// Lazily materialized full option cache populated on first demand.
+    pub(crate) materialized: Rc<RefCell<Option<EuvChartOption>>>,
 }

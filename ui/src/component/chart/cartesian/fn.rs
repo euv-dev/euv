@@ -1005,6 +1005,7 @@ pub(crate) fn render_scatter_series(
     let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
     let label_col: Color = ctx.get_frame().get_tokens().get_palette().get_foreground();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
+    let mut pending_labels: Vec<(Rect, String)> = Vec::new();
     display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
     for (idx, sample_point) in points.iter().enumerate() {
         let px: f32 = ctx
@@ -1054,15 +1055,10 @@ pub(crate) fn render_scatter_series(
             halo,
         );
         if scatter.get_show_labels() && !sample_point.get_label().is_empty() {
-            draw_label(
-                display_list,
+            pending_labels.push((
                 Rect::new(px - 34.0, py - red_val - 14.0, 68.0, 12.0),
                 sample_point.get_label().clone(),
-                9.5,
-                FontWeight::Medium,
-                TextAlign::Center,
-                label_col,
-            );
+            ));
         }
         let cat: String = if sample_point.get_label().is_empty() {
             format!(
@@ -1089,6 +1085,24 @@ pub(crate) fn render_scatter_series(
             center,
             (red_val + 6.0).max(10.0),
         ));
+    }
+    if !pending_labels.is_empty()
+        && let Ok(mut overlay_dl) = ctx.get_annotation_overlay().try_borrow_mut()
+    {
+        let vis_clip: Rect = ctx.get_visible_clip();
+        overlay_dl.push(DrawCommand::PushClip(vis_clip));
+        for (label_rect, label_text) in pending_labels {
+            draw_label(
+                &mut overlay_dl,
+                label_rect,
+                label_text,
+                9.5,
+                FontWeight::Medium,
+                TextAlign::Center,
+                label_col,
+            );
+        }
+        overlay_dl.push(DrawCommand::PopClip);
     }
     render_cartesian_annotations(
         display_list,

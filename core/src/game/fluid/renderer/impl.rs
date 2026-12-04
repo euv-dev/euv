@@ -43,30 +43,55 @@ impl LiquidOpticalRenderer {
         }
     }
 
-    /// Computes capped optical render dimensions `(render_w, render_h)` preserving viewport aspect ratio for arbitrary resize and fullscreen modes.
+    /// Resolves lossless 1:1 physical optical render dimensions `(render_w, render_h)` without dropping DPR or clamping desktop/4K/5K/ultrawide sizes.
     ///
     /// # Arguments
     ///
-    /// - `u32` - Target viewport width in logical pixels.
-    /// - `u32` - Target viewport height in logical pixels.
+    /// - `u32` - Target viewport physical width in device pixels.
+    /// - `u32` - Target viewport physical height in device pixels.
     ///
     /// # Returns
     ///
-    /// - `(u32, u32)` - Optimal internal optical RGBA8 `(width, height)` clamped to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
+    /// - `(u32, u32)` - Native 1:1 physical optical RGBA8 `(width, height)` clamped only to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
     #[must_use]
     pub fn resolve_render_dimensions(viewport_w: u32, viewport_h: u32) -> (u32, u32) {
-        let vw: f32 = (viewport_w.max(FLUID_RENDER_MIN_DIM)) as f32;
-        let vh: f32 = (viewport_h.max(FLUID_RENDER_MIN_DIM)) as f32;
-        let max_dim: f32 = FLUID_RENDER_MAX_DIM as f32;
-        let dim_scale: f32 = (max_dim / vw.max(vh)).min(1.0);
-        let area_scale: f32 = (FLUID_RENDER_MAX_PIXELS / (vw * vh).max(1.0))
-            .sqrt()
-            .min(1.0);
-        let scale: f32 = dim_scale.min(area_scale);
-        let rw: u32 =
-            ((vw * scale).round() as u32).clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
-        let rh: u32 =
-            ((vh * scale).round() as u32).clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
+        Self::resolve_render_dimensions_with_scale(
+            viewport_w,
+            viewport_h,
+            FLUID_DEFAULT_RESOLUTION_SCALE,
+        )
+    }
+
+    /// Resolves optical render dimensions `(render_w, render_h)` applying an explicit user-configured `resolution_scale` (`1.0` = lossless 1:1 physical).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target viewport physical width in device pixels.
+    /// - `u32` - Target viewport physical height in device pixels.
+    /// - `f32` - Explicit quality scale multiplier clamped to `[FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE]`.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - Scaled optical RGBA8 `(width, height)` clamped strictly to `[FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM]`.
+    #[must_use]
+    pub fn resolve_render_dimensions_with_scale(
+        viewport_w: u32,
+        viewport_h: u32,
+        resolution_scale: f32,
+    ) -> (u32, u32) {
+        let safe_scale: f32 = if resolution_scale.is_finite() && resolution_scale > 0.0 {
+            resolution_scale.clamp(FLUID_MIN_RESOLUTION_SCALE, FLUID_MAX_RESOLUTION_SCALE)
+        } else {
+            FLUID_DEFAULT_RESOLUTION_SCALE
+        };
+        let rw: u32 = ((viewport_w as f32) * safe_scale)
+            .round()
+            .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+            as u32;
+        let rh: u32 = ((viewport_h as f32) * safe_scale)
+            .round()
+            .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+            as u32;
         (rw, rh)
     }
 
@@ -374,7 +399,7 @@ impl LiquidOpticalRenderer {
         let (sway_x, sway_angle): (f32, f32) = sway;
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;
-        let aspect: f32 = (out_w_f / out_h_f).clamp(0.55, 2.25);
+        let aspect: f32 = (out_w_f / out_h_f).max(0.25);
         let boat_z: f32 = 6.15;
         let roll_abs: f32 = roll_sin.abs();
         let roll_pos_fit: f32 = 1.0 - 0.56 * roll_abs;
@@ -716,5 +741,178 @@ impl LiquidOpticalRenderer {
             self.render_snapshot_into_vec(snapshot, rw, rh, lease.get_mut_pixels());
         lease.set_dimensions(aw, ah);
         Some(lease)
+    }
+
+    /// Builds a self-contained hardware GPU ocean and origami paper boat scene pass descriptor with zero CPU per-pixel shading.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FluidSimSnapshot` - Interpolated PBF simulation snapshot.
+    /// - `u32` - Target physical surface width in device pixels.
+    /// - `u32` - Target physical surface height in device pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuOceanScenePass` - Ready GPU ocean pass containing wake RGBA8 texels and depth-sorted NDC boat vertices.
+    #[must_use]
+    pub fn build_gpu_ocean_pass(
+        &mut self,
+        snapshot: &FluidSimSnapshot,
+        width: u32,
+        height: u32,
+    ) -> GpuOceanScenePass {
+        let out_w: u32 = width.clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
+        let out_h: u32 = height.clamp(FLUID_RENDER_MIN_DIM, FLUID_RENDER_MAX_DIM);
+        let fw: usize = 96;
+        let fh: usize = 72;
+        let field_len: usize = fw * fh;
+        self.set_field_w(fw);
+        self.set_field_h(fh);
+        {
+            let Self {
+                flow_u,
+                flow_v,
+                foam,
+                wake_tmp,
+                ..
+            } = self;
+            if flow_u.len() != field_len {
+                flow_u.resize(field_len, 0.0);
+                flow_v.resize(field_len, 0.0);
+                foam.resize(field_len, 0.0);
+                wake_tmp.resize(field_len, 0.0);
+            }
+        }
+        let (agitation, fill_shift, has_active_wake): (f32, f32, bool) =
+            self.build_wake_fields(snapshot);
+        let gx: f32 = snapshot.get_gravity_x();
+        let gy: f32 = snapshot.get_gravity_y();
+        let g_mag: f32 = gx.hypot(gy);
+        let (roll_cos, roll_sin): (f32, f32) = if g_mag > 0.25 {
+            (gy / g_mag, gx / g_mag)
+        } else {
+            (1.0, 0.0)
+        };
+        let sun_len: f32 = (OCEAN_SUN_RAW_X * OCEAN_SUN_RAW_X
+            + OCEAN_SUN_RAW_Y * OCEAN_SUN_RAW_Y
+            + OCEAN_SUN_RAW_Z * OCEAN_SUN_RAW_Z)
+            .sqrt();
+        let sun_dir: [f32; 3] = [
+            OCEAN_SUN_RAW_X / sun_len,
+            OCEAN_SUN_RAW_Y / sun_len,
+            OCEAN_SUN_RAW_Z / sun_len,
+        ];
+        let sim_time: f32 = snapshot.get_sim_time_secs();
+        let mut wave_time_phases: [f32; 8] = [0.0; 8];
+        for (slot, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
+            wave_time_phases[slot] = sim_time * wave[4];
+        }
+        let horizon_v: f32 = (OCEAN_HORIZON_V + fill_shift).clamp(0.46, 0.62);
+        let (sway_x, sway_angle): (f32, f32) = if snapshot.get_buoyant_body_count() > 0 {
+            let lead: BuoyantBody = snapshot.get_buoyant_bodies()[0];
+            let vw: f32 = snapshot.get_vessel_width_m().max(1.0e-4);
+            (
+                (lead.get_x() / vw - 0.5) * 1.4,
+                lead.get_angle().clamp(-0.6, 0.6),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let (boat_sx, boat_wl_y, _, _, boat_tris): (
+            f32,
+            f32,
+            f32,
+            [f32; 4],
+            [ProjectedBoatTri; BOAT_TRI_COUNT],
+        ) = Self::project_origami_boat(
+            (out_w as usize, out_h as usize),
+            (sim_time, agitation, horizon_v),
+            (roll_cos, roll_sin),
+            sun_dir,
+            (sway_x, sway_angle),
+            &wave_time_phases,
+        );
+        let mut wake_rgba8: Vec<u8> = vec![0; field_len * 4];
+        {
+            let Self {
+                flow_u,
+                flow_v,
+                foam,
+                ..
+            } = self;
+            for idx in 0..field_len {
+                let off: usize = idx * 4;
+                wake_rgba8[off] = ((flow_u[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                wake_rgba8[off + 1] =
+                    ((flow_v[idx] * 0.25 + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                wake_rgba8[off + 2] = (foam[idx].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                wake_rgba8[off + 3] = 255;
+            }
+        }
+        let mut sorted_tris: Vec<(f32, ProjectedBoatTri)> = Vec::with_capacity(BOAT_TRI_COUNT);
+        for tri in boat_tris {
+            if !tri.get_valid() {
+                continue;
+            }
+            let depths: [f32; 3] = tri.get_depth();
+            let mean_depth: f32 = (depths[0] + depths[1] + depths[2]) * (1.0 / 3.0);
+            sorted_tris.push((mean_depth, tri));
+        }
+        sorted_tris.sort_by(
+            |left: &(f32, ProjectedBoatTri), right: &(f32, ProjectedBoatTri)| {
+                right.0.total_cmp(&left.0)
+            },
+        );
+        let out_w_f: f32 = out_w.max(1) as f32;
+        let out_h_f: f32 = out_h.max(1) as f32;
+        let aspect: f32 = (out_w_f / out_h_f).max(0.25);
+        let mut boat_vertices: Vec<GpuOceanBoatVertex> = Vec::with_capacity(sorted_tris.len() * 3);
+        let aces_slice: &[u8] = self.get_aces_lut().as_slice();
+        for (_, tri) in sorted_tris {
+            let sx_arr: [f32; 3] = tri.get_sx();
+            let sy_arr: [f32; 3] = tri.get_sy();
+            let depth_arr: [f32; 3] = tri.get_depth();
+            let local_y_arr: [f32; 3] = tri.get_local_y();
+            let base_rgb: [f32; 3] = tri.get_base_rgb();
+            for corner in 0..3 {
+                let wet_darken: f32 = if local_y_arr[corner] < 0.08 {
+                    0.82 + 0.18 * (local_y_arr[corner] / 0.08).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let col_r: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[0] * wet_darken)) / 255.0;
+                let col_g: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[1] * wet_darken)) / 255.0;
+                let col_b: f32 =
+                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[2] * wet_darken)) / 255.0;
+                let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
+                let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
+                let ndc_z: f32 = (depth_arr[corner] / 32.0).clamp(0.01, 0.99);
+                boat_vertices.push(GpuOceanBoatVertex::new(
+                    [ndc_x, ndc_y, ndc_z, 1.0],
+                    [col_r, col_g, col_b, 1.0],
+                ));
+            }
+        }
+        self.set_last_width(out_w);
+        self.set_last_height(out_h);
+        GpuOceanScenePass {
+            target_width: out_w,
+            target_height: out_h,
+            sim_time,
+            agitation,
+            horizon_v,
+            roll_cos,
+            roll_sin,
+            aspect,
+            sun_dir,
+            boat_uv: [boat_sx / out_w_f, boat_wl_y / out_h_f],
+            wake_width: fw as u32,
+            wake_height: fh as u32,
+            has_active_wake,
+            wake_rgba8,
+            boat_vertices,
+        }
     }
 }

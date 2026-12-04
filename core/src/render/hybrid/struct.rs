@@ -33,13 +33,15 @@ pub struct HybridNetGainEstimate {
     pub(crate) recommended_candidate: RenderBackendCandidate,
 }
 
-/// Sparse-effect hybrid renderer compiling GPU-native primitives directly and rasterizing ONLY tight CPU-only effect tiles.
-#[derive(Clone, Data, Debug, Default)]
+/// Sparse-effect hybrid renderer compiling GPU-native primitives directly and rasterizing ONLY tight CPU-only effect tiles onto real `NativeGpuDriver`.
+#[derive(Data, Debug, Default)]
 pub struct HybridRenderer {
     /// On-demand CPU tile rasterizer invoked ONLY for sparse `cpu_effect_regions` (never unconditional full-frame rasterization).
     pub(crate) software: SoftwareRenderer,
-    /// GPU compositor driver executing GPU-native batches plus tight sparse-effect tile quads.
-    pub(crate) compositor: RecordingGpuDriver,
+    /// Real physical OS GPU driver executing GPU-native 64-byte primitive batches plus tight sparse-effect tile quads.
+    pub(crate) driver: NativeGpuDriver,
+    /// Persistent incremental R8 glyph atlas synchronized via dirty sub-rect uploads to GPU texture slot 0.
+    pub(crate) gpu_glyph_atlas: IncrementalGpuGlyphAtlas,
     /// Sparse CPU-only effect regions isolated during the most recent frame.
     pub(crate) last_cpu_effect_regions: Vec<Rect>,
     /// Number of GPU-native draw commands compiled directly without CPU rasterization on the most recent frame.
@@ -54,4 +56,6 @@ pub struct HybridRenderer {
     /// Total CPU pixels rasterized on the most recent frame (`0` when no CPU-only effects exist).
     #[get(type(copy))]
     pub(crate) last_cpu_rasterized_pixels: usize,
+    /// Compiled 64-byte `GpuBatch` list submitted to `driver` on the most recent frame.
+    pub(crate) last_batches: Vec<GpuBatch>,
 }

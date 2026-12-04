@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use euv::{
     AdaptiveUploadPlan, AndroidPresentTelemetry, App, DamageRegion, DeviceMotionSample,
-    DirectGpuFrameBatch, GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
+    DirectGpuFrameBatch, DisplayList, GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER,
     GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER,
     GPU_PRIMITIVE_INSTANCE_BYTES, GlyphKey, GpuPrimitiveInstance, ImeEvent, KeyCode, KeyEvent,
     MAX_REFRESH_RATE_HZ, MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction,
@@ -14,8 +14,9 @@ use euv::{
     Modifiers, NativeSystemFont, NetworkStatus, PixelDirtyRect, Point, PointerEvent,
     RasterizedGlyph, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent, WindowId,
     compile_display_list_direct_gpu_batch, damage_region_to_pixel_dirty_rects,
-    gles3_scissor_from_top_down, gles3_ui_instance_attribs, register_external_glyph_rasterizer,
-    register_native_action_bridge, reset_reactive_runtime, select_adaptive_upload_plan,
+    gles3_scissor_from_top_down, gles3_ui_instance_attribs, is_frame_needed,
+    register_external_glyph_rasterizer, register_native_action_bridge, reset_reactive_runtime,
+    select_adaptive_upload_plan,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
 
@@ -135,7 +136,7 @@ fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() {
         return None;
     }
-    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 256.0);
+    let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 512.0);
     let style_flags: i32 = (if key.get_bold() { 1 } else { 0 })
         | (if key.get_italic() { 2 } else { 0 })
         | (if key.get_monospace() { 4 } else { 0 });
@@ -188,8 +189,15 @@ pub struct EglPresenter {
     direct_viewport_loc: i32,
     direct_scroll_loc: i32,
     glyph_r8_tex: u32,
+    glyph_r8_w: u32,
+    glyph_r8_h: u32,
+    glyph_row_hashes: Vec<u64>,
     glyph_rgba8_tex: u32,
     image_tex: u32,
+    image_w: u32,
+    image_h: u32,
+    image_rev: u64,
+    image_row_hashes: Vec<u64>,
     external_tex: u32,
     blur_program: u32,
     blur_fbo: u32,
@@ -275,8 +283,8 @@ const GL_TEXTURE_WRAP_S: u32 = 0x2802;
 const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 const GL_LINEAR: i32 = 0x2601;
 const GL_CLAMP_TO_EDGE: i32 = 0x812F;
-const GL_RGBA8: i32 = 0x8058;
-const GL_R8: i32 = 0x8229;
+const GL_RGBA8: u32 = 0x8058;
+const GL_R8: u32 = 0x8229;
 const GL_RED: u32 = 0x1903;
 const GL_RGBA: u32 = 0x1908;
 const GL_UNSIGNED_BYTE: u32 = 0x1401;
@@ -301,6 +309,8 @@ const GL_ONE: u32 = 1;
 const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
 const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_READ_FRAMEBUFFER: u32 = 0x8CA8;
+const GL_DRAW_FRAMEBUFFER: u32 = 0x8CA9;
 const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
 const GL_FALSE: u8 = 0;
 
@@ -389,16 +399,12 @@ unsafe extern "C" {
     fn glDeleteTextures(n: i32, textures: *const u32);
     fn glTexParameteri(target: u32, pname: u32, param: i32);
     fn glPixelStorei(pname: u32, param: i32);
-    fn glTexImage2D(
+    fn glTexStorage2D(
         target: u32,
-        level: i32,
-        internalformat: i32,
+        levels: i32,
+        internalformat: u32,
         width: i32,
         height: i32,
-        border: i32,
-        format: u32,
-        ty: u32,
-        pixels: *const c_void,
     );
     fn glTexSubImage2D(
         target: u32,
@@ -411,15 +417,17 @@ unsafe extern "C" {
         ty: u32,
         pixels: *const c_void,
     );
-    fn glCopyTexSubImage2D(
-        target: u32,
-        level: i32,
-        xoffset: i32,
-        yoffset: i32,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
+    fn glBlitFramebuffer(
+        src_x0: i32,
+        src_y0: i32,
+        src_x1: i32,
+        src_y1: i32,
+        dst_x0: i32,
+        dst_y0: i32,
+        dst_x1: i32,
+        dst_y1: i32,
+        mask: u32,
+        filter: u32,
     );
     fn glGenFramebuffers(n: i32, framebuffers: *mut u32);
     fn glBindFramebuffer(target: u32, framebuffer: u32);
@@ -485,7 +493,7 @@ impl EglPresenter {
         }
     }
 
-    fn init_dummy_texture(internalformat: i32, format: u32) -> u32 {
+    fn init_dummy_texture(internalformat: u32, format: u32) -> u32 {
         unsafe {
             let mut tex: u32 = 0;
             glGenTextures(1, &mut tex);
@@ -496,18 +504,84 @@ impl EglPresenter {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             let white: [u8; 4] = [255, 255, 255, 255];
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage2D(
+            glTexStorage2D(GL_TEXTURE_2D, 1, internalformat, 1, 1);
+            glTexSubImage2D(
                 GL_TEXTURE_2D,
                 0,
-                internalformat,
-                1,
-                1,
                 0,
+                0,
+                1,
+                1,
                 format,
                 GL_UNSIGNED_BYTE,
                 white.as_ptr().cast::<c_void>(),
             );
             tex
+        }
+    }
+
+    fn recreate_immutable_texture(tex: &mut u32, internalformat: u32, w: u32, h: u32) {
+        unsafe {
+            if *tex != 0 {
+                glDeleteTextures(1, tex);
+                *tex = 0;
+            }
+            glGenTextures(1, tex);
+            glBindTexture(GL_TEXTURE_2D, *tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexStorage2D(GL_TEXTURE_2D, 1, internalformat, w as i32, h as i32);
+        }
+    }
+
+    fn compute_dirty_row_span(
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        bytes_per_pixel: usize,
+        resized: bool,
+        row_hashes: &mut Vec<u64>,
+    ) -> (u32, u32) {
+        let row_bytes: usize = (width as usize).saturating_mul(bytes_per_pixel);
+        if width == 0 || height == 0 || pixels.len() < row_bytes.saturating_mul(height as usize) {
+            return (0, 0);
+        }
+        let reset: bool = resized || row_hashes.len() != (height as usize);
+        if reset {
+            row_hashes.clear();
+            row_hashes.resize(height as usize, 0);
+        }
+        let mut first_dirty: Option<u32> = None;
+        let mut last_dirty: u32 = 0;
+        for row in 0..(height as usize) {
+            let start: usize = row * row_bytes;
+            let slice: &[u8] = &pixels[start..start + row_bytes];
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325u64;
+            for chunk in slice.chunks_exact(8) {
+                let word: u64 = u64::from_ne_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ]);
+                hash = (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3u64);
+            }
+            for &byte in slice.chunks_exact(8).remainder() {
+                hash = (hash ^ (byte as u64)).wrapping_mul(0x0000_0100_0000_01b3u64);
+            }
+            if reset || row_hashes[row] != hash {
+                row_hashes[row] = hash;
+                if first_dirty.is_none() {
+                    first_dirty = Some(row as u32);
+                }
+                last_dirty = row as u32;
+            }
+        }
+        if reset {
+            return (0, height);
+        }
+        match first_dirty {
+            Some(y0) => (y0, last_dirty.saturating_sub(y0).saturating_add(1)),
+            None => (0, 0),
         }
     }
 
@@ -728,8 +802,15 @@ impl EglPresenter {
                 direct_viewport_loc,
                 direct_scroll_loc,
                 glyph_r8_tex,
+                glyph_r8_w: 1,
+                glyph_r8_h: 1,
+                glyph_row_hashes: Vec::new(),
                 glyph_rgba8_tex,
                 image_tex,
+                image_w: 1,
+                image_h: 1,
+                image_rev: 0,
+                image_row_hashes: Vec::new(),
                 external_tex,
                 blur_program,
                 blur_fbo,
@@ -861,52 +942,107 @@ impl EglPresenter {
         if let Err(st) = self.ensure_current_and_wait_sync() {
             return (st, None);
         }
-        let vw: u32 = self.surface_w.max(batch.get_viewport_width()).max(1);
-        let vh: u32 = self.surface_h.max(batch.get_viewport_height()).max(1);
+        let vw: u32 = if self.surface_w > 0 {
+            self.surface_w
+        } else {
+            batch.get_viewport_width().max(1)
+        };
+        let vh: u32 = if self.surface_h > 0 {
+            self.surface_h
+        } else {
+            batch.get_viewport_height().max(1)
+        };
         unsafe {
             if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
                 && glyph_atlas.get_width() > 0
                 && glyph_atlas.get_height() > 0
             {
+                let gw: u32 = glyph_atlas.get_width();
+                let gh: u32 = glyph_atlas.get_height();
+                let resized: bool = self.glyph_r8_w != gw || self.glyph_r8_h != gh;
                 glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-                glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-                glTexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_R8,
-                    glyph_atlas.get_width() as i32,
-                    glyph_atlas.get_height() as i32,
-                    0,
-                    GL_RED,
-                    GL_UNSIGNED_BYTE,
-                    glyph_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                if resized {
+                    Self::recreate_immutable_texture(&mut self.glyph_r8_tex, GL_R8, gw, gh);
+                    self.glyph_r8_w = gw;
+                    self.glyph_r8_h = gh;
+                } else {
+                    glBindTexture(GL_TEXTURE_2D, self.glyph_r8_tex);
+                }
+                let (dy, dh): (u32, u32) = Self::compute_dirty_row_span(
+                    glyph_atlas.get_pixels(),
+                    gw,
+                    gh,
+                    1,
+                    resized,
+                    &mut self.glyph_row_hashes,
                 );
+                if dh > 0 {
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+                    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+                    let byte_off: usize = (dy as usize).saturating_mul(gw as usize);
+                    glTexSubImage2D(
+                        GL_TEXTURE_2D,
+                        0,
+                        0,
+                        dy as i32,
+                        gw as i32,
+                        dh as i32,
+                        GL_RED,
+                        GL_UNSIGNED_BYTE,
+                        glyph_atlas.get_pixels().as_ptr().add(byte_off).cast::<c_void>(),
+                    );
+                }
             }
             if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
                 && img_atlas.get_width() > 0
                 && img_atlas.get_height() > 0
             {
-                glActiveTexture(GL_TEXTURE2);
-                glBindTexture(GL_TEXTURE_2D, self.image_tex);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-                glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-                glTexImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    GL_RGBA8,
-                    img_atlas.get_width() as i32,
-                    img_atlas.get_height() as i32,
-                    0,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    img_atlas.get_pixels().as_ptr().cast::<c_void>(),
-                );
+                let iw: u32 = img_atlas.get_width();
+                let ih: u32 = img_atlas.get_height();
+                let rev: u64 = img_atlas.get_revision();
+                let resized: bool = self.image_w != iw || self.image_h != ih;
+                let unchanged_rev: bool = !resized && rev != 0 && rev == self.image_rev;
+                if !unchanged_rev {
+                    glActiveTexture(GL_TEXTURE2);
+                    if resized {
+                        Self::recreate_immutable_texture(&mut self.image_tex, GL_RGBA8, iw, ih);
+                        self.image_w = iw;
+                        self.image_h = ih;
+                    } else {
+                        glBindTexture(GL_TEXTURE_2D, self.image_tex);
+                    }
+                    self.image_rev = rev;
+                    let (dy, dh): (u32, u32) = Self::compute_dirty_row_span(
+                        img_atlas.get_pixels(),
+                        iw,
+                        ih,
+                        4,
+                        resized,
+                        &mut self.image_row_hashes,
+                    );
+                    if dh > 0 {
+                        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+                        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+                        let byte_off: usize = (dy as usize)
+                            .saturating_mul(iw as usize)
+                            .saturating_mul(4);
+                        glTexSubImage2D(
+                            GL_TEXTURE_2D,
+                            0,
+                            0,
+                            dy as i32,
+                            iw as i32,
+                            dh as i32,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            img_atlas.get_pixels().as_ptr().add(byte_off).cast::<c_void>(),
+                        );
+                    }
+                }
             }
             let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
             let total_prims: usize = prims.len();
@@ -993,24 +1129,14 @@ impl EglPresenter {
             if !can_blur {
                 draw_ranges_slice(self, 0, total_ranges);
             } else {
-                if self.blur_w != vw || self.blur_h != vh {
-                    for &bt in [self.blur_tex_a, self.blur_tex_b].iter() {
-                        glActiveTexture(GL_TEXTURE0);
-                        glBindTexture(GL_TEXTURE_2D, bt);
-                        glTexImage2D(
-                            GL_TEXTURE_2D,
-                            0,
-                            GL_RGBA8,
-                            vw as i32,
-                            vh as i32,
-                            0,
-                            GL_RGBA,
-                            GL_UNSIGNED_BYTE,
-                            std::ptr::null(),
-                        );
-                    }
-                    self.blur_w = vw;
-                    self.blur_h = vh;
+                let half_w: u32 = (vw / 2).max(1);
+                let half_h: u32 = (vh / 2).max(1);
+                if self.blur_w != half_w || self.blur_h != half_h {
+                    glActiveTexture(GL_TEXTURE0);
+                    Self::recreate_immutable_texture(&mut self.blur_tex_a, GL_RGBA8, half_w, half_h);
+                    Self::recreate_immutable_texture(&mut self.blur_tex_b, GL_RGBA8, half_w, half_h);
+                    self.blur_w = half_w;
+                    self.blur_h = half_h;
                 }
                 let mut range_cursor: usize = 0;
                 for pass in batch.get_backdrop_blurs().iter() {
@@ -1027,9 +1153,27 @@ impl EglPresenter {
                     }
                     glDisable(GL_BLEND);
                     glDisable(GL_SCISSOR_TEST);
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
-                    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, vw as i32, vh as i32);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, self.blur_fbo);
+                    glFramebufferTexture2D(
+                        GL_DRAW_FRAMEBUFFER,
+                        GL_COLOR_ATTACHMENT0,
+                        GL_TEXTURE_2D,
+                        self.blur_tex_a,
+                        0,
+                    );
+                    glBlitFramebuffer(
+                        0,
+                        0,
+                        vw as i32,
+                        vh as i32,
+                        0,
+                        0,
+                        half_w as i32,
+                        half_h as i32,
+                        GL_COLOR_BUFFER_BIT,
+                        GL_LINEAR as u32,
+                    );
                     glBindFramebuffer(GL_FRAMEBUFFER, self.blur_fbo);
                     glFramebufferTexture2D(
                         GL_FRAMEBUFFER,
@@ -1038,10 +1182,17 @@ impl EglPresenter {
                         self.blur_tex_b,
                         0,
                     );
+                    glViewport(0, 0, half_w as i32, half_h as i32);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, self.blur_tex_a);
                     glUseProgram(self.blur_program);
                     glBindVertexArray(self.vao);
                     if self.blur_texel_loc >= 0 {
-                        glUniform2f(self.blur_texel_loc, 1.0 / (vw as f32), 1.0 / (vh as f32));
+                        glUniform2f(
+                            self.blur_texel_loc,
+                            1.0 / (half_w as f32),
+                            1.0 / (half_h as f32),
+                        );
                     }
                     if self.blur_offset_loc >= 0 {
                         glUniform1f(self.blur_offset_loc, 1.5);
@@ -1051,6 +1202,7 @@ impl EglPresenter {
                     }
                     glDrawArrays(GL_TRIANGLES, 0, 3);
                     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glViewport(0, 0, vw as i32, vh as i32);
                     glBindTexture(GL_TEXTURE_2D, self.blur_tex_b);
                     if self.blur_mode_loc >= 0 {
                         glUniform1i(self.blur_mode_loc, 1);
@@ -1103,14 +1255,15 @@ impl EglPresenter {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             let mut damage_rects: Vec<[i32; 4]> = Vec::with_capacity(plan.get_rects().len());
             if self.tex_w != fb_w || self.tex_h != fb_h {
+                Self::recreate_immutable_texture(&mut self.texture, GL_RGBA8, fb_w, fb_h);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                glTexImage2D(
+                glTexSubImage2D(
                     GL_TEXTURE_2D,
                     0,
-                    GL_RGBA8,
+                    0,
+                    0,
                     fb_w as i32,
                     fb_h as i32,
-                    0,
                     GL_RGBA,
                     GL_UNSIGNED_BYTE,
                     pixels.as_ptr().cast::<c_void>(),
@@ -1243,6 +1396,7 @@ pub struct EuvAndroidHandle {
     app: App,
     _state: ShowcaseState,
     wid: WindowId,
+    font_provider: NativeSystemFont,
     native_window: *mut ANativeWindow,
     egl: Option<EglPresenter>,
     surface_generation: u64,
@@ -1427,15 +1581,16 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
     ) else {
         return 0;
     };
+    let font_provider: NativeSystemFont = NativeSystemFont::system();
     app.get_mut_renderer()
         .get_mut_software()
-        .set_font_provider(NativeSystemFont::system());
+        .set_font_provider(font_provider.clone());
     let hz: f32 = refresh_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ);
     app.update_display_refresh_rate_hz(hz);
     let wid: WindowId = app.get_window_state().get_id();
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
-    let s: f32 = scale.clamp(1.0, 6.0);
+    let s: f32 = scale.clamp(0.25, 16.0);
     app.set_exact_physical_viewport(pw, ph, s);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -1455,6 +1610,7 @@ pub extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeCreate(
         app,
         _state: state,
         wid,
+        font_provider,
         native_window: std::ptr::null_mut(),
         egl: None,
         surface_generation: 0,
@@ -1564,7 +1720,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeSetSur
         if !win.is_null() {
             let pw: u32 = phys_width.max(200) as u32;
             let ph: u32 = phys_height.max(200) as u32;
-            let s: f32 = scale.clamp(1.0, 4.5);
+            let s: f32 = scale.clamp(0.25, 16.0);
             let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
             let sw_only: bool = host_config::HOST_RENDER_MODE == RenderMode::Software;
             h.egl_fallback_software = sw_only;
@@ -1661,6 +1817,32 @@ fn present_android_software_fallback(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
+    _env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+) -> i32 {
+    if ptr == 0 {
+        return 0;
+    }
+    let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
+    if !h.app.get_running() {
+        return 0;
+    }
+    if h.width == 0
+        || h.height == 0
+        || h.pending_retry_present
+        || h.app.has_active_animations()
+        || is_frame_needed()
+        || !h.app.is_idle()
+    {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
     env: JniEnv,
     _cls: JObject,
@@ -1700,16 +1882,16 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeStepSu
     if h.failover.get_active_path() == MobilePresentPath::GpuDirect && h.egl.is_some() {
         let direct_batch: DirectGpuFrameBatch = {
             let renderer = h.app.get_mut_renderer();
-            let dl_clone = renderer.get_display_list().clone();
-            let font_provider: NativeSystemFont =
-                renderer.get_font_service().get_font_provider().clone();
+            let display_list: DisplayList = std::mem::take(renderer.get_mut_display_list());
             let glyph_atlas = renderer.get_mut_font_service().get_mut_glyph_atlas();
-            compile_display_list_direct_gpu_batch(
-                &dl_clone,
+            let batch: DirectGpuFrameBatch = compile_display_list_direct_gpu_batch(
+                &display_list,
                 Some(glyph_atlas),
-                Some(&font_provider),
+                Some(&h.font_provider),
                 h.uploaded_glyph_revision,
-            )
+            );
+            *renderer.get_mut_display_list() = display_list;
+            batch
         };
         h.width = direct_batch.get_viewport_width();
         h.height = direct_batch.get_viewport_height();
@@ -2024,7 +2206,7 @@ pub unsafe extern "C" fn Java_vip_ltpp_euv_showcase_EuvNativeBridge_nativeResize
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let pw: u32 = phys_width.max(200) as u32;
     let ph: u32 = phys_height.max(200) as u32;
-    let s: f32 = scale.clamp(1.0, 4.5);
+    let s: f32 = scale.clamp(0.25, 16.0);
     h.app.set_exact_physical_viewport(pw, ph, s);
 }
 

@@ -190,7 +190,7 @@ impl EuvSvgView {
             self.get_document().get_primitive_count()
         );
         let label: String = self.get_label().clone();
-        let svg_buf: ImageBuffer = self.get_document().get_rasterized().clone();
+        let svg_doc: Rc<SvgDocument> = Rc::new(self.get_document().clone());
         let svg_h: f32 = match self
             .get_style()
             .map(|computed_style: Style| computed_style.get_layout().get_height())
@@ -199,8 +199,45 @@ impl EuvSvgView {
             _ => 160.0,
         };
         let svg_aspect: f32 =
-            (svg_buf.get_width().max(1) as f32) / (svg_buf.get_height().max(1) as f32);
+            (svg_doc.get_view_box_width().max(1.0)) / (svg_doc.get_view_box_height().max(1.0));
         let svg_fit_w: f32 = (svg_h * svg_aspect).round().max(48.0);
+        let svg_cache: RefCell<Option<SvgPaintCacheEntry>> = RefCell::new(None);
+        let paint_svg = move |bounds: Rect, draw_commands: &mut DisplayList| {
+            let live_scale: f32 = clamp_viewport_scale(draw_commands.get_scale_factor());
+            let (phys_w, phys_h): (u32, u32) = resolve_svg_physical_dimensions(bounds, live_scale);
+            let scale_bits: u32 = live_scale.to_bits();
+            if let Ok(guard) = svg_cache.try_borrow()
+                && let Some(cached) = guard.as_ref()
+                && cached.bounds == bounds
+                && cached.scale_bits == scale_bits
+                && cached.physical_width == phys_w
+                && cached.physical_height == phys_h
+            {
+                draw_commands
+                    .get_mut_commands()
+                    .extend_from_slice(cached.commands.as_slice());
+                return;
+            }
+            let mut scratch: DisplayList = DisplayList::default();
+            scratch.reset(
+                Size::new(bounds.get_width(), bounds.get_height()),
+                live_scale,
+            );
+            let _: usize = paint_svg_document_lossless(&svg_doc, bounds, &mut scratch);
+            let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
+            draw_commands
+                .get_mut_commands()
+                .extend_from_slice(cmds.as_slice());
+            if let Ok(mut guard) = svg_cache.try_borrow_mut() {
+                *guard = Some(SvgPaintCacheEntry {
+                    bounds,
+                    scale_bits,
+                    physical_width: phys_w,
+                    physical_height: phys_h,
+                    commands: cmds,
+                });
+            }
+        };
         let column_eleventh_style: Style = style! {
             Width(Length::Percent(100.0))
             Gap(SPACE_SM)
@@ -234,7 +271,7 @@ impl EuvSvgView {
             Border::new(geometry.get_border_width(), palette.get_border())
             Overflow::Hidden
         };
-        let image_quaternary_style: Style = style! {
+        let svg_canvas_style: Style = style! {
             Width(Length::Px(svg_fit_w))
             MaxWidth(Length::Percent(100.0))
             Height(Length::Px(svg_h))
@@ -256,9 +293,9 @@ impl EuvSvgView {
                 }
                 row {
                     style: row_tenth_style
-                    image {
-                        source: svg_buf
-                        style: image_quaternary_style
+                    canvas {
+                        style: svg_canvas_style
+                        painter: paint_svg
                     }
                 }
             }

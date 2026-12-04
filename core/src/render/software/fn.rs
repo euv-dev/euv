@@ -1056,6 +1056,65 @@ pub(crate) fn blit_1to1_rgba_span(src_span: &[u8], dst_span: &mut [u8]) {
         dst_s.copy_from_slice(src_s);
         return;
     }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    if is_rgba_slice_opaque(dst_s) {
+        let alpha_shuffle: v128 = i8x16(3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+        let max_u8: v128 = u8x16_splat(255);
+        let half_round: v128 = u16x8_splat(128);
+        let opaque_alpha_mask: v128 = u32x4_splat(u32::from_ne_bytes([0, 0, 0, 255]));
+        let (src_blocks, src_tail): (&[[u8; 16]], &[u8]) = src_s.as_chunks::<16>();
+        let (dst_blocks, dst_tail): (&mut [[u8; 16]], &mut [u8]) = dst_s.as_chunks_mut::<16>();
+        for (src_blk, dst_blk) in src_blocks.iter().zip(dst_blocks.iter_mut()) {
+            // SAFETY: SIMD128 is enabled under this cfg and `[u8; 16]` holds 4 RGBA8 pixels.
+            unsafe {
+                let sv: v128 = v128_load(src_blk.as_ptr().cast::<v128>());
+                let dv: v128 = v128_load(dst_blk.as_ptr().cast::<v128>());
+                let sa: v128 = u8x16_swizzle(sv, alpha_shuffle);
+                let inv_sa: v128 = u8x16_sub(max_u8, sa);
+                let s_lo: v128 = u16x8_extend_low_u8x16(sv);
+                let d_lo: v128 = u16x8_extend_low_u8x16(dv);
+                let sa_lo: v128 = u16x8_extend_low_u8x16(sa);
+                let inv_lo: v128 = u16x8_extend_low_u8x16(inv_sa);
+                let p_lo: v128 = u16x8_add(
+                    u16x8_add(u16x8_mul(s_lo, sa_lo), u16x8_mul(d_lo, inv_lo)),
+                    half_round,
+                );
+                let out_lo: v128 = u16x8_shr(u16x8_add(p_lo, u16x8_shr(p_lo, 8)), 8);
+                let s_hi: v128 = u16x8_extend_high_u8x16(sv);
+                let d_hi: v128 = u16x8_extend_high_u8x16(dv);
+                let sa_hi: v128 = u16x8_extend_high_u8x16(sa);
+                let inv_hi: v128 = u16x8_extend_high_u8x16(inv_sa);
+                let p_hi: v128 = u16x8_add(
+                    u16x8_add(u16x8_mul(s_hi, sa_hi), u16x8_mul(d_hi, inv_hi)),
+                    half_round,
+                );
+                let out_hi: v128 = u16x8_shr(u16x8_add(p_hi, u16x8_shr(p_hi, 8)), 8);
+                let packed: v128 = v128_or(u8x16_narrow_i16x8(out_lo, out_hi), opaque_alpha_mask);
+                v128_store(dst_blk.as_mut_ptr().cast::<v128>(), packed);
+            }
+        }
+        for (sp, dp) in src_tail
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst_tail.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let sa: u32 = sp[3] as u32;
+            if sa == 0 {
+                continue;
+            }
+            if sa == 255 {
+                *dp = *sp;
+                continue;
+            }
+            let inv_sa: u32 = 255 - sa;
+            dp[0] = (((sp[0] as u32) * sa + (dp[0] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[1] = (((sp[1] as u32) * sa + (dp[1] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[2] = (((sp[2] as u32) * sa + (dp[2] as u32) * inv_sa + 128) / 255).min(255) as u8;
+            dp[3] = 255;
+        }
+        return;
+    }
     let src_chunks: &[[u8; 4]] = src_s.as_chunks::<4>().0;
     let dst_chunks: &mut [[u8; 4]] = dst_s.as_chunks_mut::<4>().0;
     for (sp, dp) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
@@ -2294,37 +2353,30 @@ pub(crate) fn occlusion_tile_mask_overlapped(rect: Rect, phys_w: u32, phys_h: u3
     mask
 }
 
-/// Returns the process-wide `BandWorkerPool` only when already warm and ready, without ever blocking Frame 1.
+/// Returns the process-wide `BandWorkerPool` adapter only when the underlying `EngineWorkerPool` is warm and ready.
 ///
 /// # Returns
 ///
-/// - `Option<&'static BandWorkerPool>` - Warm worker pool reference if background initialization completed.
+/// - `Option<&'static BandWorkerPool>` - Warm band dispatcher backed by `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
 pub(crate) fn try_get_ready_band_worker_pool() -> Option<&'static BandWorkerPool> {
-    if BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY {
-        BAND_WORKER_POOL.get()
+    if try_get_ready_engine_worker_pool().is_some() {
+        Some(BAND_WORKER_POOL.get_or_init(BandWorkerPool::new))
     } else {
         None
     }
 }
 
-/// Returns `true` when the background `BandWorkerPool` has completed asynchronous post-Frame-1 warm-up.
+/// Returns `true` when the unified background `EngineWorkerPool` has completed asynchronous post-Frame-1 warm-up.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when worker threads are ready for lock-free dispatch.
 #[must_use]
 pub fn is_band_worker_pool_ready() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        BAND_POOL_STATE.load(Ordering::Acquire) == BAND_POOL_READY
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
-    }
+    is_engine_worker_pool_ready()
 }
 
 /// Returns the current adaptive worker spin iteration limit (`~3072` during active motion, `0` when idle).
@@ -2334,14 +2386,7 @@ pub fn is_band_worker_pool_ready() -> bool {
 /// - `u32` - Active adaptive spin iteration count.
 #[must_use]
 pub fn band_worker_active_spin_limit() -> u32 {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed) as u32
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        0
-    }
+    engine_worker_active_spin_limit()
 }
 
 /// Updates the adaptive worker hybrid spin limit (`~3072` active during animation/scroll, `0` immediately on idle).
@@ -2350,51 +2395,25 @@ pub fn band_worker_active_spin_limit() -> u32 {
 ///
 /// - `bool` - `true` for active high-frequency animation/scroll; `false` to drop spin to `0` immediately.
 pub(crate) fn set_band_worker_spin_active(active: bool) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let limit: usize = if active {
-            BAND_WORKER_SPIN_LIMIT_ACTIVE as usize
-        } else {
-            BAND_WORKER_SPIN_LIMIT_IDLE as usize
-        };
-        BAND_ACTIVE_SPIN_LIMIT.store(limit, Ordering::Relaxed);
-        if let Some(pool) = try_get_ready_band_worker_pool() {
-            pool.shared.spin_limit.store(limit, Ordering::Relaxed);
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _: bool = active;
-    }
+    set_engine_worker_spin_active(active);
 }
 
-/// Triggers non-blocking asynchronous background initialization of `BandWorkerPool` after Frame 1 completes.
+/// Triggers non-blocking asynchronous background initialization of the unified `EngineWorkerPool` after Frame 1 completes.
 pub fn warm_band_worker_pool_async() {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if BAND_POOL_STATE
-            .compare_exchange(
-                BAND_POOL_UNINITIALIZED,
-                BAND_POOL_SPAWNING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
-        {
-            return;
-        }
-        let spawned: io::Result<JoinHandle<()>> = Builder::new()
-            .name(BAND_POOL_INIT_THREAD_NAME.to_string())
-            .spawn(|| {
-                let pool: &BandWorkerPool = BAND_WORKER_POOL.get_or_init(BandWorkerPool::new);
-                let cur_spin: usize = BAND_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
-                pool.shared.spin_limit.store(cur_spin, Ordering::Relaxed);
-                BAND_POOL_STATE.store(BAND_POOL_READY, Ordering::Release);
-            });
-        if spawned.is_err() {
-            BAND_POOL_STATE.store(BAND_POOL_UNINITIALIZED, Ordering::Release);
-        }
-    }
+    warm_engine_worker_pool_async();
+}
+
+/// Trampoline invoked by `EngineWorkerPool::dispatch_raw` to execute one `BandJob` work-stealing loop.
+///
+/// # Arguments
+///
+/// - `usize` - Raw pointer address of the stack-pinned `BandJob`.
+/// - `usize` - Executing worker lane index (unused by `BandJob`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) unsafe fn band_job_trampoline(payload_ptr: usize, _worker_lane: usize) {
+    // SAFETY: Caller pins `BandJob` on stack until `EngineWorkerPool::dispatch_raw` returns.
+    let job: &BandJob = unsafe { &*(payload_ptr as *const BandJob) };
+    run_band_job_loop(job);
 }
 
 /// Executes dynamic work-stealing horizontal band rasterization or separable blur strips for `job` until all strips are claimed.

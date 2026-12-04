@@ -53,11 +53,11 @@ impl ShowcasePage {
             .set_if_changed(format!("MOUNT {route} (PageRetention::Freeze)"));
         if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                node_style.get_game_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game_host());
             } else if route == ROUTE_GAME_3D {
-                node_style.get_game3d_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
-                node_style.get_water_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_water_host());
             }
         }
     }
@@ -73,11 +73,11 @@ impl ShowcasePage {
         let node_style: &ShowcaseState = self.get_state();
         if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                node_style.get_game_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game_host());
             } else if route == ROUTE_GAME_3D {
-                node_style.get_game3d_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
-                node_style.get_water_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_water_host());
             }
         }
     }
@@ -143,11 +143,11 @@ impl ShowcasePage {
             .set_if_changed(format!("RESUME {route} (coalesced state synced)"));
         if !node_style.get_bg_frozen().get_untracked() {
             if route == ROUTE_GAME {
-                node_style.get_game_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game_host());
             } else if route == ROUTE_GAME_3D {
-                node_style.get_game3d_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_game3d_host());
             } else if route == ROUTE_WATER {
-                node_style.get_water_host().set_paused(false);
+                ShowcaseState::resume_game_host(node_style.get_water_host());
             }
         }
     }

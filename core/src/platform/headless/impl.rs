@@ -436,6 +436,37 @@ impl PlatformBackend for HeadlessPlatform {
         Ok(())
     }
 
+    /// Accepts direct-GPU submissions on the headless test backend without requiring a physical swapchain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `WindowId` - Target headless window identifier.
+    /// - `&GpuFrameSubmission` - Coalesced direct-GPU frame submission.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GpuPresentReceipt, PlatformError>` - Presented direct-GPU receipt recording batch and primitive counts.
+    fn present_gpu_frame(
+        &mut self,
+        id: WindowId,
+        submission: &GpuFrameSubmission,
+    ) -> Result<GpuPresentReceipt, PlatformError> {
+        let record: &mut HeadlessWindowRecord = self
+            .get_mut_windows()
+            .get_mut(&id)
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        record.set_present_count(record.get_present_count().wrapping_add(1));
+        Ok(GpuPresentReceipt::new(
+            true,
+            submission.get_batches().len(),
+            submission.total_primitive_count(),
+            0,
+            0,
+            false,
+        ))
+    }
+
     /// Reads the simulated clipboard string.
     ///
     /// # Arguments

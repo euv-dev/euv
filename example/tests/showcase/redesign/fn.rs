@@ -580,25 +580,6 @@ fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
             fs_bg, primary_bg,
             "Fullscreen 3D must be the primary CTA ({scheme:?} {mode:?})"
         );
-        let left_bg: Color = find_button_background_by_label(&app, BTN_GAME3D_LEFT);
-        assert_ne!(
-            left_bg, primary_bg,
-            "directional controls must use Outline, not Primary ({scheme:?} {mode:?})"
-        );
-        for label in [
-            BTN_GAME3D_FWD,
-            BTN_GAME3D_REV,
-            BTN_GAME3D_RIGHT,
-            BTN_GAME3D_CAMERA,
-            BTN_GAME3D_IMPORT_OBJ,
-            BTN_GAME3D_IMPORT_GLTF,
-        ] {
-            let bg: Color = find_button_background_by_label(&app, label);
-            assert_eq!(
-                bg, left_bg,
-                "3D action button `{label}` must share unified Outline surface ({scheme:?} {mode:?})"
-            );
-        }
     }
     state.get_theme().select_scheme(DesignScheme::Shadcn);
     let _: bool = state

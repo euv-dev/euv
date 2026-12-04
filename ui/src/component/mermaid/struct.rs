@@ -418,7 +418,19 @@ pub struct EuvMermaid {
     pub(crate) on_copy: Option<MarkdownStrCallback>,
 }
 
-/// Cached scaled fullscreen display-list entry keyed by `(bounds, tokens, zoom_bits)`.
+/// Cached inline Mermaid display-list entry keyed by `(bounds, tokens, scale_bits)`.
+pub(crate) struct MermaidInlinePaintEntry {
+    /// Logical canvas bounds when cached.
+    pub(crate) bounds: Rect,
+    /// Active theme tokens when cached.
+    pub(crate) tokens: ThemeTokens,
+    /// Display DPI scale factor raw `f32` bits when cached.
+    pub(crate) scale_bits: u32,
+    /// Cached draw commands.
+    pub(crate) commands: Vec<DrawCommand>,
+}
+
+/// Cached scaled fullscreen display-list entry keyed by `(bounds, tokens, zoom_bits, scale_bits)`.
 pub(crate) struct MermaidModalPaintEntry {
     /// Logical canvas bounds when cached.
     pub(crate) bounds: Rect,
@@ -426,6 +438,8 @@ pub(crate) struct MermaidModalPaintEntry {
     pub(crate) tokens: ThemeTokens,
     /// Zoom factor raw `f32` bits when cached.
     pub(crate) zoom_bits: u32,
+    /// Display DPI scale factor raw `f32` bits when cached.
+    pub(crate) scale_bits: u32,
     /// Cached scaled draw commands.
     pub(crate) commands: Vec<DrawCommand>,
 }

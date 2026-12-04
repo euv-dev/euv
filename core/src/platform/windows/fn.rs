@@ -43,6 +43,54 @@ unsafe extern "system" {
     ///
     /// - `isize` - Loaded `HMODULE` or `0`.
     fn LoadLibraryW(lib_file_name: *const u16) -> isize;
+    /// Dynamically loads a Windows DLL by null-terminated ASCII module name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const u8` - Null-terminated ASCII DLL name (e.g. `"dxgi.dll\0"`, `"d3d11.dll\0"`).
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Loaded `HMODULE` or null.
+    fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut c_void;
+    /// Creates an auto-reset or manual-reset Win32 kernel event object for waking `MsgWaitForMultipleObjects`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Optional security attributes (`null`).
+    /// - `i32` - Non-zero for manual-reset; `0` for auto-reset.
+    /// - `i32` - Non-zero for initially signaled.
+    /// - `*const u16` - Optional event name (`null`).
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Kernel `HANDLE` or `0`.
+    fn CreateEventW(
+        event_attributes: *const c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> isize;
+    /// Signals a Win32 kernel event handle to wake a thread blocked in `MsgWaitForMultipleObjects`.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Event `HANDLE`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn SetEvent(handle: isize) -> i32;
+    /// Closes an open Win32 kernel handle (`HANDLE`).
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Kernel `HANDLE`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn CloseHandle(handle: isize) -> i32;
     /// Creates a high-resolution Windows 10+ waitable timer breaking the 15.625ms scheduler quantum cap.
     ///
     /// # Arguments
@@ -424,12 +472,26 @@ unsafe extern "system" {
     ///
     /// - `isize` - `LRESULT` from `WndProc`.
     fn DispatchMessageW(msg: *const Win32Msg) -> isize;
-    /// Suspends the current thread with zero CPU usage until a new Win32 message enters the thread queue.
+    /// Blocks the calling thread with zero CPU usage until either one of `p_handles` signals or a Win32 message matching `dw_wake_mask` enters the thread queue.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Number of kernel handles in `p_handles`.
+    /// - `*const isize` - Optional array of waitable kernel `HANDLE`s (DXGI waitable object, wakeup event).
+    /// - `i32` - Non-zero to wait for all handles; `0` to wake on any single handle or message.
+    /// - `u32` - Wait timeout in milliseconds (`WIN32_WAIT_INFINITE`).
+    /// - `u32` - Win32 input wake mask (`WIN32_QS_ALLINPUT`).
     ///
     /// # Returns
     ///
-    /// - `i32` - Non-zero on success.
-    fn WaitMessage() -> i32;
+    /// - `u32` - Win32 wait status code.
+    fn MsgWaitForMultipleObjects(
+        n_count: u32,
+        p_handles: *const isize,
+        f_wait_all: i32,
+        dw_milliseconds: u32,
+        dw_wake_mask: u32,
+    ) -> u32;
 }
 
 #[link(name = "gdi32")]
@@ -456,6 +518,40 @@ unsafe extern "system" {
     ///
     /// - `i32` - Queried capability value.
     fn GetDeviceCaps(hdc: isize, index: i32) -> i32;
+    /// Copies exact 1:1 pixel rows from a top-down DIB directly to a Win32 device context with zero GDI resampling.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Destination `HDC`.
+    /// - `i32` - Destination X coordinate.
+    /// - `i32` - Destination Y coordinate.
+    /// - `u32` - Exact width in physical pixels.
+    /// - `u32` - Exact height in physical pixels.
+    /// - `i32` - Source X coordinate.
+    /// - `i32` - Source Y coordinate.
+    /// - `u32` - Starting scanline index.
+    /// - `u32` - Number of scanlines in `bits`.
+    /// - `*const c_void` - Pixel data pointer.
+    /// - `*const BitmapInfo` - DIB header descriptor.
+    /// - `u32` - Color table usage (`DIB_RGB_COLORS`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Scanlines copied.
+    fn SetDIBitsToDevice(
+        hdc: isize,
+        x_dest: i32,
+        y_dest: i32,
+        width: u32,
+        height: u32,
+        x_src: i32,
+        y_src: i32,
+        start_scan: u32,
+        scan_lines: u32,
+        bits: *const c_void,
+        lpbmi: *const BitmapInfo,
+        color_use: u32,
+    ) -> i32;
     /// Copies pixel rows from a top-down DIB directly to a Win32 device context.
     ///
     /// # Arguments
@@ -809,11 +905,30 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         }
         WM_DPICHANGED => {
             let dpi: u32 = (w_param & 0xFFFF) as u32;
-            let scale: f32 = if dpi > 0 {
+            let raw_scale: f32 = if dpi > 0 {
                 (dpi as f32) / WIN32_DEFAULT_DPI
             } else {
                 1.0
             };
+            let scale: f32 = clamp_viewport_scale(raw_scale);
+            if l_param != 0 {
+                // SAFETY: Win32 guarantees `l_param` in `WM_DPICHANGED` points to a valid `RECT` containing OS-suggested bounds.
+                let suggested: Win32Rect = unsafe { *(l_param as *const Win32Rect) };
+                let sug_w: i32 = (suggested.right - suggested.left).max(1);
+                let sug_h: i32 = (suggested.bottom - suggested.top).max(1);
+                // SAFETY: Valid `HWND` and OS-suggested bounds applied via `SetWindowPos`.
+                let _: i32 = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        0,
+                        suggested.left,
+                        suggested.top,
+                        sug_w,
+                        sug_h,
+                        SWP_NOZORDER_NOACTIVATE,
+                    )
+                };
+            }
             let mut rect: Win32Rect = Win32Rect::default();
             // SAFETY: Valid `HWND` and stack `Win32Rect`.
             let _: i32 = unsafe { GetClientRect(hwnd, &mut rect) };
@@ -1103,20 +1218,19 @@ pub(crate) fn win32_present_dib(
                     },
                     colors: [0],
                 };
-                let _: i32 = StretchDIBits(
+                let _: i32 = SetDIBitsToDevice(
                     hdc,
                     x0 as i32,
                     y0 as i32,
-                    rw as i32,
-                    rh as i32,
+                    rw,
+                    rh,
                     0,
                     0,
-                    rw as i32,
-                    rh as i32,
+                    0,
+                    rh,
                     bgra.as_ptr().cast::<c_void>(),
                     &info,
                     DIB_RGB_COLORS,
-                    SRCCOPY,
                 );
                 let _: i32 = ReleaseDC(hwnd as isize, hdc);
                 return Ok(());
@@ -1139,34 +1253,1014 @@ pub(crate) fn win32_present_dib(
             },
             colors: [0],
         };
-        if dst_w != src_w || dst_h != src_h {
+        if dst_w == src_w && dst_h == src_h {
+            let _: i32 = SetDIBitsToDevice(
+                hdc,
+                0,
+                0,
+                fb_w,
+                fb_h,
+                0,
+                0,
+                0,
+                fb_h,
+                bgra.as_ptr().cast::<c_void>(),
+                &info,
+                DIB_RGB_COLORS,
+            );
+        } else {
             let _: i32 = SetStretchBltMode(hdc, STRETCH_HALFTONE);
+            let _: i32 = StretchDIBits(
+                hdc,
+                0,
+                0,
+                dst_w,
+                dst_h,
+                0,
+                0,
+                src_w,
+                src_h,
+                bgra.as_ptr().cast::<c_void>(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
         }
-        let _: i32 = StretchDIBits(
-            hdc,
-            0,
-            0,
-            dst_w,
-            dst_h,
-            0,
-            0,
-            src_w,
-            src_h,
-            bgra.as_ptr().cast::<c_void>(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
         let _: i32 = ReleaseDC(hwnd as isize, hdc);
     }
     Ok(())
 }
 
-/// Blocks the thread with zero CPU usage via Win32 `WaitMessage` until an OS message wakes the window.
-pub(crate) fn win32_wait_for_message() {
-    // SAFETY: Standard Win32 thread message queue blocking wait.
+/// Creates an auto-reset kernel wakeup event handle for waking `MsgWaitForMultipleObjects` from any thread.
+///
+/// # Returns
+///
+/// - `isize` - Kernel `HANDLE` or `0` on failure.
+pub(crate) fn win32_create_wake_event() -> isize {
+    // SAFETY: Standard Win32 auto-reset unnamed event creation.
+    unsafe { CreateEventW(null(), 0, 0, null()) }
+}
+
+/// Signals `handle` so a thread blocked inside `MsgWaitForMultipleObjects` wakes immediately.
+///
+/// # Arguments
+///
+/// - `isize` - Event `HANDLE` created by `win32_create_wake_event`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `SetEvent` succeeded.
+pub(crate) fn win32_signal_wake_event(handle: isize) -> bool {
+    if handle == 0 {
+        return false;
+    }
+    // SAFETY: `handle` is a valid kernel event handle owned by `WindowsPlatform`.
+    unsafe { SetEvent(handle) != 0 }
+}
+
+/// Closes a Win32 kernel handle cleanly when non-zero.
+///
+/// # Arguments
+///
+/// - `isize` - Kernel `HANDLE` to close.
+pub(crate) fn win32_close_handle(handle: isize) {
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: `handle` is an owned Win32 kernel handle.
     unsafe {
-        let _: i32 = WaitMessage();
+        let _: i32 = CloseHandle(handle);
+    }
+}
+
+/// Blocks the thread with zero CPU usage via Win32 `MsgWaitForMultipleObjects` until either a Win32 window message or one of `wait_handles` signals.
+///
+/// # Arguments
+///
+/// - `&[isize]` - Active waitable kernel handles (wakeup event and DXGI waitable swapchain handles).
+/// - `u32` - Timeout in milliseconds (`WIN32_WAIT_INFINITE` for unbounded idle sleep).
+///
+/// # Returns
+///
+/// - `u32` - Win32 wait status code returned by `MsgWaitForMultipleObjects`.
+pub(crate) fn win32_wait_for_events(wait_handles: &[isize], timeout_ms: u32) -> u32 {
+    let count: u32 = wait_handles.len().min(63) as u32;
+    let ptr: *const isize = if count == 0 {
+        null()
+    } else {
+        wait_handles.as_ptr()
+    };
+    // SAFETY: `ptr` points to `count` valid kernel handles for the synchronous blocking wait.
+    unsafe { MsgWaitForMultipleObjects(count, ptr, 0, timeout_ms, WIN32_QS_ALLINPUT) }
+}
+
+/// Dynamically loads `dxgi.dll`, `d3d11.dll`, and `d3dcompiler_47.dll` via `LoadLibraryA` and resolves GPU entry points once per process.
+///
+/// # Returns
+///
+/// - `&'static Win32D3d11Syms` - Cached dynamic D3D11/DXGI procedure table.
+pub(crate) fn win32_d3d11_syms() -> &'static Win32D3d11Syms {
+    WIN32_D3D11_SYMS.get_or_init(|| -> Win32D3d11Syms {
+        // SAFETY: Loads system graphics DLLs via static null-terminated ASCII names and resolves exported symbols.
+        unsafe {
+            let dxgi_mod: *mut c_void = LoadLibraryA(WIN32_DLL_DXGI_ASCII.as_ptr());
+            let d3d11_mod: *mut c_void = LoadLibraryA(WIN32_DLL_D3D11_ASCII.as_ptr());
+            let compiler_mod: *mut c_void = LoadLibraryA(WIN32_DLL_D3DCOMPILER_ASCII.as_ptr());
+            let create_dxgi_factory1: usize = if !dxgi_mod.is_null() {
+                GetProcAddress(dxgi_mod, WIN32_SYM_CREATE_DXGI_FACTORY1.as_ptr()) as usize
+            } else {
+                0
+            };
+            let d3d11_create_device: usize = if !d3d11_mod.is_null() {
+                GetProcAddress(d3d11_mod, WIN32_SYM_D3D11_CREATE_DEVICE.as_ptr()) as usize
+            } else {
+                0
+            };
+            let d3d_compile: usize = if !compiler_mod.is_null() {
+                GetProcAddress(compiler_mod, WIN32_SYM_D3D_COMPILE.as_ptr()) as usize
+            } else {
+                0
+            };
+            Win32D3d11Syms {
+                create_dxgi_factory1,
+                d3d11_create_device,
+                d3d_compile,
+            }
+        }
+    })
+}
+
+/// Reads the COM vtable entry at `slot` from an active COM interface pointer.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Non-null COM interface pointer.
+/// - `usize` - Zero-based vtable slot index.
+///
+/// # Returns
+///
+/// - `*const c_void` - Function pointer stored in the COM vtable slot.
+unsafe fn win32_com_vtable_slot(obj: *mut c_void, slot: usize) -> *const c_void {
+    // SAFETY: Caller guarantees `obj` is a valid COM interface pointer whose first word is its vtable pointer.
+    let vtable: *const *const c_void = unsafe { *obj.cast::<*const *const c_void>() };
+    // SAFETY: Caller guarantees `slot` is within the interface's COM vtable bounds.
+    unsafe { *vtable.add(slot) }
+}
+
+/// Invokes `IUnknown::Release` on a COM object pointer stored as `usize`.
+///
+/// # Arguments
+///
+/// - `usize` - COM interface pointer (`0` is a no-op).
+pub(crate) fn win32_com_release(obj_addr: usize) {
+    if obj_addr == 0 {
+        return;
+    }
+    let obj: *mut c_void = obj_addr as *mut c_void;
+    // SAFETY: `obj` is a live COM interface implementing `IUnknown::Release` at vtable slot 2.
+    unsafe {
+        let release_fn: Win32ComUnknownReleaseVtableFn = transmute(win32_com_vtable_slot(obj, 2));
+        let _: u32 = release_fn(obj);
+    }
+}
+
+/// Invokes `IUnknown::QueryInterface` on `obj` for `iid` and returns the queried COM pointer on success.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Source COM interface pointer.
+/// - `&[u8; 16]` - Target COM interface GUID bytes.
+///
+/// # Returns
+///
+/// - `Option<*mut c_void>` - Queried interface pointer when `S_OK`.
+unsafe fn win32_com_query_interface(obj: *mut c_void, iid: &[u8; 16]) -> Option<*mut c_void> {
+    if obj.is_null() {
+        return None;
+    }
+    let mut out: *mut c_void = null_mut();
+    // SAFETY: `IUnknown::QueryInterface` occupies vtable slot 0 on every COM interface.
+    let hr: i32 = unsafe {
+        let qi_fn: Win32ComQueryInterfaceVtableFn = transmute(win32_com_vtable_slot(obj, 0));
+        qi_fn(obj, iid, &mut out)
+    };
+    if hr >= 0 && !out.is_null() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Compiles an HLSL entry point from `HLSL_UI_SHADER` via dynamic `D3DCompile` and returns the raw bytecode buffer.
+///
+/// # Arguments
+///
+/// - `usize` - Resolved `D3DCompile` function pointer.
+/// - `&str` - Null-terminated HLSL entry-point symbol (`VSMain\0` or `PSMain\0`).
+/// - `&str` - Null-terminated shader profile (`vs_5_0\0` or `ps_5_0\0`).
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Compiled DXBC shader bytecode on success.
+unsafe fn win32_compile_hlsl(d3d_compile: usize, entry: &str, target: &str) -> Option<Vec<u8>> {
+    if d3d_compile == 0 {
+        return None;
+    }
+    let mut code_blob: *mut c_void = null_mut();
+    let mut err_blob: *mut c_void = null_mut();
+    // SAFETY: Invokes standard `D3DCompile` ABI from `d3dcompiler_47.dll`.
+    let hr: i32 = unsafe {
+        let compile_fn: Win32D3dCompileEntryPointFn = transmute(d3d_compile as *const c_void);
+        compile_fn(
+            HLSL_UI_SHADER.as_ptr().cast::<c_void>(),
+            HLSL_UI_SHADER.len(),
+            null(),
+            null(),
+            null(),
+            entry.as_ptr(),
+            target.as_ptr(),
+            0,
+            0,
+            &mut code_blob,
+            &mut err_blob,
+        )
+    };
+    win32_com_release(err_blob as usize);
+    if hr < 0 || code_blob.is_null() {
+        win32_com_release(code_blob as usize);
+        return None;
+    }
+    // SAFETY: `ID3DBlob::GetBufferPointer` is vtable slot 3 and `GetBufferSize` is slot 4.
+    let bytecode: Vec<u8> = unsafe {
+        let ptr_fn: Win32D3dBlobGetBufferPointerVtableFn =
+            transmute(win32_com_vtable_slot(code_blob, 3));
+        let len_fn: Win32D3dBlobGetBufferSizeVtableFn =
+            transmute(win32_com_vtable_slot(code_blob, 4));
+        let ptr: *const u8 = ptr_fn(code_blob).cast::<u8>();
+        let len: usize = len_fn(code_blob);
+        if ptr.is_null() || len == 0 {
+            Vec::new()
+        } else {
+            from_raw_parts(ptr, len).to_vec()
+        }
+    };
+    win32_com_release(code_blob as usize);
+    if bytecode.is_empty() {
+        None
+    } else {
+        Some(bytecode)
+    }
+}
+
+/// Creates a 2D D3D11 texture and matching `ID3D11ShaderResourceView` populated with initial `pixels`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `u32` - Texture width in texels.
+/// - `u32` - Texture height in texels.
+/// - `u32` - DXGI format (`DXGI_FORMAT_R8_UNORM` or `DXGI_FORMAT_R8G8B8A8_UNORM`).
+/// - `&[u8]` - Tightly packed initial texel payload.
+/// - `u32` - Row pitch in bytes.
+///
+/// # Returns
+///
+/// - `Option<(usize, usize)>` - `(texture, srv)` COM pointers stored as `usize`.
+unsafe fn win32_d3d11_create_texture_with_srv(
+    device: *mut c_void,
+    width: u32,
+    height: u32,
+    format: u32,
+    pixels: &[u8],
+    row_pitch: u32,
+) -> Option<(usize, usize)> {
+    let tex_desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
+        width: width.max(1),
+        height: height.max(1),
+        mip_levels: 1,
+        array_size: 1,
+        format,
+        sample_desc: DxgiSampleDesc {
+            count: 1,
+            quality: 0,
+        },
+        usage: D3D11_USAGE_DEFAULT,
+        bind_flags: D3D11_BIND_SHADER_RESOURCE,
+        cpu_access_flags: 0,
+        misc_flags: 0,
+    };
+    let init_data: D3d11SubresourceData = D3d11SubresourceData {
+        sys_mem: pixels.as_ptr().cast::<c_void>(),
+        sys_mem_pitch: row_pitch,
+        sys_mem_slice_pitch: 0,
+    };
+    let mut tex: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateTexture2D` occupies vtable slot 5.
+    let tex_hr: i32 = unsafe {
+        let create_tex: Win32D3d11CreateTexture2dVtableFn =
+            transmute(win32_com_vtable_slot(device, 5));
+        create_tex(device, &tex_desc, &init_data, &mut tex)
+    };
+    if tex_hr < 0 || tex.is_null() {
+        return None;
+    }
+    let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+        format,
+        view_dimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+        union_first: 0,
+        union_second: 1,
+        union_pad: [0; 2],
+    };
+    let mut srv: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateShaderResourceView` occupies vtable slot 7.
+    let srv_hr: i32 = unsafe {
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        create_srv(device, tex, &srv_desc, &mut srv)
+    };
+    if srv_hr < 0 || srv.is_null() {
+        win32_com_release(tex as usize);
+        return None;
+    }
+    Some((tex as usize, srv as usize))
+}
+
+/// Creates a render target view over swapchain backbuffer 0.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `ID3D11Device*`.
+/// - `*mut c_void` - Live `IDXGISwapChain1*`.
+///
+/// # Returns
+///
+/// - `Option<usize>` - `ID3D11RenderTargetView*` stored as `usize`.
+unsafe fn win32_d3d11_create_backbuffer_rtv(
+    device: *mut c_void,
+    swap_chain: *mut c_void,
+) -> Option<usize> {
+    let mut backbuffer: *mut c_void = null_mut();
+    // SAFETY: `IDXGISwapChain::GetBuffer` occupies vtable slot 9.
+    let buf_hr: i32 = unsafe {
+        let get_buf: Win32DxgiGetBufferVtableFn = transmute(win32_com_vtable_slot(swap_chain, 9));
+        get_buf(swap_chain, 0, &IID_ID3D11_TEXTURE2D, &mut backbuffer)
+    };
+    if buf_hr < 0 || backbuffer.is_null() {
+        return None;
+    }
+    let mut rtv: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateRenderTargetView` occupies vtable slot 9.
+    let rtv_hr: i32 = unsafe {
+        let create_rtv: Win32D3d11CreateRtvVtableFn = transmute(win32_com_vtable_slot(device, 9));
+        create_rtv(device, backbuffer, null(), &mut rtv)
+    };
+    win32_com_release(backbuffer as usize);
+    if rtv_hr < 0 || rtv.is_null() {
+        None
+    } else {
+        Some(rtv as usize)
+    }
+}
+
+/// Dynamically initializes a native D3D11 + DXGI 1.6 waitable swapchain and compiles the `HLSL_UI_SHADER` instanced uber-shader pipeline for `hwnd`.
+///
+/// # Arguments
+///
+/// - `usize` - Live Win32 `HWND`.
+/// - `u32` - Initial physical backbuffer width in pixels.
+/// - `u32` - Initial physical backbuffer height in pixels.
+/// - `Win32DxgiSwapChainConfig` - Probed DXGI waitable/tearing capability descriptor.
+///
+/// # Returns
+///
+/// - `Option<Win32D3d11SwapChain>` - Initialized native D3D11 presenter, or `None` when headless/unavailable.
+pub(crate) fn win32_d3d11_create_swapchain(
+    hwnd: usize,
+    width: u32,
+    height: u32,
+    dxgi_cfg: Win32DxgiSwapChainConfig,
+) -> Option<Win32D3d11SwapChain> {
+    if cfg!(target_arch = "x86") || hwnd == 0 || !dxgi_cfg.get_dxgi_available() {
+        return None;
+    }
+    let syms: &Win32D3d11Syms = win32_d3d11_syms();
+    if syms.get_create_dxgi_factory1() == 0
+        || syms.get_d3d11_create_device() == 0
+        || syms.get_d3d_compile() == 0
+    {
+        return None;
+    }
+    let w: u32 = width.max(1);
+    let h: u32 = height.max(1);
+    // SAFETY: All COM calls validate HRESULT and null pointers; intermediate handles are owned by `Win32D3d11SwapChain` whose `Drop` releases every acquired COM object.
+    unsafe {
+        let feature_levels: [u32; 1] = [D3D_FEATURE_LEVEL_11_0];
+        let mut device: *mut c_void = null_mut();
+        let mut context: *mut c_void = null_mut();
+        let mut chosen_level: u32 = 0;
+        let create_dev: Win32D3d11CreateDeviceEntryPointFn =
+            transmute(syms.get_d3d11_create_device() as *const c_void);
+        let dev_hr: i32 = create_dev(
+            null_mut(),
+            D3D_DRIVER_TYPE_HARDWARE,
+            0,
+            0,
+            feature_levels.as_ptr(),
+            1,
+            D3D11_SDK_VERSION,
+            &mut device,
+            &mut chosen_level,
+            &mut context,
+        );
+        if dev_hr < 0 || device.is_null() || context.is_null() {
+            win32_com_release(context as usize);
+            win32_com_release(device as usize);
+            return None;
+        }
+        let mut swapchain_state: Win32D3d11SwapChain = Win32D3d11SwapChain {
+            device: device as usize,
+            context: context as usize,
+            width: w,
+            height: h,
+            swap_chain_flags: dxgi_cfg.get_swap_chain_flags(),
+            present_flags: dxgi_cfg.get_present_flags(),
+            ..Win32D3d11SwapChain::default()
+        };
+        let mut factory2: *mut c_void = null_mut();
+        let create_factory: Win32CreateDxgiFactory1EntryPointFn =
+            transmute(syms.get_create_dxgi_factory1() as *const c_void);
+        let fac_hr: i32 = create_factory(&IID_IDXGI_FACTORY2, &mut factory2);
+        if fac_hr < 0 || factory2.is_null() {
+            return None;
+        }
+        let mut sc_flags: u32 = dxgi_cfg.get_swap_chain_flags();
+        let mut present_flags: u32 = dxgi_cfg.get_present_flags();
+        let mut desc: DxgiSwapChainDesc1 = DxgiSwapChainDesc1 {
+            width: w,
+            height: h,
+            format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            stereo: 0,
+            sample_desc: DxgiSampleDesc {
+                count: 1,
+                quality: 0,
+            },
+            buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            buffer_count: 2,
+            scaling: DXGI_SCALING_NONE,
+            swap_effect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            alpha_mode: DXGI_ALPHA_MODE_IGNORE,
+            flags: sc_flags,
+        };
+        let create_sc_for_hwnd: Win32DxgiCreateSwapChainForHwndVtableFn =
+            transmute(win32_com_vtable_slot(factory2, 15));
+        let mut swap_chain: *mut c_void = null_mut();
+        let mut sc_hr: i32 = create_sc_for_hwnd(
+            factory2,
+            device,
+            hwnd as isize,
+            &desc,
+            null(),
+            null_mut(),
+            &mut swap_chain,
+        );
+        if sc_hr < 0 {
+            sc_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+            present_flags = 0;
+            desc.flags = sc_flags;
+            sc_hr = create_sc_for_hwnd(
+                factory2,
+                device,
+                hwnd as isize,
+                &desc,
+                null(),
+                null_mut(),
+                &mut swap_chain,
+            );
+        }
+        win32_com_release(factory2 as usize);
+        if sc_hr < 0 || swap_chain.is_null() {
+            return None;
+        }
+        swapchain_state.set_swap_chain(swap_chain as usize);
+        swapchain_state.set_swap_chain_flags(sc_flags);
+        swapchain_state.set_present_flags(present_flags);
+        if let Some(sc2) = win32_com_query_interface(swap_chain, &IID_IDXGI_SWAP_CHAIN2) {
+            swapchain_state.set_swap_chain2(sc2 as usize);
+            let set_lat: Win32DxgiSetMaximumFrameLatencyVtableFn =
+                transmute(win32_com_vtable_slot(sc2, 31));
+            let _: i32 = set_lat(sc2, 1);
+            let get_waitable: Win32DxgiGetFrameLatencyWaitableVtableFn =
+                transmute(win32_com_vtable_slot(sc2, 33));
+            swapchain_state.set_waitable_handle(get_waitable(sc2));
+        }
+        let rtv: usize = win32_d3d11_create_backbuffer_rtv(device, swap_chain)?;
+        swapchain_state.set_rtv(rtv);
+        let vs_bytes: Vec<u8> = win32_compile_hlsl(
+            syms.get_d3d_compile(),
+            WIN32_HLSL_ENTRY_VS,
+            WIN32_HLSL_TARGET_VS,
+        )?;
+        let ps_bytes: Vec<u8> = win32_compile_hlsl(
+            syms.get_d3d_compile(),
+            WIN32_HLSL_ENTRY_PS,
+            WIN32_HLSL_TARGET_PS,
+        )?;
+        let mut vs: *mut c_void = null_mut();
+        let create_vs: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 12));
+        if create_vs(
+            device,
+            vs_bytes.as_ptr().cast::<c_void>(),
+            vs_bytes.len(),
+            null_mut(),
+            &mut vs,
+        ) < 0
+            || vs.is_null()
+        {
+            return None;
+        }
+        swapchain_state.set_vertex_shader(vs as usize);
+        let mut ps: *mut c_void = null_mut();
+        let create_ps: Win32D3d11CreateShaderVtableFn =
+            transmute(win32_com_vtable_slot(device, 15));
+        if create_ps(
+            device,
+            ps_bytes.as_ptr().cast::<c_void>(),
+            ps_bytes.len(),
+            null_mut(),
+            &mut ps,
+        ) < 0
+            || ps.is_null()
+        {
+            return None;
+        }
+        swapchain_state.set_pixel_shader(ps as usize);
+        let cb_desc: D3d11BufferDesc = D3d11BufferDesc {
+            byte_width: size_of::<D3d11LayerUniforms>() as u32,
+            usage: D3D11_USAGE_DEFAULT,
+            bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+            cpu_access_flags: 0,
+            misc_flags: 0,
+            structure_byte_stride: 0,
+        };
+        let mut cb: *mut c_void = null_mut();
+        let create_buf: Win32D3d11CreateBufferVtableFn =
+            transmute(win32_com_vtable_slot(device, 3));
+        if create_buf(device, &cb_desc, null(), &mut cb) < 0 || cb.is_null() {
+            return None;
+        }
+        swapchain_state.set_constant_buffer(cb as usize);
+        let mut blend_desc: D3d11BlendDesc = D3d11BlendDesc::default();
+        blend_desc.render_target[0] = D3d11RenderTargetBlendDesc {
+            blend_enable: 1,
+            src_blend: D3D11_BLEND_SRC_ALPHA,
+            dest_blend: D3D11_BLEND_INV_SRC_ALPHA,
+            blend_op: D3D11_BLEND_OP_ADD,
+            src_blend_alpha: D3D11_BLEND_ONE,
+            dest_blend_alpha: D3D11_BLEND_INV_SRC_ALPHA,
+            blend_op_alpha: D3D11_BLEND_OP_ADD,
+            render_target_write_mask: D3D11_COLOR_WRITE_ENABLE_ALL,
+        };
+        let mut blend_state: *mut c_void = null_mut();
+        let create_blend: Win32D3d11CreateBlendStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 20));
+        if create_blend(device, &blend_desc, &mut blend_state) < 0 || blend_state.is_null() {
+            return None;
+        }
+        swapchain_state.set_blend_state(blend_state as usize);
+        let raster_desc: D3d11RasterizerDesc = D3d11RasterizerDesc {
+            fill_mode: D3D11_FILL_SOLID,
+            cull_mode: D3D11_CULL_NONE,
+            front_counter_clockwise: 0,
+            depth_bias: 0,
+            depth_bias_clamp: 0.0,
+            slope_scaled_depth_bias: 0.0,
+            depth_clip_enable: 1,
+            scissor_enable: 1,
+            multisample_enable: 0,
+            antialiased_line_enable: 0,
+        };
+        let mut raster_state: *mut c_void = null_mut();
+        let create_raster: Win32D3d11CreateRasterizerStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 22));
+        if create_raster(device, &raster_desc, &mut raster_state) < 0 || raster_state.is_null() {
+            return None;
+        }
+        swapchain_state.set_rasterizer_state(raster_state as usize);
+        let sampler_desc: D3d11SamplerDesc = D3d11SamplerDesc {
+            filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+            address_u: D3D11_TEXTURE_ADDRESS_CLAMP,
+            address_v: D3D11_TEXTURE_ADDRESS_CLAMP,
+            address_w: D3D11_TEXTURE_ADDRESS_CLAMP,
+            mip_lod_bias: 0.0,
+            max_anisotropy: 1,
+            comparison_func: D3D11_COMPARISON_NEVER,
+            border_color: [0.0; 4],
+            min_lod: 0.0,
+            max_lod: 0.0,
+        };
+        let mut sampler_state: *mut c_void = null_mut();
+        let create_sampler: Win32D3d11CreateSamplerStateVtableFn =
+            transmute(win32_com_vtable_slot(device, 23));
+        if create_sampler(device, &sampler_desc, &mut sampler_state) < 0 || sampler_state.is_null()
+        {
+            return None;
+        }
+        swapchain_state.set_sampler_state(sampler_state as usize);
+        let one_r8: [u8; 1] = [255];
+        let one_rgba: [u8; 4] = [255, 255, 255, 255];
+        let (gr8_t, gr8_s): (usize, usize) =
+            win32_d3d11_create_texture_with_srv(device, 1, 1, DXGI_FORMAT_R8_UNORM, &one_r8, 1)?;
+        swapchain_state.set_glyph_r8_tex(gr8_t);
+        swapchain_state.set_glyph_r8_srv(gr8_s);
+        swapchain_state.set_glyph_r8_w(1);
+        swapchain_state.set_glyph_r8_h(1);
+        let (grgba_t, grgba_s): (usize, usize) = win32_d3d11_create_texture_with_srv(
+            device,
+            1,
+            1,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            &one_rgba,
+            4,
+        )?;
+        swapchain_state.set_glyph_rgba8_tex(grgba_t);
+        swapchain_state.set_glyph_rgba8_srv(grgba_s);
+        let (img_t, img_s): (usize, usize) = win32_d3d11_create_texture_with_srv(
+            device,
+            1,
+            1,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            &one_rgba,
+            4,
+        )?;
+        swapchain_state.set_image_tex(img_t);
+        swapchain_state.set_image_srv(img_s);
+        swapchain_state.set_image_w(1);
+        swapchain_state.set_image_h(1);
+        let (ext_t, ext_s): (usize, usize) = win32_d3d11_create_texture_with_srv(
+            device,
+            1,
+            1,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            &one_rgba,
+            4,
+        )?;
+        swapchain_state.set_external_tex(ext_t);
+        swapchain_state.set_external_srv(ext_s);
+        Some(swapchain_state)
+    }
+}
+
+/// Ensures `swapchain`'s structured instance buffer holds at least `needed` 64-byte `GpuPrimitiveInstance` elements.
+///
+/// # Arguments
+///
+/// - `&mut Win32D3d11SwapChain` - Active D3D11 swapchain presenter.
+/// - `usize` - Minimum required `GpuPrimitiveInstance` count.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the structured buffer and SRV are ready.
+unsafe fn win32_d3d11_ensure_instance_buffer(
+    swapchain: &mut Win32D3d11SwapChain,
+    needed: usize,
+) -> bool {
+    if needed <= swapchain.get_instance_capacity()
+        && swapchain.get_instance_buffer() != 0
+        && swapchain.get_instance_srv() != 0
+    {
+        return true;
+    }
+    let cap: usize = needed.max(256).next_power_of_two();
+    let device: *mut c_void = swapchain.get_device() as *mut c_void;
+    let desc: D3d11BufferDesc = D3d11BufferDesc {
+        byte_width: (cap.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES)) as u32,
+        usage: D3D11_USAGE_DYNAMIC,
+        bind_flags: D3D11_BIND_SHADER_RESOURCE,
+        cpu_access_flags: D3D11_CPU_ACCESS_WRITE,
+        misc_flags: D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
+        structure_byte_stride: GPU_PRIMITIVE_INSTANCE_BYTES as u32,
+    };
+    let mut buf: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateBuffer` occupies vtable slot 3.
+    let buf_hr: i32 = unsafe {
+        let create_buf: Win32D3d11CreateBufferVtableFn =
+            transmute(win32_com_vtable_slot(device, 3));
+        create_buf(device, &desc, null(), &mut buf)
+    };
+    if buf_hr < 0 || buf.is_null() {
+        return false;
+    }
+    let srv_desc: D3d11SrvDesc = D3d11SrvDesc {
+        format: DXGI_FORMAT_UNKNOWN,
+        view_dimension: D3D11_SRV_DIMENSION_BUFFER,
+        union_first: 0,
+        union_second: cap as u32,
+        union_pad: [0; 2],
+    };
+    let mut srv: *mut c_void = null_mut();
+    // SAFETY: `ID3D11Device::CreateShaderResourceView` occupies vtable slot 7.
+    let srv_hr: i32 = unsafe {
+        let create_srv: Win32D3d11CreateSrvVtableFn = transmute(win32_com_vtable_slot(device, 7));
+        create_srv(device, buf, &srv_desc, &mut srv)
+    };
+    if srv_hr < 0 || srv.is_null() {
+        win32_com_release(buf as usize);
+        return false;
+    }
+    win32_com_release(swapchain.get_instance_srv());
+    win32_com_release(swapchain.get_instance_buffer());
+    swapchain.set_instance_buffer(buf as usize);
+    swapchain.set_instance_srv(srv as usize);
+    swapchain.set_instance_capacity(cap);
+    true
+}
+
+/// Uploads and renders a `DirectGpuFrameBatch` directly on D3D11 via `DrawInstanced(6, count, 0, base)` and presents via DXGI 1.6.
+///
+/// # Arguments
+///
+/// - `&mut Win32D3d11SwapChain` - Active D3D11 + DXGI 1.6 swapchain presenter.
+/// - `&DirectGpuFrameBatch` - Compiled 64-byte `GpuPrimitiveInstance` batch and optional atlas updates.
+///
+/// # Returns
+///
+/// - `Result<(u64, u32), PlatformError>` - `(sync_qpc_time, present_count)` from `IDXGISwapChain::GetFrameStatistics`.
+pub(crate) fn win32_d3d11_present_batch(
+    swapchain: &mut Win32D3d11SwapChain,
+    batch: &DirectGpuFrameBatch,
+) -> Result<(u64, u32), PlatformError> {
+    let device: *mut c_void = swapchain.get_device() as *mut c_void;
+    let context: *mut c_void = swapchain.get_context() as *mut c_void;
+    let sc: *mut c_void = swapchain.get_swap_chain() as *mut c_void;
+    if device.is_null() || context.is_null() || sc.is_null() {
+        return Err(PlatformError::SurfaceError(
+            ERR_WIN32_D3D11_PRESENT.to_string(),
+        ));
+    }
+    let vw: u32 = batch.get_viewport_width().max(1);
+    let vh: u32 = batch.get_viewport_height().max(1);
+    // SAFETY: All COM vtable slots follow the canonical D3D11 / DXGI 1.6 Windows SDK ABI.
+    unsafe {
+        if vw != swapchain.get_width() || vh != swapchain.get_height() {
+            let null_rtv: [*mut c_void; 1] = [null_mut()];
+            let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+                transmute(win32_com_vtable_slot(context, 33));
+            om_set_rt(context, 1, null_rtv.as_ptr(), null_mut());
+            win32_com_release(swapchain.get_rtv());
+            swapchain.set_rtv(0);
+            let resize_fn: Win32DxgiResizeBuffersVtableFn =
+                transmute(win32_com_vtable_slot(sc, 13));
+            let rz_hr: i32 = resize_fn(
+                sc,
+                0,
+                vw,
+                vh,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                swapchain.get_swap_chain_flags(),
+            );
+            if rz_hr < 0 {
+                return Err(PlatformError::SurfaceError(
+                    ERR_WIN32_D3D11_PRESENT.to_string(),
+                ));
+            }
+            let new_rtv: usize = win32_d3d11_create_backbuffer_rtv(device, sc)
+                .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            swapchain.set_rtv(new_rtv);
+            swapchain.set_width(vw);
+            swapchain.set_height(vh);
+        }
+        let update_subresource: Win32D3d11UpdateSubresourceVtableFn =
+            transmute(win32_com_vtable_slot(context, 48));
+        if let Some(glyph_atlas) = batch.glyph_r8_atlas_ref()
+            && glyph_atlas.get_width() > 0
+            && glyph_atlas.get_height() > 0
+            && glyph_atlas.get_revision() != swapchain.get_glyph_r8_rev()
+        {
+            let gw: u32 = glyph_atlas.get_width();
+            let gh: u32 = glyph_atlas.get_height();
+            if gw == swapchain.get_glyph_r8_w() && gh == swapchain.get_glyph_r8_h() {
+                update_subresource(
+                    context,
+                    swapchain.get_glyph_r8_tex() as *mut c_void,
+                    0,
+                    null(),
+                    glyph_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                    gw,
+                    0,
+                );
+            } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
+                device,
+                gw,
+                gh,
+                DXGI_FORMAT_R8_UNORM,
+                glyph_atlas.get_pixels().as_slice(),
+                gw,
+            ) {
+                win32_com_release(swapchain.get_glyph_r8_srv());
+                win32_com_release(swapchain.get_glyph_r8_tex());
+                swapchain.set_glyph_r8_tex(tex);
+                swapchain.set_glyph_r8_srv(srv);
+                swapchain.set_glyph_r8_w(gw);
+                swapchain.set_glyph_r8_h(gh);
+            }
+            swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
+        }
+        if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
+            && img_atlas.get_width() > 0
+            && img_atlas.get_height() > 0
+            && img_atlas.get_revision() != swapchain.get_image_rev()
+        {
+            let iw: u32 = img_atlas.get_width();
+            let ih: u32 = img_atlas.get_height();
+            let pitch: u32 = iw.saturating_mul(4);
+            if iw == swapchain.get_image_w() && ih == swapchain.get_image_h() {
+                update_subresource(
+                    context,
+                    swapchain.get_image_tex() as *mut c_void,
+                    0,
+                    null(),
+                    img_atlas.get_pixels().as_ptr().cast::<c_void>(),
+                    pitch,
+                    0,
+                );
+            } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
+                device,
+                iw,
+                ih,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                img_atlas.get_pixels().as_slice(),
+                pitch,
+            ) {
+                win32_com_release(swapchain.get_image_srv());
+                win32_com_release(swapchain.get_image_tex());
+                swapchain.set_image_tex(tex);
+                swapchain.set_image_srv(srv);
+                swapchain.set_image_w(iw);
+                swapchain.set_image_h(ih);
+            }
+            swapchain.set_image_rev(img_atlas.get_revision());
+        }
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
+        let prim_count: usize = prims.len();
+        if prim_count > 0 && win32_d3d11_ensure_instance_buffer(swapchain, prim_count) {
+            let mut mapped: D3d11MappedSubresource = D3d11MappedSubresource {
+                data: null_mut(),
+                row_pitch: 0,
+                depth_pitch: 0,
+            };
+            let map_fn: Win32D3d11ContextMapVtableFn =
+                transmute(win32_com_vtable_slot(context, 14));
+            if map_fn(
+                context,
+                swapchain.get_instance_buffer() as *mut c_void,
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                &mut mapped,
+            ) >= 0
+                && !mapped.data.is_null()
+            {
+                let byte_len: usize = prim_count.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+                let src_bytes: &[u8] = from_raw_parts(prims.as_ptr().cast::<u8>(), byte_len);
+                let dst_bytes: &mut [u8] = from_raw_parts_mut(mapped.data.cast::<u8>(), byte_len);
+                dst_bytes.copy_from_slice(src_bytes);
+                let unmap_fn: Win32D3d11ContextUnmapResourceVtableFn =
+                    transmute(win32_com_vtable_slot(context, 15));
+                unmap_fn(context, swapchain.get_instance_buffer() as *mut c_void, 0);
+            }
+        }
+        let rtv_ptr: *mut c_void = swapchain.get_rtv() as *mut c_void;
+        let rtvs: [*mut c_void; 1] = [rtv_ptr];
+        let om_set_rt: Win32D3d11OmSetRenderTargetsVtableFn =
+            transmute(win32_com_vtable_slot(context, 33));
+        om_set_rt(context, 1, rtvs.as_ptr(), null_mut());
+        let clear_color: [f32; 4] = batch.get_clear_rgba();
+        let clear_rtv: Win32D3d11ClearRenderTargetViewVtableFn =
+            transmute(win32_com_vtable_slot(context, 50));
+        clear_rtv(context, rtv_ptr, &clear_color);
+        if prim_count > 0 && swapchain.get_instance_srv() != 0 {
+            let vp: D3d11Viewport = D3d11Viewport {
+                top_left_x: 0.0,
+                top_left_y: 0.0,
+                width: vw as f32,
+                height: vh as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            let rs_set_vp: Win32D3d11RsSetViewportsVtableFn =
+                transmute(win32_com_vtable_slot(context, 44));
+            rs_set_vp(context, 1, &vp);
+            let rs_set_state: Win32D3d11RsSetRasterizerStateVtableFn =
+                transmute(win32_com_vtable_slot(context, 43));
+            rs_set_state(context, swapchain.get_rasterizer_state() as *mut c_void);
+            let blend_factor: [f32; 4] = [0.0; 4];
+            let om_set_blend: Win32D3d11OmSetBlendStateVtableFn =
+                transmute(win32_com_vtable_slot(context, 35));
+            om_set_blend(
+                context,
+                swapchain.get_blend_state() as *mut c_void,
+                &blend_factor,
+                u32::MAX,
+            );
+            let ia_set_topo: Win32D3d11IaSetPrimitiveTopologyVtableFn =
+                transmute(win32_com_vtable_slot(context, 24));
+            ia_set_topo(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            let vs_set_shader: Win32D3d11SetStageShaderVtableFn =
+                transmute(win32_com_vtable_slot(context, 11));
+            vs_set_shader(
+                context,
+                swapchain.get_vertex_shader() as *mut c_void,
+                null(),
+                0,
+            );
+            let ps_set_shader: Win32D3d11SetStageShaderVtableFn =
+                transmute(win32_com_vtable_slot(context, 9));
+            ps_set_shader(
+                context,
+                swapchain.get_pixel_shader() as *mut c_void,
+                null(),
+                0,
+            );
+            let cbs: [*mut c_void; 1] = [swapchain.get_constant_buffer() as *mut c_void];
+            let vs_set_cb: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 7));
+            vs_set_cb(context, 0, 1, cbs.as_ptr());
+            let vs_srvs: [*mut c_void; 1] = [swapchain.get_instance_srv() as *mut c_void];
+            let vs_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 25));
+            vs_set_srvs(context, 0, 1, vs_srvs.as_ptr());
+            let ps_srvs: [*mut c_void; 4] = [
+                swapchain.get_glyph_r8_srv() as *mut c_void,
+                swapchain.get_glyph_rgba8_srv() as *mut c_void,
+                swapchain.get_image_srv() as *mut c_void,
+                swapchain.get_external_srv() as *mut c_void,
+            ];
+            let ps_set_srvs: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 8));
+            ps_set_srvs(context, 1, 4, ps_srvs.as_ptr());
+            let samplers: [*mut c_void; 1] = [swapchain.get_sampler_state() as *mut c_void];
+            let ps_set_samplers: Win32D3d11SetStageBindingsVtableFn =
+                transmute(win32_com_vtable_slot(context, 10));
+            ps_set_samplers(context, 0, 1, samplers.as_ptr());
+            let rs_set_scissor: Win32D3d11RsSetScissorRectsVtableFn =
+                transmute(win32_com_vtable_slot(context, 45));
+            let draw_instanced: Win32D3d11ContextDrawInstancedVtableFn =
+                transmute(win32_com_vtable_slot(context, 21));
+            for range in batch.get_draw_ranges().iter() {
+                let base: u32 = range.get_base_instance();
+                let count: u32 = range.get_instance_count();
+                if count == 0 || (base as usize) >= prim_count {
+                    continue;
+                }
+                let draw_count: u32 = count.min((prim_count as u32).saturating_sub(base));
+                let uniforms: D3d11LayerUniforms = D3d11LayerUniforms {
+                    viewport_size: [vw as f32, vh as f32],
+                    scroll_offset: [range.get_scroll_x(), range.get_scroll_y()],
+                };
+                update_subresource(
+                    context,
+                    swapchain.get_constant_buffer() as *mut c_void,
+                    0,
+                    null(),
+                    (&uniforms as *const D3d11LayerUniforms).cast::<c_void>(),
+                    0,
+                    0,
+                );
+                let sx: i32 = range.get_scissor_x().min(vw) as i32;
+                let sy: i32 = range.get_scissor_y().min(vh) as i32;
+                let sr: i32 = range
+                    .get_scissor_x()
+                    .saturating_add(range.get_scissor_w())
+                    .min(vw) as i32;
+                let sb: i32 = range
+                    .get_scissor_y()
+                    .saturating_add(range.get_scissor_h())
+                    .min(vh) as i32;
+                let scissor: Win32Rect = Win32Rect {
+                    left: sx,
+                    top: sy,
+                    right: sr.max(sx),
+                    bottom: sb.max(sy),
+                };
+                rs_set_scissor(context, 1, &scissor);
+                draw_instanced(context, 6, draw_count, 0, base);
+            }
+        }
+        let present_fn: Win32DxgiSwapChainPresentVtableFn = transmute(win32_com_vtable_slot(sc, 8));
+        let pres_hr: i32 = present_fn(sc, 1, 0);
+        if pres_hr < 0 {
+            return Err(PlatformError::SurfaceError(
+                ERR_WIN32_D3D11_PRESENT.to_string(),
+            ));
+        }
+        let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
+        let get_stats: Win32DxgiGetFrameStatisticsVtableFn =
+            transmute(win32_com_vtable_slot(sc, 16));
+        if get_stats(sc, &mut stats) >= 0 {
+            Ok((stats.sync_qpc_time.max(0) as u64, stats.present_count))
+        } else {
+            Ok((0, 0))
+        }
     }
 }
 
@@ -1212,7 +2306,7 @@ pub(crate) fn win32_pump_messages(
                 events.push(WindowEvent::CloseRequested(wid));
             }
             Win32EventPayload::Resized(phys_w, phys_h, new_scale) => {
-                let source_val: f32 = new_scale.clamp(1.0, 4.0);
+                let source_val: f32 = clamp_viewport_scale(new_scale);
                 let exact_lw: f32 = ((phys_w as f32) / source_val).max(1.0);
                 let exact_lh: f32 = ((phys_h as f32) / source_val).max(1.0);
                 let log_w: u32 = exact_lw.round().max(1.0) as u32;

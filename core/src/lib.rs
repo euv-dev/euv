@@ -11,9 +11,11 @@ mod font;
 mod game;
 mod layout;
 mod media;
+mod parallel;
 mod platform;
 mod reactive;
 mod render;
+mod runtime;
 mod scene;
 mod style;
 mod system;
@@ -24,10 +26,27 @@ mod window;
 mod tests;
 
 pub use {
-    app::*, dynamic::*, font::*, game::*, layout::*, media::*, platform::*, reactive::*, render::*,
-    scene::*, style::*, system::*, window::*,
+    app::*, dynamic::*, font::*, game::*, layout::*, media::*, parallel::*, platform::*,
+    reactive::*, render::*, runtime::*, scene::*, style::*, system::*, window::*,
 };
 
+#[cfg(target_arch = "aarch64")]
+use std::arch::aarch64::{
+    float32x4_t, uint32x4_t, vaddq_f32, vaddvq_f32, vaddvq_u32, vandq_u32, vcgeq_f32, vcleq_f32,
+    vdupq_n_f32, vld1q_f32, vld1q_u32, vmlaq_f32, vorrq_u32, vst1q_f32,
+};
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use std::arch::wasm32::{
+    f32x4, f32x4_add, f32x4_extract_lane, f32x4_ge, f32x4_le, f32x4_mul, f32x4_splat, i8x16,
+    i32x4_bitmask, u8x16_narrow_i16x8, u8x16_splat, u8x16_sub, u8x16_swizzle, u16x8_add,
+    u16x8_extend_high_u8x16, u16x8_extend_low_u8x16, u16x8_mul, u16x8_shr, u16x8_splat,
+    u32x4_splat, v128, v128_load, v128_or, v128_store,
+};
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::{
+    __m128, _mm_add_ps, _mm_cmpge_ps, _mm_cmple_ps, _mm_loadu_ps, _mm_movemask_ps, _mm_mul_ps,
+    _mm_or_ps, _mm_set1_ps, _mm_storeu_ps,
+};
 #[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::CStr;
 #[cfg(all(unix, not(target_os = "watchos")))]
@@ -38,8 +57,6 @@ use std::ffi::c_char;
 use std::ffi::c_void;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
-#[cfg(unix)]
-use std::mem::zeroed;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
@@ -48,23 +65,10 @@ use std::ptr::copy_nonoverlapping;
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, Mutex, MutexGuard};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    any::Any,
-    env, fs,
-    hint::spin_loop,
-    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
-    slice::from_raw_parts,
-    str::Lines,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
-    time::{Duration, Instant},
-};
-use std::{
-    any::TypeId,
+    any::{Any, TypeId},
     borrow::Cow,
-    cell::{Cell, Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut, UnsafeCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     error::Error,
     f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, SQRT_2, TAU},
@@ -73,14 +77,28 @@ use std::{
     marker::PhantomData,
     mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     ptr::{drop_in_place, null_mut},
     rc::Rc,
-    slice::from_raw_parts_mut,
+    slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    env, fs,
+    hint::spin_loop,
+    io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write, stderr, stdout},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    str::Lines,
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    thread::{Builder, JoinHandle, available_parallelism, current, sleep},
+    time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{mem::zeroed, sync::atomic::AtomicI32};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{net::TcpListener, thread::spawn};
 
@@ -100,6 +118,7 @@ use {
     web_sys::{
         CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,
         HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
-        WebGl2RenderingContext, WebGlProgram, WebGlShader, WebGlUniformLocation, Window, window,
+        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
+        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
 };

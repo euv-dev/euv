@@ -1,4 +1,5 @@
 mod audio;
+mod audio_output;
 mod camera;
 mod clock;
 mod ecs;
@@ -14,8 +15,8 @@ mod tilemap;
 mod viewport;
 
 pub use {
-    audio::*, camera::*, clock::*, ecs::*, engine3d::*, fluid::*, input::*, pacing::*,
-    particles::*, physics::*, snapshot::*, surface::*, tilemap::*, viewport::*,
+    audio::*, audio_output::*, camera::*, clock::*, ecs::*, engine3d::*, fluid::*, input::*,
+    pacing::*, particles::*, physics::*, snapshot::*, surface::*, tilemap::*, viewport::*,
 };
 
 use super::*;

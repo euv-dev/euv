@@ -813,6 +813,7 @@ public final class EuvActivity extends Activity {
         private int surfaceH = 0;
         private long lastNanos = 0;
         private boolean running = false;
+        private boolean choreographerArmed = false;
         private boolean pendingForcePresent = false;
         private long submitRetries = 0;
         private boolean imeWasVisible = false;
@@ -825,9 +826,9 @@ public final class EuvActivity extends Activity {
         private final Choreographer.FrameCallback renderFrameCallback = new Choreographer.FrameCallback() {
             @Override
             public void doFrame(long frameTimeNanos) {
+                choreographerArmed = false;
                 if (!running || destroyed) return;
                 long gen = activeLoopGen;
-                Choreographer.getInstance().postFrameCallback(this);
                 float hz = targetFps > 24.0f ? targetFps : 60.0f;
                 float rawDt = (lastNanos > 0)
                     ? ((frameTimeNanos - lastNanos) / 1_000_000_000.0f)
@@ -838,7 +839,22 @@ public final class EuvActivity extends Activity {
                 if (!running || destroyed || activeLoopGen != gen) return;
                 boolean forceNow = pendingForcePresent;
                 pendingForcePresent = false;
-                stepAndPresentOnRenderThread(dt, forceNow, frameTimeNanos);
+                int presented = stepAndPresentOnRenderThread(dt, forceNow, frameTimeNanos);
+                if (!running || destroyed || activeLoopGen != gen) return;
+                boolean moreMoves;
+                synchronized (moveLock) {
+                    moreMoves = hasPendingMove;
+                }
+                boolean needsNext = (presented != 0)
+                    || pendingForcePresent
+                    || moreMoves
+                    || (handle != 0 && EuvNativeBridge.nativeNeedsFrame(handle) != 0);
+                if (needsNext) {
+                    choreographerArmed = true;
+                    Choreographer.getInstance().postFrameCallback(this);
+                } else {
+                    lastNanos = 0;
+                }
             }
         };
 
@@ -846,8 +862,14 @@ public final class EuvActivity extends Activity {
             if (forcePresent) {
                 pendingForcePresent = true;
             }
-            if (activityResumed && surfaceReady && !running && !destroyed) {
-                startLoopOnRenderThread();
+            if (activityResumed && surfaceReady && !destroyed) {
+                if (!running) {
+                    startLoopOnRenderThread();
+                } else if (!choreographerArmed) {
+                    choreographerArmed = true;
+                    lastNanos = 0;
+                    Choreographer.getInstance().postFrameCallback(renderFrameCallback);
+                }
             }
         }
 
@@ -1404,6 +1426,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeFocusChanged(handle, focused ? 1 : 0);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -1412,6 +1435,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeThemeChanged(handle, isDark ? 1 : 0);
+                    scheduleNextFrameOnRenderThread(true);
                 }
             });
         }
@@ -1420,6 +1444,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeMemoryWarning(handle, level);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -1428,6 +1453,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeLowPowerChanged(handle, enabled ? 1 : 0);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -1438,6 +1464,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeLocaleChanged(handle, utf8);
+                    scheduleNextFrameOnRenderThread(true);
                 }
             });
         }
@@ -1448,6 +1475,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeDeepLink(handle, utf8);
+                    scheduleNextFrameOnRenderThread(true);
                 }
             });
         }
@@ -1456,6 +1484,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeClipboardChanged(handle);
+                    scheduleNextFrameOnRenderThread(false);
                 }
             });
         }
@@ -1478,6 +1507,9 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (handle != 0) {
                     EuvNativeBridge.nativeDeviceMotion(handle, gx, gy, gz, lx, ly, lz, wx, wy, wz, pitch, roll, yaw, timestampNs);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
                 }
             });
         }
@@ -1486,6 +1518,7 @@ public final class EuvActivity extends Activity {
             if (destroyed) return;
             activeLoopGen += 1L;
             running = true;
+            choreographerArmed = true;
             lastNanos = 0;
             Choreographer ch = Choreographer.getInstance();
             ch.removeFrameCallback(renderFrameCallback);
@@ -1495,6 +1528,7 @@ public final class EuvActivity extends Activity {
         private void stopLoopOnRenderThread() {
             activeLoopGen += 1L;
             running = false;
+            choreographerArmed = false;
             Choreographer.getInstance().removeFrameCallback(renderFrameCallback);
         }
 
@@ -1608,12 +1642,12 @@ public final class EuvActivity extends Activity {
             EuvNativeBridge.nativeFlushTouchBatch(handle, touchRingFlush, count, mask);
         }
 
-        private void stepAndPresentOnRenderThread(float dt, boolean force) {
-            stepAndPresentOnRenderThread(dt, force, System.nanoTime());
+        private int stepAndPresentOnRenderThread(float dt, boolean force) {
+            return stepAndPresentOnRenderThread(dt, force, System.nanoTime());
         }
 
-        private void stepAndPresentOnRenderThread(float dt, boolean force, long choreographerFrameTimeNanos) {
-            if (handle == 0 || !surfaceReady) return;
+        private int stepAndPresentOnRenderThread(float dt, boolean force, long choreographerFrameTimeNanos) {
+            if (handle == 0 || !surfaceReady) return 0;
             long t0 = System.nanoTime();
             int presented = EuvNativeBridge.nativeStepSurfaceWithTimestamp(handle, dt, force ? 1 : 0, choreographerFrameTimeNanos);
             if (presented < 0) {
@@ -1622,7 +1656,7 @@ public final class EuvActivity extends Activity {
                 if (submitRetries <= 5 || submitRetries % 60 == 0) {
                     Log.w("euv-fps", "android surface submit failed; retrying pending frame on next VSync (retries=" + submitRetries + ")");
                 }
-                return;
+                return -1;
             }
             if (presented > 0) {
                 if (!firstPresentNotified) {
@@ -1671,6 +1705,7 @@ public final class EuvActivity extends Activity {
                     maxRenderMs = 0.0;
                 }
             }
+            return presented;
         }
 
         @Override

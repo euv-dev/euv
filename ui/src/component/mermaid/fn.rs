@@ -398,7 +398,8 @@ pub(crate) fn scale_mermaid_display_list(commands: &mut [DrawCommand], origin: P
                 *p2 = scale_point_about(*p2, origin, zoom);
             }
             DrawCommand::Image { rect, radius, .. }
-            | DrawCommand::SharedImage { rect, radius, .. } => {
+            | DrawCommand::SharedImage { rect, radius, .. }
+            | DrawCommand::ExternalSurface { rect, radius, .. } => {
                 *rect = scale_rect_about(*rect, origin, zoom);
                 *radius = scale_corner_radius(*radius, zoom);
             }

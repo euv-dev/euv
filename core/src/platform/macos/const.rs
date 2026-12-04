@@ -118,6 +118,12 @@ pub(crate) const OBJC_SEL_NAME: &str = "name\0";
 /// Objective-C selector for `UTF8String`.
 pub(crate) const OBJC_SEL_UTF8_STRING: &str = "UTF8String\0";
 
+/// Objective-C selector for `setContentsGravity:` on `CALayer`.
+pub(crate) const OBJC_SEL_SET_CONTENTS_GRAVITY: &str = "setContentsGravity:\0";
+
+/// CoreAnimation `kCAGravityTopLeft` gravity value preventing transient resize frame stretching.
+pub(crate) const CA_GRAVITY_TOP_LEFT: &str = "topLeft";
+
 /// Objective-C selector for `alloc`.
 pub(crate) const OBJC_SEL_ALLOC: &str = "alloc\0";
 

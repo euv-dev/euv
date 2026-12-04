@@ -19,6 +19,8 @@ pub enum PrimKind {
     VectorShape = 6,
     /// Shared-device external GPU surface (3D game render target or hardware video texture).
     ExternalGpuSurface = 7,
+    /// Dual-Kawase GPU frosted-glass backdrop blur composite quad.
+    BackdropBlur = 8,
 }
 
 /// Analytic vector shape sub-kind encoded in `GpuPrimitiveInstance::kind_flags` bits `[4..6]` for `PrimKind::VectorShape`.
@@ -56,4 +58,6 @@ pub enum GpuPrimitiveKind {
     Triangle = 7,
     /// Backdrop blur sampling region quad.
     BackdropBlur = 8,
+    /// External GPU render-target surface (3D or fluid shader pass).
+    ExternalSurface = 9,
 }

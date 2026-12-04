@@ -11,3 +11,10 @@ pub(crate) static MACOS_PRIMARY_CONTENT_VIEW: AtomicPtr<c_void> = AtomicPtr::new
 
 /// Retained `WKWebView*` instance currently attached to `MACOS_PRIMARY_CONTENT_VIEW`, or null when closed.
 pub(crate) static MACOS_ACTIVE_WEBVIEW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+/// Synchronized `CVDisplayLink` -> `CFRunLoopSource` wake bridge shared between CoreVideo and the main thread.
+pub(crate) static MACOS_VSYNC_BRIDGE: Mutex<MacOsVsyncBridge> = Mutex::new(MacOsVsyncBridge {
+    source_addr: 0,
+    run_loop_addr: 0,
+    active: false,
+});

@@ -72,6 +72,31 @@ pub struct LayoutEngine {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_split_stats: SplitCacheStats,
+    /// Boxed dense `Send + Sync` layout SoA mirror and level-contiguous BFS topology shared by CPU parallel and GPU compute solvers.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) layout_soa: Box<SceneLayoutSoa>,
+    /// Lazily boxed lock-free parallel CPU dirty-subtree layout solver backed by `EngineWorkerPool` and SIMD micro-kernels.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) parallel_solver: Option<Box<ParallelLayoutSolver>>,
+    /// Disables automatic parallel dispatch inside `compute` when `true` (default `false` enables parallel dispatch above thresholds).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) parallel_disabled: bool,
+    /// `SceneTree::topology_revision` observed during the previous layout pass.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_topology_revision: u64,
+    /// Live reachable node count observed during the previous layout pass.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_live_node_count: usize,
 }
 
 /// Pre-layout geometry snapshot used for surgical partial-layout damage diffing.

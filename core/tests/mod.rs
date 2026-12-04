@@ -1,15 +1,23 @@
 mod app;
+mod blender_assets;
+mod blender_runtime;
 mod dynamic;
 mod fluid;
 mod font;
 mod game;
+mod gpu_compute_render;
+mod hidpi_lossless;
 mod layout;
 mod media;
+mod parallel_layout;
+mod perf_platforms;
+mod perf_ui_tui;
 mod platform;
 mod platform_bridge;
 mod reactive;
 mod reactive_coherency;
 mod render;
+mod runtime_prod;
 mod scroll_chain;
 mod system;
 mod terminal;
@@ -19,7 +27,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     f32::consts::FRAC_1_SQRT_2,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, panic_any},
     rc::Rc,
     thread,
 };

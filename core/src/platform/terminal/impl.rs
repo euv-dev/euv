@@ -666,6 +666,10 @@ impl TerminalPlatform {
             TERMINAL_DEFAULT_CELL_WIDTH,
             TERMINAL_DEFAULT_CELL_HEIGHT,
         );
+        let mut renderer: TerminalRenderer = TerminalRenderer::new();
+        renderer.set_sync_output_mode(
+            resolved == TerminalHostMode::InteractiveTui && probe.allows_ansi(),
+        );
         Self {
             requested_mode: mode,
             resolved_mode: resolved,
@@ -690,6 +694,10 @@ impl TerminalPlatform {
             #[cfg(not(target_arch = "wasm32"))]
             last_input_at: None,
             cli_batch_limit_bytes: TERMINAL_CLI_DEFAULT_BATCH_LIMIT,
+            renderer,
+            capture_last_frame: false,
+            wait_calls: 0,
+            stdout_flush_calls: 0,
             last_telemetry: TerminalNonGpuTelemetry {
                 mode: if resolved == TerminalHostMode::InteractiveTui {
                     TerminalRenderMode::InteractiveTui
@@ -868,6 +876,151 @@ impl TerminalPlatform {
             let _: bool = terminal_write_os_stream(TerminalStreamKind::Stderr, text.as_bytes())?;
         }
         Ok(())
+    }
+
+    /// Projects `tree` through the persistent double-buffered `TerminalRenderer` using DEC Mode 2026 differential cell-diffing and flushes changed bytes to `stdout` in a single buffered write (`0` bytes when unchanged).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    /// - `WindowId` - Target terminal window handle.
+    /// - `&SceneTree` - Retained UI scene tree to present.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<TerminalDiffStats, PlatformError>` - Cell-diff telemetry (`is_idle == true` and `output_bytes == 0` when unchanged).
+    pub fn present_scene_tree(
+        &mut self,
+        id: WindowId,
+        tree: &SceneTree,
+    ) -> Result<TerminalDiffStats, PlatformError> {
+        let mode: TerminalRenderMode = self.render_mode();
+        if self.get_broken_pipe() {
+            return Err(PlatformError::SurfaceError(
+                ERR_TERMINAL_BROKEN_PIPE.to_string(),
+            ));
+        }
+        let (cols, rows): (u16, u16) = self
+            .get_windows()
+            .get(&id)
+            .map(|rec: &TerminalWindowRecord| {
+                let metrics: TerminalCellMetrics = rec.get_metrics();
+                (metrics.get_cols(), metrics.get_rows())
+            })
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let flush_start: Instant = Instant::now();
+        #[cfg(not(target_arch = "wasm32"))]
+        let Self {
+            windows,
+            stdout_log,
+            emit_os_streams,
+            broken_pipe,
+            last_input_at,
+            renderer,
+            stdout_flush_calls,
+            last_telemetry,
+            ..
+        } = self;
+        #[cfg(target_arch = "wasm32")]
+        let Self {
+            windows,
+            stdout_log,
+            emit_os_streams,
+            broken_pipe,
+            renderer,
+            stdout_flush_calls,
+            last_telemetry,
+            ..
+        } = self;
+        let (payload, stats): (&str, TerminalDiffStats) =
+            renderer.render_tree_borrowed(tree, cols, rows, mode);
+        if stats.get_is_idle() || payload.is_empty() {
+            let prev: TerminalNonGpuTelemetry = *last_telemetry;
+            *last_telemetry = TerminalNonGpuTelemetry {
+                mode,
+                gpu_routing_opted_out: true,
+                uses_screen_hz: false,
+                input_to_output_ms: None,
+                flush_latency_ms: 0.0,
+                bytes_written: 0,
+                total_bytes_written: prev.get_total_bytes_written(),
+                changed_cells: 0,
+                unchanged_frame_skipped: true,
+                backpressure_events: prev.get_backpressure_events(),
+                batched_flush_count: prev.get_batched_flush_count(),
+            };
+            return Ok(stats);
+        }
+        let payload_bytes: &[u8] = payload.as_bytes();
+        let written_len: u64 = payload_bytes.len() as u64;
+        let os_write_result: Result<bool, PlatformError> = if *emit_os_streams {
+            terminal_write_os_stream(TerminalStreamKind::Stdout, payload_bytes)
+        } else {
+            Ok(true)
+        };
+        let payload_owned: Option<String> = if matches!(os_write_result, Ok(true)) {
+            stdout_log.extend_from_slice(payload_bytes);
+            Some(payload.to_string())
+        } else {
+            None
+        };
+        match os_write_result {
+            Ok(true) => {}
+            Ok(false) => {
+                *broken_pipe = true;
+                renderer.invalidate();
+                let mut prev: TerminalNonGpuTelemetry = *last_telemetry;
+                prev.set_mode(mode);
+                prev.set_bytes_written(0);
+                prev.set_backpressure_events(prev.get_backpressure_events().saturating_add(1));
+                *last_telemetry = prev;
+                return Err(PlatformError::SurfaceError(
+                    ERR_TERMINAL_BROKEN_PIPE.to_string(),
+                ));
+            }
+            Err(err) => {
+                renderer.invalidate();
+                let mut prev: TerminalNonGpuTelemetry = *last_telemetry;
+                prev.set_mode(mode);
+                prev.set_bytes_written(0);
+                prev.set_backpressure_events(prev.get_backpressure_events().saturating_add(1));
+                *last_telemetry = prev;
+                return Err(err);
+            }
+        }
+        if let Some(rec) = windows.get_mut(&id) {
+            if let Some(out_text) = payload_owned {
+                rec.set_last_output(out_text);
+            }
+            rec.set_present_count(rec.get_present_count().wrapping_add(1));
+        }
+        *stdout_flush_calls = stdout_flush_calls.saturating_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let flush_latency_ms: f64 = flush_start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(target_arch = "wasm32")]
+        let flush_latency_ms: f64 = 0.0;
+        #[cfg(not(target_arch = "wasm32"))]
+        let input_to_output_ms: Option<f64> = last_input_at
+            .take()
+            .map(|timestamp_val: Instant| timestamp_val.elapsed().as_secs_f64() * 1000.0);
+        #[cfg(target_arch = "wasm32")]
+        let input_to_output_ms: Option<f64> = None;
+        let prev: TerminalNonGpuTelemetry = *last_telemetry;
+        *last_telemetry = TerminalNonGpuTelemetry {
+            mode,
+            gpu_routing_opted_out: true,
+            uses_screen_hz: false,
+            input_to_output_ms,
+            flush_latency_ms,
+            bytes_written: written_len,
+            total_bytes_written: prev.get_total_bytes_written().saturating_add(written_len),
+            changed_cells: stats.get_changed_cells(),
+            unchanged_frame_skipped: false,
+            backpressure_events: prev.get_backpressure_events(),
+            batched_flush_count: prev.get_batched_flush_count().saturating_add(1),
+        };
+        Ok(stats)
     }
 
     /// Records a terminal frame string (`TerminalRenderer` output) against `id` and writes it to `stdout`.
@@ -1159,6 +1312,34 @@ impl PlatformBackend for TerminalPlatform {
         take(self.get_mut_pending_events())
     }
 
+    /// Blocks in kernel `poll(stdin_fd, sigwinch_pipe)` at `0%` idle CPU until PTY input or `SIGWINCH` arrives, then drains events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable terminal platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowEvent>` - Ordered pending events upon wake.
+    fn wait_for_events(&mut self) -> Vec<WindowEvent> {
+        let next_calls: u64 = self.get_wait_calls().saturating_add(1);
+        self.set_wait_calls(next_calls);
+        if self.get_pending_events().is_empty()
+            && self.get_resolved_mode() == TerminalHostMode::InteractiveTui
+        {
+            let live_raw: bool = {
+                let Self { raw_guard, .. } = self;
+                raw_guard
+                    .as_ref()
+                    .is_some_and(TerminalRawGuard::get_os_raw_active)
+            };
+            if live_raw && terminal_fd_is_tty(UNIX_STDIN_FD) {
+                let _: bool = terminal_wait_pty_event(TERMINAL_POLL_INFINITE);
+            }
+        }
+        self.poll_events()
+    }
+
     /// Updates frame pump pause state for suspend/background freeze.
     ///
     /// # Arguments
@@ -1182,7 +1363,7 @@ impl PlatformBackend for TerminalPlatform {
         self.get_pump_paused()
     }
 
-    /// Stores a fallback RGBA8 framebuffer snapshot without emitting raw pixel bytes to the terminal stream.
+    /// Records a graphical framebuffer presentation without cloning RGBA pixel buffers unless `capture_last_frame` is explicitly enabled.
     ///
     /// # Arguments
     ///
@@ -1198,11 +1379,14 @@ impl PlatformBackend for TerminalPlatform {
         id: WindowId,
         framebuffer: &Framebuffer,
     ) -> Result<(), PlatformError> {
+        let capture: bool = self.get_capture_last_frame();
         let rec: &mut TerminalWindowRecord = self
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        rec.set_last_frame(framebuffer.clone());
+        if capture {
+            rec.set_last_frame(framebuffer.clone());
+        }
         rec.set_present_count(rec.get_present_count().wrapping_add(1));
         Ok(())
     }

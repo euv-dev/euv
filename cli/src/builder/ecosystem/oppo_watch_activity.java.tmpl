@@ -26,7 +26,8 @@ public final class EuvOppoWatchActivity extends Activity
     private static native void nativeDestroy(long handle);
     private static native void nativeAttachSurface(long handle, Surface surface, int width, int height);
     private static native void nativeDetachSurface(long handle);
-    private static native void nativeStepFrame(long handle, float dtSecs);
+    private static native int nativeStepFrame(long handle, float dtSecs);
+    private static native int nativeNeedsFrame(long handle);
     private static native void nativeTouch(long handle, int action, int pointerId, float x, float y);
     private static native void nativeCrown(long handle, float delta);
     private static native void nativeLifecycle(long handle, int tag);
@@ -35,6 +36,7 @@ public final class EuvOppoWatchActivity extends Activity
     private SurfaceView surfaceView;
     private boolean ambientMode = false;
     private boolean framePumpActive = false;
+    private boolean choreographerArmed = false;
     private long lastFrameNanos = 0L;
 
     @Override
@@ -82,35 +84,56 @@ public final class EuvOppoWatchActivity extends Activity
         super.onDestroy();
     }
 
-    private void startFramePump() {
-        if (framePumpActive) return;
-        framePumpActive = true;
+    private void wakeFramePump() {
+        if (!framePumpActive || ambientMode || choreographerArmed) return;
+        choreographerArmed = true;
         lastFrameNanos = 0L;
         Choreographer.getInstance().postFrameCallback(this);
     }
 
+    private void startFramePump() {
+        if (framePumpActive) {
+            wakeFramePump();
+            return;
+        }
+        framePumpActive = true;
+        wakeFramePump();
+    }
+
     private void stopFramePump() {
         framePumpActive = false;
+        choreographerArmed = false;
+        lastFrameNanos = 0L;
         Choreographer.getInstance().removeFrameCallback(this);
     }
 
     @Override
     public void doFrame(long frameTimeNanos) {
-        if (!framePumpActive) return;
+        choreographerArmed = false;
+        if (!framePumpActive || ambientMode) return;
         float dt = lastFrameNanos > 0L
                 ? Math.min(0.05f, Math.max(0.002f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000.0f))
                 : (1.0f / 60.0f);
         lastFrameNanos = frameTimeNanos;
-        if (nativeHandle != 0L && !ambientMode) {
-            nativeStepFrame(nativeHandle, dt);
+        int rendered = 0;
+        if (nativeHandle != 0L) {
+            rendered = nativeStepFrame(nativeHandle, dt);
         }
-        Choreographer.getInstance().postFrameCallback(this);
+        boolean needsNext = (rendered != 0)
+                || (nativeHandle != 0L && nativeNeedsFrame(nativeHandle) != 0);
+        if (framePumpActive && !ambientMode && needsNext) {
+            choreographerArmed = true;
+            Choreographer.getInstance().postFrameCallback(this);
+        } else {
+            lastFrameNanos = 0L;
+        }
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         if (nativeHandle != 0L && holder != null) {
             nativeAttachSurface(nativeHandle, holder.getSurface(), surfaceView.getWidth(), surfaceView.getHeight());
+            wakeFramePump();
         }
     }
 
@@ -118,6 +141,7 @@ public final class EuvOppoWatchActivity extends Activity
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (nativeHandle != 0L && holder != null) {
             nativeAttachSurface(nativeHandle, holder.getSurface(), width, height);
+            wakeFramePump();
         }
     }
 
@@ -138,6 +162,7 @@ public final class EuvOppoWatchActivity extends Activity
                     event.getX(idx) / density,
                     event.getY(idx) / density
             );
+            wakeFramePump();
             return true;
         }
         return super.onTouchEvent(event);
@@ -150,7 +175,10 @@ public final class EuvOppoWatchActivity extends Activity
                 && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
             float delta = -event.getAxisValue(MotionEvent.AXIS_SCROLL);
             if (delta != 0.0f) {
-                if (nativeHandle != 0L) nativeCrown(nativeHandle, delta);
+                if (nativeHandle != 0L) {
+                    nativeCrown(nativeHandle, delta);
+                    wakeFramePump();
+                }
                 Vibrator vib = getSystemService(Vibrator.class);
                 if (vib != null) {
                     vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
@@ -165,6 +193,7 @@ public final class EuvOppoWatchActivity extends Activity
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK && nativeHandle != 0L) {
             nativeLifecycle(nativeHandle, 4);
+            wakeFramePump();
             return true;
         }
         return super.onKeyDown(keyCode, event);

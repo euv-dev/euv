@@ -312,6 +312,17 @@ pub struct TerminalPlatform {
     /// Maximum byte size per coalesced CLI output batch before applying flush/backpressure.
     #[get(type(copy))]
     pub(crate) cli_batch_limit_bytes: usize,
+    /// Persistent double-buffered differential ANSI renderer backing direct `present_scene_tree` presentation.
+    pub(crate) renderer: TerminalRenderer,
+    /// When `true`, snapshots each RGBA framebuffer in `present_framebuffer` (`false` avoids cloning unused pixel buffers).
+    #[get(type(copy))]
+    pub(crate) capture_last_frame: bool,
+    /// Cumulative number of `wait_for_events` calls issued on this terminal platform.
+    #[get(type(copy))]
+    pub(crate) wait_calls: u64,
+    /// Cumulative number of single buffered stdout writes flushed by `present_scene_tree`.
+    #[get(type(copy))]
+    pub(crate) stdout_flush_calls: u64,
     /// Most recent non-GPU, non-Hz TUI/CLI telemetry report.
     #[get(type(copy))]
     pub(crate) last_telemetry: TerminalNonGpuTelemetry,

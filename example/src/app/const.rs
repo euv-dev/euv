@@ -28,6 +28,12 @@ pub const FLAG_AI_URI: &str = "--ai-uri";
 /// Environment variable overriding the dev automation bridge bind address (defaults to `127.0.0.1:4174`).
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub const ENV_AI_INSPECTOR_ADDR: &str = "EUV_AI_INSPECTOR_ADDR";
+/// CoreFoundation run-loop mode active exclusively during macOS modal window live-resize and tracking loops.
+#[cfg(target_os = "macos")]
+pub const MACOS_EVENT_TRACKING_RUN_LOOP_MODE: &str = "NSEventTrackingRunLoopMode";
+/// UTF-8 encoding identifier (`kCFStringEncodingUTF8`) for CoreFoundation string construction on macOS.
+#[cfg(target_os = "macos")]
+pub const MACOS_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 /// Browser `window` property exposing the dev-only JSON automation protocol entrypoint on Web/WebView.
 #[cfg(all(debug_assertions, target_arch = "wasm32"))]
 pub(crate) const WEB_PROP_EUV_AUTOMATION: &str = "__euv_automation";
@@ -91,6 +97,12 @@ pub(crate) const WEB_CODE_KEY_D: &str = "KeyD";
 /// DOM physical KeyboardEvent code for `E`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_E: &str = "KeyE";
+/// DOM physical KeyboardEvent code for `F`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_F: &str = "KeyF";
+/// DOM physical KeyboardEvent code for `Q`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CODE_KEY_Q: &str = "KeyQ";
 /// DOM physical KeyboardEvent code for `R`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CODE_KEY_R: &str = "KeyR";
@@ -329,15 +341,15 @@ pub(crate) const WEB_PROP_HEIGHT: &str = "height";
 /// DOM `VisualViewport.scale` property key guarding pinch-zoom from shrinking the layout canvas.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_SCALE: &str = "scale";
-/// Minimum supported Web `devicePixelRatio` multiplier.
+/// Minimum supported Web `devicePixelRatio` multiplier (`0.25x`, preserving sub-100% browser zoom cleanly).
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_DPR_MIN: f32 = 1.0;
-/// Maximum supported Web `devicePixelRatio` multiplier covering 3x Retina displays at up to 200% zoom.
+pub(crate) const WEB_DPR_MIN: f32 = 0.25;
+/// Maximum supported Web `devicePixelRatio` multiplier (`16.0x`, covering 4x Retina displays at up to 400% zoom).
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_DPR_MAX: f32 = 6.0;
-/// Maximum safe physical Web `<canvas>` dimension per axis preventing GPU allocation failures.
+pub(crate) const WEB_DPR_MAX: f32 = 16.0;
+/// DOM `data-euv-tiled` attribute recording active lossless tile grid geometry when exceeding single-surface GPU ceilings.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_CANVAS_MAX_PHYS_DIM: f64 = 8192.0;
+pub(crate) const WEB_ATTR_DATA_TILED: &str = "data-euv-tiled";
 /// Threshold above `1.0` indicating browser pinch-zoom is active on `window.visualViewport`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;
@@ -359,9 +371,9 @@ pub(crate) const WEB_KEYBOARD_MIN_DELTA_PX: f32 = 80.0;
 /// JS parameter list for attaching a `ResizeObserver` onto the showcase `<canvas>`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "el,cb";
-/// JS body attaching a retained `ResizeObserver` preferring `device-pixel-content-box` for exact 1:1 physical canvas pixels across zoom and monitor switches.
+/// JS body attaching a retained `ResizeObserver` reporting exact `devicePixelContentBoxSize` and `contentRect` dimensions without synchronous `getBoundingClientRect` reflows.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(entries){var pw=0,ph=0;if(entries&&entries.length>0){var e=entries[entries.length-1];var d=e.devicePixelContentBoxSize;if(d&&d.length>0){pw=Math.round(d[0].inlineSize||0);ph=Math.round(d[0].blockSize||0);}}cb(pw,ph);});el.__euvRo=ro;try{ro.observe(el,{box:'device-pixel-content-box'});}catch(_){ro.observe(el);}}";
+pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(entries){var pw=0,ph=0,cw=0,ch=0;if(entries&&entries.length>0){var e=entries[entries.length-1];var d=e.devicePixelContentBoxSize;if(d&&d.length>0){pw=Math.round(d[0].inlineSize||0);ph=Math.round(d[0].blockSize||0);}if(e.contentRect){cw=e.contentRect.width||0;ch=e.contentRect.height||0;}}cb(pw,ph,cw,ch);});el.__euvRo=ro;try{ro.observe(el,{box:'device-pixel-content-box'});}catch(_){ro.observe(el);}}";
 /// JS parameter list for installing a self-rearming `devicePixelRatio` media-query watcher.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_WATCH_DPR_ARGS: &str = "cb";
@@ -406,6 +418,6 @@ pub(crate) const HOST_NET_OFFLINE: &str = "offline";
 /// Default external host vendor label when caller omits a vendor string.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const HOST_DEFAULT_VENDOR: &str = "generic";
-/// JS body listening for `devicePixelRatio` transitions via a retained `matchMedia` watcher plus a zero-reflow fallback poll catching silent Chromium/Safari DPR transitions on idle pages.
+/// JS body listening for `devicePixelRatio` transitions via a pure event-driven `matchMedia` watcher with zero periodic polling timers.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var lastDpr=window.devicePixelRatio||1;var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}lastDpr=window.devicePixelRatio||1;cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();if(typeof setInterval==='function'){window.__euvDprTimer=setInterval(function(){var cur=window.devicePixelRatio||1;if(Math.abs(cur-lastDpr)>0.005){lastDpr=cur;cb();rearm();}},250);}";
+pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "var rearm=function(){if(typeof matchMedia!=='function'){return;}var dpr=window.devicePixelRatio||1;var m=matchMedia('(resolution: '+dpr+'dppx)');window.__euvDprMql=m;var on=function(){if(window.__euvDprMql===m){window.__euvDprMql=null;}cb();rearm();};if(m.addEventListener){m.addEventListener('change',on,{once:true});}else if(m.addListener){m.addListener(on);}};rearm();";

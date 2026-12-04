@@ -6,4 +6,11 @@ thread_local! {
         const { RefCell::new(None) };
     pub(crate) static WEB_DOCS_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
     pub(crate) static WEB_DOCS_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static WEB_DOCS_NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static WEB_DOCS_PENDING_MOVE: Cell<Option<(u32, bool, f32, f32, f32)>> =
+        const { Cell::new(None) };
+    pub(crate) static WEB_DOCS_PENDING_SCROLL: Cell<Option<(f32, f32, f32, f32)>> =
+        const { Cell::new(None) };
+    pub(crate) static WEB_DOCS_PENDING_RESIZE: Cell<Option<(u32, u32, f32)>> =
+        const { Cell::new(None) };
 }

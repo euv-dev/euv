@@ -6,11 +6,29 @@ pub const BITMAP_GLYPH_WIDTH: usize = 5;
 /// Native bitmap glyph height in source texels.
 pub const BITMAP_GLYPH_HEIGHT: usize = 7;
 
+/// Minimum physical glyph rasterization size in pixels.
+pub const GLYPH_MIN_PHYSICAL_PX: f32 = 6.0;
+
+/// Maximum physical glyph size rasterized directly by native OS font engines (`512px`).
+pub const GLYPH_DIRECT_RASTER_MAX_PX: f32 = 512.0;
+
+/// Maximum physical glyph size supported via analytic SDF reconstruction (`4096px`).
+pub const GLYPH_ANALYTIC_MAX_PHYSICAL_PX: f32 = 4096.0;
+
+/// Canonical reference rasterization size in pixels used to generate exact SDF fields for gigantic text.
+pub const GLYPH_SDF_CANONICAL_PX: f32 = 128.0;
+
+/// Default signed-distance spread radius in canonical pixels when building a `SdfGlyphField`.
+pub const GLYPH_SDF_DEFAULT_SPREAD_PX: f32 = 8.0;
+
 /// Horizontal advance ratio relative to font size for proportional UI text.
 pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.57;
 
 /// Horizontal advance ratio relative to font size for monospace text.
 pub const MONOSPACE_ADVANCE_RATIO: f32 = 0.60;
+
+/// Sentinel squared distance used when initializing the 1D Euclidean distance transform.
+pub(crate) const GLYPH_EDT_INF: f32 = 1.0e12;
 
 /// Compile-time proportional advance ratio lookup table for ASCII bytes `0..128`.
 pub(crate) const ASCII_ADVANCE_LUT: [f32; 128] = build_ascii_advance_lut();

@@ -50,15 +50,69 @@ pub struct NativeGpuDriver {
     /// Opaque compiled uber-shader render pipeline handle (`id<MTLRenderPipelineState>` on Apple).
     #[get(type(copy))]
     pub(crate) pipeline_handle: usize,
-    /// Opaque compiled Dual-Kawase `BackdropBlur` pipeline handle (`id<MTLRenderPipelineState>` on Apple).
+    /// Opaque compiled Dual-Kawase `BackdropBlur` downsample pipeline handle (`id<MTLRenderPipelineState>` on Apple).
     #[get(type(copy))]
     pub(crate) blur_pipeline_handle: usize,
+    /// Opaque compiled Dual-Kawase `BackdropBlur` upsample pipeline handle (`id<MTLRenderPipelineState>` on Apple).
+    #[get(type(copy))]
+    pub(crate) blur_up_pipeline_handle: usize,
     /// Opaque precompiled 3D Engine PBR pipeline handle (`id<MTLRenderPipelineState>` on Apple).
     #[get(type(copy))]
     pub(crate) engine3d_pipeline_handle: usize,
     /// Opaque precompiled Fluid Ocean optical pipeline handle (`id<MTLRenderPipelineState>` on Apple).
     #[get(type(copy))]
     pub(crate) ocean_pipeline_handle: usize,
+    /// Opaque hardware GPU Ocean scene render pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_ocean_pipeline_handle: usize,
+    /// Opaque hardware GPU Origami Boat overlay pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_boat_pipeline_handle: usize,
+    /// Opaque hardware GPU 3D Sky gradient pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_3d_sky_pipeline_handle: usize,
+    /// Opaque hardware GPU 3D PBR instanced depth-buffered pipeline handle (`id<MTLRenderPipelineState>`).
+    #[get(type(copy))]
+    pub(crate) scene_3d_mesh_pipeline_handle: usize,
+    /// Opaque Metal depth-stencil state (`Less`, depth write enabled) for 3D Z-buffered rendering.
+    #[get(type(copy))]
+    pub(crate) scene_depth_stencil_handle: usize,
+    /// Resident offscreen GPU scene color target `MTLTexture` (`BGRA8Unorm`, bound to UI slot `3`).
+    #[get(type(copy))]
+    pub(crate) scene_color_texture_handle: usize,
+    /// Resident offscreen GPU scene depth target `MTLTexture` (`Depth32Float`).
+    #[get(type(copy))]
+    pub(crate) scene_depth_texture_handle: usize,
+    /// Resident GPU PBF interactive wake `MTLTexture` (`RGBA8Unorm`, `96x72`).
+    #[get(type(copy))]
+    pub(crate) scene_wake_texture_handle: usize,
+    /// Physical `(width, height)` dimensions of `scene_color_texture_handle` and `scene_depth_texture_handle`.
+    #[get(type(copy))]
+    pub(crate) scene_texture_dims: (u32, u32),
+    /// Resident shared-memory static 3D mesh `MTLBuffer` uploaded once per `GpuWorld3dMeshBuffer::revision`.
+    #[get(type(copy))]
+    pub(crate) scene_3d_vertex_buffer_handle: usize,
+    /// Uploaded mesh revision matching `scene_3d_vertex_buffer_handle`.
+    #[get(type(copy))]
+    pub(crate) scene_3d_vertex_revision: u64,
+    /// Byte capacity of `scene_3d_vertex_buffer_handle`.
+    #[get(type(copy))]
+    pub(crate) scene_3d_vertex_capacity: usize,
+    /// Resident shared-memory per-frame 3D instance `MTLBuffer`.
+    #[get(type(copy))]
+    pub(crate) scene_3d_instance_buffer_handle: usize,
+    /// Byte capacity of `scene_3d_instance_buffer_handle`.
+    #[get(type(copy))]
+    pub(crate) scene_3d_instance_capacity: usize,
+    /// Resident shared-memory origami boat triangle `MTLBuffer`.
+    #[get(type(copy))]
+    pub(crate) scene_boat_buffer_handle: usize,
+    /// Byte capacity of `scene_boat_buffer_handle`.
+    #[get(type(copy))]
+    pub(crate) scene_boat_capacity: usize,
+    /// Pending direct-GPU Ocean or 3D scene pass executed inline at the start of the next frame's command buffer.
+    #[get(skip)]
+    pub(crate) pending_gpu_scene_pass: Option<DirectGpuScenePass>,
     /// Attached native presentation layer handle (`CAMetalLayer*` on Apple, `0` when headless).
     #[get(type(copy))]
     pub(crate) surface_layer_handle: usize,
@@ -74,6 +128,18 @@ pub struct NativeGpuDriver {
     /// Bound external GPU texture handle (3D game render target or hardware video surface).
     #[get(type(copy))]
     pub(crate) external_texture_handle: usize,
+    /// Persistent full-resolution offscreen scene `MTLTexture` used for inline Dual-Kawase backdrop blur sampling (`0` when unallocated).
+    #[get(type(copy))]
+    pub(crate) blur_scene_texture_handle: usize,
+    /// Persistent half-resolution Dual-Kawase blur downsample `MTLTexture` handle (`0` when unallocated).
+    #[get(type(copy))]
+    pub(crate) blur_half_texture_handle: usize,
+    /// Persistent full-resolution Dual-Kawase blur upsample `MTLTexture` handle (`0` when unallocated).
+    #[get(type(copy))]
+    pub(crate) blur_full_texture_handle: usize,
+    /// Physical `(width, height)` dimensions of the resident Dual-Kawase blur textures.
+    #[get(type(copy))]
+    pub(crate) blur_texture_dims: (u32, u32),
     /// Triple-buffered fenced GPU staging ring slots eliminating CPU/GPU buffer hazards.
     pub(crate) ring_slots: [NativeGpuRingSlot; GPU_DRIVER_RING_SLOTS],
     /// Active ring slot cursor cycling `0 -> 1 -> 2 -> 0` across frames.
@@ -133,12 +199,24 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) library_handle: usize,
     /// Retained cached uber-shader render pipeline handle (`0` when headless).
     pub(crate) pipeline_handle: usize,
-    /// Retained cached Dual-Kawase blur render pipeline handle (`0` when headless).
+    /// Retained cached Dual-Kawase blur downsample render pipeline handle (`0` when headless).
     pub(crate) blur_pipeline_handle: usize,
+    /// Retained cached Dual-Kawase blur upsample render pipeline handle (`0` when headless).
+    pub(crate) blur_up_pipeline_handle: usize,
     /// Retained cached 3D Engine PBR render pipeline handle (`0` when headless).
     pub(crate) engine3d_pipeline_handle: usize,
     /// Retained cached Fluid Ocean optical render pipeline handle (`0` when headless).
     pub(crate) ocean_pipeline_handle: usize,
+    /// Retained GPU Ocean scene render pipeline handle (`0` when headless).
+    pub(crate) scene_ocean_pipeline_handle: usize,
+    /// Retained GPU Origami Boat overlay pipeline handle (`0` when headless).
+    pub(crate) scene_boat_pipeline_handle: usize,
+    /// Retained GPU 3D Sky gradient pipeline handle (`0` when headless).
+    pub(crate) scene_3d_sky_pipeline_handle: usize,
+    /// Retained GPU 3D PBR instanced mesh pipeline handle (`0` when headless).
+    pub(crate) scene_3d_mesh_pipeline_handle: usize,
+    /// Retained GPU 3D depth-stencil state handle (`0` when headless).
+    pub(crate) scene_depth_stencil_handle: usize,
     /// Retained 1x1 fallback R8Unorm texture handle (`0` when headless).
     pub(crate) dummy_r8_tex: usize,
     /// Retained 1x1 fallback RGBA8Unorm texture handle (`0` when headless).
@@ -169,8 +247,12 @@ pub(crate) struct MetalSelectors {
     pub(crate) set_vertex_bytes: usize,
     /// Cached `setFragmentTexture:atIndex:` selector address.
     pub(crate) set_fragment_texture: usize,
+    /// Cached `setFragmentBytes:length:atIndex:` selector address.
+    pub(crate) set_fragment_bytes: usize,
     /// Cached `setScissorRect:` selector address.
     pub(crate) set_scissor_rect: usize,
+    /// Cached `setViewport:` selector address.
+    pub(crate) set_viewport: usize,
     /// Cached `drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:` selector address.
     pub(crate) draw_primitives_instanced: usize,
     /// Cached `endEncoding` selector address.
@@ -219,6 +301,12 @@ pub(crate) struct MetalSelectors {
     pub(crate) set_store_action: usize,
     /// Cached `setClearColor:` selector address.
     pub(crate) set_clear_color: usize,
+    /// Cached `depthAttachment` selector address.
+    pub(crate) depth_attachment: usize,
+    /// Cached `setClearDepth:` selector address.
+    pub(crate) set_clear_depth: usize,
+    /// Cached `setDepthStencilState:` selector address.
+    pub(crate) set_depth_stencil_state: usize,
     /// Cached `replaceRegion:mipmapLevel:withBytes:bytesPerRow:` selector address.
     pub(crate) replace_region: usize,
     /// Cached `commit` selector address.
@@ -241,12 +329,24 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) library: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the 64-byte uber-shader.
     pub(crate) pipeline: usize,
-    /// Retained `id<MTLRenderPipelineState>` handle for the Dual-Kawase blur shader.
+    /// Retained `id<MTLRenderPipelineState>` handle for the Dual-Kawase blur downsample shader.
     pub(crate) blur_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the Dual-Kawase blur upsample shader.
+    pub(crate) blur_up_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the 3D Engine PBR shader.
     pub(crate) engine3d_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the Fluid Ocean optical shader.
     pub(crate) ocean_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU Ocean scene pass.
+    pub(crate) scene_ocean_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU Origami Boat overlay pass.
+    pub(crate) scene_boat_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU 3D Sky pass.
+    pub(crate) scene_3d_sky_pipeline: usize,
+    /// Retained `id<MTLRenderPipelineState>` handle for the GPU 3D PBR depth-buffered mesh pass.
+    pub(crate) scene_3d_mesh_pipeline: usize,
+    /// Retained `id<MTLDepthStencilState>` handle (`Less`, depth writes enabled) for 3D rendering.
+    pub(crate) scene_depth_stencil: usize,
     /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
     pub(crate) binary_archive_enabled: bool,
     /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.
@@ -328,6 +428,25 @@ pub(crate) struct MtlScissorRect {
     pub(crate) width: usize,
     /// Scissor height in physical pixels.
     pub(crate) height: usize,
+}
+
+/// Metal `MTLViewport` physical viewport ABI struct passed to `setViewport:`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MtlViewport {
+    /// Viewport X origin in physical pixels.
+    pub(crate) origin_x: f64,
+    /// Viewport Y origin in physical pixels.
+    pub(crate) origin_y: f64,
+    /// Viewport width in physical pixels.
+    pub(crate) width: f64,
+    /// Viewport height in physical pixels.
+    pub(crate) height: f64,
+    /// Near depth plane (`0.0`).
+    pub(crate) znear: f64,
+    /// Far depth plane (`1.0`).
+    pub(crate) zfar: f64,
 }
 
 /// Metal `MTLClearColor` RGBA64F clear color ABI struct.

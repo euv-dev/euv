@@ -839,7 +839,7 @@ pub(crate) fn shade_ocean_scanline(
     let out_h_f: f32 = out_h.max(1) as f32;
     let inv_w: f32 = 1.0 / out_w_f;
     let inv_h: f32 = 1.0 / out_h_f;
-    let aspect: f32 = (out_w_f * inv_h).clamp(0.55, 2.25);
+    let aspect: f32 = (out_w_f * inv_h).max(0.25);
     let py_f: f32 = (pos_y as f32) + 0.5;
     let v_norm: f32 = py_f * inv_h;
     let raw_dy: f32 = (horizon_v - v_norm) * 2.0;

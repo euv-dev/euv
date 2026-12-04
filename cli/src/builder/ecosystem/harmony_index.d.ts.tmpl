@@ -70,4 +70,5 @@ export const euvHarmonyOnCrown: (handle: number, delta: number) => void;
 export const euvHarmonyOnWindowMode: (handle: number, modeTag: number) => void;
 export const euvHarmonyOnNetwork: (handle: number, statusTag: number) => void;
 export const euvHarmonyDrainHostCommands: (handle: number) => string;
+export const euvHarmonySetCommandHandler: (callback: (() => void) | null) => void;
 export const euvHarmonyStepFrame: (handle: number, dtSec: number) => number;

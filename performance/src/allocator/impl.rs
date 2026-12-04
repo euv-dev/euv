@@ -9,7 +9,11 @@ impl CountingAllocator {
     /// - `usize` - Allocated byte size from `Layout::size`.
     #[inline(always)]
     fn record_alloc(size: usize) {
-        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0 {
+        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0
+            || !ALLOC_THREAD_IN_SCOPE
+                .try_with(|flag: &Cell<bool>| flag.get())
+                .unwrap_or(false)
+        {
             return;
         }
         let bytes: u64 = size as u64;
@@ -32,7 +36,11 @@ impl CountingAllocator {
     /// - `usize` - Deallocated byte size from `Layout::size`.
     #[inline(always)]
     fn record_dealloc(size: usize) {
-        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0 {
+        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0
+            || !ALLOC_THREAD_IN_SCOPE
+                .try_with(|flag: &Cell<bool>| flag.get())
+                .unwrap_or(false)
+        {
             return;
         }
         let bytes: u64 = size as u64;
@@ -51,7 +59,11 @@ impl CountingAllocator {
     /// - `usize` - New requested byte size.
     #[inline(always)]
     fn record_realloc(old_size: usize, new_size: usize) {
-        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0 {
+        if ALLOC_TRACK_DEPTH.load(Ordering::Relaxed) == 0
+            || !ALLOC_THREAD_IN_SCOPE
+                .try_with(|flag: &Cell<bool>| flag.get())
+                .unwrap_or(false)
+        {
             return;
         }
         let _: u64 = ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);

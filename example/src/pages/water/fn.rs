@@ -1,6 +1,6 @@
 use super::*;
 
-/// Mounts the real-time Gyroscope Liquid Water Studio page with an adaptive interactive liquid vessel, 6-DOF `use_device_motion()` synchronization, edge-to-edge fullscreen portal, and SI physics inspector rail.
+/// Mounts the real-time Gyroscope Liquid Water Studio page with a full-width interactive liquid vessel, single fullscreen toggle button, 6-DOF `use_device_motion()` synchronization, and read-only live telemetry.
 ///
 /// # Arguments
 ///
@@ -14,6 +14,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_water_host().clone();
     let scene: GyroLiquidGameScene = state.get_or_init_water_scene();
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
+    let fs_open_sig: Signal<bool> = state.get_water_fullscreen_open();
     let motion_sig: Signal<DeviceMotionSample> = use_device_motion();
     scene.bind_device_motion(motion_sig);
     let _: bool = stats_sig.set_if_changed(scene.stats());
@@ -21,6 +22,28 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width(Length::Percent(100.0))
         Height(Length::Percent(100.0))
     });
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut ctx_perm: Context = current_context();
+        let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
+        let scene_perm: GyroLiquidGameScene = scene.clone();
+        let requested_once: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        ctx_perm.on_pointer_down(viewport, move |_: &UiEvent| {
+            if requested_once.replace(true) {
+                return;
+            }
+            scene_perm.set_sensor_mode(FluidSensorMode::Auto);
+            let granted: bool = request_web_motion_permission();
+            let msg: &str = if granted {
+                WATER_PERM_WEB_GRANTED
+            } else {
+                WATER_PERM_WEB_UNAVAILABLE
+            };
+            let _: bool = perm_status_sig.set_if_changed(msg.to_string());
+        });
+    }
+    let fs_enter_btn: NodeId =
+        mount_game_fullscreen_enter_button(BTN_WATER_FULLSCREEN, fs_open_sig, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -38,28 +61,11 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         column {
             bind_style: vp_frame_style
             { viewport }
+            { fs_enter_btn }
         }
     };
-    let fs_portal: NodeId = mount_water_fullscreen_portal(state, &scene, viewport, tokens);
-    let main_card: NodeId = mount_water_viewport_card(state, viewport_frame, &scene, tokens);
-    let sensor_card: NodeId = mount_water_sensor_card(state, &scene, tokens);
-    let motion_card: NodeId = mount_water_motion_card(state, &scene, tokens);
-    let physics_card: NodeId = mount_water_physics_card(state, &scene, tokens);
-    let telemetry_card: NodeId = mount_water_telemetry_card(stats_sig, tokens);
-    let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
-    };
-    let rail: NodeId = view! {
-        column {
-            style: column_seventh_style
-            { sensor_card }
-            { motion_card }
-            { physics_card }
-            { telemetry_card }
-        }
-    };
-    let studio: NodeId = mount_studio_layout(main_card, rail);
+    let fs_portal: NodeId = mount_water_fullscreen_portal(state, viewport, tokens);
+    let main_card: NodeId = mount_water_viewport_card(stats_sig, viewport_frame, tokens);
     let ctx: Context = current_context();
     let sync_scope: Scope = create_water_sync_scope(state, &scene, motion_sig);
     let page: NodeId = view! {
@@ -67,7 +73,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: WATER_TITLE.to_string()
             subtitle: WATER_SUBTITLE.to_string()
             tokens: tokens
-            { studio }
+            { main_card }
             { fs_portal }
         }
     };
@@ -160,52 +166,22 @@ fn create_water_sync_scope(
     scope
 }
 
-/// Steps `host` by one fixed physics frame and mirrors updated `GyroLiquidStats` into `stats_sig`.
+/// Mounts the primary full-width interactive liquid vessel card with read-only controls hint and live SI telemetry.
 ///
 /// # Arguments
 ///
-/// - `&GameEngineHost` - Target liquid engine host.
-/// - `&GyroLiquidGameScene` - Target liquid physics scene handle.
-/// - `Signal<GyroLiquidStats>` - Reactive telemetry signal to refresh.
-fn step_and_refresh_water(
-    host: &GameEngineHost,
-    scene: &GyroLiquidGameScene,
-    stats_sig: Signal<GyroLiquidStats>,
-) {
-    let _: u32 = host.step(WATER_STEP_DT);
-    let _: bool = stats_sig.set_if_changed(scene.stats());
-}
-
-/// Mounts the primary interactive liquid vessel card with inline quick actions (`Fullscreen`, `Rotate 90°`) and control hint.
-///
-/// # Arguments
-///
-/// - `&ShowcaseState` - Reactive showcase state.
-/// - `NodeId` - Adaptive-height mounted liquid viewport frame.
-/// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
+/// - `Signal<GyroLiquidStats>` - Reactive telemetry signal.
+/// - `NodeId` - Adaptive-height mounted liquid viewport frame with corner fullscreen toggle.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted main vessel card handle.
 fn mount_water_viewport_card(
-    state: &ShowcaseState,
+    stats_sig: Signal<GyroLiquidStats>,
     viewport_frame: NodeId,
-    scene: &GyroLiquidGameScene,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let host_rot: GameEngineHost = state.get_water_host().clone();
-    let scene_rot: GyroLiquidGameScene = scene.clone();
-    let fs_open_sig: Signal<bool> = state.get_water_fullscreen_open();
-    let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let on_open_fs = move |_: &UiEvent| {
-        let _: bool = fs_open_sig.set_if_changed(true);
-    };
-    let on_rotate_90 = move |_: &UiEvent| {
-        scene_rot.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_rot.rotate_container_by(WATER_ROT_90_RAD);
-        step_and_refresh_water(&host_rot, &scene_rot, stats_sig);
-    };
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
@@ -215,9 +191,28 @@ fn mount_water_viewport_card(
             TextColor(live.get_palette().get_muted_foreground())
         }
     };
-    let column_sixth_style: Style = style! {
+    let telemetry_text = move || -> String {
+        let live_stats: GyroLiquidStats = stats_sig.get();
+        let sensor_label: &str = if live_stats.get_sensor_active() {
+            WATER_STATUS_HARDWARE_IMU
+        } else {
+            WATER_STATUS_VIRTUAL_TILT
+        };
+        format!(
+            "{sensor_label} · Tilt {:+.1}° · Gravity ({:+.2}, {:+.2}) m/s² · {} Particles · {} Bubbles · {} Bodies · Sim {:.2}ms · Render {:.2}ms",
+            live_stats.get_tilt_angle_deg(),
+            live_stats.get_gravity_x(),
+            live_stats.get_gravity_y(),
+            live_stats.get_particle_count(),
+            live_stats.get_bubble_count(),
+            live_stats.get_buoyant_body_count(),
+            live_stats.get_sim_time_ms(),
+            live_stats.get_render_time_ms(),
+        )
+    };
+    let column_style: Style = style! {
         Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Gap(SPACE_SM)
         Overflow::Hidden
     };
     view! {
@@ -226,621 +221,26 @@ fn mount_water_viewport_card(
             tokens: tokens
             subtitle: WATER_VESSEL_SUB
             column {
-                style: column_sixth_style
+                style: column_style
                 { viewport_frame }
-                EuvActionRow {
-                    EuvButton {
-                        label: BTN_WATER_FULLSCREEN.to_string()
-                        tokens: tokens
-                        small()
-                        on_click: on_open_fs
-                    }
-                    EuvButton {
-                        label: BTN_WATER_ROTATE_90.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_rotate_90
-                    }
-                }
                 text {
                     bind_style: hint_style
                     { WATER_CONTROLS_HINT }
                 }
+                text {
+                    bind_style: hint_style
+                    { telemetry_text }
+                }
             }
         }
     }
 }
 
-/// Mounts the Sensor Mode & Calibration inspector card with live IMU status badge and iOS Safari / desktop sensor permission action.
+/// Mounts the dedicated `Z_INDEX_FULLSCREEN` edge-to-edge liquid vessel portal with SafeArea insets, `EuvOverlayStack` Escape/Back dismissal, and a single top-right Exit Fullscreen button.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Reactive showcase state.
-/// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted sensor calibration card handle.
-fn mount_water_sensor_card(
-    state: &ShowcaseState,
-    scene: &GyroLiquidGameScene,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
-    let scene_perm: GyroLiquidGameScene = scene.clone();
-    let on_request_perm = move |_: &UiEvent| {
-        scene_perm.set_sensor_mode(FluidSensorMode::Auto);
-        scene_perm.set_device_motion(None);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let granted: bool = request_web_motion_permission();
-            let msg: &str = if granted {
-                WATER_PERM_WEB_GRANTED
-            } else {
-                WATER_PERM_WEB_UNAVAILABLE
-            };
-            let _: bool = perm_status_sig.set_if_changed(msg.to_string());
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _: bool = perm_status_sig.set_if_changed(WATER_PERM_DESKTOP_STATUS.to_string());
-        }
-        let _: bool = stats_sig.set_if_changed(scene_perm.stats());
-    };
-    let badge_box_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let active: bool = stats_sig.get().get_sensor_active();
-        let bg: Color = if active {
-            live_p.get_primary()
-        } else {
-            live_p.get_secondary()
-        };
-        style! {
-            FlexDirection::Row
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Radius(WATER_FS_PILL_RADIUS)
-            Background(bg)
-            AlignItems::Center
-        }
-    };
-    let badge_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let active: bool = stats_sig.get().get_sensor_active();
-        let fg: Color = if active {
-            live_p.get_primary_foreground()
-        } else {
-            live_p.get_secondary_foreground()
-        };
-        style! {
-            FontSize(12.0)
-            FontWeight::SemiBold
-            TextColor(fg)
-        }
-    };
-    let badge_label = move || -> String {
-        if stats_sig.get().get_sensor_active() {
-            WATER_STATUS_HARDWARE_IMU.to_string()
-        } else {
-            WATER_STATUS_VIRTUAL_TILT.to_string()
-        }
-    };
-    let status_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
-    let status_text = move || -> String { perm_status_sig.get() };
-    let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
-        Overflow::Hidden
-    };
-    let row_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap(SPACE_SM)
-    };
-    view! {
-        EuvCard {
-            title: WATER_SENSOR_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: WATER_SENSOR_CARD_SUB
-            column {
-                style: column_fifth_style
-                row {
-                    style: row_tertiary_style
-                    row {
-                        bind_style: badge_box_style
-                        text {
-                            bind_style: badge_text_style
-                            { badge_label }
-                        }
-                    }
-                    EuvButton {
-                        label: BTN_WATER_ENABLE_SENSOR.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_request_perm
-                    }
-                }
-                text {
-                    bind_style: status_style
-                    { status_text }
-                }
-            }
-        }
-    }
-}
-
-/// Mounts the Device Rotation & Motion Simulator inspector card for desktop and test rotation/tilt controls.
-///
-/// # Arguments
-///
-/// - `&ShowcaseState` - Reactive showcase state.
-/// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted motion simulator card handle.
-fn mount_water_motion_card(
-    state: &ShowcaseState,
-    scene: &GyroLiquidGameScene,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let host: GameEngineHost = state.get_water_host().clone();
-    let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let host_left: GameEngineHost = host.clone();
-    let scene_left: GyroLiquidGameScene = scene.clone();
-    let host_lvl: GameEngineHost = host.clone();
-    let scene_lvl: GyroLiquidGameScene = scene.clone();
-    let host_right: GameEngineHost = host.clone();
-    let scene_right: GyroLiquidGameScene = scene.clone();
-    let host_cw: GameEngineHost = host.clone();
-    let scene_cw: GyroLiquidGameScene = scene.clone();
-    let host_ccw: GameEngineHost = host.clone();
-    let scene_ccw: GyroLiquidGameScene = scene.clone();
-    let host_flip: GameEngineHost = host;
-    let scene_flip: GyroLiquidGameScene = scene.clone();
-    let on_tilt_left = move |_: &UiEvent| {
-        scene_left.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_left.set_virtual_tilt(-WATER_TILT_30_RAD, 0.0);
-        step_and_refresh_water(&host_left, &scene_left, stats_sig);
-    };
-    let on_level = move |_: &UiEvent| {
-        scene_lvl.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_lvl.set_virtual_tilt(0.0, 0.0);
-        step_and_refresh_water(&host_lvl, &scene_lvl, stats_sig);
-    };
-    let on_tilt_right = move |_: &UiEvent| {
-        scene_right.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_right.set_virtual_tilt(WATER_TILT_30_RAD, 0.0);
-        step_and_refresh_water(&host_right, &scene_right, stats_sig);
-    };
-    let on_rot_cw = move |_: &UiEvent| {
-        scene_cw.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_cw.rotate_container_by(WATER_ROT_90_RAD);
-        step_and_refresh_water(&host_cw, &scene_cw, stats_sig);
-    };
-    let on_rot_ccw = move |_: &UiEvent| {
-        scene_ccw.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_ccw.rotate_container_by(-WATER_ROT_90_RAD);
-        step_and_refresh_water(&host_ccw, &scene_ccw, stats_sig);
-    };
-    let on_flip_180 = move |_: &UiEvent| {
-        scene_flip.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_flip.rotate_container_by(PI);
-        step_and_refresh_water(&host_flip, &scene_flip, stats_sig);
-    };
-    let key_hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
-    let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
-        Overflow::Hidden
-    };
-    view! {
-        EuvCard {
-            title: WATER_MOTION_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: WATER_MOTION_CARD_SUB
-            column {
-                style: column_quaternary_style
-                EuvActionRow {
-                    EuvButton {
-                        label: BTN_WATER_TILT_LEFT.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_tilt_left
-                    }
-                    EuvButton {
-                        label: BTN_WATER_LEVEL.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_level
-                    }
-                    EuvButton {
-                        label: BTN_WATER_TILT_RIGHT.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_tilt_right
-                    }
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: BTN_WATER_ROT_CW.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_rot_cw
-                    }
-                    EuvButton {
-                        label: BTN_WATER_ROT_CCW.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_rot_ccw
-                    }
-                    EuvButton {
-                        label: BTN_WATER_FLIP_180.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_flip_180
-                    }
-                }
-                text {
-                    bind_style: key_hint_style
-                    { WATER_KEYBOARD_HINT }
-                }
-            }
-        }
-    }
-}
-
-/// Mounts the Physical Parameters inspector card with Fill Level slider, Viscosity segmented preset, Buoyant Objects switch, and Reset Water control.
-///
-/// # Arguments
-///
-/// - `&ShowcaseState` - Reactive showcase state.
-/// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted physical parameters card handle.
-fn mount_water_physics_card(
-    state: &ShowcaseState,
-    scene: &GyroLiquidGameScene,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let fill_pct_sig: Signal<f32> = state.get_water_fill_pct();
-    let visc_idx_sig: Signal<usize> = state.get_water_viscosity_idx();
-    let buoyant_sig: Signal<bool> = state.get_water_buoyant_enabled();
-    let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
-    let fill_slider: NodeId = view! {
-        EuvSlider {
-            value: fill_pct_sig
-            min: WATER_FILL_MIN_PCT
-            max: WATER_FILL_MAX_PCT
-            tokens: tokens
-        }
-    };
-    let visc_options: Vec<String> = vec![
-        WATER_VISC_PURE_WATER.to_string(),
-        WATER_VISC_LIGHT_OIL.to_string(),
-        WATER_VISC_HONEY.to_string(),
-    ];
-    let visc_control: NodeId = view! {
-        EuvSegmented {
-            options: visc_options
-            selected: visc_idx_sig
-            tokens: tokens
-        }
-    };
-    let fill_label_text = move || -> String {
-        let pct: f32 = fill_pct_sig
-            .get()
-            .clamp(WATER_FILL_MIN_PCT, WATER_FILL_MAX_PCT);
-        format!("Fill Level ({pct:.0}%)")
-    };
-    let fill_label_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
-            FontWeight::Medium
-            TextColor(live.get_palette().get_card_foreground())
-        }
-    };
-    let host_reset: GameEngineHost = state.get_water_host().clone();
-    let scene_reset: GyroLiquidGameScene = scene.clone();
-    let on_reset_params = move |_: &UiEvent| {
-        scene_reset.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        let _: bool = fill_pct_sig.set_if_changed(FLUID_DEFAULT_FILL_RATIO * 100.0);
-        let _: bool = visc_idx_sig.set_if_changed(0);
-        let _: bool = buoyant_sig.set_if_changed(true);
-        scene_reset.set_fill_ratio(FLUID_DEFAULT_FILL_RATIO);
-        scene_reset.set_viscosity(WATER_VISC_SCALE_WATER);
-        scene_reset.set_surface_tension(WATER_TENSION_WATER);
-        scene_reset.set_buoyant_bodies_enabled(true);
-        scene_reset.reset_water();
-        step_and_refresh_water(&host_reset, &scene_reset, stats_sig);
-    };
-    let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
-        Overflow::Hidden
-    };
-    let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_XS)
-    };
-    view! {
-        EuvCard {
-            title: WATER_PHYSICS_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: WATER_PHYSICS_CARD_SUB
-            column {
-                style: column_secondary_style
-                column {
-                    style: column_tertiary_style
-                    text {
-                        bind_style: fill_label_style
-                        { fill_label_text }
-                    }
-                    { fill_slider }
-                }
-                EuvField {
-                    label: WATER_FIELD_VISCOSITY.to_string()
-                    control: visc_control
-                    tokens: tokens
-                }
-                EuvSwitch {
-                    checked: buoyant_sig
-                    label: WATER_SWITCH_BUOYANT.to_string()
-                    tokens: tokens
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: BTN_WATER_RESET.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_reset_params
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Mounts the Real-Time Physics Telemetry card displaying live gravity vector, roll tilt, particle & micro-bubble counts, kinetic energy, and frame timings.
-///
-/// # Arguments
-///
-/// - `Signal<GyroLiquidStats>` - Reactive telemetry signal.
-/// - `ThemeTokens` - Active design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted telemetry card handle.
-fn mount_water_telemetry_card(stats_sig: Signal<GyroLiquidStats>, tokens: ThemeTokens) -> NodeId {
-    let mono_primary_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
-            FontFamily::Monospace
-            FontWeight::SemiBold
-            TextColor(live.get_palette().get_card_foreground())
-        }
-    };
-    let mono_muted_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
-    let gravity_text = move || -> String {
-        let source_val: GyroLiquidStats = stats_sig.get();
-        format!(
-            "Gravity: ({:+.2}, {:+.2}, {:+.2}) m/s²",
-            source_val.get_gravity_x(),
-            source_val.get_gravity_y(),
-            source_val.get_gravity_z()
-        )
-    };
-    let tilt_text = move || -> String {
-        let scale_val: GyroLiquidStats = stats_sig.get();
-        format!(
-            "Tilt: {:+.1}° · Wave Peak: {:.1} mm",
-            scale_val.get_tilt_angle_deg(),
-            scale_val.get_peak_wave_height_m() * 1000.0
-        )
-    };
-    let counts_text = move || -> String {
-        let series_item: GyroLiquidStats = stats_sig.get();
-        format!(
-            "Particles: {} · Micro-Bubbles: {} · Bodies: {}",
-            series_item.get_particle_count(),
-            series_item.get_bubble_count(),
-            series_item.get_buoyant_body_count()
-        )
-    };
-    let perf_text = move || -> String {
-        let text_slice: GyroLiquidStats = stats_sig.get();
-        format!(
-            "Kinetic: {:.2} mJ · Sim: {:.2} ms · Render: {:.2} ms",
-            text_slice.get_kinetic_energy_mj(),
-            text_slice.get_sim_time_ms(),
-            text_slice.get_render_time_ms()
-        )
-    };
-    let pso_sig: Signal<Option<ShaderPrecompileReport>> = Signal::new(shader_precompile_status());
-    let on_precompile_ocean = move |_: &UiEvent| {
-        let report: ShaderPrecompileReport = precompile_shaders(default_native_gpu_backend());
-        let _: bool = pso_sig.set(Some(report));
-    };
-    let pso_text = move || -> String {
-        if let Some(report) = pso_sig.get()
-            && let Some(entry) = report.entry_for(ShaderProgramId::FluidOceanOptical)
-        {
-            let hit_tag: &str = if report.get_cache_hit() {
-                "Warm Hit"
-            } else {
-                entry.get_state().label()
-            };
-            format!(
-                "Ocean PSO [{}] · {hit_tag} · LUTs Warm ({}/{})",
-                entry.get_language(),
-                report.get_ready_programs(),
-                report.get_total_programs(),
-            )
-        } else {
-            format!(
-                "Ocean PSO [{}] · Sky/ACES LUTs Warm · Verify GPU PSO below",
-                ShaderProgramId::language_for_backend(default_native_gpu_backend()),
-            )
-        }
-    };
-    let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_XS)
-        Overflow::Hidden
-    };
-    view! {
-        EuvCard {
-            title: WATER_TELEMETRY_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: WATER_TELEMETRY_CARD_SUB
-            column {
-                style: column_style
-                text {
-                    bind_style: mono_primary_style
-                    { gravity_text }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { tilt_text }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { counts_text }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { perf_text }
-                }
-                text {
-                    bind_style: mono_muted_style
-                    { pso_text }
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: BTN_WATER_PRECOMPILE_PSO.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_precompile_ocean
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Mounts a compact dark-theme floating button pill for the edge-to-edge liquid fullscreen overlay.
-///
-/// # Arguments
-///
-/// - `&str` - Pill button label.
-/// - `ThemeTokens` - Active design tokens whose scheme drives the dark HUD surface.
-/// - `CallbackFn` - Click handler closure.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted translucent floating control button handle.
-fn mount_water_fs_pill_button<CallbackFn>(
-    label: &str,
-    tokens: ThemeTokens,
-    on_click: CallbackFn,
-) -> NodeId
-where
-    CallbackFn: Fn(&UiEvent) + 'static,
-{
-    let text_str: String = label.to_string();
-    let a11y_str: String = label.to_string();
-    let pill_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        let dark_p: ThemePalette = dark_tok.get_palette();
-        let dark_g: ThemeGeometry = dark_tok.get_geometry();
-        style! {
-            FlexDirection::Row
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            Radius(WATER_FS_PILL_RADIUS)
-            Background(dark_p.get_card().with_alpha(232))
-            Border::new(dark_g.get_border_width(), dark_p.get_border())
-            AlignItems::Center
-            JustifyContent::Center
-            CursorIcon::Pointer
-            PointerEvents::Auto
-        }
-    };
-    let text_style = move || -> Style {
-        let dark_tok: ThemeTokens =
-            ThemeTokens::resolve(use_live_tokens(tokens).get_scheme(), ThemeMode::Dark);
-        style! {
-            FontSize(12.5)
-            FontWeight::SemiBold
-            TextColor(dark_tok.get_palette().get_foreground())
-            TextOverflow::Clip
-        }
-    };
-    view! {
-        row {
-            bind_style: pill_style
-            role: A11yRole::Button
-            a11y_label: a11y_str
-            on_click: on_click
-            text {
-                bind_style: text_style
-                { text_str }
-            }
-        }
-    }
-}
-
-/// Mounts the dedicated `Z_INDEX_FULLSCREEN` edge-to-edge liquid vessel portal with SafeArea insets, `EuvOverlayStack` Escape/Back dismissal, and translucent floating controls (`Rotate 90°`, `Reset`, `Exit Fullscreen`).
-///
-/// # Arguments
-///
-/// - `&ShowcaseState` - Reactive showcase state.
-/// - `&GyroLiquidGameScene` - Active liquid physics scene handle.
 /// - `NodeId` - Inline viewport node hidden while fullscreen is active.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -849,7 +249,6 @@ where
 /// - `NodeId` - Mounted edge-to-edge fullscreen portal handle.
 fn mount_water_fullscreen_portal(
     state: &ShowcaseState,
-    scene: &GyroLiquidGameScene,
     inline_viewport: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -869,30 +268,9 @@ fn mount_water_fullscreen_portal(
         StopScrollPropagation(true)
         StopEventPropagation(true)
     });
-    let host_rot: GameEngineHost = host.clone();
-    let scene_rot: GyroLiquidGameScene = scene.clone();
-    let host_reset: GameEngineHost = host;
-    let scene_reset: GyroLiquidGameScene = scene.clone();
-    let on_fs_rot = move |_: &UiEvent| {
-        scene_rot.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_rot.rotate_container_by(WATER_ROT_90_RAD);
-        step_and_refresh_water(&host_rot, &scene_rot, stats_sig);
-    };
-    let on_fs_reset = move |_: &UiEvent| {
-        scene_reset.set_sensor_mode(FluidSensorMode::VirtualTilt);
-        scene_reset.reset_water();
-        step_and_refresh_water(&host_reset, &scene_reset, stats_sig);
-    };
     let on_fs_exit_top = move |_: &UiEvent| {
         let _: bool = open.set_if_changed(false);
     };
-    let on_fs_exit_bottom = move |_: &UiEvent| {
-        let _: bool = open.set_if_changed(false);
-    };
-    let fs_rot_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_ROTATE_90, tokens, on_fs_rot);
-    let fs_reset_btn: NodeId = mount_water_fs_pill_button(BTN_WATER_FS_RESET, tokens, on_fs_reset);
-    let fs_exit_btn: NodeId =
-        mount_water_fs_pill_button(BTN_WATER_EXIT_FS, tokens, on_fs_exit_bottom);
     let hud_telemetry = move || -> String {
         let source_val: GyroLiquidStats = stats_sig.get();
         format!(
@@ -988,24 +366,6 @@ fn mount_water_fullscreen_portal(
         Width(Length::Px(WATER_FS_EXIT_ICON_SIZE))
         Height(Length::Px(WATER_FS_EXIT_ICON_SIZE))
     };
-    let bottom_hud_style = move || -> Style {
-        let vp: Size = vp_sig.get();
-        let fs_lay: FullscreenSafeLayout = resolve_fullscreen_safe_layout(vp, safe_sig.get());
-        let fp: Edges = fs_lay.get_footer_padding();
-        let avail_w: f32 = (vp.get_width() - fp.get_left() - fp.get_right()).max(120.0);
-        style! {
-            Position::Absolute
-            Inset(None, Some(fp.get_right()), Some(fp.get_bottom()), Some(fp.get_left()))
-            Width(Length::Px(avail_w))
-            JustifyContent::Center
-            AlignItems::Center
-            FlexWrap::Wrap
-            Gap(SPACE_SM)
-            Padding(Edges::all(0.0))
-            PointerEvents::Auto
-            ZIndex(2)
-        }
-    };
     let portal: NodeId = view! {
         portal {
             style: portal_style
@@ -1027,12 +387,6 @@ fn mount_water_fullscreen_portal(
                     style: canvas_style
                     painter: paint_exit_icon
                 }
-            }
-            row {
-                bind_style: bottom_hud_style
-                { fs_rot_btn }
-                { fs_reset_btn }
-                { fs_exit_btn }
             }
         }
     };

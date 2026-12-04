@@ -754,8 +754,8 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let ctx: Context = current_context();
     let mode_idx: Signal<usize> = state.get_render_mode_index();
-    let blur_idx: Signal<usize> = Signal::new(1);
-    let shadow_idx: Signal<usize> = Signal::new(1);
+    let blur_idx: Signal<usize> = Signal::new(2);
+    let shadow_idx: Signal<usize> = Signal::new(2);
     let angle_idx: Signal<usize> = Signal::new(1);
     let damage_pulse: Signal<u32> = Signal::new(0);
     let (vector_card, vector_canvas_id): (NodeId, NodeId) =

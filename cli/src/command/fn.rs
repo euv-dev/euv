@@ -435,6 +435,211 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 }
             }
         }
+        Commands::Blender { action } => execute_blender_action(action),
+    }
+}
+
+/// Dispatches `euv blender {doctor, inspect, import, bake, watch, live-sync, addon-install}` subcommands.
+///
+/// # Arguments
+///
+/// - `&BlenderAction` - Parsed Blender workflow subcommand.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - Formatted text, Python source, or JSON output.
+fn execute_blender_action(action: &BlenderAction) -> io::Result<String> {
+    match action {
+        BlenderAction::Doctor {
+            blender_bin,
+            mcp_port,
+            json,
+        } => {
+            let mut cfg: BlenderDoctorConfig = BlenderDoctorConfig::default();
+            let _: &mut BlenderDoctorConfig = cfg
+                .set_blender_bin(blender_bin.clone())
+                .set_mcp_port(*mcp_port);
+            let report: BlenderDoctorReport = detect_blender_doctor(&cfg);
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_blender_doctor_report(&report))
+            }
+        }
+        BlenderAction::Inspect { file, json } => {
+            let report: BlenderInspectReport = inspect_blender_asset(file)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_blender_inspect_report(&report))
+            }
+        }
+        BlenderAction::Import {
+            input,
+            out,
+            blender_bin,
+            bake,
+            lods,
+            meshlets,
+            no_meshlets,
+            bvh4,
+            no_bvh4,
+            plan,
+            json,
+        } => {
+            let build_meshlets: bool = *meshlets || !*no_meshlets;
+            let bake_bvh4: bool = *bvh4 || !*no_bvh4;
+            let mut cfg: BlenderImportConfig = BlenderImportConfig::default();
+            let _: &mut BlenderImportConfig = cfg
+                .set_input(input.clone())
+                .set_out_dir(out.clone())
+                .set_blender_bin(blender_bin.clone())
+                .set_bake(*bake)
+                .set_lods(*lods)
+                .set_build_meshlets(build_meshlets)
+                .set_bake_bvh4(bake_bvh4)
+                .set_plan(*plan);
+            let report: BlenderImportReport = import_blender_asset(&cfg)?;
+            if *json || *plan {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Imported {} ({}) -> {} ({} ms)\n",
+                    report.get_input_path(),
+                    report.get_input_format().as_str(),
+                    report.get_out_dir(),
+                    report.get_elapsed_ms(),
+                ))
+            }
+        }
+        BlenderAction::Bake {
+            input,
+            out,
+            blender_bin,
+            lods,
+            meshlets,
+            no_meshlets,
+            bvh4,
+            no_bvh4,
+            plan,
+            json,
+        } => {
+            let build_meshlets: bool = *meshlets || !*no_meshlets;
+            let bake_bvh4: bool = *bvh4 || !*no_bvh4;
+            let mut cfg: BlenderBakeConfig = BlenderBakeConfig::default();
+            let _: &mut BlenderBakeConfig = cfg
+                .set_input(input.clone())
+                .set_out_file(out.clone())
+                .set_blender_bin(blender_bin.clone())
+                .set_lods(*lods)
+                .set_build_meshlets(build_meshlets)
+                .set_bake_bvh4(bake_bvh4)
+                .set_plan(*plan);
+            let report: BlenderBakeReport = bake_blender_asset(&cfg)?;
+            if *json || *plan {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Baked {} -> {} ({} bytes, lods={}, meshlets={}, bvh4={}, crc32=0x{:08x}, {} ms)\n",
+                    report.get_input_path(),
+                    report.get_out_file(),
+                    report.get_output_bytes(),
+                    report.get_lod_levels(),
+                    report.get_meshlets_enabled(),
+                    report.get_bvh4_enabled(),
+                    report.get_content_crc32(),
+                    report.get_elapsed_ms(),
+                ))
+            }
+        }
+        BlenderAction::Watch {
+            path,
+            out,
+            host,
+            port,
+            blender_bin,
+            poll_ms,
+            lods,
+            once,
+            json,
+        } => {
+            let mut cfg: BlenderWatchConfig = BlenderWatchConfig::default();
+            let _: &mut BlenderWatchConfig = cfg
+                .set_path(path.clone())
+                .set_out_dir(out.clone())
+                .set_host(host.clone())
+                .set_port(*port)
+                .set_blender_bin(blender_bin.clone())
+                .set_poll_ms(*poll_ms)
+                .set_lods(*lods)
+                .set_once(*once);
+            let report: BlenderWatchReport = run_blender_watch(cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Watched {} -> {} (baked={}, live_sync={})\n",
+                    report.get_watch_path(),
+                    report.get_out_dir(),
+                    report.get_baked_assets().len(),
+                    report
+                        .try_get_live_sync_url()
+                        .as_deref()
+                        .unwrap_or(BLENDER_STATUS_MISSING),
+                ))
+            }
+        }
+        BlenderAction::LiveSync {
+            host,
+            port,
+            out_dir,
+            heartbeat_ms,
+            once,
+            json,
+        } => {
+            let mut cfg: BlenderLiveSyncConfig = BlenderLiveSyncConfig::default();
+            let _: &mut BlenderLiveSyncConfig = cfg
+                .set_host(host.clone())
+                .set_port(*port)
+                .set_out_dir(out_dir.clone())
+                .set_heartbeat_ms(*heartbeat_ms)
+                .set_once(*once);
+            let report: BlenderLiveSyncReport = run_blender_live_sync_blocking(cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Live-Link ready at {} (delta={}, asset={}, events={})\n",
+                    report.get_url(),
+                    report.get_delta_url(),
+                    report.get_asset_url(),
+                    report.get_events_url(),
+                ))
+            }
+        }
+        BlenderAction::AddonInstall { out, print, json } => {
+            if *print {
+                return Ok(EUV_LIVE_LINK_ADDON_PY.to_string());
+            }
+            let mut cfg: BlenderAddonInstallConfig = BlenderAddonInstallConfig::default();
+            let _: &mut BlenderAddonInstallConfig = cfg.set_out(out.clone()).set_print_only(false);
+            let report: BlenderAddonInstallReport = install_blender_addon(&cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Installed {} ({} bytes, sha256={}) to {}\n{}\n",
+                    report.get_filename(),
+                    report.get_byte_length(),
+                    report.get_sha256(),
+                    report
+                        .try_get_installed_path()
+                        .as_deref()
+                        .unwrap_or(BLENDER_STATUS_MISSING),
+                    report.get_instructions(),
+                ))
+            }
+        }
     }
 }
 

@@ -182,15 +182,6 @@ pub(crate) struct PositionedGlyph {
     pub(crate) height: u16,
 }
 
-/// Cache-line-isolated 128-byte aligned atomic counter preventing Apple Silicon (128B) and x86 (64B) false sharing.
-#[cfg(not(target_arch = "wasm32"))]
-#[repr(align(128))]
-#[derive(Debug, Default)]
-pub(crate) struct AlignedAtomicUsize {
-    /// Underlying atomic word padded to its own 128-byte cache line.
-    pub(crate) value: AtomicUsize,
-}
-
 /// Shared read-only descriptor for separable sliding-window `BackdropBlur` passes executed serially or in parallel.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BlurPassDesc {
@@ -289,62 +280,16 @@ pub(crate) struct BandJob {
     pub(crate) blur_desc: BlurPassDesc,
     /// Cache-line-isolated atomic work-stealing strip cursor shared by the caller and all worker threads.
     pub(crate) next_idx: AlignedAtomicUsize,
-    /// Cache-line-isolated atomic count of worker threads that finished observing this epoch.
-    pub(crate) workers_done: AlignedAtomicUsize,
     /// Cache-line-isolated atomic accumulated shaded pixel count across all strips.
     pub(crate) total_shaded: AlignedAtomicUsize,
 }
 
-/// Per-worker cache-line-isolated wake slot eliminating N-way mutex convoys and false sharing.
-#[cfg(not(target_arch = "wasm32"))]
-#[repr(align(128))]
-#[derive(Debug, Default)]
-pub(crate) struct BandWorkerSlot {
-    /// Per-worker monotonically increasing dispatch epoch counter.
-    pub(crate) epoch: AtomicUsize,
-    /// Non-zero while this worker thread is parked inside `wake.wait`.
-    pub(crate) parked: AtomicUsize,
-    /// Private mutex guarding this worker's condvar sleep transition.
-    pub(crate) lock: Mutex<()>,
-    /// Condition variable waking only this worker on a new epoch or shutdown.
-    pub(crate) wake: Condvar,
-}
-
-/// Lock-free 128-byte aligned dispatch header and per-worker wake slots shared between the caller and persistent band workers.
-#[cfg(not(target_arch = "wasm32"))]
-#[repr(align(128))]
-#[derive(Debug, Default)]
-pub(crate) struct BandPoolShared {
-    /// Raw pointer address of the active `BandJob` (`0` while idle).
-    pub(crate) active_job: AtomicUsize,
-    /// Number of background workers dispatched for the current epoch.
-    pub(crate) active_workers: AtomicUsize,
-    /// Adaptive hybrid spin limit (`~3072` during active animation/scroll, `0` immediately on idle).
-    pub(crate) spin_limit: AtomicUsize,
-    /// Non-zero when the worker pool is shutting down during `Drop`.
-    pub(crate) shutdown: AtomicUsize,
-    /// Cache-line-isolated flag set while the calling thread is parked waiting for workers to finish.
-    pub(crate) caller_parked: AlignedAtomicUsize,
-    /// Mutex guarding caller parking transitions (bypassed on the spin fast-path).
-    pub(crate) caller_lock: Mutex<()>,
-    /// Condition variable waking a parked caller once all dispatched workers finish an epoch.
-    pub(crate) wake_caller: Condvar,
-    /// Contention-free per-worker wake slots indexed by worker ID `0..worker_count`.
-    pub(crate) slots: Vec<BandWorkerSlot>,
-}
-
-/// Persistent native worker pool eliminating per-frame `pthread_create` overhead on high-refresh mobile and desktop targets.
+/// Software rasterizer band dispatcher delegating lock-free work execution to the unified `EngineWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct BandWorkerPool {
-    /// Number of background worker threads (excluding the calling main thread).
-    pub(crate) worker_count: usize,
     /// Non-blocking guard owning reusable horizontal band task slices across frames.
     pub(crate) dispatch_tasks: Mutex<Vec<BandTaskSlice>>,
-    /// Shared atomic dispatch state and condition variables.
-    pub(crate) shared: Arc<BandPoolShared>,
-    /// Background worker join handles drained cleanly on `Drop`.
-    pub(crate) handles: Vec<JoinHandle<()>>,
 }
 
 /// Preprocessed draw-command metadata computed once on the main thread before parallel band rasterization.

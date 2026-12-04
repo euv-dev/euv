@@ -1,18 +1,19 @@
 use super::*;
 
-/// Maximum internal optical framebuffer dimension (pixels) balancing Retina crispness with 120-240Hz frame pacing.
-pub const FLUID_RENDER_MAX_DIM: u32 = 960;
-
 /// Minimum internal optical framebuffer dimension in pixels.
 pub const FLUID_RENDER_MIN_DIM: u32 = 160;
 
-/// Maximum internal optical pixel budget on native multi-threaded targets (`840 x 520`).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 840.0 * 520.0;
+/// Hardware safety upper bound per axis for native 1:1 physical optical fluid surfaces (`16384px`, lossless up to 16K).
+pub const FLUID_RENDER_MAX_DIM: u32 = 16_384;
 
-/// Maximum internal optical pixel budget on single-threaded WebAssembly (`576 x 360`).
-#[cfg(target_arch = "wasm32")]
-pub(crate) const FLUID_RENDER_MAX_PIXELS: f32 = 576.0 * 360.0;
+/// Minimum explicit user-configured optical resolution scale multiplier (`0.25x`).
+pub const FLUID_MIN_RESOLUTION_SCALE: f32 = 0.25;
+
+/// Maximum explicit user-configured optical resolution scale multiplier (`2.0x` supersampling).
+pub const FLUID_MAX_RESOLUTION_SCALE: f32 = 2.0;
+
+/// Default lossless optical resolution scale multiplier (`1.0x` native 1:1 physical pixels).
+pub const FLUID_DEFAULT_RESOLUTION_SCALE: f32 = 1.0;
 
 /// Pre-baked spherical primary storm-cloud sky LUT width in texels.
 pub(crate) const SKY_LUT_W: usize = 384;

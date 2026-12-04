@@ -343,7 +343,7 @@ fn trigger_wasm_catalog_fetch(state: &DocsViewerState) {
                 let _: bool = error_sig.set_if_changed(true);
             }
         }
-        let _: u64 = wasm_docs_tick(0.0);
+        web_docs_wake_raf();
     });
 }
 
@@ -5367,6 +5367,24 @@ pub fn render_docs_smoke(site: &DocSite, headless: bool) -> Result<FrameStats, P
     render_docs_app(site, headless, false)
 }
 
+/// Resolves the default `RenderConfig` for the documentation viewer (`Software` for deterministic headless captures; hardware-first direct GPU `Adaptive` with WebGL2/WebGPU fallback for live native & Web targets).
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, returns the deterministic CPU software reference configuration.
+///
+/// # Returns
+///
+/// - `RenderConfig` - Selected documentation viewer rendering configuration.
+#[must_use]
+pub fn docs_default_render_config(headless: bool) -> RenderConfig {
+    if headless {
+        RenderConfig::software()
+    } else {
+        RenderConfig::adaptive()
+    }
+}
+
 /// Launches the documentation viewer app in either single-frame or interactive event-loop mode.
 ///
 /// # Arguments
@@ -5390,7 +5408,7 @@ pub fn render_docs_app(
     window_cfg
         .set_title(DOCS_WINDOW_TITLE.to_string())
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
-        .set_render(RenderConfig::software())
+        .set_render(docs_default_render_config(headless))
         .set_icon(Some(euv_brand_logo_image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
@@ -5889,7 +5907,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                             let wid: WindowId = app.get_window_state().get_id();
                             let measured: SafeAreaInsets = web_query_safe_area_insets();
                             app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
-                            let _: Result<FrameStats, PlatformError> = app.step_frame();
+                            web_docs_wake_raf();
                         }
                     });
                 }
@@ -5919,7 +5937,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                     {
                         let wid: WindowId = app.get_window_state().get_id();
                         app.dispatch_window_event(WindowEvent::ThemeChanged(wid, next_theme));
-                        let _: Result<FrameStats, PlatformError> = app.step_frame();
+                        web_docs_wake_raf();
                     }
                 });
             }) as Box<dyn FnMut(web_sys::Event)>);
@@ -5989,6 +6007,7 @@ pub fn boot_wasm_docs_compressed_bundle(shell_json: &str, compressed_bodies: &[u
 fn boot_wasm_docs_site(site: DocSite) -> u64 {
     console_error_panic_hook::set_once();
     reset_reactive_runtime();
+    register_frame_wakeup(web_docs_wake_raf);
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
@@ -5996,7 +6015,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     window_cfg
         .set_title(format!("{} · {EUV_DOCS_RELEASE_MARKER}", site.get_title()))
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
-        .set_render(RenderConfig::software());
+        .set_render(docs_default_render_config(false));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = match App::new(app_cfg) {
@@ -6133,38 +6152,140 @@ pub fn wasm_docs_render_route(route: &str) -> u64 {
     frame_hash
 }
 
-/// Dispatches a browser pointer move event into the running WebAssembly documentation viewer.
-///
-/// # Arguments
-///
-/// - `f32` - Logical X coordinate inside the canvas.
-/// - `f32` - Logical Y coordinate inside the canvas.
+/// Marks the WebAssembly documentation viewer dirty and wakes the demand-driven browser `requestAnimationFrame` driver when parked.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_wake_raf() {
+    WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    if let Some(win) = window()
+        && let Ok(wake_val) = Reflect::get(&win, &JsValue::from_str(WEB_PROP_DOCS_WAKE))
+        && let Ok(wake_fn) = wake_val.dyn_into::<Function>()
+    {
+        drop(wake_fn.call0(&win));
+    }
+}
+
+/// Returns the most recently rendered frame hash from the running WebAssembly documentation viewer without stepping a synchronous frame.
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Last rendered frame hash, or `0` when uninitialized.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
+fn web_docs_last_frame_hash() -> u64 {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
+        let borrow: Ref<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow() {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
-            return 0;
-        };
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::mouse(pos_x, pos_y),
-        ));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
+        borrow
+            .as_ref()
+            .map(|(app, _): &(App, DocsViewerState)| {
+                app.get_renderer().get_last_stats().get_frame_hash()
+            })
             .unwrap_or(0)
     })
 }
 
-/// Dispatches a browser pointer press event into the running WebAssembly documentation viewer.
+/// Flushes coalesced resize, pointer-move, and scroll slots into `app` once at the start of an animation frame or before a discrete event.
+///
+/// # Arguments
+///
+/// - `&mut App` - Active WebAssembly documentation viewer application.
+/// - `&DocsViewerState` - Shared reactive viewer state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one pending resize, move, or scroll input was applied.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool {
+    let mut applied: bool = false;
+    let pending_resize: Option<(u32, u32, f32)> =
+        WEB_DOCS_PENDING_RESIZE.with(|cell: &Cell<Option<(u32, u32, f32)>>| cell.take());
+    if let Some((phys_w, phys_h, dpr)) = pending_resize {
+        let scale: f32 = clamp_viewport_scale(dpr);
+        let pw: u32 = phys_w.max(64);
+        let ph: u32 = phys_h.max(64);
+        let metrics: ViewportMetrics = ViewportMetrics::from_physical(pw, ph, scale);
+        let tile_plan: TiledSurfacePlan = metrics.plan_tiled_surface(SurfaceTileLimit::default());
+        if let Some(win) = window()
+            && let Some(doc) = win.document()
+            && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
+            && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
+        {
+            if tile_plan.get_tiled() {
+                drop(canvas.set_attribute(
+                    WEB_ATTR_DATA_TILED,
+                    &format!("{}x{}", tile_plan.get_columns(), tile_plan.get_rows()),
+                ));
+            } else {
+                drop(canvas.remove_attribute(WEB_ATTR_DATA_TILED));
+            }
+            if canvas.width() != pw {
+                canvas.set_width(pw);
+            }
+            if canvas.height() != ph {
+                canvas.set_height(ph);
+            }
+        }
+        app.set_exact_physical_viewport(pw, ph, scale);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.get_root();
+                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
+            },
+            (),
+        );
+        let measured_safe: SafeAreaInsets = web_query_safe_area_insets();
+        let effective_safe: SafeAreaInsets = if app.is_immersive_fullscreen() {
+            SafeAreaInsets::default()
+        } else {
+            measured_safe
+        };
+        let current_safe: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+        if current_safe != effective_safe {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective_safe));
+        }
+        state.get_pending_post_layout_sync().set(true);
+        applied = true;
+    }
+    let pending_move: Option<(u32, bool, f32, f32, f32)> =
+        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| cell.take());
+    if let Some((pointer_id, is_touch, pos_x, pos_y, pressure)) = pending_move {
+        let wid: WindowId = app.get_window_state().get_id();
+        let device: PointerDevice = if is_touch {
+            PointerDevice::Touch
+        } else {
+            PointerDevice::Mouse
+        };
+        let ptr: PointerEvent = PointerEvent::new(
+            u64::from(pointer_id),
+            device,
+            Point::new(pos_x, pos_y),
+            PointerButton::Primary,
+            pressure.clamp(0.0, 1.0),
+            Modifiers::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
+        applied = true;
+    }
+    let pending_scroll: Option<(f32, f32, f32, f32)> =
+        WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.take());
+    if let Some((pos_x, pos_y, dx, dy)) = pending_scroll {
+        let wid: WindowId = app.get_window_state().get_id();
+        if pos_x.is_finite() && pos_y.is_finite() {
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(pos_x, pos_y),
+            ));
+        }
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        applied = true;
+    }
+    applied
+}
+
+/// Coalesces a browser pointer move event into the single rAF-drained pending slot for the running WebAssembly documentation viewer.
 ///
 /// # Arguments
 ///
@@ -6173,29 +6294,49 @@ pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
+    WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| {
+        cell.set(Some((1, false, pos_x, pos_y, 0.0)));
+    });
+    web_docs_wake_raf();
+    web_docs_last_frame_hash()
+}
+
+/// Dispatches a browser pointer press event into the running WebAssembly documentation viewer and schedules the next animation frame.
+///
+/// # Arguments
+///
+/// - `f32` - Logical X coordinate inside the canvas.
+/// - `f32` - Logical Y coordinate inside the canvas.
+///
+/// # Returns
+///
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+    let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let _: bool = web_docs_flush_pending_inputs(app, state);
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::PointerDown(
             wid,
             PointerEvent::mouse(pos_x, pos_y),
         ));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        app.get_renderer().get_last_stats().get_frame_hash()
+    });
+    web_docs_wake_raf();
+    hash
 }
 
-/// Dispatches a browser pointer release event into the running WebAssembly documentation viewer.
+/// Dispatches a browser pointer release event into the running WebAssembly documentation viewer and schedules the next animation frame.
 ///
 /// # Arguments
 ///
@@ -6204,29 +6345,30 @@ pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+    let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let _: bool = web_docs_flush_pending_inputs(app, state);
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::PointerUp(
             wid,
             PointerEvent::mouse(pos_x, pos_y),
         ));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        app.get_renderer().get_last_stats().get_frame_hash()
+    });
+    web_docs_wake_raf();
+    hash
 }
 
-/// Dispatches a browser pointer event (`0=move`, `1=down`, `2=up`, `3=cancel`) with full touch/mouse device metadata into the running WebAssembly documentation viewer.
+/// Dispatches or coalesces a browser pointer event (`0=move`, `1=down`, `2=up`, `3=cancel`) with full touch/mouse device metadata into the running WebAssembly documentation viewer without synchronous off-rAF rendering.
 ///
 /// # Arguments
 ///
@@ -6239,7 +6381,7 @@ pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_pointer_event(
     kind: u8,
@@ -6249,14 +6391,22 @@ pub fn wasm_docs_pointer_event(
     pos_y: f32,
     pressure: f32,
 ) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+    if kind == 0 {
+        WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| {
+            cell.set(Some((pointer_id, is_touch, pos_x, pos_y, pressure)));
+        });
+        web_docs_wake_raf();
+        return web_docs_last_frame_hash();
+    }
+    let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let _: bool = web_docs_flush_pending_inputs(app, state);
         let wid: WindowId = app.get_window_state().get_id();
         let pid: u64 = u64::from(pointer_id);
         let device: PointerDevice = if is_touch {
@@ -6278,13 +6428,13 @@ pub fn wasm_docs_pointer_event(
             3 => app.dispatch_window_event(WindowEvent::PointerCancel(wid, pid)),
             _ => app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr)),
         }
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        app.get_renderer().get_last_stats().get_frame_hash()
+    });
+    web_docs_wake_raf();
+    hash
 }
 
-/// Dispatches a browser wheel scroll delta into the running WebAssembly documentation viewer.
+/// Coalesces a browser wheel scroll delta into the rAF-drained scroll accumulator for the running WebAssembly documentation viewer.
 ///
 /// # Arguments
 ///
@@ -6293,26 +6443,23 @@ pub fn wasm_docs_pointer_event(
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return 0,
+    WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
+        let next: (f32, f32, f32, f32) = match cell.get() {
+            Some((prev_x, prev_y, prev_dx, prev_dy)) => {
+                (prev_x, prev_y, prev_dx + dx, prev_dy + dy)
+            }
+            None => (f32::NAN, f32::NAN, dx, dy),
         };
-        let Some((app, _)) = borrow.as_mut() else {
-            return 0;
-        };
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        cell.set(Some(next));
+    });
+    web_docs_wake_raf();
+    web_docs_last_frame_hash()
 }
 
-/// Dispatches a browser wheel scroll delta anchored at logical pointer `(x, y)` so scrolling over any container works immediately.
+/// Coalesces a browser wheel scroll delta anchored at logical pointer `(pos_x, pos_y)` into the single rAF-drained pending slot without synchronous off-rAF rendering.
 ///
 /// # Arguments
 ///
@@ -6323,63 +6470,59 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return 0,
+    WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
+        let next: (f32, f32, f32, f32) = match cell.get() {
+            Some((_, _, prev_dx, prev_dy)) => (pos_x, pos_y, prev_dx + dx, prev_dy + dy),
+            None => (pos_x, pos_y, dx, dy),
         };
-        let Some((app, _)) = borrow.as_mut() else {
-            return 0;
-        };
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::mouse(pos_x, pos_y),
-        ));
-        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        cell.set(Some(next));
+    });
+    web_docs_wake_raf();
+    web_docs_last_frame_hash()
 }
 
 /// Re-queries real browser CSS `env(safe-area-inset-*)` values and dispatches `WindowEvent::SafeAreaChanged` only when insets actually change.
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_sync_safe_area() -> u64 {
     let measured: SafeAreaInsets = web_query_safe_area_insets();
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return 0,
-        };
-        let Some((app, _)) = borrow.as_mut() else {
-            return 0;
-        };
-        let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
-            SafeAreaInsets::default()
-        } else {
-            measured
-        };
-        let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
-        if current == effective {
-            return app.get_renderer().get_last_stats().get_frame_hash();
-        }
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+    let (changed, hash): (bool, u64) =
+        WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+            let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
+            {
+                Ok(guard) => guard,
+                Err(_) => return (false, 0),
+            };
+            let Some((app, _)) = borrow.as_mut() else {
+                return (false, 0);
+            };
+            let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
+                SafeAreaInsets::default()
+            } else {
+                measured
+            };
+            let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+            let last_hash: u64 = app.get_renderer().get_last_stats().get_frame_hash();
+            if current == effective {
+                return (false, last_hash);
+            }
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
+            (true, last_hash)
+        });
+    if changed {
+        web_docs_wake_raf();
+    }
+    hash
 }
 
-/// Dispatches a browser keyboard event with full modifier flags into the running WebAssembly documentation viewer.
+/// Dispatches a browser keyboard event with full modifier flags into the running WebAssembly documentation viewer and schedules the next animation frame.
 ///
 /// # Arguments
 ///
@@ -6391,17 +6534,18 @@ pub fn wasm_docs_sync_safe_area() -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> u64 {
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+    let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return 0,
         };
-        let Some((app, _)) = borrow.as_mut() else {
+        let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let _: bool = web_docs_flush_pending_inputs(app, state);
         let wid: WindowId = app.get_window_state().get_id();
         let code: KeyCode = match key {
             WEB_KEY_ENTER => KeyCode::Enter,
@@ -6429,10 +6573,10 @@ pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, me
         if !ctrl && !alt && !meta && key.chars().count() == 1 {
             app.dispatch_window_event(WindowEvent::TextInput(wid, key.to_string()));
         }
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        app.get_renderer().get_last_stats().get_frame_hash()
+    });
+    web_docs_wake_raf();
+    hash
 }
 
 /// Copies and returns the currently selected text from the running WebAssembly documentation viewer (`""` when nothing is selected).
@@ -6456,7 +6600,7 @@ pub fn wasm_docs_copy_selected() -> String {
     })
 }
 
-/// Dispatches UTF-8 text input (including composed IME/CJK text) into the running WebAssembly documentation viewer and renders immediately.
+/// Dispatches UTF-8 text input (including composed IME/CJK text) into the running WebAssembly documentation viewer and schedules the next animation frame.
 ///
 /// # Arguments
 ///
@@ -6464,13 +6608,13 @@ pub fn wasm_docs_copy_selected() -> String {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_text_input(text: &str) -> u64 {
     if text.is_empty() {
         return 0;
     }
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+    let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
             Err(_) => return 0,
@@ -6480,10 +6624,10 @@ pub fn wasm_docs_text_input(text: &str) -> u64 {
         };
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
-    })
+        app.get_renderer().get_last_stats().get_frame_hash()
+    });
+    web_docs_wake_raf();
+    hash
 }
 
 /// Returns `true` when the running WebAssembly documentation viewer currently has a focused `NodeKind::Input` text field.
@@ -6524,13 +6668,44 @@ pub fn wasm_docs_has_focused_input() -> bool {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_key_down(key: &str) -> u64 {
     wasm_docs_key_down_mods(key, false, false, false, false)
 }
 
-/// Advances animations or repaints the running WebAssembly documentation viewer whenever animations or async image/data loads dirty the scene.
+/// Returns whether the WebAssembly documentation viewer has pending coalesced input, resize, dirty scene state, or active animations requiring another `requestAnimationFrame` tick.
+///
+/// # Returns
+///
+/// - `bool` - `true` when another rAF tick is required; `false` when the host may park at 0 rAF/s.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub fn wasm_docs_needs_frame() -> bool {
+    let pending_flag: bool = WEB_DOCS_NEEDS_FRAME.with(Cell::get)
+        || WEB_DOCS_PENDING_MOVE
+            .with(|cell: &Cell<Option<(u32, bool, f32, f32, f32)>>| cell.get().is_some())
+        || WEB_DOCS_PENDING_SCROLL
+            .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
+        || WEB_DOCS_PENDING_RESIZE
+            .with(|cell: &Cell<Option<(u32, u32, f32)>>| cell.get().is_some())
+        || is_frame_needed();
+    if pending_flag {
+        return true;
+    }
+    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
+        let borrow: Ref<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some((app, state)) = borrow.as_ref() else {
+            return false;
+        };
+        state.get_pending_post_layout_sync().get() || app.has_active_animations()
+    })
+}
+
+/// Drains coalesced input/resize state and advances at most one frame per browser `requestAnimationFrame` callback.
 ///
 /// # Arguments
 ///
@@ -6549,16 +6724,29 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
         let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
+        let had_inputs: bool = web_docs_flush_pending_inputs(app, state);
+        let dirty_flag: bool = WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false));
         let needs_post_sync: bool = state.get_pending_post_layout_sync().replace(false);
+        let frame_requested: bool = take_frame_needed();
         if needs_post_sync {
-            let _: Result<FrameStats, PlatformError> = app.step_game_frame(dt_secs.max(0.0));
-            state.sync_post_layout_positions(app.get_scene());
-            return app
-                .step_game_frame(0.0)
+            let hash: u64 = app
+                .step_game_frame(dt_secs.max(0.0))
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0);
+            let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+            state.sync_post_layout_positions(app.get_scene());
+            let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+            if rev_after != rev_before || is_frame_needed() {
+                WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+            }
+            return hash;
         }
-        if dt_secs <= 0.0 || app.has_active_animations() || take_frame_needed() {
+        if had_inputs
+            || dirty_flag
+            || frame_requested
+            || dt_secs <= 0.0
+            || app.has_active_animations()
+        {
             return app
                 .step_game_frame(dt_secs.max(0.0))
                 .map(|stats: FrameStats| stats.get_frame_hash())
@@ -6568,7 +6756,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
     })
 }
 
-/// Resizes the WebAssembly documentation viewer canvas and logical viewport immediately from CSS pixels and `dpr`, delegating to exact physical pixel synchronization.
+/// Coalesces a logical CSS viewport resize into exact physical pixels for the next animation frame.
 ///
 /// # Arguments
 ///
@@ -6578,26 +6766,22 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
     let width_val: u32 = width.max(64);
     let height_val: u32 = height.max(64);
-    let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-        dpr.clamp(0.5, 6.0)
-    } else {
-        1.0
-    };
-    let phys_w: u32 = ((width_val as f64) * (scale as f64))
-        .round()
-        .clamp(64.0, 8192.0) as u32;
-    let phys_h: u32 = ((height_val as f64) * (scale as f64))
-        .round()
-        .clamp(64.0, 8192.0) as u32;
-    wasm_docs_resize_physical(phys_w, phys_h, scale)
+    let scale: f32 = clamp_viewport_scale(dpr);
+    let metrics: ViewportMetrics =
+        ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
+    wasm_docs_resize_physical(
+        metrics.get_physical_width(),
+        metrics.get_physical_height(),
+        scale,
+    )
 }
 
-/// Resizes the active WebAssembly documentation canvas and `App` to exact compositor physical pixels `(phys_w, phys_h)` at `dpr` and re-renders.
+/// Coalesces an exact physical surface resize `(phys_w, phys_h)` at `dpr` to be applied once inside the next animation frame without synchronous double-stepping.
 ///
 /// # Arguments
 ///
@@ -6607,67 +6791,15 @@ pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
 ///
 /// # Returns
 ///
-/// - `u64` - Rendered frame hash.
+/// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
-    let measured_safe: SafeAreaInsets = web_query_safe_area_insets();
-    WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
-        let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
-            Ok(guard) => guard,
-            Err(_) => return 0,
-        };
-        let Some((app, state)) = borrow.as_mut() else {
-            return 0;
-        };
-        let scale: f32 = if dpr.is_finite() && dpr > 0.0 {
-            dpr.clamp(0.5, 6.0)
-        } else {
-            1.0
-        };
-        let pw: u32 = phys_w.clamp(64, 8192);
-        let ph: u32 = phys_h.clamp(64, 8192);
-        if let Some(win) = window()
-            && let Some(doc) = win.document()
-            && let Ok(Some(el)) = doc.query_selector(WEB_SELECTOR_CANVAS)
-            && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
-        {
-            if canvas.width() != pw {
-                canvas.set_width(pw);
-            }
-            if canvas.height() != ph {
-                canvas.set_height(ph);
-            }
-        }
-        app.set_exact_physical_viewport(pw, ph, scale);
-        app.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let root: NodeId = tree.get_root();
-                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
-            },
-            (),
-        );
-        let effective_safe: SafeAreaInsets = if app.is_immersive_fullscreen() {
-            SafeAreaInsets::default()
-        } else {
-            measured_safe
-        };
-        let current_safe: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
-        if current_safe != effective_safe {
-            let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective_safe));
-        }
-        let first_hash: u64 = app
-            .step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0);
-        state.get_pending_post_layout_sync().set(false);
-        state.sync_post_layout_positions(app.get_scene());
-        let final_hash: u64 = app
-            .step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(first_hash);
-        notify_frame_needed();
-        final_hash
-    })
+    let scale: f32 = clamp_viewport_scale(dpr);
+    let pw: u32 = phys_w.max(64);
+    let ph: u32 = phys_h.max(64);
+    WEB_DOCS_PENDING_RESIZE.with(|cell: &Cell<Option<(u32, u32, f32)>>| {
+        cell.set(Some((pw, ph, scale)));
+    });
+    web_docs_wake_raf();
+    web_docs_last_frame_hash()
 }
