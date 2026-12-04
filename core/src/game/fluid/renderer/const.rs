@@ -75,16 +75,16 @@ pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.132;
 /// Sun depth Z component in camera ray space.
 pub(crate) const OCEAN_SUN_RAW_Z: f32 = 1.62;
 
-/// Eight multi-scale directional Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for crisscrossing glassy emerald swells and crisp broken sun-glitter ripples.
+/// Eight multi-scale irrational-angle isotropic Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for crisscrossing glassy emerald swells and organic broken sun-glitter ripples.
 pub(crate) const OCEAN_WAVE_SPECTRUM: [[f32; 5]; 8] = [
-    [0.18, 0.984, 0.62, 0.230, 0.88],
-    [-0.36, 0.933, 1.08, 0.160, 1.18],
-    [0.52, 0.854, 1.88, 0.098, 1.62],
-    [-0.60, 0.800, 3.10, 0.062, 2.08],
-    [0.46, 0.888, 5.15, 0.038, 2.62],
-    [-0.68, 0.733, 8.40, 0.024, 3.18],
-    [0.74, 0.673, 13.80, 0.015, 3.85],
-    [-0.76, 0.650, 22.40, 0.0090, 4.65],
+    [0.2419, 0.9703, 0.56, 0.205, 0.84],
+    [-0.5592, 0.8290, 0.94, 0.145, 1.12],
+    [0.7986, 0.6018, 1.58, 0.092, 1.48],
+    [-0.9455, 0.3256, 2.63, 0.056, 1.92],
+    [0.5299, 0.8480, 4.38, 0.034, 2.46],
+    [-0.7880, -0.6157, 7.21, 0.021, 3.08],
+    [0.7314, -0.6820, 11.85, 0.013, 3.82],
+    [-0.3746, 0.9272, 19.30, 0.0078, 4.68],
 ];
 
 /// Total number of 3D origami paper boat triangles projected per frame.

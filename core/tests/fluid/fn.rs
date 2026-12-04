@@ -481,3 +481,131 @@ fn fluid_ocean_renders_blazing_sun_glitter_and_origami_paper_boat() {
         "expected visible 3D origami paper boat, got {boat_paper_pixels}"
     );
 }
+
+#[test]
+fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_glare() {
+    for shader in [
+        WGSL_UI_SHADER,
+        MSL_UI_SHADER,
+        GLSL_ES3_UI_FRAGMENT_SHADER,
+        HLSL_UI_SHADER,
+    ] {
+        assert!(shader.contains("half_px"));
+        assert!(shader.contains("ext_cov"));
+    }
+    assert!(MSL_GPU_SCENE_SHADER.contains("374761393u"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("px_span_z"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("px_span_x"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("-0.5 * nyq * nyq"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("normal_var"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("ndf1"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("ndf2"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("horiz_clear"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("128.0 / 255.0"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("edge_win"));
+    assert!(!MSL_GPU_SCENE_SHADER.contains("sdot > 0.988"));
+    assert!(!MSL_GPU_SCENE_SHADER.contains("horiz_fog > 0.01"));
+    let mut has_pos_dx: bool = false;
+    let mut has_neg_dx: bool = false;
+    let mut has_pos_dz: bool = false;
+    let mut has_neg_dz: bool = false;
+    for wave in OCEAN_WAVE_SPECTRUM.iter() {
+        if wave[0] > 0.1 {
+            has_pos_dx = true;
+        }
+        if wave[0] < -0.1 {
+            has_neg_dx = true;
+        }
+        if wave[1] > 0.1 {
+            has_pos_dz = true;
+        }
+        if wave[1] < -0.1 {
+            has_neg_dz = true;
+        }
+    }
+    assert!(has_pos_dx && has_neg_dx && has_pos_dz && has_neg_dz);
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    solver.apply_shake_impulse(16.0, -9.0);
+    for _ in 0..24_usize {
+        solver.step(1.0 / 60.0);
+    }
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    solver.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::new_renderer();
+    let mut gpu_pass: GpuOceanScenePass = GpuOceanScenePass::default();
+    renderer.build_gpu_ocean_pass_into(&snap, 1280, 720, &mut gpu_pass);
+    let wake_w: usize = gpu_pass.get_wake_width() as usize;
+    let wake_h: usize = gpu_pass.get_wake_height() as usize;
+    let wake_rgba: &[u8] = gpu_pass.get_wake_rgba8().as_slice();
+    assert_eq!(wake_rgba.len(), wake_w * wake_h * 4);
+    for wy in 0..wake_h {
+        for wx in 0..wake_w {
+            if wx == 0 || wx + 1 == wake_w || wy == 0 || wy + 1 == wake_h {
+                let idx: usize = (wy * wake_w + wx) * 4;
+                assert_eq!(wake_rgba[idx], 128);
+                assert_eq!(wake_rgba[idx + 1], 128);
+                assert_eq!(wake_rgba[idx + 2], 0);
+            }
+        }
+    }
+    let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..15_usize {
+        scene.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease_a: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("ocean frame a");
+    let rw: usize = lease_a.get_width() as usize;
+    let rh: usize = lease_a.get_height() as usize;
+    let frame_a: Vec<u8> = lease_a.as_slice().to_vec();
+    lease_a.release_now();
+    scene.fixed_update(1.0 / 60.0, &input);
+    let lease_b: PooledFrameLease = scene
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("ocean frame b");
+    let frame_b: &[u8] = lease_b.as_slice();
+    let mut top_border_max_delta: u8 = 0;
+    for py in 0..4_usize {
+        for px in 0..rw {
+            let idx: usize = (py * rw + px) * 4;
+            for ch in 0..3_usize {
+                let diff: u8 = frame_a[idx + ch].abs_diff(frame_b[idx + ch]);
+                if diff > top_border_max_delta {
+                    top_border_max_delta = diff;
+                }
+            }
+        }
+    }
+    let hy: usize = ((rh as f32) * 0.545) as usize;
+    let mut d2y_sum: f64 = 0.0;
+    let mut d2y_cnt: usize = 0;
+    for py in (hy + 2)..(hy + 22).min(rh.saturating_sub(2)) {
+        for px in (rw / 5)..(rw * 4 / 5) {
+            let i0: usize = ((py - 1) * rw + px) * 4;
+            let i1: usize = (py * rw + px) * 4;
+            let i2: usize = ((py + 1) * rw + px) * 4;
+            let l0: f64 = 0.2126 * (frame_b[i0] as f64)
+                + 0.7152 * (frame_b[i0 + 1] as f64)
+                + 0.0722 * (frame_b[i0 + 2] as f64);
+            let l1: f64 = 0.2126 * (frame_b[i1] as f64)
+                + 0.7152 * (frame_b[i1 + 1] as f64)
+                + 0.0722 * (frame_b[i1 + 2] as f64);
+            let l2: f64 = 0.2126 * (frame_b[i2] as f64)
+                + 0.7152 * (frame_b[i2 + 1] as f64)
+                + 0.0722 * (frame_b[i2 + 2] as f64);
+            d2y_sum += (l2 - 2.0 * l1 + l0).abs();
+            d2y_cnt += 1;
+        }
+    }
+    lease_b.release_now();
+    let d2y_mean: f64 = d2y_sum / (d2y_cnt.max(1) as f64);
+    assert!(
+        top_border_max_delta <= 4,
+        "expected flicker-free top border, got max delta {top_border_max_delta}"
+    );
+    assert!(
+        d2y_mean < 4.5,
+        "expected smooth anti-aliased far horizon, got mean |d2y|={d2y_mean:.3}"
+    );
+}

@@ -329,10 +329,27 @@ impl LiquidOpticalRenderer {
                 foam[gy * fw + gx] =
                     (foam[gy * fw + gx] + bub.get_foam_factor() * fade * 0.35).clamp(0.0, 1.0);
             }
-            if max_wake > 0.06 {
+            if max_wake > 0.04 {
                 Self::blur_wake_field(flow_u, wake_tmp, fw, fh);
                 Self::blur_wake_field(flow_v, wake_tmp, fw, fh);
                 Self::blur_wake_field(foam, wake_tmp, fw, fh);
+                let wake_ramp: f32 = fluid_smoothstep(0.04, 0.16, max_wake);
+                let border_span: f32 = 4.0;
+                let max_x_f: f32 = (fw.saturating_sub(1)) as f32;
+                let max_y_f: f32 = (fh.saturating_sub(1)) as f32;
+                for gy in 0..fh {
+                    let dy_edge: f32 = (gy as f32).min(max_y_f - (gy as f32));
+                    let wy: f32 = fluid_smoothstep(0.0, border_span, dy_edge) * wake_ramp;
+                    let row_off: usize = gy * fw;
+                    for gx in 0..fw {
+                        let dx_edge: f32 = (gx as f32).min(max_x_f - (gx as f32));
+                        let edge_w: f32 = fluid_smoothstep(0.0, border_span, dx_edge) * wy;
+                        let cell: usize = row_off + gx;
+                        flow_u[cell] *= edge_w;
+                        flow_v[cell] *= edge_w;
+                        foam[cell] *= edge_w;
+                    }
+                }
             }
         }
         let avg_speed: f32 = if count > 0 {
@@ -348,7 +365,7 @@ impl LiquidOpticalRenderer {
         let agitation: f32 = (1.0 + avg_speed * 1.85).clamp(1.0, 2.35);
         let fill_shift: f32 =
             ((avg_y - 0.74) * 0.08).clamp(-FLUID_CAM_MAX_FILL_SHIFT, FLUID_CAM_MAX_FILL_SHIFT);
-        (agitation, fill_shift, max_wake > 0.06)
+        (agitation, fill_shift, max_wake > 0.04)
     }
 
     /// Applies dt-invariant exponential damping to camera horizon pitch, horizon roll, ocean agitation, and sailboat sway so high-frequency PBF particle slosh and IMU noise never jitter the camera across 60/120/180Hz+ renders.

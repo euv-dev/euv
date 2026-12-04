@@ -3000,6 +3000,8 @@ unsafe fn win32_d3d11_execute_scene_pass(
                 om_set_blend(context, opaque_blend, &blend_factor, u32::MAX);
                 let boat_uv: [f32; 2] = ocean.get_boat_uv();
                 let sun: [f32; 3] = ocean.get_sun_dir();
+                let wf: f32 = req_w as f32;
+                let hf: f32 = req_h as f32;
                 let uniforms: D3d11OceanUniforms = D3d11OceanUniforms {
                     time_agit_hor_aspect: [
                         ocean.get_sim_time(),
@@ -3023,7 +3025,7 @@ unsafe fn win32_d3d11_execute_scene_pass(
                             0.0
                         },
                     ],
-                    pad0: [0.0; 4],
+                    pad0: [wf, hf, 1.0 / wf.max(1.0), 1.0 / hf.max(1.0)],
                 };
                 update_subresource(
                     context,

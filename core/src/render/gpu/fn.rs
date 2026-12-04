@@ -2119,6 +2119,7 @@ fn metal_submit_ring_frame(
         scene_color_texture_handle,
         scene_depth_texture_handle,
         scene_wake_texture_handle,
+        scene_wake_texture_handles,
         scene_texture_dims,
         scene_3d_vertex_buffer_handle,
         scene_3d_vertex_revision,
@@ -2354,12 +2355,13 @@ fn metal_submit_ring_frame(
                             (
                                 scene_color_texture_handle,
                                 scene_depth_texture_handle,
-                                scene_wake_texture_handle,
+                                &mut scene_wake_texture_handles[slot_idx],
                                 scene_texture_dims,
                             ),
                             (&mut scene_buf_handles, scene_3d_vertex_revision),
                             scene_pass,
                         );
+                        *scene_wake_texture_handle = scene_wake_texture_handles[slot_idx];
                         *scene_3d_vertex_buffer_handle = scene_buf_handles[0];
                         *scene_3d_vertex_capacity = scene_buf_handles[1];
                         scene_3d_instance_buffer_handles[slot_idx] = scene_buf_handles[2];
@@ -2750,6 +2752,20 @@ fn metal_encode_fullscreen_blur_pass(
         sel.set_load_action as *mut c_void,
         MTL_LOAD_ACTION_CLEAR,
     );
+    unsafe {
+        let send_clear: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlClearColor) =
+            transmute(objc_msgSend as *const c_void);
+        send_clear(
+            att0,
+            sel.set_clear_color as *mut c_void,
+            MtlClearColor {
+                red: 0.0,
+                green: 0.0,
+                blue: 0.0,
+                alpha: 1.0,
+            },
+        );
+    }
     mtl_send_void_usize(
         att0,
         sel.set_store_action as *mut c_void,
@@ -2883,6 +2899,20 @@ fn metal_encode_gpu_scene_pass(
         sel.set_load_action as *mut c_void,
         MTL_LOAD_ACTION_CLEAR,
     );
+    unsafe {
+        let send_clear: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlClearColor) =
+            transmute(objc_msgSend as *const c_void);
+        send_clear(
+            att0,
+            sel.set_clear_color as *mut c_void,
+            MtlClearColor {
+                red: 0.0,
+                green: 0.0,
+                blue: 0.0,
+                alpha: 1.0,
+            },
+        );
+    }
     mtl_send_void_usize(
         att0,
         sel.set_store_action as *mut c_void,

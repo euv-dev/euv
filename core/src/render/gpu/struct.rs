@@ -83,9 +83,12 @@ pub struct NativeGpuDriver {
     /// Resident offscreen GPU scene depth target `MTLTexture` (`Depth32Float`).
     #[get(type(copy))]
     pub(crate) scene_depth_texture_handle: usize,
-    /// Resident GPU PBF interactive wake `MTLTexture` (`RGBA8Unorm`, `96x72`).
+    /// Resident GPU PBF interactive wake `MTLTexture` mirror for the active ring slot (`RGBA8Unorm`, `96x72`).
     #[get(type(copy))]
     pub(crate) scene_wake_texture_handle: usize,
+    /// Triple-buffered GPU PBF wake `MTLTexture` handles eliminating CPU `replaceRegion` vs in-flight GPU read hazards.
+    #[get(skip)]
+    pub(crate) scene_wake_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
     /// Physical `(width, height)` dimensions of `scene_color_texture_handle` and `scene_depth_texture_handle`.
     #[get(type(copy))]
     pub(crate) scene_texture_dims: (u32, u32),
