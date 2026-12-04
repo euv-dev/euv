@@ -80,9 +80,12 @@ pub(crate) struct AssetSlotEntry {
     /// Resident GPU VRAM bytes charged to this entry.
     #[get(type(copy))]
     pub(crate) vram_bytes: usize,
-    /// Monotonic access tick used for deterministic LRU eviction ordering.
+    /// Monotonic access tick used for recency telemetry.
     #[get(type(copy))]
     pub(crate) last_access_tick: u64,
+    /// Clock-LRU reference bit set on cache hits and coalesced lookups for O(1) amortized eviction.
+    #[get(type(copy))]
+    pub(crate) clock_referenced: bool,
     /// When `true`, entry is protected from automatic LRU eviction until unpinned or released.
     #[get(type(copy))]
     pub(crate) pinned: bool,
@@ -136,9 +139,17 @@ pub struct AssetManager {
     #[get_mut(skip)]
     #[set(pub(crate))]
     pub(crate) access_clock: u64,
+    /// Persistent O(1) Clock-LRU sweep hand position across `entries`.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) clock_hand: usize,
     /// Cumulative lookup hits.
     #[get(type(copy))]
     pub(crate) hits: u64,
+    /// Cumulative duplicate same-key loads coalesced without destroying live entries.
+    #[get(type(copy))]
+    pub(crate) coalesced_hits: u64,
     /// Cumulative lookup misses.
     #[get(type(copy))]
     pub(crate) misses: u64,

@@ -1,4 +1,5 @@
 mod app;
+mod asset_streaming;
 mod blender_assets;
 mod blender_runtime;
 mod dynamic;

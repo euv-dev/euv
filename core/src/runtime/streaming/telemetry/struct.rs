@@ -45,7 +45,7 @@ pub struct StreamingTelemetrySnapshot {
 }
 
 /// Lock-free atomic counters backing `StreamingTelemetrySnapshot`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct StreamingTelemetryCounters {
     /// Atomic count of currently active decode jobs.
     pub(crate) active_jobs: AtomicU32,
@@ -69,4 +69,8 @@ pub struct StreamingTelemetryCounters {
     pub(crate) decode_p99_us: AtomicU64,
     /// Atomic count of VFS syscalls avoided via `.euvpak`.
     pub(crate) vfs_syscalls_saved: AtomicU64,
+    /// Lock-free ring buffer storing recent single-job decode durations in microseconds.
+    pub(crate) decode_samples_us: [AtomicU64; STREAMING_DECODE_SAMPLE_WINDOW],
+    /// Monotonic write cursor into `decode_samples_us`.
+    pub(crate) decode_sample_count: AtomicUsize,
 }
