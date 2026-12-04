@@ -1839,8 +1839,12 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
     gl.bind_vertex_array(None);
     let sky3d_program: WebGlProgram =
         web_compile_gl2_program(gl, WEB_GL2_SCENE_FULLSCREEN_VERT, WEB_GL2_SCENE_3D_SKY_FRAG)?;
+    let sky3d_vp_loc: Option<WebGlUniformLocation> =
+        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_VIEW_PROJ);
     let sky3d_cam_loc: Option<WebGlUniformLocation> =
         gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_CAM_POS);
+    let sky3d_sun_dir_loc: Option<WebGlUniformLocation> =
+        gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_FOG);
     let sky3d_sun_loc: Option<WebGlUniformLocation> =
         gl.get_uniform_location(&sky3d_program, WEB_GL2_SCENE_UNIFORM_SUN_COL);
     let sky3d_hor_loc: Option<WebGlUniformLocation> =
@@ -1943,7 +1947,9 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         boat_vbo,
         boat_vbo_cap: 0,
         sky3d_program,
+        sky3d_vp_loc,
         sky3d_cam_loc,
+        sky3d_sun_dir_loc,
         sky3d_sun_loc,
         sky3d_hor_loc,
         sky3d_zen_loc,
@@ -2338,8 +2344,13 @@ fn web_execute_gl2_scene_pass(
             gl.disable(WebGl2RenderingContext::DEPTH_TEST);
             gl.depth_mask(false);
             gl.use_program(Some(&scene.sky3d_program));
+            let sky_vp: [f32; 16] = world.get_view_proj();
+            gl.uniform_matrix4fv_with_f32_array(scene.sky3d_vp_loc.as_ref(), false, &sky_vp);
             if let Some(loc) = scene.sky3d_cam_loc.as_ref() {
                 gl.uniform4f(Some(loc), cam[0], cam[1], cam[2], cam[3]);
+            }
+            if let Some(loc) = scene.sky3d_sun_dir_loc.as_ref() {
+                gl.uniform4f(Some(loc), sun_fog[0], sun_fog[1], sun_fog[2], sun_fog[3]);
             }
             if let Some(loc) = scene.sky3d_sun_loc.as_ref() {
                 gl.uniform4f(Some(loc), sun_col[0], sun_col[1], sun_col[2], sun_col[3]);

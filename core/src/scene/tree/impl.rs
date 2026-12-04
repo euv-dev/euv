@@ -144,6 +144,7 @@ impl Default for SceneTree {
             has_stale_hidden_dirty: false,
             pending_scroll_into_view: Vec::new(),
             active_webview_node: None,
+            scrollbars_suppressed: false,
         }
     }
 }
@@ -1956,6 +1957,32 @@ impl SceneTree {
         true
     }
 
+    /// Returns `true` when `layout` declares definite non-`Auto` width and height without scroll overflow, so text mutations only dirty paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LayoutStyle` - Target text node layout style.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when changing text characters cannot alter the node's laid-out box dimensions.
+    #[must_use]
+    fn has_definite_text_box(layout: &LayoutStyle) -> bool {
+        matches!(
+            layout.get_width(),
+            Length::Px(_)
+                | Length::Percent(_)
+                | Length::ViewportWidth(_)
+                | Length::ViewportHeight(_)
+        ) && matches!(
+            layout.get_height(),
+            Length::Px(_)
+                | Length::Percent(_)
+                | Length::ViewportWidth(_)
+                | Length::ViewportHeight(_)
+        ) && layout.get_overflow() != Overflow::Scroll
+    }
+
     /// Surgically updates the UTF-8 string of a `NodeKind::Text` node.
     ///
     /// # Arguments
@@ -1967,8 +1994,7 @@ impl SceneTree {
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if *current == text {
@@ -2034,8 +2060,7 @@ impl SceneTree {
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if current.as_str() == text {
@@ -2075,8 +2100,7 @@ impl SceneTree {
         let (updated, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
-                let has_fixed: bool = matches!(layout.get_width(), Length::Px(_))
-                    && matches!(layout.get_height(), Length::Px(_));
+                let has_fixed: bool = Self::has_definite_text_box(layout);
                 match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         mutate(current);

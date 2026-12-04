@@ -32,6 +32,44 @@ pub fn use_fullscreen_active() -> Signal<bool> {
     fullscreen_signal()
 }
 
+/// Returns the thread-local reactive shell chrome reveal epoch signal, recreating it cleanly after reactive runtime resets.
+///
+/// # Returns
+///
+/// - `Signal<u64>` - Monotonic reveal epoch observed by `EuvAppShell` to unconditionally show top and bottom navigation chrome.
+fn shell_chrome_reveal_signal() -> Signal<u64> {
+    SHELL_CHROME_REVEAL_SIG.with(|slot: &RefCell<Option<Signal<u64>>>| {
+        if let Ok(guard) = slot.try_borrow()
+            && let Some(sig) = *guard
+            && untracked(|| sig.try_get().is_some())
+        {
+            return sig;
+        }
+        let fresh: Signal<u64> = Signal::new(0);
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(fresh);
+        }
+        fresh
+    })
+}
+
+/// Returns the shared reactive reveal epoch observed by `EuvAppShell` so any route transition immediately restores hidden top and bottom navigation chrome.
+///
+/// # Returns
+///
+/// - `Signal<u64>` - Monotonic shell chrome reveal epoch signal.
+#[must_use]
+pub fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
+    shell_chrome_reveal_signal()
+}
+
+/// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars and re-anchor scroll auto-hide tracking.
+pub fn request_shell_chrome_reveal() {
+    let sig: Signal<u64> = shell_chrome_reveal_signal();
+    let next_epoch: u64 = untracked(|| sig.try_get()).unwrap_or(0).wrapping_add(1);
+    let _: bool = sig.set(next_epoch);
+}
+
 /// Returns whether any fullscreen portal is currently active without creating a reactive dependency.
 ///
 /// # Returns

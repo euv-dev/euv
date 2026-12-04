@@ -21,8 +21,12 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) boat_vbo_cap: usize,
     /// Compiled fullscreen 3D atmospheric sky gradient shader program.
     pub(crate) sky3d_program: WebGlProgram,
+    /// `u_view_proj` location on `sky3d_program`.
+    pub(crate) sky3d_vp_loc: Option<WebGlUniformLocation>,
     /// `u_camera_pos` location on `sky3d_program`.
     pub(crate) sky3d_cam_loc: Option<WebGlUniformLocation>,
+    /// `u_sun_dir_fog` location on `sky3d_program`.
+    pub(crate) sky3d_sun_dir_loc: Option<WebGlUniformLocation>,
     /// `u_sun_color_ambient` location on `sky3d_program`.
     pub(crate) sky3d_sun_loc: Option<WebGlUniformLocation>,
     /// `u_sky_horizon_tod` location on `sky3d_program`.

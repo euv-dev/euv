@@ -27,3 +27,9 @@ pub(crate) const CANVAS_STABILITY_SLOTS: usize = 32;
 
 /// 64-bit FxHash mixing multiplier for fast deterministic subtree fragment fingerprinting.
 pub(crate) const PAINT_FRAGMENT_FX_MULT: u64 = 0x517C_C1B7_2722_0A95;
+
+/// Minimum logical viewport width required to paint or hit-test desktop overlay scrollbars (matches `DESKTOP_LAYOUT_BREAKPOINT`).
+pub(crate) const DESKTOP_SCROLLBAR_MIN_WIDTH_DP: f32 = 900.0;
+
+/// Minimum logical viewport height required to paint or hit-test desktop overlay scrollbars (excludes landscape phones).
+pub(crate) const DESKTOP_SCROLLBAR_MIN_HEIGHT_DP: f32 = 540.0;

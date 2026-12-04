@@ -1393,8 +1393,14 @@ fn docs_static_html_generator_pc_layout_sticky_toc_logo_and_unified_link_hover()
     let _: io::Result<()> = fs::remove_dir_all(&src_dir);
     let _: io::Result<()> = fs::remove_dir_all(&out_dir);
     assert!(html.contains(".topbar{position:sticky;top:0;"));
-    assert!(html.contains(".brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:4px 8px;"));
+    assert!(html.contains(".brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:40px;padding:6px 10px;"));
     assert!(html.contains(".brand:hover{background:var(--muted);"));
+    assert!(html.contains(".brand:active{background:"));
+    assert!(html.contains("function revealChrome()"));
+    assert!(html.contains("window.addEventListener('hashchange'"));
+    assert!(html.contains("window.addEventListener('popstate'"));
+    assert!(html.contains("window.addEventListener('pageshow'"));
+    assert!(html.contains("@media(max-width:899px),(max-height:539px){html,body,*{scrollbar-width:none;-ms-overflow-style:none}"));
     assert!(html.contains(".shell{max-width:1440px;margin:0 auto;display:grid;"));
     assert!(html.contains(
         ".content{min-width:0;padding:28px 36px 56px;max-width:840px;width:100%;margin:0 auto;"
@@ -1512,4 +1518,136 @@ fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
         leave_alpha, 0,
         "moving pointer off footer link must clear hover background"
     );
+}
+
+#[test]
+fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|delta_val: Duration| delta_val.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-docs-route-reveal-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let long_para: String = "Detailed cross-platform native Rust rendering architecture paragraph explaining layout, paint, GPU submission, and mobile scroll chrome behavior. ".repeat(6);
+    let mut long_md: String = String::from("---\ntitle: Guide\norder: 1\n---\n# Guide\n\n");
+    for idx in 0..16usize {
+        long_md.push_str(&format!("## Section {idx}\n\n{long_para}\n\n"));
+    }
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("README.md"),
+        "---\nhome: true\ntitle: Home\nsite:\n  title: Euv Docs\n---\nWelcome to Euv Docs.\n",
+    );
+    let _: io::Result<()> = fs::write(tmp_dir.join("guide.md"), &long_md);
+    let _: io::Result<()> = fs::write(
+        tmp_dir.join("api.md"),
+        long_md.replacen("title: Guide", "title: API", 1),
+    );
+    let site: DocSite = load_doc_site(&tmp_dir).expect("load docs route reveal site");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless docs mobile app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    fn inspect_docs_chrome(app_ref: &App) -> (bool, bool) {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut top_vis: bool = false;
+                let mut bot_vis: bool = false;
+                for (idx, n) in tree.get_nodes().iter().enumerate() {
+                    if !n.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    let lay: LayoutStyle = n.style_ref().get_layout();
+                    let paint: PaintStyle = n.style_ref().get_paint();
+                    if lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.get_display() == Display::Flex
+                        && paint.get_pointer_events() == PointerEvents::Auto
+                        && paint.get_opacity() > 0.5
+                        && tree.is_node_visible(nid)
+                        && tree.node_screen_bounds(nid).is_some_and(|b: Rect| {
+                            b.get_y() <= 1.0
+                                && b.get_height() >= MOBILE_HEADER_HEIGHT - 1.0
+                                && b.get_height() <= 120.0
+                        })
+                    {
+                        top_vis = true;
+                    }
+                    if lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.get_position() == Position::Fixed
+                        && lay.get_display() == Display::Flex
+                        && paint.get_pointer_events() == PointerEvents::Auto
+                        && paint.get_opacity() > 0.5
+                        && tree.is_node_visible(nid)
+                        && tree
+                            .node_screen_bounds(nid)
+                            .is_some_and(|b: Rect| b.get_y() > 500.0 && b.get_height() >= 48.0)
+                    {
+                        bot_vis = true;
+                    }
+                }
+                (top_vis, bot_vis)
+            },
+            (false, false),
+        )
+    }
+    assert_eq!(inspect_docs_chrome(&app), (true, true));
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/guide".to_string());
+    let _: FrameStats = app.step_frame().expect("guide 1");
+    let _: FrameStats = app.step_frame().expect("guide 2");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..5usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_frame().expect("scroll down");
+    }
+    assert_eq!(
+        inspect_docs_chrome(&app),
+        (false, false),
+        "scrolling down long docs guide page must auto-hide top and bottom chrome"
+    );
+    let _: bool = state.get_active_route().set_if_changed("/".to_string());
+    let _: FrameStats = app.step_frame().expect("return home 1");
+    let _: FrameStats = app.step_frame().expect("return home 2");
+    assert_eq!(
+        inspect_docs_chrome(&app),
+        (true, true),
+        "switching back to Docs Home must reveal BOTH top and bottom navbars"
+    );
+    let _: bool = state.get_active_route().set_if_changed("/api".to_string());
+    let _: FrameStats = app.step_frame().expect("api 1");
+    let _: FrameStats = app.step_frame().expect("api 2");
+    for _ in 0..5usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+        let _: FrameStats = app.step_frame().expect("scroll down api");
+    }
+    assert_eq!(inspect_docs_chrome(&app), (false, false));
+    let _: String = apply_docs_history_navigation(&mut app, &state, "#/", "/");
+    let _: FrameStats = app.step_frame().expect("history nav 1");
+    let _: FrameStats = app.step_frame().expect("history nav 2");
+    assert_eq!(
+        inspect_docs_chrome(&app),
+        (true, true),
+        "browser history/hashchange navigation in Docs must reveal BOTH top and bottom navbars"
+    );
+    set_reduced_motion(false);
 }

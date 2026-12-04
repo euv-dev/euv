@@ -7,17 +7,17 @@ pub const DESKTOP_WIDE_LAYOUT_BREAKPOINT: f32 = 1200.0;
 /// Permanent left navigation sidebar width in logical pixels on Desktop / PC viewports (`>= 960px`).
 pub const SHELL_DESKTOP_SIDEBAR_WIDTH: f32 = 256.0;
 
-/// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, `menu_btn_node`, and brand badge).
+/// Shared logical pixel height for uniform top-bar controls (`mobile_fps_pill`, `desktop_fps_pill`, and `menu_btn_node`).
 pub const SHELL_TOPBAR_CONTROL_HEIGHT: f32 = 32.0;
 
-/// Uniform vertical padding in logical pixels around interactive top-bar and drawer brand targets (`SPACE_XS`).
+/// Uniform vertical padding in logical pixels around interactive top-bar and drawer brand targets.
 pub const SHELL_BRAND_PAD_V: f32 = 4.0;
 
-/// Uniform horizontal padding in logical pixels around interactive top-bar and drawer brand targets (`SPACE_SM`).
-pub const SHELL_BRAND_PAD_H: f32 = 8.0;
+/// Uniform horizontal padding in logical pixels around interactive top-bar and drawer brand targets.
+pub const SHELL_BRAND_PAD_H: f32 = 10.0;
 
-/// Unified height in logical pixels of top-bar and sidebar/drawer brand interactive targets (`SHELL_TOPBAR_CONTROL_HEIGHT + SHELL_BRAND_PAD_V * 2.0`).
-pub const SHELL_BRAND_TARGET_HEIGHT: f32 = SHELL_TOPBAR_CONTROL_HEIGHT + SHELL_BRAND_PAD_V * 2.0;
+/// Unified height in logical pixels of top-bar and sidebar/drawer brand interactive targets (`SHELL_BRAND_BADGE_SIZE + SHELL_BRAND_PAD_V * 2.0`).
+pub const SHELL_BRAND_TARGET_HEIGHT: f32 = SHELL_BRAND_BADGE_SIZE + SHELL_BRAND_PAD_V * 2.0;
 
 /// Ergonomic maximum content width in logical pixels for centered `EuvPage` layouts on PC, wide, and ultrawide viewports.
 pub const SHELL_CONTENT_MAX_WIDTH: f32 = 1240.0;

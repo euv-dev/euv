@@ -712,116 +712,117 @@ pub(crate) fn mount_window_permissions_card(
             Gap(SPACE_SM)
         }
     };
-    let build_perm_cards = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
-        let live_p: ThemePalette = live.get_palette();
-        let live_g: ThemeGeometry = live.get_geometry();
-        let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get() % 7];
-        let statuses: Vec<PermissionStatus> = perm_statuses.get();
-        WINDOW_ALL_PERMS
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(idx, perm): (usize, SystemPermission)| {
-                let node_style: PermissionStatus = statuses
+    let live: ThemeTokens = live_tokens_untracked(tokens);
+    let live_p: ThemePalette = live.get_palette();
+    let live_g: ThemeGeometry = live.get_geometry();
+    let perm_cards: Vec<NodeId> = WINDOW_ALL_PERMS
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(idx, perm): (usize, SystemPermission)| {
+            let row_title = move || -> String {
+                let status: PermissionStatus = perm_statuses
+                    .get()
                     .get(idx)
                     .copied()
                     .unwrap_or(PermissionStatus::NotDetermined);
-                let native_key: &'static str = perm.native_key(tp);
-                let row_title: String = format!("{perm:?} [{node_style:?}]");
-                let key_line: String = native_key.to_string();
-                let on_req = move |_: &UiEvent| {
-                    let mut mgr: PermissionManager = PermissionManager::new();
-                    let desc: PermissionDescriptor =
-                        mgr.request(perm, format!("Test {perm:?} access"), platform);
-                    let _: bool = {
-                        if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
-                            {
-                                let vec: &mut Vec<PermissionStatus> = &mut updated_value;
-                                if let Some(slot) = vec.get_mut(idx) {
-                                    *slot = desc.get_status();
-                                }
+                format!("{perm:?} [{status:?}]")
+            };
+            let key_line = move || -> String {
+                let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get() % 7];
+                perm.native_key(tp).to_string()
+            };
+            let on_req = move |_: &UiEvent| {
+                let mut mgr: PermissionManager = PermissionManager::new();
+                let desc: PermissionDescriptor =
+                    mgr.request(perm, format!("Test {perm:?} access"), platform);
+                let _: bool = {
+                    if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
+                        {
+                            let vec: &mut Vec<PermissionStatus> = &mut updated_value;
+                            if let Some(slot) = vec.get_mut(idx) {
+                                *slot = desc.get_status();
                             }
-                            perm_statuses.set(updated_value)
-                        } else {
-                            false
                         }
-                    };
-                    let _: bool = native_feedback.set(format!(
-                        "Requested {perm:?} ({}) -> {:?}",
-                        perm.native_key(platform),
-                        desc.get_status()
-                    ));
+                        perm_statuses.set(updated_value)
+                    } else {
+                        false
+                    }
                 };
-                let on_deny = move |_: &UiEvent| {
-                    let _: bool = {
-                        if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
-                            {
-                                let vec: &mut Vec<PermissionStatus> = &mut updated_value;
-                                if let Some(slot) = vec.get_mut(idx) {
-                                    *slot = PermissionStatus::Denied;
-                                }
+                let _: bool = native_feedback.set(format!(
+                    "Requested {perm:?} ({}) -> {:?}",
+                    perm.native_key(platform),
+                    desc.get_status()
+                ));
+            };
+            let on_deny = move |_: &UiEvent| {
+                let _: bool = {
+                    if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
+                        {
+                            let vec: &mut Vec<PermissionStatus> = &mut updated_value;
+                            if let Some(slot) = vec.get_mut(idx) {
+                                *slot = PermissionStatus::Denied;
                             }
-                            perm_statuses.set(updated_value)
-                        } else {
-                            false
                         }
-                    };
-                    let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
+                        perm_statuses.set(updated_value)
+                    } else {
+                        false
+                    }
                 };
-                let column_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_MD))
-                    Gap(SPACE_XS)
-                    Background(live_p.get_card())
-                    Border::new(live_g.get_border_width(), live_p.get_border())
-                    Radius(live_g.get_radius_sm())
-                    Overflow::Hidden
-                };
-                let text_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.5)
-                    FontWeight::SemiBold
-                    TextColor(live_p.get_card_foreground())
-                };
-                let text_secondary_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(11.5)
-                    FontFamily::Monospace
-                    TextColor(live_p.get_muted_foreground())
-                };
-                view! {
-                    column {
-                        style: column_style
-                        text {
-                            style: text_style
-                            { row_title }
+                let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
+            };
+            let column_style: Style = style! {
+                Width(Length::Percent(100.0))
+                Padding(Edges::all(SPACE_MD))
+                Gap(SPACE_XS)
+                Background(live_p.get_card())
+                Border::new(live_g.get_border_width(), live_p.get_border())
+                Radius(live_g.get_radius_sm())
+                Overflow::Hidden
+            };
+            let text_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(12.5)
+                FontWeight::SemiBold
+                TextColor(live_p.get_card_foreground())
+            };
+            let text_secondary_style: Style = style! {
+                Width(Length::Percent(100.0))
+                FontSize(11.5)
+                FontFamily::Monospace
+                TextColor(live_p.get_muted_foreground())
+            };
+            view! {
+                column {
+                    style: column_style
+                    text {
+                        style: text_style
+                        { row_title }
+                    }
+                    text {
+                        style: text_secondary_style
+                        { key_line }
+                    }
+                    EuvActionRow {
+                        EuvButton {
+                            label: WINDOW_BTN_PERM_REQUEST.to_string()
+                            tokens: live
+                            outline()
+                            small()
+                            on_click: on_req
                         }
-                        text {
-                            style: text_secondary_style
-                            { key_line }
-                        }
-                        EuvActionRow {
-                            EuvButton {
-                                label: WINDOW_BTN_PERM_REQUEST.to_string()
-                                tokens: live
-                                outline()
-                                small()
-                                on_click: on_req
-                            }
-                            EuvButton {
-                                label: WINDOW_BTN_PERM_DENY.to_string()
-                                tokens: live
-                                destructive()
-                                small()
-                                on_click: on_deny
-                            }
+                        EuvButton {
+                            label: WINDOW_BTN_PERM_DENY.to_string()
+                            tokens: live
+                            destructive()
+                            small()
+                            on_click: on_deny
                         }
                     }
                 }
-            })
-            .collect()
-    };
+            }
+        })
+        .collect();
     view! {
         EuvCard {
             title: WINDOW_PERMS_CARD_TITLE.to_string()
@@ -829,7 +830,7 @@ pub(crate) fn mount_window_permissions_card(
             subtitle: WINDOW_PERMS_CARD_SUB
             grid {
                 bind_style: matrix_grid_style
-                bind_children: build_perm_cards
+                ..perm_cards
             }
         }
     }

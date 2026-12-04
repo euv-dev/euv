@@ -99,3 +99,17 @@ pub(crate) struct ScrollDispatchOutcome {
     #[get(skip)]
     pub(crate) active_target: Option<NodeId>,
 }
+
+/// Pre-layout scroll anchoring snapshot preserving a scrolled container's visual anchor across dynamic content height changes.
+#[derive(Clone, Copy, Debug, Default, Getter, New, PartialEq)]
+pub(crate) struct ScrollAnchorSnapshot {
+    /// Scrolled `Overflow::Scroll` container node handle.
+    #[get(type(copy))]
+    pub(crate) scroll_id: NodeId,
+    /// Stable visible descendant anchor node near the top of `scroll_id`'s viewport.
+    #[get(type(copy))]
+    pub(crate) anchor_id: NodeId,
+    /// Anchor node's pre-layout logical top Y offset relative to `scroll_id`'s content top.
+    #[get(type(copy))]
+    pub(crate) old_anchor_rel_y: f32,
+}

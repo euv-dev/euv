@@ -785,7 +785,7 @@ pub(crate) fn draw_pill_badge(
     });
     draw_label(
         display_list,
-        Rect::new(rect.get_x() + 2.0, rect.get_y() + 2.0, est_w - 4.0, 12.0),
+        Rect::new(rect.get_x() + 2.0, rect.get_y() + 1.0, est_w - 4.0, 14.0),
         text.to_string(),
         9.5,
         FontWeight::SemiBold,

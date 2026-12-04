@@ -59,19 +59,27 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let inst = instances[iid];
     let corner = corners[vid % 6u];
     let vp = max(u_layer.viewport, vec2<f32>(1.0, 1.0));
-    let px = (inst.rect.xy - u_layer.scroll_offset) + corner * inst.rect.zw;
+    let kind = inst.kind_flags & 0xFu;
+    let params = unpack2x16float(inst.extra_param);
+    let raw_origin = inst.rect.xy - u_layer.scroll_offset;
+    let snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || inst.rect.z <= 2.5 || inst.rect.w <= 2.5));
+    let snap_p0 = floor(raw_origin + vec2<f32>(0.5, 0.5));
+    let snap_p1 = max(floor(raw_origin + inst.rect.zw + vec2<f32>(0.5, 0.5)), snap_p0 + vec2<f32>(1.0, 1.0));
+    let quad_origin = select(raw_origin, snap_p0, snap_bounds);
+    let quad_size = select(inst.rect.zw, snap_p1 - snap_p0, snap_bounds);
+    let px = quad_origin + corner * quad_size;
     let ndc = vec2<f32>((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
     let uv_raw = unpack_u16x4(inst.uv_rect) * (1.0 / 65535.0);
     var out: VertexOut;
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
-    out.local_pos = (corner - vec2<f32>(0.5, 0.5)) * inst.rect.zw;
-    out.half_size = inst.rect.zw * 0.5;
+    out.local_pos = (corner - vec2<f32>(0.5, 0.5)) * quad_size;
+    out.half_size = quad_size * 0.5;
     out.uv = mix(uv_raw.xy, uv_raw.zw, corner);
     out.clip_rect = inst.clip_rect;
     out.color = unpack_rgba8(inst.color_rgba);
     out.aux_color = unpack_rgba8(inst.aux_color_rgba);
     out.radii = unpack_u16x4(inst.radii_border) * (1.0 / 16.0);
-    out.params = unpack2x16float(inst.extra_param);
+    out.params = params;
     out.kind_flags = inst.kind_flags;
     out.uv_raw = uv_raw;
     return out;
@@ -198,7 +206,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         } else if (sub_kind == 1u) {
             let a = (in.uv_raw.xy - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
             let b = (in.uv_raw.zw - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
-            shape_cov = unit_cov(sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5, 0.5), aa);
+            let line_alpha = select(1.0, clamp(in.params.x, 0.0, 1.0), in.params.x > 0.0 && in.params.x < 1.0);
+            shape_cov = unit_cov(sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5, 0.5), aa) * line_alpha;
         } else {
             let p0_norm = (in.radii.xy * 16.0) / 65535.0;
             let p0 = (p0_norm - vec2<f32>(0.5, 0.5)) * (in.half_size * 2.0);
@@ -217,13 +226,16 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
     }
     let outer_cov = cov_box;
-    let bw = in.params.x;
+    let bw_raw = in.params.x;
+    let bw = select(0.0, select(1.0, max(floor(bw_raw + 0.5), 1.0), bw_raw >= 0.75), bw_raw > 0.0);
+    let bw_alpha = select(1.0, clamp(bw_raw, 0.0, 1.0), bw_raw > 0.0 && bw_raw < 0.75);
     let inner_half = max(in.half_size - vec2<f32>(bw, bw), vec2<f32>(0.0, 0.0));
     let inner_r = max(r - bw, 0.0);
     let inner_valid = inner_half.x > 0.0 && inner_half.y > 0.0;
     let inner_cov = select(outer_cov, select(0.0, unit_cov(sdf_box(in.local_pos, inner_half, inner_r), aa), inner_valid), bw > 0.0);
-    let border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0);
-    let fill_a = in.color.a * inner_cov;
+    let border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0) * bw_alpha;
+    let fill_cov = clamp(outer_cov - border_cov, 0.0, 1.0);
+    let fill_a = in.color.a * fill_cov;
     let border_a = in.aux_color.a * border_cov;
     let total_a = clamp(fill_a + border_a, 0.0, 1.0);
     let safe_a = max(total_a, 0.0001);
@@ -337,20 +349,27 @@ vertex QuadIn euv_ui_vertex(
     GpuPrimitiveInstance inst = instances[iid];
     float2 corner = corners[vid % 6u];
     float2 vp = max(layer.viewport_size, float2(1.0f, 1.0f));
-    float2 px = (inst.rect.xy - layer.scroll_offset) + corner * inst.rect.zw;
+    uint kind = inst.kind_flags & 0xFu;
+    float2 params = float2(as_type<half2>(inst.extra_param));
+    float2 raw_origin = inst.rect.xy - layer.scroll_offset;
+    bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0f || inst.rect.z <= 2.5f || inst.rect.w <= 2.5f));
+    float2 snap_p0 = floor(raw_origin + 0.5f);
+    float2 snap_p1 = max(floor(raw_origin + inst.rect.zw + 0.5f), snap_p0 + 1.0f);
+    float2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    float2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : inst.rect.zw;
+    float2 px = quad_origin + corner * quad_size;
     float2 ndc = float2((px.x / vp.x) * 2.0f - 1.0f, 1.0f - (px.y / vp.y) * 2.0f);
     float4 uv_raw = float4(inst.uv_rect) * (1.0f / 65535.0f);
-    half2 extra_h = as_type<half2>(inst.extra_param);
     QuadIn out;
     out.position = float4(ndc, 0.0f, 1.0f);
-    out.local_pos = (corner - 0.5f) * inst.rect.zw;
-    out.half_size = inst.rect.zw * 0.5f;
+    out.local_pos = (corner - 0.5f) * quad_size;
+    out.half_size = quad_size * 0.5f;
     out.uv = mix(uv_raw.xy, uv_raw.zw, corner);
     out.clip_rect = inst.clip_rect;
     out.color = euv_unpack_rgba8(inst.color_rgba);
     out.aux_color = euv_unpack_rgba8(inst.aux_color_rgba);
     out.radii = float4(inst.radii_border) * (1.0f / 16.0f);
-    out.params = float2(extra_h);
+    out.params = params;
     out.kind_flags = inst.kind_flags;
     out.uv_raw = uv_raw;
     return out;
@@ -484,7 +503,8 @@ fragment float4 euv_ui_fragment(
         } else if (sub_kind == 1u) {
             float2 a = (in.uv_raw.xy - 0.5f) * (in.half_size * 2.0f);
             float2 b = (in.uv_raw.zw - 0.5f) * (in.half_size * 2.0f);
-            shape_cov = euv_unit_cov(euv_sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5f, 0.5f), aa);
+            float line_alpha = (in.params.x > 0.0f && in.params.x < 1.0f) ? clamp(in.params.x, 0.0f, 1.0f) : 1.0f;
+            shape_cov = euv_unit_cov(euv_sdf_segment(in.local_pos, a, b) - max(in.params.x * 0.5f, 0.5f), aa) * line_alpha;
         } else {
             float2 p0_norm = (in.radii.xy * 16.0f) / 65535.0f;
             float2 p0 = (p0_norm - 0.5f) * (in.half_size * 2.0f);
@@ -503,7 +523,9 @@ fragment float4 euv_ui_fragment(
         return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
     }
     float outer_cov = cov_box;
-    float bw = in.params.x;
+    float bw_raw = in.params.x;
+    float bw = (bw_raw > 0.0f) ? ((bw_raw >= 0.75f) ? max(floor(bw_raw + 0.5f), 1.0f) : 1.0f) : 0.0f;
+    float bw_alpha = (bw_raw > 0.0f && bw_raw < 0.75f) ? clamp(bw_raw, 0.0f, 1.0f) : 1.0f;
     float2 inner_half = max(in.half_size - float2(bw), float2(0.0f));
     float inner_r = max(r - bw, 0.0f);
     float inner_cov = outer_cov;
@@ -512,8 +534,9 @@ fragment float4 euv_ui_fragment(
             ? euv_unit_cov(euv_sdf_box(in.local_pos, inner_half, inner_r), aa)
             : 0.0f;
     }
-    float border_cov = clamp(outer_cov - inner_cov, 0.0f, 1.0f);
-    float fill_a = in.color.a * inner_cov;
+    float border_cov = clamp(outer_cov - inner_cov, 0.0f, 1.0f) * bw_alpha;
+    float fill_cov = clamp(outer_cov - border_cov, 0.0f, 1.0f);
+    float fill_a = in.color.a * fill_cov;
     float border_a = in.aux_color.a * border_cov;
     float total_a = clamp(fill_a + border_a, 0.0f, 1.0f);
     if (total_a <= 0.0001f) {
@@ -616,7 +639,15 @@ vec4 unpack_rgba8(uint c) {
 }
 void main() {
     vec2 vp = max(u_viewport, vec2(1.0));
-    vec2 px = (a_rect.xy - u_scroll_offset - u_tile_origin) + a_corner * a_rect.zw;
+    uint kind = a_kind_extra.x & 0xFu;
+    vec2 params = unpackHalf2x16(a_kind_extra.y);
+    vec2 raw_origin = a_rect.xy - u_scroll_offset - u_tile_origin;
+    bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || a_rect.z <= 2.5 || a_rect.w <= 2.5));
+    vec2 snap_p0 = floor(raw_origin + 0.5);
+    vec2 snap_p1 = max(floor(raw_origin + a_rect.zw + 0.5), snap_p0 + 1.0);
+    vec2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    vec2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : a_rect.zw;
+    vec2 px = quad_origin + a_corner * quad_size;
     vec2 ndc = vec2((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
     vec4 uv_raw = vec4(
         float(a_uv_radii.x & 0xFFFFu),
@@ -624,8 +655,8 @@ void main() {
         float(a_uv_radii.y & 0xFFFFu),
         float((a_uv_radii.y >> 16u) & 0xFFFFu)
     ) * (1.0 / 65535.0);
-    v_half_size = a_rect.zw * 0.5;
-    v_local_pos = (a_corner - 0.5) * a_rect.zw;
+    v_half_size = quad_size * 0.5;
+    v_local_pos = (a_corner - 0.5) * quad_size;
     v_uv = mix(uv_raw.xy, uv_raw.zw, a_corner);
     v_clip_rect = vec4(a_clip_rect.xy - u_tile_origin, a_clip_rect.zw - u_tile_origin);
     v_color = unpack_rgba8(a_colors.x);
@@ -636,7 +667,7 @@ void main() {
         float(a_uv_radii.w & 0xFFFFu),
         float((a_uv_radii.w >> 16u) & 0xFFFFu)
     ) * (1.0 / 16.0);
-    v_params = unpackHalf2x16(a_kind_extra.y);
+    v_params = params;
     v_kind_flags = a_kind_extra.x;
     v_uv_raw = uv_raw;
     gl_Position = vec4(ndc, 0.0, 1.0);
@@ -792,7 +823,8 @@ void main() {
         } else if (sub_kind == 1u) {
             vec2 a = (v_uv_raw.xy - 0.5) * (v_half_size * 2.0);
             vec2 b = (v_uv_raw.zw - 0.5) * (v_half_size * 2.0);
-            shape_cov = unit_cov(sdf_segment(v_local_pos, a, b) - max(v_params.x * 0.5, 0.5), aa);
+            float line_alpha = (v_params.x > 0.0 && v_params.x < 1.0) ? clamp(v_params.x, 0.0, 1.0) : 1.0;
+            shape_cov = unit_cov(sdf_segment(v_local_pos, a, b) - max(v_params.x * 0.5, 0.5), aa) * line_alpha;
         } else {
             vec2 p0_norm = (v_radii.xy * 16.0) / 65535.0;
             vec2 p0 = (p0_norm - 0.5) * (v_half_size * 2.0);
@@ -813,7 +845,9 @@ void main() {
         return;
     }
     float outer_cov = cov_box;
-    float bw = v_params.x;
+    float bw_raw = v_params.x;
+    float bw = (bw_raw > 0.0) ? ((bw_raw >= 0.75) ? max(floor(bw_raw + 0.5), 1.0) : 1.0) : 0.0;
+    float bw_alpha = (bw_raw > 0.0 && bw_raw < 0.75) ? clamp(bw_raw, 0.0, 1.0) : 1.0;
     vec2 inner_half = max(v_half_size - vec2(bw), vec2(0.0));
     float inner_r = max(r - bw, 0.0);
     float inner_cov = outer_cov;
@@ -822,8 +856,9 @@ void main() {
             ? unit_cov(sdf_box(v_local_pos, inner_half, inner_r), aa)
             : 0.0;
     }
-    float border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0);
-    float fill_a = v_color.a * inner_cov;
+    float border_cov = clamp(outer_cov - inner_cov, 0.0, 1.0) * bw_alpha;
+    float fill_cov = clamp(outer_cov - border_cov, 0.0, 1.0);
+    float fill_a = v_color.a * fill_cov;
     float border_a = v_aux_color.a * border_cov;
     float total_a = clamp(fill_a + border_a, 0.0, 1.0);
     if (total_a <= 0.0001) {
@@ -929,19 +964,27 @@ PSInput VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     GpuPrimitiveInstance inst = Instances[iid];
     float2 corner = corners[vid % 6u];
     float2 vp = max(viewport_size, float2(1.0, 1.0));
-    float2 px = (inst.rect.xy - scroll_offset) + corner * inst.rect.zw;
+    uint kind = inst.kind_flags & 0xFu;
+    float2 params = float2(f16tof32(inst.extra_param & 0xFFFFu), f16tof32(inst.extra_param >> 16u));
+    float2 raw_origin = inst.rect.xy - scroll_offset;
+    bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || inst.rect.z <= 2.5 || inst.rect.w <= 2.5));
+    float2 snap_p0 = floor(raw_origin + 0.5);
+    float2 snap_p1 = max(floor(raw_origin + inst.rect.zw + 0.5), snap_p0 + 1.0);
+    float2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    float2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : inst.rect.zw;
+    float2 px = quad_origin + corner * quad_size;
     float2 ndc = float2((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
     float4 uv_raw = UnpackU16x4(inst.uv_rect) * (1.0 / 65535.0);
     PSInput o;
     o.pos = float4(ndc, 0.0, 1.0);
-    o.local_pos = (corner - 0.5) * inst.rect.zw;
-    o.half_size = inst.rect.zw * 0.5;
+    o.local_pos = (corner - 0.5) * quad_size;
+    o.half_size = quad_size * 0.5;
     o.uv = lerp(uv_raw.xy, uv_raw.zw, corner);
     o.clip_rect = inst.clip_rect;
     o.color = UnpackRgba8(inst.color_rgba);
     o.aux_color = UnpackRgba8(inst.aux_color_rgba);
     o.radii = UnpackU16x4(inst.radii_border) * (1.0 / 16.0);
-    o.params = float2(f16tof32(inst.extra_param & 0xFFFFu), f16tof32(inst.extra_param >> 16u));
+    o.params = params;
     o.kind_flags = inst.kind_flags;
     o.uv_raw = uv_raw;
     return o;
@@ -1068,7 +1111,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
         } else if (sub_kind == 1u) {
             float2 a = (input.uv_raw.xy - 0.5) * (input.half_size * 2.0);
             float2 b = (input.uv_raw.zw - 0.5) * (input.half_size * 2.0);
-            shape_cov = UnitCov(SdfSegment(input.local_pos, a, b) - max(input.params.x * 0.5, 0.5), aa);
+            float line_alpha = (input.params.x > 0.0 && input.params.x < 1.0) ? saturate(input.params.x) : 1.0;
+            shape_cov = UnitCov(SdfSegment(input.local_pos, a, b) - max(input.params.x * 0.5, 0.5), aa) * line_alpha;
         } else {
             float2 p0_norm = (input.radii.xy * 16.0) / 65535.0;
             float2 p0 = (p0_norm - 0.5) * (input.half_size * 2.0);
@@ -1090,7 +1134,9 @@ float4 PSMain(PSInput input) : SV_TARGET {
         return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * ext_cov * clip_cov);
     }
     float outer_cov = cov_box;
-    float bw = input.params.x;
+    float bw_raw = input.params.x;
+    float bw = (bw_raw > 0.0) ? ((bw_raw >= 0.75) ? max(floor(bw_raw + 0.5), 1.0) : 1.0) : 0.0;
+    float bw_alpha = (bw_raw > 0.0 && bw_raw < 0.75) ? saturate(bw_raw) : 1.0;
     float2 inner_half = max(input.half_size - float2(bw, bw), float2(0.0, 0.0));
     float inner_r = max(r - bw, 0.0);
     float inner_cov = outer_cov;
@@ -1099,8 +1145,9 @@ float4 PSMain(PSInput input) : SV_TARGET {
             ? UnitCov(SdfBox(input.local_pos, inner_half, inner_r), aa)
             : 0.0;
     }
-    float border_cov = saturate(outer_cov - inner_cov);
-    float fill_a = input.color.a * inner_cov;
+    float border_cov = saturate(outer_cov - inner_cov) * bw_alpha;
+    float fill_cov = saturate(outer_cov - border_cov);
+    float fill_a = input.color.a * fill_cov;
     float border_a = input.aux_color.a * border_cov;
     float total_a = saturate(fill_a + border_a);
     if (total_a <= 0.0001) {

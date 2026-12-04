@@ -2950,10 +2950,10 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     }
     let (td4, tp4, bd4, bp4, _): (Display, PointerEvents, Display, PointerEvents, f32) =
         inspect_shell_autohide_state(&app);
-    assert_eq!(td4, Display::None);
-    assert_eq!(tp4, PointerEvents::None);
-    assert_eq!(bd4, Display::None);
-    assert_eq!(bp4, PointerEvents::None);
+    assert_eq!(td4, Display::Flex);
+    assert_eq!(tp4, PointerEvents::Auto);
+    assert_eq!(bd4, Display::Flex);
+    assert_eq!(bp4, PointerEvents::Auto);
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
     let _: FrameStats = app.step_frame().unwrap();
     for _ in 0..24 {

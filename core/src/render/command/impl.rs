@@ -2139,6 +2139,22 @@ impl PaintPass {
         display_list.push(translated);
     }
 
+    /// Returns `true` when `viewport` meets desktop dimensions (`>= 900x540`) where overlay scrollbars are permitted.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Logical viewport dimensions in device-independent pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only on desktop-sized viewports; `false` on mobile portrait, foldable mobile, compact, and landscape phone viewports.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub(crate) fn viewport_shows_desktop_scrollbars(viewport: Size) -> bool {
+        viewport.get_width() >= DESKTOP_SCROLLBAR_MIN_WIDTH_DP
+            && viewport.get_height() >= DESKTOP_SCROLLBAR_MIN_HEIGHT_DP
+    }
+
     /// Compiles `tree` into `display_list`, culling offscreen nodes and honoring z-index stacking.
     ///
     /// # Arguments
@@ -2219,6 +2235,7 @@ impl PaintPass {
             pressed_packed: Self::pack_opt_node_id(focus.pressed_node()),
             caret_visible: tree.get_caret_visible(),
             text_sel_sig: Self::text_selection_sig(tree),
+            scrollbars_suppressed: tree.get_scrollbars_suppressed(),
         };
         if !layout_changed
             && !cache.last_has_canvas
@@ -2888,7 +2905,8 @@ impl PaintPass {
             }
         }
         let box_size: Size = display_list.get_viewport();
-        let show_scrollbar: bool = box_size.get_width().min(box_size.get_height()) >= 540.0;
+        let show_scrollbar: bool =
+            !tree.get_scrollbars_suppressed() && Self::viewport_shows_desktop_scrollbars(box_size);
         let wants_scrollbar: bool = show_scrollbar
             && layout.get_overflow() == Overflow::Scroll
             && bounds.get_height() > 24.0;

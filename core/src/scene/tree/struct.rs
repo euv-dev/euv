@@ -162,6 +162,11 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) active_webview_node: Option<NodeId>,
+    /// True when the host platform suppresses all graphical overlay scrollbars (mobile, tablet, wearable, miniapp).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    pub(crate) scrollbars_suppressed: bool,
 }
 
 /// Zero-allocation double-ended iterator over a node's direct children in `SceneTree`'s intrusive SoA topology.

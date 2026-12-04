@@ -27,6 +27,10 @@ pub(crate) struct GestureArena {
     #[get(skip)]
     #[set(pub(crate))]
     pub(crate) origin_hit: Option<NodeId>,
+    /// Nearest enclosing scroll container or scroll-isolation barrier resolved at `PointerDown` so live child replacement never drops touch-scroll gestures.
+    #[get(skip)]
+    #[set(pub(crate))]
+    pub(crate) origin_scroll_anchor: Option<NodeId>,
     /// Interactive scene node pressed at `PointerDown`.
     #[get(skip)]
     #[set(pub(crate))]
@@ -97,6 +101,8 @@ pub(crate) struct PointerDownPlan {
     pub(crate) text_sel_started: Option<(NodeId, usize, u8, bool)>,
     /// Leaf scene node initially hit by `hit_test`.
     pub(crate) origin_hit: Option<NodeId>,
+    /// Stable enclosing scroll container or isolation barrier resolved at `PointerDown`.
+    pub(crate) origin_scroll_anchor: Option<NodeId>,
     /// Interactive node marked pressed on `PointerDown`.
     pub(crate) press_target: Option<NodeId>,
     /// Eligible direct-drag control (`Canvas` or `on_pointer_down` + `on_pointer_move`) under `origin_hit`.

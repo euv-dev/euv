@@ -237,10 +237,33 @@ fn top_layer_portal_hit_test_and_overlay_scrollbar_commands_work_when_scrolled()
         land_phone_scrollbars, 0,
         "landscape phone viewports must hide scrollbars"
     );
+    let mut dl_foldable: DisplayList = DisplayList::default();
+    PaintPass::build(
+        &tree,
+        Size::new(699.0, 1017.0),
+        1.0,
+        Color::hex(0xFFFFFF),
+        &mut dl_foldable,
+    );
+    let foldable_scrollbars: usize = dl_foldable
+        .get_commands()
+        .iter()
+        .filter(|cmd: &&DrawCommand| {
+            matches!(
+                cmd,
+                DrawCommand::FillRoundedRect { rect, .. }
+                    if rect.get_width() <= 6.5 && rect.get_x() > 380.0
+            )
+        })
+        .count();
+    assert_eq!(
+        foldable_scrollbars, 0,
+        "foldable mobile viewports (< 900px width) must hide scrollbars"
+    );
     let mut display_list: DisplayList = DisplayList::default();
     PaintPass::build(
         &tree,
-        Size::new(800.0, 640.0),
+        Size::new(1440.0, 900.0),
         1.0,
         Color::hex(0xFFFFFF),
         &mut display_list,
@@ -470,7 +493,7 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
 fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_to_parent() {
     reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
-    win.set_size(800, 640).set_render(RenderConfig::software());
+    win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
     let mut app: App = App::headless(config_spec).unwrap();
@@ -654,7 +677,7 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
         |tree: &SceneTree| {
             PaintPass::build(
                 tree,
-                Size::new(800.0, 640.0),
+                Size::new(1280.0, 720.0),
                 1.0,
                 COLOR_WHITE,
                 &mut display_list,
@@ -1915,7 +1938,7 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
 fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
     reset_reactive_runtime();
     let mut config_spec: AppConfig = AppConfig::default();
-    config_spec.set_window(WindowConfig::default().set_size(800, 640).clone());
+    config_spec.set_window(WindowConfig::default().set_size(1280, 720).clone());
     let mut app: App =
         App::with_platform(config_spec, Box::new(HeadlessPlatform::default())).unwrap();
     let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -2005,7 +2028,7 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
         |tree: &SceneTree| {
             PaintPass::build(
                 tree,
-                Size::new(800.0, 640.0),
+                Size::new(1280.0, 720.0),
                 2.0,
                 Color::hex(0xFFFFFF),
                 &mut display_list,

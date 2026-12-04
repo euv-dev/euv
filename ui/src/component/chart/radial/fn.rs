@@ -34,10 +34,21 @@ pub(crate) fn render_pie_series(
         .map(|scale_val: &EuvChartPieSlice| scale_val.get_value().max(0.0))
         .fold(1e-6_f32, f32::max);
     let min_dim: f32 = plot.get_width().min(plot.get_height()).max(40.0);
-    let outer_r: f32 = (min_dim * 0.5 * pie.get_outer_radius_ratio().clamp(0.25, 0.92)).max(16.0);
-    let inner_r: f32 = outer_r * pie.get_inner_radius_ratio().clamp(0.0, 0.85);
     let cx: f32 = plot.get_x() + plot.get_width() * pie.get_center_x_ratio();
     let cy: f32 = plot.get_y() + plot.get_height() * pie.get_center_y_ratio();
+    let max_pop: f32 = pie.get_selected_offset().max(0.0);
+    let label_clearance: f32 = if pie.get_show_labels() {
+        max_pop + RADIAL_PIE_LEADER_ELBOW + 10.0
+    } else {
+        max_pop + 4.0
+    };
+    let max_safe_r: f32 = (cy - plot.get_y() - label_clearance)
+        .min(plot.bottom() - cy - label_clearance)
+        .max(16.0);
+    let outer_r: f32 = (min_dim * 0.5 * pie.get_outer_radius_ratio().clamp(0.25, 0.92))
+        .min(max_safe_r)
+        .max(16.0);
+    let inner_r: f32 = outer_r * pie.get_inner_radius_ratio().clamp(0.0, 0.85);
     let center: Point = Point::new(cx, cy);
     let has_popped: bool =
         slices
@@ -110,9 +121,14 @@ pub(crate) fn render_pie_series(
                 point_coords.get_x() + slice_outer_r * mid.cos(),
                 point_coords.get_y() + slice_outer_r * mid.sin(),
             );
+            let min_elbow_y: f32 = plot.get_y() + 9.0;
+            let max_elbow_y: f32 = (plot.bottom() - 9.0).max(min_elbow_y);
+            let elbow_y: f32 = (point_coords.get_y()
+                + (slice_outer_r + RADIAL_PIE_LEADER_ELBOW) * mid.sin())
+            .clamp(min_elbow_y, max_elbow_y);
             let elbow: Point = Point::new(
                 point_coords.get_x() + (slice_outer_r + RADIAL_PIE_LEADER_ELBOW) * mid.cos(),
-                point_coords.get_y() + (slice_outer_r + RADIAL_PIE_LEADER_ELBOW) * mid.sin(),
+                elbow_y,
             );
             let right_side: bool = mid.cos() >= 0.0;
             let tail_x: f32 = if right_side {
@@ -143,7 +159,7 @@ pub(crate) fn render_pie_series(
             };
             draw_label(
                 display_list,
-                Rect::new(lx, tail.get_y() - 6.0, 74.0, 12.0),
+                Rect::new(lx, (tail.get_y() - 7.0).max(plot.get_y() + 2.0), 74.0, 14.0),
                 lbl_text,
                 9.5,
                 FontWeight::Medium,
@@ -192,9 +208,13 @@ pub(crate) fn render_radar_system(
     let halo: Color = palette.get_card();
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
     let cy: f32 = plot.get_y() + plot.get_height() * 0.52;
+    let max_safe_r: f32 = (cy - plot.get_y() - 26.0)
+        .min(plot.bottom() - cy - 22.0)
+        .max(20.0);
     let radius: f32 =
         (plot.get_width().min(plot.get_height()) * 0.5 * radar.get_radius_ratio().clamp(0.3, 0.85))
-            .max(24.0);
+            .min(max_safe_r)
+            .max(20.0);
     let rings: usize = radar.get_split_number().max(2);
     let item_count: usize = inds.len();
     for r_i in 1..=rings {
@@ -299,9 +319,13 @@ pub(crate) fn render_radar_system(
             TextAlign::Right => lx - 66.0,
             TextAlign::Center => lx - 35.0,
         };
+        let box_y: f32 = (ly - 7.0).clamp(
+            plot.get_y() + 2.0,
+            (plot.bottom() - 16.0).max(plot.get_y() + 2.0),
+        );
         draw_label(
             display_list,
-            Rect::new(box_x, ly - 6.0, 70.0, 12.0),
+            Rect::new(box_x, box_y, 70.0, 14.0),
             ind.get_name().clone(),
             9.5,
             FontWeight::Medium,
@@ -335,9 +359,13 @@ pub(crate) fn render_polar_system(
     let cx: f32 = plot.get_x() + plot.get_width() * polar.get_center_x_ratio();
     let cy: f32 = plot.get_y() + plot.get_height() * polar.get_center_y_ratio();
     let center: Point = Point::new(cx, cy);
+    let max_safe_r: f32 = (cy - plot.get_y() - 26.0)
+        .min(plot.bottom() - cy - 26.0)
+        .max(20.0);
     let max_r: f32 =
         (plot.get_width().min(plot.get_height()) * 0.5 * polar.get_radius_ratio().clamp(0.3, 0.88))
-            .max(24.0);
+            .min(max_safe_r)
+            .max(20.0);
     let mut r_max_data: f32 = 1.0;
     for (s_i, source_val) in series.iter().enumerate() {
         if !visible.get(s_i).copied().unwrap_or(true) {
@@ -531,14 +559,13 @@ pub(crate) fn render_polar_system(
             .get(axis_index)
             .cloned()
             .unwrap_or_else(|| format!("{}°", (axis_index * 360) / spoke_cnt));
+        let spoke_y: f32 = (cy + (max_r + 14.0) * ang.sin() - 7.0).clamp(
+            plot.get_y() + 2.0,
+            (plot.bottom() - 16.0).max(plot.get_y() + 2.0),
+        );
         draw_label(
             display_list,
-            Rect::new(
-                cx + (max_r + 14.0) * ang.cos() - 22.0,
-                cy + (max_r + 14.0) * ang.sin() - 6.0,
-                44.0,
-                12.0,
-            ),
+            Rect::new(cx + (max_r + 14.0) * ang.cos() - 22.0, spoke_y, 44.0, 14.0),
             text_value,
             9.0,
             FontWeight::Normal,
@@ -570,7 +597,10 @@ pub(crate) fn render_gauge_series(
     let cx: f32 = plot.get_x() + plot.get_width() * 0.5;
     let cy: f32 = plot.get_y() + plot.get_height() * 0.56;
     let center: Point = Point::new(cx, cy);
-    let outer_r: f32 = (plot.get_width().min(plot.get_height()) * 0.44).max(32.0);
+    let max_safe_r: f32 = (cy - plot.get_y() - 4.0).min(plot.get_width() * 0.46);
+    let outer_r: f32 = (plot.get_width().min(plot.get_height()) * 0.44)
+        .min(max_safe_r)
+        .max(24.0);
     let ring_w: f32 = RADIAL_GAUGE_RING_WIDTH.min(outer_r * 0.22);
     let inner_r: f32 = (outer_r - ring_w).max(6.0);
     let start_rad: f32 = -gauge.get_start_angle_deg().to_radians();

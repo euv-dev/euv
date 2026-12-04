@@ -512,3 +512,550 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
     assert!(at_home.abs() <= 0.5);
     reset_reactive_runtime();
 }
+
+#[test]
+fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let tick_sig: Signal<u32> = Signal::new(0);
+    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let list_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let oc: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
+    let lc: Rc<Cell<NodeId>> = Rc::clone(&list_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let outer: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(320.0)),
+        );
+        let header: NodeId = ctx.text(
+            "tick-0".to_string(),
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Px(24.0))
+                .flex_shrink(0.0),
+        );
+        let list_box: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .flex_shrink(0.0),
+        );
+        let filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(1200.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append_many(outer, &[header, list_box, filler]);
+        let scene_h: SceneHandle = ctx.get_scene().clone();
+        let ctx_clone: Context = ctx.clone();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let tick: u32 = tick_sig.get();
+                let header_txt: String = format!("live-event-tick-{tick}");
+                let mut rows: Vec<NodeId> = Vec::with_capacity(6);
+                let mut c_build: Context = ctx_clone.clone();
+                for row_idx in 0..6u32 {
+                    let row_label: String = format!("#{tick}-row-{row_idx}");
+                    let row_node: NodeId = c_build.text(
+                        row_label,
+                        Style::default()
+                            .width(Length::Percent(100.0))
+                            .height(Length::Px(22.0))
+                            .flex_shrink(0.0),
+                    );
+                    rows.push(row_node);
+                }
+                scene_h.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text_str(header, header_txt.as_str());
+                    },
+                    (),
+                );
+                scene_h.replace_children_safe(list_box, rows);
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outer, scope);
+            },
+            (),
+        );
+        oc.set(outer);
+        lc.set(list_box);
+        outer
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let outer: NodeId = outer_cell.get();
+    let list_box: NodeId = list_cell.get();
+    let list_pt: Point = read_node_center(&app, list_box);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(list_pt.get_x(), list_pt.get_y()),
+    ));
+    let mut prev_wheel_y: f32 = 0.0;
+    for step_idx in 1..=30u32 {
+        let _: bool = tick_sig.set(step_idx);
+        if step_idx % 3 == 1 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 24.0)));
+        }
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
+        assert!(cur_y + 0.01 >= prev_wheel_y);
+        prev_wheel_y = cur_y;
+    }
+    for step_idx in 31..=60u32 {
+        let _: bool = tick_sig.set(step_idx);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
+        assert!(cur_y + 0.01 >= prev_wheel_y);
+        prev_wheel_y = cur_y;
+    }
+    assert!(prev_wheel_y > 180.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(outer, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let first_leaf_before: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(list_box).next().unwrap_or_default(),
+        NodeId::default(),
+    );
+    let leaf_pt: Point = read_node_center(&app, first_leaf_before);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(9, leaf_pt.get_x(), leaf_pt.get_y()),
+    ));
+    let _: bool = tick_sig.set(61);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let leaf_still_alive: bool = app.get_scene().with_read(
+        |tree: &SceneTree| tree.get_node(first_leaf_before).is_some(),
+        true,
+    );
+    assert!(!leaf_still_alive);
+    let mut touch_y: f32 = leaf_pt.get_y();
+    let mut prev_touch_scroll: f32 = 0.0;
+    for step_idx in 62..=91u32 {
+        let _: bool = tick_sig.set(step_idx);
+        touch_y -= 7.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(9, leaf_pt.get_x(), touch_y),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
+        assert!(cur_y + 0.01 >= prev_touch_scroll);
+        prev_touch_scroll = cur_y;
+    }
+    assert_eq!(app.active_gesture(), ActiveGesture::VerticalScroll(outer));
+    assert!(prev_touch_scroll > 150.0);
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(9, leaf_pt.get_x(), touch_y),
+    ));
+    let scroll_at_release: f32 = read_scroll_offset(&app, outer).get_y();
+    let mut prev_fling_y: f32 = scroll_at_release;
+    for step_idx in 92..=115u32 {
+        let _: bool = tick_sig.set(step_idx);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
+        assert!(cur_y + 0.01 >= prev_fling_y);
+        prev_fling_y = cur_y;
+    }
+    assert!(prev_fling_y > scroll_at_release + 10.0);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn scroll_anchoring_and_non_destructive_clamping_across_dynamic_height_changes() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let top_h_sig: Signal<f32> = Signal::new(160.0);
+    let bottom_h_sig: Signal<f32> = Signal::new(600.0);
+    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let oc: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
+    let ac: Rc<Cell<NodeId>> = Rc::clone(&anchor_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let outer: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(400.0))
+                .height(Length::Px(320.0)),
+        );
+        let top_dynamic: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(160.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x334155)),
+        );
+        let anchor_card: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(240.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x475569)),
+        );
+        let bottom_card: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(400.0))
+                .height(Length::Px(600.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append_many(outer, &[top_dynamic, anchor_card, bottom_card]);
+        let scene_h: SceneHandle = ctx.get_scene().clone();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let top_h: f32 = top_h_sig.get();
+                let bottom_h: f32 = bottom_h_sig.get();
+                scene_h.with_write(
+                    |tree: &mut SceneTree| {
+                        let _: bool = tree.mutate_style(top_dynamic, |st: &mut Style| {
+                            st.get_mut_layout().set_height(Length::Px(top_h));
+                        });
+                        let _: bool = tree.mutate_style(bottom_card, |st: &mut Style| {
+                            st.get_mut_layout().set_height(Length::Px(bottom_h));
+                        });
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(outer, scope);
+            },
+            (),
+        );
+        oc.set(outer);
+        ac.set(anchor_card);
+        outer
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let outer: NodeId = outer_cell.get();
+    let anchor_card: NodeId = anchor_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(outer, Point::new(0.0, 200.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let anchor_y_before: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(anchor_card)
+                .unwrap_or_default()
+                .get_y()
+        },
+        0.0,
+    );
+    let _: bool = top_h_sig.set(260.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_after_grow: f32 = read_scroll_offset(&app, outer).get_y();
+    let anchor_y_after_grow: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(anchor_card)
+                .unwrap_or_default()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!((scroll_after_grow - 300.0).abs() <= 1.0);
+    assert!((anchor_y_after_grow - anchor_y_before).abs() <= 1.0);
+    let _: bool = top_h_sig.set(120.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_after_shrink: f32 = read_scroll_offset(&app, outer).get_y();
+    let anchor_y_after_shrink: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(anchor_card)
+                .unwrap_or_default()
+                .get_y()
+        },
+        0.0,
+    );
+    assert!((scroll_after_shrink - 160.0).abs() <= 1.0);
+    assert!((anchor_y_after_shrink - anchor_y_before).abs() <= 1.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(outer, Point::new(0.0, 620.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = bottom_h_sig.set(100.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let clamped_scroll_y: f32 = read_scroll_offset(&app, outer).get_y();
+    assert!(clamped_scroll_y > 100.0);
+    assert!((clamped_scroll_y - 140.0).abs() <= 1.0);
+    reset_reactive_runtime();
+}
+
+fn count_scrollbar_thumb_rects(display_list: &DisplayList, bounds: Rect) -> (usize, usize) {
+    let mut v_count: usize = 0;
+    let mut h_count: usize = 0;
+    for cmd in display_list.get_commands().iter() {
+        if let DrawCommand::FillRoundedRect { rect, .. } = cmd {
+            if rect.get_width() <= 6.5
+                && rect.get_height() >= 18.0
+                && rect.get_x() >= bounds.right() - 12.0
+                && rect.get_x() <= bounds.right()
+                && rect.get_y() >= bounds.get_y()
+                && rect.bottom() <= bounds.bottom()
+            {
+                v_count += 1;
+            }
+            if rect.get_height() <= 6.5
+                && rect.get_width() >= 18.0
+                && rect.get_y() >= bounds.bottom() - 12.0
+                && rect.get_y() <= bounds.bottom()
+                && rect.get_x() >= bounds.get_x()
+                && rect.right() <= bounds.right()
+            {
+                h_count += 1;
+            }
+        }
+    }
+    (v_count, h_count)
+}
+
+#[test]
+fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_desktop_renders_and_scrolls()
+ {
+    reset_reactive_runtime();
+    let hidden_sizes: [(u32, u32); 5] =
+        [(390, 844), (699, 1017), (844, 390), (899, 900), (1440, 539)];
+    for (vw, vh) in hidden_sizes.into_iter() {
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(vw, vh).set_render(RenderConfig::software());
+        let mut config_spec: AppConfig = AppConfig::default();
+        config_spec.set_window(win);
+        let mut app: App = App::headless(config_spec).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let scroller_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let sc_ref: Rc<Cell<NodeId>> = Rc::clone(&scroller_cell);
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = current_context();
+            let sc: NodeId = ctx.scroll_view(
+                Style::default()
+                    .column()
+                    .width(Length::Px((vw as f32).min(360.0)))
+                    .height(Length::Px((vh as f32).min(320.0))),
+            );
+            let big_body: NodeId = ctx.view(
+                Style::default()
+                    .width(Length::Px(1200.0))
+                    .height(Length::Px(1200.0))
+                    .flex_shrink(0.0)
+                    .background(Color::hex(0x334155)),
+            );
+            ctx.append(sc, big_body);
+            sc_ref.set(sc);
+            sc
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let sc: NodeId = scroller_cell.get();
+        let sc_bounds: Rect = app.get_scene().node_screen_bounds(sc).unwrap();
+        let mut display_list: DisplayList = DisplayList::default();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(
+                    tree,
+                    Size::new(vw as f32, vh as f32),
+                    2.0,
+                    Color::hex(0xFFFFFF),
+                    &mut display_list,
+                );
+            },
+            (),
+        );
+        let (v_bars, h_bars): (usize, usize) =
+            count_scrollbar_thumb_rects(&display_list, sc_bounds);
+        assert_eq!(
+            (v_bars, h_bars),
+            (0, 0),
+            "viewport {vw}x{vh} must emit 0 vertical and 0 horizontal scrollbars"
+        );
+        let v_track_pt: Point = Point::new(sc_bounds.right() - 2.0, sc_bounds.get_y() + 180.0);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(v_track_pt.get_x(), v_track_pt.get_y()),
+        ));
+        assert_ne!(app.active_gesture(), ActiveGesture::ScrollbarDrag(sc));
+        assert!(read_scroll_offset(&app, sc).get_y().abs() <= 0.01);
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(v_track_pt.get_x(), v_track_pt.get_y()),
+        ));
+        let h_track_pt: Point = Point::new(sc_bounds.get_x() + 180.0, sc_bounds.bottom() - 2.0);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(h_track_pt.get_x(), h_track_pt.get_y()),
+        ));
+        assert_ne!(app.active_gesture(), ActiveGesture::ScrollbarDrag(sc));
+        assert!(read_scroll_offset(&app, sc).get_x().abs() <= 0.01);
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(h_track_pt.get_x(), h_track_pt.get_y()),
+        ));
+        let center: Point = read_node_center(&app, sc);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::touch(3, center.get_x(), center.get_y() + 60.0),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(3, center.get_x(), center.get_y() - 40.0),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::touch(3, center.get_x(), center.get_y() - 40.0),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(
+            read_scroll_offset(&app, sc).get_y() > 50.0,
+            "touch-drag scrolling must remain smooth with scrollbars hidden at {vw}x{vh}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(center.get_x(), center.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 40.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(read_scroll_offset(&app, sc).get_y() > 90.0);
+    }
+    let ios_backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::Ios, 2.0, SafeAreaInsets::default());
+    let mut ios_win: WindowConfig = WindowConfig::default();
+    ios_win
+        .set_size(1200, 900)
+        .set_render(RenderConfig::software());
+    let mut ios_cfg: AppConfig = AppConfig::default();
+    ios_cfg.set_window(ios_win);
+    let mut ios_app: App = App::with_platform(ios_cfg, Box::new(ios_backend)).unwrap();
+    let ios_wid: WindowId = ios_app.get_window_state().get_id();
+    let ios_sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ios_sc_ref: Rc<Cell<NodeId>> = Rc::clone(&ios_sc_cell);
+    let _: NodeId = ios_app.mount(move || {
+        let mut ctx: Context = current_context();
+        let sc: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(500.0))
+                .height(Length::Px(400.0)),
+        );
+        let big_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(1200.0))
+                .height(Length::Px(1200.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(sc, big_body);
+        ios_sc_ref.set(sc);
+        sc
+    });
+    let _: FrameStats = ios_app.step_frame().unwrap();
+    let ios_sc: NodeId = ios_sc_cell.get();
+    let ios_bounds: Rect = ios_app.get_scene().node_screen_bounds(ios_sc).unwrap();
+    let mut ios_dl: DisplayList = DisplayList::default();
+    ios_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(1200.0, 900.0),
+                2.0,
+                Color::hex(0xFFFFFF),
+                &mut ios_dl,
+            );
+        },
+        (),
+    );
+    assert_eq!(count_scrollbar_thumb_rects(&ios_dl, ios_bounds), (0, 0));
+    ios_app.dispatch_window_event(WindowEvent::PointerDown(
+        ios_wid,
+        PointerEvent::mouse(ios_bounds.right() - 2.0, ios_bounds.get_y() + 180.0),
+    ));
+    assert_ne!(
+        ios_app.active_gesture(),
+        ActiveGesture::ScrollbarDrag(ios_sc)
+    );
+    let mut desk_win: WindowConfig = WindowConfig::default();
+    desk_win
+        .set_size(1440, 900)
+        .set_render(RenderConfig::software());
+    let mut desk_cfg: AppConfig = AppConfig::default();
+    desk_cfg.set_window(desk_win);
+    let mut desk_app: App = App::headless(desk_cfg).unwrap();
+    let desk_wid: WindowId = desk_app.get_window_state().get_id();
+    let desk_sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let desk_sc_ref: Rc<Cell<NodeId>> = Rc::clone(&desk_sc_cell);
+    let _: NodeId = desk_app.mount(move || {
+        let mut ctx: Context = current_context();
+        let sc: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Px(500.0))
+                .height(Length::Px(400.0)),
+        );
+        let big_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Px(1200.0))
+                .height(Length::Px(1200.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(sc, big_body);
+        desk_sc_ref.set(sc);
+        sc
+    });
+    let _: FrameStats = desk_app.step_frame().unwrap();
+    let desk_sc: NodeId = desk_sc_cell.get();
+    let desk_bounds: Rect = desk_app.get_scene().node_screen_bounds(desk_sc).unwrap();
+    let mut desk_dl: DisplayList = DisplayList::default();
+    desk_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(1440.0, 900.0),
+                2.0,
+                Color::hex(0xFFFFFF),
+                &mut desk_dl,
+            );
+        },
+        (),
+    );
+    let (desk_v, desk_h): (usize, usize) = count_scrollbar_thumb_rects(&desk_dl, desk_bounds);
+    assert_eq!(
+        (desk_v, desk_h),
+        (1, 1),
+        "desktop 1440x900 must render both vertical and horizontal scrollbars when overflowing"
+    );
+    desk_app.dispatch_window_event(WindowEvent::PointerDown(
+        desk_wid,
+        PointerEvent::mouse(desk_bounds.right() - 2.0, desk_bounds.get_y() + 200.0),
+    ));
+    assert_eq!(
+        desk_app.active_gesture(),
+        ActiveGesture::ScrollbarDrag(desk_sc)
+    );
+    assert!(read_scroll_offset(&desk_app, desk_sc).get_y() > 100.0);
+    reset_reactive_runtime();
+}

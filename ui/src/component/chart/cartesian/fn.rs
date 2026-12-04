@@ -72,22 +72,24 @@ pub(crate) fn render_cartesian_grid_backdrop(
     }
 }
 
-/// Computes the visible plot clip rectangle intersected with `visible_viewport` and pinned left/right Y-axis margins.
+/// Computes the visible plot clip rectangle intersected with `visible_viewport`, pinned left/right Y-axis margins, and an upper headroom ceiling `top_headroom_y` so peak symbols, labels, and mark badges remain unclipped inside the subplot margin.
 ///
 /// # Arguments
 ///
 /// - `Rect` - Full logical subplot rectangle.
 /// - `Rect` - Active visible scroll viewport in canvas coordinates.
 /// - `&[EuvChartAxis]` - Configured Y axes for this subplot.
+/// - `f32` - Upper vertical clip ceiling in canvas coordinates (`<= plot.get_y()`).
 ///
 /// # Returns
 ///
-/// - `Rect` - Clipped visible plot rectangle keeping series points, labels, and annotations strictly inside the visible scroll window.
+/// - `Rect` - Clipped visible plot rectangle keeping series points, labels, and annotations strictly inside the visible scroll window and subplot headroom.
 #[must_use]
 pub(crate) fn compute_visible_plot_clip(
     plot: Rect,
     visible_viewport: Rect,
     y_axes: &[EuvChartAxis],
+    top_headroom_y: f32,
 ) -> Rect {
     let x0: f32 = plot.get_x();
     let x1: f32 = plot.right();
@@ -117,7 +119,11 @@ pub(crate) fn compute_visible_plot_clip(
     } else {
         visible_viewport.right().clamp(vis_left, x1)
     };
-    let vis_top: f32 = visible_viewport.get_y().clamp(plot.get_y(), plot.bottom());
+    let top_floor: f32 = top_headroom_y.min(plot.get_y());
+    let vis_top: f32 = visible_viewport
+        .get_y()
+        .max(top_floor)
+        .clamp(top_floor, plot.bottom());
     let vis_bot: f32 = visible_viewport.bottom().clamp(vis_top, plot.bottom());
     Rect::new(
         vis_left,
@@ -133,6 +139,7 @@ pub(crate) fn compute_visible_plot_clip(
 ///
 /// - `&mut DisplayList` - Target draw command buffer.
 /// - `Rect` - Active plot rectangle.
+/// - `f32` - Upper vertical ceiling reserved for this subplot below top chrome.
 /// - `Rect` - Visible horizontal viewport in canvas coordinates used to pin Y-axis strips during scroll.
 /// - `&CartesianAxesBundle<'_>` - Configured axes and computed scales.
 /// - `ThemeTokens` - Active UI theme tokens.
@@ -140,6 +147,7 @@ pub(crate) fn compute_visible_plot_clip(
 pub(crate) fn render_cartesian_axes_foreground(
     display_list: &mut DisplayList,
     plot: Rect,
+    subplot_top: f32,
     visible_viewport: Rect,
     bundle: &CartesianAxesBundle<'_>,
     tokens: ThemeTokens,
@@ -152,11 +160,13 @@ pub(crate) fn render_cartesian_axes_foreground(
     let y0: f32 = plot.get_y();
     let x1: f32 = x0 + plot.get_width();
     let y1: f32 = y0 + plot.get_height();
+    let safe_top_floor: f32 = subplot_top.max(visible_viewport.get_y()) + 2.0;
     let vis_left_axis_x: f32 = (visible_viewport.get_x() + 48.0).clamp(x0, (x1 - 24.0).max(x0));
     let vis_right_axis_x: f32 = (visible_viewport.right() - 46.0).clamp((x0 + 24.0).min(x1), x1);
     let left_scrolled: bool = vis_left_axis_x > x0 + 0.5;
     let right_scrolled: bool = vis_right_axis_x < x1 - 0.5;
-    let vis_plot_clip: Rect = compute_visible_plot_clip(plot, visible_viewport, bundle.y_axes);
+    let vis_plot_clip: Rect =
+        compute_visible_plot_clip(plot, visible_viewport, bundle.y_axes, plot.get_y());
     let vis_x0: f32 = vis_plot_clip.get_x();
     let vis_x1: f32 = vis_plot_clip.right();
     for (idx, (x_axis, x_scale)) in bundle.x_axes.iter().zip(bundle.x_scales.iter()).enumerate() {
@@ -210,7 +220,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 && let Some(label_text) = labels.get(t_i)
             {
                 let ly: f32 = if side == EuvChartPosition::Top {
-                    axis_y - 16.0
+                    (axis_y - 18.0).max(safe_top_floor)
                 } else {
                     axis_y + 5.0
                 };
@@ -218,7 +228,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                     (plot.get_width() / (ticks.len().max(1) as f32)).clamp(36.0, 84.0);
                 draw_label(
                     display_list,
-                    Rect::new(px - slot_w * 0.5, ly, slot_w, 13.0),
+                    Rect::new(px - slot_w * 0.5, ly, slot_w, 14.0),
                     label_text.clone(),
                     9.5,
                     FontWeight::Normal,
@@ -229,13 +239,13 @@ pub(crate) fn render_cartesian_axes_foreground(
         }
         if !x_axis.get_name().is_empty() && vis_x1 > vis_x0 {
             let name_y: f32 = if side == EuvChartPosition::Top {
-                axis_y - 28.0
+                (axis_y - 33.0).max(safe_top_floor)
             } else {
                 axis_y + 18.0
             };
             draw_label(
                 display_list,
-                Rect::new((vis_x1 - 56.0).max(vis_x0), name_y, 56.0, 12.0),
+                Rect::new((vis_x1 - 56.0).max(vis_x0), name_y, 56.0, 14.0),
                 x_axis.get_name().clone(),
                 9.5,
                 FontWeight::SemiBold,
@@ -268,7 +278,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             x0
         };
         let corner_clearance: f32 = tokens.get_geometry().get_radius_lg().max(6.0);
-        let strip_top: f32 = (y0 - 18.0).max(visible_viewport.get_y());
+        let strip_top: f32 = (y0 - 28.0).max(subplot_top.max(visible_viewport.get_y()));
         let strip_bot: f32 =
             (y1 + 28.0).min((visible_viewport.bottom() - corner_clearance).max(strip_top + 16.0));
         let strip_h: f32 = (strip_bot - strip_top).max(16.0);
@@ -326,7 +336,7 @@ pub(crate) fn render_cartesian_axes_foreground(
                 };
                 draw_label(
                     display_list,
-                    Rect::new(lx, py - 6.0, 38.0, 12.0),
+                    Rect::new(lx, (py - 7.0).max(safe_top_floor), 38.0, 14.0),
                     caption_label.clone(),
                     9.5,
                     FontWeight::Normal,
@@ -337,7 +347,10 @@ pub(crate) fn render_cartesian_axes_foreground(
         }
         if !y_axis.get_name().is_empty() {
             let (nx, align): (f32, TextAlign) = if side == EuvChartPosition::Right {
-                (axis_x - 54.0, TextAlign::Right)
+                (
+                    (axis_x - 54.0).min((visible_viewport.right() - 66.0).max(axis_x - 54.0)),
+                    TextAlign::Right,
+                )
             } else {
                 (
                     (axis_x - 44.0).max(visible_viewport.get_x() + 2.0),
@@ -346,12 +359,7 @@ pub(crate) fn render_cartesian_axes_foreground(
             };
             draw_label(
                 display_list,
-                Rect::new(
-                    nx,
-                    (y0 - 20.0).max(visible_viewport.get_y() + 2.0),
-                    64.0,
-                    12.0,
-                ),
+                Rect::new(nx, (y0 - 24.0).max(safe_top_floor), 64.0, 14.0),
                 y_axis.get_name().clone(),
                 9.5,
                 FontWeight::SemiBold,
@@ -536,7 +544,7 @@ pub(crate) fn render_line_series(
             runs.push(cur_run);
         }
     }
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for run in runs.iter() {
         let raw_top: Vec<Point> = run
             .iter()
@@ -619,9 +627,9 @@ pub(crate) fn render_line_series(
                     display_list,
                     Rect::new(
                         target_point.get_x() - 24.0,
-                        target_point.get_y() - 16.0,
+                        (target_point.get_y() - 18.0).max(ctx.get_visible_clip().get_y() + 1.0),
                         48.0,
-                        12.0,
+                        14.0,
                     ),
                     format_chart_number(rp.val, ""),
                     9.5,
@@ -756,7 +764,7 @@ pub(crate) fn render_bar_series(
     let label_col: Color = ctx.get_frame().get_tokens().get_palette().get_foreground();
     let rad: f32 = bar.get_bar_radius();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (global_i, opt_v) in all_vals.iter().enumerate().take(r_end).skip(r_start) {
         let Some(val) = *opt_v else {
             continue;
@@ -944,9 +952,9 @@ pub(crate) fn render_bar_series(
                     display_list,
                     Rect::new(
                         left_x - 8.0,
-                        (ry - 14.0).max(ctx.get_plot_rect().get_y()),
+                        (ry - 16.0).max(ctx.get_visible_clip().get_y() + 1.0),
                         single_w + 16.0,
-                        12.0,
+                        14.0,
                     ),
                     format_chart_number(val, ""),
                     9.5,
@@ -1006,7 +1014,7 @@ pub(crate) fn render_scatter_series(
     let label_col: Color = ctx.get_frame().get_tokens().get_palette().get_foreground();
     let mut sample_values: Vec<(f32, f32)> = Vec::new();
     let mut pending_labels: Vec<(Rect, String)> = Vec::new();
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, sample_point) in points.iter().enumerate() {
         let px: f32 = ctx
             .get_x_scale()
@@ -1031,9 +1039,10 @@ pub(crate) fn render_scatter_series(
         if is_effect {
             let rings: usize = scatter.get_ripple_rings().clamp(1, 5);
             let max_scale: f32 = scatter.get_ripple_scale().clamp(1.4, 4.0);
+            let max_top_rr: f32 = (py - ctx.get_visible_clip().get_y() - 1.5).max(red_val);
             for ring in (1..=rings).rev() {
                 let frac: f32 = (ring as f32) / (rings as f32);
-                let rr: f32 = red_val * (1.0 + (max_scale - 1.0) * frac);
+                let rr: f32 = (red_val * (1.0 + (max_scale - 1.0) * frac)).min(max_top_rr);
                 let alpha: f32 = (0.34 * (1.0 - frac * 0.72)).max(0.06);
                 draw_arc_stroke(
                     display_list,
@@ -1056,7 +1065,12 @@ pub(crate) fn render_scatter_series(
         );
         if scatter.get_show_labels() && !sample_point.get_label().is_empty() {
             pending_labels.push((
-                Rect::new(px - 34.0, py - red_val - 14.0, 68.0, 12.0),
+                Rect::new(
+                    px - 34.0,
+                    (py - red_val - 16.0).max(ctx.get_visible_clip().get_y() + 1.0),
+                    68.0,
+                    14.0,
+                ),
                 sample_point.get_label().clone(),
             ));
         }
@@ -1141,7 +1155,7 @@ pub(crate) fn render_candlestick_series(
         ctx.get_plot_rect().get_width() / ctx.get_x_scale().visible_slot_count().max(1.0);
     let body_w: f32 = (slot_w * 0.58).clamp(3.0, 24.0);
     let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (global_i, char_item) in all.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx
             .get_x_scale()
@@ -1244,7 +1258,7 @@ pub(crate) fn render_boxplot_series(
     let cap_w: f32 = box_w * 0.56;
     let fill_col: Color = meta.get_color().multiply_alpha(0.22);
     let mut sample_values: Vec<(f32, f32)> = Vec::with_capacity(r_end.saturating_sub(r_start));
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, item) in items.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
         let y_min: f32 = ctx.get_y_scale().map_y(item.get_min(), ctx.get_plot_rect());
@@ -1371,7 +1385,7 @@ pub(crate) fn render_cartesian_heatmap(
     let cell_w: f32 = ctx.get_plot_rect().get_width() / (max_x as f32);
     let cell_h: f32 = ctx.get_plot_rect().get_height() / (max_y as f32);
     let gap: f32 = heat.get_cell_gap().clamp(0.0, cell_w.min(cell_h) * 0.25);
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, cell) in heat.get_cells().iter().enumerate() {
         let rx: f32 =
             ctx.get_plot_rect().get_x() + (cell.get_x_index() as f32) * cell_w + gap * 0.5;
@@ -1452,8 +1466,8 @@ pub(crate) fn render_calendar_heatmap(
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let weeks: usize = calendar.get_weeks().max(4);
-    let left_pad: f32 = 34.0;
-    let top_pad: f32 = 22.0;
+    let left_pad: f32 = 42.0;
+    let top_pad: f32 = 26.0;
     let grid_w: f32 = (plot.get_width() - left_pad - 8.0).max(40.0);
     let grid_h: f32 = (plot.get_height() - top_pad - 8.0).max(40.0);
     let cell_w: f32 = (grid_w / (weeks as f32)).min(grid_h / 7.0 * 1.35);
@@ -1465,7 +1479,7 @@ pub(crate) fn render_calendar_heatmap(
     let empty_col: Color = meta.get_color().multiply_alpha(0.12);
     draw_label(
         display_list,
-        Rect::new(plot.get_x(), plot.get_y() + 2.0, left_pad, 14.0),
+        Rect::new(plot.get_x(), plot.get_y() + 4.0, 36.0, 15.0),
         format!("{}", calendar.get_year()),
         10.0,
         FontWeight::Bold,
@@ -1487,9 +1501,9 @@ pub(crate) fn render_calendar_heatmap(
             display_list,
             Rect::new(
                 origin_x + (m_i as f32) * month_span,
-                plot.get_y() + 3.0,
+                plot.get_y() + 4.0,
                 34.0,
-                12.0,
+                14.0,
             ),
             m_lbl.clone(),
             9.5,
@@ -1589,7 +1603,7 @@ pub(crate) fn render_pictorial_bar_series(
     let sym_r: f32 = (pic.get_symbol_size() * 0.5).clamp(3.0, 14.0);
     let step_y: f32 = sym_r * 2.25;
     let vis_slots: f32 = ctx.get_x_scale().visible_slot_count().max(1.0);
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, &val) in vals.iter().enumerate().take(r_end).skip(r_start) {
         let cx: f32 = ctx.get_x_scale().map_x(idx as f32, ctx.get_plot_rect());
         let top_y: f32 = ctx.get_y_scale().map_y(val, ctx.get_plot_rect());
@@ -1662,7 +1676,7 @@ pub(crate) fn render_custom_series(
         tokens: ctx.get_frame().get_tokens(),
         hover_pos: *ctx.get_frame().try_get_hover_pos(),
     };
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     painter(ctx.get_plot_rect(), &draw_ctx, display_list);
     display_list.push(DrawCommand::PopClip);
 }
@@ -1684,7 +1698,7 @@ pub(crate) fn render_cartesian_lines_series(
     hits: &mut Vec<EuvChartDatumHit>,
 ) {
     let halo: Color = ctx.get_frame().get_tokens().get_palette().get_card();
-    display_list.push(DrawCommand::PushClip(ctx.get_plot_rect()));
+    display_list.push(DrawCommand::PushClip(ctx.get_visible_clip()));
     for (idx, arc) in lines.get_arcs().iter().enumerate() {
         let p0: Point = Point::new(
             ctx.get_x_scale()
@@ -2072,7 +2086,7 @@ pub(crate) fn render_cartesian_annotations(
         });
         if !area.get_name().is_empty() {
             deferred_area_labels.push((
-                Rect::new(rx + 4.0, ry + 3.0, (rw - 8.0).max(24.0), 12.0),
+                Rect::new(rx + 4.0, ry + 4.0, (rw - 8.0).max(24.0), 14.0),
                 area.get_name().clone(),
                 tint,
             ));
@@ -2174,9 +2188,11 @@ pub(crate) fn render_cartesian_annotations(
                         vis_clip.get_x(),
                         vis_clip.right(),
                     );
+                    let min_pill_y: f32 = vis_clip.get_y() + 9.0;
+                    let max_pill_y: f32 = (plot.bottom() - 9.0).max(min_pill_y);
                     draw_pill_badge(
                         target_dl,
-                        Point::new(clamped_x, py - 9.0),
+                        Point::new(clamped_x, (py - 9.0).clamp(min_pill_y, max_pill_y)),
                         txt.as_str(),
                         col,
                     );
@@ -2205,11 +2221,14 @@ pub(crate) fn render_cartesian_annotations(
         };
         if let Some((dx, dy)) = target {
             let col: Color = mpt.color_opt().unwrap_or(series_color);
+            let pin_size: f32 = 6.5;
+            let raw_y: f32 = ctx.get_y_scale().map_y(dy, plot);
+            let min_pin_y: f32 = vis_clip.get_y() + pin_size * 2.3 + 2.0;
             let anchor: Point = Point::new(
                 ctx.get_x_scale().map_x(dx, plot),
-                ctx.get_y_scale().map_y(dy, plot),
+                raw_y.max(min_pin_y.min(plot.bottom() - 4.0)),
             );
-            draw_symbol(target_dl, EuvChartSymbol::Pin, anchor, 6.5, col, halo);
+            draw_symbol(target_dl, EuvChartSymbol::Pin, anchor, pin_size, col, halo);
             let txt: String = if mpt.get_name().is_empty() {
                 format_chart_number(dy, "")
             } else {
@@ -2218,15 +2237,18 @@ pub(crate) fn render_cartesian_annotations(
             let clamped_x: f32 = clamped_pill_center_x(
                 anchor.get_x(),
                 txt.as_str(),
-                plot.get_x(),
-                plot.get_x() + plot.get_width(),
+                vis_clip.get_x(),
+                vis_clip.right(),
             );
-            draw_pill_badge(
-                target_dl,
-                Point::new(clamped_x, (anchor.get_y() - 22.0).max(plot.get_y() + 10.0)),
-                txt.as_str(),
-                col,
-            );
+            let min_pill_y: f32 = vis_clip.get_y() + 9.0;
+            let max_pill_y: f32 = (plot.bottom() - 9.0).max(min_pill_y);
+            let preferred_pill_y: f32 = anchor.get_y() - pin_size * 2.3 - 10.0;
+            let pill_y: f32 = if preferred_pill_y >= min_pill_y {
+                preferred_pill_y.min(max_pill_y)
+            } else {
+                (anchor.get_y() + 12.0).clamp(min_pill_y, max_pill_y)
+            };
+            draw_pill_badge(target_dl, Point::new(clamped_x, pill_y), txt.as_str(), col);
         }
     }
     for (lbl_rect, lbl_text, tint) in deferred_area_labels.into_iter() {

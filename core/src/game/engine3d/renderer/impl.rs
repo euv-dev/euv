@@ -4232,6 +4232,73 @@ impl Renderer3D {
 
     /// Evaluates architectural curtain-wall mullions, multi-hue interior office depth gradients, and illuminated ground-floor retail storefronts for one world point.
     ///
+    /// Analytically integrates a periodic unit-period pulse `[edge_a, edge_b)` over a pixel footprint `filter_w` so high-frequency stripes and window grids converge smoothly to their exact average coverage `edge_b - edge_a` at Nyquist without shimmering.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Continuous periodic pattern coordinate.
+    /// - `f32` - Pulse rising edge inside `[0.0, 1.0)`.
+    /// - `f32` - Pulse falling edge inside `(edge_a, 1.0]`.
+    /// - `f32` - Screen-space derivative width in pattern-space units.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Analytical box-filtered coverage in `[0.0, 1.0]`.
+    #[inline(always)]
+    #[must_use]
+    fn box_pulse(coord: f32, edge_a: f32, edge_b: f32, filter_w: f32) -> f32 {
+        let width: f32 = edge_b - edge_a;
+        let fw: f32 = filter_w.max(1.0e-4);
+        let x0: f32 = coord - 0.5 * fw;
+        let x1: f32 = coord + 0.5 * fw;
+        let f0: f32 = x0.floor();
+        let f1: f32 = x1.floor();
+        let i0: f32 = f0 * width + (x0 - f0 - edge_a).clamp(0.0, width);
+        let i1: f32 = f1 * width + (x1 - f1 - edge_a).clamp(0.0, width);
+        ((i1 - i0) / fw).clamp(0.0, 1.0)
+    }
+
+    /// Analytically integrates a single non-periodic interval `[lo, hi]` over a pixel footprint `filter_w`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Continuous coordinate.
+    /// - `f32` - Interval lower bound.
+    /// - `f32` - Interval upper bound.
+    /// - `f32` - Pixel footprint width in coordinate units.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Analytical box-filtered interval coverage in `[0.0, 1.0]`.
+    #[inline(always)]
+    #[must_use]
+    fn box_band(coord: f32, lo: f32, hi: f32, filter_w: f32) -> f32 {
+        let fw: f32 = filter_w.max(1.0e-4);
+        let x0: f32 = coord - 0.5 * fw;
+        let x1: f32 = coord + 0.5 * fw;
+        ((x1.min(hi) - x0.max(lo)) / fw).clamp(0.0, 1.0)
+    }
+
+    /// Analytically integrates a step transition at `edge` over a pixel footprint `filter_w`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Continuous coordinate.
+    /// - `f32` - Step transition position.
+    /// - `f32` - Pixel footprint width in coordinate units.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Analytical box-filtered step coverage in `[0.0, 1.0]`.
+    #[inline(always)]
+    #[must_use]
+    fn box_step(coord: f32, edge: f32, filter_w: f32) -> f32 {
+        let fw: f32 = filter_w.max(1.0e-4);
+        ((coord - edge) / fw + 0.5).clamp(0.0, 1.0)
+    }
+
+    /// Evaluates architectural curtain-wall glazing, sunlit office interiors, metallic mullions, and warm storefront bays with analytical Nyquist box-filter anti-aliasing and per-cell coherence blending.
+    ///
     /// # Arguments
     ///
     /// - `(f32, f32, f32, f32)` - `(u_coord, world_y, depth, inv_height)`.
@@ -4248,38 +4315,31 @@ impl Renderer3D {
     ) -> (Vec3, Vec3, f32) {
         let (u_coord, world_y, depth, inv_height): (f32, f32, f32, f32) = coords;
         let (base, emissive, refl): (Vec3, Vec3, f32) = surf;
-        let world_px_size: f32 = depth * inv_height * 1.85;
-        let td: f32 = ((depth - 56.0) * (1.0 / 92.0)).clamp(0.0, 1.0);
-        let dist_fade: f32 = 1.0 - (td * td * (3.0 - 2.0 * td));
+        let world_px_size: f32 = (depth * inv_height * 2.10).max(0.015);
         if world_y > 0.25 && world_y < 3.25 {
             let su: f32 = u_coord * 0.34;
             let su_fl: f32 = su.floor();
-            let fx: f32 = su - su_fl;
             let fy: f32 = (world_y - 0.25) * (1.0 / 3.0);
-            let aa_u: f32 = (world_px_size * 0.34).clamp(0.015, 0.28);
-            let inv_2aa: f32 = 0.5 / aa_u;
-            let tu0: f32 = ((fx - (0.08 - aa_u)) * inv_2aa).clamp(0.0, 1.0);
-            let tu1: f32 = ((fx - (0.92 - aa_u)) * inv_2aa).clamp(0.0, 1.0);
-            let pu: f32 = (tu0 * tu0 * (3.0 - 2.0 * tu0)) * (1.0 - tu1 * tu1 * (3.0 - 2.0 * tu1));
-            let pv: f32 = if fy > 0.08 && fy < 0.92 { 1.0 } else { 0.0 };
-            let pane_w: f32 = (pu * pv * dist_fade).clamp(0.0, 1.0);
+            let fw_su: f32 = world_px_size * 0.34;
+            let fw_fy: f32 = world_px_size * (1.0 / 3.0);
+            let pu: f32 = Self::box_pulse(su, 0.08, 0.92, fw_su);
+            let pv: f32 = Self::box_band(fy, 0.08, 0.92, fw_fy);
+            let pane_w: f32 = (pu * pv).clamp(0.0, 1.0);
             let frame_col: Vec3 = base.scale(0.55);
             if pane_w > 0.01 {
                 let shop_h: u32 = ((su_fl as i32).wrapping_mul(73_856_093)) as u32;
+                let cell_coh: f32 = (1.0 - ((fw_su - 0.22) * (1.0 / 0.56)).clamp(0.0, 1.0)).powi(2);
                 let grad: f32 = (1.12 - fy * 0.52).clamp(0.45, 1.15);
                 let shop_glow: Vec3 = match shop_h % 5 {
                     0 | 1 => Vec3::new(1.18, 0.78, 0.36),
                     2 => Vec3::new(0.28, 0.88, 1.18),
                     3 => Vec3::new(1.12, 0.32, 0.68),
-                    _ => Vec3::new(0.22, 0.26, 0.34),
+                    _ => Vec3::new(0.0, 0.0, 0.0),
                 };
-                let is_lit: bool = (shop_h % 5) != 4;
+                let avg_shop: Vec3 = Vec3::new(0.75, 0.55, 0.52);
+                let eff_glow: Vec3 = avg_shop.lerp(shop_glow, cell_coh);
                 let next_base: Vec3 = frame_col.lerp(base.scale(0.42), pane_w);
-                let next_em: Vec3 = if is_lit {
-                    emissive.add(shop_glow.scale(pane_w * grad * 0.92))
-                } else {
-                    emissive
-                };
+                let next_em: Vec3 = emissive.add(eff_glow.scale(pane_w * grad * 0.92));
                 return (next_base, next_em, (refl + 0.34 * pane_w).min(0.95));
             }
             return (frame_col, emissive, refl * 0.65);
@@ -4289,30 +4349,23 @@ impl Renderer3D {
         }
         let su: f32 = u_coord * 0.48;
         let su_fl: f32 = su.floor();
-        let fx_win: f32 = su - su_fl;
         let sy: f32 = world_y * 0.33;
         let sy_fl: f32 = sy.floor();
         let fy_win: f32 = sy - sy_fl;
-        let aa_u: f32 = (world_px_size * 0.48).clamp(0.018, 0.32);
-        let aa_v: f32 = (world_px_size * 0.33).clamp(0.018, 0.32);
-        let inv_2aa_u: f32 = 0.5 / aa_u;
-        let inv_2aa_v: f32 = 0.5 / aa_v;
-        let tu0: f32 = ((fx_win - (0.14 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
-        let tu1: f32 = ((fx_win - (0.86 - aa_u)) * inv_2aa_u).clamp(0.0, 1.0);
-        let tv0: f32 = ((fy_win - (0.18 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
-        let tv1: f32 = ((fy_win - (0.84 - aa_v)) * inv_2aa_v).clamp(0.0, 1.0);
-        let pane_u: f32 = (tu0 * tu0 * (3.0 - 2.0 * tu0)) * (1.0 - tu1 * tu1 * (3.0 - 2.0 * tu1));
-        let pane_v: f32 = (tv0 * tv0 * (3.0 - 2.0 * tv0)) * (1.0 - tv1 * tv1 * (3.0 - 2.0 * tv1));
-        let pane_w: f32 = (pane_u * pane_v * dist_fade).clamp(0.0, 1.0);
-        let spandrel_shade: f32 = if fy_win < 0.14 || fy_win > 0.88 {
-            0.70
-        } else {
-            0.84
-        };
+        let fw_su: f32 = world_px_size * 0.48;
+        let fw_sy: f32 = world_px_size * 0.33;
+        let pane_u: f32 = Self::box_pulse(su, 0.14, 0.86, fw_su);
+        let pane_v: f32 = Self::box_pulse(sy, 0.18, 0.84, fw_sy);
+        let pane_w: f32 = (pane_u * pane_v).clamp(0.0, 1.0);
+        let spandrel_cov: f32 = Self::box_pulse(sy, 0.14, 0.88, fw_sy);
+        let spandrel_shade: f32 = 0.70 + 0.14 * spandrel_cov;
         let wall_base: Vec3 = base.scale(spandrel_shade);
         if pane_w <= 0.01 {
             return (wall_base, emissive, refl * 0.72);
         }
+        let cell_fw: f32 = fw_su.max(fw_sy);
+        let ct: f32 = ((cell_fw - 0.18) * (1.0 / 0.56)).clamp(0.0, 1.0);
+        let cell_coh: f32 = 1.0 - ct * ct * (3.0 - 2.0 * ct);
         let cell_x: i32 = su_fl as i32;
         let cell_y: i32 = sy_fl as i32;
         let h_bits: u32 = ((cell_x.wrapping_mul(73_856_093))
@@ -4322,40 +4375,40 @@ impl Renderer3D {
         let bucket: u32 = h_bits % 11;
         let room_level: f32 = 0.68 + (((h_bits >> 8) & 15) as f32) * 0.032;
         let blind_grad: f32 = (0.48 + 0.66 * (1.0 - fy_win)).clamp(0.38, 1.14);
-        let room_scale: f32 = pane_w * room_level * blind_grad;
-        match bucket {
-            0 | 4 => (
-                wall_base.lerp(base.scale(0.86), pane_w),
-                emissive.add(Vec3::new(1.24, 0.86, 0.42).scale(room_scale)),
-                (refl + 0.14 * pane_w).min(0.95),
-            ),
-            1 => (
-                wall_base.lerp(base.scale(0.84), pane_w),
-                emissive.add(Vec3::new(0.28, 0.86, 1.24).scale(room_scale)),
-                (refl + 0.18 * pane_w).min(0.95),
-            ),
+        let room_scale: f32 = room_level * (0.78 + (blind_grad - 0.78) * cell_coh);
+        let (cell_tint, cell_em, cell_refl_add): (f32, Vec3, f32) = match bucket {
+            0 | 4 => (0.86, Vec3::new(1.24, 0.86, 0.42).scale(room_scale), 0.14),
+            1 => (0.84, Vec3::new(0.28, 0.86, 1.24).scale(room_scale), 0.18),
             2 => (
-                wall_base.lerp(base.scale(0.88), pane_w),
-                emissive.add(Vec3::new(0.96, 0.94, 0.88).scale(room_scale * 0.82)),
-                (refl + 0.16 * pane_w).min(0.95),
+                0.88,
+                Vec3::new(0.96, 0.94, 0.88).scale(room_scale * 0.82),
+                0.16,
             ),
             3 => (
-                wall_base.lerp(base.scale(0.84), pane_w),
-                emissive.add(Vec3::new(1.06, 0.34, 0.72).scale(room_scale * 0.86)),
-                (refl + 0.18 * pane_w).min(0.95),
+                0.84,
+                Vec3::new(1.06, 0.34, 0.72).scale(room_scale * 0.86),
+                0.18,
             ),
-            _ => {
-                let dark_glass_grad: f32 = (0.36 + 0.22 * fy_win).clamp(0.32, 0.62);
-                (
-                    wall_base.lerp(base.scale(dark_glass_grad), pane_w),
-                    emissive,
-                    (refl + 0.36 * pane_w).min(0.96),
-                )
-            }
-        }
+            _ => (
+                (0.36 + 0.22 * fy_win).clamp(0.32, 0.62),
+                Vec3::new(0.0, 0.0, 0.0),
+                0.36,
+            ),
+        };
+        let avg_tint: f32 = 0.64;
+        let avg_em: Vec3 = Vec3::new(0.32, 0.27, 0.24);
+        let avg_refl_add: f32 = 0.27;
+        let eff_tint: f32 = avg_tint + (cell_tint - avg_tint) * cell_coh;
+        let eff_em: Vec3 = avg_em.lerp(cell_em, cell_coh);
+        let eff_refl_add: f32 = avg_refl_add + (cell_refl_add - avg_refl_add) * cell_coh;
+        (
+            wall_base.lerp(base.scale(eff_tint), pane_w),
+            emissive.add(eff_em.scale(pane_w)),
+            (refl + eff_refl_add * pane_w).min(0.96),
+        )
     }
 
-    /// Evaluates high-contrast wet boulevard asphalt with tarmac grain, tire tracks, organic mirror rain puddles, double-yellow centerlines, dashed white lanes, crosswalk zebra bars, beveled curbs, and tiled sidewalks.
+    /// Evaluates high-contrast wet boulevard asphalt with tarmac grain, tire tracks, organic mirror rain puddles, analytical Nyquist box-filtered double-yellow centerlines, dashed white lanes, crosswalk zebra bars, beveled curbs, and anti-aliased tiled sidewalks.
     ///
     /// # Arguments
     ///
@@ -4370,16 +4423,15 @@ impl Renderer3D {
     fn eval_road_detail(coords: (f32, f32, f32, f32), surf: (Vec3, f32)) -> (Vec3, f32) {
         let (wpx, wpz, depth, inv_height): (f32, f32, f32, f32) = coords;
         let (base, base_refl): (Vec3, f32) = surf;
-        let world_px_size: f32 = depth * inv_height * 1.85;
+        let world_px_size: f32 = (depth * inv_height * 2.10).max(0.018);
+        let fw_x: f32 = world_px_size * 1.15;
+        let fw_z: f32 = world_px_size * 2.35;
         let abs_x: f32 = wpx.abs();
-        let edge_aa: f32 = (world_px_size * 1.25).clamp(0.035, 0.36);
-        let inv_2edge: f32 = 0.5 / edge_aa;
-        let tc: f32 = ((abs_x - (9.9 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
-        let tw_v: f32 = ((abs_x - (10.6 - edge_aa)) * inv_2edge).clamp(0.0, 1.0);
-        let curb_w: f32 = tc * tc * (3.0 - 2.0 * tc);
-        let walk_w: f32 = tw_v * tw_v * (3.0 - 2.0 * tw_v);
-        let tm: f32 = ((depth - 22.0) * (1.0 / 48.0)).clamp(0.0, 1.0);
-        let micro_fade: f32 = 1.0 - (tm * tm * (3.0 - 2.0 * tm));
+        let curb_w: f32 = Self::box_step(abs_x, 9.9, fw_x);
+        let walk_w: f32 = Self::box_step(abs_x, 10.6, fw_x);
+        let tm: f32 = ((depth - 14.0) * (1.0 / 32.0)).clamp(0.0, 1.0);
+        let micro_fade: f32 = (1.0 - tm * tm * (3.0 - 2.0 * tm))
+            * (1.0 - ((world_px_size - 0.05) * 6.0).clamp(0.0, 1.0));
         let gx1: i32 = (wpx * 4.3).floor() as i32;
         let gz1: i32 = (wpz * 4.3).floor() as i32;
         let gx2: i32 = (wpx * 10.7).floor() as i32;
@@ -4389,14 +4441,11 @@ impl Renderer3D {
             ^ (gx2.wrapping_mul(127_412_617))
             ^ (gz2.wrapping_mul(265_443_576))) as u32;
         let grain_n: f32 = ((h_grain & 15) as f32) * (1.0 / 15.0) - 0.5;
+        let seam_u: f32 = Self::box_pulse(wpx * 0.45, 0.0, 0.045, fw_x * 0.45);
+        let seam_v: f32 = Self::box_pulse(wpz * 0.45, 0.0, 0.045, fw_z * 0.45);
+        let seam_cov: f32 = (seam_u + seam_v - seam_u * seam_v).clamp(0.0, 1.0);
+        let tile_seam: f32 = 1.0 - 0.28 * seam_cov;
         if walk_w >= 0.9999 {
-            let tile_u: f32 = (wpx * 0.45) - (wpx * 0.45).floor();
-            let tile_v: f32 = (wpz * 0.45) - (wpz * 0.45).floor();
-            let tile_seam: f32 = if tile_u < 0.045 || tile_v < 0.045 {
-                0.72
-            } else {
-                1.0
-            };
             let walk_col: Vec3 =
                 Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
             let prom_dx: f32 = (abs_x - (CITY_ISLAND_HALF_X - 4.8)).max(0.0);
@@ -4442,8 +4491,7 @@ impl Renderer3D {
             * (1.0 - 0.38 * puddle)
             * (1.0 - 0.30 * gutter_band);
         let mut road_col: Vec3 = base.scale(tarmac_scale);
-        let ty_c: f32 = (((abs_x - 0.22).abs() - 0.085) * inv_2edge).clamp(0.0, 1.0);
-        let yellow_w: f32 = (1.0 - ty_c * ty_c * (3.0 - 2.0 * ty_c)) * om_curb;
+        let yellow_w: f32 = Self::box_band((abs_x - 0.22).abs(), 0.0, 0.085, fw_x) * om_curb;
         if yellow_w > 0.01 {
             let paint_vis: f32 = (1.0 - 0.14 * puddle) * (0.92 + grain_n * 0.14 * micro_fade);
             road_col = road_col.lerp(
@@ -4451,19 +4499,14 @@ impl Renderer3D {
                 yellow_w * 0.94,
             );
         }
-        let dash_phase: f32 = (wpz * 0.125) - (wpz * 0.125).floor();
-        let lane_dash_on: f32 = if dash_phase < 0.42 { 1.0 } else { 0.0 };
-        let tl_d: f32 = (((abs_x - 4.65).abs() - 0.085) * inv_2edge).clamp(0.0, 1.0);
-        let lane_w: f32 = (1.0 - tl_d * tl_d * (3.0 - 2.0 * tl_d)) * lane_dash_on * om_curb;
-        let ts: f32 = (((abs_x - 8.95).abs() - 0.10) * inv_2edge).clamp(0.0, 1.0);
-        let shoulder_w: f32 = (1.0 - ts * ts * (3.0 - 2.0 * ts)) * om_curb;
-        let cross_cell: f32 = (wpz + 18.0).rem_euclid(40.0) - 20.0;
-        let cross_w: f32 = if cross_cell.abs() < 1.80 && abs_x < 8.40 && abs_x > 0.55 {
-            let bar_f: f32 = (wpx * 0.85) - (wpx * 0.85).floor();
-            if bar_f < 0.50 { 0.85 * om_curb } else { 0.0 }
-        } else {
-            0.0
-        };
+        let lane_dash_on: f32 = Self::box_pulse(wpz * 0.125, 0.0, 0.42, fw_z * 0.125);
+        let lane_w: f32 =
+            Self::box_band((abs_x - 4.65).abs(), 0.0, 0.085, fw_x) * lane_dash_on * om_curb;
+        let shoulder_w: f32 = Self::box_band((abs_x - 8.95).abs(), 0.0, 0.10, fw_x) * om_curb;
+        let cross_z_w: f32 = Self::box_pulse((wpz + 38.0) * 0.025, 0.455, 0.545, fw_z * 0.025);
+        let cross_x_w: f32 = Self::box_band(abs_x, 0.55, 8.40, fw_x);
+        let cross_bar: f32 = Self::box_pulse(wpx * 0.85, 0.0, 0.50, fw_x * 0.85);
+        let cross_w: f32 = cross_z_w * cross_x_w * cross_bar * 0.85 * om_curb;
         let white_w: f32 = shoulder_w.max(lane_w).max(cross_w);
         if white_w > 0.01 {
             let paint_vis: f32 = (1.0 - 0.16 * puddle) * (0.90 + grain_n * 0.12 * micro_fade);
@@ -4480,13 +4523,6 @@ impl Renderer3D {
             return (road_col, road_refl);
         }
         let curb_col: Vec3 = Vec3::new(0.46, 0.48, 0.52).scale(1.0 + grain_n * 0.10 * micro_fade);
-        let tile_u: f32 = (wpx * 0.45) - (wpx * 0.45).floor();
-        let tile_v: f32 = (wpz * 0.45) - (wpz * 0.45).floor();
-        let tile_seam: f32 = if tile_u < 0.045 || tile_v < 0.045 {
-            0.72
-        } else {
-            1.0
-        };
         let walk_col: Vec3 =
             Vec3::new(0.24, 0.26, 0.30).scale(tile_seam * (1.0 + grain_n * 0.10 * micro_fade));
         let prom_t: f32 = (prom_dx.max(prom_dz) * 0.72).clamp(0.0, 1.0);

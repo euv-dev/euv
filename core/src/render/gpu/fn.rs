@@ -4320,7 +4320,7 @@ pub fn compile_display_list_direct_gpu_batch(
                     continue;
                 }
                 let border_width: f32 = if border.get_width() > 0.0 {
-                    (border.get_width() * scale).max(1.0)
+                    (border.get_width() * scale).round().max(1.0)
                 } else {
                     0.0
                 };

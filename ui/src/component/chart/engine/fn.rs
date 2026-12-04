@@ -110,7 +110,7 @@ pub fn render_echart_in_viewport(
             chrome_w
         };
         let has_sub: bool = !title.get_subtext().is_empty();
-        let used_h: f32 = if has_sub { 33.0 } else { 19.0 };
+        let used_h: f32 = if has_sub { 40.0 } else { 24.0 };
         title_draw_rect = Some((
             Rect::new(chrome_x, content.get_y(), title_w, used_h),
             used_h,
@@ -427,7 +427,7 @@ pub fn render_echart_in_viewport(
         };
         draw_label(
             display_list,
-            Rect::new(t_rect.get_x(), t_rect.get_y(), t_rect.get_width(), 16.0),
+            Rect::new(t_rect.get_x(), t_rect.get_y(), t_rect.get_width(), 20.0),
             title.get_text().clone(),
             13.5,
             FontWeight::SemiBold,
@@ -439,9 +439,9 @@ pub fn render_echart_in_viewport(
                 display_list,
                 Rect::new(
                     t_rect.get_x(),
-                    t_rect.get_y() + 17.0,
+                    t_rect.get_y() + 21.0,
                     t_rect.get_width(),
-                    13.0,
+                    16.0,
                 ),
                 title.get_subtext().clone(),
                 10.5,
@@ -1094,7 +1094,7 @@ fn reserve_legend_rect(
                 }
                 row_x += chip_w + 8.0;
             }
-            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 4.0;
+            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 6.0;
             if pos == EuvChartPosition::Top {
                 let leg_rect: Rect = Rect::new(
                     chrome_probe.get_x(),
@@ -1345,7 +1345,7 @@ fn render_legend_chrome(
                 layout.push((row_x, rows - 1, chip_w));
                 row_x += chip_w + 8.0;
             }
-            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 4.0;
+            let total_h: f32 = (rows as f32) * ENGINE_LEGEND_ROW_H + 6.0;
             let start_y: f32 = if pos == EuvChartPosition::Top {
                 area.get_y()
             } else {
@@ -1354,7 +1354,7 @@ fn render_legend_chrome(
             for (idx, &(s_idx, ref name, col, is_vis)) in entries.iter().enumerate() {
                 let (cx, row_i, cw): (f32, usize, f32) = layout[idx];
                 let cy: f32 = start_y + (row_i as f32) * ENGINE_LEGEND_ROW_H;
-                let chip_rect: Rect = Rect::new(cx, cy, cw, 18.0);
+                let chip_rect: Rect = Rect::new(cx, cy, cw, 20.0);
                 let sw_col: Color = if is_vis {
                     col
                 } else {
@@ -1366,14 +1366,14 @@ fn render_legend_chrome(
                     muted.multiply_alpha(0.55)
                 };
                 display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(cx + 2.0, cy + 5.0, 10.0, 8.0),
+                    rect: Rect::new(cx + 2.0, cy + 6.0, 10.0, 8.0),
                     color: sw_col,
                     radius: CornerRadius::all(2.5),
                     border: Border::default(),
                 });
                 draw_label(
                     display_list,
-                    Rect::new(cx + 16.0, cy + 3.0, cw - 18.0, 13.0),
+                    Rect::new(cx + 16.0, cy + 3.0, cw - 18.0, 15.0),
                     name.clone(),
                     10.0,
                     FontWeight::Medium,
@@ -1382,8 +1382,8 @@ fn render_legend_chrome(
                 );
                 if !is_vis {
                     display_list.push(DrawCommand::Line {
-                        from: Point::new(cx + 16.0, cy + 9.0),
-                        to: Point::new(cx + cw - 4.0, cy + 9.0),
+                        from: Point::new(cx + 16.0, cy + 10.0),
+                        to: Point::new(cx + cw - 4.0, cy + 10.0),
                         color: muted.multiply_alpha(0.6),
                         width: 1.0,
                     });
@@ -1599,7 +1599,7 @@ fn render_visual_map_chrome(
             });
             draw_label(
                 display_list,
-                Rect::new((grad_x - 42.0).max(area.get_x()), grad_y - 1.0, 38.0, 12.0),
+                Rect::new((grad_x - 42.0).max(area.get_x()), grad_y - 2.0, 38.0, 14.0),
                 format_chart_number(eval.get_min(), ""),
                 9.0,
                 FontWeight::Medium,
@@ -1608,7 +1608,7 @@ fn render_visual_map_chrome(
             );
             draw_label(
                 display_list,
-                Rect::new(grad_x + grad_w + 4.0, grad_y - 1.0, 42.0, 12.0),
+                Rect::new(grad_x + grad_w + 4.0, grad_y - 2.0, 42.0, 14.0),
                 format_chart_number(eval.get_max(), ""),
                 9.0,
                 FontWeight::Medium,
@@ -1648,7 +1648,7 @@ fn render_visual_map_chrome(
                 });
                 draw_label(
                     display_list,
-                    Rect::new(cx + 14.0, cy + 2.0, chip_w - 14.0, 12.0),
+                    Rect::new(cx + 14.0, cy + 1.0, chip_w - 14.0, 14.0),
                     text_value,
                     9.0,
                     FontWeight::Medium,
@@ -1662,9 +1662,9 @@ fn render_visual_map_chrome(
     if vm.get_position() == EuvChartPosition::Top {
         Rect::new(
             area.get_x(),
-            area.get_y() + bar_h + 2.0,
+            area.get_y() + bar_h + 4.0,
             area.get_width(),
-            (area.get_height() - bar_h - 2.0).max(20.0),
+            (area.get_height() - bar_h - 4.0).max(20.0),
         )
     } else {
         Rect::new(
@@ -1674,6 +1674,97 @@ fn render_visual_map_chrome(
             (area.get_height() - bar_h - 2.0).max(20.0),
         )
     }
+}
+
+/// Computes the minimum top margin above a Cartesian plot rectangle so top axis names, top X-axis ticks, data labels, symbols, ripple rings, and `MarkPoint`/`MarkLine` badges never clip.
+///
+/// # Arguments
+///
+/// - `usize` - Target subplot grid index.
+/// - `&[EuvChartAxis]` - All effective X axes.
+/// - `&[EuvChartAxis]` - All effective Y axes.
+/// - `&[EuvChartSeries]` - All effective chart series.
+/// - `&[bool]` - Visibility flags aligned with `series`.
+///
+/// # Returns
+///
+/// - `f32` - Required top headroom in logical pixels above `plot_rect.y`.
+#[must_use]
+fn compute_subplot_top_headroom(
+    grid_index: usize,
+    x_axes: &[EuvChartAxis],
+    y_axes: &[EuvChartAxis],
+    series: &[EuvChartSeries],
+    visible: &[bool],
+) -> f32 {
+    let mut headroom: f32 = 18.0;
+    for (idx, ax) in x_axes.iter().enumerate() {
+        if ax.get_grid_index() != grid_index {
+            continue;
+        }
+        let side: EuvChartPosition = ax.position_opt().unwrap_or(if idx == 0 {
+            EuvChartPosition::Bottom
+        } else {
+            EuvChartPosition::Top
+        });
+        if side == EuvChartPosition::Top {
+            headroom = headroom.max(if ax.get_name().is_empty() { 24.0 } else { 38.0 });
+        }
+    }
+    for ax in y_axes.iter() {
+        if ax.get_grid_index() == grid_index && !ax.get_name().is_empty() {
+            headroom = headroom.max(28.0);
+        }
+    }
+    for (s_i, ser) in series.iter().enumerate() {
+        if !visible.get(s_i).copied().unwrap_or(true) {
+            continue;
+        }
+        let (xi, _): (usize, usize) = series_axis_indices(ser.get_data());
+        let g_idx: usize = x_axes
+            .get(xi.min(x_axes.len().saturating_sub(1)))
+            .map(EuvChartAxis::get_grid_index)
+            .unwrap_or(0);
+        if g_idx != grid_index {
+            continue;
+        }
+        match ser.get_data() {
+            EuvChartSeriesData::Line(line) => {
+                if !line.get_annotations().get_mark_points().is_empty() {
+                    headroom = headroom.max(36.0);
+                } else if !line.get_annotations().get_mark_lines().is_empty()
+                    || line.get_show_labels()
+                {
+                    headroom = headroom.max(26.0);
+                }
+            }
+            EuvChartSeriesData::Bar(bar) => {
+                if !bar.get_annotations().get_mark_points().is_empty() {
+                    headroom = headroom.max(36.0);
+                } else if !bar.get_annotations().get_mark_lines().is_empty()
+                    || bar.get_show_labels()
+                {
+                    headroom = headroom.max(26.0);
+                }
+            }
+            EuvChartSeriesData::EffectScatter(sc) => {
+                headroom = headroom.max(if sc.get_show_labels() { 34.0 } else { 28.0 });
+            }
+            EuvChartSeriesData::Scatter(sc) => {
+                if !sc.get_annotations().get_mark_points().is_empty() {
+                    headroom = headroom.max(36.0);
+                } else if sc.get_show_labels() || !sc.get_annotations().get_mark_lines().is_empty()
+                {
+                    headroom = headroom.max(28.0);
+                }
+            }
+            EuvChartSeriesData::PictorialBar(_) | EuvChartSeriesData::Custom(_) => {
+                headroom = headroom.max(24.0);
+            }
+            _ => {}
+        }
+    }
+    headroom
 }
 
 /// Renders one or more Cartesian subplot grids, computes dual/multi-axis scales, and dispatches all Cartesian series.
@@ -1767,7 +1858,9 @@ fn render_cartesian_subplots(
             green_val.get_right()
         }
         .min(area.get_width() * 0.25);
-        let top_m: f32 = green_val.get_top().min(band_h * 0.28);
+        let required_top: f32 =
+            compute_subplot_top_headroom(g_i, &x_axes, &y_axes, series, visible);
+        let top_m: f32 = green_val.get_top().max(required_top).min(band_h * 0.34);
         let bot_m: f32 = green_val.get_bottom().max(26.0).min(band_h * 0.34);
         let pr: Rect = Rect::new(
             area.get_x() + left_m,
@@ -1800,7 +1893,10 @@ fn render_cartesian_subplots(
             })
             .map(|(outer_index, _): (usize, &EuvChartAxis)| y_scales[outer_index].clone())
             .collect();
-        let vis_clip: Rect = compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes);
+        let grid_clip: Rect =
+            compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes, pr.get_y());
+        let vis_clip: Rect =
+            compute_visible_plot_clip(pr, input.visible_viewport, &g_y_axes, sub_y + 2.0);
         visible_plot_clips.push(vis_clip);
         let bundle: CartesianAxesBundle<'_> = CartesianAxesBundle {
             x_axes: &g_x_axes,
@@ -1809,11 +1905,12 @@ fn render_cartesian_subplots(
             y_scales: &g_y_scales,
             show_border: green_val.get_show_border(),
         };
-        display_list.push(DrawCommand::PushClip(vis_clip));
+        display_list.push(DrawCommand::PushClip(grid_clip));
         render_cartesian_grid_backdrop(display_list, pr, &bundle, frame.get_tokens());
         display_list.push(DrawCommand::PopClip);
         subplot_bundles.push(DeferredSubplotAxes {
             plot_rect: pr,
+            subplot_top: sub_y,
             x_axes: g_x_axes,
             x_scales: g_x_scales,
             y_axes: g_y_axes,
@@ -1996,6 +2093,7 @@ fn render_cartesian_subplots(
         render_cartesian_axes_foreground(
             display_list,
             sub.plot_rect,
+            sub.subplot_top,
             input.visible_viewport,
             &bundle,
             frame.get_tokens(),

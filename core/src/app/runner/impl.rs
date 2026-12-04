@@ -221,6 +221,14 @@ impl App {
             FALLBACK_REFRESH_RATE_HZ
         };
         let scene: SceneHandle = SceneHandle::new_tree();
+        if Self::is_mobile_scrollbar_suppressed_platform(kind) {
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    let _: &mut SceneTree = tree.set_scrollbars_suppressed(true);
+                },
+                (),
+            );
+        }
         let context: Context = Context::new(scene.clone(), kind);
         let dynamic_hub: DynamicUpdateHub = context.get_dynamic_hub().clone();
         let _: bool = context.get_breakpoint().set(window_state.breakpoint());
@@ -1213,13 +1221,19 @@ impl App {
         SafeAreaInsets::new(top, right, bottom, left)
     }
 
-    /// Clears gesture capture, pressed nodes, and active scroll targets if their scene nodes were disposed or hidden.
+    /// Clears or re-anchors gesture capture, pressed nodes, and active scroll targets if their scene nodes were disposed or hidden.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable application.
     fn prune_dead_or_hidden_gesture_targets(&mut self) {
-        let owner_opt: Option<NodeId> = self.get_gesture_arena().active_owner_node();
+        let active_gesture: ActiveGesture = self.get_gesture_arena().get_active();
+        let primary_device: PointerDevice = self.get_gesture_arena().get_primary_device();
+        let origin_hit_opt: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
+        let origin_anchor_opt: Option<NodeId> =
+            self.get_gesture_arena().origin_scroll_anchor_node();
+        let barrier_opt: Option<NodeId> = self.get_gesture_arena().overlay_barrier_node();
+        let last_pos: Point = self.get_gesture_arena().get_last_pos();
         let fling_target_opt: Option<NodeId> = {
             let Self {
                 touch_scroll_target,
@@ -1227,32 +1241,200 @@ impl App {
             } = self;
             *touch_scroll_target
         };
-        let (owner_stale, fling_stale, pressed_stale): (bool, bool, bool) =
+        let fling_pos: Point = self.get_scroll_fling_pos();
+        let fling_vel: Point = self.get_scroll_velocity();
+        let smooth_target_opt: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
+        let smooth_pos: Point = self.get_smooth_scroll_pos();
+        let smooth_pending: Point = self.get_smooth_scroll_pending();
+        let (
+            repaired_origin,
+            reanchored_gesture,
+            clear_text_sel_only,
+            demote_direct_drag,
+            cancel_pointers,
+            pressed_stale,
+            fling_action,
+            smooth_action,
+        ): (
+            Option<NodeId>,
+            Option<ActiveGesture>,
+            bool,
+            bool,
+            bool,
+            bool,
+            u8,
+            u8,
+        ) =
             self.get_scene().with_read(
                 |tree: &SceneTree| {
-                    let o_bad: bool = owner_opt
-                        .map(|id: NodeId| !tree.is_node_visible(id))
-                        .unwrap_or(false);
-                    let f_bad: bool = fling_target_opt
-                        .map(|id: NodeId| !tree.is_node_visible(id))
-                        .unwrap_or(false);
+                    let barrier_dismissed: bool =
+                        barrier_opt.is_some_and(|id: NodeId| !tree.is_node_visible(id));
+                    let anchor_live: Option<NodeId> =
+                        origin_anchor_opt.filter(|id: &NodeId| tree.is_node_visible(*id));
+                    let origin_disposed: bool =
+                        origin_hit_opt.is_some_and(|id: NodeId| tree.get_node(id).is_none());
+                    let repaired_origin_hit: Option<NodeId> =
+                        if origin_disposed { anchor_live } else { None };
+                    let mut next_gesture: Option<ActiveGesture> = None;
+                    let mut clear_sel: bool = false;
+                    let mut demote_drag: bool = false;
+                    let mut should_cancel: bool = false;
+                    match active_gesture {
+                        ActiveGesture::VerticalScroll(id) if !tree.is_node_visible(id) => {
+                            if tree.get_node(id).is_none() && !barrier_dismissed {
+                                let fallback: Option<NodeId> = anchor_live.or_else(|| {
+                                    GestureArena::find_vertical_scroll_winner(
+                                        tree,
+                                        hit_test(tree, last_pos),
+                                        0.0,
+                                    )
+                                });
+                                if let Some(reanchored) = fallback {
+                                    next_gesture = Some(ActiveGesture::VerticalScroll(reanchored));
+                                } else {
+                                    should_cancel = true;
+                                }
+                            } else {
+                                should_cancel = true;
+                            }
+                        }
+                        ActiveGesture::HorizontalScroll(id) if !tree.is_node_visible(id) => {
+                            if tree.get_node(id).is_none() && !barrier_dismissed {
+                                let fallback: Option<NodeId> = anchor_live.or_else(|| {
+                                    GestureArena::find_horizontal_scroll_winner(
+                                        tree,
+                                        hit_test(tree, last_pos),
+                                        0.0,
+                                    )
+                                });
+                                if let Some(reanchored) = fallback {
+                                    next_gesture =
+                                        Some(ActiveGesture::HorizontalScroll(reanchored));
+                                } else {
+                                    should_cancel = true;
+                                }
+                            } else {
+                                should_cancel = true;
+                            }
+                        }
+                        ActiveGesture::TextSelection(id) if !tree.is_node_visible(id) => {
+                            clear_sel = true;
+                        }
+                        ActiveGesture::DirectDrag(id) if !tree.is_node_visible(id) => {
+                            if tree.get_node(id).is_none()
+                                && !barrier_dismissed
+                                && anchor_live.is_some()
+                                && primary_device != PointerDevice::Mouse
+                            {
+                                demote_drag = true;
+                            } else {
+                                should_cancel = true;
+                            }
+                        }
+                        ActiveGesture::ScrollbarDrag(id) if !tree.is_node_visible(id) => {
+                            should_cancel = true;
+                        }
+                        _ => {}
+                    }
                     let p_bad: bool = tree
                         .get_focus()
                         .pressed_node()
-                        .map(|id: NodeId| !tree.is_node_visible(id))
-                        .unwrap_or(false);
-                    (o_bad, f_bad, p_bad)
+                        .is_some_and(|id: NodeId| !tree.is_node_visible(id));
+                    let f_act: u8 = match fling_target_opt {
+                        Some(fid) if !tree.is_node_visible(fid) => {
+                            if tree.get_node(fid).is_none() && !barrier_dismissed {
+                                2
+                            } else {
+                                1
+                            }
+                        }
+                        _ => 0,
+                    };
+                    let s_act: u8 =
+                        match smooth_target_opt {
+                            Some(sid) if !tree.is_node_visible(sid) => {
+                                if tree.get_node(sid).is_none() { 2 } else { 1 }
+                            }
+                            _ => 0,
+                        };
+                    (
+                        repaired_origin_hit,
+                        next_gesture,
+                        clear_sel,
+                        demote_drag,
+                        should_cancel,
+                        p_bad,
+                        f_act,
+                        s_act,
+                    )
                 },
-                (false, false, false),
+                (None, None, false, false, false, false, 0, 0),
             );
-        if owner_stale {
+        if let Some(next_origin) = repaired_origin {
+            self.get_mut_gesture_arena()
+                .set_origin_hit(Some(next_origin));
+        }
+        if cancel_pointers {
             self.cancel_all_active_pointers();
+        } else if let Some(next_gesture) = reanchored_gesture {
+            self.get_mut_gesture_arena().claim(next_gesture, true);
+            match next_gesture {
+                ActiveGesture::VerticalScroll(id) | ActiveGesture::HorizontalScroll(id) => {
+                    self.set_touch_scroll_target(Some(id));
+                }
+                _ => {}
+            }
+        } else if clear_text_sel_only {
+            self.set_text_selecting_node(None);
+            self.get_scene().clear_text_selection();
+            self.get_mut_gesture_arena().set_active(ActiveGesture::Idle);
+        } else if demote_direct_drag {
+            self.get_mut_gesture_arena().set_direct_drag_target(None);
+            self.get_mut_gesture_arena()
+                .set_active(ActiveGesture::Pending);
+            if let Some(anchor_id) = origin_anchor_opt {
+                self.get_mut_gesture_arena().set_origin_hit(Some(anchor_id));
+            }
+            if pressed_stale {
+                self.cancel_pressed_node_with_event();
+            }
         } else if pressed_stale {
             self.cancel_pressed_node_with_event();
         }
-        if fling_stale {
+        if fling_action == 1 {
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
+        } else if fling_action == 2 {
+            let reanchored_fling: Option<NodeId> = self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    find_scroll_chain_target(tree, hit_test(tree, fling_pos), fling_vel)
+                },
+                None,
+            );
+            if let Some(next_fling) = reanchored_fling {
+                self.set_touch_scroll_target(Some(next_fling));
+            } else {
+                self.set_scroll_velocity(Point::default());
+                self.set_touch_scroll_target(None);
+            }
+        }
+        if smooth_action == 1 {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_target(None);
+        } else if smooth_action == 2 {
+            let reanchored_smooth: Option<NodeId> = self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    find_scroll_chain_target(tree, hit_test(tree, smooth_pos), smooth_pending)
+                },
+                None,
+            );
+            self.set_smooth_scroll_target(reanchored_smooth);
         }
     }
 
@@ -3220,6 +3402,10 @@ impl App {
                             full_reason = FullRedrawReason::Forced;
                         }
                     }
+                    frame_arena.scroll_anchors.clear();
+                    if !clamp_after_resize && layout_needed {
+                        capture_scroll_anchors(tree, &mut frame_arena.scroll_anchors);
+                    }
                     let track_layout_damage: bool =
                         allow_partial_layout && !damage.get_full_damage();
                     let (l_stats, l_report): (LayoutStats, LayoutDamageReport) =
@@ -3229,8 +3415,30 @@ impl App {
                             let node_style: LayoutStats = layout_engine.compute(tree, viewport);
                             (node_style, LayoutDamageReport::default())
                         };
-                    if clamp_after_resize {
-                        clamp_tree_scroll_offsets(tree);
+                    let mut scroll_adjusted_after_layout: bool = false;
+                    if !clamp_after_resize && !frame_arena.scroll_anchors.is_empty() {
+                        scroll_adjusted_after_layout |=
+                            apply_scroll_anchors(tree, frame_arena.scroll_anchors.as_slice());
+                    }
+                    if clamp_after_resize || l_stats.get_nodes_computed() > 0 {
+                        scroll_adjusted_after_layout |= clamp_tree_scroll_offsets(tree);
+                    }
+                    if scroll_adjusted_after_layout && !damage.get_full_damage() {
+                        let scroll_count: usize = tree.scroll_nodes().len();
+                        for idx in 0..scroll_count {
+                            let sid: NodeId = tree.scroll_nodes()[idx];
+                            if let Some(scroll_node) = tree.get_node(sid)
+                                && scroll_node.get_dirty().intersects(DIRTY_SCROLL)
+                                && let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
+                            {
+                                damage.add_rect(Rect::new(
+                                    (logical_rect.get_x() * scale).floor(),
+                                    (logical_rect.get_y() * scale).floor(),
+                                    (logical_rect.get_width() * scale).ceil() + 2.0,
+                                    (logical_rect.get_height() * scale).ceil() + 2.0,
+                                ));
+                            }
+                        }
                     }
                     if tree.flush_scroll_into_view_requests() {
                         damage = DamageRegion::full();
@@ -4206,11 +4414,12 @@ impl App {
     ///
     /// - `&Self` - Mutable app.
     fn clear_hover_chain(&mut self) {
+        let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
         let callbacks: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
             |tree: &mut SceneTree| {
                 let mut out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
-                Self::sync_hover_chain(tree, None, &mut out);
+                Self::sync_hover_chain(tree, None, show_desktop_scrollbar, &mut out);
                 out
             },
             Vec::new(),
@@ -4330,6 +4539,7 @@ impl App {
                 self.get_mut_gesture_arena().set_suppress_click(true);
                 self.get_mut_gesture_arena().bind_targets(
                     origin_hit,
+                    locked,
                     None,
                     None,
                     overlay_barrier,
@@ -4887,6 +5097,35 @@ impl App {
         false
     }
 
+    /// Returns `true` when `kind` is a touch-first mobile, tablet, wearable, or mini-container platform that never displays desktop scrollbars.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Active host platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when scrollbars must be suppressed regardless of viewport dimensions.
+    #[must_use]
+    fn is_mobile_scrollbar_suppressed_platform(kind: PlatformKind) -> bool {
+        kind.is_mobile_or_tablet() || kind.is_wearable() || kind.is_mini_container()
+    }
+
+    /// Returns `true` when the active platform and logical viewport dimensions permit painting and hit-testing desktop overlay scrollbars.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only on non-mobile platforms at desktop viewport sizes (`>= 900x540`).
+    #[must_use]
+    fn shows_desktop_scrollbars(&self) -> bool {
+        !Self::is_mobile_scrollbar_suppressed_platform(self.platform_kind())
+            && PaintPass::viewport_shows_desktop_scrollbars(self.get_window_state().logical_size())
+    }
+
     /// Returns `true` only when hovering `node` produces an actual visual style or scrollbar thumb change.
     ///
     /// Passive `Overflow::Scroll` containers without overflow, `CursorIcon::Pointer`, and `Click`-only nodes
@@ -4895,16 +5134,19 @@ impl App {
     /// # Arguments
     ///
     /// - `&SceneNode` - Candidate hovered scene node.
+    /// - `bool` - Whether desktop overlay scrollbars are visible for the active platform and viewport.
     ///
     /// # Returns
     ///
     /// - `bool` - Whether entering or leaving `node` requires repainting `node`.
     #[must_use]
-    fn node_has_visual_hover_change(node: &SceneNode) -> bool {
+    fn node_has_visual_hover_change(node: &SceneNode, show_desktop_scrollbar: bool) -> bool {
         if node.hover_paint().is_some() {
             return true;
         }
-        if node.get_style().get_layout().get_overflow() == Overflow::Scroll {
+        if show_desktop_scrollbar
+            && node.get_style().get_layout().get_overflow() == Overflow::Scroll
+        {
             let computed_box: LayoutBox = node.get_layout_box();
             let view_h: f32 = computed_box.get_content_bounds().get_height().max(1.0);
             let view_w: f32 = computed_box.get_content_bounds().get_width().max(1.0);
@@ -4967,10 +5209,12 @@ impl App {
     ///
     /// - `&mut SceneTree` - Active scene tree.
     /// - `Option<NodeId>` - Newly hovered leaf node (`None` clears all hover states).
+    /// - `bool` - Whether desktop overlay scrollbars are visible for the active platform and viewport.
     /// - `&mut Vec<(UiEventHandler, UiEvent)>` - Output enter/leave callback queue.
     fn sync_hover_chain(
         tree: &mut SceneTree,
         next_hit: Option<NodeId>,
+        show_desktop_scrollbar: bool,
         out: &mut Vec<(UiEventHandler, UiEvent)>,
     ) {
         let prev: Option<NodeId> = tree.get_focus().hovered_node();
@@ -4988,7 +5232,7 @@ impl App {
             let mut visual_hover: bool = false;
             if let Some(node) = tree.get_node_mut(old_id) {
                 node.get_mut_interaction().set_hovered(false);
-                visual_hover = Self::node_has_visual_hover_change(node);
+                visual_hover = Self::node_has_visual_hover_change(node, show_desktop_scrollbar);
                 if let Some(height_val) =
                     node.get_handlers().handler_for(&UiEventKind::PointerLeave)
                 {
@@ -5007,7 +5251,7 @@ impl App {
             let mut visual_hover: bool = false;
             if let Some(node) = tree.get_node_mut(new_id) {
                 node.get_mut_interaction().set_hovered(true);
-                visual_hover = Self::node_has_visual_hover_change(node);
+                visual_hover = Self::node_has_visual_hover_change(node, show_desktop_scrollbar);
                 if let Some(span_height) =
                     node.get_handlers().handler_for(&UiEventKind::PointerEnter)
                 {
@@ -5262,12 +5506,14 @@ impl App {
                     let dispatch_dx: f32 = if allow_free_2d { raw_dx } else { 0.0 };
                     let step_dist: f32 = dispatch_dx.hypot(raw_dy);
                     if step_dist >= 0.05 {
-                        let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
                         let preferred_target: NodeId = if raw_dy.abs() > SCROLL_DELTA_EPS {
                             self.get_scene().with_read(
                                 |tree: &SceneTree| {
+                                    let live_start: Option<NodeId> = self
+                                        .get_gesture_arena()
+                                        .resolve_live_scroll_start(tree, pos);
                                     GestureArena::find_vertical_scroll_winner(
-                                        tree, origin_hit, -raw_dy,
+                                        tree, live_start, -raw_dy,
                                     )
                                     .unwrap_or(scroll_node)
                                 },
@@ -5328,12 +5574,14 @@ impl App {
                         .get_swipe_drag_offset()
                         .set_if_changed(0.0);
                     if step_dist >= 0.05 {
-                        let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
                         let preferred_target: NodeId = if raw_dx.abs() > SCROLL_DELTA_EPS {
                             self.get_scene().with_read(
                                 |tree: &SceneTree| {
+                                    let live_start: Option<NodeId> = self
+                                        .get_gesture_arena()
+                                        .resolve_live_scroll_start(tree, pos);
                                     GestureArena::find_horizontal_scroll_winner(
-                                        tree, origin_hit, -raw_dx,
+                                        tree, live_start, -raw_dx,
                                     )
                                     .unwrap_or(scroll_node)
                                 },
@@ -5632,6 +5880,17 @@ impl App {
                 }
             }
         }
+        let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
+        if self.get_scrollbar_dragging() && !show_desktop_scrollbar {
+            self.set_scrollbar_dragging(false);
+            self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
+            if matches!(
+                self.get_gesture_arena().get_active(),
+                ActiveGesture::ScrollbarDrag(_)
+            ) {
+                self.get_mut_gesture_arena().reset_sequence();
+            }
+        }
         let is_scrollbar_drag: bool = self.get_scrollbar_dragging();
         let drag_axis: u8 = self.get_scrollbar_drag_axis();
         let text_sel_node: Option<NodeId> = {
@@ -5763,7 +6022,7 @@ impl App {
                     }
                     let hit: Option<NodeId> = hit_test(tree, pos);
                     if !is_touch {
-                        Self::sync_hover_chain(tree, hit, out);
+                        Self::sync_hover_chain(tree, hit, show_desktop_scrollbar, out);
                     }
                     let mut resolved_cursor: CursorIcon = CursorIcon::Default;
                     let mut has_selectable_text: bool = false;
@@ -5867,12 +6126,24 @@ impl App {
             }
             self.publish_active_touches();
         }
+        let origin_anchor_opt: Option<NodeId> =
+            self.get_gesture_arena().origin_scroll_anchor_node();
+        let active_owner_opt: Option<NodeId> = self.get_gesture_arena().active_owner_node();
         let origin_invisible: bool = self
             .get_gesture_arena()
             .origin_hit_node()
             .map(|id: NodeId| {
-                self.get_scene()
-                    .with_read(|tree: &SceneTree| !tree.is_node_visible(id), true)
+                self.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        let hit_vis: bool = tree.is_node_visible(id);
+                        let anchor_vis: bool =
+                            origin_anchor_opt.is_some_and(|aid: NodeId| tree.is_node_visible(aid));
+                        let owner_vis: bool =
+                            active_owner_opt.is_some_and(|oid: NodeId| tree.is_node_visible(oid));
+                        !hit_vis && !anchor_vis && !owner_vis
+                    },
+                    true,
+                )
             })
             .unwrap_or(false);
         if origin_invisible && self.get_active_pointers().len() == 1 {
@@ -5997,9 +6268,7 @@ impl App {
         };
         let prev_click_age: f32 = self.get_text_last_click_age_secs();
         let prev_click_count: u8 = self.get_text_click_count();
-        let vp_for_sb: Size = self.get_context().get_viewport_size().get_untracked();
-        let show_desktop_scrollbar: bool =
-            vp_for_sb.get_width().min(vp_for_sb.get_height()) >= 540.0;
+        let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
         let plan: PointerDownPlan = scene.with_write(
@@ -6011,6 +6280,8 @@ impl App {
                         None => ptr.get_device() != PointerDevice::Mouse,
                     };
                 let overlay_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
+                let origin_scroll_anchor: Option<NodeId> =
+                    GestureArena::find_scroll_anchor(tree, hit);
                 let mut hover_out: Vec<(UiEventHandler, UiEvent)> = Vec::new();
                 Self::sync_hover_chain(
                     tree,
@@ -6019,6 +6290,7 @@ impl App {
                     } else {
                         hit
                     },
+                    show_desktop_scrollbar,
                     &mut hover_out,
                 );
                 let mut scrollbar_target: Option<(NodeId, u8)> = None;
@@ -6163,6 +6435,7 @@ impl App {
                         tapped_enabled_input: false,
                         text_sel_started: None,
                         origin_hit: hit,
+                        origin_scroll_anchor,
                         press_target: Some(sb_id),
                         direct_drag_target: None,
                         overlay_barrier,
@@ -6369,6 +6642,7 @@ impl App {
                     tapped_enabled_input: hit_enabled_input,
                     text_sel_started: started_sel,
                     origin_hit: hit,
+                    origin_scroll_anchor,
                     press_target,
                     direct_drag_target,
                     overlay_barrier,
@@ -6390,6 +6664,7 @@ impl App {
         }
         self.get_mut_gesture_arena().bind_targets(
             plan.origin_hit,
+            plan.origin_scroll_anchor,
             plan.press_target,
             plan.direct_drag_target,
             plan.overlay_barrier,
@@ -6473,6 +6748,8 @@ impl App {
         let arrested_fling: bool = self.get_gesture_arena().get_arrested_fling();
         let arena_origin: Point = self.get_gesture_arena().get_origin();
         let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
+        let origin_scroll_anchor: Option<NodeId> =
+            self.get_gesture_arena().origin_scroll_anchor_node();
         let pending_focus: Option<(Option<NodeId>, Point, bool)> =
             self.get_mut_gesture_arena().take_pending_focus();
         let origin_opt: Option<Point> = {
@@ -6563,7 +6840,12 @@ impl App {
             } else {
                 let h_scroll_claims: bool = self.get_scene().with_read(
                     |tree: &SceneTree| {
-                        GestureArena::find_horizontal_scroll_winner(tree, origin_hit, dx).is_some()
+                        let start_node: Option<NodeId> = origin_hit
+                            .filter(|id: &NodeId| tree.is_node_visible(*id))
+                            .or_else(|| {
+                                origin_scroll_anchor.filter(|id: &NodeId| tree.is_node_visible(*id))
+                            });
+                        GestureArena::find_horizontal_scroll_winner(tree, start_node, dx).is_some()
                     },
                     false,
                 );
@@ -6749,7 +7031,7 @@ impl App {
                         }
                     }
                     if ptr.get_device() == PointerDevice::Touch {
-                        Self::sync_hover_chain(tree, None, &mut out);
+                        Self::sync_hover_chain(tree, None, false, &mut out);
                     }
                     (out, retapped_input)
                 },
@@ -6874,8 +7156,21 @@ impl App {
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
         let pos: Point = self.get_input_state().get_pointer_position();
+        let prev_smooth_target: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
         let locked: Option<NodeId> = self.get_scene().with_read(
-            |tree: &SceneTree| find_scroll_chain_target(tree, hit_test(tree, pos), delta),
+            |tree: &SceneTree| {
+                find_scroll_chain_target(tree, hit_test(tree, pos), delta).or_else(|| {
+                    prev_smooth_target.filter(|id: &NodeId| {
+                        tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                    })
+                })
+            },
             None,
         );
         let base_x: f32 = if cur_pending.get_x() * delta.get_x() < 0.0 {
@@ -6920,10 +7215,10 @@ impl App {
             let out: &mut Vec<(UiEventHandler, UiEvent)> = &mut frame_arena.callbacks;
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    let mut cursor: Option<NodeId> = locked_target
-                        .filter(|id: &NodeId| {
-                            tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                        })
+                    let live_locked: Option<NodeId> = locked_target.filter(|id: &NodeId| {
+                        tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                    });
+                    let mut cursor: Option<NodeId> = live_locked
                         .or_else(|| {
                             let hit: Option<NodeId> = hit_test(tree, pointer_pos);
                             find_scroll_chain_target(tree, hit, delta).or(hit)
@@ -6937,7 +7232,7 @@ impl App {
                         GestureArena::find_overlay_barrier(tree, cursor).is_some();
                     let is_pure_horizontal: bool = delta.get_x().abs() > SCROLL_DELTA_EPS
                         && delta.get_y().abs() <= SCROLL_DELTA_EPS;
-                    if cursor.is_none() && locked_target.is_none() && !is_pure_horizontal {
+                    if cursor.is_none() && live_locked.is_none() && !is_pure_horizontal {
                         for (idx, node) in tree.get_nodes().iter().enumerate() {
                             if !node.get_alive() {
                                 continue;
@@ -7140,7 +7435,7 @@ impl App {
                         };
                     }
                     if any_moved
-                        || locked_target.is_some()
+                        || live_locked.is_some()
                         || saw_scroll_box
                         || hit_overlay_barrier
                         || is_pure_horizontal
@@ -7180,6 +7475,7 @@ impl App {
                         .get_monotonic_clock_ns()
                         .saturating_sub(self.get_last_touch_event_ns())
                         >= 600_000_000);
+            let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
             let Self {
                 scene, frame_arena, ..
             } = self;
@@ -7192,7 +7488,7 @@ impl App {
                     } else {
                         None
                     };
-                    Self::sync_hover_chain(tree, next_hover, out);
+                    Self::sync_hover_chain(tree, next_hover, show_desktop_scrollbar, out);
                 },
                 (),
             );

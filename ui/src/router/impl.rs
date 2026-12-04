@@ -299,12 +299,16 @@ impl EuvRouter {
                     (path, back, fwd, len)
                 });
         if let Some((path, back, fwd, len)) = snapshot {
+            let mut path_changed: bool = false;
             batch(|| {
-                let _: bool = self.get_current_path().set_if_changed(path);
+                path_changed = self.get_current_path().set_if_changed(path);
                 let _: bool = self.get_can_go_back().set_if_changed(back);
                 let _: bool = self.get_can_go_forward().set_if_changed(fwd);
                 let _: bool = self.get_history_len().set_if_changed(len);
             });
+            if path_changed {
+                request_shell_chrome_reveal();
+            }
         }
     }
 

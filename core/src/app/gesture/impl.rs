@@ -15,6 +15,7 @@ impl Default for GestureArena {
             origin: Point::default(),
             last_pos: Point::default(),
             origin_hit: None,
+            origin_scroll_anchor: None,
             pressed_target: None,
             direct_drag_target: None,
             overlay_barrier: None,
@@ -74,6 +75,24 @@ impl GestureArena {
     pub(crate) fn origin_hit_node(&self) -> Option<NodeId> {
         let Self { origin_hit, .. } = self;
         *origin_hit
+    }
+
+    /// Returns the stable ancestor scroll container or isolation barrier captured at `PointerDown`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Gesture arena reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Enclosing scroll container or barrier handle.
+    #[must_use]
+    pub(crate) fn origin_scroll_anchor_node(&self) -> Option<NodeId> {
+        let Self {
+            origin_scroll_anchor,
+            ..
+        } = self;
+        *origin_scroll_anchor
     }
 
     /// Returns the eligible direct-drag target captured at `PointerDown`, if any.
@@ -161,6 +180,7 @@ impl GestureArena {
         self.set_origin(Point::default());
         self.set_last_pos(Point::default());
         self.set_origin_hit(None);
+        self.set_origin_scroll_anchor(None);
         self.set_pressed_target(None);
         self.set_direct_drag_target(None);
         self.set_overlay_barrier(None);
@@ -206,6 +226,7 @@ impl GestureArena {
         self.set_origin(pos);
         self.set_last_pos(pos);
         self.set_origin_hit(None);
+        self.set_origin_scroll_anchor(None);
         self.set_pressed_target(None);
         self.set_direct_drag_target(None);
         self.set_overlay_barrier(None);
@@ -224,6 +245,7 @@ impl GestureArena {
     ///
     /// - `&Self` - Mutable gesture arena.
     /// - `Option<NodeId>` - Leaf hit node under the pointer.
+    /// - `Option<NodeId>` - Nearest enclosing scroll container or scroll-isolation barrier anchor.
     /// - `Option<NodeId>` - Pressed interactive target node.
     /// - `Option<NodeId>` - Eligible direct-drag control node.
     /// - `Option<NodeId>` - Tier 0 enclosing `Portal` or `Position::Fixed` barrier.
@@ -231,12 +253,14 @@ impl GestureArena {
     pub(crate) fn bind_targets(
         &mut self,
         origin_hit: Option<NodeId>,
+        origin_scroll_anchor: Option<NodeId>,
         pressed_target: Option<NodeId>,
         direct_drag_target: Option<NodeId>,
         overlay_barrier: Option<NodeId>,
         route_swipe_allowed: bool,
     ) {
         self.set_origin_hit(origin_hit);
+        self.set_origin_scroll_anchor(origin_scroll_anchor);
         self.set_pressed_target(pressed_target);
         self.set_direct_drag_target(direct_drag_target);
         self.set_overlay_barrier(overlay_barrier);
@@ -420,6 +444,127 @@ impl GestureArena {
         None
     }
 
+    /// Finds the nearest enclosing scroll container or scroll-isolation barrier starting at `start`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Option<NodeId>` - Leaf node handle captured at `PointerDown`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Stable scroll container or barrier anchor handle, if any.
+    #[must_use]
+    pub(crate) fn find_scroll_anchor(tree: &SceneTree, start: Option<NodeId>) -> Option<NodeId> {
+        let mut cursor: Option<NodeId> = start;
+        while let Some(aid) = cursor {
+            let Some(node) = tree.get_node(aid) else {
+                break;
+            };
+            if node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                || is_overlay_scroll_barrier(node)
+                || node.style_ref().paint_ref().get_stop_scroll_propagation()
+            {
+                return Some(aid);
+            }
+            cursor = node.parent_id();
+        }
+        None
+    }
+
+    /// Returns `true` when `node` equals `barrier` or descends from `barrier`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate node handle.
+    /// - `NodeId` - Active Tier 0 overlay barrier handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node` stays inside `barrier`.
+    #[must_use]
+    fn node_within_barrier(tree: &SceneTree, node: NodeId, barrier: NodeId) -> bool {
+        let mut cursor: Option<NodeId> = Some(node);
+        while let Some(aid) = cursor {
+            if aid == barrier {
+                return true;
+            }
+            cursor = tree.get_node(aid).and_then(SceneNode::parent_id);
+        }
+        false
+    }
+
+    /// Returns `true` when `cand` is visible and stays inside any live Tier 0 overlay barrier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Live retained scene tree.
+    /// - `NodeId` - Candidate starting node for scroll resolution.
+    /// - `Option<NodeId>` - Active live overlay barrier node, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `cand` can validly seed scroll lookup.
+    #[must_use]
+    fn is_valid_scroll_start(tree: &SceneTree, cand: NodeId, live_barrier: Option<NodeId>) -> bool {
+        tree.is_node_visible(cand)
+            && live_barrier
+                .is_none_or(|barrier: NodeId| Self::node_within_barrier(tree, cand, barrier))
+    }
+
+    /// Resolves a live, visible starting node for scroll-winner lookup even when the original leaf `origin_hit` was replaced mid-gesture.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Gesture arena reference.
+    /// - `&SceneTree` - Live retained scene tree.
+    /// - `Point` - Current logical pointer coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Live starting node within any active Tier 0 overlay barrier, if available.
+    #[must_use]
+    pub(crate) fn resolve_live_scroll_start(
+        &self,
+        tree: &SceneTree,
+        current_pos: Point,
+    ) -> Option<NodeId> {
+        let live_barrier: Option<NodeId> = self
+            .overlay_barrier_node()
+            .filter(|id: &NodeId| tree.is_node_visible(*id));
+        if let Some(hit_id) = self.origin_hit_node()
+            && Self::is_valid_scroll_start(tree, hit_id, live_barrier)
+        {
+            return Some(hit_id);
+        }
+        if let Some(anchor_id) = self.origin_scroll_anchor_node()
+            && Self::is_valid_scroll_start(tree, anchor_id, live_barrier)
+        {
+            return Some(anchor_id);
+        }
+        match self.get_active() {
+            ActiveGesture::VerticalScroll(scroll_id)
+            | ActiveGesture::HorizontalScroll(scroll_id)
+                if Self::is_valid_scroll_start(tree, scroll_id, live_barrier) =>
+            {
+                return Some(scroll_id);
+            }
+            _ => {}
+        }
+        if let Some(origin_probe) = hit_test(tree, self.get_origin())
+            && Self::is_valid_scroll_start(tree, origin_probe, live_barrier)
+        {
+            return Some(origin_probe);
+        }
+        if let Some(current_probe) = hit_test(tree, current_pos)
+            && Self::is_valid_scroll_start(tree, current_probe, live_barrier)
+        {
+            return Some(current_probe);
+        }
+        live_barrier
+    }
+
     /// Evaluates touch motion from `origin` to `pos` using axis-locked slop and hysteresis to determine the exclusive gesture winner.
     ///
     /// # Arguments
@@ -450,14 +595,15 @@ impl GestureArena {
         if !vertical_dom && !horizontal_dom && total_dist < GESTURE_DIAGONAL_RESOLVE_DP {
             return GestureResolution::StillPending;
         }
+        let scroll_start: Option<NodeId> = self.resolve_live_scroll_start(tree, pos);
         let is_vertical: bool = vertical_dom || (!horizontal_dom && abs_y >= abs_x);
         if is_vertical {
-            match Self::find_vertical_scroll_winner(tree, self.origin_hit_node(), total_dy) {
+            match Self::find_vertical_scroll_winner(tree, scroll_start, total_dy) {
                 Some(scroll_id) => GestureResolution::Won(ActiveGesture::VerticalScroll(scroll_id)),
                 None => GestureResolution::CancelPending,
             }
         } else {
-            match Self::find_horizontal_scroll_winner(tree, self.origin_hit_node(), total_dx) {
+            match Self::find_horizontal_scroll_winner(tree, scroll_start, total_dx) {
                 Some(scroll_id) => {
                     GestureResolution::Won(ActiveGesture::HorizontalScroll(scroll_id))
                 }

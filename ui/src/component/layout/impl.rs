@@ -51,21 +51,6 @@ impl EuvShellLayoutMode {
 
 /// Hysteresis state machine helpers for `ChromeScrollAutoHideState`.
 impl ChromeScrollAutoHideState {
-    /// Seeds or resets hysteresis tracking for `node` at vertical offset `scroll_y`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable tracker state.
-    /// - `NodeId` - Active scroll container node handle.
-    /// - `f32` - Current vertical scroll offset in logical pixels.
-    pub(crate) fn reset(&mut self, node: NodeId, scroll_y: f32) {
-        self.set_active_scroll_node(node);
-        self.set_has_sample(true);
-        self.set_last_scroll_y(scroll_y.max(0.0));
-        self.set_accum_delta_y(0.0);
-        self.set_suppress_hide_ticks(0);
-    }
-
     /// Clears scroll tracking and suppresses `ticks` subsequent downward coasting events after a resize reveal.
     ///
     /// # Arguments
@@ -78,6 +63,27 @@ impl ChromeScrollAutoHideState {
         self.set_last_scroll_y(0.0);
         self.set_accum_delta_y(0.0);
         self.set_suppress_hide_ticks(ticks);
+    }
+
+    /// Re-anchors scroll auto-hide tracking onto `node` at `scroll_y` after a route transition while absorbing `suppress_ticks` residual momentum samples.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable tracker state.
+    /// - `NodeId` - Active destination scroll container node handle.
+    /// - `f32` - Destination vertical scroll offset in logical pixels.
+    /// - `u8` - Number of residual downward inertia samples to absorb.
+    pub(crate) fn reset_for_route_reveal(
+        &mut self,
+        node: NodeId,
+        scroll_y: f32,
+        suppress_ticks: u8,
+    ) {
+        self.set_active_scroll_node(node);
+        self.set_has_sample(node != NodeId::default());
+        self.set_last_scroll_y(scroll_y.max(0.0));
+        self.set_accum_delta_y(0.0);
+        self.set_suppress_hide_ticks(suppress_ticks);
     }
 
     /// Processes a vertical scroll sample and returns `Some(next_hidden)` when chrome visibility should toggle.
@@ -121,11 +127,7 @@ impl ChromeScrollAutoHideState {
         if clamped_y <= SHELL_AUTO_HIDE_TOP_REVEAL_Y {
             self.set_accum_delta_y(0.0);
             self.set_suppress_hide_ticks(0);
-            return if currently_hidden && (dy < -0.5 || event_dy < -0.5) {
-                Some(false)
-            } else {
-                None
-            };
+            return if currently_hidden { Some(false) } else { None };
         }
         if dy.abs() <= 0.5 {
             return None;
@@ -230,8 +232,7 @@ impl ChromeScrollObserver {
             |tree: &SceneTree| {
                 tree.get_node(scroll_node)
                     .map(|scene_node: &SceneNode| {
-                        let vis: bool = scene_node.get_alive()
-                            && scene_node.style_ref().get_layout().get_display() != Display::None;
+                        let vis: bool = scene_node.get_alive() && tree.is_node_visible(scroll_node);
                         (vis, scene_node.get_layout_box().get_scroll_offset().get_y())
                     })
                     .unwrap_or((false, 0.0))
@@ -874,14 +875,13 @@ impl EuvAppShell {
         });
     }
 
-    /// Mounts the unified brand emblem (`NodeKind::Image` when explicit `custom_logo` is provided, canonical Euv emblem, or a theme-synced initial badge) shared across top navbar, desktop sidebar, and mobile drawer.
+    /// Mounts the unified `SHELL_BRAND_BADGE_SIZE x SHELL_BRAND_BADGE_SIZE` non-interactive brand emblem child inside a padded interactive brand row.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Single-character brand initial text.
-    /// - `Option<&ImageBuffer>` - Optional explicit raster brand logo image override.
-    /// - `ThemeTokens` - Active design tokens.
-    /// - `Option<&str>` - Optional interactive accessibility label when mounted as a button emblem in the top navbar.
+    /// - `&str` - Fallback single-character brand initial (`"E"` renders the vector Euv emblem).
+    /// - `Option<&ImageBuffer>` - Optional custom raster brand logo override.
+    /// - `ThemeTokens` - Active resolved design tokens.
     ///
     /// # Returns
     ///
@@ -890,7 +890,6 @@ impl EuvAppShell {
         brand_initial: &str,
         custom_logo: Option<&ImageBuffer>,
         tokens: ThemeTokens,
-        interactive_a11y: Option<&str>,
     ) -> (NodeId, Option<NodeId>) {
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -898,106 +897,7 @@ impl EuvAppShell {
         let primary: SurfaceColors = palette.surface(SurfaceRole::Primary);
         let is_euv_mark: bool = brand_initial.eq_ignore_ascii_case(SHELL_DEFAULT_INITIAL);
         let initial_owned: String = brand_initial.to_string();
-        if let Some(a11y_lbl) = interactive_a11y {
-            let lbl_owned: String = a11y_lbl.to_string();
-            if let Some(logo_buf) = custom_logo.cloned() {
-                let row_group_beta_style: Style = style! {
-                    Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    FlexShrink(0.0)
-                    Radius(badge_r)
-                    Background(palette.get_background())
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    JustifyContent::Center
-                    AlignItems::Center
-                    Overflow::Hidden
-                    CursorIcon::Pointer
-                };
-                let image_secondary_style: Style = style! {
-                    Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                };
-                let badge: NodeId = view! {
-                    row {
-                        style: row_group_beta_style
-                        role: A11yRole::Button
-                        a11y_label: lbl_owned
-                        image {
-                            source: logo_buf
-                            style: image_secondary_style
-                        }
-                    }
-                };
-                (badge, None)
-            } else if is_euv_mark {
-                let paint_emblem = move |bounds: Rect, display_list: &mut DisplayList| {
-                    Self::draw_euv_brand_emblem(bounds, display_list);
-                };
-                let row_group_alpha_style: Style = style! {
-                    Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    FlexShrink(0.0)
-                    Radius(badge_r)
-                    Background(palette.get_background())
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    JustifyContent::Center
-                    AlignItems::Center
-                    Overflow::Hidden
-                    CursorIcon::Pointer
-                };
-                let canvas_tertiary_style: Style = style! {
-                    Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                };
-                let badge: NodeId = view! {
-                    row {
-                        style: row_group_alpha_style
-                        role: A11yRole::Button
-                        a11y_label: lbl_owned
-                        canvas {
-                            style: canvas_tertiary_style
-                            caching: CanvasCaching::RetainedStatic
-                            painter: paint_emblem
-                        }
-                    }
-                };
-                (badge, None)
-            } else {
-                let mut txt_id: NodeId = NodeId::default();
-                let row_twentieth_style: Style = style! {
-                    Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                    FlexShrink(0.0)
-                    Radius(badge_r)
-                    Background(primary.get_bg())
-                    Border::new(geometry.get_border_width(), primary.get_border())
-                    Overflow::Hidden
-                    JustifyContent::Center
-                    AlignItems::Center
-                    CursorIcon::Pointer
-                };
-                let text_ninth_style: Style = style! {
-                    FontSize(13.0)
-                    FontWeight::Bold
-                    TextColor(primary.get_fg())
-                    TextAlign::Center
-                    TextOverflow::Clip
-                };
-                let badge: NodeId = view! {
-                    row {
-                        style: row_twentieth_style
-                        role: A11yRole::Button
-                        a11y_label: lbl_owned
-                        text {
-                            node_ref: txt_id
-                            style: text_ninth_style
-                            { initial_owned }
-                        }
-                    }
-                };
-                (badge, Some(txt_id))
-            }
-        } else if let Some(logo_buf) = custom_logo.cloned() {
+        if let Some(logo_buf) = custom_logo.cloned() {
             let row_nineteenth_style: Style = style! {
                 Width(Length::Px(SHELL_BRAND_BADGE_SIZE))
                 Height(Length::Px(SHELL_BRAND_BADGE_SIZE))
@@ -1091,6 +991,228 @@ impl EuvAppShell {
             };
             (badge, Some(txt_id))
         }
+    }
+
+    /// Synchronizes theme-aware `InteractionRole::GhostSurface` resting, hover, and pressed background fill on a brand row without mutating borders.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Active scene tree.
+    /// - `NodeId` - Target brand row node (`top_brand_row`, `desktop_brand_row`, or `drawer_brand_row`).
+    /// - `ThemeTokens` - Active resolved design tokens.
+    /// - `bool` - Whether the brand row accepts pointer interaction.
+    /// - `bool` - Whether the pointer currently hovers the brand row.
+    /// - `bool` - Whether the pointer currently presses the brand row.
+    fn sync_brand_row_interaction_paint(
+        tree: &mut SceneTree,
+        node_id: NodeId,
+        tokens: ThemeTokens,
+        interactive: bool,
+        hovered: bool,
+        pressed: bool,
+    ) {
+        let palette: ThemePalette = tokens.get_palette();
+        let radius: CornerRadius = CornerRadius::all(tokens.get_geometry().get_radius_md());
+        if let Some(brand_node) = tree.get_node_mut(node_id) {
+            let hover_colors: SurfaceColors =
+                palette.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+            let active_colors: SurfaceColors = palette.interaction_colors(
+                InteractionRole::GhostSurface,
+                false,
+                hovered && interactive,
+                pressed && interactive,
+            );
+            let bg_opt: Option<Color> = if interactive && (hovered || pressed) {
+                Some(active_colors.get_bg())
+            } else {
+                None
+            };
+            brand_node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_radius(radius)
+                .set_background(bg_opt);
+            if interactive {
+                let mut hover_paint: PaintStyle = brand_node.style_ref().get_paint();
+                hover_paint.set_background(Some(hover_colors.get_bg()));
+                let _: &mut SceneNode = brand_node.set_hover_style(Some(hover_paint));
+            } else {
+                let _: &mut SceneNode = brand_node.set_hover_style(None);
+            }
+            tree.mark_dirty(node_id, DIRTY_PAINT);
+        }
+    }
+
+    /// Binds hover and pressed `GhostSurface` background feedback onto an interactive brand row (`top_brand_row`, `desktop_brand_row`, or `drawer_brand_row`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Context` - Live component mount context.
+    /// - `NodeId` - Brand row node handle.
+    /// - `ThemeTokens` - Fallback base design tokens.
+    fn bind_brand_row_interaction(ctx: &mut Context, node_id: NodeId, base_tokens: ThemeTokens) {
+        let hovered_state: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let pressed_state: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                Self::sync_brand_row_interaction_paint(tree, node_id, init_tok, true, false, false);
+            },
+            (),
+        );
+        let scene_hover: SceneHandle = ctx.get_scene().clone();
+        let hov_h: Rc<Cell<bool>> = Rc::clone(&hovered_state);
+        let prs_h: Rc<Cell<bool>> = Rc::clone(&pressed_state);
+        ctx.on_hover(node_id, move |ui_event: &UiEvent| {
+            let next_hov: bool = match ui_event.get_kind() {
+                UiEventKind::PointerEnter => true,
+                UiEventKind::PointerLeave => {
+                    prs_h.set(false);
+                    false
+                }
+                _ => return,
+            };
+            hov_h.set(next_hov);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_prs: bool = prs_h.get();
+            scene_hover.with_write(
+                |tree: &mut SceneTree| {
+                    Self::sync_brand_row_interaction_paint(
+                        tree, node_id, live_tok, true, next_hov, cur_prs,
+                    );
+                },
+                (),
+            );
+        });
+        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let hov_d: Rc<Cell<bool>> = Rc::clone(&hovered_state);
+        let prs_d: Rc<Cell<bool>> = Rc::clone(&pressed_state);
+        ctx.on_pointer_down(node_id, move |_: &UiEvent| {
+            prs_d.set(true);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_hov: bool = hov_d.get();
+            scene_down.with_write(
+                |tree: &mut SceneTree| {
+                    Self::sync_brand_row_interaction_paint(
+                        tree, node_id, live_tok, true, cur_hov, true,
+                    );
+                },
+                (),
+            );
+        });
+        let scene_up: SceneHandle = ctx.get_scene().clone();
+        let hov_u: Rc<Cell<bool>> = Rc::clone(&hovered_state);
+        let prs_u: Rc<Cell<bool>> = Rc::clone(&pressed_state);
+        ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+            prs_u.set(false);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_hov: bool = hov_u.get();
+            scene_up.with_write(
+                |tree: &mut SceneTree| {
+                    Self::sync_brand_row_interaction_paint(
+                        tree, node_id, live_tok, true, cur_hov, false,
+                    );
+                },
+                (),
+            );
+        });
+        let scene_cancel: SceneHandle = ctx.get_scene().clone();
+        let hov_c: Rc<Cell<bool>> = Rc::clone(&hovered_state);
+        let prs_c: Rc<Cell<bool>> = Rc::clone(&pressed_state);
+        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+            hov_c.set(false);
+            prs_c.set(false);
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            scene_cancel.with_write(
+                |tree: &mut SceneTree| {
+                    Self::sync_brand_row_interaction_paint(
+                        tree, node_id, live_tok, true, false, false,
+                    );
+                },
+                (),
+            );
+        });
+    }
+
+    /// Finds the active visible `ScrollView` and its vertical offset inside an `EuvRouterOutlet` subtree or falls back to `main_area`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneHandle` - Active scene tree handle.
+    /// - `bool` - Whether `main_content` hosts a managed `EuvRouterOutlet`.
+    /// - `NodeId` - Outlet or content container handle.
+    /// - `NodeId` - Shell fallback scroll container (`main_area`).
+    ///
+    /// # Returns
+    ///
+    /// - `(NodeId, f32)` - Active scroll node handle and its current vertical scroll offset.
+    #[must_use]
+    fn active_scroll_anchor(
+        scene: &SceneHandle,
+        has_managed_outlet: bool,
+        main_content: NodeId,
+        main_area: NodeId,
+    ) -> (NodeId, f32) {
+        scene.with_read(
+            |tree: &SceneTree| {
+                if has_managed_outlet {
+                    for kid in tree.children_iter(main_content) {
+                        if let Some(kn) = tree.get_node(kid)
+                            && kn.get_alive()
+                            && matches!(kn.get_kind(), NodeKind::ScrollView)
+                            && kn.style_ref().get_layout().get_display() != Display::None
+                        {
+                            return (kid, kn.get_layout_box().get_scroll_offset().get_y());
+                        }
+                    }
+                    return (NodeId::default(), 0.0);
+                }
+                let off_y: f32 = tree
+                    .get_node(main_area)
+                    .map(|node_ref: &SceneNode| {
+                        node_ref.get_layout_box().get_scroll_offset().get_y()
+                    })
+                    .unwrap_or(0.0);
+                (main_area, off_y)
+            },
+            (NodeId::default(), 0.0),
+        )
+    }
+
+    /// Unconditionally reveals top and bottom navigation chrome after a route switch and re-anchors scroll auto-hide tracking onto the destination page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneHandle` - Active scene tree handle.
+    /// - `(bool, NodeId, NodeId)` - Tuple `(has_managed_outlet, main_content, main_area)`.
+    /// - `&Rc<RefCell<Vec<NodeId>>>` - Already-hooked outlet scroll containers.
+    /// - `&ChromeScrollObserver` - Scroll auto-hide observer.
+    /// - `&Rc<Cell<ChromeScrollAutoHideState>>` - Shared scroll auto-hide tracker cell.
+    /// - `Signal<bool>` - Shell `chrome_hidden` signal.
+    fn reveal_chrome_on_route_change(
+        scene: &SceneHandle,
+        scroll_host: (bool, NodeId, NodeId),
+        hooked_scroll_nodes: &Rc<RefCell<Vec<NodeId>>>,
+        scroll_observer: &ChromeScrollObserver,
+        scroll_hide_state: &Rc<Cell<ChromeScrollAutoHideState>>,
+        chrome_hidden: Signal<bool>,
+    ) {
+        let (has_managed_outlet, main_content, main_area): (bool, NodeId, NodeId) = scroll_host;
+        let _: bool = chrome_hidden.set_if_changed(false);
+        if has_managed_outlet {
+            Self::attach_outlet_scroll_observers(
+                scene,
+                main_content,
+                hooked_scroll_nodes,
+                scroll_observer,
+            );
+        }
+        let (active_node, seed_y): (NodeId, f32) =
+            Self::active_scroll_anchor(scene, has_managed_outlet, main_content, main_area);
+        let mut next_tracker: ChromeScrollAutoHideState = ChromeScrollAutoHideState::default();
+        next_tracker.reset_for_route_reveal(active_node, seed_y, 0);
+        scroll_hide_state.set(next_tracker);
+        notify_frame_needed();
     }
 }
 
@@ -1448,13 +1570,8 @@ impl EuvAppShell {
         let mut euv_brand_badges: Vec<NodeId> = Vec::with_capacity(3);
         let mut initial_brand_badges: Vec<(NodeId, NodeId)> = Vec::with_capacity(3);
         let top_brand_badge: Option<NodeId> = {
-            let badge_a11y: &str = if show_menu_btn || has_custom_brand_action {
-                SHELL_BRAND_A11Y_LABEL
-            } else {
-                SHELL_MENU_LABEL
-            };
             let (badge_id, txt_opt): (NodeId, Option<NodeId>) =
-                Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, Some(badge_a11y));
+                Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok);
             if let Some(tid) = txt_opt {
                 initial_brand_badges.push((badge_id, tid));
             } else {
@@ -1463,14 +1580,14 @@ impl EuvAppShell {
             Some(badge_id)
         };
         let (desktop_brand_badge, desktop_badge_txt_opt): (NodeId, Option<NodeId>) =
-            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, None);
+            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok);
         if let Some(tid) = desktop_badge_txt_opt {
             initial_brand_badges.push((desktop_brand_badge, tid));
         } else {
             euv_brand_badges.push(desktop_brand_badge);
         }
         let (drawer_brand_badge, drawer_badge_txt_opt): (NodeId, Option<NodeId>) =
-            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok, None);
+            Self::mount_brand_logo(&brand_initial, brand_logo_ref, init_tok);
         if let Some(tid) = drawer_badge_txt_opt {
             initial_brand_badges.push((drawer_brand_badge, tid));
         } else {
@@ -1512,6 +1629,7 @@ impl EuvAppShell {
             Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
             Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
             Radius(geometry.get_radius_md())
+            JustifyContent::Center
             AlignItems::Center
             Gap(SPACE_SM)
             Overflow::Hidden
@@ -1584,6 +1702,7 @@ impl EuvAppShell {
             Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
             Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
             Radius(geometry.get_radius_md())
+            JustifyContent::Center
             AlignItems::Center
             Gap(SPACE_SM)
             Overflow::Hidden
@@ -1729,9 +1848,10 @@ impl EuvAppShell {
             StopScrollPropagation(true)
         };
         let row_thirteenth_style: Style = style! {
-            Width(Length::Percent(100.0))
+            AlignSelf::Start
             Height(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
             FlexShrink(0.0)
+            JustifyContent::Center
             AlignItems::Center
             Gap(SPACE_SM)
             Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
@@ -1925,7 +2045,10 @@ impl EuvAppShell {
                 }
             }
         };
+        Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens);
+        Self::bind_brand_row_interaction(&mut ctx, drawer_brand_row, tokens);
         if has_custom_brand_action {
+            Self::bind_brand_row_interaction(&mut ctx, desktop_brand_row, tokens);
             let brand_a11y: String = brand.clone();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
@@ -1947,6 +2070,18 @@ impl EuvAppShell {
                     let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
                 }
             });
+        } else if !show_menu_btn {
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(item_count) = tree.get_node_mut(top_brand_row) {
+                        let _: &mut SceneNode = item_count.set_a11y(Some(A11yProps::new(
+                            A11yRole::Button,
+                            SHELL_MENU_LABEL.to_string(),
+                        )));
+                    }
+                },
+                (),
+            );
         }
         let scroll_observer: ChromeScrollObserver = ChromeScrollObserver::new(
             auto_hide_enabled,
@@ -2321,10 +2456,39 @@ impl EuvAppShell {
                 let scene_crumb_hook: SceneHandle = handle.clone();
                 let hooked_for_crumb: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
                 let obs_for_crumb: ChromeScrollObserver = scroll_observer.clone();
+                let hide_state_for_crumb: Rc<Cell<ChromeScrollAutoHideState>> =
+                    Rc::clone(&scroll_hide_state);
+                let prev_crumb: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
                 let brand_for_crumb: String = brand_owned;
                 let _: Effect = Effect::new(move || {
                     let full: String = crumb_sig.get();
-                    if auto_hide_capable && has_managed_outlet {
+                    let crumb_changed: bool = prev_crumb
+                        .try_borrow_mut()
+                        .ok()
+                        .map(
+                            |mut guard: RefMut<'_, Option<String>>| match guard.as_ref() {
+                                None => {
+                                    *guard = Some(full.clone());
+                                    false
+                                }
+                                Some(prev) if prev == &full => false,
+                                Some(_) => {
+                                    *guard = Some(full.clone());
+                                    true
+                                }
+                            },
+                        )
+                        .unwrap_or(false);
+                    if crumb_changed {
+                        Self::reveal_chrome_on_route_change(
+                            &scene_crumb_hook,
+                            (has_managed_outlet, main_content, main_area),
+                            &hooked_for_crumb,
+                            &obs_for_crumb,
+                            &hide_state_for_crumb,
+                            chrome_hidden,
+                        );
+                    } else if auto_hide_capable && has_managed_outlet {
                         Self::attach_outlet_scroll_observers(
                             &scene_crumb_hook,
                             main_content,
@@ -3545,16 +3709,28 @@ impl EuvAppShell {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                         }
-                        for brand_row_id in
-                            [top_brand_row, desktop_brand_row, drawer_brand_row].into_iter()
+                        for (brand_row_id, brand_row_interactive) in [
+                            (top_brand_row, true),
+                            (desktop_brand_row, has_custom_brand_action),
+                            (drawer_brand_row, true),
+                        ]
+                        .into_iter()
                         {
-                            if let Some(brand_row_n) = tree.get_node_mut(brand_row_id) {
-                                brand_row_n
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_radius(next_rad_md);
-                                tree.mark_dirty(brand_row_id, DIRTY_PAINT);
-                            }
+                            let (is_hov, is_prs): (bool, bool) = tree
+                                .get_node(brand_row_id)
+                                .map(|brand_row_n: &SceneNode| {
+                                    let inter: InteractionState = brand_row_n.get_interaction();
+                                    (inter.get_hovered(), inter.get_pressed())
+                                })
+                                .unwrap_or((false, false));
+                            Self::sync_brand_row_interaction_paint(
+                                tree,
+                                brand_row_id,
+                                next_tok,
+                                brand_row_interactive,
+                                is_hov,
+                                is_prs,
+                            );
                         }
                         if let Some(item_count_55) = tree.get_node_mut(drawer_brand_txt) {
                             item_count_55
@@ -3597,6 +3773,27 @@ impl EuvAppShell {
                     (),
                 );
             });
+            let reveal_epoch_sig: Signal<u64> = use_shell_chrome_reveal_epoch();
+            let last_reveal_epoch: Cell<u64> = Cell::new(reveal_epoch_sig.get_untracked());
+            let handle_reveal_scroll: SceneHandle = handle.clone();
+            let hooked_for_reveal: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
+            let scroll_obs_for_reveal: ChromeScrollObserver = scroll_observer.clone();
+            let hide_state_for_reveal: Rc<Cell<ChromeScrollAutoHideState>> =
+                Rc::clone(&scroll_hide_state);
+            let _: Effect = Effect::new(move || {
+                let next_epoch: u64 = reveal_epoch_sig.get();
+                if last_reveal_epoch.replace(next_epoch) != next_epoch {
+                    let _: bool = menu_open.set_if_changed(false);
+                    Self::reveal_chrome_on_route_change(
+                        &handle_reveal_scroll,
+                        (has_managed_outlet, main_content, main_area),
+                        &hooked_for_reveal,
+                        &scroll_obs_for_reveal,
+                        &hide_state_for_reveal,
+                        chrome_hidden,
+                    );
+                }
+            });
             if let Some(route_sig) = route_signal {
                 let prev_route: Rc<RefCell<String>> =
                     Rc::new(RefCell::new(route_sig.get_untracked()));
@@ -3622,46 +3819,7 @@ impl EuvAppShell {
                     );
                     if let Some(old_r) = prev_changed {
                         let _: bool = menu_open.set_if_changed(false);
-                        let auto_hide_active: bool = auto_hide_chrome_signal
-                            .map_or(auto_hide_enabled, |sig: Signal<bool>| sig.get_untracked());
-                        if auto_hide_active {
-                            let mut next_tracker: ChromeScrollAutoHideState =
-                                ChromeScrollAutoHideState::default();
-                            if has_managed_outlet {
-                                Self::attach_outlet_scroll_observers(
-                                    &handle_route_scroll,
-                                    main_content,
-                                    &hooked_for_route,
-                                    &scroll_obs_for_route,
-                                );
-                                let active_scroll_seed: Option<(NodeId, f32)> = handle_route_scroll
-                                    .with_read(
-                                        |tree: &SceneTree| {
-                                            for kid in tree.children_iter(main_content) {
-                                                if let Some(kn) = tree.get_node(kid)
-                                                    && kn.get_alive()
-                                                    && matches!(kn.get_kind(), NodeKind::ScrollView)
-                                                    && kn.style_ref().get_layout().get_display()
-                                                        != Display::None
-                                                {
-                                                    return Some((
-                                                        kid,
-                                                        kn.get_layout_box()
-                                                            .get_scroll_offset()
-                                                            .get_y(),
-                                                    ));
-                                                }
-                                            }
-                                            None
-                                        },
-                                        None,
-                                    );
-                                if let Some((active_node, seed_y)) = active_scroll_seed {
-                                    next_tracker.reset(active_node, seed_y);
-                                }
-                            }
-                            hide_state_for_route.set(next_tracker);
-                        }
+                        let _: bool = chrome_hidden.set_if_changed(false);
                         if !has_managed_outlet {
                             let mut restored_y: f32 = 0.0;
                             handle_route_scroll.with_write(
@@ -3685,12 +3843,20 @@ impl EuvAppShell {
                                 },
                                 (),
                             );
-                            if auto_hide_active {
-                                let mut next_tracker: ChromeScrollAutoHideState =
-                                    ChromeScrollAutoHideState::default();
-                                next_tracker.reset(main_area, restored_y);
-                                hide_state_for_route.set(next_tracker);
-                            }
+                            let mut next_tracker: ChromeScrollAutoHideState =
+                                ChromeScrollAutoHideState::default();
+                            next_tracker.reset_for_route_reveal(main_area, restored_y, 0);
+                            hide_state_for_route.set(next_tracker);
+                            notify_frame_needed();
+                        } else {
+                            Self::reveal_chrome_on_route_change(
+                                &handle_route_scroll,
+                                (has_managed_outlet, main_content, main_area),
+                                &hooked_for_route,
+                                &scroll_obs_for_route,
+                                &hide_state_for_route,
+                                chrome_hidden,
+                            );
                         }
                     }
                 });

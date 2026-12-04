@@ -17,10 +17,10 @@ pub(crate) const ENGINE_SLIDER_HIT_PAD_Y: f32 = 6.0;
 pub(crate) const ENGINE_SLIDER_TOP_GAP: f32 = 8.0;
 
 /// Interactive visual-map bar strip height in logical pixels.
-pub(crate) const ENGINE_VISUAL_BAR_HEIGHT: f32 = 24.0;
+pub(crate) const ENGINE_VISUAL_BAR_HEIGHT: f32 = 26.0;
 
 /// Legend row height in logical pixels.
-pub(crate) const ENGINE_LEGEND_ROW_H: f32 = 20.0;
+pub(crate) const ENGINE_LEGEND_ROW_H: f32 = 22.0;
 
 /// Legend vertical column width in logical pixels when docked left or right.
 pub(crate) const ENGINE_LEGEND_SIDE_W: f32 = 104.0;

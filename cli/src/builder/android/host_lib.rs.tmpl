@@ -267,7 +267,9 @@ struct EglScenePipeline {
     boat_vbo: u32,
     boat_vbo_cap: usize,
     sky3d_program: u32,
+    sky3d_vp_loc: i32,
     sky3d_cam_loc: i32,
+    sky3d_sun_dir_loc: i32,
     sky3d_sun_loc: i32,
     sky3d_hor_loc: i32,
     sky3d_zen_loc: i32,
@@ -711,7 +713,10 @@ impl EglPresenter {
                 glGetUniformLocation(ocean_program, c"u_roll_boat_uv".as_ptr());
             let ocean_sun_loc: i32 =
                 glGetUniformLocation(ocean_program, c"u_sun_dir_wake".as_ptr());
+            let sky3d_vp_loc: i32 = glGetUniformLocation(sky3d_program, c"u_view_proj".as_ptr());
             let sky3d_cam_loc: i32 = glGetUniformLocation(sky3d_program, c"u_camera_pos".as_ptr());
+            let sky3d_sun_dir_loc: i32 =
+                glGetUniformLocation(sky3d_program, c"u_sun_dir_fog".as_ptr());
             let sky3d_sun_loc: i32 =
                 glGetUniformLocation(sky3d_program, c"u_sun_color_ambient".as_ptr());
             let sky3d_hor_loc: i32 =
@@ -813,7 +818,9 @@ impl EglPresenter {
                 boat_vbo,
                 boat_vbo_cap: 0,
                 sky3d_program,
+                sky3d_vp_loc,
                 sky3d_cam_loc,
+                sky3d_sun_dir_loc,
                 sky3d_sun_loc,
                 sky3d_hor_loc,
                 sky3d_zen_loc,
@@ -1008,8 +1015,21 @@ impl EglPresenter {
                     glDisable(GL_DEPTH_TEST);
                     glDepthMask(GL_FALSE);
                     glUseProgram(scene.sky3d_program);
+                    let sky_vp: [f32; 16] = world.get_view_proj();
+                    if scene.sky3d_vp_loc >= 0 {
+                        glUniformMatrix4fv(scene.sky3d_vp_loc, 1, GL_FALSE, sky_vp.as_ptr());
+                    }
                     if scene.sky3d_cam_loc >= 0 {
                         glUniform4f(scene.sky3d_cam_loc, cam[0], cam[1], cam[2], cam[3]);
+                    }
+                    if scene.sky3d_sun_dir_loc >= 0 {
+                        glUniform4f(
+                            scene.sky3d_sun_dir_loc,
+                            sun_fog[0],
+                            sun_fog[1],
+                            sun_fog[2],
+                            sun_fog[3],
+                        );
                     }
                     if scene.sky3d_sun_loc >= 0 {
                         glUniform4f(

@@ -181,6 +181,8 @@ pub(crate) struct SubplotRenderInput<'a> {
 pub(crate) struct DeferredSubplotAxes {
     /// Plot rectangle for this subplot.
     pub(crate) plot_rect: Rect,
+    /// Upper vertical ceiling in canvas coordinates reserved for this subplot below top chrome.
+    pub(crate) subplot_top: f32,
     /// Configured X axes assigned to this subplot.
     pub(crate) x_axes: Vec<EuvChartAxis>,
     /// Computed X axis scales for this subplot.
